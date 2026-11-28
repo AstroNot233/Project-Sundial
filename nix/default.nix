@@ -55,7 +55,7 @@ in
 
   packages = {
     axlauncher = wrapper;
-    axlauncher-cargo-deps = newest.deps;
+    axlauncher-newest-deps = newest.deps;
     axlauncher-legacy = legacy.binary;
     axlauncher-legacy-deps = legacy.deps;
     axlauncher-newest = newest.binary;

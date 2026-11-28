@@ -63,19 +63,14 @@ jobs:
       # The two binaries share no build output: different stdenv, different
       # glibc. Each dependency stage is cached under its own name so that a
       # workspace change only recompiles the workspace.
-      # `cachix push` uploads the paths it is given and nothing else. A dependency
-      # stage references the toolchain and the vendored crates, and a substituter
-      # cannot hand it over while those are missing, so push the closure. The
-      # cache keeps only what cache.nixos.org does not already serve, so the check
-      # covers the stages themselves rather than walking the whole closure.
-      - name: Publish the crate dependencies
+      - name: Publish the newest crate dependencies
         # Build output goes to its own cache so a burst of CI output cannot
         # evict a release.
         if: ${{ !inputs.isLegacy && env.AXLM_BUILD_TOKEN != '' }}
         env:
           CACHIX_AUTH_TOKEN: ${{ env.AXLM_BUILD_TOKEN }}
         run: |
-          paths=$(nix build --print-out-paths .#axlauncher-cargo-deps)
+          paths=$(nix build --print-out-paths .#axlauncher-newest-deps)
           nix path-info --recursive $paths | xargs cachix push axlmc-cache
           nix path-info --store https://axlmc-cache.cachix.org $paths >/dev/null
 
@@ -122,7 +117,7 @@ jobs:
             *) echo "worker dispatch did not run" >&2; exit 1 ;;
           esac
 
-      - name: Publish the binary
+      - name: Publish the newest binary
         # The wrapper is a symlink plus two files, so building it locally is
         # cheaper than downloading it; only the binary is published.
         if: ${{ !inputs.isLegacy && inputs.isRelease && env.AXLM_RELEASE_TOKEN != '' }}
@@ -130,7 +125,7 @@ jobs:
           CACHIX_AUTH_TOKEN: ${{ env.AXLM_RELEASE_TOKEN }}
         run: nix build --print-out-paths .#axlauncher-newest | cachix push axlmc
 
-      - name: Publish the packaging binary
+      - name: Publish the legacy binary
         # A packaging input is not a release artifact; it only has to survive
         # long enough for the packaging job to substitute it.
         if: ${{ inputs.isLegacy && env.AXLM_BUILD_TOKEN != '' }}
@@ -151,7 +146,7 @@ jobs:
           name: axlauncher-portable-linux-x86_64
           path: axlauncher-portable-linux-x86_64.tar.zst
 
-      - name: Upload the binary
+      - name: Upload the legacy binary
         if: ${{ inputs.isLegacy }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

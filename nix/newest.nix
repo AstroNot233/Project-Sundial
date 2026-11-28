@@ -14,7 +14,7 @@ let
   inherit (common) src version meta;
 
   args = {
-    pname = "axlauncher";
+    pname = "axlauncher-newest";
     inherit version src meta;
     strictDeps = true;
     # aws-lc-sys, reached through reqwest's rustls feature, builds C and needs

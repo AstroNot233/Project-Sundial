@@ -85,7 +85,7 @@ a release publishes the image, not the tree.
 
 Build products go to a second cache, `axlmc-cache`, because a cache evicts its
 oldest entries once it exceeds its quota, and a burst of CI output would push a
-release out. It holds two dependency stages, `axlauncher-cargo-deps` and
+release out. It holds two dependency stages, `axlauncher-newest-deps` and
 `axlauncher-legacy-deps`: the two binaries share no compiler output, so each
 compiles its dependencies once per lockfile and only rebuilds the workspace
 afterwards. A user who trusts flake configuration gets the substituters from
