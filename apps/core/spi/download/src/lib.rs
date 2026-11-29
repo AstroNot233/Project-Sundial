@@ -126,6 +126,27 @@ impl PackOrigins {
         "mediafilez.forgecdn.net",
     ];
 
+    /// The official edge address for a CurseForge file with a known ID and filename.
+    pub fn curseforge_file_url(id: u32, name: &str) -> Option<Url> {
+        const FILES_PER_DIRECTORY: u32 = 1000;
+        if id == 0
+            || matches!(name, "" | "." | "..")
+            || name.contains(['/', '\\'])
+            || name.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        Url::parse(&format!(
+            "https://{}/files/{}/{}/{}",
+            Self::CURSEFORGE_EDGE,
+            id / FILES_PER_DIRECTORY,
+            id % FILES_PER_DIRECTORY,
+            encoded.replace('+', "%20")
+        ))
+        .ok()
+    }
+
     pub fn allows(self, url: &Url, redirect: bool) -> bool {
         if url.scheme() != "https"
             || url.port().is_some()

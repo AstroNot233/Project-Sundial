@@ -1,5 +1,21 @@
 use super::*;
 
+#[test]
+fn numeric_project_lookup_checks_both_the_game_and_project_identity() {
+    let mut foreign = project();
+    foreign["gameId"] = json!(1);
+    let mut wrong_id = project();
+    wrong_id["id"] = json!(25);
+    let client = catalog([get("/mods/24", foreign), get("/mods/24", wrong_id)]);
+    for _ in 0..2 {
+        assert_eq!(
+            block_on(client.get_mod(24)).unwrap_err(),
+            CatalogError::InvalidResponse
+        );
+    }
+    assert!(client.network.exchanges.borrow().is_empty());
+}
+
 const SLUG_QUERY: &str = concat!(
     "/mods/search?gameId=432&classId=6&slug=example",
     "&sortField=6&sortOrder=desc&index=0&pageSize=2"

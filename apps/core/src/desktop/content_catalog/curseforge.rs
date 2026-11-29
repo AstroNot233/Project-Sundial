@@ -57,12 +57,13 @@ async fn search(
         None => request,
     };
     let request = match sort {
-        Some(SearchSort::Relevance) => {
+        Some(SearchSort::Featured) => {
             request.with_sort(CurseForgeSort::Featured, SortOrder::Descending)
         }
         Some(SearchSort::Downloads) => {
             request.with_sort(CurseForgeSort::TotalDownloads, SortOrder::Descending)
         }
+        Some(SearchSort::Relevance) => return Err(CatalogError::InvalidRequest),
         None => request,
     };
     let page = DesktopCurseForge.search(request).await?;

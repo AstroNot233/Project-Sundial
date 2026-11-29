@@ -50,7 +50,28 @@ async fn curseforge_uses_only_available_provider_downloads() {
 
     published.is_available = false;
     assert!(!VersionFile::curseforge(&published).download_available());
-    published.is_available = true;
+}
+
+#[test]
+fn curseforge_derives_an_official_url_only_for_a_verifiable_file() {
+    let mut published = curseforge_file();
+    published.download_url = None;
+    published.id = 1_234_005;
+    published.file_name = "client + resource.jar".into();
+    let source = VersionFile::curseforge(&published).source.unwrap();
+    assert_eq!(
+        source.url.as_str(),
+        "https://edge.forgecdn.net/files/1234/5/client%20%2B%20resource.jar"
+    );
+    assert_eq!(source.sha1.as_deref(), Some(SHA1));
+    assert!(matches!(source.digest, Some(ExtraDigest::Md5(_))));
+
+    published.file_name = "../outside.jar".into();
+    assert!(!VersionFile::curseforge(&published).download_available());
+
+    published = curseforge_file();
+    published.hashes.clear();
+    assert!(!VersionFile::curseforge(&published).download_available());
     published.download_url = None;
     assert!(!VersionFile::curseforge(&published).download_available());
 }

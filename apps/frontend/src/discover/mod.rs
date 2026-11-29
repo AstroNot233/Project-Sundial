@@ -5,10 +5,9 @@
 
 use axlauncher_content_render::{ContentDocument, ContentImages, ContentRenderer, ContentType};
 use axlauncher_core::desktop::content_catalog::{
-    Description, DescriptionFormat, Lookup, Page, PageCursor, ProjectDetails, ProjectKind,
-    ProjectSummary, Provider, Query, SearchSort, VersionSummary, lookup,
+    Description, DescriptionFormat, Lookup, MatchInputError, Page, PageCursor, ProjectDetails,
+    ProjectKind, ProjectSummary, Provider, Query, SearchSort, VersionSummary, lookup,
 };
-use axlauncher_core::desktop::modrinth::HashAlgorithm;
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
@@ -24,11 +23,18 @@ mod view;
 
 const PROVIDERS: [Provider; 2] = [Provider::Modrinth, Provider::CurseForge];
 const MODES: [Mode; 3] = [Mode::Search, Mode::Project, Mode::Match];
-const SORT_OPTIONS: [(Option<SearchSort>, &str); 3] = [
+const SORT_OPTIONS: [(Option<SearchSort>, &str); 4] = [
     (None, "discover.sort.automatic"),
     (Some(SearchSort::Relevance), "discover.sort.relevance"),
+    (Some(SearchSort::Featured), "discover.sort.featured"),
     (Some(SearchSort::Downloads), "discover.sort.downloads"),
 ];
+
+fn sort_options(provider: Provider) -> impl Iterator<Item = (Option<SearchSort>, &'static str)> {
+    SORT_OPTIONS
+        .into_iter()
+        .filter(move |(sort, _)| sort.is_none_or(|sort| sort.is_supported_by(provider)))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -130,6 +136,7 @@ impl Discover {
             .filter(|&&provider| provider != self.provider)
         {
             self.provider = provider;
+            self.sort = self.sort.filter(|sort| sort.is_supported_by(provider));
             self.refresh_kind_picker(window, cx);
             self.clear_results(cx);
         }
@@ -143,8 +150,8 @@ impl Discover {
     }
 
     fn select_sort(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(&(sort, _)) = SORT_OPTIONS
-            .get(*index)
+        let Some((sort, _)) = sort_options(self.provider)
+            .nth(*index)
             .filter(|(sort, _)| *sort != self.sort)
         else {
             return;
@@ -366,20 +373,10 @@ fn query_for(
             key: value.to_owned(),
             kind,
         }),
-        Mode::Match => {
-            match provider {
-                Provider::Modrinth if !HashAlgorithm::Sha1.accepts(value) => {
-                    return Err("discover.invalid-sha1");
-                }
-                Provider::CurseForge if value.parse::<u32>().is_err() => {
-                    return Err("discover.invalid-fingerprint");
-                }
-                _ => {}
-            }
-            Ok(Query::Match {
-                value: value.to_owned(),
-            })
-        }
+        Mode::Match => Query::match_file(provider, value).map_err(|error| match error {
+            MatchInputError::Sha1 => "discover.invalid-sha1",
+            MatchInputError::Fingerprint => "discover.invalid-fingerprint",
+        }),
     }
 }
 

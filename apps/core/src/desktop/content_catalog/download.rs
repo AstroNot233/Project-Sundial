@@ -7,6 +7,7 @@ use axlauncher_download_spi::{DownloadJob, ExtraDigest, FileDownloader, PackOrig
 use axlauncher_storage::DataDir;
 use url::Url;
 
+use super::super::curseforge::FileHash;
 use super::super::{downloads::for_pack, on_worker};
 
 /// A published file and the provider metadata used to verify its download.
@@ -104,21 +105,28 @@ impl Source {
             return None;
         }
         let origins = PackOrigins::CurseForge;
-        let url = allowed_url(origins, file.download_url.as_deref()?)?;
         let sha1 = file
             .hashes
             .iter()
-            .find(|hash| hash.algo == 1)
+            .find(|hash| hash.algo == FileHash::SHA1)
             .map(|hash| parse_digest::<20>(&hash.value).map(hex::encode))
             .transpose()
             .ok()?;
         let digest = file
             .hashes
             .iter()
-            .find(|hash| hash.algo == 2)
+            .find(|hash| hash.algo == FileHash::MD5)
             .map(|hash| parse_digest(&hash.value).map(ExtraDigest::Md5))
             .transpose()
             .ok()?;
+        if sha1.is_none() && digest.is_none() {
+            return None;
+        }
+        let url = file
+            .download_url
+            .as_deref()
+            .and_then(|url| allowed_url(origins, url))
+            .or_else(|| PackOrigins::curseforge_file_url(file.id, &file.file_name))?;
         Some(Self {
             url,
             origins,
@@ -150,7 +158,7 @@ impl Source {
 }
 
 fn allowed_url(origins: PackOrigins, url: &str) -> Option<Url> {
-    Url::parse(url)
+    Url::parse(url.trim())
         .ok()
         .filter(|url| origins.allows(url, false))
 }

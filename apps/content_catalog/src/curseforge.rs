@@ -55,7 +55,11 @@ impl<N: AuthNetwork> Catalog<N> {
     }
 
     pub async fn get_mod(&self, mod_id: u32) -> Result<Mod, CatalogError> {
-        self.get(&mod_path(mod_id)?).await
+        let project: Mod = self.get(&mod_path(mod_id)?).await?;
+        if project.game_id != MINECRAFT_GAME_ID || project.id != mod_id {
+            return Err(CatalogError::InvalidResponse);
+        }
+        Ok(project)
     }
 
     /// A class scopes a CurseForge slug to one type of Minecraft project.

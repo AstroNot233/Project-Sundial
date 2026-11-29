@@ -148,6 +148,12 @@ pub struct FileHash {
     pub value: String,
 }
 
+impl FileHash {
+    // Values from the CurseForge HashAlgo enum.
+    pub const SHA1: u32 = 1;
+    pub const MD5: u32 = 2;
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq, thiserror::Error)]
 pub enum CatalogError {
     #[error(

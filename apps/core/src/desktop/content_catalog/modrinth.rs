@@ -83,6 +83,7 @@ fn search_request(
     let request = match sort {
         Some(SearchSort::Relevance) => request.with_sort(ModrinthSort::Relevance),
         Some(SearchSort::Downloads) => request.with_sort(ModrinthSort::Downloads),
+        Some(SearchSort::Featured) => return Err(CatalogError::InvalidRequest),
         None => request,
     };
     Ok(request)

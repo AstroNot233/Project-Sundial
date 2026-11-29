@@ -92,6 +92,7 @@
   "discover.sha1": "File SHA-1",
   "discover.sort.automatic": "Automatic",
   "discover.sort.downloads": "Downloads",
+  "discover.sort.featured": "Featured",
   "discover.sort.label": "Sort by",
   "discover.sort.relevance": "Relevance",
   "discover.versions": "Versions",

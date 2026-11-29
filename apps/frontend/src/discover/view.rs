@@ -16,7 +16,7 @@ use super::kind_picker::kind_names;
 use super::project_icon::project_icon;
 use super::{
     Discover, MODES, Mode, Output, PROVIDERS, PageCursor, ProjectOutput, ProjectSummary,
-    ProjectTab, Provider, SORT_OPTIONS, VersionSummary, tr,
+    ProjectTab, Provider, VersionSummary, sort_options, tr,
 };
 
 impl Render for Discover {
@@ -105,8 +105,10 @@ impl Discover {
             .child(Label::new(tr(cx, "discover.sort.label")).text_sm())
             .child(
                 RadioGroup::horizontal("catalog-sort")
-                    .children(SORT_OPTIONS.map(|(_, key)| tr(cx, key)))
-                    .selected_index(SORT_OPTIONS.iter().position(|(sort, _)| *sort == self.sort))
+                    .children(sort_options(self.provider).map(|(_, key)| tr(cx, key)))
+                    .selected_index(
+                        sort_options(self.provider).position(|(sort, _)| sort == self.sort),
+                    )
                     .on_change(cx.listener(Self::select_sort)),
             )
     }

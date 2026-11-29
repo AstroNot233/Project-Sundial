@@ -57,7 +57,7 @@ fn match_input_is_validated_for_the_selected_provider() {
 fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
     let selected_kind = Some(ProjectKind::ResourcePack);
     for provider in PROVIDERS {
-        for (selected, _) in SORT_OPTIONS {
+        for (selected, _) in sort_options(provider) {
             assert!(matches!(
                 query_for(provider, Mode::Search, "sodium", selected_kind, selected),
                 Ok(Query::Search { term, kind, sort, cursor: None })
@@ -69,6 +69,19 @@ fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
         query_for(Provider::CurseForge, Mode::Project, "fresh-animations", selected_kind, None),
         Ok(Query::Project { key, kind }) if key == "fresh-animations" && kind == selected_kind
     ));
+}
+
+#[test]
+fn provider_sort_labels_match_their_catalog_orderings() {
+    let modes = |provider| sort_options(provider).collect::<Vec<_>>();
+    assert_eq!(
+        modes(Provider::Modrinth)[1],
+        (Some(SearchSort::Relevance), "discover.sort.relevance")
+    );
+    assert_eq!(
+        modes(Provider::CurseForge)[1],
+        (Some(SearchSort::Featured), "discover.sort.featured")
+    );
 }
 
 #[test]

@@ -56,7 +56,44 @@ pub enum Query {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchSort {
     Relevance,
+    Featured,
     Downloads,
+}
+
+impl SearchSort {
+    /// Download count is available in both catalogs.
+    pub fn is_supported_by(self, provider: Provider) -> bool {
+        matches!(
+            (self, provider),
+            (Self::Downloads, _)
+                | (Self::Relevance, Provider::Modrinth)
+                | (Self::Featured, Provider::CurseForge)
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchInputError {
+    Sha1,
+    Fingerprint,
+}
+
+impl Query {
+    /// Validates the provider's file identifier before starting a lookup.
+    pub fn match_file(provider: Provider, value: &str) -> Result<Self, MatchInputError> {
+        match provider {
+            Provider::Modrinth if !super::modrinth::HashAlgorithm::Sha1.accepts(value) => {
+                return Err(MatchInputError::Sha1);
+            }
+            Provider::CurseForge if value.parse::<u32>().is_err() => {
+                return Err(MatchInputError::Fingerprint);
+            }
+            _ => {}
+        }
+        Ok(Self::Match {
+            value: value.to_owned(),
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
