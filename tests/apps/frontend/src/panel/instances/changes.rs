@@ -11,8 +11,8 @@ use axlauncher_core::event::{
     CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventHandler, HandlerOutcome,
     PostHook, Registration,
 };
-use axlauncher_core::state::profile::Game;
-use axlauncher_core::storage::DataDir;
+use axlauncher_core::state::profile::{Game, discover};
+use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
 use gpui::TestAppContext;
 
@@ -24,6 +24,7 @@ const DEADLINE: Duration = Duration::from_secs(5);
 fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<RootView> {
     let startup = Startup {
         palette: Palette::Dark,
+        profiles: discover(data.path(DataPath::Profiles)),
         loaded: load_at(data),
         events,
     };
@@ -129,9 +130,9 @@ fn assert_ignores_deliveries(
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             // A second discovery would load the unrelated profile from disk.
-            for event in deliveries {
-                view.instance_committed(&event, cx);
-            }
+            deliveries
+                .iter()
+                .for_each(|event| view.instance_committed(event, cx));
             assert!(view.instances.find(unrelated).is_none());
             assert!(view.instances.selected().is_none());
         })

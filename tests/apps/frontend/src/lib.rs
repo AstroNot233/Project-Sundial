@@ -32,7 +32,7 @@ fn startup_reports_path_failure_and_partial_discovery_without_changing_loaded_st
     std::fs::write(paths.path(DataPath::Profiles), b"not a directory").unwrap();
     let (partial, events) = load(Ok(paths));
     assert!(partial.loaded.settings.is_some());
-    assert_eq!(partial.loaded.profiles.issues.len(), 1);
+    assert_eq!(partial.profiles.issues.len(), 1);
     assert_eq!(events[0].status, StageStatus::Ready);
     assert_eq!(events[2].status, StageStatus::Partial);
     assert_eq!(events[3].status, StageStatus::Deferred);

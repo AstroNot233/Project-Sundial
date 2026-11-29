@@ -249,26 +249,23 @@ impl EventBus {
         let mut queue = self.shared.queue();
         loop {
             match queue.reserve(scope) {
-                Ok(()) => {
-                    return Ok(Reservation {
-                        bus: self.clone(),
-                        scope: Some(scope),
-                        id: EventId::generate(),
-                    });
-                }
+                Ok(()) => break,
                 Err(PublishRejection::Closed) => return Err(ReserveError::Closed),
+                Err(_) if started.elapsed() >= timeout => return Err(ReserveError::TimedOut),
                 Err(_) => (),
             }
             let remaining = timeout.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                return Err(ReserveError::TimedOut);
-            }
             (queue, _) = self
                 .shared
                 .capacity
                 .wait_timeout(queue, remaining)
                 .expect("event queue");
         }
+        Ok(Reservation {
+            bus: self.clone(),
+            scope: Some(scope),
+            id: EventId::generate(),
+        })
     }
 
     /// Admits one final event and closes admission atomically.

@@ -20,7 +20,7 @@ use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, AsyncApp, AsyncWindowContext, Context, Entity, FocusHandle, Focusable, InputEvent,
-    InputState, WeakEntity, Window,
+    InputState, Task, WeakEntity, Window,
 };
 
 mod launcher_controls;
@@ -28,7 +28,7 @@ mod login;
 mod render;
 mod third_party;
 mod view_state;
-use view_state::{AccountTask, accept_account_snapshot};
+use view_state::accept_account_snapshot;
 
 type AccountResult = (Option<AccountSnapshot>, Option<String>);
 
@@ -51,6 +51,7 @@ pub(super) struct AccountsPanel {
     service: Option<Arc<DesktopAccounts>>,
     events: DesktopEvents,
     root_session: AccountRootSession,
+    pending_snapshot: Option<AccountSnapshotSlot>,
     root_loaded: bool,
     offline_player: Entity<InputState>,
     proxy: Option<ServiceHost>,
@@ -93,6 +94,7 @@ impl AccountsPanel {
             service: account_service(paths, &events),
             events,
             root_session: AccountRootSession::default(),
+            pending_snapshot: None,
             root_loaded: settings.is_some(),
             offline_player,
             proxy: fallen_proxy(settings),
@@ -133,6 +135,7 @@ impl AccountsPanel {
             service.close();
         }
         self.service = account_service(paths, &self.events);
+        self.pending_snapshot = None;
         self.snapshot = None;
         self.error = None;
         self.working = false;
@@ -250,24 +253,23 @@ impl AccountsPanel {
         &mut self,
         service: &Arc<DesktopAccounts>,
         (snapshot, error): AccountResult,
-        slot: AccountSnapshotSlot,
         cx: &mut Context<'_, Self>,
     ) {
         if !self.is_current(service) {
             return;
         }
         self.working = false;
-        self.finish_account_change(snapshot, error, slot, cx);
+        self.finish_account_change(snapshot, error, cx);
     }
 
     fn finish_account_change(
         &mut self,
         snapshot: Option<AccountSnapshot>,
         error: Option<String>,
-        slot: AccountSnapshotSlot,
         cx: &mut Context<'_, Self>,
     ) {
-        if let Some(service) = &self.service {
+        let slot = self.pending_snapshot.take();
+        if let Some((service, slot)) = self.service.as_ref().zip(slot) {
             accept_account_snapshot(
                 snapshot,
                 &mut self.snapshot,
@@ -396,7 +398,6 @@ impl AccountsPanel {
         &mut self,
         service: &Arc<DesktopAccounts>,
         result: AccountResult,
-        slot: AccountSnapshotSlot,
         form: AccountForm,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -407,7 +408,7 @@ impl AccountsPanel {
                 AccountForm::Launcher => self.clear_launcher_name(window, cx),
             }
         }
-        self.finish_account_action(service, result, slot, cx);
+        self.finish_account_action(service, result, cx);
     }
 
     fn clear_launcher_name(&self, window: &mut Window, cx: &mut App) {
@@ -419,11 +420,11 @@ impl AccountsPanel {
         view: WeakEntity<Self>,
         cx: &mut AsyncApp,
         service: Arc<DesktopAccounts>,
-        task: AccountTask<AccountResult>,
+        task: Task<AccountResult>,
     ) {
-        let (result, slot) = task.await;
+        let result = task.await;
         let _ = view.update(cx, |view, cx| {
-            view.finish_account_action(&service, result, slot, cx)
+            view.finish_account_action(&service, result, cx)
         });
     }
 
@@ -431,12 +432,12 @@ impl AccountsPanel {
         view: WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
         service: Arc<DesktopAccounts>,
-        task: AccountTask<AccountResult>,
+        task: Task<AccountResult>,
         form: AccountForm,
     ) {
-        let (result, slot) = task.await;
+        let result = task.await;
         let _ = view.update_in(cx, |view, window, cx| {
-            view.finish_account_form(&service, result, slot, form, window, cx)
+            view.finish_account_form(&service, result, form, window, cx)
         });
     }
 }

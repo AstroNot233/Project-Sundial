@@ -71,19 +71,29 @@ impl RootView {
         self.instances.last_commit = commit.revision();
         match commit.change() {
             InstanceChange::JavaPreferenceChanged { .. } | InstanceChange::JavaCatalogChanged => {
-                let selected = self.selected_instance_id();
-                let selected = selected.as_deref().and_then(|id| id.parse().ok());
-                if commit.data_root() == service.data_root()
-                    && commit
-                        .instance()
-                        .is_none_or(|instance| Some(instance) == selected)
-                {
-                    self.invalidate_inspection();
-                }
+                self.project_java_commit(commit, service.data_root());
             }
             _ => self.project_profile_commit(event, cx),
         }
         cx.notify();
+    }
+
+    fn project_java_commit(
+        &mut self,
+        commit: InstanceCommitted,
+        root: axlauncher_core::desktop::events::RootScope,
+    ) {
+        let selected = self
+            .instances
+            .selected()
+            .and_then(|entry| entry.profile.id().parse().ok());
+        if commit.data_root() == root
+            && commit
+                .instance()
+                .is_none_or(|instance| Some(instance) == selected)
+        {
+            self.invalidate_inspection();
+        }
     }
 
     fn project_profile_commit(
@@ -119,15 +129,18 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         let id = commit.instance().expect("created profile ID").to_string();
-        if let Some(entry) = self.instances.find_by_id(&id) {
+        let entry = self.instances.find_by_id(&id);
+        if source == InstanceCreation::Modpack
+            && let Some(entry) = entry
+        {
+            self.activity
+                .success(format!("Installed {}", entry.profile.instance.name));
+        }
+        if commit.revision() > self.instances.selected_after
+            && let Some(entry) = entry
+        {
             let directory = entry.directory.clone();
-            if source == InstanceCreation::Modpack {
-                self.activity
-                    .success(format!("Installed {}", entry.profile.instance.name));
-            }
-            if commit.revision() > self.instances.selected_after {
-                self.instances.select(&directory);
-            }
+            self.instances.select(&directory);
         }
         if source == InstanceCreation::Modpack
             && self

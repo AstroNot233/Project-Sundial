@@ -11,7 +11,7 @@ use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventPayload, EventScope,
     PostHook, Registration, ScopedRegistration,
 };
-use axlauncher_ui::{Context, Task};
+use axlauncher_ui::{AsyncApp, Context, Task, WeakEntity};
 use tokio::sync::mpsc;
 
 use super::RootView;
@@ -29,17 +29,24 @@ impl EventSubscription {
         apply: fn(&mut RootView, &EventEnvelope<E>, &mut Context<'_, RootView>),
         cx: &mut Context<'_, RootView>,
     ) -> Self {
-        let (registration, mut updates) = subscribe(events, scope, label, |_| true);
-        let task = cx.spawn(async move |view, cx| {
-            while let Some(event) = updates.recv().await {
-                if view.update(cx, |view, cx| apply(view, &event, cx)).is_err() {
-                    return;
-                }
-            }
-        });
+        let (registration, updates) = subscribe(events, scope, label, |_| true);
+        let task = cx.spawn(async move |view, cx| project_events(view, cx, updates, apply).await);
         Self {
             _task: task,
             _registration: registration,
+        }
+    }
+}
+
+async fn project_events<E: EventPayload + Copy>(
+    view: WeakEntity<RootView>,
+    cx: &mut AsyncApp,
+    mut updates: mpsc::Receiver<EventEnvelope<E>>,
+    apply: fn(&mut RootView, &EventEnvelope<E>, &mut Context<'_, RootView>),
+) {
+    while let Some(event) = updates.recv().await {
+        if view.update(cx, |view, cx| apply(view, &event, cx)).is_err() {
+            return;
         }
     }
 }

@@ -4,10 +4,10 @@
 //! Desktop policy for choosing and registering Java.
 
 use std::collections::BTreeSet;
-use std::fmt;
 use std::path::{Path, PathBuf};
+use std::{fmt, num::NonZeroU16};
 
-use axlauncher_event::ReserveError;
+use axlauncher_event::{EventCategory, EventPayload, LifecyclePhase, ReserveError};
 use axlauncher_launch::{JavaRuntime, SystemJava};
 use axlauncher_state::javas::{self, Javas, JavasError};
 use axlauncher_storage::{DataDir, DataPath};
@@ -15,7 +15,26 @@ use axlauncher_worker::installation::JavaPaths;
 use axlauncher_worker::java_discovery;
 use uuid::Uuid;
 
-use super::instances::{DesktopInstances, InstanceChange};
+use super::{
+    events::{DesktopEvents, RequestCompletion},
+    instances::{DesktopInstances, InstanceChange},
+};
+
+/// A Java catalog request has settled and its private result is ready for the view.
+#[derive(Clone, Copy)]
+pub struct JavaRequestSettled;
+
+impl EventPayload for JavaRequestSettled {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+}
+
+impl JavaRequestSettled {
+    pub fn reserve(events: &DesktopEvents) -> Result<RequestCompletion<Self>, ReserveError> {
+        RequestCompletion::reserve(events, Self)
+    }
+}
 
 /// A recorded runtime outranks the newest discovered runtime for its major.
 #[cfg(test)]

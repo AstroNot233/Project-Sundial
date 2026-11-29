@@ -185,7 +185,7 @@ fn a_profile_override_takes_precedence_even_with_a_different_java_major() {
     java::add(&data, &automatic).unwrap();
     java::add(&data, &selected).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let instances = DesktopInstances::new(data.clone(), &lifecycle.events());
+    let instances = DesktopInstances::new(data, &lifecycle.events());
     java::set_profile_preference(&instances, id, Some(&selected)).unwrap();
     assert_selected_java(&job, &selected);
 
@@ -204,7 +204,7 @@ fn a_missing_profile_java_uses_automatic_selection_until_it_returns() {
     java::add(&data, &fallback).unwrap();
     java::add(&data, &chosen).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let instances = DesktopInstances::new(data.clone(), &lifecycle.events());
+    let instances = DesktopInstances::new(data, &lifecycle.events());
     java::set_profile_preference(&instances, &job.profile_id, Some(&chosen)).unwrap();
     std::fs::remove_file(&chosen).unwrap();
 

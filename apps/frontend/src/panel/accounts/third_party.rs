@@ -17,10 +17,7 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-use super::{
-    AccountSnapshotSlot, AccountsPanel, DesktopAccounts, SignInCancellation,
-    view_state::AccountTask,
-};
+use super::{AccountsPanel, DesktopAccounts, SignInCancellation};
 
 mod operation;
 use operation::run;
@@ -429,7 +426,6 @@ impl AccountsPanel {
         &mut self,
         service: &Arc<DesktopAccounts>,
         result: ResultState,
-        slot: AccountSnapshotSlot,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -443,10 +439,11 @@ impl AccountsPanel {
             Ok(Outcome::Cancelled) => self.close_third_party(window, cx),
             Ok(Outcome::Saved(snapshot)) => {
                 self.close_third_party(window, cx);
-                self.finish_account_change(Some(snapshot), None, slot, cx);
+                self.finish_account_change(Some(snapshot), None, cx);
             }
             Err(error) => self.error = Some(error),
         }
+        self.pending_snapshot = None;
         cx.notify();
     }
 
@@ -454,11 +451,11 @@ impl AccountsPanel {
         view: WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
         service: Arc<DesktopAccounts>,
-        task: AccountTask<ResultState>,
+        task: Task<ResultState>,
     ) {
-        let (result, slot) = task.await;
+        let result = task.await;
         let _ = view.update_in(cx, |view, window, cx| {
-            view.finish_third_party(&service, result, slot, window, cx)
+            view.finish_third_party(&service, result, window, cx)
         });
     }
 }

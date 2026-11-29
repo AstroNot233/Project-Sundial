@@ -156,12 +156,13 @@ impl DesktopLifecycle {
 
 impl Drop for DesktopLifecycle {
     fn drop(&mut self) {
-        if let Some(dispatch) = self.dispatch.take() {
-            dispatch.close();
-            thread::spawn(move || dispatch.drain(|_| {}))
-                .join()
-                .expect("finish desktop event dispatch");
-        }
+        let Some(dispatch) = self.dispatch.take() else {
+            return;
+        };
+        dispatch.close();
+        thread::spawn(move || dispatch.drain(|_| {}))
+            .join()
+            .expect("finish desktop event dispatch");
     }
 }
 

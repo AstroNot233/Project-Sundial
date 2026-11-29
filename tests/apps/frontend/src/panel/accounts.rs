@@ -1,5 +1,13 @@
-use axlauncher_core::desktop::accounts::{AccountId, LauncherAccount};
-use axlauncher_core::desktop::events::DesktopLifecycle;
+use std::{sync::mpsc, time::Duration};
+
+use axlauncher_core::desktop::accounts::{
+    AccountId, AccountSessionApplied, LauncherAccount, root_scope,
+};
+use axlauncher_core::desktop::events::{DesktopLifecycle, RootScope};
+use axlauncher_core::event::{
+    CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
+    Registration,
+};
 
 use super::*;
 
@@ -40,32 +48,23 @@ fn a_saved_offline_player_keeps_its_launcher_scope_at_launch() {
     );
 }
 
+struct Roots(mpsc::Sender<RootScope>);
+
+impl PostHook<AccountSessionApplied> for Roots {
+    async fn after(
+        &self,
+        event: &EventEnvelope<AccountSessionApplied>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        if let AccountSessionApplied::RootChanged { root } = *event.payload() {
+            self.0.send(root).unwrap();
+        }
+        Ok(())
+    }
+}
+
 #[test]
 fn account_root_observes_successful_snapshots_only_for_this_session() {
-    use std::sync::mpsc;
-    use std::time::Duration;
-
-    use axlauncher_core::desktop::accounts::{AccountSessionApplied, root_scope};
-    use axlauncher_core::desktop::events::RootScope;
-    use axlauncher_core::event::{
-        CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
-        Registration,
-    };
-
-    struct Roots(mpsc::Sender<RootScope>);
-    impl PostHook<AccountSessionApplied> for Roots {
-        async fn after(
-            &self,
-            event: &EventEnvelope<AccountSessionApplied>,
-            _: DispatchOutcome,
-        ) -> Result<(), CallbackError> {
-            if let AccountSessionApplied::RootChanged { root } = *event.payload() {
-                self.0.send(root).unwrap();
-            }
-            Ok(())
-        }
-    }
-
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let fixture = tempfile::tempdir().unwrap();

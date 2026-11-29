@@ -63,13 +63,27 @@ async fn profile_publication_and_session_selection_are_isolated_by_root() {
         DesktopInstances::new(data, &events).scope(),
         instances.scope()
     );
+    let (first, original) = create_profiles(&instances);
+    let profile = profile::read(&first).unwrap().unwrap();
+    let marker = axlauncher_storage::Document::Profile.path(&first);
+    let bytes = std::fs::read(&marker).unwrap();
+    apply_selections(&instances, profile.id(), original.id());
+    assert_eq!(std::fs::read(marker).unwrap(), bytes);
+    assert!(instances.delete(&first, original.id()).is_err());
+    bus.shutdown().await;
+    assert_observations(
+        &commits,
+        &session,
+        profile_id(profile.id()),
+        profile_id(original.id()),
+    );
+    assert!(other_commits.try_recv().is_err());
+}
 
+fn create_profiles(instances: &DesktopInstances) -> (PathBuf, Profile) {
     let game = Game::new("1.21.11");
     assert!(instances.create(" ", game.clone()).is_err());
     let first = instances.create("First", game.clone()).unwrap();
-    let profile = profile::read(&first).unwrap().unwrap();
-    let marker = axlauncher_storage::Document::Profile.path(&first);
-    let original = std::fs::read(&marker).unwrap();
     let staged = instances.stage().unwrap();
     let folder = ProfileFolderName::new("imported").unwrap();
     let second = staged
@@ -79,14 +93,16 @@ async fn profile_publication_and_session_selection_are_isolated_by_root() {
             &folder,
         )
         .unwrap();
-    let second = profile::read(&second).unwrap().unwrap();
     let failed = instances.stage().unwrap();
     assert!(
         failed
             .publish_named(Profile::new("Conflict", Some(game)), "1.21.11", &folder)
             .is_err()
     );
+    (first, profile::read(&second).unwrap().unwrap())
+}
 
+fn apply_selections(instances: &DesktopInstances, first: &str, second: &str) {
     assert!(
         instances
             .prepare_selection(None, Some("invalid"), EventOrigin::User)
@@ -94,29 +110,33 @@ async fn profile_publication_and_session_selection_are_isolated_by_root() {
             .is_none()
     );
     instances
-        .prepare_selection(None, Some(profile.id()), EventOrigin::User)
+        .prepare_selection(None, Some(first), EventOrigin::User)
         .unwrap()
         .unwrap()
         .applied();
     assert!(
         instances
-            .prepare_selection(Some(profile.id()), Some(profile.id()), EventOrigin::User)
+            .prepare_selection(Some(first), Some(first), EventOrigin::User)
             .unwrap()
             .is_none()
     );
     let cancelled = instances
-        .prepare_selection(Some(profile.id()), Some(second.id()), EventOrigin::User)
+        .prepare_selection(Some(first), Some(second), EventOrigin::User)
         .unwrap();
     drop(cancelled);
     instances
-        .prepare_selection(Some(profile.id()), Some(second.id()), EventOrigin::User)
+        .prepare_selection(Some(first), Some(second), EventOrigin::User)
         .unwrap()
         .unwrap()
         .applied();
-    assert_eq!(std::fs::read(marker).unwrap(), original);
-    assert!(instances.delete(&first, second.id()).is_err());
-    bus.shutdown().await;
+}
 
+fn assert_observations(
+    commits: &mpsc::Receiver<InstanceCommitted>,
+    session: &mpsc::Receiver<InstanceSessionApplied>,
+    first: Uuid,
+    second: Uuid,
+) {
     let received: Vec<_> = commits
         .try_iter()
         .map(|event| (event.instance(), event.revision(), event.change()))
@@ -125,12 +145,12 @@ async fn profile_publication_and_session_selection_are_isolated_by_root() {
         received,
         [
             (
-                Some(profile_id(profile.id())),
+                Some(first),
                 1,
                 InstanceChange::Created(InstanceCreation::New)
             ),
             (
-                Some(profile_id(second.id())),
+                Some(second),
                 2,
                 InstanceChange::Created(InstanceCreation::Modpack)
             ),
@@ -140,14 +160,7 @@ async fn profile_publication_and_session_selection_are_isolated_by_root() {
         .try_iter()
         .map(InstanceSessionApplied::selected)
         .collect();
-    assert_eq!(
-        selected,
-        [
-            Some(profile_id(profile.id())),
-            Some(profile_id(second.id()))
-        ]
-    );
-    assert!(other_commits.try_recv().is_err());
+    assert_eq!(selected, [Some(first), Some(second)]);
 }
 
 #[tokio::test]

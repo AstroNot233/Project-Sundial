@@ -3,23 +3,22 @@
 
 //! Applies account snapshots after the request's terminal event.
 
-use axlauncher_core::desktop::accounts::{AccountOperation, AccountRequestSettled};
+use axlauncher_core::desktop::accounts::AccountRequestSettled;
 use axlauncher_core::desktop::events::RootScope;
 use axlauncher_ui::{AppContext, Context, Task};
 
 use super::{AccountRootSession, AccountSnapshot, AccountSnapshotSlot, AccountsPanel};
 use crate::panel::event_updates::subscribe;
 
-pub(super) type AccountTask<T> = Task<(T, AccountSnapshotSlot)>;
-
 impl AccountsPanel {
     pub(super) fn run_account_task<T: Send + 'static>(
         &mut self,
         request: impl Future<Output = T> + Send + 'static,
         cx: &mut Context<'_, Self>,
-    ) -> Option<AccountTask<T>> {
+    ) -> Option<Task<T>> {
         let slot = self.check_admission(AccountRootSession::reserve_snapshot(&self.events), cx)?;
-        let operation = self.check_admission(AccountOperation::reserve(&self.events), cx)?;
+        let operation = self.check_admission(AccountRequestSettled::reserve(&self.events), cx)?;
+        self.pending_snapshot = Some(slot);
         let (registration, mut settled) = subscribe(
             &self.events,
             operation.scope(),
@@ -33,7 +32,7 @@ impl AccountsPanel {
                 .recv()
                 .await
                 .expect("live account completion subscription");
-            (task.await, slot)
+            task.await
         }))
     }
 

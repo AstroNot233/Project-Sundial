@@ -156,25 +156,6 @@ impl JavaPanel {
         self.run(Operation::Refresh, cx);
     }
 
-    fn run(&mut self, operation: Operation, cx: &mut Context<'_, Self>) {
-        let refreshing = matches!(operation, Operation::Refresh);
-        let Some(paths) = self.begin(operation.activity()) else {
-            return;
-        };
-        if refreshing {
-            cx.emit(JavaEvent::RefreshStarted);
-        }
-        let root = paths.path(DataPath::Root).to_owned();
-        let events = self.events.clone();
-        let task = cx.background_spawn(async move { operation.run(&paths, &events) });
-        cx.spawn(async move |view, cx| {
-            let outcome = task.await;
-            let _ = view.update(cx, |view, cx| view.finish(&root, outcome, cx));
-        })
-        .detach();
-        cx.notify();
-    }
-
     fn finish(
         &mut self,
         root: &Path,

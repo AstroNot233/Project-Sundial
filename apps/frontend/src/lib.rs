@@ -44,18 +44,18 @@ const WINDOW_MIN_WIDTH: f32 = 720.;
 const WINDOW_MIN_HEIGHT: f32 = 560.;
 const APP_ID: &str = "com.axolotl.axlauncher";
 
-/// What the panel reads once at startup and again on every reload.
+/// Settings and their origin for the selected data directory.
 pub(crate) struct Loaded {
     pub(crate) paths: Option<DataDir>,
     pub(crate) settings: Option<SettingsData>,
     pub(crate) origin: Option<SettingsOrigin>,
-    pub(crate) profiles: ProfileDiscovery,
     pub(crate) notice: Option<String>,
 }
 
 pub(crate) struct Startup {
     pub(crate) palette: Palette,
     pub(crate) loaded: Loaded,
+    pub(crate) profiles: ProfileDiscovery,
     pub(crate) events: DesktopEvents,
 }
 
@@ -75,16 +75,19 @@ impl Startup {
                     paths: None,
                     settings: None,
                     origin: None,
-                    profiles: ProfileDiscovery::default(),
                     notice: Some(error.to_string()),
                 }
             }
         };
+        let profiles = loaded
+            .paths
+            .as_ref()
+            .map_or_else(ProfileDiscovery::default, |paths| {
+                discover(paths.path(DataPath::Profiles))
+            });
         let (storage, account) = match loaded.paths {
             None => (StageStatus::Failed, StageStatus::Unavailable),
-            Some(_) if !loaded.profiles.issues.is_empty() => {
-                (StageStatus::Partial, StageStatus::Deferred)
-            }
+            Some(_) if !profiles.issues.is_empty() => (StageStatus::Partial, StageStatus::Deferred),
             Some(_) => (StageStatus::Ready, StageStatus::Deferred),
         };
         lifecycle.observe(Stage::Storage, storage);
@@ -99,6 +102,7 @@ impl Startup {
         Self {
             palette,
             loaded,
+            profiles,
             events: lifecycle.events(),
         }
     }
@@ -206,7 +210,7 @@ fn open_main_window(cx: &mut kit::App, startup: Startup, lifecycle: &RefCell<Des
     window.expect("failed to open the Axolotl Launcher window");
 }
 
-/// A coherent settings and instance view for the selected directories.
+/// Reads settings before the view adopts the selected directories.
 pub(crate) fn load_at(paths: DataDir) -> Loaded {
     load_paths(paths, |_| ())
 }
@@ -224,13 +228,10 @@ fn load_paths(paths: DataDir, configured: impl FnOnce(StageStatus)) -> Loaded {
         Some(SettingsOrigin::Created | SettingsOrigin::Stored) => StageStatus::Ready,
     });
 
-    let profiles = discover(paths.path(DataPath::Profiles));
-
     Loaded {
         paths: Some(paths),
         settings,
         origin,
-        profiles,
         notice,
     }
 }

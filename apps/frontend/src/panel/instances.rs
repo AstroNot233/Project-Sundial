@@ -199,11 +199,12 @@ impl RootView {
                     return;
                 }
             };
-        if self.instances.select(&directory) {
-            self.instances.selected_after = service.revision();
-            if let Some(event) = event {
-                event.applied();
-            }
+        if !self.instances.select(&directory) {
+            return;
+        }
+        self.instances.selected_after = service.revision();
+        if let Some(event) = event {
+            event.applied();
         }
         cx.notify();
     }

@@ -319,6 +319,7 @@ an explicit selection made after a queued creation. The same subscription
 handles profiles published after modpack installation. Profile settings,
 Java preferences and session selection have typed paths to invalidate launch
 diagnostics.
+The Java panel applies its catalog request result after `JavaRequestSettled`.
 
 Each desktop install attempt has an opaque installation scope and carries the
 instance UUID when the request comes from a saved profile. Core observes

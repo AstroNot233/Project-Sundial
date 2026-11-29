@@ -225,6 +225,18 @@ fn desktop_profile_writes_enter_through_the_observing_core_services() {
 }
 
 fn verify_desktop_event_paths(root: &Path, directory: &Path) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            verify_desktop_event_paths(root, &path);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            verify_desktop_source(root, &path);
+        }
+    }
+}
+
+fn verify_desktop_source(root: &Path, path: &Path) {
     const DIRECT_PATHS: [&str; 12] = [
         "profile::create",
         "StagedProfile",
@@ -239,32 +251,24 @@ fn verify_desktop_event_paths(root: &Path, directory: &Path) {
         "apply_heap_snapshot",
         "DesktopEvents::default",
     ];
-    for entry in fs::read_dir(directory).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            verify_desktop_event_paths(root, &path);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let source = fs::read_to_string(&path).unwrap();
-            for bypass in DIRECT_PATHS {
-                assert!(
-                    !source.contains(bypass),
-                    "{path:?} bypasses Core via {bypass}"
-                );
-            }
-            if source.contains("refresh_for(") {
-                let relative = path.strip_prefix(root).unwrap();
-                assert!(
-                    [
-                        "panel/instances.rs",
-                        "panel/instances/changes.rs",
-                        "panel/instances/actions.rs"
-                    ]
-                    .iter()
-                    .any(|allowed| relative == Path::new(allowed)),
-                    "{path:?} initiates profile discovery outside the committed event handlers"
-                );
-            }
-        }
+    let source = fs::read_to_string(path).unwrap();
+    for bypass in DIRECT_PATHS {
+        assert!(
+            !source.contains(bypass),
+            "{path:?} bypasses Core via {bypass}"
+        );
+    }
+    if source.contains("refresh_for(") {
+        let relative = path.strip_prefix(root).unwrap();
+        assert!(
+            [
+                "panel/instances.rs",
+                "panel/instances/changes.rs",
+                "panel/instances/actions.rs"
+            ]
+            .iter()
+            .any(|allowed| relative == Path::new(allowed)),
+            "{path:?} initiates profile discovery outside the committed event handlers"
+        );
     }
 }

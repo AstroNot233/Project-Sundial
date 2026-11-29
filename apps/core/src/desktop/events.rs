@@ -13,8 +13,8 @@ use std::sync::{
 use std::time::Duration;
 
 use axlauncher_event::{
-    Delivery, EventBus, EventEnvelope, EventMetadata, EventPayload, EventScope, Registration,
-    RegistrationError, Reservation, ReserveError, ScopedRegistration, TraceRecord,
+    Delivery, EventBus, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
+    Registration, RegistrationError, Reservation, ReserveError, ScopedRegistration, TraceRecord,
 };
 use tokio::{
     runtime::Handle,
@@ -138,6 +138,35 @@ impl DesktopEvents {
             )
         };
         waiting.await.map_err(|_| ReserveError::TimedOut)
+    }
+}
+
+/// The reserved terminal event for a desktop request with a private result.
+pub struct RequestCompletion<E> {
+    scope: EventScope,
+    slot: Reservation,
+    settled: E,
+}
+
+impl<E: EventPayload> RequestCompletion<E> {
+    pub(super) fn reserve(events: &DesktopEvents, settled: E) -> Result<Self, ReserveError> {
+        let scope = EventScope::Ui(Uuid::new_v4());
+        Ok(Self {
+            scope,
+            slot: events.try_reserve(scope)?,
+            settled,
+        })
+    }
+
+    pub fn scope(&self) -> EventScope {
+        self.scope
+    }
+
+    pub async fn run<T>(self, request: impl Future<Output = T>) -> T {
+        let result = request.await;
+        let notice = self.slot.envelope(EventOrigin::System, self.settled, None);
+        publish_reserved(self.slot, notice);
+        result
     }
 }
 

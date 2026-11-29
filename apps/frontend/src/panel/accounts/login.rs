@@ -6,13 +6,10 @@
 use std::sync::Arc;
 
 use axlauncher_core::desktop::accounts::{AccountId, Action, LauncherId, Reply, SignInCommit};
-use axlauncher_ui::{AsyncApp, Context, WeakEntity};
+use axlauncher_ui::{AsyncApp, Context, Task, WeakEntity};
 use tokio::sync::mpsc;
 
-use super::{
-    AccountSnapshot, AccountSnapshotSlot, AccountsPanel, DesktopAccounts, SignInCancellation,
-    view_state::AccountTask,
-};
+use super::{AccountSnapshot, AccountsPanel, DesktopAccounts, SignInCancellation};
 
 type LoginResult = Result<Option<AccountSnapshot>, String>;
 
@@ -98,7 +95,6 @@ impl AccountsPanel {
         &mut self,
         service: &Arc<DesktopAccounts>,
         result: LoginResult,
-        slot: AccountSnapshotSlot,
         cx: &mut Context<'_, Self>,
     ) {
         if !self.is_current(service) {
@@ -106,8 +102,8 @@ impl AccountsPanel {
         }
         self.login = None;
         match result {
-            Ok(snapshot) => self.finish_account_change(snapshot, None, slot, cx),
-            Err(error) => self.finish_account_change(None, Some(error), slot, cx),
+            Ok(snapshot) => self.finish_account_change(snapshot, None, cx),
+            Err(error) => self.finish_account_change(None, Some(error), cx),
         }
     }
 
@@ -122,15 +118,13 @@ impl AccountsPanel {
         cx: &mut AsyncApp,
         service: Arc<DesktopAccounts>,
         mut events: mpsc::UnboundedReceiver<Stage>,
-        task: AccountTask<LoginResult>,
+        task: Task<LoginResult>,
     ) {
         while let Some(stage) = events.recv().await {
             let _ = view.update(cx, |view, cx| view.show_sign_in(&service, stage, cx));
         }
-        let (result, slot) = task.await;
-        let _ = view.update(cx, |view, cx| {
-            view.finish_sign_in(&service, result, slot, cx)
-        });
+        let result = task.await;
+        let _ = view.update(cx, |view, cx| view.finish_sign_in(&service, result, cx));
     }
 }
 

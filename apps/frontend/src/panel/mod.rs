@@ -72,16 +72,12 @@ impl RootView {
         let Startup {
             palette: _,
             loaded,
+            profiles,
             events,
         } = startup;
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
-        let profile_creation = Self::new_profile_creation(
-            loaded.paths.is_some(),
-            loaded.settings.as_ref(),
-            window,
-            cx,
-        );
+        let profile_creation = Self::new_profile_creation(&loaded, window, cx);
         cx.subscribe(&player_input, Self::player_changed).detach();
         let (theme, game_language) = loaded
             .settings
@@ -112,7 +108,7 @@ impl RootView {
             player_input,
             accounts,
             profile_creation,
-            instances: instances::InstancesState::new(loaded.profiles),
+            instances: instances::InstancesState::new(profiles),
             java,
             modpack,
             download_debug,
@@ -176,14 +172,14 @@ impl RootView {
     }
 
     fn new_profile_creation(
-        enabled: bool,
-        settings: Option<&SettingsData>,
+        loaded: &Loaded,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<profile_creation::ProfileCreation> {
-        let options = DownloadOptions::from_settings(settings);
-        let form =
-            cx.new(|cx| profile_creation::ProfileCreation::new(enabled, options, window, cx));
+        let options = DownloadOptions::from_settings(loaded.settings.as_ref());
+        let form = cx.new(|cx| {
+            profile_creation::ProfileCreation::new(loaded.paths.is_some(), options, window, cx)
+        });
         cx.subscribe(&form, Self::create_profile).detach();
         form
     }
@@ -307,20 +303,31 @@ impl RootView {
         let name = name.clone();
         let game = game.clone();
         let input = name.clone();
-        let task = cx.background_spawn(async move { instances.create(&input, game) });
+        let task = cx.background_spawn(async move {
+            instances
+                .create(&input, game)
+                .map_err(|error| error.to_string())
+        });
         cx.spawn(async move |view, cx| {
             let result = task.await;
-            let _ = view.update(cx, |view, cx| {
-                match result {
-                    Ok(directory) => view
-                        .activity
-                        .success(format!("Created {name} at {}", directory.display())),
-                    Err(error) => view.activity.error(error.to_string()),
-                }
-                cx.notify();
-            });
+            let _ = view.update(cx, |view, cx| view.show_creation(&name, result, cx));
         })
         .detach();
+    }
+
+    fn show_creation(
+        &mut self,
+        name: &str,
+        result: Result<PathBuf, String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match result {
+            Ok(directory) => self
+                .activity
+                .success(format!("Created {name} at {}", directory.display())),
+            Err(error) => self.activity.error(error),
+        }
+        cx.notify();
     }
 
     fn set_settings(&mut self, settings: Option<SettingsData>, cx: &mut Context<'_, Self>) {
@@ -389,12 +396,13 @@ impl RootView {
             .map(|settings| settings.default_game_language().to_owned())
             .unwrap_or_default();
         self.game_language.set_value(game_language, window, cx);
-        let profiles = if !same_instances && let Some(paths) = self.paths.as_ref() {
-            // An inactive root could have received a commit before the subscription was bound.
-            axlauncher_core::state::profile::discover(paths.path(DataPath::Profiles))
-        } else {
-            loaded.profiles
-        };
+        // Load only after binding the subscription so commits on the new root
+        // appear in this snapshot or in a subsequent notification.
+        let profiles = self
+            .paths
+            .as_ref()
+            .map(|paths| axlauncher_core::state::profile::discover(paths.path(DataPath::Profiles)))
+            .unwrap_or_default();
         self.instances.replace(profiles, same_instances);
         self.record_loaded_selection(previous_selection.as_deref());
         self.invalidate_inspection();

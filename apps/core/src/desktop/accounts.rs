@@ -14,7 +14,7 @@ use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::{DesktopAccounts as Worker, ObserveCommit};
 use uuid::Uuid;
 
-use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
+use super::events::{DesktopEvents, RequestCompletion, RootEvents, RootScope, publish_reserved};
 
 pub use axlauncher_worker::accounts::{
     Account, AccountCommit, AccountId, AccountKey, AccountSnapshot, Action, Change, ChoiceId,
@@ -159,9 +159,9 @@ impl DesktopAccounts {
     }
 
     async fn commit_receipt(&self) -> Result<ObserveCommit, ReserveError> {
-        let order = self.events.order_account_commits(&self.root).await?;
         let scope = self.root().event_scope();
         let slot = self.events.reserve(scope)?;
+        let order = self.events.order_account_commits(&self.root).await?;
         Ok(Box::new(move |commit| {
             let event = slot.envelope(EventOrigin::User, AccountCommitted(commit), None);
             publish_reserved(slot, event);
@@ -227,32 +227,9 @@ impl EventPayload for AccountRequestSettled {
     const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
 }
 
-/// A reservation for one account request's terminal view notification.
-pub struct AccountOperation {
-    scope: EventScope,
-    slot: Reservation,
-}
-
-impl AccountOperation {
-    pub fn reserve(events: &DesktopEvents) -> Result<Self, ReserveError> {
-        let scope = EventScope::Ui(Uuid::new_v4());
-        Ok(Self {
-            scope,
-            slot: events.try_reserve(scope)?,
-        })
-    }
-
-    pub fn scope(&self) -> EventScope {
-        self.scope
-    }
-
-    pub async fn run<T>(self, request: impl Future<Output = T>) -> T {
-        let result = request.await;
-        let notice = self
-            .slot
-            .envelope(EventOrigin::System, AccountRequestSettled, None);
-        publish_reserved(self.slot, notice);
-        result
+impl AccountRequestSettled {
+    pub fn reserve(events: &DesktopEvents) -> Result<RequestCompletion<Self>, ReserveError> {
+        RequestCompletion::reserve(events, Self)
     }
 }
 

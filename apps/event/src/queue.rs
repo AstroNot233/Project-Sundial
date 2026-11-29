@@ -124,11 +124,9 @@ impl Queue {
         let lane = self.lanes.get_mut(&scope).expect("running scope lane");
         let next = lane.waiting.pop_front();
         lane.active = next.as_ref().map(Job::metadata);
-        if next.is_none() {
-            lane.running = false;
-            if lane.reserved == 0 {
-                self.lanes.remove(&scope);
-            }
+        lane.running = next.is_some();
+        if !lane.running && lane.reserved == 0 {
+            self.lanes.remove(&scope);
         }
         next
     }

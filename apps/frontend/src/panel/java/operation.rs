@@ -7,8 +7,12 @@ use std::path::PathBuf;
 
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::instances::DesktopInstances;
-use axlauncher_core::desktop::java::{self, JavaCatalog};
-use axlauncher_core::storage::DataDir;
+use axlauncher_core::desktop::java::{self, JavaCatalog, JavaRequestSettled};
+use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_ui::{AppContext, Context};
+
+use super::{JavaEvent, JavaPanel};
+use crate::panel::event_updates::subscribe;
 
 pub(super) enum Activity {
     Loading,
@@ -106,6 +110,50 @@ impl Operation {
                 "Java settings were saved. Reload the launcher data to see them. {error}"
             ))
         })
+    }
+}
+
+impl JavaPanel {
+    pub(super) fn run(&mut self, operation: Operation, cx: &mut Context<'_, Self>) {
+        let refreshing = matches!(operation, Operation::Refresh);
+        let Some(paths) = self.begin(operation.activity()) else {
+            return;
+        };
+        let root = paths.path(DataPath::Root).to_owned();
+        let completion = match JavaRequestSettled::reserve(&self.events) {
+            Ok(completion) => completion,
+            Err(error) => {
+                self.finish(
+                    &root,
+                    Err(OperationError::LoadOrSave(error.to_string())),
+                    cx,
+                );
+                return;
+            }
+        };
+        let (registration, mut settled) = subscribe(
+            &self.events,
+            completion.scope(),
+            "java-request-settled",
+            |_: &JavaRequestSettled| true,
+        );
+        if refreshing {
+            cx.emit(JavaEvent::RefreshStarted);
+        }
+        let events = self.events.clone();
+        let task =
+            cx.background_spawn(completion.run(async move { operation.run(&paths, &events) }));
+        cx.spawn(async move |view, cx| {
+            let _registration = registration;
+            settled
+                .recv()
+                .await
+                .expect("live Java completion subscription");
+            let outcome = task.await;
+            let _ = view.update(cx, |view, cx| view.finish(&root, outcome, cx));
+        })
+        .detach();
+        cx.notify();
     }
 }
 
