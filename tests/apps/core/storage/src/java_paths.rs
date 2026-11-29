@@ -1,4 +1,6 @@
-use super::{Disks, Path, PathBuf, WindowsJavaPaths, fixed_drive_root};
+use std::path::{Path, PathBuf};
+
+use super::{WindowsJavaPaths, fixed_drive_root};
 
 #[test]
 fn windows_disk_probe_finds_the_system_drive() {
@@ -15,15 +17,29 @@ fn windows_disk_probe_finds_the_system_drive() {
 }
 
 #[test]
-fn only_non_removable_drive_letter_roots_seed_discovery() {
-    let fixed_root = Path::new(r"D:\");
-    assert_eq!(
-        fixed_drive_root(fixed_root, false).as_deref(),
-        Some(fixed_root)
-    );
-    assert_eq!(fixed_drive_root(fixed_root, true), None);
+fn rejects_paths_that_are_not_absolute_drive_letter_roots() {
     for other in [r"D:", r"D:\mount", r"\", r"\\server\share\"] {
-        assert_eq!(fixed_drive_root(Path::new(other), false), None);
+        assert_eq!(fixed_drive_root(PathBuf::from(other), false), None);
+    }
+}
+
+#[test]
+fn removable_mounts_do_not_seed_windows_java_discovery() {
+    let fixed = Path::new(r"D:\");
+    let removable = Path::new(r"E:\");
+    let paths = WindowsJavaPaths::discover_with(|refresh| {
+        assert!(refresh.kind(), "disk kind refresh must be enabled");
+        assert!(!refresh.storage());
+        assert!(!refresh.io_usage());
+        Ok([
+            (fixed.to_path_buf(), false),
+            (removable.to_path_buf(), true),
+        ])
+    });
+    assert_eq!(paths.drives, [fixed.to_path_buf()]);
+    for directory in ["Program Files", "Program Files (x86)"] {
+        assert!(paths.exploration_roots.contains(&fixed.join(directory)));
+        assert!(!paths.exploration_roots.contains(&removable.join(directory)));
     }
 }
 
@@ -31,8 +47,8 @@ fn only_non_removable_drive_letter_roots_seed_discovery() {
 fn missing_drives_preserve_other_discovery_locations() {
     let working_directory = std::env::current_dir().unwrap();
     let home = dirs::home_dir().expect("Windows home directory");
-    for disks in [Err(sysinfo::Error::Unsupported), Disks::new()] {
-        let paths = WindowsJavaPaths::from_disks(disks);
+    for mounts in [Err(sysinfo::Error::Unsupported), Ok([])] {
+        let paths = WindowsJavaPaths::discover_with(|_| mounts);
         assert!(paths.drives.is_empty());
         assert_eq!(
             paths.working_directory.as_deref(),

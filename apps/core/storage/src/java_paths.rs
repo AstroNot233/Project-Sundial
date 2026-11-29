@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 #[cfg(windows)]
-use std::path::{Component, Path, Prefix};
+use std::path::{Component, Prefix};
 
 #[cfg(windows)]
 use sysinfo::{DiskRefreshKind, Disks};
@@ -57,16 +57,24 @@ pub struct WindowsJavaPaths {
 impl WindowsJavaPaths {
     /// Probes known Java locations even when fixed-drive enumeration is unavailable.
     pub fn discover() -> Self {
-        Self::from_disks(Disks::new_with_refreshed_list_specifics(
-            DiskRefreshKind::nothing(),
-        ))
+        Self::discover_with(|refresh| {
+            let disks = Vec::from(Disks::new_with_refreshed_list_specifics(refresh)?);
+            Ok(disks
+                .into_iter()
+                .map(|disk| (disk.mount_point().to_path_buf(), disk.is_removable())))
+        })
     }
 
-    fn from_disks(disks: Result<Disks, sysinfo::Error>) -> Self {
-        let drives = match disks {
-            Ok(disks) => disks
-                .iter()
-                .filter_map(|disk| fixed_drive_root(disk.mount_point(), disk.is_removable()))
+    fn discover_with<Mounts>(
+        probe: impl FnOnce(DiskRefreshKind) -> Result<Mounts, sysinfo::Error>,
+    ) -> Self
+    where
+        Mounts: IntoIterator<Item = (PathBuf, bool)>,
+    {
+        let drives = match probe(DiskRefreshKind::nothing().with_kind()) {
+            Ok(mounts) => mounts
+                .into_iter()
+                .filter_map(|(path, removable)| fixed_drive_root(path, removable))
                 .collect(),
             Err(_) => Vec::new(),
         };
@@ -81,7 +89,7 @@ impl WindowsJavaPaths {
 }
 
 #[cfg(windows)]
-fn fixed_drive_root(path: &Path, removable: bool) -> Option<PathBuf> {
+fn fixed_drive_root(path: PathBuf, removable: bool) -> Option<PathBuf> {
     (!removable
         && path.is_absolute()
         && path.parent().is_none()
@@ -89,7 +97,7 @@ fn fixed_drive_root(path: &Path, removable: bool) -> Option<PathBuf> {
             path.components().next(),
             Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
         ))
-    .then(|| path.to_path_buf())
+    .then_some(path)
 }
 
 /// Locations explored for Windows Java installations by directory name.
