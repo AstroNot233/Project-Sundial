@@ -12,7 +12,11 @@ fn a_saved_offline_player_does_not_bypass_account_resolution() {
     use crate::desktop::accounts::{AccountId, LauncherId};
 
     let root = tempfile::tempdir().unwrap();
-    let service = DesktopAccounts::new(DataDir::isolated(root.path()).unwrap());
+    let service = crate::desktop::accounts::for_root(
+        DataDir::isolated(root.path()).unwrap(),
+        &crate::desktop::events::DesktopEvents::default(),
+        crate::desktop::accounts::AccountScope::default(),
+    );
     let key = AccountKey::new(
         LauncherId::new("ac623055-ddf7-4b0c-bf84-add27126654f".parse().unwrap()),
         AccountId::Offline("b50ad385-829d-3141-a216-7e7d7539ba7f".parse().unwrap()),

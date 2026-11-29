@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 pub(crate) use axlauncher_core::desktop::accounts::DesktopAccounts;
 use axlauncher_core::desktop::accounts::{
-    Account, AccountSnapshot, Change, LauncherId, SignInCommit,
+    Account, AccountScope, AccountSnapshot, Change, LauncherId, SignInCommit, for_root,
 };
+use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::{launching::Player, sources::fallen_proxy};
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::launch_accounts;
@@ -45,6 +46,7 @@ impl Drop for SignInCancellation {
 
 pub(super) struct AccountsPanel {
     service: Option<Arc<DesktopAccounts>>,
+    events: DesktopEvents,
     offline_player: Entity<InputState>,
     proxy: Option<ServiceHost>,
     snapshot: Option<AccountSnapshot>,
@@ -69,6 +71,7 @@ impl AccountsPanel {
         paths: Option<&DataDir>,
         offline_player: Entity<InputState>,
         settings: Option<&SettingsData>,
+        events: DesktopEvents,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -86,7 +89,8 @@ impl AccountsPanel {
         cx.observe(&offline_player, |_, _, cx| cx.notify()).detach();
         let third_party = third_party::Form::new(window, cx, Self::third_party_input);
         let mut panel = Self {
-            service: service(paths),
+            service: account_service(paths, &events),
+            events,
             offline_player,
             proxy: fallen_proxy(settings),
             snapshot: None,
@@ -125,7 +129,7 @@ impl AccountsPanel {
         if let Some(service) = &self.service {
             service.close();
         }
-        self.service = service(paths);
+        self.service = account_service(paths, &self.events);
         self.snapshot = None;
         self.error = None;
         self.working = false;
@@ -417,10 +421,6 @@ impl AccountsPanel {
     }
 }
 
-fn service(paths: Option<&DataDir>) -> Option<Arc<DesktopAccounts>> {
-    paths.cloned().map(DesktopAccounts::new)
-}
-
 fn launch_player(
     snapshot: Option<&AccountSnapshot>,
     service: Option<&Arc<DesktopAccounts>>,
@@ -435,6 +435,15 @@ fn launch_player(
         },
         None => Player::Offline(temporary()),
     }
+}
+
+fn account_service(
+    paths: Option<&DataDir>,
+    events: &DesktopEvents,
+) -> Option<Arc<DesktopAccounts>> {
+    paths
+        .cloned()
+        .map(|data| for_root(data, events, AccountScope::default()))
 }
 
 use Change as AccountAction;

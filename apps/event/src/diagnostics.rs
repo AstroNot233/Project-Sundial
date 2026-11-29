@@ -1,6 +1,9 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU8;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::mpsc::{self, Receiver, Sender, error::TrySendError};
 
 use crate::contract::EventMetadata;
 
@@ -77,33 +80,105 @@ pub struct TraceRecord {
     pub outcome: TraceOutcome,
 }
 
+/// A bounded stream of failures independent of the recent event trace.
+pub struct Diagnostics {
+    receiver: Receiver<TraceRecord>,
+    missed: Arc<AtomicUsize>,
+}
+
+impl Diagnostics {
+    pub async fn recv(&mut self) -> Option<TraceRecord> {
+        self.receiver.recv().await
+    }
+
+    /// Failure records omitted when the diagnostic stream was full.
+    pub fn missed(&self) -> usize {
+        self.missed.load(Ordering::Relaxed)
+    }
+}
+
+pub(crate) struct DiagnosticSender {
+    sender: Sender<TraceRecord>,
+    missed: Arc<AtomicUsize>,
+}
+
+impl DiagnosticSender {
+    pub(crate) fn new(capacity: usize) -> (Self, Diagnostics) {
+        let (sender, receiver) = mpsc::channel(capacity.min(tokio::sync::Semaphore::MAX_PERMITS));
+        let missed = Arc::new(AtomicUsize::new(0));
+        (
+            Self {
+                sender,
+                missed: Arc::clone(&missed),
+            },
+            Diagnostics { receiver, missed },
+        )
+    }
+
+    fn report(&self, record: TraceRecord) {
+        if matches!(self.sender.try_send(record), Err(TrySendError::Full(_))) {
+            self.missed.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl TraceOutcome {
+    fn is_failure(self) -> bool {
+        matches!(
+            self,
+            Self::CallbackFailed(_)
+                | Self::Interrupted
+                | Self::Rejected(PublishRejection::ScopeFull | PublishRejection::ActiveScopesFull)
+        )
+    }
+}
+
 pub(crate) struct Trace {
     capacity: usize,
-    records: Mutex<VecDeque<TraceRecord>>,
+    state: Mutex<TraceState>,
+}
+
+struct TraceState {
+    records: VecDeque<TraceRecord>,
+    diagnostics: Option<DiagnosticSender>,
 }
 
 impl Trace {
-    pub(crate) fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize, diagnostics: Option<DiagnosticSender>) -> Self {
         Self {
             capacity,
-            records: Mutex::new(VecDeque::new()),
+            state: Mutex::new(TraceState {
+                records: VecDeque::new(),
+                diagnostics,
+            }),
         }
     }
 
     pub(crate) fn record(&self, event: EventMetadata, outcome: TraceOutcome) {
-        let mut records = self.records.lock().expect("trace mutex");
-        if records.len() == self.capacity {
-            records.pop_front();
+        let record = TraceRecord { event, outcome };
+        let mut state = self.state.lock().expect("trace mutex");
+        if state.records.len() == self.capacity {
+            state.records.pop_front();
         }
-        records.push_back(TraceRecord { event, outcome });
+        state.records.push_back(record);
+        if outcome.is_failure()
+            && let Some(diagnostics) = &state.diagnostics
+        {
+            diagnostics.report(record);
+        }
     }
 
     pub(crate) fn snapshot(&self) -> Vec<TraceRecord> {
-        self.records
+        self.state
             .lock()
             .expect("trace mutex")
+            .records
             .iter()
             .copied()
             .collect()
+    }
+
+    pub(crate) fn finish_diagnostics(&self) {
+        drop(self.state.lock().expect("trace mutex").diagnostics.take());
     }
 }

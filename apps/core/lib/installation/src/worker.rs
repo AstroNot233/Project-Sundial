@@ -50,6 +50,17 @@ impl Relay {
         let _ = self.reply.send(Reply::Progress(progress));
     }
 
+    fn cancelled(&self) {
+        let _ = self.reply.send(Reply::Cancelled);
+    }
+
+    fn loader_error(&self, error: loader::LoaderInstallError) -> String {
+        if matches!(error, loader::LoaderInstallError::Cancelled) {
+            self.cancelled();
+        }
+        error.to_string()
+    }
+
     async fn register(&self, executable: PathBuf, major: u32) -> Result<JavaPaths, String> {
         self.callbacks
             .request::<Result<JavaPaths, String>>(|callback| {
@@ -186,6 +197,7 @@ impl Install<'_> {
         let installed = match operation.install_cancellable(self.cancel, report).await {
             Err(loader::LoaderInstallError::Java { required }) => {
                 let refreshed = self.provision(required).await?;
+                let _ = self.relay.reply.send(Reply::RetryingAfterJava);
                 loader::InstallRequest {
                     java: &refreshed,
                     ..operation
@@ -195,7 +207,7 @@ impl Install<'_> {
             }
             result => result,
         }
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| self.relay.loader_error(error))?;
         Ok(installed.version_id)
     }
 
@@ -229,7 +241,10 @@ impl Install<'_> {
     ) -> Result<T, String> {
         tokio::select! {
             biased;
-            () = self.cancel.cancelled() => Err("Installation cancelled.".into()),
+            () = self.cancel.cancelled() => {
+                self.relay.cancelled();
+                Err("Installation cancelled.".into())
+            }
             result = operation => result,
         }
     }

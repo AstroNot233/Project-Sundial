@@ -6,7 +6,10 @@ use tokio::runtime::Handle;
 use tokio::sync::{Notify, oneshot};
 
 use crate::contract::{EventEnvelope, EventPayload, EventScope};
-use crate::diagnostics::{DispatchReport, PublishRejection, Trace, TraceOutcome, TraceRecord};
+use crate::diagnostics::{
+    DiagnosticSender, Diagnostics, DispatchReport, PublishRejection, Trace, TraceOutcome,
+    TraceRecord,
+};
 use crate::dispatch::Job;
 use crate::queue::Queue;
 use crate::registration::Registration;
@@ -117,6 +120,17 @@ pub struct EventBus {
 impl EventBus {
     /// Starts with the callbacks linked through the compile-time inventory.
     pub fn new(config: BusConfig) -> Result<Self, StartError> {
+        Self::start(config, None)
+    }
+
+    /// Provides live failure diagnostics while retaining the usual recent trace.
+    pub fn with_diagnostics(config: BusConfig) -> Result<(Self, Diagnostics), StartError> {
+        let (sender, diagnostics) = DiagnosticSender::new(config.trace_capacity.get());
+        let bus = Self::start(config, Some(sender))?;
+        Ok((bus, diagnostics))
+    }
+
+    fn start(config: BusConfig, diagnostics: Option<DiagnosticSender>) -> Result<Self, StartError> {
         let runtime = Handle::try_current().map_err(|_| StartError::NoRuntime)?;
         let registry = Registry::from_inventory()?;
         Ok(Self {
@@ -128,7 +142,7 @@ impl EventBus {
                     config.queued_per_scope.get(),
                     config.deduplication_window.get(),
                 )),
-                trace: Trace::new(config.trace_capacity.get()),
+                trace: Trace::new(config.trace_capacity.get(), diagnostics),
                 attempts: config.handler_attempts,
                 drained: Notify::new(),
             }),
@@ -148,10 +162,33 @@ impl EventBus {
         &self,
         event: EventEnvelope<E>,
     ) -> Result<Delivery, PublishError<E>> {
+        self.admit(event, false)
+    }
+
+    /// Admits one final event and closes admission atomically.
+    ///
+    /// The shutdown notification has a reserved slot even at normal capacity.
+    /// Already admitted events keep their places in their scope queues.
+    pub fn close_with<E: EventPayload>(
+        &self,
+        event: EventEnvelope<E>,
+    ) -> Result<Delivery, PublishError<E>> {
+        self.admit(event, true)
+    }
+
+    fn admit<E: EventPayload>(
+        &self,
+        event: EventEnvelope<E>,
+        final_event: bool,
+    ) -> Result<Delivery, PublishError<E>> {
         let metadata = *event.metadata();
         let mut queue = self.shared.queue();
-        if let Err(reason) = queue.check(metadata) {
-            drop(queue);
+        let eligibility = if final_event {
+            queue.check_id(metadata)
+        } else {
+            queue.check(metadata)
+        };
+        if let Err(reason) = eligibility {
             self.shared
                 .trace
                 .record(metadata, TraceOutcome::Rejected(reason));
@@ -162,6 +199,9 @@ impl EventBus {
         }
         let (sender, receipt) = oneshot::channel();
         let start_runner = queue.push(Job::new(event, sender));
+        if final_event {
+            queue.close();
+        }
         drop(queue);
         if start_runner {
             let runner = Runner {
@@ -191,6 +231,7 @@ impl EventBus {
             notified.await;
             notified = self.shared.drained.notified();
         }
+        self.shared.trace.finish_diagnostics();
     }
 }
 

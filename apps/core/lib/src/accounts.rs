@@ -276,6 +276,20 @@ pub enum Change {
     Remove(AccountKey),
 }
 
+/// A credential-free mutation that the account worker committed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CommittedChange {
+    LauncherCreated(LauncherId),
+    LauncherSelected(LauncherId),
+    OfflineAdded(AccountKey),
+    MinecraftSelected {
+        launcher: LauncherId,
+        selected: Option<AccountId>,
+    },
+    SignedIn(AccountKey),
+    Removed(AccountKey),
+}
+
 #[derive(Serialize, Deserialize)]
 pub enum Action {
     Change(Change),
@@ -327,6 +341,7 @@ pub enum Reply {
         snapshot: AccountSnapshot,
         notice: Option<String>,
     },
+    Committed(CommittedChange),
     Browser {
         url: String,
     },

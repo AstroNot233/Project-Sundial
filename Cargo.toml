@@ -126,6 +126,7 @@ axlauncher_core = { path = "apps/core" }
 axlauncher_domain = { path = "apps/core/domain" }
 axlauncher_download_engine = { path = "apps/core/lib/download_engine" }
 axlauncher_download_spi = { path = "apps/core/spi/download" }
+axlauncher_event = { path = "apps/event" }
 axlauncher_frontend = { path = "apps/frontend" }
 axlauncher_install = { path = "apps/core/install" }
 axlauncher_install_runtime = { path = "apps/core/lib/installation" }

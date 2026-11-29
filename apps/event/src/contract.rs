@@ -30,6 +30,7 @@ pub enum LifecyclePhase {
     Completed,
     Failed,
     Cancelled,
+    Observed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,6 +51,7 @@ pub enum EventScope {
     Root(Uuid),
     Launcher(Uuid),
     Instance(Uuid),
+    Installation(Uuid),
     Worker(Uuid),
     Ui(Uuid),
     System,
@@ -62,6 +64,7 @@ impl EventScope {
             Self::Root(_) => ScopeKind::Root,
             Self::Launcher(_) => ScopeKind::Launcher,
             Self::Instance(_) => ScopeKind::Instance,
+            Self::Installation(_) => ScopeKind::Installation,
             Self::Worker(_) => ScopeKind::Worker,
             Self::Ui(_) => ScopeKind::Ui,
             Self::System => ScopeKind::System,
@@ -75,6 +78,7 @@ pub enum ScopeKind {
     Root,
     Launcher,
     Instance,
+    Installation,
     Worker,
     Ui,
     System,

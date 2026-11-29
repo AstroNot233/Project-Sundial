@@ -6,7 +6,8 @@ category, phase and nonzero schema version for each Rust payload type.
 `EventEnvelope::caused_by` takes a new scope and copies the cause's correlation
 ID into the new envelope. Scope keys use variants and opaque UUIDs. Rust type
 identity selects callbacks. The type name in diagnostics is a compile-time
-label for this process.
+label for this process. `Observed` classifies a payload whose typed state
+describes one of several stages or outcomes.
 
 ## Registration and dispatch
 
@@ -59,8 +60,11 @@ it can be accepted again. The queue, window and trace live for this bus
 instance. Process termination discards them.
 
 `Delivery::wait` reports the dispatch outcome. Dropping the receipt leaves
-delivery running. `close` stops new admission and `shutdown` waits for the
-active scopes to drain. Runtime termination interrupts pending receipts.
+delivery running. `close` stops new admission. `close_with` reserves one
+additional slot for a final event and stops admission atomically, even when
+the regular limits are reached. It preserves FIFO within the final event's
+scope. `shutdown` waits for all active scopes to drain. Runtime termination
+interrupts pending receipts.
 Callbacks may enqueue follow-up events. Await their receipts and bus shutdown
 outside callbacks to avoid waiting on the current dispatch.
 
@@ -72,8 +76,16 @@ dispatches. A failed attempt with `will_retry == false` or a rejected event
 with a capacity error is a terminal failure in the ring. Old entries are
 evicted at capacity (1,024 by default).
 
+`EventBus::with_diagnostics` also returns a bounded stream of callback failures,
+capacity rejections and interrupted events. Successes do not occupy its slots.
+Consume the stream during the session. `shutdown` closes it after draining the
+bus, and `missed` counts records omitted when the stream was full.
+
 Use credential-free payloads, opaque scope IDs and source-level callback
 labels. The envelope's `Debug` output and the trace contain only metadata and
 typed outcomes. The bus emits no logs and discards callback error and panic
 details. The process panic hook runs before an unwind is caught, so callback
 panic messages must also be credential-free.
+
+The desktop integration and its account and installation observation points
+are described in the [crate ownership guide](../../.agents/docs/crates.md#desktop-lifecycle-and-domain-observations).

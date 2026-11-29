@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 
 use axlauncher_download_spi::DownloadJob;
 use axlauncher_storage::{DataDir, DataPath, Directory, Document};
-use axlauncher_worker::accounts::{
-    AccountSnapshot, Action, Change, Command, Identity, Method, Reply,
-};
+use axlauncher_worker::accounts::{Action, Change, Command, Identity, Method, Reply};
 use axlauncher_worker::downloads::{Route, Transfer};
 use axlauncher_worker::{Event, Images, Request, Service};
 
+#[path = "embedded_workers/accounts.rs"]
+mod accounts;
 #[path = "embedded_workers/installation.rs"]
 mod installation;
 #[path = "embedded_workers/java_discovery.rs"]
@@ -25,6 +25,8 @@ mod modrinth;
 mod settings;
 #[path = "../apps/core/lib/installation/tests/stand_in.rs"]
 mod stand_in;
+
+use accounts::{account_snapshot, assert_account, assert_added};
 
 const DEADLINE: Duration = Duration::from_secs(15);
 static IMAGES: OnceLock<Images> = OnceLock::new();
@@ -196,7 +198,7 @@ fn account_worker_never_reuses_sessions_across_data_roots() {
             uuid: String::new(),
         }),
     );
-    run(assert_account(&mut add));
+    run(assert_added(&mut add, launcher));
 
     let other = DataDir::isolated(fixture.root.path().join("other profile")).unwrap();
     let action = || {
@@ -249,31 +251,6 @@ fn mismatched_worker_image_is_refused_and_removed() {
             .path(fixture.data.path(DataPath::Root))
             .exists()
     );
-}
-
-async fn assert_account(read: &mut Request<Reply>) {
-    let Some(Event::Reply(Reply::Snapshot { snapshot, notice })) = read.next().await else {
-        panic!("expected account snapshot");
-    };
-    assert!(notice.is_none());
-    assert_eq!(snapshot.iter().len(), 1);
-    assert_eq!(snapshot.selected().unwrap().name(), "Notch");
-    finish(read).await.unwrap();
-}
-
-fn account_snapshot(fixture: &Fixture, worker: &Service<Reply>) -> AccountSnapshot {
-    let mut read = fixture.account(worker, Action::Change(Change::Read));
-    run(async {
-        let Some(Event::Reply(Reply::Snapshot {
-            snapshot,
-            notice: None,
-        })) = read.next().await
-        else {
-            panic!("expected account snapshot");
-        };
-        finish(&mut read).await.unwrap();
-        snapshot
-    })
 }
 
 #[test]

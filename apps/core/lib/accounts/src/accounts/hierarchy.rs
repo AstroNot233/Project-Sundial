@@ -103,7 +103,7 @@ impl DeviceRootUser {
             .ok_or(AccountError::MissingLauncher)
     }
 
-    pub(super) fn create_launcher(&mut self, name: &str) -> Result<(), AccountError> {
+    pub(super) fn create_launcher(&mut self, name: &str) -> Result<LauncherId, AccountError> {
         let name = name.trim();
         if !(1..=MAX_LAUNCHER_NAME_LENGTH).contains(&name.chars().count())
             || name.chars().any(char::is_control)
@@ -117,20 +117,22 @@ impl DeviceRootUser {
         {
             return Err(AccountError::DuplicateLauncherName);
         }
-        self.insert_launcher(Some(name.to_owned()));
-        Ok(())
+        Ok(self.insert_launcher(Some(name.to_owned())))
     }
 
-    fn insert_launcher(&mut self, name: Option<String>) {
+    fn insert_launcher(&mut self, name: Option<String>) -> LauncherId {
         let launcher = LauncherAccount::new(name);
-        self.selected_launcher = Some(launcher.id());
+        let id = launcher.id();
+        self.selected_launcher = Some(id);
         self.launcher_accounts.push(launcher);
+        id
     }
 
-    pub(super) fn select_launcher(&mut self, id: LauncherId) -> Result<(), AccountError> {
+    pub(super) fn select_launcher(&mut self, id: LauncherId) -> Result<bool, AccountError> {
         self.launcher(id)?;
+        let changed = self.selected_launcher != Some(id);
         self.selected_launcher = Some(id);
-        Ok(())
+        Ok(changed)
     }
 
     pub(super) fn find(&self, key: AccountKey) -> Result<&McAccount, AccountError> {
@@ -272,21 +274,23 @@ impl LauncherAccount {
             .ok_or(AccountError::Missing)
     }
 
-    pub(super) fn add_offline(&mut self, account: McAccount) -> Result<(), AccountError> {
+    pub(super) fn add_offline(&mut self, account: McAccount) -> Result<AccountId, AccountError> {
         if self.find(account.id).is_ok() {
             return Err(AccountError::Duplicate);
         }
-        self.selected = Some(account.id);
+        let id = account.id;
+        self.selected = Some(id);
         self.mc_accounts.push(account);
-        Ok(())
+        Ok(id)
     }
 
-    pub(super) fn select(&mut self, id: Option<AccountId>) -> Result<(), AccountError> {
+    pub(super) fn select(&mut self, id: Option<AccountId>) -> Result<bool, AccountError> {
         if let Some(id) = id {
             self.find(id)?;
         }
+        let changed = self.selected != id;
         self.selected = id;
-        Ok(())
+        Ok(changed)
     }
 
     fn remove(&mut self, id: AccountId) -> Result<Option<CredentialRef>, AccountError> {

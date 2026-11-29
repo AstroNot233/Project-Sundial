@@ -112,6 +112,52 @@ async fn retired_lanes_free_capacity_and_rejected_events_keep_their_identity() {
     assert_eq!(bus.trace()[0].event.id, id);
 }
 
+#[tokio::test]
+async fn shutdown_admits_one_final_event_even_when_queues_are_full() {
+    let limit = NonZeroUsize::MIN;
+    for final_scope in [scope(1), EventScope::System] {
+        let bus =
+            EventBus::new(BusConfig::new(limit, limit, limit, limit, NonZeroU8::MIN)).unwrap();
+        let busy = scope(1);
+        let first = bus.try_publish(event(busy, 1)).unwrap();
+        let final_event = bus.close_with(event(final_scope, 2)).unwrap();
+        assert_eq!(
+            bus.close_with(event(final_scope, 3)).unwrap_err().reason(),
+            PublishRejection::Closed
+        );
+        bus.shutdown().await;
+        finish(first).await;
+        finish(final_event).await;
+    }
+}
+
+#[tokio::test]
+async fn live_diagnostics_keep_early_failures_and_count_their_own_overflow() {
+    let limit = NonZeroUsize::MIN;
+    let config = BusConfig::new(limit, limit, limit, limit, NonZeroU8::MIN);
+    let (bus, mut diagnostics) = EventBus::with_diagnostics(config).unwrap();
+    let handler = bus
+        .register(
+            scope(1),
+            handler("fails", 0, |_, _| Err(CallbackError::Permanent)),
+        )
+        .unwrap();
+    let first = event(scope(1), 1);
+    let id = first.metadata().id;
+    finish(bus.try_publish(first).unwrap()).await;
+    finish(bus.try_publish(event(scope(1), 2)).unwrap()).await;
+    drop(handler);
+    finish(bus.try_publish(event(scope(1), 3)).unwrap()).await;
+    assert!(bus.trace().iter().all(|record| record.event.id != id));
+
+    bus.shutdown().await;
+    let record = diagnostics.recv().await.unwrap();
+    assert_eq!(record.event.id, id);
+    assert!(matches!(record.outcome, TraceOutcome::CallbackFailed(_)));
+    assert!(diagnostics.recv().await.is_none());
+    assert_eq!(diagnostics.missed(), 1);
+}
+
 #[test]
 fn runtime_shutdown_interrupts_active_and_queued_deliveries() {
     let runtime = tokio::runtime::Builder::new_current_thread()

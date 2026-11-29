@@ -29,7 +29,11 @@ fn a_saved_offline_player_keeps_its_launcher_scope_at_launch() {
         Some(id),
     );
     let root = tempfile::tempdir().unwrap();
-    let service = DesktopAccounts::new(DataDir::isolated(root.path()).unwrap());
+    let service = for_root(
+        DataDir::isolated(root.path()).unwrap(),
+        &DesktopEvents::default(),
+        AccountScope::default(),
+    );
     let player = launch_player(Some(&snapshot), Some(&service), None, || {
         panic!("saved identities must not silently become temporary players")
     });

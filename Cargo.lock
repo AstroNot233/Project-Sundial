@@ -652,6 +652,7 @@ dependencies = [
  "axlauncher_content",
  "axlauncher_domain",
  "axlauncher_download_spi",
+ "axlauncher_event",
  "axlauncher_install",
  "axlauncher_launch",
  "axlauncher_loader",
@@ -671,6 +672,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "uuid",
  "zip",
 ]
 
