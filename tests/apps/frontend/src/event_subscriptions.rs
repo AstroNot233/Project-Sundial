@@ -115,8 +115,11 @@ fn panel_subscriptions_rebind_without_duplicates_or_stale_events() {
         })
     });
 
+    let second_observed = Arc::new(AtomicUsize::new(0));
+    let _second_observer = observe_commits(&events, second.scope(), Arc::clone(&second_observed));
     first.create("First", Game::new("1.21.11")).unwrap();
     second.create("Other", Game::new("1.21.11")).unwrap();
+    wait_for_count_without_pumping(&second_observed, 1);
     settle(&cx, &recorder, 1);
     assert_eq!(scopes(&cx, &recorder), [first.scope()]);
 

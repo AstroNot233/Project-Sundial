@@ -367,8 +367,6 @@ impl RootView {
             .flatten();
         self.paths = loaded.paths;
         if !same_data {
-            self.install_watchers.clear();
-            self.launch_watchers.clear();
             self.bind_account_events(cx);
         }
         self.bind_instance_events(cx);

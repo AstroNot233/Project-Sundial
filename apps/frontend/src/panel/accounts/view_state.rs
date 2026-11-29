@@ -74,13 +74,9 @@ impl RootView {
         self.account_events.reset();
         self.account_events.rebind(EventScope::System);
         let events = self.events.clone();
-        self.account_events.subscribe_latest(
-            &events,
-            "account-view-applied",
-            Self::account_applied,
-            cx,
-        );
-        self.account_events.subscribe_latest(
+        self.account_events
+            .subscribe(&events, "account-view-applied", Self::account_applied, cx);
+        self.account_events.subscribe(
             &events,
             "launch-account-settled",
             Self::launch_account_settled,

@@ -372,6 +372,9 @@ to the exact scope it displays, so one window or data root cannot receive
 another scope's account, instance, install or launch events. A stale envelope
 that was already queued is checked against the current scope before it changes
 panel state.
+An active install or launch watcher is operation-scoped rather than a panel
+scope binding: the root view keeps it until its terminal, so switching data
+roots cannot strand the row in `Running`. The watcher drops with its panel.
 
 Repeating progress and snapshot notifications use a latest-value mailbox.
 The dispatch post-hook replaces the newest sample instead of growing a queue,
@@ -381,6 +384,9 @@ consistency failure. Request terminals keep a separate one-slot reliable
 channel, and the view consumes the latest progress sample before applying the
 terminal outcome, so coalescing cannot hide completion. Loading, empty, error
 and retry state stay in the panel that owns the request.
+System-scope account session notifications stay ordered: replacing one root's
+notification with another would lose the refresh for the panel that is
+currently displayed.
 
 The download diagnostics rate sample and the modpack pack-progress callback
 remain request-local: no desktop event carries transfer statistics or pack

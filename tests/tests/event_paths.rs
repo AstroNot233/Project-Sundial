@@ -43,7 +43,8 @@ fn panels_own_their_subscription_lifecycle() {
     assert!(!SUBSCRIPTIONS.contains("Overflow::Lossy"));
     assert!(ACCOUNTS_SUBSCRIPTIONS.contains("AccountCommitted"));
     assert!(!ACCOUNTS.contains("observe_sign_in_commit"));
-    assert!(ACCOUNTS_STATE.contains("subscribe_latest"));
+    assert!(ACCOUNTS_STATE.contains("account_events.subscribe("));
+    assert!(!ACCOUNTS_STATE.contains("account_events.subscribe_latest("));
     assert!(JAVA.contains("subscribe_latest"));
     assert!(!JAVA.contains("install_events"));
     assert!(INSTANCE_CHANGES.contains("PanelSubscriptions"));
