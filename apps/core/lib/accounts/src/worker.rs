@@ -8,7 +8,8 @@ use axlauncher_network_spi::auth::AuthNetwork;
 use axlauncher_spi::credentials::CredentialStore;
 use axlauncher_storage::{DataDir, SystemCredentials};
 use axlauncher_worker::accounts::{
-    AccountKey, Action, Change, Command, CommittedChange, Identity, Reply,
+    AccountCommit, AccountKey, Action, Change, Command, CommittedChange, Identity, Reply,
+    SelectionChange,
 };
 use axlauncher_worker::{Cancellation, Responder, serve};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -74,9 +75,7 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
         reply: Responder<Reply>,
         cancel: Cancellation,
     ) -> Result<(), String> {
-        let commit = SignInCommit::reporting(cancel.clone(), move || {
-            let _ = reply.send(Reply::Saving);
-        });
+        let commit = SignInCommit::reporting(cancel.clone(), move || reply.send(Reply::Saving));
         let outcome = self.dispatch(action, reply, &cancel, &commit).await;
         self.update_retention(reply.retention()).await;
         outcome
@@ -150,13 +149,20 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
         reply: Responder<Reply>,
         cancel: &Cancellation,
     ) -> Result<(), String> {
-        if !cancel.is_pending() || (!matches!(change, Change::Read) && !cancel.begin_commit()) {
+        let writes = !matches!(change, Change::Read);
+        if !cancel.is_pending() || (writes && !cancel.begin_commit()) {
             return reply.send(Reply::Cancelled);
+        }
+        if writes {
+            reply.send(Reply::Saving)?;
         }
         let (committed, notice) = match self.apply(change).await {
             Ok((committed, notice)) => (committed, notice.map(str::to_owned)),
             Err(error) => (None, Some(error.to_string())),
         };
+        if writes && committed.is_none() {
+            reply.send(Reply::WriteUnchanged)?;
+        }
         self.snapshot(|observation| reply.send(observation), notice, committed)
             .await
     }
@@ -164,38 +170,57 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
     async fn apply(
         &self,
         change: Change,
-    ) -> Result<(Option<CommittedChange>, Option<&'static str>), AccountError> {
+    ) -> Result<(Option<AccountCommit>, Option<&'static str>), AccountError> {
         let committed = match change {
             Change::Read => None,
-            Change::CreateLauncher { name } => Some(CommittedChange::LauncherCreated(
-                self.service.create_launcher(&name)?,
-            )),
-            Change::SelectLauncher(id) => self
-                .service
-                .select_launcher(id)?
-                .then_some(CommittedChange::LauncherSelected(id)),
+            Change::CreateLauncher { name } => {
+                let launcher = self.service.create_launcher(&name)?;
+                Some(AccountCommit::new(
+                    CommittedChange::LauncherCreated(launcher),
+                    Some(SelectionChange::Launcher {
+                        launcher,
+                        minecraft: None,
+                    }),
+                ))
+            }
+            Change::SelectLauncher(id) => self.service.select_launcher(id)?.map(|selection| {
+                AccountCommit::new(CommittedChange::LauncherSelected(id), Some(selection))
+            }),
             Change::AddOffline {
                 launcher,
                 name,
                 uuid,
             } => {
                 let key = self.service.add_offline(launcher, &name, Some(&uuid))?;
-                Some(CommittedChange::OfflineAdded(key))
+                Some(AccountCommit::new(
+                    CommittedChange::OfflineAdded(key),
+                    Some(SelectionChange::Minecraft {
+                        launcher,
+                        selected: Some(key.id()),
+                    }),
+                ))
             }
             Change::Select { launcher, id } => {
                 self.service
                     .select(launcher, id)?
-                    .then_some(CommittedChange::MinecraftSelected {
-                        launcher,
-                        selected: id,
-                    })
+                    .then_some(AccountCommit::new(
+                        CommittedChange::MinecraftSelected {
+                            launcher,
+                            selected: id,
+                        },
+                        Some(SelectionChange::Minecraft {
+                            launcher,
+                            selected: id,
+                        }),
+                    ))
             }
             Change::Remove(key) => {
-                let cleared = self.service.remove(key).await?;
+                let (cleared, selection) = self.service.remove(key).await?;
                 let notice = (!cleared).then_some(
                     "The account was removed. The launcher will retry clearing its system credential.",
                 );
-                return Ok((Some(CommittedChange::Removed(key)), notice));
+                let committed = AccountCommit::new(CommittedChange::Removed(key), selection);
+                return Ok((Some(committed), notice));
             }
         };
         Ok((committed, None))
@@ -205,10 +230,10 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
         &self,
         mut send: impl FnMut(Reply) -> Result<(), String>,
         notice: Option<String>,
-        committed: Option<CommittedChange>,
+        committed: Option<AccountCommit>,
     ) -> Result<(), String> {
         if let Some(committed) = committed {
-            let _ = send(Reply::Committed(committed));
+            send(Reply::Committed(committed))?;
         }
         let snapshot = self
             .service

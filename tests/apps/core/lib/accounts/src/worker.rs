@@ -114,7 +114,7 @@ async fn committed_sign_in_relays_only_ids_from_a_credential_bearing_session() {
     let yggdrasil::SignIn::Complete(account) = sign_in else {
         panic!("expected a verified profile");
     };
-    let saved = accounts
+    let (saved, selection) = accounts
         .service
         .remember_yggdrasil_with_commit(launcher, account, None, &SignInCommit::default())
         .await
@@ -123,12 +123,20 @@ async fn committed_sign_in_relays_only_ids_from_a_credential_bearing_session() {
         panic!("expected a third-party account ID");
     };
     assert_eq!(
-        serde_json::to_value(CommittedChange::SignedIn(saved)).unwrap(),
+        serde_json::to_value(AccountCommit::new(
+            CommittedChange::SignedIn(saved),
+            selection
+        ))
+        .unwrap(),
         json!({
-            "SignedIn": {
+            "change": { "SignedIn": {
                 "launcher": launcher.to_string(),
                 "id": { "kind": "yggdrasil", "uuid": { "profile": profile, "server": server } }
-            }
+            }},
+            "selection": { "Minecraft": {
+                "launcher": launcher.to_string(),
+                "selected": { "kind": "yggdrasil", "uuid": { "profile": profile, "server": server } }
+            }}
         })
     );
 }

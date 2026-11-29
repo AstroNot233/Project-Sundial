@@ -32,7 +32,7 @@ fn startup_reports_path_failure_and_partial_discovery_without_changing_loaded_st
     std::fs::write(paths.path(DataPath::Profiles), b"not a directory").unwrap();
     let (partial, events) = load(Ok(paths));
     assert!(partial.loaded.settings.is_some());
-    assert_eq!(partial.loaded.profiles.issues.len(), 1);
+    assert_eq!(partial.profiles.issues.len(), 1);
     assert_eq!(events[0].status, StageStatus::Ready);
     assert_eq!(events[2].status, StageStatus::Partial);
     assert_eq!(events[3].status, StageStatus::Deferred);
@@ -51,7 +51,7 @@ fn startup_reports_path_failure_and_partial_discovery_without_changing_loaded_st
 }
 
 fn load(paths: std::io::Result<DataDir>) -> (Startup, Vec<LifecycleEvent>) {
-    let mut lifecycle = DesktopLifecycle::start();
+    let mut lifecycle = DesktopLifecycle::start().unwrap();
     let (sent, received) = mpsc::channel();
     let options = CallbackOptions::new("test-startup", 0, Duration::from_secs(5));
     let _observer = lifecycle
@@ -60,7 +60,6 @@ fn load(paths: std::io::Result<DataDir>) -> (Startup, Vec<LifecycleEvent>) {
             EventScope::System,
             Registration::post_hook(options, Stages(sent)),
         )
-        .unwrap()
         .unwrap();
     let startup = Startup::load_from(paths, &mut lifecycle);
     let expected = [

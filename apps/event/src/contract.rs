@@ -44,6 +44,12 @@ pub struct EventKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EventId(Uuid);
 
+impl EventId {
+    pub(crate) fn generate() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
 /// Exact routing keys with opaque identifiers for entities within a scope kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventScope {
@@ -156,7 +162,16 @@ impl<E: EventPayload> EventEnvelope<E> {
         payload: E,
         cause: Option<&EventMetadata>,
     ) -> Self {
-        let id = EventId(Uuid::new_v4());
+        Self::with_id(EventId::generate(), scope, origin, payload, cause)
+    }
+
+    pub(crate) fn with_id(
+        id: EventId,
+        scope: EventScope,
+        origin: EventOrigin,
+        payload: E,
+        cause: Option<&EventMetadata>,
+    ) -> Self {
         Self {
             metadata: EventMetadata {
                 id,

@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use axlauncher_core::desktop::{
+    events::{DesktopEvents, DesktopLifecycle},
     instance_settings::{self, EditCancellation, EditError, InstanceTarget},
     java,
     launching::{LaunchFailure, LaunchJob, Player},
@@ -45,19 +46,24 @@ fn instance_memory(data: &DataDir) -> Option<MaximumHeap> {
 fn packaged_settings_edits_preserve_scope_and_do_not_affect_launch() {
     let fixture = Fixture::new();
     fixture.images.configure();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
     let instance = original(&fixture);
     startup_inspection_preview_and_offline_launch_do_not_start_settings(&fixture, &instance);
-    settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(&fixture, &instance);
-    settings_edits_keep_inheritance_explicit_and_rename_in_place(&fixture, &instance);
-    rename_with_folder(&fixture);
+    settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
+        &fixture, &instance, &events,
+    );
+    settings_edits_keep_inheritance_explicit_and_rename_in_place(&fixture, &instance, &events);
+    rename_with_folder(&fixture, &events);
     Images::begin_shutdown().join().unwrap();
 }
 
-fn rename_with_folder(fixture: &Fixture) {
+fn rename_with_folder(fixture: &Fixture, events: &DesktopEvents) {
     let current = target(&fixture.data);
     let folder = profile::ProfileFolderName::new("Renamed").unwrap();
     let destination = instance_settings::rename_with_folder(
         &fixture.data,
+        events,
         &current,
         " Renamed ",
         &folder,
@@ -77,6 +83,7 @@ fn rename_with_folder(fixture: &Fixture) {
 fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
     fixture: &Fixture,
     instance: &InstanceTarget,
+    events: &DesktopEvents,
 ) {
     let marker = Document::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
@@ -112,6 +119,7 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
     );
     instance_settings::set_instance_heap(
         &fixture.data,
+        events,
         instance,
         InstanceHeap::ManualMib(2048),
         &EditCancellation::default(),
@@ -125,14 +133,15 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
     )
     .unwrap();
     assert_eq!(instance_memory(&fixture.data), MaximumHeap::new(2048));
-    reset_and_rename(fixture, instance.directory());
+    reset_and_rename(fixture, instance.directory(), events);
     fixture.wait_for_cleanup();
 }
 
-fn reset_and_rename(fixture: &Fixture, directory: &Path) {
+fn reset_and_rename(fixture: &Fixture, directory: &Path, events: &DesktopEvents) {
     let current = target(&fixture.data);
     instance_settings::set_instance_heap(
         &fixture.data,
+        events,
         &current,
         InstanceHeap::Inherit,
         &EditCancellation::default(),
@@ -149,6 +158,7 @@ fn reset_and_rename(fixture: &Fixture, directory: &Path) {
     );
     let renamed = instance_settings::rename(
         &fixture.data,
+        events,
         &current,
         "  New / 雪  ",
         &EditCancellation::default(),
@@ -162,6 +172,7 @@ fn reset_and_rename(fixture: &Fixture, directory: &Path) {
 fn settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
     fixture: &Fixture,
     baseline: &InstanceTarget,
+    events: &DesktopEvents,
 ) {
     let mut other = DataDir::isolated(fixture.root.path().join("second root")).unwrap();
     let profiles = fixture.root.path().join("custom profiles");
@@ -179,13 +190,25 @@ fn settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
     let blocker = cache.join("workers");
     fs::create_dir_all(&cache).unwrap();
     fs::write(&blocker, "no scratch here").unwrap();
-    let result =
-        instance_settings::rename(&other, &instance, "Changed", &EditCancellation::default());
+    let result = instance_settings::rename(
+        &other,
+        events,
+        &instance,
+        "Changed",
+        &EditCancellation::default(),
+    );
     assert!(matches!(result, Err(EditError::Worker(_))));
     assert_eq!(fs::read(&marker).unwrap(), original);
     fs::remove_file(&blocker).unwrap();
-    invalid_edits_leave_the_marker_alone(&other, &instance, &blocker, &marker, &original);
-    instance_settings::rename(&other, &instance, "Changed", &EditCancellation::default()).unwrap();
+    invalid_edits_leave_the_marker_alone(&other, events, &instance, &blocker, &marker, &original);
+    instance_settings::rename(
+        &other,
+        events,
+        &instance,
+        "Changed",
+        &EditCancellation::default(),
+    )
+    .unwrap();
     assert_eq!(name(&instance), "Changed");
     assert_eq!(name(baseline), "Fixture");
     assert!(!fixture.data.path(DataPath::Cache).join("workers").exists());
@@ -209,6 +232,7 @@ fn name(instance: &InstanceTarget) -> String {
 
 fn invalid_edits_leave_the_marker_alone(
     data: &DataDir,
+    events: &DesktopEvents,
     instance: &InstanceTarget,
     scratch: &Path,
     marker: &Path,
@@ -216,10 +240,11 @@ fn invalid_edits_leave_the_marker_alone(
 ) {
     let cancel = EditCancellation::default();
     cancel.cancel();
-    assert!(instance_settings::rename(data, instance, "Cancelled", &cancel).is_err());
+    assert!(instance_settings::rename(data, events, instance, "Cancelled", &cancel).is_err());
     assert!(!scratch.exists());
     let invalid_heap = instance_settings::set_instance_heap(
         data,
+        events,
         instance,
         InstanceHeap::ManualMib(15),
         &EditCancellation::default(),
@@ -228,8 +253,13 @@ fn invalid_edits_leave_the_marker_alone(
         matches!(invalid_heap, Err(EditError::InvalidHeap)),
         "{invalid_heap:?}"
     );
-    let invalid_name =
-        instance_settings::rename(data, instance, "bad\nname", &EditCancellation::default());
+    let invalid_name = instance_settings::rename(
+        data,
+        events,
+        instance,
+        "bad\nname",
+        &EditCancellation::default(),
+    );
     assert!(
         matches!(invalid_name, Err(EditError::InvalidName)),
         "{invalid_name:?}"
@@ -363,7 +393,6 @@ fn assert_launch_starts(job: LaunchJob, session: Session) {
     let outcome = job.run(
         Player::Offline(session),
         DownloadOptions::from_settings(None),
-        |_| panic!("offline launch must not resolve an online account"),
         move || process.store(true, Ordering::Release),
     );
     assert!(started.load(Ordering::Acquire), "{outcome:?}");

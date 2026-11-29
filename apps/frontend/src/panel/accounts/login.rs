@@ -6,7 +6,6 @@
 use std::sync::Arc;
 
 use axlauncher_core::desktop::accounts::{AccountId, Action, LauncherId, Reply, SignInCommit};
-use axlauncher_ui::prelude::*;
 use axlauncher_ui::{AsyncApp, Context, Task, WeakEntity};
 use tokio::sync::mpsc;
 
@@ -43,13 +42,7 @@ impl AccountsPanel {
         }
         let cancellation = SignInCancellation::default();
         let commit = cancellation.0.clone();
-        self.observe_sign_in_commit(commit.clone(), cx);
         let (sender, events) = mpsc::unbounded_channel();
-        self.login = Some(Attempt {
-            stage: Stage::Starting,
-            cancellation,
-        });
-        self.error = None;
         let worker = Arc::clone(&service);
         let request = Action::Microsoft {
             launcher,
@@ -57,8 +50,19 @@ impl AccountsPanel {
             expected,
             proxy: self.proxy.clone(),
         };
-        let task =
-            cx.background_spawn(async move { run(&worker, request, &sender, &commit).await });
+        let cancel = commit.clone();
+        let Some(task) = self.run_account_task(
+            async move { run(&worker, request, &sender, &commit).await },
+            cx,
+        ) else {
+            return;
+        };
+        self.observe_sign_in_commit(cancel, cx);
+        self.login = Some(Attempt {
+            stage: Stage::Starting,
+            cancellation,
+        });
+        self.error = None;
         cx.spawn(async move |view, cx| {
             Self::show_attempt(view, cx, service, events, task).await;
         })
@@ -141,7 +145,8 @@ async fn run(
             }
             _ => (),
         })
-        .await?
+        .await
+        .map_err(|error| error.to_string())?
     {
         Some(Reply::Snapshot { snapshot, .. }) => Ok(Some(snapshot)),
         None => Ok(None),

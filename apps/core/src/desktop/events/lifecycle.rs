@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::fmt;
 use std::num::NonZeroU16;
 use std::thread::{self, JoinHandle};
 
@@ -67,55 +68,55 @@ impl EventPayload for LifecycleEvent {
     const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
 }
 
-#[derive(Debug, Clone, Copy)]
-enum DispatchStartError {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesktopEventStartupError {
     Runtime,
     Inventory,
 }
 
-impl DispatchStartError {
-    const fn message(self) -> &'static str {
-        match self {
-            Self::Runtime => "could not start the callback executor",
-            Self::Inventory => "event callback inventory rejected",
-        }
+impl fmt::Display for DesktopEventStartupError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Runtime => "could not start the desktop event callback executor",
+            Self::Inventory => "desktop event callback inventory was rejected",
+        })
     }
 }
+
+impl std::error::Error for DesktopEventStartupError {}
 
 /// Owns one desktop application's bus and its callback executor.
 pub struct DesktopLifecycle {
     dispatch: Option<Dispatch>,
+    events: DesktopEvents,
     next: Option<Stage>,
 }
 
 impl DesktopLifecycle {
     /// Starts dispatch and observes the desktop bootstrap.
-    pub fn start() -> Self {
-        let mut lifecycle = Self::new();
+    pub fn start() -> Result<Self, DesktopEventStartupError> {
+        let mut lifecycle = Self::new()?;
         lifecycle.observe(Stage::Boot, StageStatus::Ready);
-        lifecycle
+        Ok(lifecycle)
     }
 
-    fn new() -> Self {
-        let dispatch = match Dispatch::start() {
-            Ok(dispatch) => Some(dispatch),
-            Err(reason) => {
-                LoggingTelemetry.record(Event {
-                    name: format!("Desktop event dispatch unavailable: {}", reason.message()),
-                });
-                None
-            }
-        };
-        Self {
-            dispatch,
+    fn new() -> Result<Self, DesktopEventStartupError> {
+        Self::with_dispatch(Dispatch::start())
+    }
+
+    fn with_dispatch(
+        dispatch: Result<(Dispatch, DesktopEvents), DesktopEventStartupError>,
+    ) -> Result<Self, DesktopEventStartupError> {
+        let (dispatch, events) = dispatch?;
+        Ok(Self {
+            events,
+            dispatch: Some(dispatch),
             next: Some(Stage::Boot),
-        }
+        })
     }
 
     pub fn events(&self) -> DesktopEvents {
-        self.dispatch
-            .as_ref()
-            .map_or_else(DesktopEvents::default, Dispatch::events)
+        self.events.clone()
     }
 
     /// Observes each startup stage once in bootstrap order.
@@ -127,32 +128,41 @@ impl DesktopLifecycle {
         self.events().publish(notification(stage, status));
     }
 
-    /// Closes admission on the caller and drains dispatch before reaping embedded workers.
+    /// Closes admission and stops workers while final reserved events can still drain.
     pub fn begin_shutdown(&mut self) -> Option<JoinHandle<()>> {
         self.shutdown_with(
             |_| {},
-            || {
-                WorkerImages::begin_shutdown()
-                    .join()
-                    .expect("finish worker shutdown");
-            },
+            WorkerImages::begin_shutdown,
+            |workers| workers.join().expect("finish worker shutdown"),
         )
     }
 
-    fn shutdown_with(
+    fn shutdown_with<T: Send + 'static>(
         &mut self,
         after_flush: impl FnOnce(&EventBus) + Send + 'static,
-        terminate_workers: impl FnOnce() + Send + 'static,
+        begin_workers: impl FnOnce() -> T,
+        join_workers: impl FnOnce(T) + Send + 'static,
     ) -> Option<JoinHandle<()>> {
         self.next.take()?;
-        let Some(dispatch) = self.dispatch.take() else {
-            return Some(thread::spawn(terminate_workers));
-        };
+        let dispatch = self.dispatch.take().expect("active desktop event runtime");
         dispatch.close();
+        let workers = begin_workers();
         Some(thread::spawn(move || {
             dispatch.drain(after_flush);
-            terminate_workers();
+            join_workers(workers);
         }))
+    }
+}
+
+impl Drop for DesktopLifecycle {
+    fn drop(&mut self) {
+        let Some(dispatch) = self.dispatch.take() else {
+            return;
+        };
+        dispatch.close();
+        thread::spawn(move || dispatch.drain(|_| {}))
+            .join()
+            .expect("finish desktop event dispatch");
     }
 }
 
@@ -163,28 +173,28 @@ struct Dispatch {
 }
 
 impl Dispatch {
-    fn start() -> Result<Self, DispatchStartError> {
+    fn start() -> Result<(Self, DesktopEvents), DesktopEventStartupError> {
         let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("axlauncher-events")
             .enable_all()
             .build()
-            .map_err(|_| DispatchStartError::Runtime)?;
+            .map_err(|_| DesktopEventStartupError::Runtime)?;
         let (bus, diagnostics) = {
             let _runtime = runtime.enter();
             EventBus::with_diagnostics(BusConfig::default())
-                .map_err(|_| DispatchStartError::Inventory)?
+                .map_err(|_| DesktopEventStartupError::Inventory)?
         };
+        let events = DesktopEvents::with_bus(bus.clone(), runtime.handle());
         let reporter = runtime.spawn(report_diagnostics(diagnostics));
-        Ok(Self {
-            runtime,
-            bus,
-            reporter,
-        })
-    }
-
-    fn events(&self) -> DesktopEvents {
-        DesktopEvents::with_bus(self.bus.clone())
+        Ok((
+            Self {
+                runtime,
+                bus,
+                reporter,
+            },
+            events,
+        ))
     }
 
     fn close(&self) {

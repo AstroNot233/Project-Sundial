@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 pub(crate) use axlauncher_core::desktop::accounts::DesktopAccounts;
 use axlauncher_core::desktop::accounts::{
-    Account, AccountScope, AccountSnapshot, Change, LauncherId, SignInCommit, for_root,
+    Account, AccountRootSession, AccountSnapshot, AccountSnapshotSlot, Change,
+    LaunchAccountSettled, LauncherId, SignInCommit, for_root,
 };
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::{launching::Player, sources::fallen_proxy};
@@ -18,16 +19,20 @@ use axlauncher_core::state::SettingsData;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    App, AsyncApp, AsyncWindowContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InputEvent, InputState, Task, WeakEntity, Window,
+    App, AsyncApp, AsyncWindowContext, Context, Entity, FocusHandle, Focusable, InputEvent,
+    InputState, Task, WeakEntity, Window,
 };
 
 mod launcher_controls;
 mod login;
 mod render;
 mod third_party;
+mod view_state;
+use view_state::accept_account_snapshot;
 
 type AccountResult = (Option<AccountSnapshot>, Option<String>);
+type FormInput<Owner> =
+    fn(&mut Owner, &Entity<InputState>, &InputEvent, &mut Window, &mut Context<'_, Owner>);
 
 #[derive(Clone, Copy)]
 enum AccountForm {
@@ -47,6 +52,9 @@ impl Drop for SignInCancellation {
 pub(super) struct AccountsPanel {
     service: Option<Arc<DesktopAccounts>>,
     events: DesktopEvents,
+    root_session: AccountRootSession,
+    pending_snapshot: Option<AccountSnapshotSlot>,
+    root_loaded: bool,
     offline_player: Entity<InputState>,
     proxy: Option<ServiceHost>,
     snapshot: Option<AccountSnapshot>,
@@ -61,10 +69,6 @@ pub(super) struct AccountsPanel {
     login: Option<login::Attempt>,
     third_party: third_party::Form,
 }
-
-pub(super) struct AccountSelectionChanged;
-
-impl EventEmitter<AccountSelectionChanged> for AccountsPanel {}
 
 impl AccountsPanel {
     pub(super) fn new(
@@ -91,6 +95,9 @@ impl AccountsPanel {
         let mut panel = Self {
             service: account_service(paths, &events),
             events,
+            root_session: AccountRootSession::default(),
+            pending_snapshot: None,
+            root_loaded: settings.is_some(),
             offline_player,
             proxy: fallen_proxy(settings),
             snapshot: None,
@@ -130,6 +137,7 @@ impl AccountsPanel {
             service.close();
         }
         self.service = account_service(paths, &self.events);
+        self.pending_snapshot = None;
         self.snapshot = None;
         self.error = None;
         self.working = false;
@@ -151,6 +159,7 @@ impl AccountsPanel {
 
     pub(super) fn configure_sign_in(&mut self, settings: Option<&SettingsData>) {
         self.proxy = fallen_proxy(settings);
+        self.root_loaded = settings.is_some();
     }
 
     pub(super) fn player(&self, cx: &App) -> Player {
@@ -223,10 +232,13 @@ impl AccountsPanel {
         if self.is_busy() {
             return;
         }
+        let worker = Arc::clone(&service);
+        let Some(task) = self.run_account_task(async move { apply(action, &worker).await }, cx)
+        else {
+            return;
+        };
         self.working = true;
         self.error = None;
-        let worker = Arc::clone(&service);
-        let task = cx.background_spawn(async move { apply(action, &worker).await });
         let foreground = match form_window {
             Some((window, form)) => cx.spawn_in(window, async move |view, cx| {
                 Self::show_form_result(view, cx, service, task, form).await;
@@ -258,9 +270,16 @@ impl AccountsPanel {
         error: Option<String>,
         cx: &mut Context<'_, Self>,
     ) {
-        if let Some(snapshot) = snapshot {
-            self.snapshot = Some(snapshot);
-            cx.emit(AccountSelectionChanged);
+        let slot = self.pending_snapshot.take();
+        if let Some((service, slot)) = self.service.as_ref().zip(slot) {
+            accept_account_snapshot(
+                snapshot,
+                &mut self.snapshot,
+                &mut self.root_session,
+                service.root(),
+                self.root_loaded && error.is_none(),
+                slot,
+            );
         }
         self.error = error;
         cx.notify();
@@ -268,10 +287,14 @@ impl AccountsPanel {
 
     pub(super) fn sync_launch_accounts(
         &mut self,
-        service: &Arc<DesktopAccounts>,
+        event: LaunchAccountSettled,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.is_current(service) {
+        if self
+            .service
+            .as_ref()
+            .is_some_and(|service| service.session() == event.session())
+        {
             self.refresh_accounts(cx);
         }
     }
@@ -441,9 +464,7 @@ fn account_service(
     paths: Option<&DataDir>,
     events: &DesktopEvents,
 ) -> Option<Arc<DesktopAccounts>> {
-    paths
-        .cloned()
-        .map(|data| for_root(data, events, AccountScope::default()))
+    paths.cloned().map(|data| for_root(data, events))
 }
 
 use Change as AccountAction;
@@ -451,7 +472,7 @@ use Change as AccountAction;
 async fn apply(action: AccountAction, service: &DesktopAccounts) -> AccountResult {
     match service.change(action).await {
         Ok((snapshot, notice)) => (Some(snapshot), notice),
-        Err(error) => (None, Some(error)),
+        Err(error) => (None, Some(error.to_string())),
     }
 }
 

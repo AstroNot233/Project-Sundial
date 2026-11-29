@@ -4,6 +4,8 @@ mod failures;
 mod ordering;
 #[path = "bus/queues.rs"]
 mod queues;
+#[path = "bus/reservations.rs"]
+mod reservations;
 
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicUsize, Ordering};

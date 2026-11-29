@@ -4,10 +4,11 @@
 //! The desktop workspace and state shared across its pages.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::sources::{DownloadOptions, fallen_proxy};
+use axlauncher_core::event::EventOrigin;
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::network_spi::ServiceHost;
 use axlauncher_core::state::{SettingsData, SettingsOrigin, ThemeChoice};
@@ -16,6 +17,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
 
 use crate::content_debug::ContentDebug;
+use crate::event_subscriptions::EventSubscription;
 use crate::i18n::tr;
 use crate::installations::Installation;
 use crate::launches::Launch;
@@ -62,6 +64,7 @@ pub(crate) struct RootView {
     environment_feedback: environment::EnvironmentFeedback,
     language_picker: environment::LanguagePicker,
     activity: activity::ActivityLog,
+    _account_events: [EventSubscription; 2],
 }
 
 impl RootView {
@@ -69,16 +72,12 @@ impl RootView {
         let Startup {
             palette: _,
             loaded,
+            profiles,
             events,
         } = startup;
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
-        let profile_creation = Self::new_profile_creation(
-            loaded.paths.is_some(),
-            loaded.settings.as_ref(),
-            window,
-            cx,
-        );
+        let profile_creation = Self::new_profile_creation(&loaded, window, cx);
         cx.subscribe(&player_input, Self::player_changed).detach();
         let (theme, game_language) = loaded
             .settings
@@ -94,7 +93,8 @@ impl RootView {
         let download_sources = Self::new_download_sources(loaded.settings.as_ref(), window, cx);
         let accounts =
             Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);
-        let java = Self::new_java_panel(loaded.paths.clone(), cx);
+        let java = Self::new_java_panel(loaded.paths.clone(), events.clone(), cx);
+        let account_events = Self::subscribe_to_accounts(&events, cx);
         let mut view = Self {
             page: shell::Page::Home,
             sidebar_collapsed: false,
@@ -108,7 +108,7 @@ impl RootView {
             player_input,
             accounts,
             profile_creation,
-            instances: instances::InstancesState::new(loaded.profiles),
+            instances: instances::InstancesState::new(profiles),
             java,
             modpack,
             download_debug,
@@ -122,8 +122,11 @@ impl RootView {
             environment_feedback: environment::EnvironmentFeedback::default(),
             language_picker: Self::new_language_picker(window, cx),
             activity: activity::ActivityLog::new(),
+            _account_events: account_events,
         };
 
+        view.bind_instance_events(cx);
+        view.record_loaded_selection(None);
         view.record_data_root();
         view
     }
@@ -165,25 +168,18 @@ impl RootView {
             )
         });
         cx.observe(&accounts, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(
-            &accounts,
-            |view, _, _: &accounts::AccountSelectionChanged, _| {
-                view.invalidate_inspection();
-            },
-        )
-        .detach();
         accounts
     }
 
     fn new_profile_creation(
-        enabled: bool,
-        settings: Option<&SettingsData>,
+        loaded: &Loaded,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<profile_creation::ProfileCreation> {
-        let options = DownloadOptions::from_settings(settings);
-        let form =
-            cx.new(|cx| profile_creation::ProfileCreation::new(enabled, options, window, cx));
+        let options = DownloadOptions::from_settings(loaded.settings.as_ref());
+        let form = cx.new(|cx| {
+            profile_creation::ProfileCreation::new(loaded.paths.is_some(), options, window, cx)
+        });
         cx.subscribe(&form, Self::create_profile).detach();
         form
     }
@@ -230,9 +226,10 @@ impl RootView {
 
     fn new_java_panel(
         paths: Option<DataDir>,
+        events: DesktopEvents,
         cx: &mut Context<'_, Self>,
     ) -> Entity<java::JavaPanel> {
-        let panel = cx.new(|cx| java::JavaPanel::new(paths, cx));
+        let panel = cx.new(|cx| java::JavaPanel::new(paths, events, cx));
         cx.subscribe(&panel, Self::java_changed).detach();
         cx.observe(&panel, |_, _, cx| cx.notify()).detach();
         panel
@@ -244,18 +241,10 @@ impl RootView {
         event: &java::JavaEvent,
         cx: &mut Context<'_, Self>,
     ) {
-        let selected = self.instances.selected().map(|entry| entry.profile.id());
         match event {
             java::JavaEvent::RefreshStarted => self.inspection.mark_java_refresh(),
             java::JavaEvent::CatalogChanged => self.inspection.invalidate_refreshed_catalog(),
-            java::JavaEvent::SelectionChanged(profile)
-                if profile
-                    .as_deref()
-                    .is_none_or(|owner| Some(owner) == selected) =>
-            {
-                self.invalidate_inspection();
-            }
-            java::JavaEvent::SelectionChanged(_) => return,
+            java::JavaEvent::CatalogWritten => self.invalidate_inspection(),
         }
         cx.notify();
     }
@@ -308,21 +297,35 @@ impl RootView {
         profile_creation::ProfileRequested(name, game): &profile_creation::ProfileRequested,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(paths) = self.paths.as_ref() else {
+        let Some(instances) = self.desktop_instances() else {
             return;
         };
+        let name = name.clone();
+        let game = game.clone();
+        let input = name.clone();
+        let task = cx.background_spawn(async move {
+            instances
+                .create(&input, game)
+                .map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |view, cx| view.show_creation(&name, result, cx));
+        })
+        .detach();
+    }
 
-        let instances = paths.path(DataPath::Profiles);
-        match axlauncher_core::state::profile::create(instances, name, game.clone()) {
-            Ok(directory) => {
-                self.activity
-                    .success(format!("Created {name} at {}", directory.display()));
-                self.instances
-                    .replace(axlauncher_core::state::profile::discover(instances), true);
-                self.instances.select(&directory);
-                self.invalidate_inspection();
-            }
-            Err(error) => self.activity.error(error.to_string()),
+    fn show_creation(
+        &mut self,
+        name: &str,
+        result: Result<PathBuf, String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match result {
+            Ok(directory) => self
+                .activity
+                .success(format!("Created {name} at {}", directory.display())),
+            Err(error) => self.activity.error(error),
         }
         cx.notify();
     }
@@ -359,7 +362,11 @@ impl RootView {
             == current.map(|paths| paths.path(DataPath::Root));
         let same_instances = previous.map(|paths| paths.path(DataPath::Profiles))
             == current.map(|paths| paths.path(DataPath::Profiles));
+        let previous_selection = same_instances
+            .then(|| self.selected_instance_id())
+            .flatten();
         self.paths = loaded.paths;
+        self.bind_instance_events(cx);
         self.modpack
             .update(cx, |view, cx| view.set_enabled(self.paths.is_some(), cx));
         let language = loaded
@@ -389,7 +396,15 @@ impl RootView {
             .map(|settings| settings.default_game_language().to_owned())
             .unwrap_or_default();
         self.game_language.set_value(game_language, window, cx);
-        self.instances.replace(loaded.profiles, same_instances);
+        // Load only after binding the subscription so commits on the new root
+        // appear in this snapshot or in a subsequent notification.
+        let profiles = self
+            .paths
+            .as_ref()
+            .map(|paths| axlauncher_core::state::profile::discover(paths.path(DataPath::Profiles)))
+            .unwrap_or_default();
+        self.instances.replace(profiles, same_instances);
+        self.record_loaded_selection(previous_selection.as_deref());
         self.invalidate_inspection();
 
         let root_text = Self::data_root_text(self.paths.as_ref());
@@ -405,14 +420,8 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        match event {
-            ImportEvent::InstallRequested => self.install_modpack(view, window, cx),
-            ImportEvent::Installed {
-                paths,
-                directory,
-                name,
-            } => self.record_modpack(paths, directory, name, cx),
-        }
+        let ImportEvent::InstallRequested = event;
+        self.install_modpack(view, window, cx);
     }
 
     fn install_modpack(
@@ -433,19 +442,10 @@ impl RootView {
         });
     }
 
-    fn record_modpack(
-        &mut self,
-        paths: &DataDir,
-        directory: &Path,
-        name: &str,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.activity.success(format!("Installed {name}"));
-        self.refresh_java_after_install(paths, cx);
-        if self.instances.refresh_for(self.paths.as_ref(), paths) {
-            self.select_instance(directory.to_path_buf(), cx);
+    fn record_loaded_selection(&mut self, previous: Option<&str>) {
+        if let Err(error) = self.publish_instance_selection(previous, EventOrigin::System) {
+            self.activity.error(error.to_string());
         }
-        cx.notify();
     }
 
     fn record_data_root(&mut self) {

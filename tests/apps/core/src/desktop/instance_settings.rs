@@ -65,9 +65,11 @@ fn a_stale_scope_cannot_edit_an_instance_in_the_same_shared_profile_root() {
     profile::create(profiles, "First", profile::Game::new("1.21.11")).unwrap();
     let discovered = profile::discover(profiles);
     let instance = InstanceTarget::new(&discovered.instances[0], &first);
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
     assert!(matches!(
         rename(
             &other,
+            &lifecycle.events(),
             &instance,
             "Wrong scope",
             &EditCancellation::default()

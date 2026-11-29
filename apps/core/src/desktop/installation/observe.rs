@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 use super::{DesktopEvents, Progress, worker};
 use axlauncher_event::{
     EventCategory, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
-    LifecyclePhase,
+    LifecyclePhase, Reservation,
 };
 use uuid::Uuid;
+
+use crate::desktop::events::publish_reserved;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -31,6 +33,10 @@ pub enum InstallState {
     Started,
     Progress(Progress),
     Retrying(InstallRetry),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallOutcome {
     Completed,
     Failed,
     Cancelled,
@@ -42,6 +48,39 @@ pub struct InstallEvent {
     pub purpose: InstallPurpose,
     pub profile: Option<Uuid>,
     pub state: InstallState,
+}
+
+/// A terminal in the shared desktop lane with its original attempt identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstallTerminal {
+    attempt: EventScope,
+    purpose: InstallPurpose,
+    profile: Option<Uuid>,
+    outcome: InstallOutcome,
+}
+
+impl InstallTerminal {
+    pub const fn attempt(self) -> EventScope {
+        self.attempt
+    }
+
+    pub const fn purpose(self) -> InstallPurpose {
+        self.purpose
+    }
+
+    pub const fn profile(self) -> Option<Uuid> {
+        self.profile
+    }
+
+    pub const fn outcome(self) -> InstallOutcome {
+        self.outcome
+    }
+}
+
+impl EventPayload for InstallTerminal {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
 }
 
 impl EventPayload for InstallEvent {
@@ -109,15 +148,22 @@ impl<'a> Observation<'a> {
         }
     }
 
-    pub(super) fn finish(self, succeeded: bool) {
-        let state = if succeeded {
-            InstallState::Completed
+    pub(super) fn finish(self, terminal: Reservation, succeeded: bool) {
+        let outcome = if succeeded {
+            InstallOutcome::Completed
         } else if self.cancelled {
-            InstallState::Cancelled
+            InstallOutcome::Cancelled
         } else {
-            InstallState::Failed
+            InstallOutcome::Failed
         };
-        self.publish(state);
+        let terminal_event = InstallTerminal {
+            attempt: self.initial.scope,
+            purpose: self.purpose,
+            profile: self.profile,
+            outcome,
+        };
+        let event = terminal.envelope(EventOrigin::System, terminal_event, Some(&self.initial));
+        publish_reserved(terminal, event);
     }
 
     fn progress(&mut self, progress: Progress, now: Instant) {
@@ -131,16 +177,24 @@ impl<'a> Observation<'a> {
     }
 
     fn publish(&self, state: InstallState) {
-        self.events.publish(EventEnvelope::caused_by(
+        self.events.publish(self.event(state));
+    }
+
+    fn event(&self, state: InstallState) -> EventEnvelope<InstallEvent> {
+        EventEnvelope::caused_by(
             self.initial.scope,
             EventOrigin::System,
-            InstallEvent {
-                purpose: self.purpose,
-                profile: self.profile,
-                state,
-            },
+            self.payload(state),
             &self.initial,
-        ));
+        )
+    }
+
+    fn payload(&self, state: InstallState) -> InstallEvent {
+        InstallEvent {
+            purpose: self.purpose,
+            profile: self.profile,
+            state,
+        }
     }
 }
 

@@ -80,7 +80,8 @@ fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_dire
     let plan = fixture(root.path(), &[]);
     let data = DataDir::isolated(root.path()).unwrap();
     let instances = data.path(DataPath::Profiles);
-    let pack = StagedPack::new(plan, &data).unwrap();
+    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
     let collision = instances.join("Fixture");
     fs::create_dir(&collision).unwrap();
     let folder = ProfileFolderName::new("Fixture").unwrap();
@@ -144,7 +145,8 @@ fn retry_only_requests_failed_pack_downloads() {
     let temp = tempfile::tempdir().unwrap();
     let plan = fixture(temp.path(), &["first.jar", "second.jar"]);
     let data = DataDir::isolated(temp.path()).unwrap();
-    let mut pack = StagedPack::new(plan, &data).unwrap();
+    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
     let first = FileServer {
         unreachable: Some("first.jar"),
         calls: RefCell::default(),

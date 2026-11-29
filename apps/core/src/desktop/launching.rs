@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use axlauncher_domain::{memory::MemoryAllocation, normalize_game_language};
+use axlauncher_event::ReserveError;
 use axlauncher_install::{loader, vanilla};
 use axlauncher_launch::{
     FlowError, GameLanguage, HeapPolicy, LaunchCommand, LaunchRequest, ProcessLauncher, SystemJava,
@@ -25,7 +26,7 @@ use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir};
 use crate::launch_accounts;
 
 use super::{
-    accounts::{AccountKey, DesktopAccounts},
+    accounts::{self, AccountKey, AccountRequestError, DesktopAccounts},
     java, on_worker,
     sources::DownloadOptions,
 };
@@ -45,6 +46,7 @@ pub enum Player {
 pub enum LaunchFailure {
     NeedsInstall(String),
     Failed(String),
+    Admission(ReserveError),
 }
 
 /// The same profile and version selection for preview, inspection and launch.
@@ -139,15 +141,14 @@ impl LaunchJob {
         Ok((java::provider(&self.data, &saved), request))
     }
 
-    /// A desktop worker reports account resolution and the actual child spawn.
+    /// Account resolution publishes its own terminal observation before the child starts.
     pub fn run(
         self,
         player: Player,
         options: DownloadOptions,
-        account_resolved: impl FnOnce(Arc<DesktopAccounts>),
         started: impl Fn() + Send + Sync + 'static,
     ) -> Result<(), LaunchFailure> {
-        on_worker(self.launch(player, options, account_resolved, started))
+        on_worker(self.launch(player, options, started))
             .map_err(|error| LaunchFailure::Failed(error.to_string()))?
     }
 
@@ -155,12 +156,9 @@ impl LaunchJob {
         self,
         player: Player,
         options: DownloadOptions,
-        account_resolved: impl FnOnce(Arc<DesktopAccounts>),
         started: impl Fn() + Send + Sync + 'static,
     ) -> Result<(), LaunchFailure> {
-        let session = resolve_session(player, options, account_resolved)
-            .await
-            .map_err(LaunchFailure::Failed)?;
+        let session = resolve_session(player, options).await?;
         let lock = self
             .request
             .game_root
@@ -216,8 +214,7 @@ fn heap_policy(profile: &DiscoveredProfile, settings: Option<&SettingsData>) -> 
 async fn resolve_session(
     player: Player,
     options: DownloadOptions,
-    account_resolved: impl FnOnce(Arc<DesktopAccounts>),
-) -> Result<Session, String> {
+) -> Result<Session, LaunchFailure> {
     let (service, key, fallen_proxy) = match player {
         Player::Offline(session) => return Ok(session),
         Player::Saved {
@@ -226,9 +223,15 @@ async fn resolve_session(
             fallen_proxy,
         } => (service, key, fallen_proxy),
     };
-    let session = saved_session(&service, key, options, fallen_proxy).await;
-    account_resolved(service);
-    session
+    accounts::resolve_for_launch(
+        &service,
+        saved_session(&service, key, options, fallen_proxy),
+    )
+    .await
+    .map_err(|error| match error {
+        AccountRequestError::Admission(error) => LaunchFailure::Admission(error),
+        AccountRequestError::Worker(error) => LaunchFailure::Failed(error),
+    })
 }
 
 async fn saved_session(

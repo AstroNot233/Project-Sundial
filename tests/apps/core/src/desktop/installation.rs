@@ -33,12 +33,14 @@ fn desktop_does_not_fall_back_to_in_process_installation() {
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path()).unwrap();
     let target = InstallTarget::for_game(&Game::new("1.21.11")).unwrap();
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
     let error = InstallRequest::new(
         &data,
         target,
         DownloadOptions::from_settings(None),
-        &DesktopEvents::default(),
+        &lifecycle.events(),
     )
+    .unwrap()
     .prepare(|_| panic!("the host ran an installation without an image"))
     .unwrap_err();
     assert!(error.contains("installation worker is unavailable"));

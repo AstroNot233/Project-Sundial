@@ -17,7 +17,7 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-use super::{AccountsPanel, DesktopAccounts, SignInCancellation};
+use super::{AccountsPanel, DesktopAccounts, FormInput, SignInCancellation};
 
 type ResultState = Result<Outcome, String>;
 
@@ -53,14 +53,7 @@ impl Form {
     pub(super) fn new<Owner: 'static>(
         window: &mut Window,
         cx: &mut Context<'_, Owner>,
-        on_input: impl FnMut(
-            &mut Owner,
-            &Entity<InputState>,
-            &InputEvent,
-            &mut Window,
-            &mut Context<'_, Owner>,
-        ) + Copy
-        + 'static,
+        on_input: FormInput<Owner>,
     ) -> Self {
         let url = cx
             .new(|cx| InputState::new(window, cx).placeholder("https://example.com/api/yggdrasil"));
@@ -402,11 +395,16 @@ impl AccountsPanel {
             return;
         };
         let worker = Arc::clone(&service);
-        self.error = None;
         let cancellation = SignInCancellation::default();
         let commit = cancellation.0.clone();
-        self.observe_sign_in_commit(commit.clone(), cx);
-        let task = cx.background_spawn(async move { run(request, &worker, &commit).await });
+        let cancel = commit.clone();
+        let Some(task) =
+            self.run_account_task(async move { run(request, &worker, &commit).await }, cx)
+        else {
+            return;
+        };
+        self.observe_sign_in_commit(cancel, cx);
+        self.error = None;
         let task = cx.spawn_in(window, async move |view, cx| {
             Self::show_result(view, cx, service, task).await;
         });
@@ -435,6 +433,7 @@ impl AccountsPanel {
             }
             Err(error) => self.error = Some(error),
         }
+        self.pending_snapshot = None;
         cx.notify();
     }
 
@@ -458,7 +457,8 @@ async fn run(action: Action, service: &DesktopAccounts, commit: &SignInCommit) -
                 commit.confirm_commit();
             }
         })
-        .await?
+        .await
+        .map_err(|error| error.to_string())?
     {
         Some(Reply::Snapshot { snapshot, .. }) => Ok(Outcome::Saved(snapshot)),
         Some(Reply::Profiles { choice, profiles }) if commit.is_pending() => {

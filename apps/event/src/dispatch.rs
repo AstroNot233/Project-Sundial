@@ -17,17 +17,37 @@ pub(crate) struct Job {
     event: Box<ErasedEnvelope>,
     metadata: EventMetadata,
     receipt: oneshot::Sender<DispatchReport>,
+    reliable: Interruption,
+}
+
+#[derive(Default)]
+pub(crate) struct Interruption(Option<(EventMetadata, fn(&EventMetadata))>);
+
+impl Interruption {
+    pub(crate) fn new(event: EventMetadata, report: fn(&EventMetadata)) -> Self {
+        Self(Some((event, report)))
+    }
+}
+
+impl Drop for Interruption {
+    fn drop(&mut self) {
+        if let Some((event, report)) = self.0 {
+            report(&event);
+        }
+    }
 }
 
 impl Job {
     pub(crate) fn new<E: EventPayload>(
         event: EventEnvelope<E>,
         receipt: oneshot::Sender<DispatchReport>,
+        reliable: Interruption,
     ) -> Self {
         Self {
             metadata: *event.metadata(),
             event: Box::new(event),
             receipt,
+            reliable,
         }
     }
 
@@ -55,7 +75,8 @@ impl Job {
         .await
     }
 
-    pub(crate) fn finish(self, report: DispatchReport) {
+    pub(crate) fn finish(mut self, report: DispatchReport) {
+        self.reliable.0 = None;
         let _ = self.receipt.send(report);
     }
 }

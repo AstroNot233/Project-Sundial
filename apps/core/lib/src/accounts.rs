@@ -131,7 +131,7 @@ pub enum Persistence {
     StoreUnavailable,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountSnapshot {
     launchers: Vec<LauncherAccount>,
     launcher: LauncherId,
@@ -185,7 +185,7 @@ impl AccountSnapshot {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 pub struct LauncherAccount {
     id: LauncherId,
     name: Option<String>,
@@ -290,6 +290,40 @@ pub enum CommittedChange {
     Removed(AccountKey),
 }
 
+/// The selection changed by an account commit, without names or credentials.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SelectionChange {
+    Launcher {
+        launcher: LauncherId,
+        minecraft: Option<AccountId>,
+    },
+    Minecraft {
+        launcher: LauncherId,
+        selected: Option<AccountId>,
+    },
+}
+
+/// A mutation receipt emitted before the worker reads the next snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountCommit {
+    change: CommittedChange,
+    selection: Option<SelectionChange>,
+}
+
+impl AccountCommit {
+    pub const fn new(change: CommittedChange, selection: Option<SelectionChange>) -> Self {
+        Self { change, selection }
+    }
+
+    pub const fn change(self) -> CommittedChange {
+        self.change
+    }
+
+    pub const fn selection(self) -> Option<SelectionChange> {
+        self.selection
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub enum Action {
     Change(Change),
@@ -341,7 +375,7 @@ pub enum Reply {
         snapshot: AccountSnapshot,
         notice: Option<String>,
     },
-    Committed(CommittedChange),
+    Committed(AccountCommit),
     Browser {
         url: String,
     },
@@ -355,5 +389,6 @@ pub enum Reply {
     },
     Identity(Identity),
     Saving,
+    WriteUnchanged,
     Cancelled,
 }

@@ -12,7 +12,10 @@ mod queue;
 mod registration;
 mod registry;
 
-pub use bus::{BusConfig, Delivery, DeliveryInterrupted, EventBus, PublishError, StartError};
+pub use bus::{
+    BusConfig, Delivery, DeliveryInterrupted, EventBus, PublishError, Reservation, ReserveError,
+    StartError,
+};
 pub use contract::{
     EventCategory, EventEnvelope, EventId, EventKind, EventMetadata, EventOrigin, EventPayload,
     EventScope, LifecyclePhase, ScopeFilter, ScopeKind,

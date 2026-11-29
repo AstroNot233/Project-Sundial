@@ -4,6 +4,10 @@
 use super::*;
 use axlauncher_launch::{Java, JavaMode};
 
+fn lifecycle() -> crate::desktop::events::DesktopLifecycle {
+    crate::desktop::events::DesktopLifecycle::start().unwrap()
+}
+
 #[test]
 fn provisioned_java_requires_a_managed_receipt_and_returns_refreshed_preferences() {
     use axlauncher_storage::Document;
@@ -75,7 +79,7 @@ fn a_registered_runtime_is_listed_and_used_for_automatic_selection() {
     let catalog = list(&data).unwrap();
     assert!(!catalog.available().contains(&registered));
     assert_eq!(catalog.paths().count(), 1);
-    assert!(remove(&data, registered.path()).unwrap());
+    assert!(remove(&data, &lifecycle().events(), registered.path()).unwrap());
     assert_eq!(list(&data).unwrap().preferred().count(), 0);
 }
 
@@ -85,11 +89,17 @@ fn a_saved_profile_runtime_remains_selected_when_its_file_disappears() {
     let data = DataDir::isolated(root.path()).unwrap();
     let path = test_runtime(&root.path().join("custom"), 42);
     assert!(matches!(
-        set_profile_preference(&data, "profile", Some(&path)),
+        set_profile_preference(&data, &lifecycle().events(), "profile", Some(&path)),
         Err(JavaCatalogError::Unregistered(_))
     ));
     let registered = add(&data, &path).unwrap();
-    set_profile_preference(&data, "profile", Some(registered.path())).unwrap();
+    set_profile_preference(
+        &data,
+        &lifecycle().events(),
+        "profile",
+        Some(registered.path()),
+    )
+    .unwrap();
 
     let catalog = list(&data).unwrap();
     let saved = catalog.profile_runtime("profile").unwrap();
@@ -131,7 +141,7 @@ fn discovery_chooses_after_merging_the_whole_batch_and_keeps_existing_preference
     set_preferred(&data, 42, earlier.path()).unwrap();
     let repeated = scan_paths(&data, false, || Ok(vec![latest.path().to_owned()])).unwrap();
     assert_eq!(repeated.preferred().next(), Some((42, earlier.path())));
-    assert!(remove(&data, earlier.path()).unwrap());
+    assert!(remove(&data, &lifecycle().events(), earlier.path()).unwrap());
     let remaining = list(&data).unwrap();
     assert_eq!(remaining.preferred().next(), Some((42, latest.path())));
     assert!(!remaining.available().contains(&earlier));
@@ -177,7 +187,7 @@ fn startup_scans_only_for_an_empty_saved_list() {
     assert_eq!(loaded.paths().collect::<Vec<_>>(), [runtime.path()]);
     assert!(loaded.available().is_empty());
     assert!(super::startup(&data).unwrap() == loaded);
-    assert!(remove(&data, runtime.path()).unwrap());
+    assert!(remove(&data, &lifecycle().events(), runtime.path()).unwrap());
     assert!(list(&data).unwrap().paths().next().is_none());
 }
 
@@ -196,14 +206,14 @@ fn adding_a_newer_runtime_keeps_the_preference_until_it_is_removed() {
     let newer = JavaRuntime::inspect(&path).unwrap();
     let added = scan_paths(&data, false, || Ok(vec![path])).unwrap();
     assert_eq!(added.preferred().next(), Some((25, first.path())));
-    assert!(remove(&data, newer.path()).unwrap());
+    assert!(remove(&data, &lifecycle().events(), newer.path()).unwrap());
     assert_eq!(
         list(&data).unwrap().preferred().next(),
         Some((25, first.path()))
     );
 
     add(&data, newer.path()).unwrap();
-    assert!(remove(&data, first.path()).unwrap());
+    assert!(remove(&data, &lifecycle().events(), first.path()).unwrap());
     assert_eq!(
         list(&data).unwrap().preferred().next(),
         Some((25, newer.path()))
@@ -250,7 +260,7 @@ fn a_removed_runtime_stays_out_of_launch_selection_until_rediscovered() {
 
     assert_eq!(managed(&data).executable(JavaMode::Console), None);
     let java = add(&data, &path).unwrap();
-    assert!(remove(&data, java.path()).unwrap());
+    assert!(remove(&data, &lifecycle().events(), java.path()).unwrap());
     assert!(path.is_file());
     assert!(list(&data).unwrap().available().is_empty());
     assert_eq!(managed(&data).executable_for(42, JavaMode::Console), None);
@@ -271,7 +281,7 @@ fn an_unavailable_registration_still_counts_toward_its_major() {
     let unavailable = test_runtime(&root.path().join("unavailable"), 25);
     let unavailable_runtime = add(&data, &unavailable).unwrap();
     std::fs::remove_file(&unavailable).unwrap();
-    assert!(remove(&data, preferred.path()).unwrap());
+    assert!(remove(&data, &lifecycle().events(), preferred.path()).unwrap());
     assert!(list(&data).unwrap().preferred().next().is_none());
 
     let added = add(&data, &test_runtime(&root.path().join("added"), 25)).unwrap();
@@ -328,7 +338,7 @@ fn bundled_java_is_a_fallback_for_new_preferences_and_can_be_pinned() {
         Some(bundled.path())
     );
     set_preferred(&data, 25, standalone.path()).unwrap();
-    assert!(remove(&data, standalone.path()).unwrap());
+    assert!(remove(&data, &lifecycle().events(), standalone.path()).unwrap());
     assert_eq!(
         list(&data).unwrap().preferred().next(),
         Some((25, bundled.path()))
@@ -394,7 +404,7 @@ fn a_failed_or_cancelled_scan_never_changes_the_catalog() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let path = add(&data, &test_runtime(&root.path().join("saved"), 21)).unwrap();
-    set_profile_preference(&data, "profile", Some(path.path())).unwrap();
+    set_profile_preference(&data, &lifecycle().events(), "profile", Some(path.path())).unwrap();
     let document = axlauncher_storage::Document::JavaCatalog.path(data.path(DataPath::Root));
     let before = std::fs::read(&document).unwrap();
 

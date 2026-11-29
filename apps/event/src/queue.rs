@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::contract::{EventId, EventMetadata, EventScope};
 use crate::diagnostics::PublishRejection;
@@ -8,6 +8,8 @@ use crate::dispatch::Job;
 pub(crate) struct Lane {
     active: Option<EventMetadata>,
     waiting: VecDeque<Job>,
+    reserved: usize,
+    running: bool,
 }
 
 impl Lane {
@@ -21,6 +23,7 @@ impl Lane {
 
 pub(crate) struct Queue {
     closed: bool,
+    interrupted: bool,
     lanes: HashMap<EventScope, Lane>,
     pending: HashSet<EventId>,
     recent: RecentIds,
@@ -36,6 +39,7 @@ impl Queue {
     ) -> Self {
         Self {
             closed: false,
+            interrupted: false,
             lanes: HashMap::new(),
             pending: HashSet::new(),
             recent: RecentIds::new(deduplication_window),
@@ -46,8 +50,15 @@ impl Queue {
 
     pub(crate) fn check(&self, metadata: EventMetadata) -> Result<(), PublishRejection> {
         self.check_id(metadata)?;
-        match self.lanes.get(&metadata.scope) {
-            Some(lane) if lane.waiting.len() == self.scope_queue_limit => {
+        self.check_capacity(metadata.scope, 1)
+    }
+
+    fn check_capacity(&self, scope: EventScope, count: usize) -> Result<(), PublishRejection> {
+        if count > self.scope_queue_limit {
+            return Err(PublishRejection::ScopeFull);
+        }
+        match self.lanes.get(&scope) {
+            Some(lane) if lane.waiting.len() + lane.reserved > self.scope_queue_limit - count => {
                 Err(PublishRejection::ScopeFull)
             }
             None if self.lanes.len() == self.active_scope_limit => {
@@ -61,29 +72,58 @@ impl Queue {
         if self.closed {
             return Err(PublishRejection::Closed);
         }
+        self.check_duplicate(metadata)
+    }
+
+    fn check_duplicate(&self, metadata: EventMetadata) -> Result<(), PublishRejection> {
         if self.pending.contains(&metadata.id) || self.recent.contains(metadata.id) {
             return Err(PublishRejection::Duplicate);
         }
         Ok(())
     }
 
+    pub(crate) fn reserve(
+        &mut self,
+        scope: EventScope,
+        count: usize,
+    ) -> Result<(), PublishRejection> {
+        if self.closed {
+            return Err(PublishRejection::Closed);
+        }
+        self.check_capacity(scope, count)?;
+        self.lanes.entry(scope).or_default().reserved += count;
+        Ok(())
+    }
+
+    pub(crate) fn release(&mut self, scope: EventScope) {
+        let lane = self.lanes.get_mut(&scope).expect("reserved scope");
+        lane.reserved -= 1;
+        if lane.reserved == 0 && !lane.running {
+            self.lanes.remove(&scope);
+        }
+    }
+
+    pub(crate) fn check_reserved(
+        &self,
+        scope: EventScope,
+        metadata: EventMetadata,
+    ) -> Result<(), PublishRejection> {
+        if metadata.scope != scope {
+            return Err(PublishRejection::ReservationScope);
+        }
+        if self.interrupted {
+            return Err(PublishRejection::Closed);
+        }
+        self.check_duplicate(metadata)
+    }
+
     /// Enqueues an admitted job and reports whether its scope needs a runner.
     pub(crate) fn push(&mut self, job: Job) -> bool {
         let metadata = job.metadata();
         self.pending.insert(metadata.id);
-        match self.lanes.entry(metadata.scope) {
-            Entry::Occupied(mut entry) => {
-                entry.get_mut().waiting.push_back(job);
-                false
-            }
-            Entry::Vacant(entry) => {
-                entry.insert(Lane {
-                    active: None,
-                    waiting: VecDeque::from([job]),
-                });
-                true
-            }
-        }
+        let lane = self.lanes.entry(metadata.scope).or_default();
+        lane.waiting.push_back(job);
+        !std::mem::replace(&mut lane.running, true)
     }
 
     /// Claims the next job or retires its idle lane atomically with admission.
@@ -91,7 +131,8 @@ impl Queue {
         let lane = self.lanes.get_mut(&scope).expect("running scope lane");
         let next = lane.waiting.pop_front();
         lane.active = next.as_ref().map(Job::metadata);
-        if next.is_none() {
+        lane.running = next.is_some();
+        if !lane.running && lane.reserved == 0 {
             self.lanes.remove(&scope);
         }
         next
@@ -117,7 +158,13 @@ impl Queue {
     /// Keeps the lane reserved until its interrupted receipts are dropped.
     pub(crate) fn interrupt(&mut self, scope: EventScope) -> Lane {
         self.close();
-        let lane = std::mem::take(self.lanes.get_mut(&scope).expect("running scope lane"));
+        self.interrupted = true;
+        let current = self.lanes.get_mut(&scope).expect("running scope lane");
+        let lane = Lane {
+            active: current.active.take(),
+            waiting: std::mem::take(&mut current.waiting),
+            ..Lane::default()
+        };
         for event in lane.events() {
             self.pending.remove(&event.id);
         }

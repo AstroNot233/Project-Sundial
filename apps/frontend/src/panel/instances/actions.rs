@@ -4,17 +4,15 @@
 //! Install and launch actions for profiles shown in the panel.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use axlauncher_core::desktop::{
-    accounts::DesktopAccounts,
     installation::{InstallTarget, install_key},
     launching::LaunchFailure,
     sources::DownloadOptions,
 };
 use axlauncher_core::install::prepare::Progress;
-use axlauncher_core::state::profile::Game;
-use axlauncher_core::storage::DataDir;
+use axlauncher_core::state::profile::{Game, read};
+use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 
 use crate::installations::{self, InstallObservation, Installation};
@@ -23,6 +21,33 @@ use crate::launches::{self, Launch};
 use super::super::RootView;
 
 impl RootView {
+    fn refresh_installed(
+        &mut self,
+        current: Option<&DataDir>,
+        job: &DataDir,
+        directory: &Path,
+    ) -> bool {
+        let profiles = job.path(DataPath::Profiles);
+        if current.map(|paths| paths.path(DataPath::Profiles)) != Some(profiles) {
+            return false;
+        }
+        let Some(entry) = self
+            .instances
+            .discovered
+            .instances
+            .iter_mut()
+            .find(|entry| entry.directory == directory)
+        else {
+            return false;
+        };
+        if let Ok(Some(profile)) = read(directory)
+            && profile.id() == entry.profile.id()
+        {
+            entry.profile = profile;
+        }
+        true
+    }
+
     /// A vanilla profile installs its Minecraft version; a loader profile
     /// acquires that version first, resolves the loader's profile, and
     /// prepares the files the loader's document names.
@@ -57,22 +82,29 @@ impl RootView {
             return;
         }
         let observation = self.observe_installation(directory, game_root, &key);
-        self.instances.installing.insert(directory.to_owned());
         let options = DownloadOptions::from_settings(self.settings.as_ref());
+        let job = match installations::start(
+            paths.clone(),
+            directory.to_owned(),
+            target,
+            options,
+            observation,
+            cx,
+        ) {
+            Ok(job) => job,
+            Err(error) => {
+                self.activity.error(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        self.instances.installing.insert(directory.to_owned());
         self.activity
             .info(format!("Installing {version} in {}", game_root.display()));
         self.set_installation(
             game_root,
             &key,
             Installation::Running(Progress::Version),
-            cx,
-        );
-        let job = installations::start(
-            paths,
-            directory.to_owned(),
-            target,
-            options,
-            observation,
             cx,
         );
         cx.spawn(async move |view, cx| {
@@ -112,14 +144,19 @@ impl RootView {
             game_root,
             mut updates,
             task,
+            terminal: (_registration, mut terminal),
         } = job;
         while updates.changed().await.is_ok() {
             let progress = *updates.borrow_and_update();
             Self::show_installation_progress(&view, &game_root, &key, progress, cx)?;
         }
+        terminal
+            .recv()
+            .await
+            .expect("live install completion subscription");
         let outcome = task.await;
         view.update(cx, |view, cx| {
-            view.finish_installation(&paths, &directory, &key, is_loader, outcome, cx)
+            view.finish_installation(&paths, (&directory, &key), is_loader, outcome, cx)
         })
         .ok()
     }
@@ -150,11 +187,10 @@ impl RootView {
         }
     }
 
-    pub(crate) fn finish_installation(
+    fn finish_installation(
         &mut self,
         paths: &DataDir,
-        directory: &Path,
-        key: &str,
+        (directory, key): (&Path, &str),
         recorded_profile: bool,
         outcome: Result<Option<String>, String>,
         cx: &mut Context<'_, Self>,
@@ -169,7 +205,8 @@ impl RootView {
             Ok(None) => Installation::Complete,
             Err(error) => Installation::Failed(error),
         };
-        if recorded_profile && self.instances.refresh_for(self.paths.as_ref(), paths) {
+        let current = self.paths.clone();
+        if recorded_profile && self.refresh_installed(current.as_ref(), paths, directory) {
             self.invalidate_inspection();
         }
         self.set_installation(paths.game().root(), key, installation, cx);
@@ -257,12 +294,8 @@ impl RootView {
             directory,
             version,
             mut started,
-            account,
             task,
         } = launch;
-        if let Ok(service) = account.await {
-            let _ = view.update(cx, |view, cx| view.sync_launch_accounts(&service, cx));
-        }
         let show_running = |view: &mut Self, cx: &mut Context<'_, Self>| {
             view.set_launch(&directory, &version, Launch::Running, cx);
         };
@@ -272,12 +305,6 @@ impl RootView {
         let outcome = task.await;
         let _ = view.update(cx, |view, cx| {
             view.finish_launch(&game_root, &directory, &version, outcome, cx)
-        });
-    }
-
-    fn sync_launch_accounts(&mut self, service: &Arc<DesktopAccounts>, cx: &mut Context<'_, Self>) {
-        self.accounts.update(cx, |accounts, cx| {
-            accounts.sync_launch_accounts(service, cx)
         });
     }
 
@@ -296,6 +323,7 @@ impl RootView {
                 Launch::NeedsInstall(reason)
             }
             Err(LaunchFailure::Failed(reason)) => Launch::Failed(reason),
+            Err(LaunchFailure::Admission(error)) => Launch::Failed(error.to_string()),
         };
         self.set_launch(directory, version, launch, cx);
     }

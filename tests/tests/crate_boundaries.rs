@@ -5,6 +5,7 @@
 //! and target-specific dependencies that are inactive on the test host.
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -214,5 +215,56 @@ fn production_dependencies_respect_crate_boundaries() {
                 package.name, dependency.name
             );
         }
+    }
+}
+
+#[test]
+fn desktop_profile_writes_enter_through_the_observing_core_services() {
+    let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
+    verify_desktop_event_paths(&frontend, &frontend);
+}
+
+fn verify_desktop_event_paths(root: &Path, directory: &Path) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            verify_desktop_event_paths(root, &path);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            verify_desktop_source(root, &path);
+        }
+    }
+}
+
+fn verify_desktop_source(root: &Path, path: &Path) {
+    const DIRECT_PATHS: [&str; 12] = [
+        "profile::create",
+        "StagedProfile",
+        "delete_folder",
+        "set_memory_if_current",
+        "rename_if_current",
+        "rename_with_folder_if_current",
+        "state::javas",
+        "Document::Profile",
+        "AccountSelectionChanged",
+        "ImportEvent::Installed",
+        "apply_heap_snapshot",
+        "DesktopEvents::default",
+    ];
+    let source = fs::read_to_string(path).unwrap();
+    for bypass in DIRECT_PATHS {
+        assert!(
+            !source.contains(bypass),
+            "{path:?} bypasses Core via {bypass}"
+        );
+    }
+    if source.contains("refresh_for(") {
+        let relative = path.strip_prefix(root).unwrap();
+        assert!(
+            ["panel/instances.rs", "panel/instances/changes.rs",]
+                .iter()
+                .any(|allowed| relative == Path::new(allowed)),
+            "{path:?} initiates profile discovery outside the committed event handlers"
+        );
     }
 }

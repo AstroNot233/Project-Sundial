@@ -26,6 +26,7 @@ use pipe::{WriteFrame, write_requests};
 
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 type Handshake = mpsc::Receiver<io::Result<()>>;
+pub(crate) type ReplyObserver<Reply> = Box<dyn FnMut(&Event<Reply>) + Send>;
 
 /// A single on-demand process slot for an embedded service.
 pub struct Service<Reply> {
@@ -82,6 +83,16 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         command: impl Serialize,
         lock: Option<Arc<File>>,
     ) -> Result<Request<Reply>, String> {
+        self.request_observed(data, command, lock, None)
+    }
+
+    pub(crate) fn request_observed(
+        &self,
+        data: &DataDir,
+        command: impl Serialize,
+        lock: Option<Arc<File>>,
+        mut observe: Option<ReplyObserver<Reply>>,
+    ) -> Result<Request<Reply>, String> {
         let mut slot = self.slot.lock().expect("worker slot");
         if self.closed.load(Ordering::Acquire) {
             return Err("The worker is closed.".into());
@@ -90,7 +101,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
             return Err(error.clone());
         }
         if let Some(running) = &slot.running
-            && let Some(request) = running.enqueue(&command, lock.clone())?
+            && let Some(request) = running.enqueue(&command, lock.clone(), &mut observe)?
         {
             return Ok(request);
         }
@@ -118,7 +129,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
             running.stop();
             return Err("The worker is closed.".into());
         }
-        let request = running.enqueue(&command, lock);
+        let request = running.enqueue(&command, lock, &mut observe);
         if !matches!(&request, Ok(Some(_))) {
             running.stop();
         }
@@ -130,7 +141,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         if !self.closed.load(Ordering::Acquire)
             && let Ok(slot) = self.slot.try_lock()
             && let Some(running) = &slot.running
-            && let Ok(Some(mut request)) = running.enqueue(&command, None)
+            && let Ok(Some(mut request)) = running.enqueue(&command, None, &mut None)
         {
             request.finished = true;
         }
@@ -260,6 +271,16 @@ struct State<Reply> {
 struct Pending<Reply> {
     sender: UnboundedSender<Event<Reply>>,
     lock: Option<Arc<File>>,
+    observe: Option<ReplyObserver<Reply>>,
+}
+
+impl<Reply> Pending<Reply> {
+    fn deliver(&mut self, event: Event<Reply>) {
+        if let Some(observe) = self.observe.as_mut() {
+            observe(&event);
+        }
+        let _ = self.sender.send(event);
+    }
 }
 
 impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
@@ -322,7 +343,8 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
 
     fn write_process(&self, input: impl Write, outgoing: mpsc::Receiver<WriteFrame>) {
         if write_requests(input, outgoing).is_err() {
-            self.failed();
+            // The reader still owns any replies already written by the worker.
+            self.stop();
         }
     }
 
@@ -330,6 +352,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         &self,
         command: &impl Serialize,
         lock: Option<Arc<File>>,
+        observe: &mut Option<ReplyObserver<Reply>>,
     ) -> Result<Option<Request<Reply>>, String> {
         let mut state = self.state.lock().expect("worker state");
         if state.stopping.is_some() {
@@ -340,7 +363,14 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         let frame =
             protocol::encode(&Input::Request { id, command }).map_err(|error| error.to_string())?;
         let (sender, receiver) = unbounded_channel();
-        state.requests.insert(id, Pending { sender, lock });
+        state.requests.insert(
+            id,
+            Pending {
+                sender,
+                lock,
+                observe: observe.take(),
+            },
+        );
         if self.writer.send(WriteFrame::Data(frame)).is_err() {
             state.requests.remove(&id);
             return Err("The worker pipe is closed.".into());
@@ -378,14 +408,10 @@ impl<Reply> State<Reply> {
             Output::Retain(retain) => self.retained = retain,
             Output::Status(status) => self.status = Some(status),
             Output::Event { id, reply } => {
-                let _ = self.requests.get(&id)?.sender.send(Event::Reply(reply));
+                self.requests.get_mut(&id)?.deliver(Event::Reply(reply));
             }
             Output::Finished { id, result } => {
-                let _ = self
-                    .requests
-                    .remove(&id)?
-                    .sender
-                    .send(Event::Finished(result));
+                self.requests.remove(&id)?.deliver(Event::Finished(result));
             }
         }
         Some(())

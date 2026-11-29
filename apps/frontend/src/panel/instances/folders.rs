@@ -6,6 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use axlauncher_core::desktop::instances::DesktopInstances;
 use axlauncher_core::state::profile::{self, DiscoveredProfile};
 use axlauncher_core::storage::{DataDir, DataPath, FolderRemoval};
 use axlauncher_ui::prelude::*;
@@ -183,9 +184,12 @@ impl RootView {
             return;
         }
         self.instances.deleting.insert(folder.directory.clone());
+        let instances = DesktopInstances::new(folder.paths.clone(), &self.events);
         let target = folder.clone();
         let deletion = cx.background_spawn(async move {
-            profile::delete_folder(&target.paths, &target.directory, &target.id)
+            instances
+                .delete(&target.directory, &target.id)
+                .map_err(|error| error.to_string())
         });
         cx.spawn_in(window, async move |view, cx| {
             Self::apply_deletion(view, &folder, deletion.await, cx);
@@ -197,18 +201,18 @@ impl RootView {
     fn apply_deletion(
         view: WeakEntity<Self>,
         folder: &InstanceFolder,
-        result: io::Result<FolderRemoval>,
+        result: Result<FolderRemoval, String>,
         cx: &mut AsyncWindowContext,
     ) {
         let _ = view.update_in(cx, |view, window, cx| {
-            view.finish_deletion(folder, result, window, cx)
+            view.finish_deletion(folder, result, window, cx);
         });
     }
 
     fn finish_deletion(
         &mut self,
         folder: &InstanceFolder,
-        result: io::Result<FolderRemoval>,
+        result: Result<FolderRemoval, String>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -218,18 +222,12 @@ impl RootView {
         let removal = match result {
             Ok(removal) => removal,
             Err(error) => {
-                let notification = Notification::error(error.to_string())
-                    .title(format!("Could not delete {name}"));
+                let notification =
+                    Notification::error(error).title(format!("Could not delete {name}"));
                 return window.push_notification(notification, cx);
             }
         };
         self.launches.remove(&folder.directory);
-        if self
-            .instances
-            .refresh_for(self.paths.as_ref(), &folder.paths)
-        {
-            self.invalidate_inspection();
-        }
         let message = match removal {
             FolderRemoval::Recycled => format!("Moved {name} to the recycle bin"),
             FolderRemoval::PermanentlyDeleted => format!("Permanently deleted {name}"),

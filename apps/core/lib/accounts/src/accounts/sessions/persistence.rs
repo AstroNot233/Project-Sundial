@@ -20,7 +20,7 @@ impl<S: CredentialStore> AccountService<S> {
         expected: Option<AccountId>,
         secret: &str,
         commit: &SignInCommit,
-    ) -> Result<(Option<CredentialRef>, bool), AccountError> {
+    ) -> Result<(Option<CredentialRef>, bool, bool), AccountError> {
         if !commit.is_pending() {
             return Err(AccountError::Cancelled);
         }
@@ -36,7 +36,7 @@ impl<S: CredentialStore> AccountService<S> {
         expected: Option<AccountId>,
         secret: &str,
         commit: &SignInCommit,
-    ) -> Result<(Option<CredentialRef>, bool), AccountError> {
+    ) -> Result<(Option<CredentialRef>, bool, bool), AccountError> {
         let mut transaction = self.file.lock()?;
         if !commit.is_pending() {
             return Err(AccountError::Cancelled);
@@ -63,8 +63,12 @@ impl<S: CredentialStore> AccountService<S> {
             .is_ok();
         commit.begin()?;
         let fresh = persisted.then_some(key);
-        let credential = transaction.update(|root| root.remember(launcher, account, old, fresh))?;
-        Ok((credential, persisted))
+        let (credential, changed) = transaction.update(|root| {
+            let changed = root.launcher(launcher)?.selection() != Some(account.id);
+            let credential = root.remember(launcher, account, old, fresh)?;
+            Ok((credential, changed))
+        })?;
+        Ok((credential, persisted, changed))
     }
 
     pub(super) fn cleanup_retired(
