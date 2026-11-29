@@ -13,6 +13,7 @@
 }:
 let
   common = import ./common.nix { inherit lib; };
+  target = (import ./platforms.nix).${pkgs.stdenv.hostPlatform.system};
   newest = import ./newest.nix {
     inherit
       craneLib
@@ -28,11 +29,12 @@ let
       lib
       pkgs
       pkgsOld
+      target
       toolchain
       ;
   };
   portable = import ./portable.nix {
-    inherit pkgs;
+    inherit pkgs target;
     newest = newest.binary;
     inherit (common) version meta smokeWorker;
   };
@@ -43,7 +45,7 @@ let
   };
   checks = import ./checks.nix {
     legacy = legacy.binary;
-    inherit pkgs;
+    inherit pkgs target;
     inherit (common) glibcFloor;
   };
 in
@@ -55,7 +57,7 @@ in
 
   packages = {
     axlauncher = wrapper;
-    axlauncher-cargo-deps = newest.deps;
+    axlauncher-newest-deps = newest.deps;
     axlauncher-legacy = legacy.binary;
     axlauncher-legacy-deps = legacy.deps;
     axlauncher-newest = newest.binary;

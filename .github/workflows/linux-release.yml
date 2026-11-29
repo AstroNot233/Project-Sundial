@@ -5,11 +5,32 @@
 # shared cache workflow, and the packages are assembled here from what it
 # produced. Packaging stays outside nix: the artifacts are self-contained, and
 # the distribution tools are the ones a packager would use by hand.
+#
+# One architecture per invocation, on a runner of that architecture: the legacy
+# binary links against a 22.11 glibc of the target architecture, so it has to be
+# the target's own toolchain that links it.
 
 name: Linux release
 
 on:
   workflow_call:
+    inputs:
+      arch:
+        description: Architecture for the artifact names; must agree with `system`
+        type: string
+        default: x86_64
+      publish:
+        description: Publish the newest binary to the release cache
+        type: boolean
+        default: true
+      runner:
+        description: Runner label to build on
+        type: string
+        default: ubuntu-24.04
+      system:
+        description: nix system to build for
+        type: string
+        default: x86_64-linux
 
 permissions:
   contents: read
@@ -19,20 +40,26 @@ jobs:
     uses: ./.github/workflows/nix-cache.yml
     secrets: inherit
     with:
+      arch: ${{ inputs.arch }}
       isLegacy: false
-      isRelease: true
+      publish: ${{ inputs.publish }}
+      runner: ${{ inputs.runner }}
+      system: ${{ inputs.system }}
 
   legacy:
     uses: ./.github/workflows/nix-cache.yml
     secrets: inherit
     with:
+      arch: ${{ inputs.arch }}
       isLegacy: true
-      isRelease: true
+      publish: ${{ inputs.publish }}
+      runner: ${{ inputs.runner }}
+      system: ${{ inputs.system }}
 
   packages:
     name: Packages
     needs: [newest, legacy]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       - name: Check out workspace
@@ -40,9 +67,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download the binaries
+      - name: Download this architecture's artifacts
+        # The other architecture builds in its own invocation of this workflow,
+        # so the pattern keeps its binaries out of this run.
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: axlauncher-${{ inputs.arch }}-*
           path: artifacts
           merge-multiple: true
 
@@ -65,11 +95,21 @@ jobs:
       - name: Build the AppImage
         run: |
           mkdir -p portable
-          tar --zstd -xf artifacts/axlauncher-portable-linux-x86_64.tar.zst -C portable
+          tar --zstd -xf artifacts/portable.tar.zst -C portable
           node packaging/linux/package-appimage.ts portable dist
 
+      - name: Check the packages
+        # `if-no-files-found` only fires when nothing matched, so name the three
+        # formats here: a missing one has to fail rather than shrink the release.
+        run: ls dist/*.deb dist/*.rpm dist/*.AppImage
+
       - name: Upload the packages
+        # Named one by one so a stray file in dist/ cannot ride along.
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: axlauncher-linux-packages
-          path: dist/
+          name: axlauncher-${{ inputs.arch }}-packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+          if-no-files-found: error

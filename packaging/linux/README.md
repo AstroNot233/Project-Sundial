@@ -55,9 +55,14 @@ takes the artifacts nix produced:
 
 | Script | Input | Output |
 |---|---|---|
-| `package-deb.ts` | the legacy binary | `axlauncher_<version>_amd64.deb` |
-| `package-rpm.ts` | the legacy binary | `axlauncher-<version>-1.x86_64.rpm` |
-| `package-appimage.ts` | the portable tree | `axlauncher-<version>-x86_64.AppImage` |
+| `package-deb.ts` | the legacy binary | `axlauncher_<version>_{amd64,arm64}.deb` |
+| `package-rpm.ts` | the legacy binary | `axlauncher-<version>-1.{x86_64,aarch64}.rpm` |
+| `package-appimage.ts` | the portable tree | `axlauncher-<version>-{x86_64,aarch64}.AppImage` |
+
+Each script reads the machine from the ELF header, so the architecture in the
+file name follows the binary it was given. Both `x86_64-linux` and
+`aarch64-linux` build; each architecture packages on a runner of its own, since
+the legacy binary is linked by the target's 22.11 toolchain.
 
 The deb and the rpm declare the distribution's libraries, since the legacy
 binary links or dlopens them. The AppImage carries its own glibc, libraries and

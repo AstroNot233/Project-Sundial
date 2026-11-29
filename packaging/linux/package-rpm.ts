@@ -10,13 +10,22 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { EXECUTABLE, READABLE, argument, copyInto, repoRoot, workspaceVersion } from "./package.ts";
+import {
+  EXECUTABLE,
+  READABLE,
+  argument,
+  binaryArchitecture,
+  copyInto,
+  repoRoot,
+  workspaceVersion,
+} from "./package.ts";
 
 const binary = argument(process.argv[2], "axlauncher binary");
 const outDir = argument(process.argv[3], "output directory");
 const version = workspaceVersion();
+const architecture = binaryArchitecture(binary);
 const top = mkdtempSync(join(tmpdir(), "axlauncher-rpm-"));
-const name = `axlauncher-${version}-1.x86_64.rpm`;
+const name = `axlauncher-${version}-1.${architecture}.rpm`;
 
 /// rpm reaches for /var/lib/rpm and /var/tmp by default; both are read-only on a
 /// runner that installs nothing.
@@ -50,7 +59,7 @@ Release:        1
 Summary:        Minecraft launcher
 License:        GPL-3.0-only
 URL:            https://github.com/Axolotl-Launcher/Axolotl-2.0
-BuildArch:      x86_64
+BuildArch:      ${architecture}
 # Vulkan replaced OpenGL as the game's default renderer, so the loader is a
 # runtime dependency rather than an optional backend.
 Requires:       vulkan-loader
@@ -105,7 +114,7 @@ install -Dm644 %{_sourcedir}/copyright %{buildroot}%{_docdir}/axlauncher/copyrig
   );
 
   mkdirSync(outDir, { recursive: true });
-  copyFileSync(join(top, "RPMS/x86_64", name), join(outDir, name));
+  copyFileSync(join(top, `RPMS/${architecture}`, name), join(outDir, name));
 } finally {
   rmSync(top, { recursive: true, force: true });
 }

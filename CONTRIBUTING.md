@@ -74,7 +74,9 @@ Both binaries live under `__axlbin`: `newest` links against nixpkgs' glibc and
 backs `packages.axlauncher` and the AppImage, while `legacy` links against glibc
 2.35 and replaces the store interpreter and rpath for native packages. The
 `legacy-elf` check fails when that ELF references the store or needs glibc newer
-than 2.35 (Ubuntu 22.04).
+than 2.35 (Ubuntu 22.04). Both run for `x86_64-linux` and `aarch64-linux`; each
+architecture builds and packages on a runner of its own, because the legacy
+binary is linked by that architecture's 22.11 toolchain.
 
 `newest` is a release artifact and goes to the release cache; `legacy` is a
 packaging input and goes to the build cache only. The wrapper is not cached: it
@@ -85,7 +87,7 @@ a release publishes the image, not the tree.
 
 Build products go to a second cache, `axlmc-cache`, because a cache evicts its
 oldest entries once it exceeds its quota, and a burst of CI output would push a
-release out. It holds two dependency stages, `axlauncher-cargo-deps` and
+release out. It holds two dependency stages, `axlauncher-newest-deps` and
 `axlauncher-legacy-deps`: the two binaries share no compiler output, so each
 compiles its dependencies once per lockfile and only rebuilds the workspace
 afterwards. A user who trusts flake configuration gets the substituters from

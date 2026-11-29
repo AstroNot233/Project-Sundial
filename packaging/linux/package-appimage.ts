@@ -26,17 +26,27 @@ import { join } from "node:path";
 import {
   EXECUTABLE,
   READABLE,
+  type Architecture,
   argument,
+  binaryArchitecture,
   copyInto,
   repoRoot,
   requireTrue,
   workspaceVersion,
 } from "./package.ts";
 
-/// Upstream publishes the runtime under a moving tag, so the bytes are pinned.
-const RUNTIME_URL =
-  "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64";
-const RUNTIME_SHA256 = "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46";
+/// Upstream publishes the runtime under a moving tag, so the bytes are pinned,
+/// per architecture.
+const RUNTIMES: Record<Architecture, { url: string; sha256: string }> = {
+  x86_64: {
+    url: "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64",
+    sha256: "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46",
+  },
+  aarch64: {
+    url: "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-aarch64",
+    sha256: "9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900",
+  },
+};
 
 /// Owner-write, so the read-only store copy becomes editable.
 const WRITABLE = 0o200;
@@ -47,6 +57,8 @@ const SQUASHFS_MAGIC = Buffer.from("hsqs", "ascii");
 const tree = argument(process.argv[2], "portable tree");
 const outDir = argument(process.argv[3], "output directory");
 const version = workspaceVersion();
+const architecture = binaryArchitecture(join(tree, "libexec/axlauncher"));
+const runtimeSpec = RUNTIMES[architecture];
 const work = mkdtempSync(join(tmpdir(), "axlauncher-appimage-"));
 
 /// The store copy is read-only and the bundle root still has to take AppRun.
@@ -63,11 +75,11 @@ function makeWritable(path: string): void {
 }
 
 async function downloadRuntime(path: string): Promise<void> {
-  const response = await fetch(RUNTIME_URL);
+  const response = await fetch(runtimeSpec.url);
   requireTrue(response.ok, `runtime download failed: ${response.status.toString()}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   requireTrue(
-    createHash("sha256").update(bytes).digest("hex") === RUNTIME_SHA256,
+    createHash("sha256").update(bytes).digest("hex") === runtimeSpec.sha256,
     "runtime does not match the recorded hash",
   );
   writeFileSync(path, bytes);
@@ -100,7 +112,7 @@ try {
   });
 
   mkdirSync(outDir, { recursive: true });
-  const image = join(outDir, `axlauncher-${version}-x86_64.AppImage`);
+  const image = join(outDir, `axlauncher-${version}-${architecture}.AppImage`);
   writeFileSync(image, Buffer.concat([readFileSync(runtime), readFileSync(squashfs)]));
   chmodSync(image, EXECUTABLE);
 
