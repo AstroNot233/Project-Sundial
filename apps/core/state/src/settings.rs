@@ -103,16 +103,6 @@ pub enum LauncherLanguage {
     SimplifiedChinese,
 }
 
-impl LauncherLanguage {
-    /// The matching language code used in Minecraft options.
-    pub const fn minecraft_code(self) -> &'static str {
-        match self {
-            Self::English => "en_us",
-            Self::SimplifiedChinese => "zh_cn",
-        }
-    }
-}
-
 impl SettingsData {
     pub const fn memory(&self) -> MemoryAllocation {
         self.memory

@@ -275,7 +275,6 @@ fn the_launcher_language_defaults_and_persists_independently_of_minecraft() {
 
     let data = load_settings(root).unwrap().data;
     assert_eq!(data.launcher_language, LauncherLanguage::SimplifiedChinese);
-    assert_eq!(data.launcher_language.minecraft_code(), "zh_cn");
     assert_eq!(data.default_game_language, "ja_jp");
     let document: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(document["data"]["launcher_language"], "zh-CN");

@@ -6,7 +6,7 @@
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{ActiveTheme, App, Entity, Input, InputState, Label, SharedString, Window};
 
-use crate::i18n::{self, interpolate, tr};
+use crate::i18n::tr;
 
 pub(in crate::panel) struct GameLanguageField(Entity<InputState>);
 
@@ -30,13 +30,6 @@ impl GameLanguageField {
         if previous != saved && self.value(cx).as_ref() == previous {
             self.set_value(saved.to_owned(), window, cx);
         }
-    }
-
-    pub(super) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
-        let placeholder = game_language_placeholder(cx);
-        self.0.update(cx, |input, cx| {
-            input.set_placeholder(placeholder, window, cx);
-        });
     }
 
     pub(super) fn value(&self, cx: &App) -> SharedString {
@@ -84,11 +77,4 @@ impl EnvironmentFeedback {
         self.error = None;
         self.notice = Some(tr(cx, "settings.saved").into());
     }
-}
-
-pub(super) fn game_language_placeholder(cx: &App) -> String {
-    interpolate(
-        tr(cx, "settings.game-language.follow-launcher"),
-        &[("code", i18n::language(cx).minecraft_code())],
-    )
 }

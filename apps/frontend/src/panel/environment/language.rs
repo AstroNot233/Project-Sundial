@@ -152,7 +152,6 @@ impl RootView {
         self.root_input.update(cx, |input, cx| {
             input.set_placeholder(root_placeholder, window, cx);
         });
-        self.game_language.refresh_language(window, cx);
         self.download_sources.refresh_language(window, cx);
         self.profile_creation.update(cx, |form, cx| {
             form.refresh_language(window, cx);

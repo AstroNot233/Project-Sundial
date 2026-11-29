@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use axlauncher_core::desktop::launching::DEFAULT_GAME_LANGUAGE;
 use axlauncher_core::domain::normalize_game_language;
 use axlauncher_core::state::{SettingsOrigin, ThemeChoice, update_settings};
 use axlauncher_core::storage::{DataDir, DataPath, Directory, Document};
@@ -23,7 +24,6 @@ use super::RootView;
 mod language;
 mod state;
 pub(super) use language::LanguagePicker;
-use state::game_language_placeholder;
 pub(super) use state::{EnvironmentFeedback, GameLanguageField};
 
 fn path_row(index: usize, label: &str, path: &std::path::Path, muted: Hsla) -> AnyElement {
@@ -57,7 +57,7 @@ impl RootView {
     ) -> GameLanguageField {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(game_language_placeholder(cx))
+                .placeholder(DEFAULT_GAME_LANGUAGE)
                 .default_value(game_language.to_owned())
         });
         cx.subscribe(&input, Self::game_language_changed).detach();

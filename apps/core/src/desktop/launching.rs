@@ -30,6 +30,8 @@ use super::{
     sources::DownloadOptions,
 };
 
+pub const DEFAULT_GAME_LANGUAGE: &str = "en_us";
+
 pub enum Player {
     Offline(Session),
     Saved {
@@ -53,6 +55,13 @@ pub struct LaunchJob {
     vanilla: bool,
 }
 
+fn preferred_game_language(settings: Option<&SettingsData>) -> String {
+    settings
+        .and_then(|settings| normalize_game_language(&settings.default_game_language))
+        .filter(|language| !language.is_empty())
+        .unwrap_or_else(|| DEFAULT_GAME_LANGUAGE.to_owned())
+}
+
 impl LaunchJob {
     pub fn for_profile(
         data: &DataDir,
@@ -62,16 +71,7 @@ impl LaunchJob {
     ) -> Option<Self> {
         let game = profile.profile.game()?;
         let version = game.effective_version()?;
-        let language = settings
-            .and_then(|settings| normalize_game_language(&settings.default_game_language))
-            .filter(|language| !language.is_empty())
-            .unwrap_or_else(|| {
-                settings
-                    .map(|settings| settings.launcher_language)
-                    .unwrap_or_default()
-                    .minecraft_code()
-                    .to_owned()
-            });
+        let language = preferred_game_language(settings);
         Some(Self {
             request: LaunchRequest {
                 game_root: if game.is_runtime_isolated() {
