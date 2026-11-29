@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{AUTOMATIC, LoaderCatalog, LoaderKind, LoaderVersion, loader_build_choices};
+use super::{
+    AUTOMATIC, LoaderCatalog, LoaderKind, LoaderVersion, loader_build_choices, loader_choices,
+};
+use axlauncher_core::state::{LauncherLanguage, profile::Game};
 use axlauncher_ui::{SelectDelegate, SelectItem, SharedString};
 
 #[test]
@@ -22,22 +25,39 @@ fn a_late_loader_response_cannot_complete_a_new_selection() {
 
 #[test]
 fn loader_labels_do_not_change_the_build_ids_saved_to_the_profile() {
-    let choices = loader_build_choices(
-        Some(LoaderKind::Forge),
-        vec![LoaderVersion {
+    for (language, automatic_label, stability_label) in [
+        (LauncherLanguage::English, "Automatic", "Recommended"),
+        (LauncherLanguage::SimplifiedChinese, "自动", "推荐"),
+    ] {
+        let versions = vec![LoaderVersion {
             version: "47.4.28".into(),
             stable: Some(true),
-        }],
-    );
-    let automatic = choices.position(&SharedString::from(AUTOMATIC)).unwrap();
-    assert_eq!(
-        choices.item(automatic).unwrap().title().as_ref(),
-        "Automatic"
-    );
-    let exact = choices.position(&SharedString::from("47.4.28")).unwrap();
-    assert_eq!(
-        choices.item(exact).unwrap().title().as_ref(),
-        "47.4.28 · Recommended"
-    );
-    assert_eq!(choices.item(exact).unwrap().value().as_ref(), "47.4.28");
+        }];
+        let choices = loader_build_choices(Some(LoaderKind::Forge), &versions, language);
+        let automatic = choices.position(&SharedString::from(AUTOMATIC)).unwrap();
+        assert_eq!(
+            choices.item(automatic).unwrap().title().as_ref(),
+            automatic_label
+        );
+        let exact = choices.position(&SharedString::from("47.4.28")).unwrap();
+        assert_eq!(
+            choices.item(exact).unwrap().title().as_ref(),
+            format!("47.4.28 · {stability_label}")
+        );
+        assert_eq!(choices.item(exact).unwrap().value().as_ref(), "47.4.28");
+    }
+}
+
+#[test]
+fn vanilla_loader_label_follows_the_launcher_language() {
+    for (language, expected) in [
+        (LauncherLanguage::English, "Vanilla"),
+        (LauncherLanguage::SimplifiedChinese, "原版"),
+    ] {
+        let choices = loader_choices(language);
+        let vanilla = choices
+            .position(&SharedString::from(Game::VANILLA_KIND))
+            .unwrap();
+        assert_eq!(choices.item(vanilla).unwrap().title().as_ref(), expected);
+    }
 }
