@@ -92,13 +92,20 @@ install -Dm644 %{_sourcedir}/copyright %{buildroot}%{_docdir}/axlauncher/copyrig
 `,
   );
 
-  // rpm installs itself under a prefix of its own, so its macros would place the
-  // payload there; a package has to use the filesystem hierarchy instead.
+  // The payload compressor is pinned: upstream rpm defaults to gzip -9, which
+  // leaves the package half again as large as the deb, and the host's rpm may
+  // default to anything.
+  //
+  // rpm also installs itself under a prefix of its own, so its macros would
+  // place the payload there; a package has to use the filesystem hierarchy
+  // instead.
   execFileSync(
     "rpmbuild",
     [
       "--define",
       `_topdir ${top}`,
+      "--define",
+      "_binary_payload w19.zstdio",
       "--define",
       "_prefix /usr",
       "--define",
