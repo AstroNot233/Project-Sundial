@@ -37,6 +37,18 @@ fn a_saved_offline_player_does_not_bypass_account_resolution() {
 }
 
 #[test]
+fn launcher_language_does_not_change_minecraft_language() {
+    let mut settings = SettingsData::default();
+    assert_eq!(preferred_game_language(Some(&settings)), "en_us");
+
+    settings.launcher_language = axlauncher_state::LauncherLanguage::SimplifiedChinese;
+    assert_eq!(preferred_game_language(Some(&settings)), "en_us");
+
+    settings.default_game_language = "ja_jp".to_owned();
+    assert_eq!(preferred_game_language(Some(&settings)), "ja_jp");
+}
+
+#[test]
 fn a_launch_job_retains_the_directory_snapshot_used_for_installation() {
     let root = tempfile::tempdir().unwrap();
     let mut paths = DataDir::isolated(root.path()).unwrap();

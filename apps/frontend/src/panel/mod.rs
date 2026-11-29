@@ -15,6 +15,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
 
 use crate::content_debug::ContentDebug;
+use crate::i18n::tr;
 use crate::installations::Installation;
 use crate::launches::Launch;
 use crate::modpacks::{ImportEvent, ModpackImport};
@@ -55,7 +56,9 @@ pub(crate) struct RootView {
     memory_edits: memory_edits::MemoryEdits,
     installations: HashMap<PathBuf, HashMap<String, Installation>>,
     launches: HashMap<PathBuf, (String, Launch)>,
-    environment: environment::EnvironmentState,
+    game_language: environment::GameLanguageField,
+    environment_feedback: environment::EnvironmentFeedback,
+    language_picker: environment::LanguagePicker,
     activity: activity::ActivityLog,
 }
 
@@ -65,7 +68,7 @@ impl RootView {
         let root_text = Self::data_root_text(loaded.paths.as_ref());
         let root_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Data directory")
+                .placeholder(tr(cx, "settings.data-directory.label"))
                 .default_value(root_text)
         });
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
@@ -76,22 +79,19 @@ impl RootView {
             cx,
         );
         cx.subscribe(&player_input, Self::player_changed).detach();
-        let theme = loaded
+        let (theme, game_language) = loaded
             .settings
             .as_ref()
-            .map(|settings| settings.theme)
-            .unwrap_or_default();
+            .map_or((ThemeChoice::default(), ""), |settings| {
+                (settings.theme, settings.default_game_language.as_str())
+            });
+        let game_language = Self::new_game_language_field(game_language, window, cx);
         let modpack = Self::new_modpack_import(loaded.paths.is_some(), window, cx);
         let download_debug =
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
         let content_debug = cx.new(|cx| ContentDebug::new(window, cx));
         let download_sources = Self::new_download_sources(loaded.settings.as_ref(), window, cx);
         let accounts = Self::new_accounts(&loaded, player_input.clone(), window, cx);
-        let game_language = loaded
-            .settings
-            .as_ref()
-            .map_or("", |settings| settings.default_game_language.as_str());
-        let environment = Self::new_environment(game_language, window, cx);
         let java = Self::new_java_panel(loaded.paths.clone(), cx);
         let mut view = Self {
             page: shell::Page::Home,
@@ -115,7 +115,9 @@ impl RootView {
             memory_edits: memory_edits::MemoryEdits::default(),
             installations: HashMap::new(),
             launches: HashMap::new(),
-            environment,
+            game_language,
+            environment_feedback: environment::EnvironmentFeedback::default(),
+            language_picker: Self::new_language_picker(window, cx),
             activity: activity::ActivityLog::new(),
         };
 
@@ -342,7 +344,13 @@ impl RootView {
         self.paths = loaded.paths;
         self.modpack
             .update(cx, |view, cx| view.set_enabled(self.paths.is_some(), cx));
+        let language = loaded
+            .settings
+            .as_ref()
+            .map(|settings| settings.launcher_language)
+            .unwrap_or_default();
         self.set_settings(loaded.settings, cx);
+        self.apply_launcher_language(language, window, cx);
         self.accounts.update(cx, |accounts, cx| {
             accounts.reload(self.paths.as_ref(), same_data, window, cx)
         });
@@ -354,7 +362,7 @@ impl RootView {
             .as_ref()
             .map(|settings| settings.theme)
             .unwrap_or_default();
-        self.environment.clear_feedback();
+        self.environment_feedback.clear();
         self.java
             .update(cx, |panel, cx| panel.reload(self.paths.clone(), cx));
         let game_language = self
@@ -362,8 +370,7 @@ impl RootView {
             .as_ref()
             .map(|settings| settings.default_game_language.clone())
             .unwrap_or_default();
-        self.environment
-            .set_game_language(game_language, window, cx);
+        self.game_language.set_value(game_language, window, cx);
         self.instances.replace(loaded.profiles, same_instances);
         self.invalidate_inspection();
 

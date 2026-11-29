@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::instance_settings::EditCancellation;
 use axlauncher_core::domain::memory::MaximumHeap;
+use axlauncher_core::state::LauncherLanguage;
 use axlauncher_core::storage::PhysicalMemory;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -15,12 +16,36 @@ use axlauncher_ui::{
     SliderEvent, SliderState, Task, WeakEntity, Window, WindowExt, h_flex, v_flex,
 };
 
+use crate::i18n::{interpolate, language, text, tr};
+
 type Save = Task<Result<(), String>>;
 type Commit = dyn Fn(Option<MaximumHeap>, Arc<EditCancellation>, &mut App) -> Result<Save, String>;
 
+pub(in crate::panel) enum MemoryEditorTarget {
+    Global,
+    Instance(String),
+}
+
+impl MemoryEditorTarget {
+    fn title(&self, language: LauncherLanguage) -> String {
+        match self {
+            Self::Global => text(language, "settings.memory.title").into(),
+            Self::Instance(name) => {
+                interpolate(text(language, "instances.memory.title"), &[("name", name)])
+            }
+        }
+    }
+
+    fn inherited_key(&self) -> &'static str {
+        match self {
+            Self::Global => "settings.memory.automatic",
+            Self::Instance(_) => "instances.memory.inherit",
+        }
+    }
+}
+
 pub(in crate::panel) fn open(
-    title: String,
-    inherited_label: &'static str,
+    target: MemoryEditorTarget,
     saved: Option<MaximumHeap>,
     suggested: MaximumHeap,
     window: &mut Window,
@@ -30,7 +55,7 @@ pub(in crate::panel) fn open(
 ) {
     let editor = cx.new(|cx| {
         MemoryEditor::new(
-            inherited_label,
+            target.inherited_key(),
             saved,
             suggested,
             Box::new(commit),
@@ -38,11 +63,11 @@ pub(in crate::panel) fn open(
             cx,
         )
     });
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let confirm = editor.clone();
         let dismiss = editor.clone();
         dialog
-            .title(title.clone())
+            .title(target.title(language(cx)))
             .overlay_closable(false)
             .on_ok(move |_, window, cx| {
                 confirm.update(cx, |editor, cx| editor.submit(window, cx));
@@ -55,7 +80,7 @@ pub(in crate::panel) fn open(
 
 struct MemoryEditor {
     commit: Box<Commit>,
-    inherited_label: &'static str,
+    inherited_key: &'static str,
     manual: bool,
     limit_mib: u32,
     input: Entity<InputState>,
@@ -67,7 +92,7 @@ struct MemoryEditor {
 
 impl MemoryEditor {
     fn new(
-        inherited_label: &'static str,
+        inherited_key: &'static str,
         saved: Option<MaximumHeap>,
         suggested: MaximumHeap,
         commit: Box<Commit>,
@@ -104,7 +129,7 @@ impl MemoryEditor {
         .detach();
         Self {
             commit,
-            inherited_label,
+            inherited_key,
             manual: saved.is_some(),
             limit_mib,
             input,
@@ -193,24 +218,28 @@ impl MemoryEditor {
         cx.notify();
     }
 
-    fn render_maximum(&self) -> impl IntoElement + use<> {
+    fn render_maximum(&self, cx: &axlauncher_ui::App) -> impl IntoElement + use<> {
         h_flex()
             .id("maximum-heap")
             .gap_3()
             .items_center()
-            .child(Label::new("Maximum heap").text_sm().w_24())
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Slider::new(&self.slider).accessibility_label("Maximum heap slider")),
+                Label::new(tr(cx, "settings.memory.editor.maximum"))
+                    .text_sm()
+                    .w_24(),
+            )
+            .child(
+                h_flex().flex_1().min_w_0().child(
+                    Slider::new(&self.slider)
+                        .accessibility_label(tr(cx, "settings.memory.editor.slider-name")),
+                ),
             )
             .child(
                 NumberInput::new(&self.input)
                     .stepper(false)
                     .w_24()
                     .flex_none()
-                    .accessibility_label("Maximum heap in MiB")
+                    .accessibility_label(tr(cx, "settings.memory.editor.input-name"))
                     .suffix(Label::new("MiB").text_xs()),
             )
     }
@@ -229,21 +258,26 @@ impl Render for MemoryEditor {
             .gap_3()
             .child(
                 RadioGroup::horizontal("memory-allocation-mode")
-                    .children([self.inherited_label, "Manual"])
+                    .children([
+                        tr(cx, self.inherited_key),
+                        tr(cx, "settings.memory.editor.manual"),
+                    ])
                     .selected_index(Some(usize::from(self.manual)))
                     .on_change(cx.listener(Self::set_mode)),
             )
-            .when(self.manual, |form| form.child(self.render_maximum()))
+            .when(self.manual, |form| form.child(self.render_maximum(cx)))
             .child(
-                Label::new("Heap options in the Minecraft version take priority.")
+                Label::new(tr(cx, "settings.memory.editor.priority"))
                     .text_sm()
                     .text_color(cx.theme().muted_foreground),
             )
             .children(invalid.then(|| {
-                Label::new(format!(
-                    "Enter a maximum heap of {}–{} MiB.",
-                    MaximumHeap::MINIMUM_MIB,
-                    self.limit_mib
+                Label::new(interpolate(
+                    tr(cx, "settings.memory.editor.range"),
+                    &[
+                        ("min", &MaximumHeap::MINIMUM_MIB.to_string()),
+                        ("max", &self.limit_mib.to_string()),
+                    ],
                 ))
                 .text_sm()
                 .text_color(cx.theme().danger)
@@ -259,7 +293,7 @@ impl Render for MemoryEditor {
                     .justify_end()
                     .child(
                         Button::new("cancel-memory")
-                            .label("Cancel")
+                            .label(tr(cx, "settings.memory.editor.cancel"))
                             .on_click(cx.listener(|editor, _, window, cx| {
                                 editor.dismiss();
                                 window.close_dialog(cx);
@@ -268,7 +302,7 @@ impl Render for MemoryEditor {
                     .child(
                         Button::new("save-memory")
                             .primary()
-                            .label("Save")
+                            .label(tr(cx, "settings.memory.editor.save"))
                             .disabled(invalid || self.pending.is_some())
                             .on_click(cx.listener(Self::save_clicked)),
                     ),

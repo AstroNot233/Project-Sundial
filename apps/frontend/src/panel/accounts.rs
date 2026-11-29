@@ -21,6 +21,7 @@ use axlauncher_ui::{
     InputEvent, InputState, Task, WeakEntity, Window,
 };
 
+mod launcher_controls;
 mod login;
 mod render;
 mod third_party;

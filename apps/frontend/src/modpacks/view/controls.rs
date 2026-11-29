@@ -10,19 +10,22 @@ use axlauncher_ui::{
     InputState, IntoElement, Label, SharedString, Window, v_flex,
 };
 
+use crate::i18n::tr;
+
 pub(super) fn folder_field(
     input: &Entity<InputState>,
     disabled: bool,
     error: Option<&io::Error>,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let label = tr(cx, "modpacks.folder-name");
     v_flex()
         .gap_1()
-        .child(Label::new("Instance folder name").text_sm())
+        .child(Label::new(label).text_sm())
         .child(
             Input::new(input)
                 .id("modpack-folder-name")
-                .aria_label("Instance folder name")
+                .aria_label(label)
                 .disabled(disabled),
         )
         .when_some(error, |field, error| {
@@ -34,10 +37,8 @@ pub(super) fn folder_field(
         })
 }
 
-pub(super) fn data_pack_notice() -> Label {
-    Label::new(
-        "Data packs were saved in the instance’s datapacks folder. In vanilla Minecraft, add them when creating a world or copy them into an existing world’s datapacks folder.",
-    )
+pub(super) fn data_pack_notice(cx: &App) -> Label {
+    Label::new(tr(cx, "modpacks.datapacks"))
 }
 
 pub(super) fn preview_title(pack: &Pack) -> String {
@@ -47,13 +48,27 @@ pub(super) fn preview_title(pack: &Pack) -> String {
     format!("{} · {}", pack.name(), pack.version())
 }
 
+pub(super) fn game_details(pack: &Pack, cx: &App) -> String {
+    let game = pack.game();
+    let loader = game.loader().map_or_else(
+        || tr(cx, "modpacks.vanilla").to_owned(),
+        |(kind, version)| format!("{kind} {version}"),
+    );
+    format!(
+        "{} · Minecraft {} · {loader}",
+        pack.source().label(),
+        game.minecraft()
+    )
+}
+
 pub(super) fn restricted_download_option(
+    cx: &App,
     automatic: bool,
     busy: bool,
     change: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> Checkbox {
     Checkbox::new("modpack-auto-download-restricted")
-        .label("Try automatic downloads for restricted files")
+        .label(tr(cx, "modpacks.automatic-restricted"))
         .checked(automatic)
         .disabled(busy)
         .on_change(change)

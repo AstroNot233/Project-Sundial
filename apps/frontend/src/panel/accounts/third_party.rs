@@ -15,6 +15,8 @@ use axlauncher_ui::{
     Task, WeakEntity, Window, h_flex, v_flex,
 };
 
+use crate::i18n::tr;
+
 use super::{AccountsPanel, DesktopAccounts, SignInCancellation};
 
 type ResultState = Result<Outcome, String>;
@@ -107,9 +109,9 @@ impl Form {
         self.request = None;
     }
 
-    fn button(&self, disabled: bool) -> Button {
+    fn button(&self, disabled: bool, cx: &App) -> Button {
         Button::new("third-party-sign-in")
-            .label("Third-party sign-in…")
+            .label(tr(cx, "accounts.third-party.open"))
             .track_focus(&self.trigger)
             .disabled(disabled || self.is_open())
             .toggled(self.is_open())
@@ -127,20 +129,20 @@ impl Form {
             .as_ref()
             .is_some_and(|attempt| attempt.cancellation.0.is_saving());
         let status = if saving {
-            "Saving account"
+            tr(cx, "accounts.status.saving")
         } else {
-            "Contacting the sign-in server"
+            tr(cx, "accounts.third-party.contacting")
         };
         let fields = match &self.choice {
             Some(choice) => {
                 let buttons = choice.profiles.iter().cloned().map(choose);
                 v_flex()
                     .gap_2()
-                    .child(Label::new("Choose a Minecraft profile"))
+                    .child(Label::new(tr(cx, "accounts.third-party.choose-profile")))
                     .child(h_flex().gap_2().flex_wrap().children(buttons))
                     .into_any_element()
             }
-            None => self.render_fields(submit),
+            None => self.render_fields(submit, cx),
         };
         v_flex()
             .track_focus(&self.focus_scope)
@@ -165,26 +167,26 @@ impl Form {
             .into_any_element()
     }
 
-    fn render_fields(&self, submit: Button) -> AnyElement {
+    fn render_fields(&self, submit: Button, cx: &App) -> AnyElement {
         let disabled = self.is_working();
         v_flex()
             .gap_2()
             .child(field(
                 &self.url,
                 "third-party-url",
-                "Yggdrasil API URL",
+                tr(cx, "accounts.third-party.url"),
                 disabled || self.expected.is_some(),
             ))
             .child(field(
                 &self.username,
                 "third-party-user",
-                "Username",
+                tr(cx, "accounts.third-party.username"),
                 disabled,
             ))
             .child(field(
                 &self.password,
                 "third-party-password",
-                "Password",
+                tr(cx, "accounts.third-party.password"),
                 disabled,
             ))
             .child(h_flex().child(submit.disabled(disabled)))
@@ -285,7 +287,7 @@ impl AccountsPanel {
         disabled: bool,
         cx: &Context<'_, Self>,
     ) -> Button {
-        self.third_party.button(disabled).on_click(
+        self.third_party.button(disabled, cx).on_click(
             cx.listener(move |view, _, window, cx| {
                 view.open_third_party(launcher, None, window, cx)
             }),
@@ -295,11 +297,11 @@ impl AccountsPanel {
     pub(super) fn render_third_party(&self, cx: &Context<'_, Self>) -> AnyElement {
         let submit = Button::new("third-party-submit")
             .primary()
-            .label("Sign in")
+            .label(tr(cx, "accounts.third-party.sign-in"))
             .on_click(cx.listener(|view, _, window, cx| view.submit_third_party(window, cx)));
         let cancel = Button::new("third-party-cancel")
             .ghost()
-            .label("Cancel")
+            .label(tr(cx, "accounts.third-party.cancel"))
             .on_click(cx.listener(|view, _, window, cx| view.cancel_third_party(window, cx)));
         self.third_party.render(
             submit,

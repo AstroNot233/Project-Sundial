@@ -5,79 +5,26 @@
 
 use std::path::Path;
 
-use axlauncher_core::desktop::launching::LAUNCHER_LANGUAGE;
+use axlauncher_core::desktop::launching::DEFAULT_GAME_LANGUAGE;
 use axlauncher_core::domain::normalize_game_language;
 use axlauncher_core::state::{SettingsOrigin, ThemeChoice, update_settings};
 use axlauncher_core::storage::{DataDir, DataPath, Directory, Document};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
-    GroupBox, Hsla, Input, InputEvent, InputState, IntoElement, Label, SharedString, Switch,
-    Window, h_flex, v_flex,
+    GroupBox, Hsla, Input, InputEvent, InputState, IntoElement, Label, Switch, Window, h_flex,
+    v_flex,
 };
 
+use crate::i18n::tr;
 use crate::{describe_origin, load_at, palette_for};
 
 use super::RootView;
 
-pub(super) struct EnvironmentState {
-    game_language: Entity<InputState>,
-    error: Option<String>,
-    notice: Option<String>,
-}
-
-impl EnvironmentState {
-    fn new(game_language: Entity<InputState>) -> Self {
-        Self {
-            game_language,
-            error: None,
-            notice: None,
-        }
-    }
-
-    pub(super) fn set_game_language(&self, value: String, window: &mut Window, cx: &mut App) {
-        self.game_language
-            .update(cx, |input, cx| input.set_value(value, window, cx));
-    }
-
-    pub(super) fn clear_feedback(&mut self) {
-        self.error = None;
-        self.notice = None;
-    }
-
-    fn language(&self, cx: &App) -> SharedString {
-        self.game_language.read(cx).value()
-    }
-
-    fn language_input(&self, read_only: bool) -> Input {
-        Input::new(&self.game_language)
-            .id("default-game-language")
-            .aria_label("Default game language for new instances")
-            .disabled(read_only)
-    }
-
-    fn feedback(&self, cx: &App) -> impl Iterator<Item = Label> + use<> {
-        [
-            self.notice
-                .clone()
-                .map(|notice| Label::new(notice).text_xs().text_color(cx.theme().success)),
-            self.error
-                .clone()
-                .map(|error| Label::new(error).text_xs().text_color(cx.theme().danger)),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
-    fn show_error(&mut self, message: impl Into<String>) {
-        self.error = Some(message.into());
-    }
-
-    fn show_saved(&mut self) {
-        self.error = None;
-        self.notice = Some("Settings saved.".into());
-    }
-}
+mod language;
+mod state;
+pub(super) use language::LanguagePicker;
+pub(super) use state::{EnvironmentFeedback, GameLanguageField};
 
 fn path_row(index: usize, label: &str, path: &std::path::Path, muted: Hsla) -> AnyElement {
     h_flex()
@@ -103,18 +50,18 @@ fn path_row(index: usize, label: &str, path: &std::path::Path, muted: Hsla) -> A
 }
 
 impl RootView {
-    pub(super) fn new_environment(
+    pub(super) fn new_game_language_field(
         game_language: &str,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> EnvironmentState {
+    ) -> GameLanguageField {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(format!("Follow launcher ({LAUNCHER_LANGUAGE})"))
+                .placeholder(DEFAULT_GAME_LANGUAGE)
                 .default_value(game_language.to_owned())
         });
         cx.subscribe(&input, Self::game_language_changed).detach();
-        EnvironmentState::new(input)
+        GameLanguageField::new(input)
     }
 
     fn game_language_changed(
@@ -124,16 +71,20 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         if matches!(event, InputEvent::Change) {
-            self.environment.clear_feedback();
+            self.environment_feedback.clear();
             cx.notify();
         }
     }
 
-    pub(super) fn render_environment(&mut self, cx: &mut Context<'_, Self>) -> AnyElement {
+    pub(super) fn render_environment(
+        &mut self,
+        language_picker: impl IntoElement,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let paths = self.environment_paths(muted);
+        let paths = self.environment_paths(muted, cx);
         let read_only = self.settings_readonly();
-        let language = self.environment.language(cx);
+        let language = self.game_language.value(cx);
         let save_disabled = read_only
             || self.settings.as_ref().is_some_and(|settings| {
                 settings.theme == self.theme && language.trim() == settings.default_game_language
@@ -142,25 +93,26 @@ impl RootView {
         GroupBox::new()
             .id("environment")
             .title(
-                Label::new("Environment & settings")
+                Label::new(tr(cx, "settings.title"))
                     .text_sm()
                     .text_color(muted),
             )
             .child(
                 v_flex()
                     .gap_3()
+                    .child(language_picker)
                     .child(self.root_controls(cx))
                     .children(paths)
                     .child(self.settings_controls(cx, read_only, save_disabled))
                     .child(
-                        Label::new(format!("settings.json: {}", self.settings_origin()))
+                        Label::new(format!("settings.json: {}", self.settings_origin(cx)))
                             .text_xs()
                             .text_color(muted),
                     )
-                    .children(self.environment.feedback(cx))
+                    .children(self.environment_feedback.render(cx))
                     .when(self.paths.is_none(), |column| {
                         column.child(
-                            Label::new("Choose a data directory to enable the other sections.")
+                            Label::new(tr(cx, "settings.data-directory.hint"))
                                 .text_xs()
                                 .text_color(muted),
                         )
@@ -175,13 +127,13 @@ impl RootView {
             .child(
                 Input::new(&self.root_input)
                     .id("environment-root-input")
-                    .aria_label("Data directory")
+                    .aria_label(tr(cx, "settings.data-directory.label"))
                     .min_w_0()
                     .flex_1(),
             )
             .child(
                 Button::new("environment-apply")
-                    .label("Apply")
+                    .label(tr(cx, "settings.data-directory.apply"))
                     .primary()
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.apply_root(window, cx);
@@ -190,20 +142,23 @@ impl RootView {
             .into_any_element()
     }
 
-    fn environment_paths(&self, muted: Hsla) -> Vec<AnyElement> {
+    fn environment_paths(&self, muted: Hsla, cx: &App) -> Vec<AnyElement> {
         let Some(data) = &self.paths else {
             return Vec::new();
         };
         let game = data.game();
         [
-            ("Data root", data.path(DataPath::Root)),
-            ("Profiles", data.path(DataPath::Profiles)),
-            ("Shared game files", game.root()),
-            ("Versions", game.versions()),
-            ("Libraries", game.libraries()),
-            ("Assets", game.assets()),
+            (tr(cx, "settings.paths.root"), data.path(DataPath::Root)),
             (
-                "Settings",
+                tr(cx, "settings.paths.profiles"),
+                data.path(DataPath::Profiles),
+            ),
+            (tr(cx, "settings.paths.game"), game.root()),
+            (tr(cx, "settings.paths.versions"), game.versions()),
+            (tr(cx, "settings.paths.libraries"), game.libraries()),
+            (tr(cx, "settings.paths.assets"), game.assets()),
+            (
+                tr(cx, "settings.paths.settings"),
                 &Document::Settings.path(data.path(DataPath::Root)),
             ),
         ]
@@ -225,7 +180,7 @@ impl RootView {
                 Switch::new("theme-switch")
                     .self_start()
                     .checked(self.theme == ThemeChoice::Light)
-                    .label("Light theme")
+                    .label(tr(cx, "settings.theme.light"))
                     .on_change(cx.listener(|this, light, _window, cx| {
                         this.toggle_theme(*light, cx);
                     })),
@@ -239,12 +194,12 @@ impl RootView {
                         v_flex()
                             .gap_1()
                             .w_48()
-                            .child(Label::new("Default game language").text_sm())
-                            .child(self.environment.language_input(read_only)),
+                            .child(Label::new(tr(cx, "settings.game-language.label")).text_sm())
+                            .child(self.game_language.render(read_only, cx)),
                     )
                     .child(
                         Button::new("settings-save")
-                            .label("Save settings")
+                            .label(tr(cx, "settings.save"))
                             .disabled(save_disabled)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save_settings(window, cx);
@@ -254,11 +209,11 @@ impl RootView {
             .into_any_element()
     }
 
-    fn settings_origin(&self) -> String {
+    fn settings_origin(&self, cx: &App) -> String {
         self.origin
             .as_ref()
-            .map(describe_origin)
-            .unwrap_or_else(|| "not loaded".to_string())
+            .map(|origin| describe_origin(origin, cx))
+            .unwrap_or_else(|| tr(cx, "settings.origin.not-loaded").to_string())
     }
 
     pub(super) fn apply_root(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -267,7 +222,7 @@ impl RootView {
         let loaded = match self.load_selected_root(Path::new(&text)) {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.environment.show_error(error);
+                self.environment_feedback.show_error(error);
                 cx.notify();
                 return;
             }
@@ -296,25 +251,25 @@ impl RootView {
 
     pub(super) fn save_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(paths) = self.paths.as_ref() else {
-            self.environment
-                .show_error("Choose a data directory first.");
+            self.environment_feedback
+                .show_error(tr(cx, "settings.data-directory.required"));
             cx.notify();
             return;
         };
         let Some(settings) = self.settings.as_ref() else {
-            self.environment.show_error("Settings could not be loaded.");
+            self.environment_feedback
+                .show_error(tr(cx, "settings.load-error"));
             cx.notify();
             return;
         };
 
-        let raw_language = self.environment.language(cx);
+        let raw_language = self.game_language.value(cx);
         let language_changed = raw_language.trim() != settings.default_game_language;
         let language = normalize_game_language(&raw_language);
         if language_changed && language.is_none() {
-            self.environment.clear_feedback();
-            self.environment.show_error(
-                "Enter a Minecraft language code such as zh_cn, or leave it empty to follow the launcher.",
-            );
+            self.environment_feedback.clear();
+            self.environment_feedback
+                .show_error(tr(cx, "settings.game-language.invalid"));
             cx.notify();
             return;
         }
@@ -327,19 +282,19 @@ impl RootView {
         });
         match saved {
             Ok(data) => {
-                self.environment
-                    .set_game_language(data.default_game_language.clone(), window, cx);
+                self.game_language
+                    .set_value(data.default_game_language.clone(), window, cx);
                 self.theme = data.theme;
                 palette_for(self.theme).apply(cx);
                 self.set_settings(Some(data), cx);
                 self.origin = Some(SettingsOrigin::Stored);
                 self.reload_sources(window, cx);
-                self.environment.show_saved();
+                self.environment_feedback.show_saved(cx);
                 self.activity.success("Saved settings");
             }
             Err(error) => {
                 let message = error.to_string();
-                self.environment.show_error(message.clone());
+                self.environment_feedback.show_error(message.clone());
                 self.activity
                     .error(format!("Settings save failed: {message}"));
             }
@@ -354,7 +309,7 @@ impl RootView {
             ThemeChoice::Dark
         };
         palette_for(self.theme).apply(cx);
-        self.environment.clear_feedback();
+        self.environment_feedback.clear();
         cx.notify();
     }
 }

@@ -19,12 +19,6 @@ impl ModpackImport {
         }
     }
 
-    pub(super) fn request_install(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.enabled && matches!(self.state, State::Preview(_)) && !self.manual_picker_open(cx) {
-            cx.emit(ImportEvent::InstallRequested);
-        }
-    }
-
     pub(crate) fn install(
         &mut self,
         paths: DataDir,

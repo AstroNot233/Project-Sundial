@@ -16,15 +16,19 @@ use axlauncher_core::state::profile::{DiscoveredProfile, ProfileDiscovery, disco
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, Hsla, Input,
+    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, Input,
     IntoElement, Label, Sizable, Task, WeakEntity, Window, h_flex, v_flex,
 };
 
+use crate::i18n::{interpolate, tr};
 use crate::installations::Installation;
 
 use super::{
     RootView,
-    java::{InstancePicker, memory::open_editor},
+    java::{
+        InstancePicker,
+        memory::{MemoryEditorTarget, open_editor},
+    },
     memory_edits::MemoryScope,
 };
 
@@ -176,18 +180,18 @@ impl RootView {
         entry.profile.game()?;
         let directory = entry.directory.clone();
         let label = if entry.profile.memory().is_some() {
-            "Memory · Manual"
+            tr(cx, "instances.memory.manual")
         } else {
-            "Memory · Global"
+            tr(cx, "instances.memory.global")
         };
         let button =
             Button::new(ElementId::Name(
                 format!("instance-memory:{}", directory.display()).into(),
             ))
             .label(label)
-            .accessibility_label(format!(
-                "Configure memory for {}",
-                entry.profile.instance.name
+            .accessibility_label(interpolate(
+                tr(cx, "instances.memory.configure-name"),
+                &[("name", &entry.profile.instance.name)],
             ))
             .small()
             .disabled(self.instance_folder_is_busy(&directory))
@@ -206,10 +210,9 @@ impl RootView {
         let Some((entry, paths)) = self.instances.find(directory).zip(self.paths.clone()) else {
             return;
         };
-        let target = std::sync::Arc::new(InstanceTarget::new(entry, &paths));
+        let target = Arc::new(InstanceTarget::new(entry, &paths));
         let scope = self.memory_edits.scope();
         let expected = entry.profile.memory();
-        let title = format!("Memory for {}", entry.profile.instance.name);
         let suggested = self
             .settings
             .as_ref()
@@ -223,8 +226,7 @@ impl RootView {
             expected,
         };
         open_editor(
-            title,
-            "Follow global settings",
+            MemoryEditorTarget::Instance(entry.profile.instance.name.clone()),
             expected,
             suggested,
             window,
@@ -255,7 +257,7 @@ impl RootView {
                 .find(target.directory())
                 .is_none_or(|entry| entry.profile.id() != target.id())
         {
-            return Err("This instance changed. Reopen the editor to continue.".into());
+            return Err(tr(cx, "instances.memory.instance-changed").into());
         }
         let choice = heap.map_or(InstanceHeap::Inherit, |heap| {
             InstanceHeap::ManualMib(heap.mib())
@@ -311,7 +313,11 @@ impl RootView {
 
         GroupBox::new()
             .id("instances")
-            .title(Label::new("Instances").text_sm().text_color(muted))
+            .title(
+                Label::new(tr(cx, "instances.title"))
+                    .text_sm()
+                    .text_color(muted),
+            )
             .child(
                 v_flex()
                     .gap_3()
@@ -325,21 +331,24 @@ impl RootView {
                     .when(
                         profiles.instances.is_empty() && profiles.issues.is_empty(),
                         |column| {
-                            column
-                                .child(Label::new("No profiles found.").text_sm().text_color(muted))
+                            column.child(
+                                Label::new(tr(cx, "instances.empty"))
+                                    .text_sm()
+                                    .text_color(muted),
+                            )
                         },
                     )
                     .child(self.profile_creation.clone())
                     .when(
                         !profiles.instances.is_empty()
                             && self.accounts.read(cx).selected().is_none(),
-                        |column| column.child(self.offline_player()),
+                        |column| column.child(self.offline_player(cx)),
                     )
                     .children(
                         profiles
                             .instances
                             .iter()
-                            .map(|entry| self.render_instance(entry, installations, muted, cx)),
+                            .map(|entry| self.render_instance(entry, installations, cx)),
                     ),
             )
             .into_any_element()
@@ -349,7 +358,6 @@ impl RootView {
         &self,
         entry: &DiscoveredProfile,
         installations: Option<&HashMap<String, Installation>>,
-        muted: Hsla,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         let selected = self.instances.selected.as_ref() == Some(&entry.directory);
@@ -363,7 +371,7 @@ impl RootView {
                 launch_pending: self.account_selection_pending(cx)
                     || self.java_write_pending(entry.profile.id(), cx),
             },
-            muted,
+            cx,
             Self::row_listener(entry.directory.clone(), cx),
         );
         v_flex()
@@ -422,14 +430,14 @@ impl RootView {
         self.install_game(directory, &game, cx);
     }
 
-    fn offline_player(&self) -> impl IntoElement + use<> {
+    fn offline_player(&self, cx: &axlauncher_ui::App) -> impl IntoElement + use<> {
         h_flex()
             .gap_3()
-            .child(Label::new("Offline player name").text_sm())
+            .child(Label::new(tr(cx, "instances.offline-player")).text_sm())
             .child(
                 Input::new(&self.player_input)
                     .id("offline-player-name")
-                    .aria_label("Offline player name")
+                    .aria_label(tr(cx, "instances.offline-player"))
                     .w_48(),
             )
     }

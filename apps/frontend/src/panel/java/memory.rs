@@ -15,23 +15,25 @@ use axlauncher_ui::{
     WeakEntity, Window, h_flex,
 };
 
+use crate::i18n::{interpolate, tr};
+
 use super::super::RootView;
 use super::super::memory_edits::MemoryScope;
 
 mod editor;
-pub(in crate::panel) use editor::open as open_editor;
+pub(in crate::panel) use editor::{MemoryEditorTarget, open as open_editor};
 
 impl RootView {
     pub(in crate::panel) fn render_memory(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let mode = self.settings.as_ref().map(|settings| settings.memory());
         let button = Button::new("configure-global-memory")
-            .label("Configure memory…")
+            .label(tr(cx, "settings.memory.configure"))
             .disabled(self.settings_readonly())
             .on_click(cx.listener(|view, _, window, cx| view.open_global_memory(window, cx)));
         GroupBox::new()
             .id("global-memory")
             .title(
-                Label::new("Minecraft memory")
+                Label::new(tr(cx, "settings.memory.title"))
                     .text_sm()
                     .text_color(cx.theme().muted_foreground),
             )
@@ -39,7 +41,7 @@ impl RootView {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(Label::new(global_label(mode)))
+                    .child(Label::new(global_label(mode, cx)))
                     .child(button),
             )
             .into_any_element()
@@ -58,8 +60,7 @@ impl RootView {
         let expected = settings.memory();
         let saved = settings.memory().manual_heap();
         open_editor(
-            "Minecraft memory".into(),
-            "Automatic",
+            MemoryEditorTarget::Global,
             saved,
             MaximumHeap::default(),
             window,
@@ -88,7 +89,7 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) -> Result<Task<Result<(), String>>, String> {
         if self.settings_readonly() || !scope.matches(&self.memory_edits.scope()) {
-            return Err("The settings location changed. Reopen the editor to continue.".into());
+            return Err(tr(cx, "settings.memory.editor.location-changed").into());
         }
         let choice = heap.map_or(GlobalHeap::Automatic, |heap| {
             GlobalHeap::ManualMib(heap.mib())
@@ -140,12 +141,13 @@ impl RootView {
     }
 }
 
-fn global_label(mode: Option<MemoryAllocation>) -> String {
+fn global_label(mode: Option<MemoryAllocation>, cx: &axlauncher_ui::App) -> String {
     match mode {
-        Some(MemoryAllocation::Automatic) => "Automatic allocation".into(),
-        Some(MemoryAllocation::Manual(heap)) => {
-            format!("{} MiB maximum", heap.mib())
-        }
-        None => "Settings unavailable".into(),
+        Some(MemoryAllocation::Automatic) => tr(cx, "settings.memory.automatic-allocation").into(),
+        Some(MemoryAllocation::Manual(heap)) => interpolate(
+            tr(cx, "settings.memory.maximum"),
+            &[("heap", &heap.mib().to_string())],
+        ),
+        None => tr(cx, "settings.memory.unavailable").into(),
     }
 }
