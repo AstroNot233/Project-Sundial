@@ -6,29 +6,41 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use axlauncher_core::state::{LauncherLanguage, SettingsData};
+use axlauncher_core::state::LauncherLanguage;
 use axlauncher_ui::{App, kit::Global, set_component_locale};
+use rust_embed::RustEmbed;
 
-const ENGLISH: &str = include_str!("../locales/en-US.json");
-const CHINESE: &str = include_str!("../locales/zh-CN.json");
+const SOURCE_LOCALE: &str = "en-US";
+
+#[derive(RustEmbed)]
+#[folder = "locales/"]
+struct LocaleFiles;
 
 type Catalog = BTreeMap<String, String>;
-static EN: LazyLock<Catalog> = LazyLock::new(|| catalog(ENGLISH));
-static ZH: LazyLock<Catalog> = LazyLock::new(|| catalog(CHINESE));
+static CATALOGS: LazyLock<BTreeMap<String, Catalog>> = LazyLock::new(load_catalogs);
 
-fn catalog(json: &str) -> Catalog {
-    serde_json::from_str(json).expect("bundled desktop translation catalog must be valid JSON")
+fn load_catalogs() -> BTreeMap<String, Catalog> {
+    LocaleFiles::iter()
+        .filter_map(|file| {
+            let locale = file.strip_suffix(".json")?;
+            let asset = LocaleFiles::get(&file).expect("listed locale file is embedded");
+            let catalog = serde_json::from_slice(&asset.data)
+                .unwrap_or_else(|error| panic!("invalid translation catalog {file}: {error}"));
+            Some((locale.to_owned(), catalog))
+        })
+        .collect()
+}
+
+fn locale(language: LauncherLanguage) -> &'static str {
+    match language {
+        LauncherLanguage::English => SOURCE_LOCALE,
+        LauncherLanguage::SimplifiedChinese => "zh-CN",
+    }
 }
 
 struct ActiveLanguage(LauncherLanguage);
 
 impl Global for ActiveLanguage {}
-
-pub(crate) fn configured_language(settings: Option<&SettingsData>) -> LauncherLanguage {
-    settings
-        .map(|data| data.launcher_language)
-        .unwrap_or_default()
-}
 
 pub(crate) fn language(cx: &App) -> LauncherLanguage {
     cx.try_global::<ActiveLanguage>()
@@ -43,9 +55,9 @@ pub(crate) fn set_language(language: LauncherLanguage, cx: &mut App) {
     {
         return;
     }
-    set_component_locale(match language {
-        LauncherLanguage::English => "en",
-        LauncherLanguage::SimplifiedChinese => "zh-CN",
+    set_component_locale(match locale(language) {
+        SOURCE_LOCALE => "en",
+        locale => locale,
     });
     cx.set_global(ActiveLanguage(language));
     cx.refresh_windows();
@@ -56,14 +68,11 @@ pub(crate) fn tr(cx: &App, key: &'static str) -> &'static str {
 }
 
 pub(crate) fn text(language: LauncherLanguage, key: &'static str) -> &'static str {
-    let messages = match language {
-        LauncherLanguage::English => &*EN,
-        LauncherLanguage::SimplifiedChinese => &*ZH,
-    };
-    messages
-        .get(key)
+    CATALOGS
+        .get(locale(language))
+        .and_then(|catalog| catalog.get(key))
         .filter(|message| !message.is_empty())
-        .or_else(|| EN.get(key))
+        .or_else(|| CATALOGS[SOURCE_LOCALE].get(key))
         .map_or(key, String::as_str)
 }
 

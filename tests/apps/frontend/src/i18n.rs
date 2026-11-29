@@ -5,14 +5,21 @@ use super::*;
 
 #[test]
 fn catalogs_have_the_same_nonempty_keys_and_named_arguments() {
-    assert!(EN.keys().eq(ZH.keys()));
-    for (key, source) in EN.iter() {
-        let translation = &ZH[key];
-        assert!(
-            !source.trim().is_empty() && !translation.trim().is_empty(),
-            "{key}"
+    let source = &CATALOGS[SOURCE_LOCALE];
+    for (locale, catalog) in CATALOGS.iter() {
+        assert!(source.keys().eq(catalog.keys()), "{locale}");
+        assert_catalog_arguments(locale, source, catalog);
+    }
+}
+
+fn assert_catalog_arguments(locale: &str, source: &Catalog, catalog: &Catalog) {
+    for (key, message) in catalog {
+        assert!(!message.trim().is_empty(), "{locale}: {key}");
+        assert_eq!(
+            arguments(&source[key]),
+            arguments(message),
+            "{locale}: {key}"
         );
-        assert_eq!(arguments(source), arguments(translation), "{key}");
     }
 }
 

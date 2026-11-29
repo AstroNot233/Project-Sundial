@@ -720,6 +720,7 @@ dependencies = [
  "axlauncher_modpack",
  "axlauncher_ui",
  "futures",
+ "rust-embed",
  "serde_json",
  "tempfile",
  "tokio",

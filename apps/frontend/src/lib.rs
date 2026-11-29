@@ -94,7 +94,12 @@ pub fn run(images: WorkerImages) {
                 .detach();
             startup.palette.install(cx);
             i18n::set_language(
-                i18n::configured_language(startup.loaded.settings.as_ref()),
+                startup
+                    .loaded
+                    .settings
+                    .as_ref()
+                    .map(|settings| settings.launcher_language)
+                    .unwrap_or_default(),
                 cx,
             );
             open_main_window(cx, startup);

@@ -344,7 +344,11 @@ impl RootView {
         self.paths = loaded.paths;
         self.modpack
             .update(cx, |view, cx| view.set_enabled(self.paths.is_some(), cx));
-        let language = crate::i18n::configured_language(loaded.settings.as_ref());
+        let language = loaded
+            .settings
+            .as_ref()
+            .map(|settings| settings.launcher_language)
+            .unwrap_or_default();
         self.set_settings(loaded.settings, cx);
         self.apply_launcher_language(language, window, cx);
         self.accounts.update(cx, |accounts, cx| {
