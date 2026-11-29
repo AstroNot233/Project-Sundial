@@ -39,7 +39,7 @@ jobs:
         env:
           # Pin the script independently of the PR checkout. Update this with
           # git hash-object scripts/check-commit-message.ts when changing the checker.
-          CHECKER_BLOB: 660845f3fca34413151551507f50889e83f8cbb5
+          CHECKER_BLOB: 5fc5851b440c04fdaf54d36a0130cda490d0c920
         run: git cat-file blob "$CHECKER_BLOB" > "$RUNNER_TEMP/check-commit-message.mts"
 
       - name: Set up Node.js
@@ -51,9 +51,12 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         env:
-          # Match the bot's GitHub identity per commit, including on mixed-author PRs.
-          DCO_BOT_EMAIL: ${{ github.event.pull_request.user.type == 'Bot' && format('{0}+{1}@users.noreply.github.com', github.event.pull_request.user.id, github.event.pull_request.user.login) || '' }}
+          BOT_EVENT: ${{ github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' }}
         run: |
+          if [[ "$BOT_EVENT" == true ]]; then
+            echo "Skipping DCO for a pull request opened or updated by a GitHub bot."
+            exit 0
+          fi
           base="$(git merge-base origin/main HEAD)"
           node "$RUNNER_TEMP/check-commit-message.mts" --range "$base" HEAD
 
@@ -61,9 +64,14 @@ jobs:
         if: github.event_name == 'push'
         shell: bash
         env:
+          BOT_EVENT: ${{ github.event.sender.type == 'Bot' }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.after }}
         run: |
+          if [[ "$BOT_EVENT" == true ]]; then
+            echo "Skipping DCO for a push sent by a GitHub bot."
+            exit 0
+          fi
           if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             if ! git fetch --no-tags origin "$BEFORE"; then
               echo "::error::Unable to fetch the previous main tip $BEFORE for the DCO check."

@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 const TRAILER_LINE = /^[A-Za-z][A-Za-z-]*: \S/;
 // Match the sign-off value required by the local trailer hook in prek.toml.
 const SIGN_OFF = /^Signed-off-by: .+ <.+@.+>$/m;
-const COMMIT_FIELDS = 5;
+const COMMIT_FIELDS = 3;
 // Anything outside printable ASCII is non-English text. Lines are checked
 // individually, so the pattern never needs to reason about newlines.
 const NON_ASCII = /[^ -~]/;
@@ -67,28 +67,24 @@ function git(args: readonly string[], input?: string): string {
   return execFileSync("git", args, { encoding: "utf8", input });
 }
 
-function unsignedCommit(sha: string, botEmail: string): string | undefined {
-  const [shortSha, author, email, subject, message] = git([
-    "show", "-s", "--no-show-signature", "--format=%h%x00%an%x00%ae%x00%s%x00%B",
+function unsignedCommit(sha: string): string | undefined {
+  const [shortSha, subject, message] = git([
+    "show", "-s", "--no-show-signature", "--format=%h%x00%s%x00%B",
     sha, "--",
   ]).split("\0", COMMIT_FIELDS);
-  if (author?.endsWith("[bot]") || (botEmail !== "" && email === botEmail)) {
-    return undefined;
-  }
-
   const trailers = git(["interpret-trailers", "--parse", "--no-divider"], message ?? "");
   return SIGN_OFF.test(trailers) ? undefined : `${shortSha ?? sha} ${subject ?? ""}`;
 }
 
-function checkCommitRange(base: string, head: string, botEmail: string): number {
+function checkCommitRange(base: string, head: string): number {
   const commits = git([
     "rev-list", "--no-merges", "--reverse", `${base}..${head}`, "--",
   ]).trim().split("\n").filter(Boolean);
-  const unsigned = commits.map((sha) => unsignedCommit(sha, botEmail))
+  const unsigned = commits.map(unsignedCommit)
     .filter((commit) => commit !== undefined);
 
   if (unsigned.length === 0) {
-    console.log("All non-merge human commits in the range satisfy the DCO sign-off check.");
+    console.log("All non-merge commits in the range satisfy the DCO sign-off check.");
     return 0;
   }
 
@@ -105,7 +101,7 @@ function checkCommitRange(base: string, head: string, botEmail: string): number 
 function main(argv: readonly string[]): number {
   const [argument, base, head] = argv;
   if (argument === "--range" && base !== undefined && head !== undefined) {
-    return checkCommitRange(base, head, process.env.DCO_BOT_EMAIL ?? "");
+    return checkCommitRange(base, head);
   }
   if (argument !== undefined && argument !== "--range") {
     return checkMessageFile(argument);

@@ -334,9 +334,10 @@ subject and create each commit with `git commit -s` to add the Developer
 Certificate of Origin (DCO) trailer `Signed-off-by: Name <email>`. Include
 `Assisted-by` when an agent contributed to the commit.
 
-The `DCO sign-off` CI job checks every non-merge human commit introduced by a
-pull request targeting `main` or pushed to `main`. Its failure log lists the
-commits that need a valid sign-off.
+The `DCO sign-off` CI job checks every non-merge commit introduced by a pull
+request targeting `main` or pushed to `main`. It exempts pull requests with a
+GitHub bot as the author or event sender, and pushes with a GitHub bot as the
+event sender. Its failure log lists the commits that need a valid sign-off.
 
 On your pull request branch, run `git commit --amend -s` if only the latest
 commit needs a sign-off. If several commits or an earlier commit need one,

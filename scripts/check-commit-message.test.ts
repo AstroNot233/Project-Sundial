@@ -4,13 +4,16 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { parse } from "yaml";
+
 const CHECKER = fileURLToPath(new URL("./check-commit-message.ts", import.meta.url));
+const WORKFLOW = new URL("../.github/workflows/ci.yml", import.meta.url);
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -37,15 +40,10 @@ function commit(cwd: string, subject: string, ...options: string[]): string {
   return git(cwd, "rev-parse", "--short", "HEAD");
 }
 
-function check(
-  cwd: string,
-  args: readonly string[],
-  botEmail = "",
-): SpawnSyncReturns<string> {
+function check(cwd: string, args: readonly string[]): SpawnSyncReturns<string> {
   return spawnSync(process.execPath, [CHECKER, ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, DCO_BOT_EMAIL: botEmail },
   });
 }
 
@@ -112,21 +110,88 @@ void test("ignores an unsigned merge while checking commits on both sides", () =
   });
 });
 
-void test("exempts bot authors while still checking human commits in their pull request", () => {
+interface DcoStep {
+  readonly if?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly run?: string;
+}
+
+interface CiWorkflow {
+  readonly jobs: { readonly dco: { readonly steps: readonly DcoStep[] } };
+}
+
+type DcoEvent = "pull_request" | "push";
+
+function gitBash(cwd: string): string {
+  if (process.platform !== "win32") {
+    return "bash";
+  }
+  // Find the shell bundled with Git for Windows instead of the WSL launcher.
+  const gitExecPath = git(cwd, "--exec-path");
+  return join(gitExecPath, "..", "..", "..", "bin", "bash.exe");
+}
+
+function dcoStep(event: DcoEvent): DcoStep & { readonly run: string } {
+  const workflow = parse(readFileSync(WORKFLOW, "utf8")) as CiWorkflow;
+  const step = workflow.jobs.dco.steps.find(({ if: condition }) =>
+    condition === `github.event_name == '${event}'`);
+  assert.ok(step?.run !== undefined, `missing DCO command for ${event}`);
+  return { ...step, run: step.run };
+}
+
+function checkEvent(
+  cwd: string,
+  event: DcoEvent,
+  botEvent: boolean,
+): SpawnSyncReturns<string> {
+  const step = dcoStep(event);
+  return spawnSync(gitBash(cwd), ["-e", "-o", "pipefail", "-c", step.run], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      BOT_EVENT: String(botEvent),
+      BEFORE: git(cwd, "rev-parse", "main"),
+      AFTER: git(cwd, "rev-parse", "HEAD"),
+      RUNNER_TEMP: cwd,
+    },
+  });
+}
+
+void test("reports a human pull request commit whose author name and email resemble a bot", () => {
+  withRepository((cwd) => {
+    const subject = "feat: add an unsigned change by Alice";
+    const sha = commit(cwd, subject,
+      "--author", "Alice [bot] <123+alice[bot]@users.noreply.github.com>");
+    git(cwd, "update-ref", "refs/remotes/origin/main", git(cwd, "rev-parse", "main"));
+    writeFileSync(join(cwd, "check-commit-message.mts"), readFileSync(CHECKER));
+
+    const result = checkEvent(cwd, "pull_request", false);
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(result.stderr.includes(`${sha} ${subject} — missing a valid Signed-off-by`));
+  });
+});
+
+void test("passes an unsigned Dependabot PR when GitHub identifies the opener as a bot", () => {
+  const step = dcoStep("pull_request");
+  assert.equal(step.env?.BOT_EVENT,
+    "${{ github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' }}");
   withRepository((cwd) => {
     commit(cwd, "build: update a dependency",
-      "--author", "dependabot[bot] <automation@example.com>");
-    const botEmail = "123+automation[bot]@users.noreply.github.com";
-    commit(cwd, "build: update another dependency",
-      "--author", `Dependency updater <${botEmail}>`);
-    const botsOnly = check(cwd, RANGE_ARGS, botEmail);
-    assert.equal(botsOnly.status, 0, botsOnly.stderr);
+      "--author", "dependabot[bot] <dependabot@example.com>");
+    const result = checkEvent(cwd, "pull_request", true);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Skipping DCO for a pull request/);
+  });
+});
 
-    const human = commit(cwd, "fix: adjust the update");
-    const mixed = check(cwd, RANGE_ARGS, botEmail);
-    assert.equal(mixed.status, 1);
-    assert.ok(mixed.stderr.includes(human));
-    assert.doesNotMatch(mixed.stderr, /update a dependency|update another dependency/);
+void test("exempts pushes sent by GitHub bots", () => {
+  assert.equal(dcoStep("push").env?.BOT_EVENT, "${{ github.event.sender.type == 'Bot' }}");
+  withRepository((cwd) => {
+    commit(cwd, "build: publish automation updates");
+    const result = checkEvent(cwd, "push", true);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Skipping DCO for a push/);
   });
 });
 
