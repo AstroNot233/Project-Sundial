@@ -32,7 +32,7 @@
     "test:scripts": "node --test scripts/*.test.ts"
   },
   "devDependencies": {
-    "turbo": "~2.11.11",
+    "turbo": "~2.11.13",
     "typescript": "6.0.3",
     "@types/node": "26.6.6",
     "eslint": "10.15.0",
