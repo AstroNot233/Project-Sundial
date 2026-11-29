@@ -7,30 +7,37 @@ use std::path::{Path, PathBuf};
 
 use super::{PackState, install_runtime};
 use axlauncher_core::desktop::downloads::{self, Downloads};
+use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::instances::{DesktopInstances, StagedInstance};
 use axlauncher_core::download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_core::network::verify_reader;
-use axlauncher_core::state::profile::{Game, Profile, ProfileFolderName, StagedProfile};
-use axlauncher_core::storage::{AtomicFile, DataDir, DataPath, open_for_read};
+use axlauncher_core::state::profile::{Game, Profile, ProfileFolderName};
+use axlauncher_core::storage::{AtomicFile, DataDir, open_for_read};
 use axlauncher_modpack::{Download, InstallPlan};
 use futures::{StreamExt, stream};
 
 pub(super) struct StagedPack {
     plan: InstallPlan,
     downloads: Downloads,
-    staging: StagedProfile,
+    staging: StagedInstance,
     remaining: Vec<usize>,
     manual: Vec<ManualFile>,
     ready: bool,
 }
 
 impl StagedPack {
-    pub(super) fn new(plan: InstallPlan, data: &DataDir) -> Result<Self, String> {
+    pub(super) fn new(
+        plan: InstallPlan,
+        data: &DataDir,
+        events: &DesktopEvents,
+    ) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
         let downloads = downloads::for_pack(data.clone(), plan.download_origins());
         Ok(Self {
             plan,
             downloads,
-            staging: StagedProfile::new(data.path(DataPath::Profiles))
+            staging: DesktopInstances::new(data.clone(), events)
+                .stage()
                 .map_err(|error| error.to_string())?,
             remaining,
             manual: Vec::new(),

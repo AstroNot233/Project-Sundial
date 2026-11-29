@@ -255,7 +255,7 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
     fixture
         .images
         .configure_for_executable(fixture.source_executable.clone());
-    let lifecycle = DesktopLifecycle::start();
+    let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let request = || {
         InstallRequest::new(
@@ -264,6 +264,7 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
             DownloadOptions::from_settings(None),
             &events,
         )
+        .unwrap()
     };
 
     let lock = fixture.data.game().lock(GameAccess::Launch).unwrap();
@@ -299,11 +300,7 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
     fixture.wait_for_cleanup();
 }
 
-fn assert_cancelled_install(
-    fixture: &Fixture,
-    events: &DesktopEvents,
-    request: InstallRequest<'_>,
-) {
+fn assert_cancelled_install(fixture: &Fixture, events: &DesktopEvents, request: InstallRequest) {
     let (url, stalled) = local_file(true);
     manifest(&fixture.data, &url);
     let cancellation = InstallCancellation::default();
@@ -335,7 +332,7 @@ impl PostHook<InstallEvent> for InstallEvents {
 
 fn observe_install(
     events: &DesktopEvents,
-    request: &InstallRequest<'_>,
+    request: &InstallRequest,
 ) -> (
     axlauncher_core::event::ScopedRegistration,
     mpsc::Receiver<InstallState>,
@@ -347,7 +344,6 @@ fn observe_install(
             request.scope(),
             Registration::post_hook(options, InstallEvents(sent)),
         )
-        .unwrap()
         .unwrap();
     (observer, received)
 }

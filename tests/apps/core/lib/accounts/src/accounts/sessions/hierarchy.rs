@@ -48,7 +48,7 @@ async fn anonymous_and_named_launchers_have_independent_minecraft_lists_and_sele
     let other = service.snapshot().await.unwrap().selected_key().unwrap();
     assert_eq!(first.id(), other.id());
     assert_ne!(first, other);
-    assert!(service.remove(other).await.unwrap());
+    assert!(service.remove(other).await.unwrap().0);
     assert!(matches!(
         service.offline_name(other),
         Err(AccountError::Missing)
@@ -146,7 +146,7 @@ async fn shared_data_directory_keeps_metadata_keys_and_cleanup_scoped_to_the_cur
     );
 
     keyring.fail_remove.store(true, Ordering::Relaxed);
-    assert!(!owner.remove(owner_key).await.unwrap());
+    assert!(!owner.remove(owner_key).await.unwrap().0);
     keyring.fail_remove.store(false, Ordering::Relaxed);
     other
         .remember(other_snapshot.launcher(), verify().await, None)

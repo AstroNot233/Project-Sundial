@@ -4,9 +4,10 @@
 use std::sync::mpsc;
 
 use axlauncher_core::desktop::accounts::{
-    AccountEvent, AccountScope, CommittedChange, LauncherId, for_root,
+    AccountCommit, AccountCommitted, CommittedChange, LauncherId, SelectionChange, for_root,
+    root_scope,
 };
-use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle};
+use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, RootScope};
 use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
     ScopedRegistration,
@@ -18,8 +19,12 @@ use super::*;
 pub(super) async fn assert_added(request: &mut Request<Reply>, launcher: LauncherId) {
     assert!(matches!(
         request.next().await,
-        Some(Event::Reply(Reply::Committed(CommittedChange::OfflineAdded(key))))
-            if key.launcher() == launcher
+        Some(Event::Reply(Reply::Saving))
+    ));
+    assert!(matches!(
+        request.next().await,
+        Some(Event::Reply(Reply::Committed(commit)))
+            if matches!(commit.change(), CommittedChange::OfflineAdded(key) if key.launcher() == launcher)
     ));
     assert_account(request).await;
 }
@@ -52,15 +57,15 @@ pub(super) fn account_snapshot(fixture: &Fixture, worker: &Service<Reply>) -> Ac
     })
 }
 
-struct AccountEvents(mpsc::Sender<AccountEvent>);
+struct AccountEvents(mpsc::Sender<AccountCommit>);
 
-impl PostHook<AccountEvent> for AccountEvents {
+impl PostHook<AccountCommitted> for AccountEvents {
     async fn after(
         &self,
-        event: &EventEnvelope<AccountEvent>,
+        event: &EventEnvelope<AccountCommitted>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        self.0.send(*event.payload()).unwrap();
+        self.0.send(event.payload().commit()).unwrap();
         Ok(())
     }
 }
@@ -72,31 +77,20 @@ fn desktop_account_events_report_only_committed_changes_in_their_root() {
     fixture
         .images
         .configure_for_executable(fixture.source_executable.clone());
-    let lifecycle = DesktopLifecycle::start();
+    let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let scope = AccountScope::default();
-    let service = for_root(fixture.data.clone(), &events, scope);
+    let scope = root_scope(&fixture.data, &events);
+    let service = for_root(fixture.data.clone(), &events);
     let (_observer, received) = observe(&events, scope);
 
     let (initial, notice) = run(service.change(Change::Read)).unwrap();
     assert!(notice.is_none());
-    assert_eq!(
-        received.recv_timeout(DEADLINE).unwrap(),
-        AccountEvent::RootAvailable
-    );
     let second_path = fixture.root.path().join("other user data");
-    let second_scope = AccountScope::default();
+    let second = DataDir::isolated(second_path).unwrap();
+    let second_scope = root_scope(&second, &events);
     let (_other_observer, other_events) = observe(&events, second_scope);
-    let other = for_root(
-        DataDir::isolated(second_path).unwrap(),
-        &events,
-        second_scope,
-    );
+    let other = for_root(second, &events);
     let (other_root, _) = run(other.change(Change::Read)).unwrap();
-    assert_eq!(
-        other_events.recv_timeout(DEADLINE).unwrap(),
-        AccountEvent::RootAvailable
-    );
 
     assert_launcher_changes(
         &service,
@@ -120,8 +114,8 @@ fn desktop_account_events_report_only_committed_changes_in_their_root() {
 
 fn observe(
     events: &DesktopEvents,
-    scope: AccountScope,
-) -> (ScopedRegistration, mpsc::Receiver<AccountEvent>) {
+    scope: RootScope,
+) -> (ScopedRegistration, mpsc::Receiver<AccountCommit>) {
     let (sent, received) = mpsc::channel();
     let options = CallbackOptions::new("account-smoke", 0, DEADLINE);
     let observer = events
@@ -129,7 +123,6 @@ fn observe(
             scope.event_scope(),
             Registration::post_hook(options, AccountEvents(sent)),
         )
-        .unwrap()
         .unwrap();
     (observer, received)
 }
@@ -138,7 +131,7 @@ fn assert_launcher_changes(
     service: &axlauncher_core::desktop::accounts::DesktopAccounts,
     initial: LauncherId,
     foreign: LauncherId,
-    events: &mpsc::Receiver<AccountEvent>,
+    events: &mpsc::Receiver<AccountCommit>,
 ) {
     let (created, notice) = run(service.change(Change::CreateLauncher {
         name: "Fixture Launcher".to_owned(),
@@ -155,21 +148,39 @@ fn assert_launcher_changes(
     let (changed, notice) = run(service.change(Change::SelectLauncher(initial))).unwrap();
     assert!(notice.is_none());
     assert_eq!(initial, changed.launcher());
-    assert_change(events, CommittedChange::LauncherCreated(created.launcher()));
-    assert_change(events, CommittedChange::LauncherSelected(initial));
+    assert_change(
+        events,
+        CommittedChange::LauncherCreated(created.launcher()),
+        SelectionChange::Launcher {
+            launcher: created.launcher(),
+            minecraft: None,
+        },
+    );
+    assert_change(
+        events,
+        CommittedChange::LauncherSelected(initial),
+        SelectionChange::Launcher {
+            launcher: initial,
+            minecraft: None,
+        },
+    );
 }
 
-fn assert_change(events: &mpsc::Receiver<AccountEvent>, expected: CommittedChange) {
+fn assert_change(
+    events: &mpsc::Receiver<AccountCommit>,
+    change: CommittedChange,
+    selection: SelectionChange,
+) {
     assert_eq!(
         events.recv_timeout(DEADLINE).unwrap(),
-        AccountEvent::Changed(expected)
+        AccountCommit::new(change, Some(selection))
     );
 }
 
 fn assert_offline_changes(
     service: &axlauncher_core::desktop::accounts::DesktopAccounts,
     launcher: LauncherId,
-    events: &mpsc::Receiver<AccountEvent>,
+    events: &mpsc::Receiver<AccountCommit>,
 ) {
     let (snapshot, notice) = run(service.change(Change::AddOffline {
         launcher,
@@ -179,7 +190,28 @@ fn assert_offline_changes(
     .unwrap();
     assert!(notice.is_none());
     let key = snapshot.selected_key().unwrap();
-    assert_change(events, CommittedChange::OfflineAdded(key));
+    let selected = SelectionChange::Minecraft {
+        launcher,
+        selected: Some(key.id()),
+    };
+    let cleared = SelectionChange::Minecraft {
+        launcher,
+        selected: None,
+    };
+    assert_change(events, CommittedChange::OfflineAdded(key), selected);
+    let other = LauncherId::new("8779c06c-5598-4e84-acc2-6fcadc4545be".parse().unwrap());
+    let (_, failure) = run(service.change(Change::Select {
+        launcher: other,
+        id: Some(key.id()),
+    }))
+    .unwrap();
+    assert!(failure.is_some());
+    let (_, notice) = run(service.change(Change::Select {
+        launcher,
+        id: Some(key.id()),
+    }))
+    .unwrap();
+    assert!(notice.is_none());
     let (snapshot, notice) = run(service.change(Change::Select { launcher, id: None })).unwrap();
     assert!(notice.is_none());
     assert!(snapshot.selected().is_none());
@@ -189,8 +221,55 @@ fn assert_offline_changes(
             launcher,
             selected: None,
         },
+        cleared,
     );
+    let (_, notice) = run(service.change(Change::Select {
+        launcher,
+        id: Some(key.id()),
+    }))
+    .unwrap();
+    assert!(notice.is_none());
+    assert_change(
+        events,
+        CommittedChange::MinecraftSelected {
+            launcher,
+            selected: Some(key.id()),
+        },
+        selected,
+    );
+    assert_launcher_restores_minecraft_selection(service, key, events);
     let (_, notice) = run(service.change(Change::Remove(key))).unwrap();
     assert!(notice.is_none());
-    assert_change(events, CommittedChange::Removed(key));
+    assert_change(events, CommittedChange::Removed(key), cleared);
+}
+
+fn assert_launcher_restores_minecraft_selection(
+    service: &axlauncher_core::desktop::accounts::DesktopAccounts,
+    key: axlauncher_core::desktop::accounts::AccountKey,
+    events: &mpsc::Receiver<AccountCommit>,
+) {
+    let (other, notice) = run(service.change(Change::CreateLauncher {
+        name: "Other".into(),
+    }))
+    .unwrap();
+    assert!(notice.is_none());
+    assert_change(
+        events,
+        CommittedChange::LauncherCreated(other.launcher()),
+        SelectionChange::Launcher {
+            launcher: other.launcher(),
+            minecraft: None,
+        },
+    );
+    let (snapshot, notice) = run(service.change(Change::SelectLauncher(key.launcher()))).unwrap();
+    assert!(notice.is_none());
+    assert_eq!(snapshot.selected_key(), Some(key));
+    assert_change(
+        events,
+        CommittedChange::LauncherSelected(key.launcher()),
+        SelectionChange::Launcher {
+            launcher: key.launcher(),
+            minecraft: Some(key.id()),
+        },
+    );
 }

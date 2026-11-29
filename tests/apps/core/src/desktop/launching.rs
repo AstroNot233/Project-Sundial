@@ -6,16 +6,49 @@ use axlauncher_state::profile::{self, Game, InstallStatus, Profile, StagedProfil
 use axlauncher_storage::{Directory, Document, VersionPath};
 
 use super::*;
+use crate::desktop::{events::DesktopLifecycle, instances::DesktopInstances};
 
 #[test]
 fn a_saved_offline_player_does_not_bypass_account_resolution() {
-    use crate::desktop::accounts::{AccountId, LauncherId};
+    use std::{sync::mpsc, time::Duration};
+
+    use axlauncher_event::{
+        CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
+        Registration,
+    };
+
+    use crate::desktop::accounts::{AccountId, LaunchAccountSettled, LauncherId};
+
+    struct Settled(mpsc::Sender<LaunchAccountSettled>);
+
+    impl PostHook<LaunchAccountSettled> for Settled {
+        async fn after(
+            &self,
+            event: &EventEnvelope<LaunchAccountSettled>,
+            _: DispatchOutcome,
+        ) -> Result<(), CallbackError> {
+            self.0.send(*event.payload()).unwrap();
+            Ok(())
+        }
+    }
 
     let root = tempfile::tempdir().unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let deadline = Duration::from_secs(5);
+    let (sent, received) = mpsc::channel();
+    let events = lifecycle.events();
+    let _observer = events
+        .register(
+            EventScope::System,
+            Registration::post_hook(
+                CallbackOptions::new("launch-account-test", 0, deadline),
+                Settled(sent),
+            ),
+        )
+        .unwrap();
     let service = crate::desktop::accounts::for_root(
         DataDir::isolated(root.path()).unwrap(),
-        &crate::desktop::events::DesktopEvents::default(),
-        crate::desktop::accounts::AccountScope::default(),
+        &lifecycle.events(),
     );
     let key = AccountKey::new(
         LauncherId::new("ac623055-ddf7-4b0c-bf84-add27126654f".parse().unwrap()),
@@ -29,15 +62,16 @@ fn a_saved_offline_player_does_not_bypass_account_resolution() {
     let session = on_worker(resolve_session(
         player,
         DownloadOptions::from_settings(None),
-        |finished| {
-            assert!(Arc::ptr_eq(&finished, &service));
-        },
     ))
     .unwrap();
-    assert_eq!(
-        session.err().unwrap(),
-        "The embedded account worker is unavailable."
+    assert!(
+        matches!(session, Err(LaunchFailure::Failed(error)) if error == "The embedded account worker is unavailable.")
     );
+    assert_eq!(
+        received.recv_timeout(deadline).unwrap().session(),
+        service.session()
+    );
+    assert!(received.try_recv().is_err());
 }
 
 #[test]
@@ -132,7 +166,6 @@ fn a_profile_without_game_files_needs_install_and_starts_nothing() {
         .run(
             Player::Offline(Session::offline("Player")),
             DownloadOptions::from_settings(None),
-            |_| panic!("offline launch must not resolve an online account"),
             || panic!("missing files must not start a process"),
         )
         .unwrap_err();
@@ -151,10 +184,12 @@ fn a_profile_override_takes_precedence_even_with_a_different_java_major() {
     let automatic = java::test_runtime(&root.path().join("automatic"), 42);
     java::add(&data, &automatic).unwrap();
     java::add(&data, &selected).unwrap();
-    java::set_profile_preference(&data, id, Some(&selected)).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let instances = DesktopInstances::new(data.clone(), &lifecycle.events());
+    java::set_profile_preference(&instances, id, Some(&selected)).unwrap();
     assert_selected_java(&job, &selected);
 
-    java::set_profile_preference(&data, id, None).unwrap();
+    java::set_profile_preference(&instances, id, None).unwrap();
     assert_selected_java(&job, &automatic);
 }
 
@@ -168,7 +203,9 @@ fn a_missing_profile_java_uses_automatic_selection_until_it_returns() {
     let fallback = java::test_runtime(&root.path().join("fallback"), 42);
     java::add(&data, &fallback).unwrap();
     java::add(&data, &chosen).unwrap();
-    java::set_profile_preference(&data, &job.profile_id, Some(&chosen)).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let instances = DesktopInstances::new(data.clone(), &lifecycle.events());
+    java::set_profile_preference(&instances, &job.profile_id, Some(&chosen)).unwrap();
     std::fs::remove_file(&chosen).unwrap();
 
     assert_selected_java(&job, &fallback);

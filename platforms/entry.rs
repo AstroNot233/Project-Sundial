@@ -31,6 +31,11 @@ pub(super) fn run() -> std::process::ExitCode {
     if let Some(status) = IMAGES.dispatch() {
         return status;
     }
-    frontend::run(IMAGES);
-    std::process::ExitCode::SUCCESS
+    match frontend::run(IMAGES) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Could not start the launcher: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }

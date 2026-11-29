@@ -25,8 +25,6 @@ use acquisition::StagedPack;
 
 pub(super) enum Outcome {
     Installed {
-        paths: DataDir,
-        directory: PathBuf,
         root_data_packs: bool,
     },
     Pending {
@@ -102,7 +100,7 @@ pub(super) fn install(
     if let Some((kind, version)) = plan.game().loader() {
         game = game.with_loader(kind.as_str(), Some(version.to_owned()));
     }
-    let staged = StagedPack::new(plan, &data)?;
+    let staged = StagedPack::new(plan, &data, &events)?;
     Ok(Box::new(PendingInstall {
         data,
         events,
@@ -141,9 +139,7 @@ impl PendingInstall {
 
     fn publish(mut self: Box<Self>, folder: &ProfileFolderName, version: String) -> Outcome {
         match self.pack.publish(&self.game, &version, folder) {
-            Ok(directory) => Outcome::Installed {
-                paths: self.data,
-                directory,
+            Ok(_) => Outcome::Installed {
                 root_data_packs: self.pack.has_root_data_packs(),
             },
             Err(error) => {
@@ -195,9 +191,13 @@ fn prepare_together(
 ) -> (Result<(), String>, Result<String, String>) {
     let concurrency = options.concurrency();
     let retry = std::mem::replace(&mut install.game_attempted, true);
-    let request = InstallTarget::for_game(&install.game).map(|target| {
-        InstallRequest::new(&install.data, target, options, &install.events).with_retry(retry)
-    });
+    let request = InstallTarget::for_game(&install.game)
+        .ok_or_else(|| "No supported installer for this game.".to_owned())
+        .and_then(|target| {
+            InstallRequest::new(&install.data, target, options, &install.events)
+                .map(|request| request.with_retry(retry))
+                .map_err(|error| error.to_string())
+        });
     thread::scope(|scope| {
         // Java processors may block while running. The game worker stays
         // independent and is joined before the install can publish or pause.
@@ -226,14 +226,12 @@ fn install_runtime() -> Result<tokio::runtime::Runtime, String> {
 }
 
 fn prepare_game(
-    request: Option<InstallRequest<'_>>,
+    request: Result<InstallRequest, String>,
     report: &impl Fn(ProgressUpdate),
 ) -> Result<String, String> {
-    let result = request
-        .ok_or_else(|| "No supported installer for this game.".to_owned())
-        .and_then(|request| {
-            request.prepare(|stage| report(ProgressUpdate::Game(GameState::Preparing(stage))))
-        });
+    let result = request.and_then(|request| {
+        request.prepare(|stage| report(ProgressUpdate::Game(GameState::Preparing(stage))))
+    });
     let state = if result.is_ok() {
         GameState::Ready
     } else {

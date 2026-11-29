@@ -10,17 +10,19 @@ use std::path::PathBuf;
 
 use axlauncher_core::desktop::{
     events::DesktopEvents,
-    installation::{InstallRequest, InstallTarget},
+    installation::{InstallEvent, InstallRequest, InstallTarget},
     sources::DownloadOptions,
 };
+use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
 use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{AppContext, Task};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use crate::i18n::tr;
 
 use crate::installation_progress::{progress_message, should_report};
+use crate::panel::event_updates::subscribe;
 
 pub(crate) enum Installation {
     Running(Progress),
@@ -45,20 +47,25 @@ pub(crate) fn start(
     options: DownloadOptions,
     observation: InstallObservation,
     cx: &mut impl AppContext,
-) -> InstallationJob {
+) -> Result<InstallationJob, ReserveError> {
     let key = target.key();
     let is_loader = target.is_loader();
     let game_root = paths.game().root().to_path_buf();
     let (progress, updates) = watch::channel(Progress::Version);
-    let task_paths = paths.clone();
+    let request = InstallRequest::new(&paths, target, options, &observation.events)?
+        .with_retry(observation.retry)
+        .with_profile(observation.profile.as_deref());
+    let terminal = subscribe(
+        &observation.events,
+        request.scope(),
+        "profile-install-settled",
+        |event: &InstallEvent| event.state.is_terminal(),
+    );
     let task_directory = directory.clone();
     let task = cx.background_spawn(async move {
-        InstallRequest::new(&task_paths, target, options, &observation.events)
-            .with_retry(observation.retry)
-            .with_profile(observation.profile.as_deref())
-            .install(&task_directory, |stage| report_progress(&progress, stage))
+        request.install(&task_directory, |stage| report_progress(&progress, stage))
     });
-    InstallationJob {
+    Ok(InstallationJob {
         key,
         directory,
         is_loader,
@@ -66,7 +73,8 @@ pub(crate) fn start(
         game_root,
         updates,
         task,
-    }
+        terminal,
+    })
 }
 
 pub(crate) struct InstallObservation {
@@ -94,6 +102,10 @@ pub(crate) struct InstallationJob {
     pub(crate) game_root: PathBuf,
     pub(crate) updates: watch::Receiver<Progress>,
     pub(crate) task: Task<Result<Option<String>, String>>,
+    pub(crate) terminal: (
+        ScopedRegistration,
+        mpsc::Receiver<EventEnvelope<InstallEvent>>,
+    ),
 }
 
 fn report_progress(progress: &watch::Sender<Progress>, stage: Progress) {

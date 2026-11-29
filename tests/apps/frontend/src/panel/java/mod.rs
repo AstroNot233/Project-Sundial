@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{Activity, JavaPanel, Operation, catalog_rows};
+use axlauncher_core::desktop::events::DesktopLifecycle;
 use axlauncher_core::storage::{DataDir, DataPath};
 
 #[test]
@@ -10,7 +11,8 @@ fn returning_to_a_data_root_does_not_reuse_its_in_flight_result() {
     let right = tempfile::tempdir().unwrap();
     let left = DataDir::isolated(left.path()).unwrap();
     let right = DataDir::isolated(right.path()).unwrap();
-    let mut panel = JavaPanel::default();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let mut panel = JavaPanel::idle(None, lifecycle.events());
     panel.change_paths(Some(left.clone()));
     panel
         .begin(Activity::SavingProfile("profile".into()))
@@ -36,7 +38,9 @@ fn java_panel_actions_reopen_saved_catalog_and_instance_choices() {
     let folder = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(folder.path()).unwrap();
     let executable = java_fixture(folder.path());
-    let registered = Operation::Add(executable).run(&data).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let registered = Operation::Add(executable).run(&data, &events).unwrap();
     let path = registered.paths().next().unwrap().to_owned();
     assert_eq!(catalog_rows(&registered)[path.as_path()].preferred, [42]);
     let profile = "selected-instance".to_owned();
@@ -45,9 +49,9 @@ fn java_panel_actions_reopen_saved_catalog_and_instance_choices() {
         profile: profile.clone(),
         path: Some(path.clone()),
     }
-    .run(&data)
+    .run(&data, &events)
     .unwrap();
-    let loaded = Operation::Refresh.run(&data).unwrap();
+    let loaded = Operation::Refresh.run(&data, &events).unwrap();
     assert_eq!(
         loaded.preferred().collect::<Vec<_>>(),
         [(42, path.as_path())]
@@ -59,7 +63,7 @@ fn java_panel_actions_reopen_saved_catalog_and_instance_choices() {
         profile: other.clone(),
         path: Some(path.clone()),
     }
-    .run(&data)
+    .run(&data, &events)
     .unwrap();
     assert_eq!(both.profile_preference(&other), Some(path.as_path()));
 
@@ -67,11 +71,11 @@ fn java_panel_actions_reopen_saved_catalog_and_instance_choices() {
         profile: profile.clone(),
         path: None,
     }
-    .run(&data)
+    .run(&data, &events)
     .unwrap();
     assert!(automatic.profile_preference(&profile).is_none());
     assert_eq!(automatic.profile_preference(&other), Some(path.as_path()));
-    let removed = Operation::Remove(path).run(&data).unwrap();
+    let removed = Operation::Remove(path).run(&data, &events).unwrap();
     assert!(removed.paths().next().is_none());
     assert!(removed.preferred().next().is_none());
 }

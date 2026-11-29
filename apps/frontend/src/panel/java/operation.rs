@@ -5,6 +5,8 @@
 
 use std::path::PathBuf;
 
+use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::instances::DesktopInstances;
 use axlauncher_core::desktop::java::{self, JavaCatalog};
 use axlauncher_core::storage::DataDir;
 
@@ -14,6 +16,7 @@ pub(super) enum Activity {
     Discovering,
     ChoosingFile,
     SavingCatalog,
+    Removing,
     SavingProfile(String),
 }
 
@@ -30,15 +33,14 @@ impl Activity {
             Self::Loading | Self::Starting => "Loading Java list…",
             Self::Discovering => "Discovering Java installations…",
             Self::ChoosingFile => "Choose a Java executable.",
-            Self::SavingCatalog | Self::SavingProfile(_) => "Saving Java settings…",
+            Self::SavingCatalog | Self::Removing | Self::SavingProfile(_) => {
+                "Saving Java settings…"
+            }
         }
     }
 
     pub(super) fn writes(&self) -> bool {
-        matches!(
-            self,
-            Self::Discovering | Self::SavingCatalog | Self::SavingProfile(_)
-        )
+        matches!(self, Self::Discovering | Self::SavingCatalog)
     }
 }
 
@@ -70,12 +72,17 @@ impl Operation {
             Self::Startup => Activity::Starting,
             Self::Refresh => Activity::Loading,
             Self::Discover => Activity::Discovering,
+            Self::Remove(_) => Activity::Removing,
             Self::Select { profile, .. } => Activity::SavingProfile(profile.clone()),
             _ => Activity::SavingCatalog,
         }
     }
 
-    pub(super) fn run(self, paths: &DataDir) -> Result<JavaCatalog, OperationError> {
+    pub(super) fn run(
+        self,
+        paths: &DataDir,
+        events: &DesktopEvents,
+    ) -> Result<JavaCatalog, OperationError> {
         let change = match self {
             Self::Startup => return java::startup(paths).map_err(load_error),
             Self::Discover => return java::discover(paths).map_err(load_error),
@@ -83,11 +90,15 @@ impl Operation {
                 return java::list(paths).map_err(load_error);
             }
             Self::Add(path) => java::add(paths, &path).map(|_| ()),
-            Self::Remove(path) => java::remove(paths, &path).map(|_| ()),
-            Self::Prefer { major, path } => java::set_preferred(paths, major, &path),
-            Self::Select { profile, path } => {
-                java::set_profile_preference(paths, &profile, path.as_deref())
+            Self::Remove(path) => {
+                java::remove(&DesktopInstances::new(paths.clone(), events), &path).map(|_| ())
             }
+            Self::Prefer { major, path } => java::set_preferred(paths, major, &path),
+            Self::Select { profile, path } => java::set_profile_preference(
+                &DesktopInstances::new(paths.clone(), events),
+                &profile,
+                path.as_deref(),
+            ),
         };
         change.map_err(load_error)?;
         java::list(paths).map_err(|error| {

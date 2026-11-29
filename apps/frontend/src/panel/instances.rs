@@ -9,9 +9,11 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::{
     instance_settings::{self, EditCancellation, InstanceHeap, InstanceTarget},
+    instances::DesktopInstances,
     launching::LaunchJob,
 };
 use axlauncher_core::domain::memory::MaximumHeap;
+use axlauncher_core::event::{EventOrigin, ReserveError};
 use axlauncher_core::state::profile::{DiscoveredProfile, ProfileDiscovery, discover};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
@@ -33,6 +35,7 @@ use super::{
 };
 
 mod actions;
+mod changes;
 mod folders;
 mod instance_row;
 pub(super) mod launch;
@@ -45,7 +48,6 @@ struct InstanceMemoryEdit {
     paths: DataDir,
     scope: MemoryScope,
     target: Arc<InstanceTarget>,
-    expected: Option<MaximumHeap>,
 }
 
 pub(super) struct InstancesState {
@@ -54,6 +56,9 @@ pub(super) struct InstancesState {
     installing: HashSet<PathBuf>,
     deleting: HashSet<PathBuf>,
     renaming: HashSet<PathBuf>,
+    subscriptions: Option<changes::InstanceSubscriptions>,
+    selected_after: u64,
+    last_commit: u64,
 }
 
 impl InstancesState {
@@ -68,6 +73,9 @@ impl InstancesState {
             installing: HashSet::new(),
             deleting: HashSet::new(),
             renaming: HashSet::new(),
+            subscriptions: None,
+            selected_after: 0,
+            last_commit: 0,
         }
     }
 
@@ -93,10 +101,12 @@ impl InstancesState {
         self.find(self.selected.as_deref()?)
     }
 
-    pub(super) fn select(&mut self, directory: &Path) {
-        if self.find(directory).is_some() {
-            self.selected = Some(directory.to_path_buf());
+    pub(super) fn select(&mut self, directory: &Path) -> bool {
+        if self.selected.as_deref() == Some(directory) || self.find(directory).is_none() {
+            return false;
         }
+        self.selected = Some(directory.to_path_buf());
+        true
     }
 
     pub(super) fn find(&self, directory: &Path) -> Option<&DiscoveredProfile> {
@@ -106,24 +116,11 @@ impl InstancesState {
             .find(|entry| entry.directory == directory)
     }
 
-    fn refresh_heap(
-        &mut self,
-        target: &InstanceTarget,
-        expected: Option<MaximumHeap>,
-        memory: Option<MaximumHeap>,
-    ) -> Result<(), String> {
-        let entry = self
-            .discovered
+    fn find_by_id(&self, id: &str) -> Option<&DiscoveredProfile> {
+        self.discovered
             .instances
-            .iter_mut()
-            .find(|entry| {
-                entry.directory == target.directory() && entry.profile.id() == target.id()
-            })
-            .ok_or("This instance changed. Reopen the editor to continue.")?;
-        if entry.profile.memory() == expected {
-            entry.profile.apply_heap_snapshot(memory);
-        }
-        Ok(())
+            .iter()
+            .find(|entry| entry.profile.id() == id)
     }
 }
 
@@ -146,16 +143,68 @@ fn find_previous<'a>(
 }
 
 impl RootView {
+    pub(super) fn desktop_instances(&self) -> Option<DesktopInstances> {
+        Some(DesktopInstances::new(self.paths.clone()?, &self.events))
+    }
+
+    pub(super) fn selected_instance_id(&self) -> Option<String> {
+        self.instances
+            .selected()
+            .map(|entry| entry.profile.id().to_owned())
+    }
+
+    pub(super) fn publish_instance_selection(
+        &self,
+        previous: Option<&str>,
+        origin: EventOrigin,
+    ) -> Result<bool, ReserveError> {
+        let Some(instances) = self.desktop_instances() else {
+            return Ok(false);
+        };
+        let selected = self.instances.selected().map(|entry| entry.profile.id());
+        let Some(event) = instances.prepare_selection(previous, selected, origin)? else {
+            return Ok(false);
+        };
+        event.applied();
+        Ok(true)
+    }
+
     fn instance_folder_is_busy(&self, directory: &Path) -> bool {
         self.instances.deleting.contains(directory) || self.instances.renaming.contains(directory)
     }
 
     pub(crate) fn select_instance(&mut self, directory: PathBuf, cx: &mut Context<'_, Self>) {
-        if self.instances.selected.as_ref() == Some(&directory) {
+        if self.instances.selected.as_deref() == Some(&directory) {
             return;
         }
-        self.instances.selected = Some(directory);
-        self.invalidate_inspection();
+        let Some((service, target)) = self
+            .desktop_instances()
+            .zip(self.instances.find(&directory))
+        else {
+            return;
+        };
+        // Discovery can report duplicate UUIDs. The two rows still select different folders.
+        let previous = self
+            .instances
+            .selected()
+            .map(|entry| entry.profile.id())
+            .filter(|id| *id != target.profile.id());
+        let event =
+            match service.prepare_selection(previous, Some(target.profile.id()), EventOrigin::User)
+            {
+                Ok(event) => event,
+                Err(error) => {
+                    self.activity.error(error.to_string());
+                    cx.notify();
+                    return;
+                }
+            };
+        if self.instances.select(&directory) {
+            self.instances.selected_after = service.revision();
+            if let Some(event) = event {
+                event.applied();
+            }
+        }
         cx.notify();
     }
 
@@ -223,7 +272,6 @@ impl RootView {
             paths,
             scope,
             target,
-            expected,
         };
         open_editor(
             MemoryEditorTarget::Instance(entry.profile.instance.name.clone()),
@@ -248,7 +296,6 @@ impl RootView {
             paths,
             scope,
             target,
-            expected,
         } = edit;
         if self.instance_folder_is_busy(target.directory())
             || !scope.matches(&self.memory_edits.scope())
@@ -264,29 +311,25 @@ impl RootView {
         });
         let selected = target.clone();
         let edited = target;
+        let instances = DesktopInstances::new(paths, &self.events);
         Ok(self.save_memory(
             scope,
             cancel,
             cx,
             move |cancel| {
-                instance_settings::set_instance_heap(&paths, &selected, choice, cancel)
+                instance_settings::set_instance_heap(&instances, &selected, choice, cancel)
                     .map_err(|error| error.to_string())
             },
-            move |view, memory, cx| view.apply_instance_memory(&edited, expected, memory, cx),
+            move |view, _, _| view.verify_instance_memory(&edited),
         ))
     }
 
-    fn apply_instance_memory(
-        &mut self,
-        target: &InstanceTarget,
-        expected: Option<MaximumHeap>,
-        memory: Option<MaximumHeap>,
-        cx: &mut Context<'_, Self>,
-    ) -> Result<(), String> {
-        self.instances.refresh_heap(target, expected, memory)?;
-        self.invalidate_inspection();
-        cx.notify();
-        Ok(())
+    fn verify_instance_memory(&self, target: &InstanceTarget) -> Result<(), String> {
+        self.instances
+            .find(target.directory())
+            .filter(|entry| entry.profile.id() == target.id())
+            .map(|_| ())
+            .ok_or_else(|| "This instance changed. Reopen the editor to continue.".into())
     }
 
     fn start_instance_memory_edit(

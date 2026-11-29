@@ -14,7 +14,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | HTTP and DNS | `network` owns HTTP clients, DNS routing, the OAuth loopback listener and transport error classification. | Inject `network_spi::Network` for metadata and transfers or `network_spi::auth::AuthNetwork` for credential-bearing exchanges. The Modrinth worker uses Network's bounded metadata client to read HTTP rate-limit headers. |
 | Launcher data paths, blob storage and atomic writes | `storage` resolves directory defaults and overrides, and owns `DataDir`, `GameDir`, `RootedStorage` and `write_atomic`. | Use the [filesystem policy](filesystem-paths.md) and the storage path APIs rather than discovering or constructing managed locations. Use `Storage` for blobs and `write_atomic` for owned documents. |
 | Launcher accounts, Minecraft accounts and system credentials | `accounts` owns the device-user hierarchy, Microsoft and Yggdrasil authentication, and session refresh. `storage` owns the device-user digest and platform credential store. | Use `core::desktop::accounts::DesktopAccounts`. The worker receives the data directory, derives its own device-user scope, and returns only that scope's launcher summaries and selected launcher's Minecraft accounts, without credential references. |
-| Settings and instance manifests | `state` owns settings, `.axlprofile` creation and discovery, install status and runtime selections. | Use `load_settings` and `update_settings` for general settings. Use `core::desktop::instance_settings` for heap and display name edits; after worker validation Core requests a schema-checked field write in State with the original scope and field baseline. Use `profile::create`, `profile::discover` and `profile::scan_resources` for instances; use `profile::mark_installed` or `profile::mark_failed` for install outcomes. `StateStore` serves the separate ID-based `InstanceRecord` API. |
+| Settings and instance manifests | `state` owns settings, `.axlprofile` creation and discovery, install status and runtime selections. | Use `load_settings` and `update_settings` for general settings. Desktop callers use `core::desktop::instances` for creation, staged publication and removal, `core::desktop::instance_settings` for heap and name edits, and `core::desktop::java` for per-instance Java preferences. Core sequences the owning State writes and observes successful commits. Use `profile::discover` and `profile::scan_resources` for reads and `profile::mark_installed` or `profile::mark_failed` for install outcomes. Standalone tools can use State directly. `StateStore` serves the separate ID-based `InstanceRecord` API. |
 | File downloads | `download_engine` schedules connections and ranges, manages shared bandwidth and buffers, tries alternate sources and verifies files before promotion. | Inject `download_spi::FileDownloader`. The desktop client uses the shared download worker; the standalone converter explicitly injects `download_engine::Direct`. |
 | Installation files and asset indexes | `install` plans missing files, exposes the game catalog and local readiness, and prepares the pinned third-party authentication agent. `install_runtime` performs game-file preparation, loader placement and managed Java provisioning. | Desktop callers use `desktop::installation`; the standalone converter injects its `Network` and `FileDownloader` directly into `install_runtime` under the storage lock. `auth_agent::prepare` remains on the host. |
 | Embedded service libraries and processes | `worker` owns native loading, process and request lifetimes, and the local wire protocol. `storage` owns the scratch layout. | Desktop shells embed the worker artifacts and dispatch worker mode before GPUI. Desktop clients share the same process manager and never link to the implementations. |
@@ -29,7 +29,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Event output | `telemetry` implements the event sink. | Call `Telemetry::record(Event)`. Command metrics belong to `observability`. |
 | In-process lifecycle dispatch | `event` owns typed envelopes, scoped queues, callbacks and dispatch diagnostics. Core owns the desktop event context and publishes application events. | Use `core::desktop::events` for application composition and `core::event` for linked and scoped registrations. Telemetry remains the output sink. |
 | Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and passes directory changes to storage. | Frontend code imports components through `axlauncher_ui` and calls system APIs through `core`. Platform shells call `frontend::run`. |
-| Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | The [modpack service](../../apps/frontend/src/modpacks/service.rs) invokes the built-in plugin with a catalog capability, executes its credential-free plan through the existing system APIs, and publishes the new profile through `state`. It accepts a progress callback. The desktop view owns subscriptions and presentation. |
+| Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | The [modpack service](../../apps/frontend/src/modpacks/service.rs) invokes the built-in plugin with a catalog capability and executes its credential-free plan through the existing system APIs. Core observes publication of the staged profile after State makes it discoverable. The service accepts a progress callback. The desktop view owns subscriptions and presentation. |
 
 The frontend passes a `DataDir` snapshot to desktop workers. Instance discovery
 and manifest access belong to `state`.
@@ -240,10 +240,9 @@ the refreshed Java selection before a loader retry.
 ## Desktop lifecycle and domain observations
 
 `core::desktop::events::DesktopLifecycle` owns one bus and its runtime for
-each `frontend::run`. The frontend passes the event context to its account
-handles and installation requests. Embedded worker mode bypasses frontend
-startup. A context without a bus safely skips publication and scoped
-registration. A failure to start event dispatch leaves the launcher usable.
+each `frontend::run`. Startup returns an error if the runtime or registrations
+cannot initialize. The platform reports the error and exits before opening a
+window. Embedded worker mode bypasses frontend startup.
 
 The system scope observes `Boot → Config → Secrets → Storage → Identity →
 Accounts → ContentProviders → Ready`. Boot follows worker image configuration.
@@ -257,30 +256,69 @@ window's construction outcome. Stages are recorded at most once. An early
 shutdown drains whichever startup events were already admitted.
 
 Each observation runs the bus's pre-hooks, handlers and post-hooks. A veto or
-cancellation changes the dispatch outcome and skips handlers for that event.
-Lifecycle operations continue independently of their observations.
+cancellation changes dispatch and skips handlers for that event. The view
+receives committed facts through a scoped post-hook even if an advisory
+handler is vetoed or fails. Its bounded channel contains typed event envelopes.
+Busy state, errors and focus remain in the view that owns the command.
 Windows, Linux and macOS have no shared native quit interception point in
 the current desktop shell. The bus streams failure diagnostics to Telemetry
 while the app runs, independently of its recent trace. On quit, it closes
-admission atomically with the final `Shutdown` event, drains admitted work,
-flushes pending failure diagnostics and then calls the existing worker reaper.
+admission atomically with the `Shutdown` event, signals embedded workers to
+stop, drains admitted work and outstanding reservations, and waits for worker
+cleanup before exit.
 The diagnostic stream is bounded and reports any overflow count at shutdown.
 Storage uses
 per-operation files and locks. Workers release their storage handles and
 scratch directories during reaping, and the shell releases its path snapshots
 when it exits. Later shutdown requests do not start a second reaper.
 
-Account workers relay a typed `CommittedChange` as soon as a mutation commits,
-before reading the account snapshot. A later snapshot read error remains a
-request error and the committed change still reaches observers. Core publishes
-root availability once per desktop account handle on its first committed change
-or successful snapshot, using an opaque root scope. Launcher creation
-and selection, Minecraft selection or deselection, offline account addition,
-Microsoft and Yggdrasil sign-in, and removal publish the committed IDs.
-A removal can still report pending credential deletion through its existing
-notice. Reads, repeated selections and rolled-back writes publish no change.
-The raw device-user digest, account names, provider URLs and credentials are
-kept out of event payloads and diagnostics.
+Account and instance writes reserve an event slot and identity before the
+owner mutates durable data. The reservation counts toward the existing queue
+limits. A closed or saturated bus returns a typed admission error before the
+write. Failed, cancelled and unchanged writes release the slot. A successful
+write publishes with the reserved identity, including during a normal
+shutdown. An interrupted committed delivery reports a fatal consistency
+error. Lifecycle telemetry and installation progress are best-effort.
+
+The account worker sends a typed `AccountCommit` before reading its next
+snapshot. The desktop pipe reader consumes the reserved slot in commit order
+even if the caller changes view or drops the request. A lost pipe during a
+write without a commit receipt is a fatal consistency error. An ordinary
+snapshot read failure still returns an error after the commit has been sent.
+`AccountCommitted` carries the operation and any selection change. Switching
+launchers carries the destination launcher's Minecraft selection. Creating a
+launcher selects it, adding or signing in a Minecraft account can select it,
+and removing the selected account deselects it. A removal can still report
+pending credential deletion through its existing notice. Reads and repeated
+selections publish no commit. The Accounts view applies the request result
+after `AccountRequestSettled`. Its private snapshot and error remain in the
+request result. `LaunchAccountSettled` requests a fresh snapshot for the
+matching active service even when launch account resolution fails.
+
+`AccountSessionApplied::RootChanged` observes the desktop data-root selection
+in the system scope after settings load and the current account snapshot is
+accepted. The OS determines the device root user. `InstanceSessionApplied`
+observes selection after the view applies it in the profile root's UI scope.
+These selections are session state. Failed, cancelled and unchanged
+selections emit no session observation. Names, paths, device-user digests,
+provider URLs and credentials stay out of the domain event payloads.
+
+Desktop instance commits carry a portable profile UUID, an opaque data root and
+a monotonic revision in the profile root's scope. Core holds a per-profile-root
+lock across the owning State write and event admission, so concurrent writes
+publish in commit order. Manifest edits also retain the original identity and
+field checks, including rollback on a failed folder move. The events distinguish
+new profiles, name and folder changes, heap overrides, machine-local Java
+preferences and removal. Removal records whether State recycled the folder or
+permanently deleted it. Invalid, cancelled and unchanged edits publish no
+instance commit.
+
+The instance list subscribes to commits in its current profile root. It
+rereads authoritative discovery and discards old revisions. The view retains
+an explicit selection made after a queued creation. The same subscription
+handles profiles published after modpack installation. Profile settings,
+Java preferences and session selection have typed paths to invalidate launch
+diagnostics.
 
 Each desktop install attempt has an opaque installation scope and carries the
 instance UUID when the request comes from a saved profile. Core observes
@@ -289,11 +327,11 @@ required loader profile write. Worker replies for progress, cancellation and
 Java provisioning retries are typed. An explicit retry creates a new attempt.
 Progress observations are sampled at most once per 250 ms per attempt and
 identical consecutive samples are skipped. The existing progress channel gets
-every original worker update. Modpack game preparation reports only its own
-outcome, while modpack acquisition and profile publication keep their existing
-flow. Admission uses the bounded in-process queue and records overload
-rejections. Admitted events keep their IDs across handler attempts, so effects
-can deduplicate on the event ID.
+every original worker update. The install reserves its terminal event before
+starting. The profile and Java refresh consume that terminal event, while
+modpack game preparation publishes its own outcome and staged publication
+publishes the instance creation. The bounded queue records telemetry overload
+rejections. Admitted events keep their IDs across handler attempts.
 
 ## Proposing a boundary change
 

@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 use super::{DesktopEvents, Progress, worker};
 use axlauncher_event::{
     EventCategory, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
-    LifecyclePhase,
+    LifecyclePhase, Reservation,
 };
 use uuid::Uuid;
+
+use crate::desktop::events::publish_reserved;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -34,6 +36,12 @@ pub enum InstallState {
     Completed,
     Failed,
     Cancelled,
+}
+
+impl InstallState {
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
+    }
 }
 
 /// One step of a desktop install, tied to the attempt by its envelope.
@@ -109,7 +117,7 @@ impl<'a> Observation<'a> {
         }
     }
 
-    pub(super) fn finish(self, succeeded: bool) {
+    pub(super) fn finish(self, terminal: Reservation, succeeded: bool) {
         let state = if succeeded {
             InstallState::Completed
         } else if self.cancelled {
@@ -117,7 +125,12 @@ impl<'a> Observation<'a> {
         } else {
             InstallState::Failed
         };
-        self.publish(state);
+        let event = terminal.envelope(
+            EventOrigin::System,
+            self.payload(state),
+            Some(&self.initial),
+        );
+        publish_reserved(terminal, event);
     }
 
     fn progress(&mut self, progress: Progress, now: Instant) {
@@ -131,16 +144,24 @@ impl<'a> Observation<'a> {
     }
 
     fn publish(&self, state: InstallState) {
-        self.events.publish(EventEnvelope::caused_by(
+        self.events.publish(self.event(state));
+    }
+
+    fn event(&self, state: InstallState) -> EventEnvelope<InstallEvent> {
+        EventEnvelope::caused_by(
             self.initial.scope,
             EventOrigin::System,
-            InstallEvent {
-                purpose: self.purpose,
-                profile: self.profile,
-                state,
-            },
+            self.payload(state),
             &self.initial,
-        ));
+        )
+    }
+
+    fn payload(&self, state: InstallState) -> InstallEvent {
+        InstallEvent {
+            purpose: self.purpose,
+            profile: self.profile,
+            state,
+        }
     }
 }
 

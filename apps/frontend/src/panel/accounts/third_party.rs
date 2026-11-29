@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use axlauncher_core::desktop::accounts::{
-    AccountId, AccountSnapshot, Action, ChoiceId, LauncherId, Profile, Reply, SignInCommit,
+    AccountId, AccountSnapshot, Action, ChoiceId, LauncherId, Profile,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -17,7 +17,13 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-use super::{AccountsPanel, DesktopAccounts, SignInCancellation};
+use super::{
+    AccountSnapshotSlot, AccountsPanel, DesktopAccounts, SignInCancellation,
+    view_state::AccountTask,
+};
+
+mod operation;
+use operation::run;
 
 type ResultState = Result<Outcome, String>;
 
@@ -402,11 +408,16 @@ impl AccountsPanel {
             return;
         };
         let worker = Arc::clone(&service);
-        self.error = None;
         let cancellation = SignInCancellation::default();
         let commit = cancellation.0.clone();
-        self.observe_sign_in_commit(commit.clone(), cx);
-        let task = cx.background_spawn(async move { run(request, &worker, &commit).await });
+        let cancel = commit.clone();
+        let Some(task) =
+            self.run_account_task(async move { run(request, &worker, &commit).await }, cx)
+        else {
+            return;
+        };
+        self.observe_sign_in_commit(cancel, cx);
+        self.error = None;
         let task = cx.spawn_in(window, async move |view, cx| {
             Self::show_result(view, cx, service, task).await;
         });
@@ -418,6 +429,7 @@ impl AccountsPanel {
         &mut self,
         service: &Arc<DesktopAccounts>,
         result: ResultState,
+        slot: AccountSnapshotSlot,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -431,7 +443,7 @@ impl AccountsPanel {
             Ok(Outcome::Cancelled) => self.close_third_party(window, cx),
             Ok(Outcome::Saved(snapshot)) => {
                 self.close_third_party(window, cx);
-                self.finish_account_change(Some(snapshot), None, cx);
+                self.finish_account_change(Some(snapshot), None, slot, cx);
             }
             Err(error) => self.error = Some(error),
         }
@@ -442,37 +454,12 @@ impl AccountsPanel {
         view: WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
         service: Arc<DesktopAccounts>,
-        task: Task<ResultState>,
+        task: AccountTask<ResultState>,
     ) {
-        let result = task.await;
+        let (result, slot) = task.await;
         let _ = view.update_in(cx, |view, window, cx| {
-            view.finish_third_party(&service, result, window, cx)
+            view.finish_third_party(&service, result, slot, window, cx)
         });
-    }
-}
-
-async fn run(action: Action, service: &DesktopAccounts, commit: &SignInCommit) -> ResultState {
-    match service
-        .sign_in(action, commit, |reply| {
-            if matches!(reply, Reply::Saving) {
-                commit.confirm_commit();
-            }
-        })
-        .await?
-    {
-        Some(Reply::Snapshot { snapshot, .. }) => Ok(Outcome::Saved(snapshot)),
-        Some(Reply::Profiles { choice, profiles }) if commit.is_pending() => {
-            Ok(Outcome::Profiles(ProfileChoice {
-                id: choice,
-                profiles,
-            }))
-        }
-        Some(Reply::Profiles { choice, .. }) => {
-            service.discard_choice(choice);
-            Ok(Outcome::Cancelled)
-        }
-        None => Ok(Outcome::Cancelled),
-        _ => Err("The account worker sent an invalid sign-in result.".into()),
     }
 }
 

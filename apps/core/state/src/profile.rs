@@ -327,11 +327,6 @@ impl Profile {
     pub fn memory(&self) -> Option<MaximumHeap> {
         self.memory
     }
-
-    /// A view may apply a committed heap without replacing a newer profile snapshot.
-    pub fn apply_heap_snapshot(&mut self, memory: Option<MaximumHeap>) {
-        self.memory = memory;
-    }
 }
 
 /// Why a profile was not written.

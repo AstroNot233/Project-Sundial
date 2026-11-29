@@ -44,7 +44,7 @@ impl EventHandler<InstallEvent> for Idempotent {
 #[tokio::test]
 async fn progress_is_throttled_and_retried_callbacks_keep_the_event_identity() {
     let bus = EventBus::new(BusConfig::default()).unwrap();
-    let events = DesktopEvents::with_bus(bus.clone());
+    let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
     let scope = EventScope::Installation(Uuid::new_v4());
     let history = Arc::new(Mutex::new(History::default()));
     let options = CallbackOptions::new("test-install", 0, Duration::from_secs(5));
@@ -64,7 +64,7 @@ async fn progress_is_throttled_and_retried_callbacks_keep_the_event_identity() {
     };
     burst_progress(&mut install, start);
     install.update(worker::Update::RetryingAfterJava, &mut |_| {});
-    install.finish(true);
+    install.finish(events.try_reserve(scope).unwrap(), true);
     bus.shutdown().await;
     let history = history.lock().unwrap();
     assert_eq!(
@@ -109,4 +109,36 @@ fn burst_progress(install: &mut Observation<'_>, start: Progress) {
     }
     install.progress(start, now + PROGRESS_INTERVAL);
     install.progress(Progress::Finishing, now + PROGRESS_INTERVAL);
+}
+
+#[tokio::test]
+async fn reserved_install_terminal_survives_a_saturated_progress_queue() {
+    use std::num::NonZeroUsize;
+
+    let limit = NonZeroUsize::MIN;
+    let trace = NonZeroUsize::new(16).unwrap();
+    let bus = EventBus::new(BusConfig::new(limit, limit, trace, trace, NonZeroU8::MIN)).unwrap();
+    let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
+    let scope = EventScope::Installation(Uuid::new_v4());
+    let terminal = events.try_reserve(scope).unwrap();
+    let mut install = Observation::new(&events, scope, InstallPurpose::Profile, None, false);
+    install.progress(Progress::Finishing, Instant::now());
+    bus.close();
+    install.finish(terminal, true);
+    bus.shutdown().await;
+    let trace = events.trace();
+    assert!(trace.iter().any(|record| matches!(
+        record.outcome,
+        axlauncher_event::TraceOutcome::Rejected(axlauncher_event::PublishRejection::ScopeFull)
+    )));
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|record| matches!(
+                record.outcome,
+                axlauncher_event::TraceOutcome::Dispatched(_)
+            ))
+            .count(),
+        1
+    );
 }

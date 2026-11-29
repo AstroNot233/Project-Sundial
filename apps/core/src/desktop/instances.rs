@@ -1,0 +1,305 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Desktop profile mutations and session selection observations.
+
+use std::num::NonZeroU16;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, MutexGuard};
+use std::{fmt, io};
+
+use axlauncher_domain::memory::MaximumHeap;
+use axlauncher_event::{
+    EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope, LifecyclePhase,
+    Reservation, ReserveError,
+};
+use axlauncher_state::profile::{
+    self, Game, Profile, ProfileFolderName, ProfileWriteError, StagedProfile,
+};
+use axlauncher_storage::{DataDir, DataPath, FolderRemoval};
+use uuid::Uuid;
+
+use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
+
+/// The fields or operation affected by an instance commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceChange {
+    Created(InstanceCreation),
+    Renamed {
+        display_name_changed: bool,
+        folder_moved: bool,
+    },
+    HeapChanged(Option<MaximumHeap>),
+    JavaPreferenceChanged {
+        automatic: bool,
+    },
+    JavaCatalogChanged,
+    Removed(FolderRemoval),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceCreation {
+    New,
+    Modpack,
+}
+
+/// A durable mutation in one profile root, ordered by its session revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstanceCommitted {
+    data_root: RootScope,
+    instance: Option<Uuid>,
+    revision: u64,
+    change: InstanceChange,
+}
+
+impl InstanceCommitted {
+    pub const fn data_root(self) -> RootScope {
+        self.data_root
+    }
+
+    pub const fn instance(self) -> Option<Uuid> {
+        self.instance
+    }
+
+    pub const fn revision(self) -> u64 {
+        self.revision
+    }
+
+    pub const fn change(self) -> InstanceChange {
+        self.change
+    }
+}
+
+/// The selected profile in the current desktop session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstanceSessionApplied(Option<Uuid>);
+
+impl InstanceSessionApplied {
+    pub const fn selected(self) -> Option<Uuid> {
+        self.0
+    }
+}
+
+impl EventPayload for InstanceCommitted {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Observed;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+}
+
+impl EventPayload for InstanceSessionApplied {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Observed;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+}
+
+/// Binds desktop instance writes to an immutable directory snapshot.
+#[derive(Clone)]
+pub struct DesktopInstances {
+    data: DataDir,
+    events: DesktopEvents,
+    root: Arc<RootEvents>,
+    data_root: RootScope,
+}
+
+impl DesktopInstances {
+    pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
+        Self {
+            root: events.root_events(data.path(DataPath::Profiles)),
+            data_root: events.root_events(data.path(DataPath::Root)).scope(),
+            data,
+            events: events.clone(),
+        }
+    }
+
+    pub fn scope(&self) -> EventScope {
+        self.root.scope().event_scope()
+    }
+
+    pub fn selection_scope(&self) -> EventScope {
+        self.root.scope().ui_scope()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.root.instance_revision()
+    }
+
+    pub fn data_root(&self) -> RootScope {
+        self.data_root
+    }
+
+    pub(super) fn data(&self) -> &DataDir {
+        &self.data
+    }
+
+    /// A new profile is observable after its marker is committed.
+    pub fn create(
+        &self,
+        name: &str,
+        game: Game,
+    ) -> Result<PathBuf, InstanceWriteError<ProfileWriteError>> {
+        let slot = self.reserve_change()?;
+        let mut commits = self.order_commits();
+        let directory = profile::create(self.data.path(DataPath::Profiles), name, game)
+            .map_err(InstanceWriteError::Write)?;
+        let id = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("profile UUID");
+        commits.publish(
+            slot,
+            Some(profile_id(id)),
+            InstanceChange::Created(InstanceCreation::New),
+        );
+        Ok(directory)
+    }
+
+    /// Stages content in the same profile root as its eventual publication.
+    pub fn stage(&self) -> io::Result<StagedInstance> {
+        Ok(StagedInstance {
+            staged: StagedProfile::new(self.data.path(DataPath::Profiles))?,
+            instances: self.clone(),
+        })
+    }
+
+    /// Observes removal only after recycling or permanent deletion completes.
+    pub fn delete(
+        &self,
+        directory: &Path,
+        id: &str,
+    ) -> Result<FolderRemoval, InstanceWriteError<io::Error>> {
+        let slot = self.reserve_change()?;
+        let mut commits = self.order_commits();
+        let outcome =
+            profile::delete_folder(&self.data, directory, id).map_err(InstanceWriteError::Write)?;
+        commits.publish(slot, Some(profile_id(id)), InstanceChange::Removed(outcome));
+        Ok(outcome)
+    }
+
+    /// Observes a change the view already applied to its session selection.
+    pub fn prepare_selection(
+        &self,
+        previous: Option<&str>,
+        selected: Option<&str>,
+        origin: EventOrigin,
+    ) -> Result<Option<InstanceSelection>, ReserveError> {
+        if previous != selected
+            && let Ok(selected) = selected.map(Uuid::try_parse).transpose()
+        {
+            let scope = self.selection_scope();
+            let slot = self.events.try_reserve(scope)?;
+            let event = slot.envelope(origin, InstanceSessionApplied(selected), None);
+            return Ok(Some(InstanceSelection { slot, event }));
+        }
+        Ok(None)
+    }
+
+    pub(super) fn reserve_change(&self) -> Result<Reservation, ReserveError> {
+        self.events.reserve(self.scope())
+    }
+
+    pub(super) fn order_commits(&self) -> InstanceCommits<'_> {
+        InstanceCommits {
+            instances: self,
+            _order: self.root.order_instance_commits(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum InstanceWriteError<E> {
+    Admission(ReserveError),
+    Write(E),
+}
+
+impl<E: fmt::Display> fmt::Display for InstanceWriteError<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Admission(error) => error.fmt(formatter),
+            Self::Write(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl<E: std::error::Error> std::error::Error for InstanceWriteError<E> {}
+
+impl<E> From<ReserveError> for InstanceWriteError<E> {
+    fn from(error: ReserveError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+/// A session selection whose observation can be published after the view applies it.
+pub struct InstanceSelection {
+    slot: Reservation,
+    event: EventEnvelope<InstanceSessionApplied>,
+}
+
+impl InstanceSelection {
+    pub fn applied(self) {
+        publish_reserved(self.slot, self.event);
+    }
+}
+
+/// Staged content and the profile root that owns its final publication.
+pub struct StagedInstance {
+    staged: StagedProfile,
+    instances: DesktopInstances,
+}
+
+impl StagedInstance {
+    pub fn directory(&self) -> &Path {
+        self.staged.directory()
+    }
+
+    pub fn publish_named(
+        &self,
+        profile: Profile,
+        version_id: &str,
+        folder: &ProfileFolderName,
+    ) -> Result<PathBuf, InstanceWriteError<ProfileWriteError>> {
+        let instance = Uuid::try_parse(profile.id());
+        let slot = self.instances.reserve_change()?;
+        let mut commits = self.instances.order_commits();
+        let directory = self
+            .staged
+            .publish_named(profile, version_id, folder)
+            .map_err(InstanceWriteError::Write)?;
+        commits.publish(
+            slot,
+            Some(instance.expect("validated profile UUID")),
+            InstanceChange::Created(InstanceCreation::Modpack),
+        );
+        Ok(directory)
+    }
+}
+
+pub(super) struct InstanceCommits<'root> {
+    instances: &'root DesktopInstances,
+    _order: MutexGuard<'root, ()>,
+}
+
+impl InstanceCommits<'_> {
+    pub(super) fn publish(
+        &mut self,
+        slot: Reservation,
+        instance: Option<Uuid>,
+        change: InstanceChange,
+    ) {
+        let committed = InstanceCommitted {
+            data_root: self.instances.data_root,
+            instance,
+            revision: self.instances.root.next_instance_revision(),
+            change,
+        };
+        let event = slot.envelope(EventOrigin::User, committed, None);
+        publish_reserved(slot, event);
+    }
+}
+
+fn profile_id(id: &str) -> Uuid {
+    Uuid::try_parse(id).expect("validated profile UUID")
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/core/src/desktop/instances.rs"]
+mod tests;

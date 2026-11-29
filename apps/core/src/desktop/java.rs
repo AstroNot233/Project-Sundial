@@ -7,11 +7,15 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use axlauncher_event::ReserveError;
 use axlauncher_launch::{JavaRuntime, SystemJava};
 use axlauncher_state::javas::{self, Javas, JavasError};
 use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::installation::JavaPaths;
 use axlauncher_worker::java_discovery;
+use uuid::Uuid;
+
+use super::instances::{DesktopInstances, InstanceChange};
 
 /// A recorded runtime outranks the newest discovered runtime for its major.
 #[cfg(test)]
@@ -108,6 +112,7 @@ impl JavaCatalog {
 #[derive(Debug)]
 pub enum JavaCatalogError {
     State(JavasError),
+    Admission(ReserveError),
     Discovery(String),
     InvalidRuntime {
         path: PathBuf,
@@ -120,6 +125,7 @@ impl fmt::Display for JavaCatalogError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::State(error) => error.fmt(formatter),
+            Self::Admission(error) => error.fmt(formatter),
             Self::Discovery(error) => write!(formatter, "Could not discover Java: {error}"),
             Self::Unregistered(path) => {
                 write!(formatter, "{} is not in the Java list", path.display())
@@ -152,6 +158,7 @@ impl std::error::Error for JavaCatalogError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::State(error) => Some(error),
+            Self::Admission(error) => Some(error),
             Self::Discovery(_) | Self::InvalidRuntime { .. } | Self::Unregistered(_) => None,
         }
     }
@@ -254,8 +261,13 @@ pub fn add(data: &DataDir, path: &Path) -> Result<JavaRuntime, JavaCatalogError>
 }
 
 /// Removes a listed Java and replaces any per-major preference that pointed to it.
-pub fn remove(data: &DataDir, path: &Path) -> Result<bool, JavaCatalogError> {
-    Ok(javas::update(data.path(DataPath::Root), |saved| {
+pub fn remove(instances: &DesktopInstances, path: &Path) -> Result<bool, JavaCatalogError> {
+    let data = instances.data();
+    let slot = instances
+        .reserve_change()
+        .map_err(JavaCatalogError::Admission)?;
+    let mut commits = instances.order_commits();
+    let removed = javas::update(data.path(DataPath::Root), |saved| {
         let affected = saved
             .preferred()
             .find_map(|(major, selected)| (selected == path).then_some(major));
@@ -268,7 +280,11 @@ pub fn remove(data: &DataDir, path: &Path) -> Result<bool, JavaCatalogError> {
             decide_preferred(saved, major, &remaining);
         }
         true
-    })?)
+    })?;
+    if removed {
+        commits.publish(slot, None, InstanceChange::JavaCatalogChanged);
+    }
+    Ok(removed)
 }
 
 /// Pins a listed runtime for a Java major.
@@ -283,16 +299,31 @@ pub fn set_preferred(data: &DataDir, major: u32, path: &Path) -> Result<(), Java
 
 /// Pins a runtime for a local instance, or restores its automatic selection.
 pub fn set_profile_preference(
-    data: &DataDir,
+    instances: &DesktopInstances,
     profile_id: &str,
     path: Option<&Path>,
 ) -> Result<(), JavaCatalogError> {
+    let data = instances.data();
     let path = validated_path(data, path, None)?;
-    javas::update(data.path(DataPath::Root), |saved| {
+    let automatic = path.is_none();
+    let slot = instances
+        .reserve_change()
+        .map_err(JavaCatalogError::Admission)?;
+    let mut commits = instances.order_commits();
+    let changed = javas::update(data.path(DataPath::Root), |saved| {
         require_registered(saved, path.as_deref())?;
+        let changed = path.as_deref() != saved.profile_preference(profile_id);
         saved.set_profile_preference(profile_id, path);
-        Ok(())
-    })?
+        Ok::<_, JavaCatalogError>(changed)
+    })??;
+    if changed && let Ok(instance) = Uuid::try_parse(profile_id) {
+        commits.publish(
+            slot,
+            Some(instance),
+            InstanceChange::JavaPreferenceChanged { automatic },
+        );
+    }
+    Ok(())
 }
 
 fn require_registered(saved: &Javas, path: Option<&Path>) -> Result<(), JavaCatalogError> {

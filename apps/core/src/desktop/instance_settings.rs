@@ -7,6 +7,7 @@ use axlauncher_domain::{
     is_visible_instance_name,
     memory::{MaximumHeap, MemoryAllocation},
 };
+use axlauncher_event::ReserveError;
 use axlauncher_state::profile::{
     self, DiscoveredProfile, Profile, ProfileFolderName, ProfileUpdateError,
 };
@@ -14,7 +15,9 @@ use axlauncher_state::{self as state, SettingsError};
 use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::instance_settings::{self, Edit, InvalidEdit, Reply, ValidatedEdit};
 
+use super::instances::{DesktopInstances, InstanceChange};
 use super::on_worker;
+use uuid::Uuid;
 
 pub use axlauncher_worker::Cancellation as EditCancellation;
 pub use axlauncher_worker::instance_settings::{GlobalHeap, InstanceHeap};
@@ -49,6 +52,10 @@ impl InstanceTarget {
         &self.id
     }
 
+    fn uuid(&self) -> Uuid {
+        Uuid::try_parse(self.id()).expect("validated profile UUID")
+    }
+
     fn check_scope(&self, data: &DataDir) -> Result<(), EditError> {
         if self.data_root != data.path(DataPath::Root)
             || self.profile_root != data.path(DataPath::Profiles)
@@ -67,6 +74,7 @@ pub enum EditError {
     InvalidHeap,
     InvalidName,
     ChangedScope,
+    Admission(ReserveError),
     Settings(SettingsError),
     Instance(ProfileUpdateError),
 }
@@ -86,6 +94,7 @@ impl fmt::Display for EditError {
                 "This instance changed. Reopen the editor to continue."
             ),
             Self::Settings(error) => error.fmt(formatter),
+            Self::Admission(error) => error.fmt(formatter),
             Self::Instance(error) => error.fmt(formatter),
         }
     }
@@ -113,55 +122,100 @@ pub fn set_global_heap(
 
 /// An explicit instance heap remains explicit even when it equals the default.
 pub fn set_instance_heap(
-    data: &DataDir,
+    instances: &DesktopInstances,
     instance: &InstanceTarget,
     choice: InstanceHeap,
     cancel: &EditCancellation,
 ) -> Result<Option<MaximumHeap>, EditError> {
+    let data = instances.data();
     instance.check_scope(data)?;
     let edit = Edit::InstanceHeap(choice);
     let ValidatedEdit::InstanceHeap(memory) = checked(data, &edit, cancel)? else {
         return Err(different_edit());
     };
-    profile::set_memory_if_current(
+    commit_heap(instances, instance, memory, cancel)
+}
+
+fn commit_heap(
+    instances: &DesktopInstances,
+    instance: &InstanceTarget,
+    memory: Option<MaximumHeap>,
+    cancel: &EditCancellation,
+) -> Result<Option<MaximumHeap>, EditError> {
+    let slot = instances.reserve_change().map_err(EditError::Admission)?;
+    let mut commits = instances.order_commits();
+    let saved = profile::set_memory_if_current(
         instance.directory(),
         instance.id(),
         instance.heap,
         memory,
         || cancel.begin_commit(),
     )
-    .map(|profile| profile.memory())
-    .map_err(EditError::Instance)
+    .map_err(EditError::Instance)?;
+    let saved = saved.memory();
+    if saved != instance.heap {
+        commits.publish(
+            slot,
+            Some(instance.uuid()),
+            InstanceChange::HeapChanged(saved),
+        );
+    }
+    Ok(saved)
 }
 
 /// Renaming edits the portable display name without changing the UUID or paths.
 pub fn rename(
-    data: &DataDir,
+    instances: &DesktopInstances,
     instance: &InstanceTarget,
     name: &str,
     cancel: &EditCancellation,
 ) -> Result<Profile, EditError> {
-    let name = checked_name(data, instance, name, cancel)?;
-    profile::rename_if_current(
+    let name = checked_name(instances.data(), instance, name, cancel)?;
+    commit_name(instances, instance, &name, cancel)
+}
+
+fn commit_name(
+    instances: &DesktopInstances,
+    instance: &InstanceTarget,
+    name: &str,
+    cancel: &EditCancellation,
+) -> Result<Profile, EditError> {
+    let slot = instances.reserve_change().map_err(EditError::Admission)?;
+    let mut commits = instances.order_commits();
+    let saved = profile::rename_if_current(
         instance.directory(),
         instance.id(),
         &instance.name,
-        &name,
+        name,
         || cancel.begin_commit(),
     )
-    .map_err(EditError::Instance)
+    .map_err(EditError::Instance)?;
+    if saved.instance.name != instance.name {
+        commits.publish(
+            slot,
+            Some(instance.uuid()),
+            InstanceChange::Renamed {
+                display_name_changed: true,
+                folder_moved: false,
+            },
+        );
+    }
+    Ok(saved)
 }
 
 /// Keeps the display name and folder move in one profile writer operation.
 pub fn rename_with_folder(
-    data: &DataDir,
+    instances: &DesktopInstances,
     instance: &InstanceTarget,
     name: &str,
     folder: &ProfileFolderName,
     cancel: &EditCancellation,
 ) -> Result<PathBuf, EditError> {
+    let data = instances.data();
     let name = checked_name(data, instance, name, cancel)?;
-    profile::rename_with_folder_if_current(
+    let slot = instances.reserve_change().map_err(EditError::Admission)?;
+    let mut commits = instances.order_commits();
+    let destination = profile::rename_with_folder_if_current(
         data,
         instance.directory(),
         instance.id(),
@@ -170,7 +224,20 @@ pub fn rename_with_folder(
         folder,
         || cancel.begin_commit(),
     )
-    .map_err(EditError::Instance)
+    .map_err(EditError::Instance)?;
+    let display_name_changed = name != instance.name;
+    let folder_moved = destination != instance.directory();
+    if display_name_changed || folder_moved {
+        commits.publish(
+            slot,
+            Some(instance.uuid()),
+            InstanceChange::Renamed {
+                display_name_changed,
+                folder_moved,
+            },
+        );
+    }
+    Ok(destination)
 }
 
 fn checked_name(
@@ -239,3 +306,7 @@ fn matches_edit(edit: &Edit, accepted: &ValidatedEdit) -> bool {
 #[cfg(test)]
 #[path = "../../../../tests/apps/core/src/desktop/instance_settings.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/core/src/desktop/instance_settings/commits.rs"]
+mod commit_tests;

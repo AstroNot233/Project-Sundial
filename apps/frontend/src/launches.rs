@@ -9,16 +9,14 @@
 use crate::i18n::text;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use axlauncher_core::desktop::{
-    accounts::DesktopAccounts,
     launching::{LaunchFailure, LaunchJob, Player},
     sources::DownloadOptions,
 };
 use axlauncher_core::state::LauncherLanguage;
 use axlauncher_ui::{AppContext, Task};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 
 #[derive(Clone)]
 pub(crate) enum Launch {
@@ -54,25 +52,16 @@ pub(crate) fn start(
     let directory = job.instance_directory().to_path_buf();
     let version = job.version_id().to_owned();
     let (sender, started) = watch::channel(false);
-    let (settled, account) = oneshot::channel();
     let task = cx.background_spawn(async move {
-        job.run(
-            player,
-            options,
-            |service| {
-                let _ = settled.send(service);
-            },
-            move || {
-                sender.send_replace(true);
-            },
-        )
+        job.run(player, options, move || {
+            sender.send_replace(true);
+        })
     });
     LaunchTask {
         game_root,
         directory,
         version,
         started,
-        account,
         task,
     }
 }
@@ -83,6 +72,5 @@ pub(crate) struct LaunchTask {
     pub(crate) directory: PathBuf,
     pub(crate) version: String,
     pub(crate) started: watch::Receiver<bool>,
-    pub(crate) account: oneshot::Receiver<Arc<DesktopAccounts>>,
     pub(crate) task: Task<Result<(), LaunchFailure>>,
 }

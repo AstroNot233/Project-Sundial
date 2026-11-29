@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use axlauncher_event::EventScope;
+use axlauncher_event::{EventScope, Reservation, ReserveError};
 use axlauncher_install::prepare::Progress;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
@@ -75,34 +75,37 @@ pub fn install_key(game: &Game) -> Option<String> {
 }
 
 /// A desktop install attempt with the current paths and download policy.
-pub struct InstallRequest<'a> {
-    data: &'a DataDir,
+pub struct InstallRequest {
+    data: DataDir,
     target: InstallTarget,
     options: DownloadOptions,
-    events: &'a DesktopEvents,
+    events: DesktopEvents,
+    terminal: Reservation,
     cancellation: InstallCancellation,
     scope: EventScope,
     profile: Option<Uuid>,
     retry: bool,
 }
 
-impl<'a> InstallRequest<'a> {
+impl InstallRequest {
     pub fn new(
-        data: &'a DataDir,
+        data: &DataDir,
         target: InstallTarget,
         options: DownloadOptions,
-        events: &'a DesktopEvents,
-    ) -> Self {
-        Self {
-            data,
+        events: &DesktopEvents,
+    ) -> Result<Self, ReserveError> {
+        let scope = EventScope::Installation(Uuid::new_v4());
+        Ok(Self {
+            data: data.clone(),
             target,
             options,
-            events,
+            events: events.clone(),
+            terminal: events.try_reserve(scope)?,
             cancellation: InstallCancellation::default(),
-            scope: EventScope::Installation(Uuid::new_v4()),
+            scope,
             profile: None,
             retry: false,
-        }
+        })
     }
 
     pub fn with_retry(mut self, retry: bool) -> Self {
@@ -151,25 +154,25 @@ impl<'a> InstallRequest<'a> {
         finish: impl FnOnce(Result<String, String>) -> Result<T, String>,
     ) -> Result<T, String> {
         let mut observation =
-            Observation::new(self.events, self.scope, purpose, self.profile, self.retry);
+            Observation::new(&self.events, self.scope, purpose, self.profile, self.retry);
         let command = worker::Command::new(
-            self.data,
+            &self.data,
             self.target.0,
             self.options.mirrors(),
             self.options.concurrency(),
-            java::install_snapshot(self.data),
+            java::install_snapshot(&self.data),
         );
         observation.started();
         let installed = on_worker(worker::install(
-            self.data,
+            &self.data,
             command,
-            self.options.downloader(self.data),
+            self.options.downloader(&self.data),
             self.cancellation,
-            |path, major| java::register_provisioned(self.data, &path, major),
+            |path, major| java::register_provisioned(&self.data, &path, major),
             |update| observation.update(update, &mut report),
         ));
         let result = finish(installed.unwrap_or_else(|error| Err(error.to_string())));
-        observation.finish(result.is_ok());
+        observation.finish(self.terminal, result.is_ok());
         result
     }
 }

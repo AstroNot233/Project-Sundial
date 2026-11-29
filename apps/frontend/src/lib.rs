@@ -12,7 +12,9 @@ use std::rc::Rc;
 use std::thread::JoinHandle;
 
 use axlauncher_core::BRAND_NAME;
-use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
+use axlauncher_core::desktop::events::{
+    DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
+};
 use axlauncher_core::state::profile::{ProfileDiscovery, discover};
 use axlauncher_core::state::{SettingsData, SettingsOrigin, ThemeChoice, load_settings};
 use axlauncher_core::storage::{DataDir, DataPath};
@@ -110,9 +112,9 @@ fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {
 /// Opens the Axolotl Launcher window and runs the GPUI event loop.
 ///
 /// A platform shell calls this after ruling out worker mode.
-pub fn run(images: WorkerImages) {
+pub fn run(images: WorkerImages) -> Result<(), DesktopEventStartupError> {
     images.configure();
-    let mut desktop = DesktopLifecycle::start();
+    let mut desktop = DesktopLifecycle::start()?;
     let startup = Startup::load(&mut desktop);
     let lifecycle = Rc::new(RefCell::new(desktop));
     let running = Rc::clone(&lifecycle);
@@ -143,6 +145,7 @@ pub fn run(images: WorkerImages) {
     {
         wait_for_workers(reaper);
     }
+    Ok(())
 }
 
 /// AppKit may exit without returning from the event loop. Hide the UI before its final wait.

@@ -8,7 +8,7 @@ use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{AppContext, AsyncWindowContext, Context, Task, WeakEntity, Window};
 use tokio::sync::watch;
 
-use super::{ImportEvent, ManualDownloads, ModpackImport, Progress, State};
+use super::{ManualDownloads, ModpackImport, Progress, State};
 use crate::modpacks::service::{self, Outcome, ProgressUpdate};
 
 impl ModpackImport {
@@ -97,17 +97,8 @@ impl ModpackImport {
             return;
         };
         match result {
-            Ok(Outcome::Installed {
-                paths,
-                directory,
-                root_data_packs,
-            }) => {
+            Ok(Outcome::Installed { root_data_packs }) => {
                 self.root_data_packs = root_data_packs;
-                cx.emit(ImportEvent::Installed {
-                    paths,
-                    directory,
-                    name: preview.pack.name().to_owned(),
-                });
             }
             Err(error) => {
                 ManualDownloads::replace_pending(&preview.manual, Vec::new(), cx);

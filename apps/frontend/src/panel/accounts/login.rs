@@ -6,11 +6,13 @@
 use std::sync::Arc;
 
 use axlauncher_core::desktop::accounts::{AccountId, Action, LauncherId, Reply, SignInCommit};
-use axlauncher_ui::prelude::*;
-use axlauncher_ui::{AsyncApp, Context, Task, WeakEntity};
+use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 use tokio::sync::mpsc;
 
-use super::{AccountSnapshot, AccountsPanel, DesktopAccounts, SignInCancellation};
+use super::{
+    AccountSnapshot, AccountSnapshotSlot, AccountsPanel, DesktopAccounts, SignInCancellation,
+    view_state::AccountTask,
+};
 
 type LoginResult = Result<Option<AccountSnapshot>, String>;
 
@@ -43,13 +45,7 @@ impl AccountsPanel {
         }
         let cancellation = SignInCancellation::default();
         let commit = cancellation.0.clone();
-        self.observe_sign_in_commit(commit.clone(), cx);
         let (sender, events) = mpsc::unbounded_channel();
-        self.login = Some(Attempt {
-            stage: Stage::Starting,
-            cancellation,
-        });
-        self.error = None;
         let worker = Arc::clone(&service);
         let request = Action::Microsoft {
             launcher,
@@ -57,8 +53,19 @@ impl AccountsPanel {
             expected,
             proxy: self.proxy.clone(),
         };
-        let task =
-            cx.background_spawn(async move { run(&worker, request, &sender, &commit).await });
+        let cancel = commit.clone();
+        let Some(task) = self.run_account_task(
+            async move { run(&worker, request, &sender, &commit).await },
+            cx,
+        ) else {
+            return;
+        };
+        self.observe_sign_in_commit(cancel, cx);
+        self.login = Some(Attempt {
+            stage: Stage::Starting,
+            cancellation,
+        });
+        self.error = None;
         cx.spawn(async move |view, cx| {
             Self::show_attempt(view, cx, service, events, task).await;
         })
@@ -91,6 +98,7 @@ impl AccountsPanel {
         &mut self,
         service: &Arc<DesktopAccounts>,
         result: LoginResult,
+        slot: AccountSnapshotSlot,
         cx: &mut Context<'_, Self>,
     ) {
         if !self.is_current(service) {
@@ -98,8 +106,8 @@ impl AccountsPanel {
         }
         self.login = None;
         match result {
-            Ok(snapshot) => self.finish_account_change(snapshot, None, cx),
-            Err(error) => self.finish_account_change(None, Some(error), cx),
+            Ok(snapshot) => self.finish_account_change(snapshot, None, slot, cx),
+            Err(error) => self.finish_account_change(None, Some(error), slot, cx),
         }
     }
 
@@ -114,13 +122,15 @@ impl AccountsPanel {
         cx: &mut AsyncApp,
         service: Arc<DesktopAccounts>,
         mut events: mpsc::UnboundedReceiver<Stage>,
-        task: Task<LoginResult>,
+        task: AccountTask<LoginResult>,
     ) {
         while let Some(stage) = events.recv().await {
             let _ = view.update(cx, |view, cx| view.show_sign_in(&service, stage, cx));
         }
-        let result = task.await;
-        let _ = view.update(cx, |view, cx| view.finish_sign_in(&service, result, cx));
+        let (result, slot) = task.await;
+        let _ = view.update(cx, |view, cx| {
+            view.finish_sign_in(&service, result, slot, cx)
+        });
     }
 }
 
@@ -141,7 +151,8 @@ async fn run(
             }
             _ => (),
         })
-        .await?
+        .await
+        .map_err(|error| error.to_string())?
     {
         Some(Reply::Snapshot { snapshot, .. }) => Ok(Some(snapshot)),
         None => Ok(None),

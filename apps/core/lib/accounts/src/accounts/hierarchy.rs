@@ -142,10 +142,12 @@ impl DeviceRootUser {
     pub(super) fn remove(
         &mut self,
         key: AccountKey,
-    ) -> Result<Option<CredentialRef>, AccountError> {
-        let credential = self.launcher_mut(key.launcher())?.remove(key.id())?;
+    ) -> Result<(Option<CredentialRef>, bool), AccountError> {
+        let launcher = self.launcher_mut(key.launcher())?;
+        let deselected = launcher.selection() == Some(key.id());
+        let credential = launcher.remove(key.id())?;
         self.retire(credential);
-        Ok(credential)
+        Ok((credential, deselected))
     }
 
     pub(super) fn retire(&mut self, credential: impl IntoIterator<Item = CredentialRef>) {

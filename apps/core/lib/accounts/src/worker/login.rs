@@ -6,7 +6,8 @@ use axlauncher_network_spi::ServiceHost;
 use axlauncher_spi::credentials::CredentialStore;
 use axlauncher_worker::Responder;
 use axlauncher_worker::accounts::{
-    AccountId, AccountKey, ChoiceId, CommittedChange, LauncherId, Method, Profile, Reply,
+    AccountCommit, AccountId, AccountKey, ChoiceId, CommittedChange, LauncherId, Method, Profile,
+    Reply, SelectionChange,
 };
 use uuid::Uuid;
 
@@ -106,20 +107,26 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
 
     async fn finish(
         &self,
-        outcome: Result<AccountKey, AccountError>,
+        outcome: Result<(AccountKey, Option<SelectionChange>), AccountError>,
         reply: Responder<Reply>,
     ) -> Result<(), String> {
         match outcome {
-            Ok(key) => {
+            Ok((key, selection)) => {
                 self.snapshot(
                     |observation| reply.send(observation),
                     None,
-                    Some(CommittedChange::SignedIn(key)),
+                    Some(AccountCommit::new(
+                        CommittedChange::SignedIn(key),
+                        selection,
+                    )),
                 )
                 .await
             }
             Err(AccountError::Cancelled) => reply.send(Reply::Cancelled),
-            Err(error) => Err(error.to_string()),
+            Err(error) => {
+                reply.send(Reply::WriteUnchanged)?;
+                Err(error.to_string())
+            }
         }
     }
 

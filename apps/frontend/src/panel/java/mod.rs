@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::java::JavaCatalog;
 use axlauncher_core::launch::JavaRuntime;
 use axlauncher_core::storage::{DataDir, DataPath};
@@ -27,9 +28,9 @@ mod operation;
 pub(super) use instance::InstancePicker;
 use operation::{Activity, Operation, OperationError};
 
-#[derive(Default)]
 pub(super) struct JavaPanel {
     paths: Option<DataDir>,
+    events: DesktopEvents,
     catalog: Option<Arc<JavaCatalog>>,
     error: Option<(Option<String>, String)>,
     in_flight: BTreeMap<PathBuf, (u64, Activity)>,
@@ -40,19 +41,32 @@ pub(super) struct JavaPanel {
 pub(super) enum JavaEvent {
     RefreshStarted,
     CatalogChanged,
-    SelectionChanged(Option<String>),
+    CatalogWritten,
 }
 
 impl EventEmitter<JavaEvent> for JavaPanel {}
 
 impl JavaPanel {
-    pub(super) fn new(paths: Option<DataDir>, cx: &mut Context<'_, Self>) -> Self {
-        let mut panel = Self {
-            paths,
-            ..Self::default()
-        };
+    pub(super) fn new(
+        paths: Option<DataDir>,
+        events: DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let mut panel = Self::idle(paths, events);
         panel.run(Operation::Startup, cx);
         panel
+    }
+
+    fn idle(paths: Option<DataDir>, events: DesktopEvents) -> Self {
+        Self {
+            paths,
+            events,
+            catalog: None,
+            error: None,
+            in_flight: BTreeMap::new(),
+            scope: 0,
+            refresh_queued: false,
+        }
     }
 
     pub(super) fn reload(&mut self, paths: Option<DataDir>, cx: &mut Context<'_, Self>) {
@@ -90,7 +104,12 @@ impl JavaPanel {
 
     pub(super) fn write_pending(&self, profile: &str) -> bool {
         match self.current().map(|(_, activity)| activity) {
-            Some(Activity::Starting | Activity::Discovering | Activity::SavingCatalog) => true,
+            Some(
+                Activity::Starting
+                | Activity::Discovering
+                | Activity::SavingCatalog
+                | Activity::Removing,
+            ) => true,
             Some(Activity::SavingProfile(current)) => profile == current,
             _ => false,
         }
@@ -146,7 +165,8 @@ impl JavaPanel {
             cx.emit(JavaEvent::RefreshStarted);
         }
         let root = paths.path(DataPath::Root).to_owned();
-        let task = cx.background_spawn(async move { operation.run(&paths) });
+        let events = self.events.clone();
+        let task = cx.background_spawn(async move { operation.run(&paths, &events) });
         cx.spawn(async move |view, cx| {
             let outcome = task.await;
             let _ = view.update(cx, |view, cx| view.finish(&root, outcome, cx));
@@ -175,7 +195,7 @@ impl JavaPanel {
     ) {
         let profile = activity.profile().map(str::to_owned);
         if activity.writes() && !matches!(outcome, Err(OperationError::LoadOrSave(_))) {
-            cx.emit(JavaEvent::SelectionChanged(profile.clone()));
+            cx.emit(JavaEvent::CatalogWritten);
         }
         if matches!(activity, Activity::Loading)
             && let (Some(previous), Ok(next)) = (self.catalog.as_deref(), &outcome)

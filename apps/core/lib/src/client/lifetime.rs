@@ -140,9 +140,9 @@ impl<Reply> Running<Reply> {
             abandoned,
             ..
         } = &mut *state;
-        for (_, pending) in requests.drain() {
-            abandoned.extend(pending.lock.filter(|_| !exited));
-            let _ = pending.sender.send(Event::Disconnected);
+        for (_, mut pending) in requests.drain() {
+            abandoned.extend(pending.lock.take().filter(|_| !exited));
+            pending.deliver(Event::Disconnected);
         }
     }
 }

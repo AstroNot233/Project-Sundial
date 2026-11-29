@@ -22,7 +22,7 @@ mod server;
 #[path = "workers/settings_client.rs"]
 mod settings_client;
 
-pub use account_client::{DesktopAccounts, Observation as AccountObservation};
+pub use account_client::{DesktopAccounts, ObserveCommit};
 pub use bootstrap::Images;
 pub use client::{Cancellation, Lease, Request, Service};
 pub use native::Image;
