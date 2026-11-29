@@ -29,13 +29,9 @@ pub mod downloads {
 
     pub use axlauncher_worker::downloads::{Downloads, Route as DownloadRoute, stats};
 
-    /// Resolves a pack's download policy without adding credentials to the caller's handle.
+    /// Pack transfers share the download worker and use the provider's approved origins.
     pub fn for_pack(data: DataDir, origins: PackOrigins) -> Downloads {
-        let downloads = Downloads::new(data, DownloadRoute::Pack(origins));
-        if origins == PackOrigins::CurseForge {
-            return downloads.with_curseforge_key_source(|| crate::secrets::curseforge().ok());
-        }
-        downloads
+        Downloads::new(data, DownloadRoute::Pack(origins))
     }
 }
 

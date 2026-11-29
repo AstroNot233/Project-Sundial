@@ -9,9 +9,11 @@ use axlauncher_network_spi::{
 };
 use bytes::Bytes;
 use reqwest::header::{
-    ACCEPT_ENCODING, CONTENT_RANGE, ETAG, HeaderMap, HeaderValue, IF_RANGE, RANGE, RETRY_AFTER,
+    ACCEPT_ENCODING, CONTENT_RANGE, ETAG, HeaderMap, HeaderValue, IF_RANGE, LOCATION, RANGE,
+    RETRY_AFTER,
 };
 use reqwest::{Client, Response, StatusCode, Version};
+use url::Url;
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const FILE_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -26,13 +28,81 @@ pub(super) async fn open(
     url: &str,
     version: Option<Version>,
     range: Option<RangeRequest<'_>>,
-    key: Option<&HeaderValue>,
-    connect_failed: impl FnOnce(),
+    range_redirect: Option<&RangeRedirect>,
+    connect_failed: impl Fn(),
 ) -> Result<DownloadResponse<ResponseBody>, TransferError> {
-    let mut request = client.get(url).header(ACCEPT_ENCODING, "identity");
-    if let Some(key) = key {
-        request = request.header("x-api-key", key.clone());
+    let mut response = send(client, url, version, range, &connect_failed).await?;
+    if let Some(probe) = range_redirect.filter(|_| range.is_some())
+        && let Some(target) = probe.resolve(&response).await
+    {
+        response = send(client, target.as_str(), version, range, &connect_failed).await?;
     }
+    Ok(describe(response).await?)
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct RangeRedirect {
+    host: &'static str,
+    client: Client,
+    allows: fn(&Url) -> bool,
+}
+
+impl RangeRedirect {
+    pub(super) fn new(host: &'static str, client: Client, allows: fn(&Url) -> bool) -> Self {
+        Self {
+            host,
+            client,
+            allows,
+        }
+    }
+
+    /// Looks for a redirect on an origin that can answer ranged requests with 404.
+    async fn resolve(&self, response: &Response) -> Option<Url> {
+        if response.status() != StatusCode::NOT_FOUND
+            || response.url().host_str() != Some(self.host)
+        {
+            return None;
+        }
+        let probe = send(&self.client, response.url().as_str(), None, None, || {})
+            .await
+            .ok()?;
+        if !is_download_redirect(probe.status()) {
+            return None;
+        }
+        redirect_target(&probe, self.allows)
+    }
+}
+
+fn is_download_redirect(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::MOVED_PERMANENTLY
+            | StatusCode::FOUND
+            | StatusCode::SEE_OTHER
+            | StatusCode::TEMPORARY_REDIRECT
+            | StatusCode::PERMANENT_REDIRECT
+    )
+}
+
+fn redirect_target(response: &Response, allows: fn(&Url) -> bool) -> Option<Url> {
+    let source = response.url();
+    response
+        .headers()
+        .get(LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|location| source.join(location).ok())
+        .filter(|target| source.scheme() != "https" || target.scheme() == "https")
+        .filter(allows)
+}
+
+async fn send(
+    client: &Client,
+    url: &str,
+    version: Option<Version>,
+    range: Option<RangeRequest<'_>>,
+    connect_failed: impl FnOnce(),
+) -> Result<Response, TransferError> {
+    let mut request = client.get(url).header(ACCEPT_ENCODING, "identity");
     if let Some(version) = version {
         request = request.version(version);
     }
@@ -66,18 +136,15 @@ pub(super) async fn open(
     if !compatible {
         return Err(FetchError::Fatal(format!("unexpected download protocol {received:?}")).into());
     }
-    Ok(describe(response, key.is_some()).await?)
+    Ok(response)
 }
 
-async fn describe(
-    response: Response,
-    keyed: bool,
-) -> Result<DownloadResponse<ResponseBody>, FetchError> {
+async fn describe(response: Response) -> Result<DownloadResponse<ResponseBody>, FetchError> {
     if !matches!(
         response.status(),
         StatusCode::OK | StatusCode::PARTIAL_CONTENT
     ) {
-        return Err(download_error(response, keyed).await);
+        return Err(download_error(response).await);
     }
     let headers = response.headers();
     let range = if response.status() == StatusCode::PARTIAL_CONTENT {
@@ -114,7 +181,7 @@ async fn describe(
     })
 }
 
-async fn download_error(mut response: Response, keyed: bool) -> FetchError {
+async fn download_error(mut response: Response) -> FetchError {
     let status = response.status();
     if is_transient_status(status) {
         let retry_after = response
@@ -129,11 +196,7 @@ async fn download_error(mut response: Response, keyed: bool) -> FetchError {
     }
     FetchError::Rejected {
         status: status.as_u16(),
-        body: if keyed {
-            Vec::new()
-        } else {
-            rejection_excerpt(&mut response).await
-        },
+        body: rejection_excerpt(&mut response).await,
     }
 }
 

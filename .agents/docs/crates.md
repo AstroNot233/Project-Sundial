@@ -21,7 +21,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Public Modrinth API | `content_catalog::modrinth` owns the fixed public routes and typed response decoding. The shared operations and value types live in `spi::modrinth`. | Use `core::desktop::modrinth::DesktopModrinth` for anonymous catalog lookups and public metadata. The embedded adapter forwards validated operations to the catalog, which returns download redirect locations and uses bounded metadata transport. |
 | CurseForge catalog | `content_catalog::curseforge` owns the fixed API routes, query validation and batch policy. `network::auth` sends bounded authenticated requests. | Use `core::desktop::curseforge::DesktopCurseForge` for project and file metadata. The desktop adapter supplies the modpack planner's `ModpackCatalog` port through the same public lookup methods. |
 | Local mod identification | Local callers read archived mod bytes. `mod_metadata` supplies SHA-1, SHA-512 and CurseForge-compatible MurmurHash2 functions. | Compute file digests or fingerprints in the local workflow, then pass the precomputed values to the respective desktop catalog. |
-| CurseForge application secret | `core::secrets` resolves the launcher's `.env*`, process environment and optional build-time default. | Application wiring injects a typed key into the catalog and the private download-worker request for the authenticated CurseForge CDN. No install plan, UI or worker configuration file carries a key. Use `storage::sanitize_child_environment` for subprocess commands so they cannot inherit the runtime key. |
+| CurseForge application secret | `core::secrets` resolves the launcher's `.env*`, process environment and optional build-time default. | Application wiring injects a typed key into the catalog for requests to `api.curseforge.com`. File downloads use the public CurseForge CDNs. Use `storage::sanitize_child_environment` for subprocess commands so they cannot inherit the runtime key. |
 | Mod loader metadata services | `loader` lists versions and resolves version profiles through an injected `Network`. | `loader::provider` supplies the `ModLoader` implementation. `install_runtime` places the resulting profile. |
 | Minecraft version naming | `mc_version` classifies Mojang catalog entries and matches the Maven versions published for each Forge or NeoForge game line. It has no I/O. | Call `core::mc_version::classify_java` for catalog classification. The loader uses `MavenTarget` for both listing and installation. Standalone tools may explicitly wrap `BuiltinJavaVersionParser` with the SPI fallback; the launcher installs no fallback parser. |
 | Game version documents, classpath, JARs and natives | `launch` reads version files and JARs, evaluates launch rules and extracts natives. | Use `flow::launch` for prepared installations. Installation planning reuses `version::Version`, the library model and `rules::Target` to decide what to download. |
@@ -87,6 +87,10 @@ to EOF and check the manifest digest, or the expected size when only size is
 supplied, before atomically publishing the staging file. A verification
 mismatch allows one clean whole-file retry per source within the shared
 request budget, after trying ready alternate sources.
+
+CurseForge file downloads add the other approved ForgeCDN hosts as sources.
+If the edge returns a 404 for a byte range, the transport makes a plain GET
+to discover a redirect and requests the original range from the approved target.
 
 Each file has three recovery requests per source across probes, ranges and
 whole-file transfers. A recovery uses its budget when dispatched. Adjacent

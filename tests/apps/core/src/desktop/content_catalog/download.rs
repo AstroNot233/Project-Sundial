@@ -12,6 +12,16 @@ const SHA512: &str = concat!(
 const MODRINTH_URL: &str = "https://cdn.modrinth.com/data/project/versions/version/client.jar";
 const CURSEFORGE_URL: &str = "https://edge.forgecdn.net/files/1/2/client.jar";
 
+#[test]
+fn curseforge_accepts_mediafilez_for_downloads_over_https() {
+    let target = Url::parse("https://mediafilez.forgecdn.net/files/1/2/client.jar").unwrap();
+    assert!(PackOrigins::CurseForge.allows(&target, true));
+    assert!(PackOrigins::CurseForge.allows(&target, false));
+    assert!(!PackOrigins::Modrinth.allows(&target, true));
+    let plain = Url::parse("http://mediafilez.forgecdn.net/files/1/2/client.jar").unwrap();
+    assert!(!PackOrigins::CurseForge.allows(&plain, true));
+}
+
 #[tokio::test]
 async fn modrinth_download_passes_provider_digests_and_the_selected_destination() {
     let file = VersionFile::modrinth(modrinth_file(MODRINTH_URL));

@@ -1,22 +1,25 @@
 use super::*;
 
 #[test]
-fn only_the_curseforge_ipc_request_carries_the_credential() {
-    let value = "f".repeat(32);
-    let key = ApiKey::new(&value).unwrap();
-    let route = Route::Pack(PackOrigins::CurseForge);
-    assert!(!serde_json::to_string(&route).unwrap().contains(&value));
-    for (route, expects_key) in [
-        (route, true),
-        (Route::Pack(PackOrigins::Modrinth), false),
-        (Route::Pack(PackOrigins::None), false),
-        (Route::default(), false),
-    ] {
-        let worker_route = TransferRoute::new(route, Some(&key));
-        let wire = serde_json::to_string(&worker_route).unwrap();
-        assert!(wire.contains(&value) == expects_key);
-        let decoded: TransferRoute = serde_json::from_str(&wire)
-            .unwrap_or_else(|_| panic!("could not decode the private request"));
-        assert!(decoded.key.as_ref().map(|key| &key.0) == expects_key.then_some(&key));
-    }
+fn curseforge_transfer_adds_alternate_cdns_and_uses_a_public_route() {
+    let edge = "https://edge.forgecdn.net/files/1/2/test%20file.jar?token=abc";
+    let media = "https://media.forgecdn.net/files/1/2/test%20file.jar?token=abc";
+    let mediafilez = "https://mediafilez.forgecdn.net/files/1/2/test%20file.jar?token=abc";
+    let transfer = Transfer::new(
+        Route::Pack(PackOrigins::CurseForge),
+        DownloadJob {
+            sources: &[edge, media],
+            destination: std::path::Path::new("test.jar"),
+            sha1: None,
+            sha1_alternatives: &[],
+            size: Some(3),
+            batch: false,
+        },
+        None,
+    )
+    .unwrap();
+    let wire = serde_json::to_value(&transfer).unwrap();
+    assert_eq!(wire["route"], serde_json::json!({ "Pack": "CurseForge" }));
+    let decoded: Transfer = serde_json::from_value(wire).unwrap();
+    assert_eq!(decoded.file().sources(), [edge, media, mediafilez]);
 }

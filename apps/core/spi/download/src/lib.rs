@@ -110,7 +110,7 @@ fn hash(input: impl Read, mut update: impl FnMut(&[u8])) -> io::Result<()> {
     }
 }
 
-/// The authenticated CDN and redirect allow-lists for supported modpack sources.
+/// The CDN and redirect allow-lists for supported content providers.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PackOrigins {
     Modrinth,
@@ -119,7 +119,12 @@ pub enum PackOrigins {
 }
 
 impl PackOrigins {
-    pub const AUTHENTICATED_CDN: &str = "edge.forgecdn.net";
+    pub const CURSEFORGE_EDGE: &str = "edge.forgecdn.net";
+    const CURSEFORGE_HOSTS: [&str; 3] = [
+        Self::CURSEFORGE_EDGE,
+        "media.forgecdn.net",
+        "mediafilez.forgecdn.net",
+    ];
 
     pub fn allows(self, url: &Url, redirect: bool) -> bool {
         if url.scheme() != "https"
@@ -140,9 +145,25 @@ impl PackOrigins {
                 Self::Modrinth,
                 Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com"),
             ) => redirect,
-            (Self::CurseForge, Some(Self::AUTHENTICATED_CDN | "media.forgecdn.net")) => true,
+            (Self::CurseForge, Some(host)) => Self::CURSEFORGE_HOSTS.contains(&host),
             _ => false,
         }
+    }
+
+    /// Keeps the provider's file path and query while trying the other CurseForge CDNs.
+    pub fn curseforge_alternates(url: Url) -> impl Iterator<Item = Url> {
+        let valid = Self::CurseForge.allows(&url, false) && url.path().starts_with("/files/");
+        let original_host = Self::CURSEFORGE_HOSTS
+            .into_iter()
+            .find(|host| url.host_str() == Some(*host));
+        Self::CURSEFORGE_HOSTS
+            .into_iter()
+            .filter(move |&host| valid && Some(host) != original_host)
+            .filter_map(move |host| {
+                let mut candidate = url.clone();
+                candidate.set_host(Some(host)).ok()?;
+                Some(candidate)
+            })
     }
 }
 

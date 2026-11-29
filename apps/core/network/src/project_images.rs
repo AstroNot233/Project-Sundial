@@ -135,7 +135,7 @@ fn image_client() -> Result<Client, ProjectImageError> {
     // External image hosts follow the configured system resolver and proxy.
     Client::builder()
         .user_agent(concat!("Axolotl-Launcher/", env!("CARGO_PKG_VERSION")))
-        .redirect(redirect_policy(Some(allows_image), None))
+        .redirect(redirect_policy(Some(allows_image)))
         .connect_timeout(CONNECT_TIMEOUT)
         .pool_max_idle_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
         .build()
