@@ -35,6 +35,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Prepare the pinned commit checker
+        env:
+          # Pin the script independently of the PR checkout. Update this with
+          # git hash-object scripts/check-commit-message.ts when changing the checker.
+          CHECKER_BLOB: 660845f3fca34413151551507f50889e83f8cbb5
+        run: git cat-file blob "$CHECKER_BLOB" > "$RUNNER_TEMP/check-commit-message.mts"
+
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -48,14 +55,22 @@ jobs:
           DCO_BOT_EMAIL: ${{ github.event.pull_request.user.type == 'Bot' && format('{0}+{1}@users.noreply.github.com', github.event.pull_request.user.id, github.event.pull_request.user.login) || '' }}
         run: |
           base="$(git merge-base origin/main HEAD)"
-          node scripts/check-commit-message.ts --range "$base" HEAD
+          node "$RUNNER_TEMP/check-commit-message.mts" --range "$base" HEAD
 
       - name: Check pushed commits
         if: github.event_name == 'push'
+        shell: bash
         env:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.after }}
-        run: node scripts/check-commit-message.ts --range "$BEFORE" "$AFTER"
+        run: |
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            if ! git fetch --no-tags origin "$BEFORE"; then
+              echo "::error::Unable to fetch the previous main tip $BEFORE for the DCO check."
+              exit 1
+            fi
+          fi
+          node "$RUNNER_TEMP/check-commit-message.mts" --range "$BEFORE" "$AFTER"
 
   rust:
     name: Desktop Rust (${{ matrix.os }})
