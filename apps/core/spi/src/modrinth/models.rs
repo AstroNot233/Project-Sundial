@@ -40,6 +40,23 @@ pub struct ProjectCheck {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct ProjectLicense {
+    pub id: String,
+    pub name: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ProjectGalleryImage {
+    pub url: String,
+    pub raw_url: Option<String>,
+    pub featured: bool,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub ordering: Option<i32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Dependencies {
     pub projects: Vec<Project>,
     pub versions: Vec<Version>,

@@ -7,9 +7,9 @@ use axlauncher_network::auth::AuthHttp;
 use axlauncher_network_spi::auth::{ApiKey, AuthNetwork, TransportError};
 
 pub use axlauncher_content_catalog::curseforge::{
-    Author, CatalogError, Category, File, FileDependency, FileFilters, FileHash, FileReleaseType,
-    FingerprintMatches, Links, Logo, Mod, ModLoaderType, Page, PageRequest, Search, SearchSort,
-    SortOrder,
+    Author, CatalogError, Category, File, FileDependency, FileFilters, FileGameVersion, FileHash,
+    FileReleaseType, FingerprintMatches, GameVersionType, GameVersions, Links, Logo, Mod,
+    ModLoaderType, Page, PageRequest, Screenshot, Search, SearchSort, SortOrder,
 };
 pub use axlauncher_spi::curseforge::ModpackCatalog;
 
@@ -45,6 +45,11 @@ impl DesktopCurseForge {
 
     pub async fn get_mod(&self, mod_id: u32) -> Result<Mod, CatalogError> {
         catalog()?.get_mod(mod_id).await
+    }
+
+    /// CurseForge slugs identify a project within a specific Minecraft content class.
+    pub async fn get_mod_by_slug(&self, slug: &str, class_id: u32) -> Result<Mod, CatalogError> {
+        catalog()?.get_mod_by_slug(slug, class_id).await
     }
 
     /// Looks up projects by ID in bounded batches.
@@ -110,6 +115,16 @@ impl DesktopCurseForge {
 
     pub async fn categories(&self, class_id: Option<u32>) -> Result<Vec<Category>, CatalogError> {
         catalog()?.categories(class_id).await
+    }
+
+    /// Minecraft version groups and their published version strings.
+    pub async fn game_versions(&self) -> Result<Vec<GameVersions>, CatalogError> {
+        catalog()?.game_versions().await
+    }
+
+    /// Metadata for the version type IDs accepted by search and file filters.
+    pub async fn game_version_types(&self) -> Result<Vec<GameVersionType>, CatalogError> {
+        catalog()?.game_version_types().await
     }
 }
 

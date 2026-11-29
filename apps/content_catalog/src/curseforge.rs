@@ -11,11 +11,13 @@ use url::Url;
 mod fingerprints;
 mod query;
 pub use axlauncher_spi::curseforge::{
-    Author, CatalogError, File, FileDependency, FileHash, FileReleaseType, Links, Logo, Mod,
+    Author, CatalogError, Category, File, FileDependency, FileGameVersion, FileHash,
+    FileReleaseType, Links, Logo, Mod, Screenshot,
 };
 pub use fingerprints::FingerprintMatches;
 pub use query::{
-    Category, FileFilters, ModLoaderType, Page, PageRequest, Search, SearchSort, SortOrder,
+    FileFilters, GameVersionType, GameVersions, ModLoaderType, Page, PageRequest, Search,
+    SearchSort, SortOrder,
 };
 
 const API_ROOT: &str = "https://api.curseforge.com/v1";
@@ -54,6 +56,21 @@ impl<N: AuthNetwork> Catalog<N> {
 
     pub async fn get_mod(&self, mod_id: u32) -> Result<Mod, CatalogError> {
         self.get(&mod_path(mod_id)?).await
+    }
+
+    /// CurseForge slugs identify a project within a specific Minecraft content class.
+    pub async fn get_mod_by_slug(&self, slug: &str, class_id: u32) -> Result<Mod, CatalogError> {
+        let search = Search::new("", PageRequest::new(0, 2)?)?
+            .with_slug(slug)?
+            .with_class(class_id)?;
+        let project = self.search(search).await?.into_unique_item()?;
+        if !project.slug.eq_ignore_ascii_case(slug)
+            || project.class_id != Some(class_id)
+            || project.game_id != MINECRAFT_GAME_ID
+        {
+            return Err(CatalogError::InvalidResponse);
+        }
+        Ok(project)
     }
 
     /// Looks up projects by ID in bounded batches.
@@ -138,6 +155,18 @@ impl<N: AuthNetwork> Catalog<N> {
                 .append_pair("classId", &class_id.to_string());
         }
         self.data(url, None).await
+    }
+
+    /// Minecraft version groups and their published version strings.
+    pub async fn game_versions(&self) -> Result<Vec<GameVersions>, CatalogError> {
+        self.get(&format!("/games/{MINECRAFT_GAME_ID}/versions"))
+            .await
+    }
+
+    /// Metadata for the version type IDs accepted by search and file filters.
+    pub async fn game_version_types(&self) -> Result<Vec<GameVersionType>, CatalogError> {
+        self.get(&format!("/games/{MINECRAFT_GAME_ID}/version-types"))
+            .await
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, CatalogError> {

@@ -20,7 +20,9 @@ async fn searches_with_encoded_parameters_and_returns_typed_public_hits() {
         "hits": [{
             "project_id": "AABBCCDD", "slug": "my-mod", "title": "My Mod",
             "description": "Build things", "project_type": "mod", "icon_url": null,
-            "downloads": 74, "access_token": "not-part-of-the-catalog"
+            "downloads": 74, "author": "builder", "license": "MIT", "client_side": "required",
+            "display_categories": ["fabric"], "versions": ["1.21.1"],
+            "access_token": "not-part-of-the-catalog"
         }],
         "offset": 20, "limit": 10, "total_hits": 42
     }"#;
@@ -41,6 +43,9 @@ async fn searches_with_encoded_parameters_and_returns_typed_public_hits() {
     };
     assert_eq!((page.offset, page.limit, page.total_hits), (20, 10, 42));
     assert_eq!(page.hits[0].project_id, "AABBCCDD");
+    assert_eq!(page.next_offset(), Some(21));
+    assert_eq!(page.hits[0].author.as_deref(), Some("builder"));
+    assert_eq!(page.hits[0].display_categories, ["fabric"]);
     let request = server.join().unwrap();
     assert!(request.starts_with(
         "GET /v2/search?query=snow+%2B+ice+%26+%E9%9B%AA&offset=20&limit=10&index=relevance "
@@ -56,7 +61,11 @@ async fn searches_with_encoded_parameters_and_returns_typed_public_hits() {
 async fn requests_project_details_by_slug_and_versions_by_id() {
     let body = r#"{
         "id": "AABBCCDD", "slug": "my-mod", "title": "My Mod", "description": "Build things",
-        "body": "More details", "project_type": "mod", "icon_url": null, "downloads": 74
+        "body": "More details", "project_type": "mod", "icon_url": null, "downloads": 74,
+        "license": {"id": "MIT", "name": "MIT License", "url": null},
+        "client_side": "required", "server_side": "unsupported", "loaders": ["fabric"],
+        "gallery": [{"url": "https://cdn.modrinth.com/image.png", "featured": true}],
+        "source_url": "https://example.invalid/source"
     }"#;
     let (catalog, server) = mock(response("200 OK", "", body), Duration::ZERO, TIMEOUT);
     let Payload::Project(project) = catalog
@@ -70,6 +79,7 @@ async fn requests_project_details_by_slug_and_versions_by_id() {
     };
     assert_eq!(project.id, "AABBCCDD");
     assert_eq!(project.body, "More details");
+    assert_project_details(&project);
     assert!(
         server
             .join()
@@ -80,6 +90,7 @@ async fn requests_project_details_by_slug_and_versions_by_id() {
     let body = r#"[{
         "id": "IIJJKKLL", "project_id": "AABBCCDD", "name": "Early build", "version_number": "1.0.0",
         "date_published": "2026-11-01T00:00:00Z", "version_type": "beta", "game_versions": ["1.21.1"],
+        "author_id": "MMMNNNOO", "status": "listed", "changelog_url": "https://modrinth.com/changelog",
         "loaders": ["fabric"], "files": [{
             "url": "https://cdn.modrinth.com/data/AABBCCDD/versions/IIJJKKLL/mod.jar",
             "filename": "mod.jar", "size": 42, "primary": true, "hashes": {"sha512": "0123"}
@@ -97,11 +108,24 @@ async fn requests_project_details_by_slug_and_versions_by_id() {
     };
     assert!(matches!(versions[0].version_type, VersionType::Beta));
     assert_eq!(versions[0].files[0].filename, "mod.jar");
+    assert_eq!(versions[0].author_id.as_deref(), Some("MMMNNNOO"));
+    assert_eq!(versions[0].status.as_deref(), Some("listed"));
     assert!(
         server
             .join()
             .unwrap()
             .starts_with("GET /v2/project/AABBCCDD/version?include_changelog=false ")
+    );
+}
+
+fn assert_project_details(project: &axlauncher_spi::modrinth::Project) {
+    assert_eq!(project.license.as_ref().unwrap().id, "MIT");
+    assert_eq!(project.server_side.as_deref(), Some("unsupported"));
+    assert_eq!(project.loaders, ["fabric"]);
+    assert!(project.gallery[0].featured);
+    assert_eq!(
+        project.source_url.as_deref(),
+        Some("https://example.invalid/source")
     );
 }
 

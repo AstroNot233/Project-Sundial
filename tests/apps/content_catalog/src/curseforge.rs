@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
+#[path = "curseforge/discovery.rs"]
+mod discovery;
 #[path = "curseforge/extended.rs"]
 mod extended;
 

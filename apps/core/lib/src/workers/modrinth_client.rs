@@ -91,6 +91,13 @@ impl DesktopModrinth {
         }
     }
 
+    pub async fn get_project(&self, key: ProjectKey) -> Result<Project, CatalogError> {
+        match self.execute(Operation::Project(key)).await? {
+            Payload::Project(project) => Ok(*project),
+            _ => Err(CatalogError::WorkerProtocol),
+        }
+    }
+
     async fn execute(&self, operation: Operation) -> Result<Payload, CatalogError> {
         operation.validate()?;
         execute_with_cooldown(&COOLDOWN, async {
@@ -120,7 +127,6 @@ macro_rules! public_lookups {
 type ByHash<T> = std::collections::BTreeMap<String, T>;
 
 public_lookups! {
-    get_project(key: ProjectKey) -> Project = Operation::Project(key) => Project;
     get_projects(keys: Batch<ProjectKey>) -> Vec<Project> = Operation::Projects(keys) => Projects;
     random_projects(count: u8) -> Vec<Project> = Operation::RandomProjects(count) => Projects;
     check_project(key: ProjectKey) -> ProjectCheck = Operation::CheckProject(key) => ProjectCheck;

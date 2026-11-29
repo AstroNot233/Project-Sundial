@@ -24,6 +24,15 @@ pub struct Mod {
     #[serde(default)]
     pub authors: Vec<Author>,
     pub logo: Option<Logo>,
+    pub download_count: Option<u64>,
+    pub date_created: Option<String>,
+    pub date_modified: Option<String>,
+    pub date_released: Option<String>,
+    pub primary_category_id: Option<u32>,
+    #[serde(default)]
+    pub categories: Vec<Category>,
+    #[serde(default)]
+    pub screenshots: Vec<Screenshot>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,6 +53,33 @@ pub struct Logo {
 #[serde(rename_all = "camelCase")]
 pub struct Links {
     pub website_url: Option<String>,
+    pub wiki_url: Option<String>,
+    pub issues_url: Option<String>,
+    pub source_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Category {
+    pub id: u32,
+    pub game_id: u32,
+    pub name: String,
+    pub slug: String,
+    pub class_id: Option<u32>,
+    pub parent_category_id: Option<u32>,
+    pub is_class: Option<bool>,
+    pub icon_url: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Screenshot {
+    pub id: u32,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -61,10 +97,22 @@ pub struct File {
     pub file_date: Option<String>,
     pub file_fingerprint: Option<u32>,
     pub release_type: Option<FileReleaseType>,
+    pub download_count: Option<u64>,
+    pub is_server_pack: Option<bool>,
+    pub server_pack_file_id: Option<u32>,
+    #[serde(default)]
+    pub sortable_game_versions: Vec<FileGameVersion>,
     #[serde(default)]
     pub dependencies: Vec<FileDependency>,
     #[serde(default)]
     pub hashes: Vec<FileHash>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileGameVersion {
+    pub game_version_name: String,
+    pub game_version_type_id: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Deserialize)]

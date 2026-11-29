@@ -227,6 +227,15 @@ pub struct SearchPage {
     pub total_hits: u64,
 }
 
+impl SearchPage {
+    /// The offset after the returned hits, if the catalog has more results.
+    pub fn next_offset(&self) -> Option<u32> {
+        let count = u32::try_from(self.hits.len()).ok()?;
+        let next = self.offset.checked_add(count)?;
+        (count != 0 && u64::from(next) < self.total_hits).then_some(next)
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ProjectHit {
     pub project_id: String,
@@ -236,6 +245,16 @@ pub struct ProjectHit {
     pub project_type: String,
     pub icon_url: Option<String>,
     pub downloads: u64,
+    pub author: Option<String>,
+    pub license: Option<String>,
+    pub client_side: Option<String>,
+    pub server_side: Option<String>,
+    pub date_modified: Option<String>,
+    pub featured_gallery: Option<String>,
+    #[serde(default)]
+    pub display_categories: Vec<String>,
+    #[serde(default)]
+    pub versions: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -250,10 +269,26 @@ pub struct Project {
     pub downloads: u64,
     pub team: Option<String>,
     pub organization: Option<String>,
+    pub published: Option<String>,
+    pub updated: Option<String>,
+    pub followers: Option<u64>,
+    pub client_side: Option<String>,
+    pub server_side: Option<String>,
+    pub license: Option<ProjectLicense>,
+    pub issues_url: Option<String>,
+    pub source_url: Option<String>,
+    pub wiki_url: Option<String>,
+    pub discord_url: Option<String>,
+    #[serde(default)]
+    pub gallery: Vec<ProjectGalleryImage>,
     #[serde(default)]
     pub categories: Vec<String>,
     #[serde(default)]
+    pub additional_categories: Vec<String>,
+    #[serde(default)]
     pub game_versions: Vec<String>,
+    #[serde(default)]
+    pub loaders: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -268,6 +303,9 @@ pub struct Version {
     pub loaders: Vec<String>,
     pub files: Vec<VersionFile>,
     pub changelog: Option<String>,
+    pub changelog_url: Option<String>,
+    pub author_id: Option<String>,
+    pub status: Option<String>,
     pub featured: Option<bool>,
     pub downloads: Option<u64>,
     #[serde(default)]
@@ -288,6 +326,7 @@ pub struct VersionFile {
     pub url: String,
     pub size: u64,
     pub primary: bool,
+    pub file_type: Option<String>,
     pub hashes: VersionHashes,
 }
 
@@ -325,7 +364,7 @@ pub enum CatalogError {
 pub enum Payload {
     Search(SearchPage),
     ModernSearch(ModernSearchPage),
-    Project(Project),
+    Project(Box<Project>),
     Projects(Vec<Project>),
     ProjectCheck(ProjectCheck),
     Dependencies(Dependencies),

@@ -5,6 +5,8 @@ use url::{Url, form_urlencoded::Serializer};
 const MAX_PAGE_SIZE: u8 = 50;
 const MAX_RESULT_WINDOW: u32 = 10_000;
 const MAX_QUERY_BYTES: usize = 512;
+const MAX_SEARCH_CATEGORIES: usize = 10;
+const MAX_SEARCH_GAME_VERSIONS: usize = 4;
 
 /// A bounded, zero-based page request for search or file listing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,9 +34,10 @@ impl PageRequest {
 pub struct Search {
     term: String,
     class_id: Option<u32>,
-    category_id: Option<u32>,
+    category_ids: Vec<u32>,
     slug: Option<String>,
-    game_version: Option<String>,
+    game_versions: Vec<String>,
+    game_version_type_id: Option<u32>,
     loader: Option<ModLoaderType>,
     sort: Option<(SearchSort, SortOrder)>,
     page: PageRequest,
@@ -50,9 +53,10 @@ impl Search {
         Ok(Self {
             term,
             class_id: None,
-            category_id: None,
+            category_ids: Vec::new(),
             slug: None,
-            game_version: None,
+            game_versions: Vec::new(),
+            game_version_type_id: None,
             loader: None,
             sort: None,
             page,
@@ -65,9 +69,16 @@ impl Search {
         Ok(self)
     }
 
-    pub fn with_category(mut self, category_id: u32) -> Result<Self, CatalogError> {
-        super::validate_id(category_id)?;
-        self.category_id = Some(category_id);
+    pub fn with_category(self, category_id: u32) -> Result<Self, CatalogError> {
+        self.with_categories(vec![category_id])
+    }
+
+    /// A search can include up to ten categories.
+    pub fn with_categories(mut self, category_ids: Vec<u32>) -> Result<Self, CatalogError> {
+        if category_ids.len() > MAX_SEARCH_CATEGORIES || category_ids.contains(&0) {
+            return Err(CatalogError::InvalidRequest);
+        }
+        self.category_ids = category_ids;
         Ok(self)
     }
 
@@ -85,10 +96,25 @@ impl Search {
         Ok(self)
     }
 
-    pub fn with_game_version(mut self, version: impl Into<String>) -> Result<Self, CatalogError> {
-        let version = version.into();
-        validate_game_version(&version)?;
-        self.game_version = Some(version);
+    pub fn with_game_version(self, version: impl Into<String>) -> Result<Self, CatalogError> {
+        self.with_game_versions(vec![version.into()])
+    }
+
+    /// A search can include up to four Minecraft versions.
+    pub fn with_game_versions(mut self, versions: Vec<String>) -> Result<Self, CatalogError> {
+        if versions.len() > MAX_SEARCH_GAME_VERSIONS {
+            return Err(CatalogError::InvalidRequest);
+        }
+        versions
+            .iter()
+            .try_for_each(|version| validate_game_version(version))?;
+        self.game_versions = versions;
+        Ok(self)
+    }
+
+    pub fn with_game_version_type(mut self, id: u32) -> Result<Self, CatalogError> {
+        super::validate_id(id)?;
+        self.game_version_type_id = Some(id);
         Ok(self)
     }
 
@@ -117,13 +143,32 @@ impl Search {
         if let Some(class_id) = self.class_id {
             query.append_pair("classId", &class_id.to_string());
         }
-        if let Some(category_id) = self.category_id {
-            query.append_pair("categoryId", &category_id.to_string());
+        match self.category_ids.as_slice() {
+            [] => {}
+            [id] => {
+                query.append_pair("categoryId", &id.to_string());
+            }
+            ids => {
+                query.append_pair("categoryIds", &serde_json::json!(ids).to_string());
+            }
         }
         if let Some(slug) = &self.slug {
             query.append_pair("slug", slug);
         }
-        append_compatibility(&mut query, self.game_version.as_deref(), self.loader);
+        if self.game_versions.len() > 1 {
+            query.append_pair(
+                "gameVersions",
+                &serde_json::json!(self.game_versions).to_string(),
+            );
+        }
+        let version = match self.game_versions.as_slice() {
+            [version] => Some(version.as_str()),
+            _ => None,
+        };
+        append_compatibility(&mut query, version, self.loader);
+        if let Some(id) = self.game_version_type_id {
+            query.append_pair("gameVersionTypeId", &id.to_string());
+        }
         if let Some((sort, order)) = self.sort {
             query.append_pair("sortField", &(sort as u8).to_string());
             query.append_pair("sortOrder", order.query_value());
@@ -245,6 +290,13 @@ impl<T> Page<T> {
             .flatten()
     }
 
+    pub(super) fn into_unique_item(mut self) -> Result<T, CatalogError> {
+        if self.total_count() > 1 || self.items.len() > 1 {
+            return Err(CatalogError::InvalidResponse);
+        }
+        self.items.pop().ok_or(CatalogError::NotFound)
+    }
+
     pub(super) fn validate(self, request: PageRequest) -> Result<Self, CatalogError> {
         let pagination = &self.pagination;
         if pagination.index != request.index
@@ -269,12 +321,16 @@ struct Pagination {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Category {
+pub struct GameVersionType {
     pub id: u32,
     pub game_id: u32,
     pub name: String,
     pub slug: String,
-    pub class_id: Option<u32>,
-    pub parent_category_id: Option<u32>,
-    pub is_class: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GameVersions {
+    #[serde(rename = "type")]
+    pub version_type_id: u32,
+    pub versions: Vec<String>,
 }

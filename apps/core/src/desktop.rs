@@ -48,12 +48,12 @@ pub mod modrinth {
         License, LicenseId, LicenseText, LinkPlatform, Loader, LoaderFieldQuery, LoaderValue,
         MavenCoordinate, MavenMetadata, MavenPom, MavenResult, MavenVersioning, MavenVersions,
         Member, ModernHit, ModernProject, ModernSearchPage, Organization, PaymentInterval,
-        PaymentMethod, PlatformRevenue, Project, ProjectCheck, ProjectHit, ProjectKey,
-        ProjectVersions, Redirect, ResolutionPreferences, ResolvedContent, RevenuePoint,
-        RevenueRange, Search, SearchMethod, SearchPage, SearchResult, SearchSort, SkippedContent,
-        SkippedReason, Statistics, TeamId, UpdateFilters, User, UserHit, UserKey, Version,
-        VersionDependency, VersionFile, VersionFilters, VersionHashes, VersionId, VersionKey,
-        VersionSearch, VersionType,
+        PaymentMethod, PlatformRevenue, Project, ProjectCheck, ProjectGalleryImage, ProjectHit,
+        ProjectKey, ProjectLicense, ProjectVersions, Redirect, ResolutionPreferences,
+        ResolvedContent, RevenuePoint, RevenueRange, Search, SearchMethod, SearchPage,
+        SearchResult, SearchSort, SkippedContent, SkippedReason, Statistics, TeamId, UpdateFilters,
+        User, UserHit, UserKey, Version, VersionDependency, VersionFile, VersionFilters,
+        VersionHashes, VersionId, VersionKey, VersionSearch, VersionType,
     };
     pub use axlauncher_worker::modrinth::{DesktopModrinth, ModrinthLease};
 }
