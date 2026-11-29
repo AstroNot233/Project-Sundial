@@ -1,0 +1,36 @@
+use super::*;
+
+struct Started;
+
+impl EventPayload for Started {
+    const CATEGORY: EventCategory = EventCategory::Boot;
+    const PHASE: LifecyclePhase = LifecyclePhase::Started;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+}
+
+#[test]
+fn caused_events_preserve_correlation_across_scopes() {
+    let root = EventEnvelope::new(EventScope::System, EventOrigin::System, Started);
+    let worker = EventScope::Worker(Uuid::from_u128(1));
+    let child = EventEnvelope::caused_by(worker, EventOrigin::System, Started, root.metadata());
+    let grandchild =
+        EventEnvelope::caused_by(worker, EventOrigin::Automation, Started, child.metadata());
+
+    let root = root.metadata();
+    let child = child.metadata();
+    let grandchild = grandchild.metadata();
+    assert_eq!(root.kind.category, EventCategory::Boot);
+    assert_eq!(root.kind.phase, LifecyclePhase::Started);
+    assert_eq!(root.kind.payload_type, type_name::<Started>());
+    assert_eq!(root.schema_version, NonZeroU16::MIN);
+    assert_eq!(root.correlation_id, root.id);
+    assert_eq!(root.causation_id, None);
+    assert_ne!(child.id, root.id);
+    assert_eq!(child.scope, worker);
+    assert_eq!(child.correlation_id, root.id);
+    assert_eq!(child.causation_id, Some(root.id));
+    assert_ne!(grandchild.id, child.id);
+    assert_eq!(grandchild.correlation_id, root.id);
+    assert_eq!(grandchild.causation_id, Some(child.id));
+    assert_eq!(grandchild.origin, EventOrigin::Automation);
+}

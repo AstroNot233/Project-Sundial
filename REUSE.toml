@@ -38,6 +38,11 @@ SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]
+path = ["apps/core/event/**", "tests/apps/core/event/**"]
+SPDX-FileCopyrightText = "2026 Axolotl Team"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
 path = [
   "apps/core/lib/**",
   "apps/core/network/src/metadata.rs",

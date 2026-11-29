@@ -69,6 +69,7 @@ fn core_system(package: &str, directory: &Path) -> bool {
 fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
     match owner {
         "axlauncher_domain"
+        | "axlauncher_event"
         | "axlauncher_ui"
         | "axlauncher_policy_tests"
         | "axlauncher_storage_layout"

@@ -9,6 +9,7 @@ members = [
   "apps/core/content/mod_metadata",
   "apps/core/content/resources",
   "apps/core/domain",
+  "apps/core/event",
   "apps/core/install",
   "apps/core/launch",
   "apps/core/lib",
@@ -74,6 +75,7 @@ syn = "3.0.10"
 async-lock = "3.4.2"
 fastrand = "2.5.0"
 futures = "0.3.34"
+inventory = "0.3.25"
 # Async runtime and tasks: network, install, scheduler.
 tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
 
