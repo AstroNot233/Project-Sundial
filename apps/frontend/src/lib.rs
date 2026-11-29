@@ -72,7 +72,7 @@ impl Startup {
         let palette = loaded
             .settings
             .as_ref()
-            .map(|settings| palette_for(settings.theme))
+            .map(|settings| palette_for(settings.theme()))
             .unwrap_or(Palette::Dark);
         Self { palette, loaded }
     }
@@ -98,7 +98,7 @@ pub fn run(images: WorkerImages) {
                     .loaded
                     .settings
                     .as_ref()
-                    .map(|settings| settings.launcher_language)
+                    .map(|settings| settings.launcher_language())
                     .unwrap_or_default(),
                 cx,
             );

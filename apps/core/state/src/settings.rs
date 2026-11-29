@@ -52,18 +52,34 @@ pub enum SourcePreference {
     MirrorPreferred,
 }
 
+/// A class of downloads with a configurable source.
+#[derive(Debug, Clone, Copy)]
+pub enum DownloadSource {
+    MinecraftMetadata,
+    MinecraftFiles,
+    MavenCentral,
+}
+
+/// A single preference change that leaves other settings untouched.
+pub enum SettingsChange {
+    Theme(ThemeChoice),
+    DefaultGameLanguage(String),
+    DownloadSource(DownloadSource, SourcePreference),
+    FallenProxy(bool),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsData {
     #[serde(default, deserialize_with = "document::read_preference")]
     memory: MemoryAllocation,
     #[serde(default)]
-    pub theme: ThemeChoice,
+    theme: ThemeChoice,
     /// The language of the launcher interface.
-    #[serde(default, deserialize_with = "document::read_preference")]
-    pub launcher_language: LauncherLanguage,
+    #[serde(default)]
+    launcher_language: LauncherLanguagePreference,
     /// The initial Minecraft language, with an empty value following the launcher.
     #[serde(default)]
-    pub default_game_language: String,
+    default_game_language: String,
     /// How many files may be requested at once.
     #[serde(default = "default_download_concurrency")]
     pub max_concurrent_downloads: u32,
@@ -78,16 +94,16 @@ pub struct SettingsData {
     pub telemetry: bool,
     /// Where the game's metadata comes from.
     #[serde(default)]
-    pub minecraft_metadata_source: SourcePreference,
+    minecraft_metadata_source: SourcePreference,
     /// Where the game's files come from.
     #[serde(default)]
-    pub minecraft_file_source: SourcePreference,
+    minecraft_file_source: SourcePreference,
     /// Where artifacts and metadata from Maven Central come from.
     #[serde(default)]
-    pub maven_central_source: SourcePreference,
+    maven_central_source: SourcePreference,
     /// Whether to forward Microsoft-account Minecraft services through Fallen-Proxy.
     #[serde(default)]
-    pub use_fallen_proxy: bool,
+    use_fallen_proxy: bool,
     /// Fields a newer build wrote; saving keeps them for that build.
     #[serde(flatten, default)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -103,13 +119,87 @@ pub enum LauncherLanguage {
     SimplifiedChinese,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum LauncherLanguagePreference {
+    Known(LauncherLanguage),
+    // Keep an unsupported value on disk without using it for the interface.
+    Unknown(Value),
+}
+
+impl Default for LauncherLanguagePreference {
+    fn default() -> Self {
+        Self::Known(LauncherLanguage::default())
+    }
+}
+
 impl SettingsData {
+    pub fn launcher_language(&self) -> LauncherLanguage {
+        match self.launcher_language {
+            LauncherLanguagePreference::Known(language) => language,
+            LauncherLanguagePreference::Unknown(_) => LauncherLanguage::default(),
+        }
+    }
+
+    pub fn set_launcher_language(&mut self, language: LauncherLanguage) {
+        self.launcher_language = LauncherLanguagePreference::Known(language);
+    }
+
     pub const fn memory(&self) -> MemoryAllocation {
         self.memory
     }
 
-    pub fn set_memory(&mut self, memory: MemoryAllocation) {
+    /// Applies the validated memory choice only if the snapshot still matches.
+    pub fn replace_memory_if_current(
+        &mut self,
+        expected: MemoryAllocation,
+        memory: MemoryAllocation,
+    ) -> bool {
+        if self.memory != expected {
+            return false;
+        }
         self.memory = memory;
+        true
+    }
+
+    pub const fn theme(&self) -> ThemeChoice {
+        self.theme
+    }
+
+    pub fn default_game_language(&self) -> &str {
+        &self.default_game_language
+    }
+
+    pub const fn download_source(&self, source: DownloadSource) -> SourcePreference {
+        match source {
+            DownloadSource::MinecraftMetadata => self.minecraft_metadata_source,
+            DownloadSource::MinecraftFiles => self.minecraft_file_source,
+            DownloadSource::MavenCentral => self.maven_central_source,
+        }
+    }
+
+    pub const fn use_fallen_proxy(&self) -> bool {
+        self.use_fallen_proxy
+    }
+
+    /// Applies a preference without replacing unrelated values in the snapshot.
+    pub fn apply_change(&mut self, change: SettingsChange) {
+        match change {
+            SettingsChange::Theme(theme) => self.theme = theme,
+            SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
+            SettingsChange::DownloadSource(source, preference) => {
+                self.set_download_source(source, preference);
+            }
+            SettingsChange::FallenProxy(enabled) => self.use_fallen_proxy = enabled,
+        }
+    }
+
+    fn set_download_source(&mut self, source: DownloadSource, preference: SourcePreference) {
+        match source {
+            DownloadSource::MinecraftMetadata => self.minecraft_metadata_source = preference,
+            DownloadSource::MinecraftFiles => self.minecraft_file_source = preference,
+            DownloadSource::MavenCentral => self.maven_central_source = preference,
+        }
     }
 }
 
@@ -127,7 +217,7 @@ impl Default for SettingsData {
         Self {
             memory: MemoryAllocation::default(),
             theme: ThemeChoice::default(),
-            launcher_language: LauncherLanguage::default(),
+            launcher_language: LauncherLanguagePreference::default(),
             default_game_language: String::new(),
             max_concurrent_downloads: default_download_concurrency(),
             max_concurrent_writes: default_concurrency(),
@@ -329,10 +419,9 @@ pub fn set_memory_if_current(
     let _guard = lock_settings(root)?;
     let path = Document::Settings.path(root);
     let (mut data, mut document) = editable_settings(&path)?;
-    if data.memory != expected {
+    if !data.replace_memory_if_current(expected, memory) {
         return Err(SettingsError::ChangedMemory);
     }
-    data.set_memory(memory);
     document["data"]["memory"] = serde_json::to_value(memory).expect("memory serializes");
     if !begin_commit() {
         return Err(SettingsError::Cancelled);

@@ -13,25 +13,27 @@ fn preferences_are_saved_independently_and_reloaded_for_new_downloads() {
         settings.max_concurrent_downloads = 24
     })
     .unwrap();
-    SourceField::Metadata
-        .save(root.path(), SourcePreference::MirrorPreferred)
-        .unwrap();
-    SourceField::Files
-        .save(root.path(), SourcePreference::OfficialOnly)
-        .unwrap();
-    SourceField::MavenCentral
-        .save(root.path(), SourcePreference::MirrorPreferred)
-        .unwrap();
+    let choices = [
+        (
+            DownloadSource::MinecraftMetadata,
+            SourcePreference::MirrorPreferred,
+        ),
+        (
+            DownloadSource::MinecraftFiles,
+            SourcePreference::OfficialOnly,
+        ),
+        (
+            DownloadSource::MavenCentral,
+            SourcePreference::MirrorPreferred,
+        ),
+    ];
+    for (source, preference) in choices {
+        save_source(root.path(), source, preference).unwrap();
+    }
 
     let saved = load_settings(root.path()).unwrap().data;
-    assert_eq!(
-        saved.minecraft_metadata_source,
-        SourcePreference::MirrorPreferred
-    );
-    assert_eq!(saved.minecraft_file_source, SourcePreference::OfficialOnly);
-    assert_eq!(
-        saved.maven_central_source,
-        SourcePreference::MirrorPreferred
-    );
+    for (source, preference) in choices {
+        assert_eq!(saved.download_source(source), preference);
+    }
     assert_eq!(saved.max_concurrent_downloads, 24);
 }

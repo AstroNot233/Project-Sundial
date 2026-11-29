@@ -91,7 +91,7 @@ impl RootView {
             return;
         };
         match update_settings(paths.path(DataPath::Root), |data| {
-            data.launcher_language = selected
+            data.set_launcher_language(selected)
         }) {
             Ok(saved) => self.apply_language_save(saved, window, cx),
             Err(error) => {
@@ -115,21 +115,21 @@ impl RootView {
             return;
         };
         self.game_language.sync_saved(
-            &previous.default_game_language,
-            &saved.default_game_language,
+            previous.default_game_language(),
+            saved.default_game_language(),
             window,
             cx,
         );
-        if self.theme == previous.theme && self.theme != saved.theme {
-            self.theme = saved.theme;
+        if self.theme == previous.theme() && self.theme != saved.theme() {
+            self.theme = saved.theme();
             palette_for(self.theme).apply(cx);
         }
         if previous.memory() != saved.memory()
-            || previous.use_fallen_proxy != saved.use_fallen_proxy
+            || previous.use_fallen_proxy() != saved.use_fallen_proxy()
         {
             self.invalidate_inspection();
         }
-        let selected = saved.launcher_language;
+        let selected = saved.launcher_language();
         self.set_settings(Some(saved), cx);
         self.origin = Some(SettingsOrigin::Stored);
         self.environment_feedback.clear();

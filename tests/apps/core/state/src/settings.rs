@@ -87,7 +87,10 @@ fn memory_defaults_to_automatic_and_manual_settings_roundtrip() {
     );
     let heap = axlauncher_domain::memory::MaximumHeap::new(6144).unwrap();
     update_settings(temp.path(), |settings| {
-        settings.set_memory(MemoryAllocation::Manual(heap));
+        assert!(settings.replace_memory_if_current(
+            MemoryAllocation::Automatic,
+            MemoryAllocation::Manual(heap),
+        ));
     })
     .unwrap();
     assert_eq!(
@@ -264,25 +267,28 @@ fn the_launcher_language_defaults_and_persists_independently_of_minecraft() {
         r#"{"schema_version":1,"data":{"default_game_language":"ja_jp"}}"#,
     );
     assert_eq!(
-        load_settings(root).unwrap().data.launcher_language,
+        load_settings(root).unwrap().data.launcher_language(),
         LauncherLanguage::English
     );
 
     update_settings(root, |data| {
-        data.launcher_language = LauncherLanguage::SimplifiedChinese
+        data.set_launcher_language(LauncherLanguage::SimplifiedChinese)
     })
     .unwrap();
 
     let data = load_settings(root).unwrap().data;
-    assert_eq!(data.launcher_language, LauncherLanguage::SimplifiedChinese);
+    assert_eq!(
+        data.launcher_language(),
+        LauncherLanguage::SimplifiedChinese
+    );
     assert_eq!(data.default_game_language, "ja_jp");
     let document: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(document["data"]["launcher_language"], "zh-CN");
 }
 
 #[test]
-fn an_invalid_launcher_language_does_not_discard_other_settings() {
-    for invalid in [r#""fr-FR""#, "null", "42"] {
+fn an_unrecognized_launcher_language_survives_unrelated_updates() {
+    for invalid in [r#""fr-FR""#, "null", "42", r#"{"language": "fr-FR"}"#] {
         let temp = TempRoot::new();
         let root = temp.path();
         seed(
@@ -294,16 +300,34 @@ fn an_invalid_launcher_language_does_not_discard_other_settings() {
 
         let loaded = load_settings(root).unwrap();
         assert_eq!(loaded.origin, SettingsOrigin::Stored);
-        assert_eq!(loaded.data.launcher_language, LauncherLanguage::English);
+        assert_eq!(loaded.data.launcher_language(), LauncherLanguage::English);
         assert_eq!(loaded.data.theme, ThemeChoice::Light);
         assert_eq!(loaded.data.default_game_language, "ja_jp");
 
         let saved = update_settings(root, |data| {
-            data.launcher_language = LauncherLanguage::SimplifiedChinese;
+            data.apply_change(SettingsChange::Theme(ThemeChoice::Dark));
         })
         .unwrap();
-        assert_eq!(saved.theme, ThemeChoice::Light);
+        assert_eq!(saved.theme, ThemeChoice::Dark);
         assert_eq!(saved.default_game_language, "ja_jp");
-        assert_eq!(load_settings(root).unwrap().data, saved);
+        let document: Value = serde_json::from_slice(
+            &fs::read(Document::Settings.path(root)).expect("read settings"),
+        )
+        .expect("parse settings");
+        assert_eq!(
+            document["data"]["launcher_language"],
+            serde_json::from_str::<Value>(invalid).expect("test value")
+        );
+
+        let saved = update_settings(root, |data| {
+            data.set_launcher_language(LauncherLanguage::English);
+        })
+        .unwrap();
+        assert_eq!(saved.launcher_language(), LauncherLanguage::English);
+        let document: Value = serde_json::from_slice(
+            &fs::read(Document::Settings.path(root)).expect("read settings"),
+        )
+        .expect("parse settings");
+        assert_eq!(document["data"]["launcher_language"], "en-US");
     }
 }

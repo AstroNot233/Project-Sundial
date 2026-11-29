@@ -83,7 +83,7 @@ impl RootView {
             .settings
             .as_ref()
             .map_or((ThemeChoice::default(), ""), |settings| {
-                (settings.theme, settings.default_game_language.as_str())
+                (settings.theme(), settings.default_game_language())
             });
         let game_language = Self::new_game_language_field(game_language, window, cx);
         let modpack = Self::new_modpack_import(loaded.paths.is_some(), window, cx);
@@ -347,7 +347,7 @@ impl RootView {
         let language = loaded
             .settings
             .as_ref()
-            .map(|settings| settings.launcher_language)
+            .map(|settings| settings.launcher_language())
             .unwrap_or_default();
         self.set_settings(loaded.settings, cx);
         self.apply_launcher_language(language, window, cx);
@@ -360,7 +360,7 @@ impl RootView {
         self.theme = self
             .settings
             .as_ref()
-            .map(|settings| settings.theme)
+            .map(|settings| settings.theme())
             .unwrap_or_default();
         self.environment_feedback.clear();
         self.java
@@ -368,7 +368,7 @@ impl RootView {
         let game_language = self
             .settings
             .as_ref()
-            .map(|settings| settings.default_game_language.clone())
+            .map(|settings| settings.default_game_language().to_owned())
             .unwrap_or_default();
         self.game_language.set_value(game_language, window, cx);
         self.instances.replace(loaded.profiles, same_instances);

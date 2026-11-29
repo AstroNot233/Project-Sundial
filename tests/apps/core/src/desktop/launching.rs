@@ -41,10 +41,12 @@ fn launcher_language_does_not_change_minecraft_language() {
     let mut settings = SettingsData::default();
     assert_eq!(preferred_game_language(Some(&settings)), "en_us");
 
-    settings.launcher_language = axlauncher_state::LauncherLanguage::SimplifiedChinese;
+    settings.set_launcher_language(axlauncher_state::LauncherLanguage::SimplifiedChinese);
     assert_eq!(preferred_game_language(Some(&settings)), "en_us");
 
-    settings.default_game_language = "ja_jp".to_owned();
+    settings.apply_change(axlauncher_state::SettingsChange::DefaultGameLanguage(
+        "ja_jp".into(),
+    ));
     assert_eq!(preferred_game_language(Some(&settings)), "ja_jp");
 }
 
@@ -199,7 +201,10 @@ fn desktop_preview_applies_profile_then_manifest_heap_settings() {
     let runtime = java::test_runtime(&root.path().join("runtime-fixture"), 42);
     java::add(&data, &runtime).unwrap();
     let mut settings = SettingsData::default();
-    settings.set_memory(MemoryAllocation::Manual(MaximumHeap::new(4096).unwrap()));
+    assert!(settings.replace_memory_if_current(
+        MemoryAllocation::Automatic,
+        MemoryAllocation::Manual(MaximumHeap::new(4096).unwrap()),
+    ));
     let preview = || {
         let discovered = profile::discover(data.path(DataPath::Profiles));
         let job = LaunchJob::for_profile(

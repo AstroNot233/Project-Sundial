@@ -5,7 +5,7 @@
 
 use axlauncher_network::{MirrorHosts, MirrorPreference, MirrorSettings, ReqwestNetwork};
 use axlauncher_network_spi::{Network, ServiceHost};
-use axlauncher_state::{SettingsData, SourcePreference};
+use axlauncher_state::{DownloadSource, SettingsData, SourcePreference};
 use axlauncher_storage::DataDir;
 
 use super::downloads::{DownloadRoute, Downloads};
@@ -27,9 +27,12 @@ impl DownloadOptions {
             ..MirrorSettings::default()
         };
         let concurrency = settings.map_or(0, |settings| {
-            mirrors.metadata = mirror_preference(settings.minecraft_metadata_source);
-            mirrors.files = mirror_preference(settings.minecraft_file_source);
-            mirrors.maven_central = mirror_preference(settings.maven_central_source);
+            mirrors.metadata =
+                mirror_preference(settings.download_source(DownloadSource::MinecraftMetadata));
+            mirrors.files =
+                mirror_preference(settings.download_source(DownloadSource::MinecraftFiles));
+            mirrors.maven_central =
+                mirror_preference(settings.download_source(DownloadSource::MavenCentral));
             settings.max_concurrent_downloads as usize
         });
         Self {
@@ -59,7 +62,7 @@ impl DownloadOptions {
 /// The configured third-party sign-in proxy, or a direct connection.
 pub fn fallen_proxy(settings: Option<&SettingsData>) -> Option<ServiceHost> {
     settings
-        .filter(|settings| settings.use_fallen_proxy)
+        .filter(|settings| settings.use_fallen_proxy())
         .map(|_| service_host("msp.fallenbreath.me"))
 }
 
