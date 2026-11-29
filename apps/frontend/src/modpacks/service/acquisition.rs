@@ -6,10 +6,10 @@ use std::io::{self, Seek};
 use std::path::{Path, PathBuf};
 
 use super::{PackState, install_runtime};
-use axlauncher_core::desktop::downloads::{DownloadRoute, Downloads};
+use axlauncher_core::desktop::downloads::{self, Downloads};
 use axlauncher_core::download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_core::network::verify_reader;
-use axlauncher_core::state::profile::{Game, Profile, StagedProfile};
+use axlauncher_core::state::profile::{Game, Profile, ProfileFolderName, StagedProfile};
 use axlauncher_core::storage::{AtomicFile, DataDir, DataPath, open_for_read};
 use axlauncher_modpack::{Download, InstallPlan};
 use futures::{StreamExt, stream};
@@ -26,13 +26,7 @@ pub(super) struct StagedPack {
 impl StagedPack {
     pub(super) fn new(plan: InstallPlan, data: &DataDir) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
-        let downloads = Downloads::new(
-            data.clone(),
-            DownloadRoute::Pack {
-                origins: plan.download_origins(),
-                key: plan.download_key().map(str::to_owned),
-            },
-        );
+        let downloads = downloads::for_pack(data.clone(), plan.download_origins());
         Ok(Self {
             plan,
             downloads,
@@ -117,10 +111,15 @@ impl StagedPack {
         self.plan.has_root_data_packs()
     }
 
-    pub(super) fn publish(self, game: Game, version: String) -> Result<PathBuf, String> {
-        let profile = Profile::new(self.plan.name(), Some(game));
+    pub(super) fn publish(
+        &self,
+        game: &Game,
+        version: &str,
+        folder: &ProfileFolderName,
+    ) -> Result<PathBuf, String> {
+        let profile = Profile::new(self.plan.name(), Some(game.clone()));
         self.staging
-            .publish_installed(profile, &version)
+            .publish_named(profile, version, folder)
             .map_err(|error| error.to_string())
     }
 }

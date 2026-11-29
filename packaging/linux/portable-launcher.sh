@@ -10,7 +10,23 @@
 set -eu
 
 here=$(dirname "$(readlink -f "$0")")/..
-host_paths="/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib:/lib64:/lib"
+
+case "$(uname -m)" in
+  x86_64)
+    loader=ld-linux-x86-64.so.2
+    multiarch=x86_64-linux-gnu
+    ;;
+  aarch64 | arm64)
+    loader=ld-linux-aarch64.so.1
+    multiarch=aarch64-linux-gnu
+    ;;
+  *)
+    echo "unsupported machine: $(uname -m)" >&2
+    exit 1
+    ;;
+esac
+
+host_paths="/usr/lib/$multiarch:/usr/lib64:/usr/lib:/lib64:/lib"
 
 # A worker starts by re-executing the launcher, and under a loader
 # `/proc/self/exe` names the loader, so the child is pointed at this script.
@@ -22,6 +38,6 @@ if [ -d "$here/share/xkb" ]; then
   export XKB_CONFIG_ROOT
 fi
 
-exec "$here/lib/ld-linux-x86-64.so.2" \
+exec "$here/lib/$loader" \
   --library-path "$here/lib:$host_paths" \
   "$here/libexec/axlauncher" "$@"

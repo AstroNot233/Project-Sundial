@@ -8,6 +8,7 @@
   glibcFloor,
   legacy,
   pkgs,
+  target,
 }:
 {
   legacy-elf =
@@ -19,7 +20,7 @@
         binary=${legacy}/bin/axlauncher
 
         interpreter=$(readelf -l "$binary" | sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p')
-        test "$interpreter" = /lib64/ld-linux-x86-64.so.2
+        test "$interpreter" = ${target.interpreter}
 
         if readelf -d "$binary" | grep -q /nix/store; then
           echo "legacy ELF still references the store" >&2

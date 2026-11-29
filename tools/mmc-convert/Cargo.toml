@@ -10,6 +10,10 @@ description = "Standalone conversion of MultiMC exports into Axolotl profiles"
 repository.workspace = true
 license.workspace = true
 
+# cargo-shear does not find the dependency in the mirrored tests/ tree.
+[package.metadata.cargo-shear]
+ignored = ["tempfile"]
+
 [[bin]]
 name = "axlauncher-mmc-convert"
 path = "src/main.rs"
@@ -17,6 +21,7 @@ path = "src/main.rs"
 [dependencies]
 axlauncher_core.workspace = true
 axlauncher_download_engine.workspace = true
+axlauncher_install_runtime.workspace = true
 axlauncher_modpack.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -61,6 +61,17 @@ function library(name: string, profile: string): Promise<string> {
   );
 }
 
+async function workerImages(profile: string): Promise<Record<string, string>> {
+  return {
+    AXLAUNCHER_DOWNLOAD_IMAGE: await library("axlauncher_download_engine", profile),
+    AXLAUNCHER_ACCOUNT_IMAGE: await library("axlauncher_accounts", profile),
+    AXLAUNCHER_JAVA_DISCOVERY_IMAGE: await library("axlauncher_java_discovery", profile),
+    AXLAUNCHER_INSTANCE_SETTINGS_IMAGE: await library("axlauncher_instance_settings", profile),
+    AXLAUNCHER_INSTALL_IMAGE: await library("axlauncher_install_runtime", profile),
+    AXLAUNCHER_MODRINTH_IMAGE: await library("axlauncher_modrinth", profile),
+  };
+}
+
 function exec(program: string, args: string[], env = process.env): number {
   const result = spawnSync(program, args, { cwd: root, env, stdio: "inherit" });
   if (result.error) throw result.error;
@@ -75,6 +86,14 @@ function sign(image: string, identity: string, staging: string): string {
     throw new Error(`Could not sign ${basename(image)}`);
   }
   return copy;
+}
+
+function runEmbeddedSmoke(executable: string, env: NodeJS.ProcessEnv, rest: string[]): number {
+  return exec("cargo", [
+    "test", "--locked", "-p", "axlauncher_policy_tests", "--test", "embedded_workers", "--", "--ignored",
+    "--test-threads=1",
+    ...rest.filter((argument) => argument !== "--release"),
+  ], { ...env, AXLAUNCHER_EXECUTABLE: executable, AXLAUNCHER_SMOKE_EXE: executable });
 }
 
 async function main(args: string[]): Promise<number> {
@@ -92,16 +111,16 @@ async function main(args: string[]): Promise<number> {
   if (!mode || !(mode in commands || mode === "exec" || mode === "smoke")) {
     throw new Error("Usage: node scripts/desktop.ts <build|dev|lint|test|smoke|exec command ...>");
   }
-  let downloads = await library("axlauncher_download_engine", profile);
-  let accounts = await library("axlauncher_accounts", profile);
+  const images = await workerImages(profile);
   const identity = process.platform === "darwin" ? process.env.AXLAUNCHER_MACOS_SIGN_IDENTITY : undefined;
   const staging = identity ? mkdtempSync(join(tmpdir(), "axlauncher-sign-")) : undefined;
   try {
     if (identity && staging) {
-      downloads = sign(downloads, identity, staging);
-      accounts = sign(accounts, identity, staging);
+      for (const [variable, image] of Object.entries(images)) {
+        images[variable] = sign(image, identity, staging);
+      }
     }
-    const env = { ...process.env, AXLAUNCHER_DOWNLOAD_IMAGE: downloads, AXLAUNCHER_ACCOUNT_IMAGE: accounts };
+    const env = { ...process.env, ...images };
     if (mode === "exec") {
       const [command, ...parameters] = rest;
       if (!command) throw new Error("Provide the command to run with embedded worker images");
@@ -114,10 +133,7 @@ async function main(args: string[]): Promise<number> {
         ({ executable }) => executable,
         env,
       );
-      return exec("cargo", [
-        "test", "--locked", "-p", "axlauncher_policy_tests", "--test", "embedded_workers", "--", "--ignored",
-        ...rest.filter((argument) => argument !== "--release"),
-      ], { ...env, AXLAUNCHER_SMOKE_EXE: executable });
+      return runEmbeddedSmoke(executable, env, rest);
     }
     const command = commands[mode];
     if (!command) throw new Error(`Unknown desktop command: ${mode}`);

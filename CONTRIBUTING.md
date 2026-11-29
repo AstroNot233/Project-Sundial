@@ -40,11 +40,13 @@ pnpm build
 pnpm dev
 ```
 
-The root `build`, `dev`, `test`, and `lint` scripts use
+`pnpm build` runs [`scripts/desktop.ts`](scripts/desktop.ts) to build the
+current OS's release launcher. The script builds the host worker libraries
+for embedding, then Cargo builds the desktop shell and its dependencies in
+one invocation. The root `dev`, `test`, and `lint` scripts use
 [`scripts/turbo.ts`](scripts/turbo.ts) to limit Turbo to `apps/*` and the
-current OS's platform shell. To target a shell directly, use a command such as
-`pnpm dev:windows` or `node scripts/desktop.ts build`. The desktop build
-compiles and embeds both worker libraries for the host. To invoke Cargo
+current OS's platform shell. To start a specific development shell, use a
+command such as `pnpm dev:windows`. To invoke Cargo
 directly for a desktop package, run it through `node scripts/desktop.ts exec`
 so the artifacts are available. The standalone converter does not need this step.
 The workspace enables incremental Cargo builds in
@@ -74,7 +76,9 @@ Both binaries live under `__axlbin`: `newest` links against nixpkgs' glibc and
 backs `packages.axlauncher` and the AppImage, while `legacy` links against glibc
 2.35 and replaces the store interpreter and rpath for native packages. The
 `legacy-elf` check fails when that ELF references the store or needs glibc newer
-than 2.35 (Ubuntu 22.04).
+than 2.35 (Ubuntu 22.04). Both run for `x86_64-linux` and `aarch64-linux`; each
+architecture builds and packages on a runner of its own, because the legacy
+binary is linked by that architecture's 22.11 toolchain.
 
 `newest` is a release artifact and goes to the release cache; `legacy` is a
 packaging input and goes to the build cache only. The wrapper is not cached: it
@@ -85,7 +89,7 @@ a release publishes the image, not the tree.
 
 Build products go to a second cache, `axlmc-cache`, because a cache evicts its
 oldest entries once it exceeds its quota, and a burst of CI output would push a
-release out. It holds two dependency stages, `axlauncher-cargo-deps` and
+release out. It holds two dependency stages, `axlauncher-newest-deps` and
 `axlauncher-legacy-deps`: the two binaries share no compiler output, so each
 compiles its dependencies once per lockfile and only rebuilds the workspace
 afterwards. A user who trusts flake configuration gets the substituters from
@@ -105,7 +109,7 @@ calls `nix-cache` without secrets, so it builds and never publishes.
 
 The canary keeps the build cache warm for the next release.
 
-The nix build repeats the three cargo invocations that
+The nix build repeats the Cargo invocations that
 [`scripts/desktop.ts`](scripts/desktop.ts) performs; changing the embedded worker
 libraries means changing both, and [the Linux packaging
 notes](packaging/linux/README.md) record why.
@@ -133,13 +137,37 @@ installation data without an independent digest. **Trust built-in mirror**
 also permits those inputs from the mirror for that category.
 MCIM still follows the upstream source. Fallen-Proxy has a separate opt-in.
 
-### CurseForge modpack imports
+### CurseForge catalog and modpack imports
 
-Set `CURSEFORGE_API_KEY` in the gitignored `.env` at the workspace root before
-building the launcher. Cargo embeds the key in the executable, including
-release builds. A build environment variable named `CURSEFORGE_API_KEY` takes
-precedence over the file. `AXLAUNCHER_CURSEFORGE_API_KEY` can supply a runtime
-override. Builds without a key can still import packs with bundled files only.
+Copy `.env.example` to `.env` in the launcher's working directory (the
+workspace root for `pnpm dev`) or set `CURSEFORGE_API_KEY` in the launcher's
+process environment. Restart the launcher after changing the setting. The
+first nonblank value wins, in this order:
+
+1. The process environment.
+2. `.env.development.local` (debug builds) or `.env.production.local` (release builds).
+3. `.env.local`.
+4. `.env.development` (debug builds) or `.env.production` (release builds).
+5. `.env`.
+6. The build-time default, if the release was built with `CURSEFORGE_API_KEY`.
+
+Values in files are literal, including `$`; use quotes for values containing
+`#`. A malformed nonblank override disables CurseForge rather than silently
+using a different key. The old runtime setting `AXLAUNCHER_CURSEFORGE_API_KEY`
+has been removed. Use `CURSEFORGE_API_KEY` instead. Builds without a key can
+still use other providers and import CurseForge packs with only bundled files.
+
+The launcher's own subprocess commands strip this variable, including game and
+installer JVMs. Prefer `.env.local` to keep the key out of the process
+environment altogether.
+
+Controlled release builds may supply the GitHub Actions Secret
+`CURSEFORGE_API_KEY` as an environment variable for the release compilation
+step (`node scripts/desktop.ts build`), not PR/test jobs or shared build
+caches. The default pure Nix build does not import the build environment. An
+embedded key is extractable from the shipped binary: provision it accordingly
+and do not treat the binary as secret storage. Runtime `.env*` files are
+gitignored, and the build does not read them.
 
 The import waits for any files that need manual downloading. Use **Choose
 file…** for those entries, then **Continue installation**. The same session

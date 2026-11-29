@@ -1,10 +1,40 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::memory::MaximumHeap;
 use axlauncher_state::profile::{self, Game, InstallStatus, Profile, StagedProfile};
 use axlauncher_storage::{Directory, Document, VersionPath};
 
 use super::*;
+
+#[test]
+fn a_saved_offline_player_does_not_bypass_account_resolution() {
+    use crate::desktop::accounts::{AccountId, LauncherId};
+
+    let root = tempfile::tempdir().unwrap();
+    let service = DesktopAccounts::new(DataDir::isolated(root.path()).unwrap());
+    let key = AccountKey::new(
+        LauncherId::new("ac623055-ddf7-4b0c-bf84-add27126654f".parse().unwrap()),
+        AccountId::Offline("b50ad385-829d-3141-a216-7e7d7539ba7f".parse().unwrap()),
+    );
+    let player = Player::Saved {
+        service: Arc::clone(&service),
+        key,
+        fallen_proxy: None,
+    };
+    let session = on_worker(resolve_session(
+        player,
+        DownloadOptions::from_settings(None),
+        |finished| {
+            assert!(Arc::ptr_eq(&finished, &service));
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        session.err().unwrap(),
+        "The embedded account worker is unavailable."
+    );
+}
 
 #[test]
 fn a_launch_job_retains_the_directory_snapshot_used_for_installation() {
@@ -151,8 +181,6 @@ fn an_unreadable_java_catalog_is_reported_and_preserved() {
 
 #[test]
 fn desktop_preview_applies_profile_then_manifest_heap_settings() {
-    use axlauncher_domain::memory::MaximumHeap;
-
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let fixture = java_profile_job(&data);
@@ -179,15 +207,10 @@ fn desktop_preview_applies_profile_then_manifest_heap_settings() {
 
     assert_eq!(preview(), ["-Xmx4096m"]);
     let heap = MaximumHeap::new(6144).unwrap();
-    profile::set_memory(
-        fixture.instance_directory(),
-        &fixture.profile_id,
-        Some(heap),
-    )
-    .unwrap();
+    set_profile_heap(&fixture, None, Some(heap));
     assert_eq!(preview(), ["-Xmx6144m"]);
     let release = runtime.parent().unwrap().parent().unwrap().join("release");
-    std::fs::write(release, "JAVA_VERSION=\"42.0.1\"\nOS_ARCH=\"i686\"\n").unwrap();
+    std::fs::write(&release, "JAVA_VERSION=\"42.0.1\"\nOS_ARCH=\"i686\"\n").unwrap();
     assert_eq!(preview(), ["-Xmx1024m"]);
     assert_eq!(
         profile::read(fixture.instance_directory())
@@ -196,6 +219,9 @@ fn desktop_preview_applies_profile_then_manifest_heap_settings() {
             .memory(),
         Some(heap)
     );
+    set_profile_heap(&fixture, Some(heap), None);
+    std::fs::write(release, "JAVA_VERSION=\"42.0.1\"\nOS_ARCH=\"x86_64\"\n").unwrap();
+    assert_eq!(preview(), ["-Xmx4096m"]);
     std::fs::write(
         data.game()
             .version_path(fixture.version_id(), VersionPath::Document),
@@ -203,6 +229,17 @@ fn desktop_preview_applies_profile_then_manifest_heap_settings() {
     )
     .unwrap();
     assert_eq!(preview(), ["-Xmx512m"]);
+}
+
+fn set_profile_heap(job: &LaunchJob, expected: Option<MaximumHeap>, memory: Option<MaximumHeap>) {
+    profile::set_memory_if_current(
+        job.instance_directory(),
+        &job.profile_id,
+        expected,
+        memory,
+        || true,
+    )
+    .unwrap();
 }
 
 #[test]

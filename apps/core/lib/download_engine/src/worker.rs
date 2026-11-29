@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_network::ReqwestNetwork;
-use axlauncher_worker::downloads::{Reply, Route, Transfer};
+use axlauncher_worker::downloads::{Reply, Transfer, TransferRoute};
 use axlauncher_worker::{Cancellation, Responder, serve};
 
 use crate::{Direct, DownloadEngine};
@@ -24,7 +24,7 @@ pub extern "C" fn axlauncher_downloads_v1() -> i32 {
 
 #[derive(Default)]
 struct Downloads {
-    routes: RefCell<Vec<(Route, ReqwestNetwork)>>,
+    routes: RefCell<Vec<(TransferRoute, ReqwestNetwork)>>,
     last_stats: Cell<Option<Instant>>,
 }
 
@@ -40,8 +40,9 @@ impl Downloads {
         }
         let network = self.network(transfer.route())?;
         let direct = Direct(&network);
-        let sources = transfer.sources();
-        let operation = direct.download(transfer.job(&sources), transfer.digest());
+        let file = transfer.file();
+        let sources = file.sources();
+        let operation = direct.download(file.job(&sources), file.digest());
         let result = self.run(operation, reply, cancel).await;
         reply.status(DownloadEngine::shared().stats());
         result
@@ -76,7 +77,7 @@ impl Downloads {
         }
     }
 
-    fn network(&self, route: &Route) -> Result<ReqwestNetwork, String> {
+    fn network(&self, route: &TransferRoute) -> Result<ReqwestNetwork, String> {
         let mut routes = self.routes.borrow_mut();
         if let Some((_, network)) = routes.iter().find(|(cached, _)| cached == route) {
             return Ok(network.clone());

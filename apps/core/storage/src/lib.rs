@@ -13,7 +13,16 @@ use axlauncher_spi::{Storage, StorageError};
 mod atomic_file;
 pub use atomic_file::AtomicFile;
 mod credentials;
-pub use credentials::SystemCredentials;
+pub use credentials::{CURSEFORGE_API_KEY, SystemCredentials, sanitize_child_environment};
+mod device_user;
+pub use device_user::DeviceUserId;
+mod folders;
+pub use folders::{FolderRemoval, open_folder, remove_folder};
+mod instance_folders;
+pub use instance_folders::{
+    instance_move_is_active, is_reserved_instance_directory, move_instance_folder,
+    reserve_instance_move,
+};
 
 /// Opens an existing file for sequential verification.
 pub fn open_for_read(path: &Path) -> io::Result<fs::File> {
@@ -32,6 +41,7 @@ mod java_paths;
 pub use java_paths::WindowsJavaPaths;
 pub use java_paths::java_search_roots;
 mod memory;
+pub use axlauncher_storage_layout::processor_marker;
 pub use memory::PhysicalMemory;
 
 /// Replaces `path` with `bytes` by writing a sibling temporary file and renaming

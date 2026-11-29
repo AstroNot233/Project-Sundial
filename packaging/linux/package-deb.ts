@@ -10,11 +10,27 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { EXECUTABLE, READABLE, argument, copyInto, repoRoot, workspaceVersion } from "./package.ts";
+import {
+  EXECUTABLE,
+  READABLE,
+  type Architecture,
+  argument,
+  binaryArchitecture,
+  copyInto,
+  repoRoot,
+  workspaceVersion,
+} from "./package.ts";
 
 const binary = argument(process.argv[2], "axlauncher binary");
 const outDir = argument(process.argv[3], "output directory");
 const version = workspaceVersion();
+/// Debian spells the two architectures differently from everyone else.
+const DEBIAN_ARCHITECTURES: Record<Architecture, string> = {
+  x86_64: "amd64",
+  aarch64: "arm64",
+};
+
+const packageArchitecture = DEBIAN_ARCHITECTURES[binaryArchitecture(binary)];
 const stage = mkdtempSync(join(tmpdir(), "axlauncher-deb-"));
 
 try {
@@ -47,7 +63,7 @@ try {
 Version: ${version}
 Section: games
 Priority: optional
-Architecture: amd64
+Architecture: ${packageArchitecture}
 Installed-Size: ${installedSize}
 Depends: libc6 (>= 2.35), libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libfreetype6, libvulkan1
 Maintainer: Axolotl Team <xastronot233@gmail.com>
@@ -62,7 +78,7 @@ Description: Minecraft launcher
   mkdirSync(outDir, { recursive: true });
   execFileSync(
     "dpkg-deb",
-    ["--root-owner-group", "--build", stage, join(outDir, `axlauncher_${version}_amd64.deb`)],
+    ["--root-owner-group", "--build", stage, join(outDir, `axlauncher_${version}_${packageArchitecture}.deb`)],
     { stdio: "inherit" },
   );
 } finally {

@@ -2,12 +2,12 @@ use syn::UseTree;
 
 const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
     (
-        "apps/core/install/src/runtime.rs",
+        "apps/core/lib/installation/src/runtime.rs",
         "executable_in",
         &["bin", "JAVA_BIN"],
     ),
     (
-        "apps/core/install/src/runtime.rs",
+        "apps/core/lib/installation/src/runtime.rs",
         "home_of",
         &["jre.bundle/Contents/Home"],
     ),
@@ -42,7 +42,7 @@ const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
         "collect_entry",
         &["{folder}/{name}"],
     ),
-    ("apps/plugins/modpack/build.rs", "main", &["../../../.env"]),
+    ("apps/core/src/secrets.rs", "load_curseforge", &["."]),
     (
         "apps/core/lib/src/bootstrap.rs",
         "worker_executable",

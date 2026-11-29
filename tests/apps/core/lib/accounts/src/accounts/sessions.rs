@@ -7,10 +7,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use axlauncher_network_spi::auth::{Body, Request, Response, TransportError};
 use axlauncher_spi::credentials::CredentialError;
+use axlauncher_storage::{DataPath, Document};
+use axlauncher_worker::accounts::Persistence;
+use uuid::Uuid;
 
 use super::*;
 use crate::accounts::microsoft::BrowserLogin;
 use crate::test_support::TempRoot;
+
+#[path = "sessions/hierarchy.rs"]
+mod hierarchy;
+
+fn path(data: &DataDir) -> std::path::PathBuf {
+    Document::Accounts.path(data.path(DataPath::Root))
+}
 
 #[derive(Default)]
 struct CredentialMemory {
@@ -59,13 +69,14 @@ fn cancelling_during_a_keyring_write_never_saves_or_selects_the_account() {
         let directory = TempRoot::new();
         let data = DataDir::isolated(directory.path()).unwrap();
         let keyring = CredentialMemory::default();
-        let service = AccountService::new(data.clone(), &keyring);
-        service.add_offline("Previous", None).unwrap();
+        let service = AccountService::new(data, &keyring).unwrap();
+        let launcher = service.snapshot().await.unwrap().launcher();
+        service.add_offline(launcher, "Previous", None).unwrap();
         let commit = SignInCommit::default();
         *keyring.cancel_during_write.lock().unwrap() = Some(commit.clone());
         assert!(matches!(
             service
-                .remember_with_commit(verify().await, None, &commit)
+                .remember_with_commit(launcher, verify().await, None, &commit)
                 .await,
             Err(AccountError::Cancelled)
         ));
@@ -74,12 +85,7 @@ fn cancelling_during_a_keyring_write_never_saves_or_selects_the_account() {
             "Previous"
         );
         assert!(keyring.values.lock().unwrap().is_empty());
-        assert!(
-            Document::load(&data)
-                .unwrap()
-                .retired_credentials
-                .is_empty()
-        );
+        assert!(!service.file.read().unwrap().has_retired());
     });
 }
 
@@ -89,50 +95,50 @@ fn failed_reauthentication_keeps_the_saved_key_and_removal_retries_after_restart
         let directory = TempRoot::new();
         let data = DataDir::isolated(directory.path()).unwrap();
         let keyring = CredentialMemory::default();
-        let service = AccountService::new(data.clone(), &keyring);
-        service.remember(verify().await, None).await.unwrap();
+        let service = AccountService::new(data.clone(), &keyring).unwrap();
+        let launcher = service.snapshot().await.unwrap().launcher();
+        service
+            .remember(launcher, verify().await, None)
+            .await
+            .unwrap();
         assert!(!service.has_volatile_session().await);
         let id = service.snapshot().await.unwrap().selected().unwrap().id();
-        let old = Document::load(&data)
+        let key = AccountKey::new(launcher, id);
+        let old = service
+            .file
+            .read()
             .unwrap()
-            .find(id)
+            .find(key)
             .unwrap()
             .credential
             .unwrap();
         keyring.fail_write.store(true, Ordering::Relaxed);
-        service.remember(verify().await, Some(id)).await.unwrap();
+        service
+            .remember(launcher, verify().await, Some(id))
+            .await
+            .unwrap();
         assert!(service.has_volatile_session().await);
         assert_eq!(
             service.snapshot().await.unwrap().persistence(id),
             Some(Persistence::SessionOnly)
         );
-        let restarted = AccountService::new(data.clone(), &keyring);
+        let restarted = AccountService::new(data.clone(), &keyring).unwrap();
         assert_eq!(
             restarted.snapshot().await.unwrap().persistence(id),
             Some(Persistence::Saved)
         );
         assert_eq!(
-            Document::load(&data).unwrap().find(id).unwrap().credential,
+            restarted.file.read().unwrap().find(key).unwrap().credential,
             Some(old)
         );
         keyring.fail_remove.store(true, Ordering::Relaxed);
-        assert!(!restarted.remove(id).await.unwrap());
-        assert!(
-            Document::load(&data)
-                .unwrap()
-                .retired_credentials
-                .contains(&old)
-        );
+        assert!(!restarted.remove(key).await.unwrap());
+        assert!(restarted.file.read().unwrap().is_retired(old));
         keyring.fail_remove.store(false, Ordering::Relaxed);
-        let restarted = AccountService::new(data.clone(), &keyring);
+        let restarted = AccountService::new(data, &keyring).unwrap();
         assert!(restarted.snapshot().await.unwrap().selected().is_none());
         assert!(keyring.values.lock().unwrap().is_empty());
-        assert!(
-            Document::load(&data)
-                .unwrap()
-                .retired_credentials
-                .is_empty()
-        );
+        assert!(!restarted.file.read().unwrap().has_retired());
     });
 }
 
@@ -141,8 +147,13 @@ fn missing_credentials_and_keyring_read_failures_have_distinct_statuses() {
     runtime().block_on(async {
         let root = TempRoot::new();
         let keyring = CredentialMemory::default();
-        let service = AccountService::new(DataDir::isolated(root.path()).unwrap(), &keyring);
-        service.remember(verify().await, None).await.unwrap();
+        let service =
+            AccountService::new(DataDir::isolated(root.path()).unwrap(), &keyring).unwrap();
+        let launcher = service.snapshot().await.unwrap().launcher();
+        service
+            .remember(launcher, verify().await, None)
+            .await
+            .unwrap();
         let id = service.snapshot().await.unwrap().selected().unwrap().id();
         keyring.fail_read.store(true, Ordering::Relaxed);
         assert_eq!(
@@ -171,11 +182,13 @@ fn cancellation_while_waiting_for_the_session_lock_prevents_persistence() {
         let directory = TempRoot::new();
         let data = DataDir::isolated(directory.path()).unwrap();
         let keyring = CredentialMemory::default();
-        let service = AccountService::new(data.clone(), &keyring);
+        let service = AccountService::new(data.clone(), &keyring).unwrap();
+        let launcher = service.snapshot().await.unwrap().launcher();
+        let before = std::fs::read(path(&data)).unwrap();
         let commit = SignInCommit::default();
         let lock = service.sessions.lock().await;
         let mut saving =
-            std::pin::pin!(service.remember_with_commit(verify().await, None, &commit));
+            std::pin::pin!(service.remember_with_commit(launcher, verify().await, None, &commit));
         tokio::select! {
             biased;
             _ = &mut saving => panic!("save must wait for the mutex"),
@@ -184,7 +197,7 @@ fn cancellation_while_waiting_for_the_session_lock_prevents_persistence() {
         commit.cancel();
         drop(lock);
         assert!(matches!(saving.await, Err(AccountError::Cancelled)));
-        assert!(!Document::path(&data).exists());
+        assert_eq!(std::fs::read(path(&data)).unwrap(), before);
         assert!(keyring.values.lock().unwrap().is_empty());
     });
 }
@@ -272,10 +285,7 @@ impl AuthNetwork for Exchange {
         ) {
             assert_eq!(request.bearer, Some("minecraft-access"));
         }
-        Ok(Response {
-            status: 200,
-            body: body.as_bytes().to_vec(),
-        })
+        Ok(Response::new(200, body.as_bytes().to_vec()))
     }
 }
 
@@ -285,9 +295,10 @@ fn saves_offline_identity_and_protects_an_unknown_schema() {
         let directory = TempRoot::new();
         let data = DataDir::isolated(directory.path()).unwrap();
         let keyring = CredentialMemory::default();
-        let service = AccountService::new(data.clone(), &keyring);
-        service.add_offline(" Notch ", None).unwrap();
-        let reopened = AccountService::new(data.clone(), &keyring);
+        let service = AccountService::new(data.clone(), &keyring).unwrap();
+        let launcher = service.snapshot().await.unwrap().launcher();
+        service.add_offline(launcher, " Notch ", None).unwrap();
+        let reopened = AccountService::new(data.clone(), &keyring).unwrap();
         let snapshot = reopened.snapshot().await.unwrap();
         let account = snapshot.selected().unwrap();
         assert_eq!(account.name(), "Notch");
@@ -296,21 +307,21 @@ fn saves_offline_identity_and_protects_an_unknown_schema() {
             "b50ad385-829d-3141-a216-7e7d7539ba7f"
         );
         assert!(matches!(
-            reopened.add_offline("Another", Some(&account.id().uuid().to_string())),
+            reopened.add_offline(launcher, "Another", Some(&account.id().uuid().to_string())),
             Err(AccountError::Duplicate)
         ));
         assert!(matches!(
-            reopened.add_offline("invalid name", None),
+            reopened.add_offline(launcher, "invalid name", None),
             Err(AccountError::InvalidName)
         ));
         assert!(keyring.values.lock().unwrap().is_empty());
         let newer = br#"{"schema_version":42,"new_fields":["keep"]}"#;
-        std::fs::write(Document::path(&data), newer).unwrap();
+        std::fs::write(path(&data), newer).unwrap();
         assert!(matches!(
-            reopened.select(None),
+            reopened.select(launcher, None),
             Err(AccountError::UnsupportedSchema(42))
         ));
-        assert_eq!(std::fs::read(Document::path(&data)).unwrap(), newer);
+        assert_eq!(std::fs::read(path(&data)).unwrap(), newer);
     });
 }
 
@@ -320,7 +331,8 @@ fn saves_only_identity_in_json_and_coalesces_refresh_after_restart() {
         let directory = TempRoot::new();
         let data = DataDir::isolated(directory.path()).unwrap();
         let keyring = CredentialMemory::default();
-        let service = AccountService::new(data.clone(), &keyring);
+        let service = AccountService::new(data.clone(), &keyring).unwrap();
+        let launcher = service.snapshot().await.unwrap().launcher();
         let sign_in = Exchange::new(false, true);
         let verified = BrowserLogin::begin()
             .finish(&sign_in, "code")
@@ -328,16 +340,17 @@ fn saves_only_identity_in_json_and_coalesces_refresh_after_restart() {
             .unwrap();
         sign_in.all_requests_sent();
         assert!(sign_in.forms.lock().unwrap()[0].contains("code_verifier="));
-        service.remember(verified, None).await.unwrap();
-        let document = std::fs::read_to_string(Document::path(&data)).unwrap();
+        service.remember(launcher, verified, None).await.unwrap();
+        let document = std::fs::read_to_string(path(&data)).unwrap();
         assert!(!document.contains("first-refresh"));
         assert!(!document.contains("minecraft-access"));
-        let reopened = AccountService::new(data, &keyring);
+        let reopened = AccountService::new(data, &keyring).unwrap();
         let id = AccountId::Microsoft(Uuid::parse_str(UUID).unwrap());
+        let key = AccountKey::new(launcher, id);
         let refresh = Exchange::new(true, true);
         let (first, second) = tokio::join!(
-            reopened.resolve(id, &refresh),
-            reopened.resolve(id, &refresh)
+            reopened.resolve(key, &refresh),
+            reopened.resolve(key, &refresh)
         );
         for result in [first, second] {
             assert!(matches!(result.unwrap(), LaunchIdentity::Microsoft { access_token, xuid, .. }
@@ -355,7 +368,7 @@ fn saves_only_identity_in_json_and_coalesces_refresh_after_restart() {
                 .map(String::as_str),
             Some("rotated-refresh")
         );
-        assert!(reopened.remove(id).await.unwrap());
+        assert!(reopened.remove(key).await.unwrap());
         assert!(reopened.snapshot().await.unwrap().selected().is_none());
         assert!(keyring.values.lock().unwrap().is_empty());
     });
@@ -389,26 +402,28 @@ fn unlicensed_sign_in_stops_and_failed_keyring_keeps_verified_session_only() {
             unavailable: true,
             ..CredentialMemory::default()
         };
-        let service = AccountService::new(data.clone(), &keyring);
+        let service = AccountService::new(data.clone(), &keyring).unwrap();
+        let launcher = service.snapshot().await.unwrap().launcher();
         let sign_in = Exchange::new(false, true);
         let verified = BrowserLogin::begin()
             .finish(&sign_in, "code")
             .await
             .unwrap();
-        service.remember(verified, None).await.unwrap();
+        service.remember(launcher, verified, None).await.unwrap();
         let id = AccountId::Microsoft(Uuid::parse_str(UUID).unwrap());
+        let key = AccountKey::new(launcher, id);
         assert_eq!(
             service.snapshot().await.unwrap().persistence(id),
             Some(Persistence::SessionOnly)
         );
-        assert!(service.resolve(id, &sign_in).await.is_ok());
-        let reopened = AccountService::new(data, &keyring);
+        assert!(service.resolve(key, &sign_in).await.is_ok());
+        let reopened = AccountService::new(data, &keyring).unwrap();
         assert_eq!(
             reopened.snapshot().await.unwrap().persistence(id),
             Some(Persistence::SignInRequired)
         );
         assert!(matches!(
-            reopened.resolve(id, &sign_in).await,
+            reopened.resolve(key, &sign_in).await,
             Err(AccountError::Microsoft(MicrosoftError::SignInAgain))
         ));
     });
