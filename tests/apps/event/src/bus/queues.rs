@@ -112,6 +112,25 @@ async fn retired_lanes_free_capacity_and_rejected_events_keep_their_identity() {
     assert_eq!(bus.trace()[0].event.id, id);
 }
 
+#[tokio::test]
+async fn shutdown_admits_one_final_event_even_when_queues_are_full() {
+    let limit = NonZeroUsize::MIN;
+    for final_scope in [scope(1), EventScope::System] {
+        let bus =
+            EventBus::new(BusConfig::new(limit, limit, limit, limit, NonZeroU8::MIN)).unwrap();
+        let busy = scope(1);
+        let first = bus.try_publish(event(busy, 1)).unwrap();
+        let final_event = bus.close_with(event(final_scope, 2)).unwrap();
+        assert_eq!(
+            bus.close_with(event(final_scope, 3)).unwrap_err().reason(),
+            PublishRejection::Closed
+        );
+        bus.shutdown().await;
+        finish(first).await;
+        finish(final_event).await;
+    }
+}
+
 #[test]
 fn runtime_shutdown_interrupts_active_and_queued_deliveries() {
     let runtime = tokio::runtime::Builder::new_current_thread()

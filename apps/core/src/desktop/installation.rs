@@ -5,13 +5,21 @@
 
 use std::path::Path;
 
+use axlauncher_event::EventScope;
 use axlauncher_install::prepare::Progress;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
 use axlauncher_storage::DataDir;
-use axlauncher_worker::{Cancellation, installation as worker};
+use axlauncher_worker::installation as worker;
+use uuid::Uuid;
 
-use super::{java, on_worker, sources::DownloadOptions};
+use super::{events::DesktopEvents, java, on_worker, sources::DownloadOptions};
+
+mod observe;
+
+pub use axlauncher_worker::Cancellation as InstallCancellation;
+use observe::Observation;
+pub use observe::{InstallEvent, InstallPurpose, InstallRetry, InstallState};
 
 /// What a profile asks to install, independent of the version ID produced by a loader.
 pub struct InstallTarget(worker::Target);
@@ -66,48 +74,113 @@ pub fn install_key(game: &Game) -> Option<String> {
     Some(InstallTarget::for_game(game)?.key())
 }
 
-/// A completed loader install returns its recorded version; vanilla files are shared.
-/// Call from a worker so downloads and profile writes stay off the UI thread.
-pub fn install(
-    data: &DataDir,
-    directory: &Path,
+/// A desktop install attempt with the current paths and download policy.
+pub struct InstallRequest<'a> {
+    data: &'a DataDir,
     target: InstallTarget,
     options: DownloadOptions,
-    report: impl FnMut(Progress),
-) -> Result<Option<String>, String> {
-    let is_loader = target.is_loader();
-    let installed = prepare(data, target, options, report);
-    if is_loader {
-        persist_loader_result(directory, installed).map(Some)
-    } else {
-        installed.map(|_| None)
-    }
+    events: &'a DesktopEvents,
+    cancellation: InstallCancellation,
+    scope: EventScope,
+    profile: Option<Uuid>,
+    retry: bool,
 }
 
-/// The version ready in the shared game directory, without writing a profile.
-/// This also serves staged modpacks that cannot publish until all files land.
-pub fn prepare(
-    data: &DataDir,
-    target: InstallTarget,
-    options: DownloadOptions,
-    report: impl FnMut(Progress),
-) -> Result<String, String> {
-    let command = worker::Command::new(
-        data,
-        target.0,
-        options.mirrors(),
-        options.concurrency(),
-        java::install_snapshot(data),
-    );
-    on_worker(worker::install(
-        data,
-        command,
-        options.downloader(data),
-        Cancellation::default(),
-        |path, major| java::register_provisioned(data, &path, major),
-        report,
-    ))
-    .map_err(|error| error.to_string())?
+impl<'a> InstallRequest<'a> {
+    pub fn new(
+        data: &'a DataDir,
+        target: InstallTarget,
+        options: DownloadOptions,
+        events: &'a DesktopEvents,
+    ) -> Self {
+        Self {
+            data,
+            target,
+            options,
+            events,
+            cancellation: InstallCancellation::default(),
+            scope: EventScope::Installation(Uuid::new_v4()),
+            profile: None,
+            retry: false,
+        }
+    }
+
+    pub fn with_retry(mut self, retry: bool) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    pub fn with_cancellation(mut self, cancellation: InstallCancellation) -> Self {
+        self.cancellation = cancellation;
+        self
+    }
+
+    pub fn scope(&self) -> EventScope {
+        self.scope
+    }
+
+    pub fn with_profile(mut self, id: Option<&str>) -> Self {
+        self.profile = id.and_then(|id| Uuid::try_parse(id).ok());
+        self
+    }
+
+    /// Installs shared vanilla files or writes the completed loader version to the profile.
+    /// Call off the UI thread.
+    pub fn install(
+        self,
+        directory: &Path,
+        report: impl FnMut(Progress),
+    ) -> Result<Option<String>, String> {
+        let is_loader = self.target.is_loader();
+        self.run(InstallPurpose::Profile, report, |installed| {
+            if is_loader {
+                persist_loader_result(directory, installed).map(Some)
+            } else {
+                installed.map(|_| None)
+            }
+        })
+    }
+
+    /// Prepares a shared game version for a staged modpack before it can publish.
+    pub fn prepare(self, report: impl FnMut(Progress)) -> Result<String, String> {
+        self.run(InstallPurpose::GamePreparation, report, |installed| {
+            installed
+        })
+    }
+
+    fn run<T>(
+        self,
+        purpose: InstallPurpose,
+        mut report: impl FnMut(Progress),
+        finish: impl FnOnce(Result<String, String>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut observation =
+            Observation::new(self.events, self.scope, purpose, self.profile, self.retry);
+        let command = worker::Command::new(
+            self.data,
+            self.target.0,
+            self.options.mirrors(),
+            self.options.concurrency(),
+            java::install_snapshot(self.data),
+        );
+        observation.started();
+        let installed = on_worker(worker::install(
+            self.data,
+            command,
+            self.options.downloader(self.data),
+            self.cancellation,
+            |path, major| java::register_provisioned(self.data, &path, major),
+            |update| {
+                observation.update(update);
+                if let worker::Update::Progress(progress) = update {
+                    report(progress);
+                }
+            },
+        ));
+        let result = finish(installed.unwrap_or_else(|error| Err(error.to_string())));
+        observation.finish(result.is_ok());
+        result
+    }
 }
 
 fn persist_loader_result(

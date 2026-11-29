@@ -8,7 +8,8 @@ use axlauncher_network_spi::ServiceHost;
 use axlauncher_storage::{DataDir, DataPath};
 
 use crate::accounts::{
-    AccountKey, AccountSnapshot, Action, Change, ChoiceId, Command, Identity, Reply, SignInCommit,
+    AccountKey, AccountSnapshot, Action, Change, ChoiceId, Command, CommittedChange, Identity,
+    LauncherId, Reply, SignInCommit,
 };
 
 static IMAGE: OnceLock<(Image, Result<PathBuf, String>)> = OnceLock::new();
@@ -33,15 +34,20 @@ fn new_worker(image: Image, executable: Result<PathBuf, String>) -> Arc<Service<
 pub struct DesktopAccounts {
     data: Mutex<DataDir>,
     worker: Option<Arc<Service<Reply>>>,
+    observe: Box<dyn Fn(LauncherId, Option<CommittedChange>) + Send + Sync>,
 }
 
 impl DesktopAccounts {
-    pub fn new(data: DataDir) -> Arc<Self> {
+    pub fn new(
+        data: DataDir,
+        observe: impl Fn(LauncherId, Option<CommittedChange>) + Send + Sync + 'static,
+    ) -> Arc<Self> {
         Arc::new(Self {
             data: Mutex::new(data),
             worker: IMAGE
                 .get()
                 .map(|(image, executable)| new_worker(*image, executable.clone())),
+            observe: Box::new(observe),
         })
     }
 
@@ -76,7 +82,9 @@ impl DesktopAccounts {
         change: Change,
     ) -> Result<(AccountSnapshot, Option<String>), String> {
         match self.exchange(Action::Change(change), None, |_| {}).await? {
-            Some(Reply::Snapshot { snapshot, notice }) => Ok((snapshot, notice)),
+            Some(Reply::Snapshot {
+                snapshot, notice, ..
+            }) => Ok((snapshot, notice)),
             _ => Err("The account worker sent an invalid snapshot.".into()),
         }
     }
@@ -150,10 +158,25 @@ impl DesktopAccounts {
                 )) => stage(reply),
                 Some(Event::Reply(Reply::Cancelled)) => final_reply = None,
                 Some(Event::Reply(reply)) => final_reply = Some(reply),
-                Some(Event::Finished(result)) => return result.map(|()| final_reply),
+                Some(Event::Finished(result)) => {
+                    result?;
+                    return Ok(self.observe_reply(final_reply));
+                }
                 Some(Event::Disconnected) | None => return disconnected(),
             }
         }
+    }
+
+    fn observe_reply(&self, mut reply: Option<Reply>) -> Option<Reply> {
+        if let Some(Reply::Snapshot {
+            snapshot,
+            committed,
+            ..
+        }) = &mut reply
+        {
+            (self.observe)(snapshot.launcher(), committed.take());
+        }
+        reply
     }
 }
 

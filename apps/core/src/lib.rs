@@ -14,6 +14,7 @@ mod secrets;
 pub use axlauncher_content as content;
 pub use axlauncher_domain as domain;
 pub use axlauncher_download_spi as download_spi;
+pub use axlauncher_event as event;
 pub use axlauncher_install as install;
 pub use axlauncher_launch as launch;
 pub use axlauncher_loader as loader;

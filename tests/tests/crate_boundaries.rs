@@ -59,7 +59,7 @@ fn provider_contract(package: &str) -> bool {
 }
 
 fn core_system(package: &str, directory: &Path) -> bool {
-    matches!(package, "axlauncher_event" | "axlauncher_worker")
+    package == "axlauncher_worker"
         || provider_contract(package)
         || directory.parent() == Some(Path::new("apps/core"))
         || (matches!(package, "axlauncher_mod_metadata" | "axlauncher_resources")
@@ -152,6 +152,7 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
 
 fn resource_owner(dependency: &str) -> Option<&'static str> {
     match dependency {
+        "axlauncher_event" => Some("axlauncher_core"),
         "reqwest" => Some("axlauncher_network"),
         "libloading" => Some("axlauncher_worker"),
         "keyring" | "sysinfo" | "windows-registry" => Some("axlauncher_storage"),

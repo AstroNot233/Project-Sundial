@@ -6,7 +6,8 @@ category, phase and nonzero schema version for each Rust payload type.
 `EventEnvelope::caused_by` takes a new scope and copies the cause's correlation
 ID into the new envelope. Scope keys use variants and opaque UUIDs. Rust type
 identity selects callbacks. The type name in diagnostics is a compile-time
-label for this process.
+label for this process. `Observed` classifies a payload whose typed state
+describes one of several stages or outcomes.
 
 ## Registration and dispatch
 
@@ -59,8 +60,11 @@ it can be accepted again. The queue, window and trace live for this bus
 instance. Process termination discards them.
 
 `Delivery::wait` reports the dispatch outcome. Dropping the receipt leaves
-delivery running. `close` stops new admission and `shutdown` waits for the
-active scopes to drain. Runtime termination interrupts pending receipts.
+delivery running. `close` stops new admission. `close_with` reserves one
+additional slot for a final event and stops admission atomically, even when
+the regular limits are reached. It preserves FIFO within the final event's
+scope. `shutdown` waits for all active scopes to drain. Runtime termination
+interrupts pending receipts.
 Callbacks may enqueue follow-up events. Await their receipts and bus shutdown
 outside callbacks to avoid waiting on the current dispatch.
 
@@ -77,3 +81,6 @@ labels. The envelope's `Debug` output and the trace contain only metadata and
 typed outcomes. The bus emits no logs and discards callback error and panic
 details. The process panic hook runs before an unwind is caught, so callback
 panic messages must also be credential-free.
+
+The desktop integration and its account and installation observation points
+are described in the [crate ownership guide](../../.agents/docs/crates.md#desktop-lifecycle-and-domain-observations).

@@ -148,9 +148,33 @@ impl EventBus {
         &self,
         event: EventEnvelope<E>,
     ) -> Result<Delivery, PublishError<E>> {
+        self.admit(event, false)
+    }
+
+    /// Admits one final event and closes admission atomically.
+    ///
+    /// The shutdown notification has a reserved slot even at normal capacity.
+    /// Already admitted events keep their places in their scope queues.
+    pub fn close_with<E: EventPayload>(
+        &self,
+        event: EventEnvelope<E>,
+    ) -> Result<Delivery, PublishError<E>> {
+        self.admit(event, true)
+    }
+
+    fn admit<E: EventPayload>(
+        &self,
+        event: EventEnvelope<E>,
+        final_event: bool,
+    ) -> Result<Delivery, PublishError<E>> {
         let metadata = *event.metadata();
         let mut queue = self.shared.queue();
-        if let Err(reason) = queue.check(metadata) {
+        let eligibility = if final_event {
+            queue.check_id(metadata)
+        } else {
+            queue.check(metadata)
+        };
+        if let Err(reason) = eligibility {
             drop(queue);
             self.shared
                 .trace
@@ -162,6 +186,9 @@ impl EventBus {
         }
         let (sender, receipt) = oneshot::channel();
         let start_runner = queue.push(Job::new(event, sender));
+        if final_event {
+            queue.close();
+        }
         drop(queue);
         if start_runner {
             let runner = Runner {

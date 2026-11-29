@@ -45,12 +45,7 @@ impl Queue {
     }
 
     pub(crate) fn check(&self, metadata: EventMetadata) -> Result<(), PublishRejection> {
-        if self.closed {
-            return Err(PublishRejection::Closed);
-        }
-        if self.pending.contains(&metadata.id) || self.recent.contains(metadata.id) {
-            return Err(PublishRejection::Duplicate);
-        }
+        self.check_id(metadata)?;
         match self.lanes.get(&metadata.scope) {
             Some(lane) if lane.waiting.len() == self.scope_queue_limit => {
                 Err(PublishRejection::ScopeFull)
@@ -60,6 +55,16 @@ impl Queue {
             }
             _ => Ok(()),
         }
+    }
+
+    pub(crate) fn check_id(&self, metadata: EventMetadata) -> Result<(), PublishRejection> {
+        if self.closed {
+            return Err(PublishRejection::Closed);
+        }
+        if self.pending.contains(&metadata.id) || self.recent.contains(metadata.id) {
+            return Err(PublishRejection::Duplicate);
+        }
+        Ok(())
     }
 
     /// Enqueues an admitted job and reports whether its scope needs a runner.

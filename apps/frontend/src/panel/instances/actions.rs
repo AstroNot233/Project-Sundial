@@ -17,7 +17,7 @@ use axlauncher_core::state::profile::Game;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 
-use crate::installations::{self, Installation};
+use crate::installations::{self, InstallObservation, Installation};
 use crate::launches::{self, Launch};
 
 use super::super::RootView;
@@ -56,6 +56,7 @@ impl RootView {
         if self.install_in_progress(game_root, &key, game) {
             return;
         }
+        let observation = self.observe_installation(directory, game_root, &key);
         self.instances.installing.insert(directory.to_owned());
         let options = DownloadOptions::from_settings(self.settings.as_ref());
         self.activity
@@ -66,11 +67,35 @@ impl RootView {
             Installation::Running(Progress::Version),
             cx,
         );
-        let job = installations::start(paths, directory.to_path_buf(), target, options, cx);
+        let job = installations::start(
+            paths,
+            directory.to_owned(),
+            target,
+            options,
+            observation,
+            cx,
+        );
         cx.spawn(async move |view, cx| {
             let _ = Self::watch_installation(job, view, cx).await;
         })
         .detach();
+    }
+
+    fn observe_installation(
+        &self,
+        directory: &Path,
+        game_root: &Path,
+        key: &str,
+    ) -> InstallObservation {
+        let profile = self
+            .instances
+            .find(directory)
+            .map(|entry| entry.profile.id().to_owned());
+        let retry = matches!(
+            self.installation(game_root, key),
+            Some(Installation::Failed(_))
+        );
+        InstallObservation::new(self.events.clone(), profile, retry)
     }
 
     /// Follows a started install until it settles, reporting as the row expects.

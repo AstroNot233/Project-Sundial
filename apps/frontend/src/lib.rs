@@ -7,11 +7,12 @@
 //! that combines `axlauncher_core` with `axlauncher_ui`. State lives here in
 //! GPUI entities; components stay stateless recipes.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::thread::JoinHandle;
 
 use axlauncher_core::BRAND_NAME;
+use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
 use axlauncher_core::state::profile::{ProfileDiscovery, discover};
 use axlauncher_core::state::{SettingsData, SettingsOrigin, ThemeChoice, load_settings};
 use axlauncher_core::storage::{DataDir, DataPath};
@@ -53,29 +54,57 @@ pub(crate) struct Loaded {
 pub(crate) struct Startup {
     pub(crate) palette: Palette,
     pub(crate) loaded: Loaded,
+    pub(crate) events: DesktopEvents,
 }
 
 pub use axlauncher_core::WorkerImages;
 
 impl Startup {
-    pub(crate) fn load() -> Self {
-        let loaded = match DataDir::from_environment() {
-            Ok(paths) => load_at(paths),
-            Err(error) => Loaded {
-                paths: None,
-                settings: None,
-                origin: None,
-                profiles: ProfileDiscovery::default(),
-                notice: Some(error.to_string()),
-            },
+    fn load(lifecycle: &mut DesktopLifecycle) -> Self {
+        Self::load_from(DataDir::from_environment(), lifecycle)
+    }
+
+    fn load_from(paths: std::io::Result<DataDir>, lifecycle: &mut DesktopLifecycle) -> Self {
+        let loaded = match paths {
+            Ok(paths) => load_paths(paths, |configured| observe_config(lifecycle, configured)),
+            Err(error) => {
+                observe_config(lifecycle, StageStatus::Failed);
+                Loaded {
+                    paths: None,
+                    settings: None,
+                    origin: None,
+                    profiles: ProfileDiscovery::default(),
+                    notice: Some(error.to_string()),
+                }
+            }
         };
+        let (storage, account) = match loaded.paths {
+            None => (StageStatus::Failed, StageStatus::Unavailable),
+            Some(_) if !loaded.profiles.issues.is_empty() => {
+                (StageStatus::Partial, StageStatus::Deferred)
+            }
+            Some(_) => (StageStatus::Ready, StageStatus::Deferred),
+        };
+        lifecycle.observe(Stage::Storage, storage);
+        lifecycle.observe(Stage::Identity, account);
+        lifecycle.observe(Stage::Accounts, account);
+        lifecycle.observe(Stage::ContentProviders, StageStatus::Deferred);
         let palette = loaded
             .settings
             .as_ref()
             .map(|settings| palette_for(settings.theme()))
             .unwrap_or(Palette::Dark);
-        Self { palette, loaded }
+        Self {
+            palette,
+            loaded,
+            events: lifecycle.events(),
+        }
     }
+}
+
+fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {
+    lifecycle.observe(Stage::Config, status);
+    lifecycle.observe(Stage::Secrets, StageStatus::Deferred);
 }
 
 /// Opens the Axolotl Launcher window and runs the GPUI event loop.
@@ -83,14 +112,18 @@ impl Startup {
 /// A platform shell calls this after ruling out worker mode.
 pub fn run(images: WorkerImages) {
     images.configure();
-    let startup = Startup::load();
+    let mut desktop = DesktopLifecycle::start();
+    let startup = Startup::load(&mut desktop);
+    let lifecycle = Rc::new(RefCell::new(desktop));
+    let running = Rc::clone(&lifecycle);
     let shutdown = Rc::new(Cell::new(None));
     let on_quit = Rc::clone(&shutdown);
 
     kit::application()
         .with_assets(kit::assets::Assets)
         .run(move |cx| {
-            cx.on_app_quit(move |cx| stop_workers(cx, &on_quit))
+            let stopping = Rc::clone(&running);
+            cx.on_app_quit(move |cx| stop_workers(cx, &stopping, &on_quit))
                 .detach();
             startup.palette.install(cx);
             i18n::set_language(
@@ -102,22 +135,30 @@ pub fn run(images: WorkerImages) {
                     .unwrap_or_default(),
                 cx,
             );
-            open_main_window(cx, startup);
+            open_main_window(cx, startup, &running);
         });
-    wait_for_workers(shutdown.take().unwrap_or_else(WorkerImages::begin_shutdown));
+    if let Some(reaper) = shutdown
+        .take()
+        .or_else(|| lifecycle.borrow_mut().begin_shutdown())
+    {
+        wait_for_workers(reaper);
+    }
 }
 
 /// AppKit may exit without returning from the event loop. Hide the UI before its final wait.
 fn stop_workers(
     cx: &kit::App,
+    lifecycle: &RefCell<DesktopLifecycle>,
     shutdown: &Cell<Option<JoinHandle<()>>>,
 ) -> impl Future<Output = ()> + use<> {
-    let reaper = WorkerImages::begin_shutdown();
+    let reaper = lifecycle.borrow_mut().begin_shutdown();
     let native_quit = if cfg!(target_os = "macos") {
         cx.hide();
-        Some(reaper)
+        reaper
     } else {
-        shutdown.set(Some(reaper));
+        if let Some(reaper) = reaper {
+            shutdown.set(Some(reaper));
+        }
         None
     };
     async move {
@@ -128,13 +169,13 @@ fn stop_workers(
 }
 
 fn wait_for_workers(reaper: JoinHandle<()>) {
-    reaper.join().expect("finish worker shutdown");
+    reaper.join().expect("finish desktop shutdown");
 }
 
-fn open_main_window(cx: &mut kit::App, startup: Startup) {
+fn open_main_window(cx: &mut kit::App, startup: Startup, lifecycle: &RefCell<DesktopLifecycle>) {
     let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
 
-    kit::open_window(
+    let window = kit::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT))),
@@ -149,16 +190,36 @@ fn open_main_window(cx: &mut kit::App, startup: Startup) {
         },
         cx,
         move |window, cx| cx.new(|cx| RootView::new(startup, window, cx)),
-    )
-    .expect("failed to open the Axolotl Launcher window");
+    );
+    let mut lifecycle = lifecycle.borrow_mut();
+    if window.is_ok() {
+        lifecycle.observe(Stage::Ready, StageStatus::Ready);
+    } else {
+        lifecycle.observe(Stage::Ready, StageStatus::Failed);
+        if let Some(reaper) = lifecycle.begin_shutdown() {
+            wait_for_workers(reaper);
+        }
+    }
+    window.expect("failed to open the Axolotl Launcher window");
 }
 
 /// A coherent settings and instance view for the selected directories.
 pub(crate) fn load_at(paths: DataDir) -> Loaded {
+    load_paths(paths, |_| ())
+}
+
+fn load_paths(paths: DataDir, configured: impl FnOnce(StageStatus)) -> Loaded {
     let (settings, origin, notice) = match load_settings(paths.path(DataPath::Root)) {
         Ok(loaded) => (Some(loaded.data), Some(loaded.origin), None),
         Err(error) => (None, None, Some(error.to_string())),
     };
+    configured(match &origin {
+        None => StageStatus::Failed,
+        Some(SettingsOrigin::Quarantined { .. } | SettingsOrigin::ReadOnlyOtherSchema { .. }) => {
+            StageStatus::Partial
+        }
+        Some(SettingsOrigin::Created | SettingsOrigin::Stored) => StageStatus::Ready,
+    });
 
     let profiles = discover(paths.path(DataPath::Profiles));
 
@@ -214,3 +275,7 @@ pub(crate) fn describe_origin(origin: &SettingsOrigin, cx: &kit::App) -> String 
         ),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/apps/frontend/src/lib.rs"]
+mod tests;

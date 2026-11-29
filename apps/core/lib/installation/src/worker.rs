@@ -186,6 +186,7 @@ impl Install<'_> {
         let installed = match operation.install_cancellable(self.cancel, report).await {
             Err(loader::LoaderInstallError::Java { required }) => {
                 let refreshed = self.provision(required).await?;
+                let _ = self.relay.reply.send(Reply::RetryingAfterJava);
                 loader::InstallRequest {
                     java: &refreshed,
                     ..operation
@@ -195,7 +196,12 @@ impl Install<'_> {
             }
             result => result,
         }
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            if matches!(error, loader::LoaderInstallError::Cancelled) {
+                let _ = self.relay.reply.send(Reply::Cancelled);
+            }
+            error.to_string()
+        })?;
         Ok(installed.version_id)
     }
 
@@ -229,7 +235,10 @@ impl Install<'_> {
     ) -> Result<T, String> {
         tokio::select! {
             biased;
-            () = self.cancel.cancelled() => Err("Installation cancelled.".into()),
+            () = self.cancel.cancelled() => {
+                let _ = self.relay.reply.send(Reply::Cancelled);
+                Err("Installation cancelled.".into())
+            }
             result = operation => result,
         }
     }

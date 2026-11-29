@@ -5,22 +5,16 @@
 
 use std::future::Future;
 
+pub mod accounts;
 pub mod catalog;
 pub mod curseforge;
+pub mod events;
 pub mod installation;
 pub mod instance_settings;
 pub mod java;
 pub mod launching;
 pub mod project_images;
 pub mod sources;
-
-pub mod accounts {
-    pub use axlauncher_worker::DesktopAccounts;
-    pub use axlauncher_worker::accounts::{
-        Account, AccountId, AccountKey, AccountSnapshot, Action, Change, ChoiceId, LauncherAccount,
-        LauncherId, Method, Persistence, Profile, Reply, SignInCommit,
-    };
-}
 
 pub mod downloads {
     use axlauncher_download_spi::PackOrigins;

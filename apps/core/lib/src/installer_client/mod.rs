@@ -4,14 +4,13 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axlauncher_install::prepare::Progress;
 use axlauncher_storage::{DataDir, GameAccess};
 use tokio::task::JoinSet;
 
 use crate::downloads::Downloads;
 use crate::{Cancellation, Event, Request};
 
-use crate::installation::{Command, JavaPaths, Reply};
+use crate::installation::{Command, JavaPaths, Reply, Update};
 
 type TransferResult = (u64, Result<(), String>);
 
@@ -25,7 +24,7 @@ pub async fn install(
     downloads: Downloads,
     cancel: Cancellation,
     register: impl FnMut(PathBuf, u32) -> Result<JavaPaths, String>,
-    report: impl FnMut(Progress),
+    report: impl FnMut(Update),
 ) -> Result<String, String> {
     if !command.uses_data(data) {
         return Err("The installation request does not match the host's game layout.".into());
@@ -43,10 +42,11 @@ pub async fn install(
         cancel: Cancellation::default(),
         tasks: JoinSet::new(),
     };
+    let mut relay = InstallReplies::new(register, report);
     let result = match worker.request(data, &command) {
         Ok(mut request) => {
-            relays
-                .receive(&mut request, &command, cancel, register, report)
+            relay
+                .receive(&mut request, &command, cancel, &mut relays)
                 .await
         }
         Err(error) => Err(error),
@@ -66,49 +66,93 @@ struct Relays {
     tasks: JoinSet<TransferResult>,
 }
 
-impl Relays {
+struct InstallReplies<Register, Report> {
+    register: Register,
+    report: Report,
+    resolved: Option<String>,
+}
+
+impl<Register, Report> InstallReplies<Register, Report> {
+    fn new(register: Register, report: Report) -> Self {
+        Self {
+            register,
+            report,
+            resolved: None,
+        }
+    }
+}
+
+impl<Register, Report> InstallReplies<Register, Report>
+where
+    Register: FnMut(PathBuf, u32) -> Result<JavaPaths, String>,
+    Report: FnMut(Update),
+{
+    fn accept(
+        &mut self,
+        reply: Reply,
+        request: &Request<Reply>,
+        command: &Command,
+        relays: &mut Relays,
+    ) -> Result<(), String> {
+        if self.resolved.is_some() {
+            return Err("Invalid installation worker reply.".into());
+        }
+        let update = match reply {
+            Reply::Progress(progress) => Update::Progress(progress),
+            Reply::RetryingAfterJava => Update::RetryingAfterJava,
+            Reply::Cancelled => Update::Cancelled,
+            Reply::Download { callback, file } => return relays.download(request, callback, file),
+            Reply::RegisterJava {
+                callback,
+                major,
+                executable,
+            } => {
+                return request.respond(callback, (self.register)(executable.into(), major));
+            }
+            Reply::Resolved(version) if command.accepts(&version) => {
+                self.resolved = Some(version);
+                return Ok(());
+            }
+            Reply::Resolved(_) => return Err("Invalid installation worker reply.".into()),
+        };
+        (self.report)(update);
+        Ok(())
+    }
     async fn receive(
         &mut self,
         request: &mut Request<Reply>,
         command: &Command,
         cancel: Cancellation,
-        mut register: impl FnMut(PathBuf, u32) -> Result<JavaPaths, String>,
-        mut report: impl FnMut(Progress),
+        relays: &mut Relays,
     ) -> Result<String, String> {
-        let mut resolved = None;
         loop {
             tokio::select! {
                 biased;
-                () = cancel.cancelled() => return Err("Installation cancelled.".into()),
-                transfer = self.tasks.join_next(), if !self.tasks.is_empty() => {
+                () = cancel.cancelled() => {
+                    (self.report)(Update::Cancelled);
+                    return Err("Installation cancelled.".into());
+                }
+                transfer = relays.tasks.join_next(), if !relays.tasks.is_empty() => {
                     let (callback, result) = transfer.expect("active relay").map_err(|error| error.to_string())?;
                     request.respond(callback, result)?;
                 }
                 event = request.next() => match event {
-                    Some(Event::Reply(Reply::Progress(progress))) if resolved.is_none() => report(progress),
-                    Some(Event::Reply(Reply::Download { callback, file })) if resolved.is_none() => {
-                        self.download(request, callback, file)?;
-                    }
-                    Some(Event::Reply(Reply::RegisterJava { callback, major, executable })) if resolved.is_none() => {
-                        request.respond(callback, register(executable.into(), major))?;
-                    }
-                    Some(Event::Reply(Reply::Resolved(version))) if resolved.is_none() && command.accepts(&version) => {
-                        resolved = Some(version);
-                    }
+                    Some(Event::Reply(frame)) => self.accept(frame, request, command, relays)?,
                     Some(Event::Finished(result)) => {
                         result?;
-                        if !self.tasks.is_empty() {
+                        if !relays.tasks.is_empty() {
                             return Err("Installation finished with downloads still pending.".into());
                         }
-                        return resolved.ok_or_else(|| "Installation did not return a resolved version.".into());
+                        return self.resolved.take().ok_or_else(|| "Installation did not return a resolved version.".into());
                     }
-                    Some(Event::Reply(_)) => return Err("Invalid installation worker reply.".into()),
                     Some(Event::Disconnected) | None => return Err("Installation worker exited without finishing.".into()),
                 }
             }
         }
     }
+}
 
+impl Relays {
     fn download(
         &mut self,
         request: &Request<Reply>,

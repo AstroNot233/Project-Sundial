@@ -7,7 +7,9 @@ use axlauncher_network_spi::ServiceHost;
 use axlauncher_network_spi::auth::AuthNetwork;
 use axlauncher_spi::credentials::CredentialStore;
 use axlauncher_storage::{DataDir, SystemCredentials};
-use axlauncher_worker::accounts::{AccountKey, Action, Change, Command, Identity, Reply};
+use axlauncher_worker::accounts::{
+    AccountKey, Action, Change, Command, CommittedChange, Identity, Reply,
+};
 use axlauncher_worker::{Cancellation, Responder, serve};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -151,34 +153,69 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
         if !cancel.is_pending() || (!matches!(change, Change::Read) && !cancel.begin_commit()) {
             return reply.send(Reply::Cancelled);
         }
-        let result = match change {
-            Change::Read => Ok(None),
-            Change::CreateLauncher { name } => self.service.create_launcher(&name).map(|()| None),
-            Change::SelectLauncher(id) => self.service.select_launcher(id).map(|()| None),
-            Change::AddOffline { launcher, name, uuid } => self.service.add_offline(launcher, &name, Some(&uuid)).map(|()| None),
-            Change::Select { launcher, id } => self.service.select(launcher, id).map(|()| None),
-            Change::Remove(key) => self.service.remove(key).await.map(|cleared| {
-                (!cleared).then_some("The account was removed. The launcher will retry clearing its system credential.")
-            }),
+        let (committed, notice) = match self.apply(change).await {
+            Ok((committed, notice)) => (committed, notice.map(str::to_owned)),
+            Err(error) => (None, Some(error.to_string())),
         };
-        let notice = match result {
-            Ok(notice) => notice.map(str::to_owned),
-            Err(error) => Some(error.to_string()),
+        self.snapshot(reply, notice, committed).await
+    }
+
+    async fn apply(
+        &self,
+        change: Change,
+    ) -> Result<(Option<CommittedChange>, Option<&'static str>), AccountError> {
+        let committed = match change {
+            Change::Read => None,
+            Change::CreateLauncher { name } => Some(CommittedChange::LauncherCreated(
+                self.service.create_launcher(&name)?,
+            )),
+            Change::SelectLauncher(id) => self
+                .service
+                .select_launcher(id)?
+                .then_some(CommittedChange::LauncherSelected(id)),
+            Change::AddOffline {
+                launcher,
+                name,
+                uuid,
+            } => {
+                let key = self.service.add_offline(launcher, &name, Some(&uuid))?;
+                Some(CommittedChange::OfflineAdded(key))
+            }
+            Change::Select { launcher, id } => {
+                self.service
+                    .select(launcher, id)?
+                    .then_some(CommittedChange::MinecraftSelected {
+                        launcher,
+                        selected: id,
+                    })
+            }
+            Change::Remove(key) => {
+                let cleared = self.service.remove(key).await?;
+                let notice = (!cleared).then_some(
+                    "The account was removed. The launcher will retry clearing its system credential.",
+                );
+                return Ok((Some(CommittedChange::Removed(key)), notice));
+            }
         };
-        self.snapshot(reply, notice).await
+        Ok((committed, None))
     }
 
     async fn snapshot(
         &self,
         reply: Responder<Reply>,
         notice: Option<String>,
+        committed: Option<CommittedChange>,
     ) -> Result<(), String> {
         let snapshot = self
             .service
             .snapshot()
             .await
             .map_err(|error| error.to_string())?;
-        reply.send(Reply::Snapshot { snapshot, notice })
+        reply.send(Reply::Snapshot {
+            snapshot,
+            notice,
+            committed,
+        })
     }
 
     async fn resolve(
