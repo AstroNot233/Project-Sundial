@@ -98,7 +98,7 @@ pub fn run(images: WorkerImages) {
                     .loaded
                     .settings
                     .as_ref()
-                    .map(|settings| settings.launcher_language)
+                    .map(|settings| settings.launcher_language())
                     .unwrap_or_default(),
                 cx,
             );

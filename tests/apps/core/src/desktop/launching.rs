@@ -41,7 +41,7 @@ fn launcher_language_does_not_change_minecraft_language() {
     let mut settings = SettingsData::default();
     assert_eq!(preferred_game_language(Some(&settings)), "en_us");
 
-    settings.launcher_language = axlauncher_state::LauncherLanguage::SimplifiedChinese;
+    settings.set_launcher_language(axlauncher_state::LauncherLanguage::SimplifiedChinese);
     assert_eq!(preferred_game_language(Some(&settings)), "en_us");
 
     settings.default_game_language = "ja_jp".to_owned();

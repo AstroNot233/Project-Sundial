@@ -347,7 +347,7 @@ impl RootView {
         let language = loaded
             .settings
             .as_ref()
-            .map(|settings| settings.launcher_language)
+            .map(|settings| settings.launcher_language())
             .unwrap_or_default();
         self.set_settings(loaded.settings, cx);
         self.apply_launcher_language(language, window, cx);

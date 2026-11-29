@@ -91,7 +91,7 @@ impl RootView {
             return;
         };
         match update_settings(paths.path(DataPath::Root), |data| {
-            data.launcher_language = selected
+            data.set_launcher_language(selected)
         }) {
             Ok(saved) => self.apply_language_save(saved, window, cx),
             Err(error) => {
@@ -129,7 +129,7 @@ impl RootView {
         {
             self.invalidate_inspection();
         }
-        let selected = saved.launcher_language;
+        let selected = saved.launcher_language();
         self.set_settings(Some(saved), cx);
         self.origin = Some(SettingsOrigin::Stored);
         self.environment_feedback.clear();
