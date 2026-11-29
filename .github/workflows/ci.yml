@@ -119,6 +119,12 @@ jobs:
       - name: Run desktop workspace tests
         run: node scripts/desktop.ts exec cargo nextest run --workspace --profile ci --locked --no-tests=fail
 
+      - name: Check event decorator signatures
+        env:
+          CARGO_BUILD_JOBS: '1'
+          CARGO_INCREMENTAL: '0'
+        run: cargo test --locked --profile ci -p axlauncher_event --doc -- --test-threads=1
+
       - name: Exercise embedded worker libraries
         run: node scripts/desktop.ts smoke
 
