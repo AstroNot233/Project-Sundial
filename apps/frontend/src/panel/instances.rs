@@ -3,38 +3,57 @@
 
 //! Profile discovery, selection and desktop actions.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use axlauncher_core::desktop::launching::LaunchJob;
-use axlauncher_core::desktop::memory;
+use axlauncher_core::desktop::{
+    instance_settings::{self, EditCancellation, InstanceHeap, InstanceTarget},
+    launching::LaunchJob,
+};
 use axlauncher_core::domain::memory::MaximumHeap;
-use axlauncher_core::state::profile::{DiscoveredProfile, Profile, ProfileDiscovery, discover};
+use axlauncher_core::state::profile::{DiscoveredProfile, ProfileDiscovery, discover};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, Context, ElementId, GroupBox, Input, IntoElement, Label,
-    Sizable, WeakEntity, Window, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, Input,
+    IntoElement, Label, Sizable, Task, WeakEntity, Window, h_flex, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
+use crate::installations::Installation;
 
 use super::{
     RootView,
     java::{
         InstancePicker,
-        memory::{MemoryScope, open_editor},
+        memory::{MemoryEditorTarget, open_editor},
     },
+    memory_edits::MemoryScope,
 };
 
 mod actions;
+mod folders;
 mod instance_row;
 pub(super) mod launch;
+mod rename;
 
 use instance_row::RowAction;
+
+#[derive(Clone)]
+struct InstanceMemoryEdit {
+    paths: DataDir,
+    scope: MemoryScope,
+    target: Arc<InstanceTarget>,
+    expected: Option<MaximumHeap>,
+}
 
 pub(super) struct InstancesState {
     discovered: ProfileDiscovery,
     selected: Option<PathBuf>,
+    installing: HashSet<PathBuf>,
+    deleting: HashSet<PathBuf>,
+    renaming: HashSet<PathBuf>,
 }
 
 impl InstancesState {
@@ -46,6 +65,9 @@ impl InstancesState {
         Self {
             discovered,
             selected,
+            installing: HashSet::new(),
+            deleting: HashSet::new(),
+            renaming: HashSet::new(),
         }
     }
 
@@ -58,11 +80,7 @@ impl InstancesState {
         self.discovered = discovered;
     }
 
-    pub(super) fn refresh_after_install(
-        &mut self,
-        current: Option<&DataDir>,
-        job: &DataDir,
-    ) -> bool {
+    pub(super) fn refresh_for(&mut self, current: Option<&DataDir>, job: &DataDir) -> bool {
         let instances = job.path(DataPath::Profiles);
         if current.map(|paths| paths.path(DataPath::Profiles)) != Some(instances) {
             return false;
@@ -88,15 +106,24 @@ impl InstancesState {
             .find(|entry| entry.directory == directory)
     }
 
-    pub(super) fn update_profile(&mut self, directory: &Path, profile: Profile) {
-        if let Some(entry) = self
+    fn refresh_heap(
+        &mut self,
+        target: &InstanceTarget,
+        expected: Option<MaximumHeap>,
+        memory: Option<MaximumHeap>,
+    ) -> Result<(), String> {
+        let entry = self
             .discovered
             .instances
             .iter_mut()
-            .find(|entry| entry.directory == directory)
-        {
-            entry.profile = profile;
+            .find(|entry| {
+                entry.directory == target.directory() && entry.profile.id() == target.id()
+            })
+            .ok_or("This instance changed. Reopen the editor to continue.")?;
+        if entry.profile.memory() == expected {
+            entry.profile.apply_heap_snapshot(memory);
         }
+        Ok(())
     }
 }
 
@@ -119,6 +146,10 @@ fn find_previous<'a>(
 }
 
 impl RootView {
+    fn instance_folder_is_busy(&self, directory: &Path) -> bool {
+        self.instances.deleting.contains(directory) || self.instances.renaming.contains(directory)
+    }
+
     pub(crate) fn select_instance(&mut self, directory: PathBuf, cx: &mut Context<'_, Self>) {
         if self.instances.selected.as_ref() == Some(&directory) {
             return;
@@ -145,7 +176,7 @@ impl RootView {
         &self,
         entry: &DiscoveredProfile,
         cx: &mut Context<'_, Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Button> {
         entry.profile.game()?;
         let directory = entry.directory.clone();
         let label = if entry.profile.memory().is_some() {
@@ -163,10 +194,11 @@ impl RootView {
                 &[("name", &entry.profile.instance.name)],
             ))
             .small()
+            .disabled(self.instance_folder_is_busy(&directory))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.open_instance_memory(&directory, window, cx)
             }));
-        Some(h_flex().child(button).into_any_element())
+        Some(button)
     }
 
     fn open_instance_memory(
@@ -175,51 +207,99 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(entry) = self.instances.find(directory) else {
+        let Some((entry, paths)) = self.instances.find(directory).zip(self.paths.clone()) else {
             return;
         };
-        let directory = entry.directory.clone();
-        let id = entry.profile.id().to_owned();
-        let scope = MemoryScope::Instance(entry.profile.instance.name.clone());
+        let target = Arc::new(InstanceTarget::new(entry, &paths));
+        let scope = self.memory_edits.scope();
+        let expected = entry.profile.memory();
         let suggested = self
             .settings
             .as_ref()
             .and_then(|settings| settings.memory().manual_heap())
             .unwrap_or_default();
         let view = cx.weak_entity();
-        open_editor(
+        let edit = InstanceMemoryEdit {
+            paths,
             scope,
-            entry.profile.memory(),
+            target,
+            expected,
+        };
+        open_editor(
+            MemoryEditorTarget::Instance(entry.profile.instance.name.clone()),
+            expected,
             suggested,
             window,
             cx,
-            move |heap, cx| {
-                view.update(cx, |view, cx| view.save_heap(&directory, &id, heap, cx))
-                    .map_err(|error| error.to_string())?
+            move |heap, cancel, cx| {
+                Self::start_instance_memory_edit(view.clone(), edit.clone(), heap, cancel, cx)
             },
         );
     }
 
-    fn save_heap(
+    fn commit_instance_memory_edit(
         &mut self,
-        directory: &Path,
-        id: &str,
+        edit: InstanceMemoryEdit,
         heap: Option<MaximumHeap>,
+        cancel: Arc<EditCancellation>,
         cx: &mut Context<'_, Self>,
-    ) -> Result<(), String> {
-        if self
-            .instances
-            .find(directory)
-            .is_none_or(|entry| entry.profile.id() != id)
+    ) -> Result<Task<Result<(), String>>, String> {
+        let InstanceMemoryEdit {
+            paths,
+            scope,
+            target,
+            expected,
+        } = edit;
+        if self.instance_folder_is_busy(target.directory())
+            || !scope.matches(&self.memory_edits.scope())
+            || self
+                .instances
+                .find(target.directory())
+                .is_none_or(|entry| entry.profile.id() != target.id())
         {
             return Err(tr(cx, "instances.memory.instance-changed").into());
         }
-        let updated =
-            memory::set_instance(directory, id, heap).map_err(|error| error.to_string())?;
-        self.instances.update_profile(directory, updated);
+        let choice = heap.map_or(InstanceHeap::Inherit, |heap| {
+            InstanceHeap::ManualMib(heap.mib())
+        });
+        let selected = target.clone();
+        let edited = target;
+        Ok(self.save_memory(
+            scope,
+            cancel,
+            cx,
+            move |cancel| {
+                instance_settings::set_instance_heap(&paths, &selected, choice, cancel)
+                    .map_err(|error| error.to_string())
+            },
+            move |view, memory, cx| view.apply_instance_memory(&edited, expected, memory, cx),
+        ))
+    }
+
+    fn apply_instance_memory(
+        &mut self,
+        target: &InstanceTarget,
+        expected: Option<MaximumHeap>,
+        memory: Option<MaximumHeap>,
+        cx: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        self.instances.refresh_heap(target, expected, memory)?;
         self.invalidate_inspection();
         cx.notify();
         Ok(())
+    }
+
+    fn start_instance_memory_edit(
+        view: WeakEntity<Self>,
+        edit: InstanceMemoryEdit,
+        heap: Option<MaximumHeap>,
+        cancel: Arc<EditCancellation>,
+        cx: &mut App,
+    ) -> Result<Task<Result<(), String>>, String> {
+        view.update(cx, |view, cx| {
+            view.commit_instance_memory_edit(edit, heap, cancel, cx)
+        })
+        .map_err(|error| error.to_string())?
     }
 
     pub(super) fn render_instances(&self, cx: &mut Context<'_, Self>) -> AnyElement {
@@ -264,26 +344,48 @@ impl RootView {
                             && self.accounts.read(cx).selected().is_none(),
                         |column| column.child(self.offline_player(cx)),
                     )
-                    .children(profiles.instances.iter().map(|entry| {
-                        let selected = self.instances.selected.as_ref() == Some(&entry.directory);
-                        let row = instance_row::row(
-                            entry,
-                            selected,
-                            installations,
-                            self.launches.get(&entry.directory),
-                            self.account_selection_pending(cx)
-                                || self.java_write_pending(entry.profile.id(), cx),
-                            cx,
-                            Self::row_listener(entry.directory.clone(), cx),
-                        );
-                        v_flex()
-                            .gap_2()
-                            .child(row)
-                            .child(InstancePicker::new(self.java.clone(), entry))
-                            .children(self.instance_memory_button(entry, cx))
-                    })),
+                    .children(
+                        profiles
+                            .instances
+                            .iter()
+                            .map(|entry| self.render_instance(entry, installations, cx)),
+                    ),
             )
             .into_any_element()
+    }
+
+    fn render_instance(
+        &self,
+        entry: &DiscoveredProfile,
+        installations: Option<&HashMap<String, Installation>>,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let selected = self.instances.selected.as_ref() == Some(&entry.directory);
+        let row = instance_row::row(
+            entry,
+            selected,
+            installations,
+            self.launches.get(&entry.directory),
+            instance_row::Availability {
+                changing_folder: self.instance_folder_is_busy(&entry.directory),
+                launch_pending: self.account_selection_pending(cx)
+                    || self.java_write_pending(entry.profile.id(), cx),
+            },
+            cx,
+            Self::row_listener(entry.directory.clone(), cx),
+        );
+        v_flex()
+            .gap_2()
+            .child(row)
+            .child(InstancePicker::new(self.java.clone(), entry))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .children(self.instance_memory_button(entry, cx))
+                    .child(self.rename_instance_button(entry, cx))
+                    .children(self.instance_folder_buttons(entry, cx)),
+            )
     }
 
     fn row_listener(

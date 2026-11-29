@@ -40,6 +40,10 @@ SPDX-License-Identifier = "GPL-3.0-only"
 [[annotations]]
 path = [
   "apps/core/lib/**",
+  "apps/core/network/src/metadata.rs",
+  "apps/core/install/src/loader.rs",
+  "apps/core/install/src/prepare.rs",
+  "apps/core/install/src/vanilla.rs",
   "apps/core/spi/download/**",
   "apps/core/spi/network/Cargo.toml",
   "apps/core/spi/network/src/lib.rs",
@@ -47,7 +51,13 @@ path = [
   "platforms/entry.rs",
   "scripts/desktop.ts",
   "tests/apps/core/lib/**",
+  "apps/core/src/desktop/instance_settings.rs",
+  "apps/frontend/src/panel/memory_edits.rs",
+  "tests/apps/core/src/desktop/instance_settings.rs",
+  "tests/apps/core/state/src/profile/update.rs",
+  "tests/apps/frontend/src/panel/memory_edits.rs",
   "tests/tests/embedded_workers.rs",
+  "tests/tests/embedded_workers/**",
   "tests/tests/unsafe_boundaries.rs",
 ]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
@@ -57,8 +67,11 @@ SPDX-License-Identifier = "GPL-3.0-only"
 path = [
   ".agents/docs/filesystem-paths.md",
   "apps/core/storage/layout/**",
+  "apps/core/storage/src/device_user.rs",
+  "tests/apps/core/storage/src/device_user.rs",
   "tests/apps/core/storage/layout/**",
   "tests/apps/frontend/src/panel/instances.rs",
+  "tests/apps/frontend/src/panel/accounts.rs",
   "tests/tests/filesystem_paths.rs",
   "tests/tests/filesystem_paths/rules.rs",
 ]
@@ -76,6 +89,21 @@ SPDX-License-Identifier = "GPL-3.0-only"
 # key=value) or that are matched by exact name in several places.
 [[annotations]]
 path = [".npmrc", ".editorconfig", ".gitattributes", ".gitignore"]
+SPDX-FileCopyrightText = "2026 Axolotl Team"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = [
+  ".env.example",
+  "apps/core/content/src/curseforge.rs",
+  "apps/core/content/src/curseforge/**",
+  "apps/core/spi/src/curseforge.rs",
+  "apps/core/src/desktop/curseforge.rs",
+  "apps/core/src/secrets.rs",
+  "tests/apps/core/content/src/curseforge.rs",
+  "tests/apps/core/src/secrets.rs",
+  "tests/tests/curseforge_secret_boundary.rs",
+]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 

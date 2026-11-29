@@ -1,14 +1,41 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::i18n::tr;
-
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 use axlauncher_modpack::{OptionId, OptionalFile, Pack};
+use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    App, BackgroundExecutor, Checkbox, Disableable, ElementId, Label, SharedString, Window,
+    ActiveTheme, App, BackgroundExecutor, Checkbox, Disableable, ElementId, Entity, Input,
+    InputState, IntoElement, Label, SharedString, Window, v_flex,
 };
+
+use crate::i18n::tr;
+
+pub(super) fn folder_field(
+    input: &Entity<InputState>,
+    disabled: bool,
+    error: Option<&io::Error>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let label = tr(cx, "modpacks.folder-name");
+    v_flex()
+        .gap_1()
+        .child(Label::new(label).text_sm())
+        .child(
+            Input::new(input)
+                .id("modpack-folder-name")
+                .aria_label(label)
+                .disabled(disabled),
+        )
+        .when_some(error, |field, error| {
+            field.child(
+                Label::new(error.to_string())
+                    .text_sm()
+                    .text_color(cx.theme().danger),
+            )
+        })
+}
 
 pub(super) fn data_pack_notice(cx: &App) -> Label {
     Label::new(tr(cx, "modpacks.datapacks"))
@@ -19,6 +46,19 @@ pub(super) fn preview_title(pack: &Pack) -> String {
         return pack.name().into();
     }
     format!("{} · {}", pack.name(), pack.version())
+}
+
+pub(super) fn game_details(pack: &Pack, cx: &App) -> String {
+    let game = pack.game();
+    let loader = game.loader().map_or_else(
+        || tr(cx, "modpacks.vanilla").to_owned(),
+        |(kind, version)| format!("{kind} {version}"),
+    );
+    format!(
+        "{} · Minecraft {} · {loader}",
+        pack.source().label(),
+        game.minecraft()
+    )
 }
 
 pub(super) fn restricted_download_option(

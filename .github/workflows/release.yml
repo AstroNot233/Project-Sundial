@@ -1,9 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Axolotl Team
 # SPDX-License-Identifier: GPL-3.0-only
 
-# Publishes a tag. One job per platform family; Linux is the only one today, and
-# a new platform adds a workflow beside `linux-release.yml` rather than a second
-# build recipe here.
+# Publishes a tag. One job per platform and architecture; a new one adds a
+# workflow call beside the existing pair rather than a second build recipe here.
 
 name: Release
 
@@ -20,33 +19,44 @@ permissions:
   contents: read
 
 jobs:
-  linux:
-    name: Linux
+  linux-x86_64:
+    name: Linux x86_64
     uses: ./.github/workflows/linux-release.yml
     secrets: inherit
+    with:
+      arch: x86_64
+      runner: ubuntu-24.04
+      system: x86_64-linux
+
+  linux-aarch64:
+    name: Linux aarch64
+    uses: ./.github/workflows/linux-release.yml
+    secrets: inherit
+    with:
+      arch: aarch64
+      runner: ubuntu-24.04-arm
+      system: aarch64-linux
+
+  # windows and macos each get a workflow of their own here, and this job list
+  # grows by one line per platform.
 
   publish:
     name: Publish
-    needs: linux
+    needs: [linux-x86_64, linux-aarch64]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       # `--generate-notes` lists the merged pull requests in the release body.
       pull-requests: read
     steps:
-      - name: Download the artifacts
+      - name: Download the packages
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: axlauncher-*-packages
           path: out
           merge-multiple: true
 
-      - name: Keep what a user downloads
-        # The portable tree and the bare legacy binary are inputs to the
-        # packages job; the image and the two native formats are the products.
-        run: |
-          rm -f out/axlauncher-portable-linux-x86_64.tar.zst out/axlauncher
-
-      - name: Checksum the artifacts
+      - name: Checksum the packages
         run: |
           cd out
           sha256sum * > SHA256SUMS

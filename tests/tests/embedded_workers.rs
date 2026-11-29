@@ -4,19 +4,35 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use axlauncher_download_spi::DownloadJob;
 use axlauncher_storage::{DataDir, DataPath, Directory, Document};
-use axlauncher_worker::accounts::{Action, Change, Command, Method, Reply};
+use axlauncher_worker::accounts::{
+    AccountSnapshot, Action, Change, Command, Identity, Method, Reply,
+};
 use axlauncher_worker::downloads::{Route, Transfer};
 use axlauncher_worker::{Event, Images, Request, Service};
 
+#[path = "embedded_workers/installation.rs"]
+mod installation;
+#[path = "embedded_workers/java_discovery.rs"]
+mod java_discovery;
+#[path = "embedded_workers/modrinth.rs"]
+mod modrinth;
+#[path = "embedded_workers/settings.rs"]
+mod settings;
+#[path = "../apps/core/lib/installation/tests/stand_in.rs"]
+mod stand_in;
+
 const DEADLINE: Duration = Duration::from_secs(15);
+static IMAGES: OnceLock<Images> = OnceLock::new();
 
 struct Fixture {
     root: tempfile::TempDir,
     executable: PathBuf,
+    source_executable: PathBuf,
     data: DataDir,
     images: Images,
 }
@@ -26,7 +42,7 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let executable = PathBuf::from(std::env::var_os("AXLAUNCHER_SMOKE_EXE").unwrap());
         let copied = root.path().join(executable.file_name().unwrap());
-        fs::copy(executable, &copied).unwrap();
+        fs::copy(&executable, &copied).unwrap();
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
         let mut data = DataDir::isolated(root.path().join("profile root 雪")).unwrap();
         let temp = root.path().join("unavailable temp directory");
@@ -35,11 +51,18 @@ impl Fixture {
         Self {
             root,
             executable: copied,
+            source_executable: executable,
             data,
-            images: Images::new(
-                image("AXLAUNCHER_DOWNLOAD_IMAGE"),
-                image("AXLAUNCHER_ACCOUNT_IMAGE"),
-            ),
+            images: *IMAGES.get_or_init(|| {
+                Images::new(
+                    image("AXLAUNCHER_DOWNLOAD_IMAGE"),
+                    image("AXLAUNCHER_ACCOUNT_IMAGE"),
+                    image("AXLAUNCHER_JAVA_DISCOVERY_IMAGE"),
+                    image("AXLAUNCHER_INSTANCE_SETTINGS_IMAGE"),
+                    image("AXLAUNCHER_INSTALL_IMAGE"),
+                    image("AXLAUNCHER_MODRINTH_IMAGE"),
+                )
+            }),
         }
     }
 
@@ -87,17 +110,24 @@ fn image(variable: &str) -> &'static [u8] {
 }
 
 fn run<Output>(future: impl Future<Output = Output>) -> Output {
+    run_for(DEADLINE, future)
+}
+
+fn run_for<Output>(limit: Duration, future: impl Future<Output = Output>) -> Output {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .unwrap();
-    runtime.block_on(async { tokio::time::timeout(DEADLINE, future).await.unwrap() })
+    runtime.block_on(async { tokio::time::timeout(limit, future).await.unwrap() })
 }
 
 async fn finish<Reply>(request: &mut Request<Reply>) -> Result<(), String> {
     loop {
         match request.next().await.unwrap() {
             Event::Finished(result) => return result,
+            Event::Disconnected => {
+                return Err("The worker exited before completing the request.".into());
+            }
             Event::Reply(_) => (),
         }
     }
@@ -110,9 +140,14 @@ fn one_executable_loads_accounts_only_on_demand() {
     let worker = fixture.accounts();
     assert!(!fixture.has_extracted_libraries());
     let hold = worker.hold();
+    let empty = account_snapshot(&fixture, &worker);
+    assert!(empty.selected().is_none());
+    assert_eq!(empty.launchers().len(), 1);
+    assert!(empty.launchers().next().unwrap().name().is_none());
     let mut add = fixture.account(
         &worker,
         Action::Change(Change::AddOffline {
+            launcher: empty.launcher(),
             name: "Notch".into(),
             uuid: String::new(),
         }),
@@ -122,6 +157,21 @@ fn one_executable_loads_accounts_only_on_demand() {
     let mut read = fixture.account(&worker, Action::Change(Change::Read));
     assert_eq!(worker.running_id(), Some(pid));
     run(assert_account(&mut read));
+    let selected = account_snapshot(&fixture, &worker).selected_key().unwrap();
+    let mut resolve = fixture.account(
+        &worker,
+        Action::Resolve {
+            key: selected,
+            proxy: None,
+        },
+    );
+    run(async {
+        assert!(matches!(
+            resolve.next().await,
+            Some(Event::Reply(Reply::Identity(Identity::Offline { name }))) if name == "Notch"
+        ));
+        finish(&mut resolve).await.unwrap();
+    });
     drop(hold);
     fixture.wait_for_cleanup();
     assert!(worker.running_id().is_none());
@@ -137,9 +187,11 @@ fn account_worker_never_reuses_sessions_across_data_roots() {
     let fixture = Fixture::new();
     let worker = fixture.accounts();
     let hold = worker.hold();
+    let launcher = account_snapshot(&fixture, &worker).launcher();
     let mut add = fixture.account(
         &worker,
         Action::Change(Change::AddOffline {
+            launcher,
             name: "Notch".into(),
             uuid: String::new(),
         }),
@@ -179,7 +231,7 @@ fn account_worker_never_reuses_sessions_across_data_roots() {
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn mismatched_worker_image_is_refused_and_removed() {
     let fixture = Fixture::new();
-    let wrong = Images::new(b"not the embedded library", b"not the embedded library");
+    let wrong = Images::new(b"", b"not the embedded library", b"", b"", b"", b"");
     let worker = Service::<Reply>::for_executable(wrong.accounts, fixture.executable.clone());
     let request = worker.request(
         &fixture.data,
@@ -209,12 +261,31 @@ async fn assert_account(read: &mut Request<Reply>) {
     finish(read).await.unwrap();
 }
 
+fn account_snapshot(fixture: &Fixture, worker: &Service<Reply>) -> AccountSnapshot {
+    let mut read = fixture.account(worker, Action::Change(Change::Read));
+    run(async {
+        let Some(Event::Reply(Reply::Snapshot {
+            snapshot,
+            notice: None,
+        })) = read.next().await
+        else {
+            panic!("expected account snapshot");
+        };
+        finish(&mut read).await.unwrap();
+        snapshot
+    })
+}
+
 #[test]
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn cancelling_browser_sign_in_releases_the_callback_and_account_worker() {
     let fixture = Fixture::new();
     let worker = fixture.accounts();
+    let launcher = account_snapshot(&fixture, &worker).launcher();
+    let document = Document::Accounts.path(fixture.data.path(DataPath::Root));
+    let before = fs::read(&document).unwrap();
     let action = || Action::Microsoft {
+        launcher,
         method: Method::Browser,
         expected: None,
         proxy: None,
@@ -235,11 +306,7 @@ fn cancelling_browser_sign_in_releases_the_callback_and_account_worker() {
         });
         fixture.wait_for_cleanup();
     }
-    assert!(
-        !Document::Accounts
-            .path(fixture.data.path(DataPath::Root))
-            .exists()
-    );
+    assert_eq!(fs::read(&document).unwrap(), before);
 }
 
 #[test]
@@ -376,6 +443,12 @@ impl Drop for LocalFile {
     }
 }
 
+impl LocalFile {
+    fn finish(&mut self) {
+        let _ = self.release.take().unwrap().send(());
+    }
+}
+
 fn local_file(stall: bool) -> (String, LocalFile) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -393,11 +466,10 @@ fn local_file(stall: bool) -> (String, LocalFile) {
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n")
             .unwrap();
         let _ = sender.send(());
-        if stall {
-            let _ = released.recv_timeout(DEADLINE);
-        } else {
-            stream.write_all(b"abc").unwrap();
+        if stall && released.recv_timeout(DEADLINE).is_err() {
+            return;
         }
+        let _ = stream.write_all(b"abc");
     });
     (
         url,

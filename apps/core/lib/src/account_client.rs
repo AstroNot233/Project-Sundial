@@ -8,7 +8,7 @@ use axlauncher_network_spi::ServiceHost;
 use axlauncher_storage::{DataDir, DataPath};
 
 use crate::accounts::{
-    AccountId, AccountSnapshot, Action, Change, ChoiceId, Command, Identity, Reply, SignInCommit,
+    AccountKey, AccountSnapshot, Action, Change, ChoiceId, Command, Identity, Reply, SignInCommit,
 };
 
 static IMAGE: OnceLock<(Image, Result<PathBuf, String>)> = OnceLock::new();
@@ -102,11 +102,11 @@ impl DesktopAccounts {
 
     pub async fn resolve(
         &self,
-        id: AccountId,
+        key: AccountKey,
         proxy: Option<ServiceHost>,
     ) -> Result<Identity, String> {
         match self
-            .exchange(Action::Resolve { id, proxy }, None, |_| {})
+            .exchange(Action::Resolve { key, proxy }, None, |_| {})
             .await?
         {
             Some(Reply::Identity(identity)) => Ok(identity),
@@ -151,7 +151,7 @@ impl DesktopAccounts {
                 Some(Event::Reply(Reply::Cancelled)) => final_reply = None,
                 Some(Event::Reply(reply)) => final_reply = Some(reply),
                 Some(Event::Finished(result)) => return result.map(|()| final_reply),
-                None => return Err("The account worker closed its reply pipe.".into()),
+                Some(Event::Disconnected) | None => return disconnected(),
             }
         }
     }
@@ -161,4 +161,8 @@ impl Drop for DesktopAccounts {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+fn disconnected<T>() -> Result<T, String> {
+    Err("The account worker exited or sent an invalid reply. Try again.".into())
 }

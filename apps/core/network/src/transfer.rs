@@ -28,7 +28,7 @@ pub(super) async fn open(
     range: Option<RangeRequest<'_>>,
     key: Option<&HeaderValue>,
     connect_failed: impl FnOnce(),
-) -> Result<DownloadResponse<impl DownloadBody>, FetchError> {
+) -> Result<DownloadResponse<ResponseBody>, TransferError> {
     let mut request = client.get(url).header(ACCEPT_ENCODING, "identity");
     if let Some(key) = key {
         request = request.header("x-api-key", key.clone());
@@ -38,7 +38,7 @@ pub(super) async fn open(
     }
     if let Some(RangeRequest { interval, if_range }) = range {
         if interval.start >= interval.end {
-            return Err(FetchError::Fatal("empty byte range".into()));
+            return Err(FetchError::Fatal("empty byte range".into()).into());
         }
         request = request.header(
             RANGE,
@@ -50,7 +50,7 @@ pub(super) async fn open(
     }
     let response = tokio::time::timeout(RESPONSE_TIMEOUT, request.send())
         .await
-        .map_err(|_| FetchError::Retryable("download response timed out".into()))?
+        .map_err(|_| TransferError::Timeout("download response timed out".into()))?
         .map_err(|error| {
             if error.is_connect() {
                 connect_failed();
@@ -64,19 +64,20 @@ pub(super) async fn open(
         None => true,
     };
     if !compatible {
-        return Err(FetchError::Fatal(format!(
-            "unexpected download protocol {received:?}"
-        )));
+        return Err(FetchError::Fatal(format!("unexpected download protocol {received:?}")).into());
     }
-    describe(response).await
+    Ok(describe(response, key.is_some()).await?)
 }
 
-async fn describe(response: Response) -> Result<DownloadResponse<ResponseBody>, FetchError> {
+async fn describe(
+    response: Response,
+    keyed: bool,
+) -> Result<DownloadResponse<ResponseBody>, FetchError> {
     if !matches!(
         response.status(),
         StatusCode::OK | StatusCode::PARTIAL_CONTENT
     ) {
-        return Err(download_error(response).await);
+        return Err(download_error(response, keyed).await);
     }
     let headers = response.headers();
     let range = if response.status() == StatusCode::PARTIAL_CONTENT {
@@ -113,7 +114,7 @@ async fn describe(response: Response) -> Result<DownloadResponse<ResponseBody>, 
     })
 }
 
-async fn download_error(mut response: Response) -> FetchError {
+async fn download_error(mut response: Response, keyed: bool) -> FetchError {
     let status = response.status();
     if is_transient_status(status) {
         let retry_after = response
@@ -128,7 +129,11 @@ async fn download_error(mut response: Response) -> FetchError {
     }
     FetchError::Rejected {
         status: status.as_u16(),
-        body: rejection_excerpt(&mut response).await,
+        body: if keyed {
+            Vec::new()
+        } else {
+            rejection_excerpt(&mut response).await
+        },
     }
 }
 
@@ -162,7 +167,7 @@ async fn read_excerpt(response: &mut Response, excerpt: &mut Vec<u8>) {
     }
 }
 
-fn retry_delay(value: &str, now: SystemTime) -> Option<Duration> {
+pub(super) fn retry_delay(value: &str, now: SystemTime) -> Option<Duration> {
     let value = value.trim();
     if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
         return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));
@@ -207,25 +212,67 @@ fn parse_range(value: &str) -> Option<ResponseRange> {
     })
 }
 
-struct ResponseBody {
+pub(super) struct ResponseBody {
     response: Response,
     timeout: Duration,
 }
 
 impl DownloadBody for ResponseBody {
     async fn next_chunk(&mut self) -> Result<Option<Bytes>, FetchError> {
+        Ok(self.read().await?)
+    }
+}
+
+impl ResponseBody {
+    pub(super) async fn read(&mut self) -> Result<Option<Bytes>, TransferError> {
         tokio::time::timeout(self.timeout, self.response.chunk())
             .await
-            .map_err(|_| FetchError::Retryable("download body read timed out".into()))?
+            .map_err(|_| TransferError::Timeout("download body read timed out".into()))?
             .map_err(request_error)
     }
 }
 
-fn request_error(error: reqwest::Error) -> FetchError {
-    if error.is_builder() || error.is_redirect() {
-        FetchError::Fatal(error.without_url().to_string())
+pub(super) enum TransferError {
+    Fetch(FetchError),
+    Redirect(String),
+    Timeout(String),
+}
+
+impl From<FetchError> for TransferError {
+    fn from(error: FetchError) -> Self {
+        Self::Fetch(error)
+    }
+}
+
+impl From<TransferError> for FetchError {
+    fn from(error: TransferError) -> Self {
+        match error {
+            TransferError::Fetch(error) => error,
+            TransferError::Redirect(detail) => Self::Fatal(detail),
+            TransferError::Timeout(detail) => Self::Retryable(detail),
+        }
+    }
+}
+
+fn request_error(error: reqwest::Error) -> TransferError {
+    use std::error::Error as _;
+    use std::fmt::Write as _;
+
+    let error = error.without_url();
+    let mut detail = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        let _ = write!(detail, ": {error}");
+        cause = error.source();
+    }
+    if error.is_redirect() {
+        TransferError::Redirect(detail)
+    } else if error.is_timeout() {
+        TransferError::Timeout(detail)
+    } else if error.is_builder() {
+        FetchError::Fatal(detail).into()
     } else {
-        FetchError::Retryable(error.without_url().to_string())
+        FetchError::Retryable(detail).into()
     }
 }
 

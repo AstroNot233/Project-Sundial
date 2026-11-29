@@ -39,6 +39,19 @@ Changing app data also changes paths derived from it, including the default
 instance directory. Cache and scratch defaults follow app data only in
 isolated mode; otherwise they keep their platform defaults.
 
+The account document uses the active app data root, including in portable
+packaging. The account worker scopes records to the current device and OS
+principal; moving a data directory does not move that principal's saved
+accounts or system credentials to another machine or user.
+
+The worker keeps a device-user binding in `AXLauncher/device-users` under
+the platform's local user configuration directory, independent of
+`AXLAUNCHER_DATA_DIR`. It prefers the OS-derived device-user digest. When
+the machine ID is unavailable, it reuses the existing binding or creates
+a random installation namespace. An installation namespace stays stable
+when the native ID becomes available, then binds to that ID. A different
+native ID cannot claim an already-bound installation namespace.
+
 ## Layout and filesystem operations
 
 - Use `DataDir::game()` for the shared Minecraft tree, including the cache
@@ -57,7 +70,10 @@ isolated mode; otherwise they keep their platform defaults.
 - Use `Document` for writer coordination and paths of transactional documents,
   and `ManagedFile` for other fixed file locations. Acquire game-tree and
   native extraction locks through `GameDir::lock`, never by opening a lock
-  file at the call site.
+  file at the call site. `Document::Profile` stores a separate lock for each
+  instance directory in a `.profile-lock-*` file beside the instance. Keep
+  lock files in place so concurrent writers to a restored instance acquire the
+  same lock.
 - Create disposable scratch space through storage. Keep atomic writes,
   download staging, and profile publication beside the destination when they
   rely on a rename. The application scratch root is not a substitute for
@@ -85,7 +101,7 @@ in the workspace CI test matrix. Fixtures in `tests/` may use literal paths.
 
 Keep exceptions local to a source file, function, and literal, and explain
 why the path cannot use a storage API. The current exceptions cover JDK and
-Minecraft save formats, the modpack build script's repository `.env`,
+Minecraft save formats, the application secret resolver's launch-directory `.env*`,
 filenames private to the standalone converter's generated scratch directory,
 and Linux's `/proc/self/exe` process reference for spawning embedded workers.
 The check is not a dataflow analyzer; review indirect path assembly against

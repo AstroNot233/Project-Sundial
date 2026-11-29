@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_storage::Document;
+use axlauncher_storage::{Document, instance_move_is_active};
 
 use super::{Profile, SCHEMA_VERSION, invalid, is_link, read};
 
@@ -127,7 +127,14 @@ fn discover_entry(entry: fs::DirEntry) -> Result<Option<DiscoveredProfile>, Disc
     if !metadata.is_dir() || is_link(&metadata) {
         return Ok(None);
     }
-    Ok(read(&directory)?.map(|profile| DiscoveredProfile { directory, profile }))
+    let profile = read(&directory);
+    if instance_move_is_active(&directory).map_err(|source| DiscoveryError::Read {
+        path: directory.clone(),
+        source,
+    })? {
+        return Ok(None);
+    }
+    Ok(profile?.map(|profile| DiscoveredProfile { directory, profile }))
 }
 
 fn report_duplicate_ids(instances: &[DiscoveredProfile], issues: &mut Vec<DiscoveryError>) {

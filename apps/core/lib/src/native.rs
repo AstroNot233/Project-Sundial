@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-use axlauncher_storage::{DataDir, ScratchSpace, WorkerLibrary};
+use axlauncher_storage::{DataDir, ScratchSpace, WorkerLibrary, sanitize_child_environment};
 
 pub(crate) const WORKER_ARGUMENT: &str = "--axlauncher-worker";
 
@@ -19,6 +19,10 @@ impl Image {
         let symbol: &[u8] = match kind {
             WorkerLibrary::Downloads => b"axlauncher_downloads_v1\0",
             WorkerLibrary::Accounts => b"axlauncher_accounts_v1\0",
+            WorkerLibrary::JavaDiscovery => b"axlauncher_java_discovery_v1\0",
+            WorkerLibrary::InstanceSettings => b"axlauncher_instance_settings_v1\0",
+            WorkerLibrary::Install => b"axlauncher_install_v1\0",
+            WorkerLibrary::Modrinth => b"axlauncher_modrinth_v1\0",
         };
         Self {
             kind,
@@ -29,6 +33,10 @@ impl Image {
 
     pub(crate) fn matches(self, kind: &OsStr) -> bool {
         kind == self.kind.name()
+    }
+
+    pub(super) fn contains_writers(self) -> bool {
+        matches!(self.kind, WorkerLibrary::Install)
     }
 
     pub(super) fn extract(self, data: &DataDir) -> io::Result<(tempfile::TempDir, PathBuf)> {
@@ -52,8 +60,12 @@ impl Image {
             use std::os::windows::process::CommandExt;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        command
-            .env_remove("CURSEFORGE_API_KEY")
+        #[cfg(unix)]
+        if self.contains_writers() {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        sanitize_child_environment(&mut command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
