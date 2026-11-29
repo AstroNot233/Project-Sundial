@@ -14,10 +14,10 @@ use axlauncher_core::network_spi::ServiceHost;
 use axlauncher_core::state::{SettingsData, SettingsOrigin, ThemeChoice};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
-use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
+use axlauncher_ui::{Context, Entity, InputEvent, InputState, Task, Window};
 
 use crate::content_debug::ContentDebug;
-use crate::event_subscriptions::EventSubscription;
+use crate::event_subscriptions::PanelSubscriptions;
 use crate::i18n::tr;
 use crate::installations::Installation;
 use crate::launches::Launch;
@@ -64,7 +64,9 @@ pub(crate) struct RootView {
     environment_feedback: environment::EnvironmentFeedback,
     language_picker: environment::LanguagePicker,
     activity: activity::ActivityLog,
-    _account_events: [EventSubscription; 2],
+    account_events: PanelSubscriptions,
+    install_watchers: HashMap<PathBuf, Task<()>>,
+    launch_watchers: HashMap<PathBuf, Task<()>>,
 }
 
 impl RootView {
@@ -94,7 +96,6 @@ impl RootView {
         let accounts =
             Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);
         let java = Self::new_java_panel(loaded.paths.clone(), events.clone(), cx);
-        let account_events = Self::subscribe_to_accounts(&events, cx);
         let mut view = Self {
             page: shell::Page::Home,
             sidebar_collapsed: false,
@@ -122,13 +123,20 @@ impl RootView {
             environment_feedback: environment::EnvironmentFeedback::default(),
             language_picker: Self::new_language_picker(window, cx),
             activity: activity::ActivityLog::new(),
-            _account_events: account_events,
+            account_events: PanelSubscriptions::default(),
+            install_watchers: HashMap::new(),
+            launch_watchers: HashMap::new(),
         };
 
-        view.bind_instance_events(cx);
+        view.bind_events(cx);
         view.record_loaded_selection(None);
         view.record_data_root();
         view
+    }
+
+    fn bind_events(&mut self, cx: &mut Context<'_, Self>) {
+        self.bind_account_events(cx);
+        self.bind_instance_events(cx);
     }
 
     fn data_root_text(paths: Option<&DataDir>) -> String {
@@ -358,6 +366,11 @@ impl RootView {
             .then(|| self.selected_instance_id())
             .flatten();
         self.paths = loaded.paths;
+        if !same_data {
+            self.install_watchers.clear();
+            self.launch_watchers.clear();
+            self.bind_account_events(cx);
+        }
         self.bind_instance_events(cx);
         self.modpack
             .update(cx, |view, cx| view.set_enabled(self.paths.is_some(), cx));

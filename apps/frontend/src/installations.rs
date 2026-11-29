@@ -15,12 +15,12 @@ use axlauncher_core::desktop::{
 };
 use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
 use axlauncher_core::storage::DataDir;
-use axlauncher_ui::{AppContext, Task};
+use axlauncher_ui::AppContext;
 use tokio::sync::mpsc;
 
 use crate::i18n::tr;
 
-use crate::event_subscriptions::{subscribe_event, subscribe_lossy};
+use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_latest};
 use crate::installation_progress::state_message;
 
 pub(crate) enum Installation {
@@ -53,7 +53,7 @@ pub(crate) fn start(
     let request = InstallRequest::new(&paths, target, options, &observation.events)?
         .with_retry(observation.retry)
         .with_profile(observation.profile.as_deref());
-    let updates = subscribe_lossy::<InstallEvent>(
+    let updates = subscribe_latest::<InstallEvent>(
         &observation.events,
         request.scope(),
         "profile-install-progress",
@@ -65,6 +65,7 @@ pub(crate) fn start(
     );
     let task_directory = directory.clone();
     let task = cx.background_spawn(async move { request.install(&task_directory, |_| {}) });
+    task.detach();
     Ok(InstallationJob {
         key,
         directory,
@@ -72,7 +73,6 @@ pub(crate) fn start(
         paths,
         game_root,
         updates,
-        task,
         terminal,
     })
 }
@@ -100,11 +100,7 @@ pub(crate) struct InstallationJob {
     pub(crate) is_loader: bool,
     pub(crate) paths: DataDir,
     pub(crate) game_root: PathBuf,
-    pub(crate) updates: (
-        ScopedRegistration,
-        mpsc::Receiver<EventEnvelope<InstallEvent>>,
-    ),
-    pub(crate) task: Task<Result<Option<String>, String>>,
+    pub(crate) updates: LatestSubscription<EventEnvelope<InstallEvent>>,
     pub(crate) terminal: (
         ScopedRegistration,
         mpsc::Receiver<EventEnvelope<InstallTerminal>>,

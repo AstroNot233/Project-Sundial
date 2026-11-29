@@ -11,51 +11,49 @@ use axlauncher_core::event::{EventEnvelope, EventOrigin, EventScope};
 use axlauncher_ui::Context;
 
 use super::RootView;
-use crate::event_subscriptions::{EventSubscription, subscribe_mapped};
+use crate::event_subscriptions::PanelSubscriptions;
 
 type Projection = (EventScope, InstanceCommit, Option<InstanceSelectionSlot>);
 
 pub(super) struct InstanceSubscriptions {
-    scope: EventScope,
-    _committed: EventSubscription,
-    _selection: EventSubscription,
+    pub(super) scope: EventScope,
+    _subscriptions: PanelSubscriptions,
 }
 
 impl RootView {
     pub(in crate::panel) fn bind_instance_events(&mut self, cx: &mut Context<'_, Self>) {
-        let current = self.desktop_instances().map(|service| service.scope());
-        if current
-            == self
-                .instances
-                .subscriptions
-                .as_ref()
-                .map(|events| events.scope)
+        let Some(service) = self.desktop_instances() else {
+            self.instances.subscriptions = None;
+            return;
+        };
+        if self
+            .instances
+            .subscriptions
+            .as_ref()
+            .is_some_and(|subscriptions| subscriptions.scope == service.scope())
         {
             return;
         }
-        self.instances.subscriptions = self.desktop_instances().map(|service| {
-            self.instances.last_commit = 0;
-            self.instances.selected_after = service.revision();
-            InstanceSubscriptions {
-                scope: service.scope(),
-                _committed: EventSubscription::from_channel(
-                    subscribe_mapped(
-                        &self.events,
-                        service.scope(),
-                        "instance-view-commit",
-                        project,
-                    ),
-                    Self::instance_committed,
-                    cx,
-                ),
-                _selection: EventSubscription::new(
-                    &self.events,
-                    service.scope(),
-                    "instance-view-selection",
-                    Self::instance_session_applied,
-                    cx,
-                ),
-            }
+        self.instances.last_commit = 0;
+        self.instances.selected_after = service.revision();
+        let events = self.events.clone();
+        let mut subscriptions = PanelSubscriptions::new(service.scope());
+        subscriptions.subscribe_mapped(
+            &events,
+            "instance-view-commit",
+            project,
+            Self::instance_committed,
+            cx,
+        );
+        subscriptions.subscribe(
+            &events,
+            "instance-view-selection",
+            Self::instance_session_applied,
+            cx,
+        );
+        self.instances.subscriptions = Some(InstanceSubscriptions {
+            scope: service.scope(),
+            _subscriptions: subscriptions,
         });
     }
 

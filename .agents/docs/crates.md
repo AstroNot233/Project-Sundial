@@ -28,7 +28,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Java runtimes and game processes | `java_discovery` enumerates system-wide candidates from storage's roots and registry results. `launch` validates paths, selects Java and provides `ProcessLauncher`. `state` owns the Java catalog. | Use `core::desktop::java` to list or discover runtimes. Resolve a runtime through `Java::executable`. Pass the prepared `LaunchCommand` to `Launcher::launch`. |
 | Event output | `telemetry` implements the event sink. | Call `Telemetry::record(Event)`. Command metrics belong to `observability`. |
 | In-process lifecycle dispatch | `event` owns typed envelopes, scoped queues, callbacks and dispatch diagnostics. Core owns the desktop event context and publishes application events. | Use `core::desktop::events` for application composition and `core::event` for linked and scoped registrations. Telemetry remains the output sink. |
-| Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and passes directory changes to storage. | Frontend code imports components through `axlauncher_ui` and calls system APIs through `core`. Platform shells call `frontend::run`. |
+| Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and owns panel-scoped event subscriptions. | Frontend code imports components through `axlauncher_ui`, calls system APIs through `core`, and keeps each panel's event handles in its `PanelSubscriptions` owner. Platform shells call `frontend::run`. |
 | Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | The [modpack service](../../apps/frontend/src/modpacks/service.rs) invokes the built-in plugin with a catalog capability and executes its credential-free plan through the existing system APIs. Core observes publication of the staged profile after State makes it discoverable. The service accepts a progress callback. The desktop view owns subscriptions and presentation. |
 
 The frontend passes a `DataDir` snapshot to desktop workers. Instance discovery
@@ -359,6 +359,34 @@ Launch payloads carry only the attempt identity, state and a bounded failure
 reason, never a session or account credential. The post-launch account refresh
 continues through `LaunchAccountSettled`; the view projects launch state from
 the same typed event stream.
+
+## Panel subscriptions
+
+Each panel owns one `frontend::event_subscriptions::PanelSubscriptions` value.
+Subscriptions are created while the panel is constructed or after its data
+root scope changes, never from `render`. Rebinding to a different scope or
+resetting the owner drops the previous generation before the next one starts;
+dropping the panel drops every subscription and its foreground projection.
+Registration labels make repeated binding idempotent. A panel subscribes only
+to the exact scope it displays, so one window or data root cannot receive
+another scope's account, instance, install or launch events. A stale envelope
+that was already queued is checked against the current scope before it changes
+panel state.
+
+Repeating progress and snapshot notifications use a latest-value mailbox.
+The dispatch post-hook replaces the newest sample instead of growing a queue,
+so a slow panel redraws once with the newest state and never delays dispatch.
+Ordered committed state keeps its bounded channel and treats overflow as a
+consistency failure. Request terminals keep a separate one-slot reliable
+channel, and the view consumes the latest progress sample before applying the
+terminal outcome, so coalescing cannot hide completion. Loading, empty, error
+and retry state stay in the panel that owns the request.
+
+The download diagnostics rate sample and the modpack pack-progress callback
+remain request-local: no desktop event carries transfer statistics or pack
+planning progress, so neither duplicates an event path. Worker lifecycle
+observations stay host-only and use the same exact-scope subscription
+mechanism when a worker surface needs them.
 
 ## Proposing a boundary change
 

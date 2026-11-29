@@ -106,10 +106,11 @@ impl RootView {
             Installation::Running(InstallState::Preparing),
             cx,
         );
-        cx.spawn(async move |view, cx| {
+        self.install_watchers.retain(|_, task| !task.is_ready());
+        let watcher = cx.spawn(async move |view, cx| {
             let _ = Self::watch_installation(job, view, cx).await;
-        })
-        .detach();
+        });
+        self.install_watchers.insert(directory.to_owned(), watcher);
     }
 
     fn observe_installation(
@@ -141,14 +142,18 @@ impl RootView {
             is_loader,
             paths,
             game_root,
-            updates: (_progress, mut updates),
-            task,
+            mut updates,
             terminal: (_registration, mut terminal),
         } = job;
         loop {
             tokio::select! {
-                event = updates.recv() => {
-                    let event = event?;
+                changed = updates.changed() => {
+                    if !changed {
+                        return None;
+                    }
+                    let Some(event) = updates.latest() else {
+                        continue;
+                    };
                     Self::show_installation_progress(
                         &view,
                         &game_root,
@@ -159,7 +164,7 @@ impl RootView {
                 }
                 terminal = terminal.recv() => {
                     let terminal = terminal.expect("live install completion subscription");
-                    while let Ok(event) = updates.try_recv() {
+                    if let Some(event) = updates.try_latest() {
                         Self::show_installation_progress(
                             &view,
                             &game_root,
@@ -168,7 +173,6 @@ impl RootView {
                             cx,
                         )?;
                     }
-                    let _ = task.await;
                     return view.update(cx, |view, cx| {
                         view.finish_installation(
                             &paths,
@@ -325,8 +329,9 @@ impl RootView {
                 return;
             }
         };
-        cx.spawn(async move |view, cx| Self::watch_launch(launch, view, cx).await)
-            .detach();
+        self.launch_watchers.retain(|_, task| !task.is_ready());
+        let watcher = cx.spawn(async move |view, cx| Self::watch_launch(launch, view, cx).await);
+        self.launch_watchers.insert(directory.to_owned(), watcher);
     }
 
     /// Follows a started launch until it settles, reporting as the row expects.
@@ -342,15 +347,17 @@ impl RootView {
             game_root,
             directory,
             version,
-            updates: (_progress_registration, mut updates),
+            mut updates,
             terminal: (_terminal_registration, mut terminal),
-            task,
         } = launch;
         loop {
             tokio::select! {
-                event = updates.recv() => {
-                    let Some(event) = event else {
+                changed = updates.changed() => {
+                    if !changed {
                         return;
+                    }
+                    let Some(event) = updates.latest() else {
+                        continue;
                     };
                     let launch = status(event.payload().state);
                     if view
@@ -366,7 +373,7 @@ impl RootView {
                     let Some(event) = event else {
                         return;
                     };
-                    while let Ok(event) = updates.try_recv() {
+                    if let Some(event) = updates.try_latest() {
                         let _ = view.update(cx, |view, cx| {
                             view.set_launch(
                                 &directory,
@@ -376,7 +383,6 @@ impl RootView {
                             )
                         });
                     }
-                    let _ = task.await;
                     let _ = view.update(cx, |view, cx| {
                         view.apply_launch_terminal(&game_root, &directory, &version, event, cx)
                     });

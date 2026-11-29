@@ -50,14 +50,12 @@ impl AccountsPanel {
             expected,
             proxy: self.proxy.clone(),
         };
-        let cancel = commit.clone();
         let Some(task) = self.run_account_task(
             async move { run(&worker, request, &sender, &commit).await },
             cx,
         ) else {
             return;
         };
-        self.observe_sign_in_commit(cancel, cx);
         self.login = Some(Attempt {
             stage: Stage::Starting,
             cancellation,
