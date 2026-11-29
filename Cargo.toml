@@ -54,7 +54,7 @@ license = "GPL-3.0-only"
 
 [workspace.dependencies]
 atomicwrites = "0.4.4"
-dirs = "6"
+dirs = "7"
 embed-resource = "3.0.12"
 # gpui-kit 0.10.0 一揽子锁定 GPUI 家族（gpui-pre 0.3.12 快照、gpui-base、
 # gpui-component 与 Lucide 资源），是 Zed crates/gpui 的长期跟进快照。
@@ -68,7 +68,7 @@ markup5ever_rcdom = "0.3"
 proc-macro2 = "1.0.107"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-syn = "2.0.119"
+syn = "3.0.10"
 
 async-lock = "3.4.2"
 fastrand = "2.5.0"
@@ -82,7 +82,7 @@ bytes = "1.12.2"
 unicode-normalization = "0.1.25"
 
 hex = "0.4.3"
-md-5 = "0.10.6"
+md-5 = "0.11.0"
 # Hashing and identity: downloads, library verification, mod fingerprints.
 sha1_smol = "1.0.1"
 sha2 = "0.11.1"
@@ -91,7 +91,7 @@ xz2 = "0.1.7"
 # Archives: native extraction and modpack distribution inputs.
 zip = { version = "9.8.1", default-features = false }
 
-quick-xml = "0.41.0"
+quick-xml = "0.42.0"
 
 dunce = "1.0.5"
 objc2-foundation = { version = "0.3.2", default-features = false }
@@ -106,7 +106,7 @@ httpdate = "1.0.3"
 hyper = "1"
 hyper-util = "0.1"
 libc = "0.2.191"
-libloading = "0.8.9"
+libloading = "0.9.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls", "stream"] }
 resvg = { version = "0.46.0", default-features = false, features = ["system-fonts", "text"] }
 roxmltree = "0.21.2"
@@ -146,7 +146,7 @@ axlauncher_worker = { path = "apps/core/lib" }
 sysinfo = { version = "0.31.4", default-features = false }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde-well-known"] }
-windows-registry = "0.6.1"
+windows-registry = "0.100.0"
 windows-sys = "0.61.2"
 
 # Deliberately absent, with the reason, so a later reader does not add them by
