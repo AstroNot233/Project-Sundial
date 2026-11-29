@@ -6,18 +6,19 @@
 
 { lib }:
 let
-  src = lib.fileset.toSource {
-    root = ../.;
-    fileset = lib.fileset.unions [
-      ../Cargo.lock
-      ../.cargo/config.toml
-      # apps/ui embeds the window icon with include_bytes!.
-      ../packaging/icons
-      ../apps/ui/content-render/assets
-      ../apps/frontend/locales
-      (lib.fileset.fileFilter (file: file.name == "Cargo.toml") ../.)
-      (lib.fileset.fileFilter (file: file.hasExt "rs") ../.)
-    ];
+  filters = import ./fileFilters.nix;
+  root = ../.;
+  # `builtins.match` anchors the pattern, so a path is admitted when a pattern
+  # matches the whole relative path.
+  matched = relative: patterns: lib.any (pattern: builtins.match pattern relative != null) patterns;
+  src = lib.sources.cleanSourceWith {
+    src = root;
+    filter =
+      path: type:
+      let
+        relative = lib.removePrefix "${toString root}/" (toString path);
+      in
+      !(matched relative filters.deny) && (type == "directory" || matched relative filters.allow);
   };
 
   # Read the workspace manifest from the tree, not from the filtered source:
