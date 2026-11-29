@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use syn::visit::{self, Visit};
-use syn::{Attribute, Signature};
+use syn::{Attribute, Safety, Signature};
 
 const NATIVE: &str = "apps/core/lib/src/native.rs";
 const EXPORTS: &[(&str, &str)] = &[
@@ -38,6 +38,17 @@ fn unsafe_is_local_to_the_embedded_library_boundary() {
     for directory in ["apps", "platforms", "tools"] {
         scan(root, &root.join(directory));
     }
+}
+
+#[test]
+#[should_panic(expected = "unexpected unsafe signature")]
+fn rejects_an_unsafe_function_signature() {
+    let syntax = syn::parse_file("unsafe fn forbidden() {}").unwrap();
+    Boundary {
+        file: "fixture.rs",
+        function: None,
+    }
+    .visit_file(&syntax);
 }
 
 fn scan(root: &Path, directory: &Path) {
@@ -138,7 +149,7 @@ impl<'ast> Visit<'ast> for Boundary<'_> {
 
     fn visit_signature(&mut self, signature: &'ast Signature) {
         assert!(
-            signature.unsafety.is_none(),
+            !matches!(signature.safety, Safety::Unsafe(_)),
             "unexpected unsafe signature in {}",
             self.file
         );

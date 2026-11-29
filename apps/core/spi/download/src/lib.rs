@@ -82,7 +82,6 @@ impl ExtraDigest {
                 (hash[..32] == prefix && hash[32..] == suffix, "SHA-512")
             }
             Self::Md5(expected) => {
-                use md5::Digest as _;
                 let mut digest = md5::Md5::new();
                 hash(input, |bytes| digest.update(bytes))?;
                 (digest.finalize()[..] == expected, "MD5")
