@@ -11,7 +11,7 @@ use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Context};
 
 use super::{JavaEvent, JavaPanel};
-use crate::event_subscriptions::subscribe;
+use crate::event_subscriptions::subscribe_event;
 
 pub(super) enum Activity {
     Loading,
@@ -126,11 +126,10 @@ impl JavaPanel {
                 return;
             }
         };
-        let (registration, mut settled) = subscribe(
+        let (registration, mut settled) = subscribe_event::<JavaRequestSettled>(
             &self.events,
-            completion.scope(),
+            completion.id(),
             "java-request-settled",
-            |_: &JavaRequestSettled| true,
         );
         if refreshing {
             cx.emit(JavaEvent::RefreshStarted);

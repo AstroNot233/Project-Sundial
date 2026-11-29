@@ -11,11 +11,11 @@ use axlauncher_event::{
 use super::*;
 use crate::desktop::{
     events::DesktopLifecycle,
-    instances::{InstanceCommitted, InstanceCreation},
+    instances::{InstanceCommit, InstanceCommitted, InstanceCreation},
     java,
 };
 
-struct Commits(mpsc::Sender<InstanceCommitted>);
+struct Commits(mpsc::Sender<InstanceCommit>);
 
 impl PostHook<InstanceCommitted> for Commits {
     async fn after(
@@ -23,7 +23,7 @@ impl PostHook<InstanceCommitted> for Commits {
         event: &EventEnvelope<InstanceCommitted>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        self.0.send(*event.payload()).unwrap();
+        self.0.send(event.payload().commit()).unwrap();
         Ok(())
     }
 }
@@ -72,7 +72,7 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
             2,
             InstanceChange::Renamed {
                 display_name_changed: true,
-                folder_moved: false,
+                folder: None,
             },
         ),
         (3, InstanceChange::HeapChanged(MaximumHeap::new(2048))),
@@ -83,6 +83,58 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
         assert_eq!(event.change(), expected);
     }
     assert!(updates.try_recv().is_err());
+}
+
+#[test]
+fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
+    let root = tempfile::tempdir().unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let instances = DesktopInstances::new(data.clone(), &events);
+    let (sender, updates) = mpsc::channel();
+    let _observation = events
+        .register(
+            instances.scope(),
+            Registration::post_hook(
+                CallbackOptions::new("instance-unchanged-test", 0, DEADLINE),
+                Commits(sender),
+            ),
+        )
+        .unwrap();
+    instances
+        .create("Original", profile::Game::new("1.21.11"))
+        .unwrap();
+    assert_eq!(
+        updates.recv_timeout(DEADLINE).unwrap().change(),
+        InstanceChange::Created(InstanceCreation::New)
+    );
+    let discovery = profile::discover(data.path(DataPath::Profiles));
+    let target = InstanceTarget::new(&discovery.instances[0], &data);
+    commit_name(
+        &instances,
+        &target,
+        &target.name,
+        &EditCancellation::default(),
+    )
+    .unwrap();
+    commit_heap(
+        &instances,
+        &target,
+        target.heap,
+        &EditCancellation::default(),
+    )
+    .unwrap();
+    assert!(updates.try_recv().is_err());
+
+    commit_name(&instances, &target, "Renamed", &EditCancellation::default()).unwrap();
+    assert_eq!(
+        updates.recv_timeout(DEADLINE).unwrap().change(),
+        InstanceChange::Renamed {
+            display_name_changed: true,
+            folder: None,
+        }
+    );
 }
 
 fn concurrent_rename(

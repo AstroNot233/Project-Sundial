@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use axlauncher_event::{EventScope, Reservation, ReserveError};
+use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
 use axlauncher_install::prepare::Progress;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
@@ -19,7 +19,9 @@ mod observe;
 
 pub use axlauncher_worker::Cancellation as InstallCancellation;
 use observe::Observation;
-pub use observe::{InstallEvent, InstallPurpose, InstallRetry, InstallState};
+pub use observe::{
+    InstallEvent, InstallOutcome, InstallPurpose, InstallRetry, InstallState, InstallTerminal,
+};
 
 /// What a profile asks to install, independent of the version ID produced by a loader.
 pub struct InstallTarget(worker::Target);
@@ -100,7 +102,7 @@ impl InstallRequest {
             target,
             options,
             events: events.clone(),
-            terminal: events.try_reserve(scope)?,
+            terminal: events.try_reserve(EventScope::System)?,
             cancellation: InstallCancellation::default(),
             scope,
             profile: None,
@@ -120,6 +122,10 @@ impl InstallRequest {
 
     pub fn scope(&self) -> EventScope {
         self.scope
+    }
+
+    pub fn terminal_id(&self) -> EventId {
+        self.terminal.id()
     }
 
     pub fn with_profile(mut self, id: Option<&str>) -> Self {

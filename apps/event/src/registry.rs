@@ -2,7 +2,7 @@ use std::any::TypeId;
 use std::cmp::Reverse;
 use std::sync::{Arc, Mutex, Weak};
 
-use crate::contract::{EventScope, ScopeFilter};
+use crate::contract::{EventId, EventScope, ScopeFilter};
 use crate::diagnostics::CallbackStage;
 use crate::registration::{CallbackOptions, Registration, RegistrationKey};
 
@@ -24,6 +24,7 @@ pub enum RegistrationError {
 pub struct ScopedRegistration {
     registry: Weak<Mutex<Registry>>,
     scope: ScopeFilter,
+    event: Option<EventId>,
     key: RegistrationKey,
 }
 
@@ -33,7 +34,7 @@ impl Drop for ScopedRegistration {
             let removed = registry
                 .lock()
                 .expect("registry mutex")
-                .remove(self.scope, self.key);
+                .remove(self.scope, self.event, self.key);
             drop(removed);
         }
     }
@@ -67,6 +68,7 @@ inventory::collect!(InventoryEntry);
 
 struct ScopedCallback {
     scope: ScopeFilter,
+    event: Option<EventId>,
     registration: Arc<Registration>,
 }
 
@@ -81,7 +83,7 @@ impl Registry {
         let mut entries: Vec<_> = inventory::iter::<InventoryEntry>.into_iter().collect();
         entries.sort_unstable_by_key(|entry| (entry.location, entry.options.id));
         for entry in entries {
-            registry.insert(entry.scope, &Arc::new((entry.create)(entry.options)))?;
+            registry.insert(entry.scope, None, &Arc::new((entry.create)(entry.options)))?;
         }
         Ok(registry)
     }
@@ -89,6 +91,7 @@ impl Registry {
     pub(crate) fn register(
         registry: &Arc<Mutex<Self>>,
         scope: EventScope,
+        event: Option<EventId>,
         registration: Registration,
     ) -> Result<ScopedRegistration, RegistrationError> {
         let scope = ScopeFilter::Exact(scope);
@@ -96,10 +99,11 @@ impl Registry {
         registry
             .lock()
             .expect("registry mutex")
-            .insert(scope, &registration)?;
+            .insert(scope, event, &registration)?;
         Ok(ScopedRegistration {
             registry: Arc::downgrade(registry),
             scope,
+            event,
             key: registration.key(),
         })
     }
@@ -107,6 +111,7 @@ impl Registry {
     fn insert(
         &mut self,
         scope: ScopeFilter,
+        event: Option<EventId>,
         registration: &Arc<Registration>,
     ) -> Result<(), RegistrationError> {
         let key = registration.key();
@@ -117,11 +122,11 @@ impl Registry {
         if options.timeout.is_zero() {
             return Err(RegistrationError::ZeroTimeout(key.id));
         }
-        if self
-            .callbacks
-            .iter()
-            .any(|item| item.registration.key() == key && item.scope.overlaps(scope))
-        {
+        if self.callbacks.iter().any(|item| {
+            item.registration.key() == key
+                && item.scope.overlaps(scope)
+                && (item.event.is_none() || event.is_none() || item.event == event)
+        }) {
             return Err(RegistrationError::Duplicate {
                 id: key.id,
                 stage: key.stage,
@@ -129,6 +134,7 @@ impl Registry {
         }
         self.callbacks.push(ScopedCallback {
             scope,
+            event,
             registration: Arc::clone(registration),
         });
         self.callbacks.sort_by_key(|item| {
@@ -140,17 +146,33 @@ impl Registry {
         Ok(())
     }
 
-    fn remove(&mut self, scope: ScopeFilter, key: RegistrationKey) -> Option<ScopedCallback> {
+    fn remove(
+        &mut self,
+        scope: ScopeFilter,
+        event: Option<EventId>,
+        key: RegistrationKey,
+    ) -> Option<ScopedCallback> {
         self.callbacks
             .iter()
-            .position(|item| item.scope == scope && item.registration.key() == key)
+            .position(|item| {
+                item.scope == scope && item.event == event && item.registration.key() == key
+            })
             .map(|index| self.callbacks.remove(index))
     }
 
-    pub(crate) fn matching(&self, event: TypeId, scope: EventScope) -> Vec<Arc<Registration>> {
+    pub(crate) fn matching(
+        &self,
+        event: TypeId,
+        scope: EventScope,
+        id: EventId,
+    ) -> Vec<Arc<Registration>> {
         self.callbacks
             .iter()
-            .filter(|item| item.registration.key().event == event && item.scope.matches(scope))
+            .filter(|item| {
+                item.registration.key().event == event
+                    && item.scope.matches(scope)
+                    && item.event.is_none_or(|reserved| reserved == id)
+            })
             .map(|item| Arc::clone(&item.registration))
             .collect()
     }

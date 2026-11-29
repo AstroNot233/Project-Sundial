@@ -11,7 +11,7 @@ use axlauncher_core::event::{EventEnvelope, EventScope};
 use axlauncher_ui::{AppContext, Context, Task};
 
 use super::{AccountRootSession, AccountSnapshot, AccountSnapshotSlot, AccountsPanel};
-use crate::event_subscriptions::{EventSubscription, subscribe};
+use crate::event_subscriptions::{EventSubscription, subscribe_event};
 use crate::panel::RootView;
 
 impl AccountsPanel {
@@ -23,11 +23,10 @@ impl AccountsPanel {
         let slot = self.check_admission(AccountRootSession::reserve_snapshot(&self.events), cx)?;
         let operation = self.check_admission(AccountRequestSettled::reserve(&self.events), cx)?;
         self.pending_snapshot = Some(slot);
-        let (registration, mut settled) = subscribe(
+        let (registration, mut settled) = subscribe_event::<AccountRequestSettled>(
             &self.events,
-            operation.scope(),
+            operation.id(),
             "account-request-settled",
-            |_: &AccountRequestSettled| true,
         );
         let task = cx.background_spawn(operation.run(request));
         Some(cx.spawn(async move |_, _| {

@@ -298,7 +298,7 @@ matching active service even when launch account resolution fails.
 `AccountSessionApplied::RootChanged` observes the desktop data-root selection
 in the system scope after settings load and the current account snapshot is
 accepted. The OS determines the device root user. `InstanceSessionApplied`
-observes selection after the view applies it in the profile root's UI scope.
+observes selection after the view applies it in the profile root's scope.
 These selections are session state. Failed, cancelled and unchanged
 selections emit no session observation. Names, paths, device-user digests,
 provider URLs and credentials stay out of the domain event payloads.
@@ -313,9 +313,12 @@ preferences and removal. Removal records whether State recycled the folder or
 permanently deleted it. Invalid, cancelled and unchanged edits publish no
 instance commit.
 
-The instance list subscribes to commits in its current profile root. It
-rereads authoritative discovery and discards old revisions. The view retains
-an explicit selection made after a queued creation. The same subscription
+The instance list subscribes to commits in its current profile root. Profile
+writes reserve both the commit and its possible session-selection event
+atomically. The view rereads authoritative discovery and discards old
+revisions. It uses opaque, session-local folder identifiers to retain a
+moved selection when portable UUIDs are duplicated. It also retains an
+explicit selection made after a queued creation. The same subscription
 handles profiles published after modpack installation. Profile settings,
 Java preferences and session selection have typed paths to invalidate launch
 diagnostics.
@@ -323,16 +326,20 @@ The Java panel applies its catalog request result after `JavaRequestSettled`.
 
 Each desktop install attempt has an opaque installation scope and carries the
 instance UUID when the request comes from a saved profile. Core observes
-preparation, start, progress and one final state after worker cleanup and any
-required loader profile write. Worker replies for progress, cancellation and
-Java provisioning retries are typed. An explicit retry creates a new attempt.
+preparation, start, progress and one `InstallTerminal` outcome after worker
+cleanup and any required loader profile write. Worker replies for progress,
+cancellation and Java provisioning retries are typed. An explicit retry
+creates a new attempt.
 Progress observations are sampled at most once per 250 ms per attempt and
 identical consecutive samples are skipped. The existing progress channel gets
-every original worker update. The install reserves its terminal event before
-starting. The profile and Java refresh consume that terminal event, while
-modpack game preparation publishes its own outcome and staged publication
-publishes the instance creation. The bounded queue records telemetry overload
-rejections. Admitted events keep their IDs across handler attempts.
+every original worker update. The install reserves its terminal event in the
+shared system scope before starting and the view subscribes to that event
+identity, so an attempt does not hold a scope lane of its own. The profile and
+Java refresh consume the terminal outcome, while modpack game preparation
+publishes its own outcome and staged publication publishes the instance
+creation. Account and Java request completions follow the same shared-scope,
+event-identity rule. The bounded queue records telemetry overload rejections.
+Admitted events keep their IDs across handler attempts.
 
 ## Proposing a boundary change
 

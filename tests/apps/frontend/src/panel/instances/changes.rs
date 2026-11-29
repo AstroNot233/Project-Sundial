@@ -11,7 +11,7 @@ use axlauncher_core::event::{
     CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventHandler, HandlerOutcome,
     PostHook, Registration,
 };
-use axlauncher_core::state::profile::{Game, discover};
+use axlauncher_core::state::profile::{self, Game, discover};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
 use gpui::TestAppContext;
@@ -46,8 +46,10 @@ impl EventHandler<InstanceCommitted> for RetryRemoval {
         event: &EventEnvelope<InstanceCommitted>,
         attempt: DeliveryAttempt,
     ) -> Result<HandlerOutcome, CallbackError> {
-        if matches!(event.payload().change(), InstanceChange::Removed(_))
-            && attempt.number.get() == 1
+        if matches!(
+            event.payload().commit().change(),
+            InstanceChange::Removed(_)
+        ) && attempt.number.get() == 1
         {
             return Err(CallbackError::Retryable);
         }
@@ -55,7 +57,9 @@ impl EventHandler<InstanceCommitted> for RetryRemoval {
     }
 }
 
-struct Commits(mpsc::Sender<EventEnvelope<InstanceCommitted>>);
+type Change = (EventScope, InstanceCommit);
+
+struct Commits(mpsc::Sender<Change>);
 
 impl PostHook<InstanceCommitted> for Commits {
     async fn after(
@@ -63,7 +67,9 @@ impl PostHook<InstanceCommitted> for Commits {
         event: &EventEnvelope<InstanceCommitted>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        self.0.send(event.clone()).unwrap();
+        self.0
+            .send((event.metadata().scope, event.payload().commit()))
+            .unwrap();
         Ok(())
     }
 }
@@ -116,7 +122,7 @@ fn committed_removal_refreshes_the_list_once_and_ignores_older_delivery() {
     cx.run_until_parked();
     assert_selection(&cx, &view, None);
     let unrelated = instances.create("Unrelated", Game::new("1.21.11")).unwrap();
-    let foreign = EventEnvelope::new(foreign.scope(), EventOrigin::User, *recent.payload());
+    let foreign = (foreign.scope(), recent.1);
     assert_ignores_deliveries(&cx, &view, &unrelated, [recent, old, foreign]);
     cx.quit();
 }
@@ -125,14 +131,14 @@ fn assert_ignores_deliveries(
     cx: &TestAppContext,
     view: &Entity<RootView>,
     unrelated: &Path,
-    deliveries: [EventEnvelope<InstanceCommitted>; 3],
+    deliveries: [Change; 3],
 ) {
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             // A second discovery would load the unrelated profile from disk.
             deliveries
-                .iter()
-                .for_each(|event| view.instance_committed(event, cx));
+                .into_iter()
+                .for_each(|(scope, commit)| view.instance_committed((scope, commit, None), cx));
             assert!(view.instances.find(unrelated).is_none());
             assert!(view.instances.selected().is_none());
         })
@@ -151,13 +157,42 @@ fn id(directory: &Path) -> &str {
 fn remove(
     instances: &DesktopInstances,
     directory: &Path,
-    received: &mpsc::Receiver<EventEnvelope<InstanceCommitted>>,
-) -> EventEnvelope<InstanceCommitted> {
+    received: &mpsc::Receiver<Change>,
+) -> Change {
     let removal = instances.delete(directory, id(directory)).unwrap();
     loop {
         let event = received.recv_timeout(DEADLINE).unwrap();
-        if event.payload().change() == InstanceChange::Removed(removal) {
+        if event.1.change() == InstanceChange::Removed(removal) {
             return event;
         }
     }
+}
+
+#[test]
+fn a_folder_move_keeps_the_selected_row_when_a_sibling_shares_its_uuid() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = DataDir::isolated(root.path()).unwrap();
+    let profiles = paths.path(DataPath::Profiles);
+    let source = profile::create(profiles, "First", Game::new("1.21.11")).unwrap();
+    let duplicate = profiles.join("duplicate");
+    let mut copied = profile::read(&source).unwrap().unwrap();
+    std::fs::create_dir(&duplicate).unwrap();
+    copied.instance.name = "A duplicate".into();
+    profile::save(&duplicate, &copied).unwrap();
+    let destination = profiles.join("renamed");
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let cx = TestAppContext::single();
+    let view = desktop(&cx, paths.clone(), lifecycle.events());
+    cx.update(|cx| {
+        view.update(cx, |view, _| {
+            assert!(view.instances.select(&source));
+            std::fs::rename(&source, &destination).unwrap();
+            assert!(view.instances.refresh_for(Some(&paths), &paths));
+            assert_eq!(view.instances.selected().unwrap().directory, duplicate);
+            view.select_moved(Some(copied.id()), |path| path == destination);
+            assert_eq!(view.instances.selected().unwrap().directory, destination);
+        })
+    });
+    cx.run_until_parked();
+    cx.quit();
 }

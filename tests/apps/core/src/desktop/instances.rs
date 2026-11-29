@@ -13,31 +13,32 @@ use super::*;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
-struct Observations<E>(mpsc::Sender<E>);
+struct Observations<E, M>(mpsc::Sender<M>, fn(&E) -> M);
 
-impl<E: EventPayload + Copy> PostHook<E> for Observations<E> {
+impl<E: EventPayload, M: Send + 'static> PostHook<E> for Observations<E, M> {
     async fn after(
         &self,
         event: &EventEnvelope<E>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        self.0.send(*event.payload()).unwrap();
+        self.0.send((self.1)(event.payload())).unwrap();
         Ok(())
     }
 }
 
-fn observe<E: EventPayload + Copy>(
+fn observe<E: EventPayload, M: Send + 'static>(
     events: &DesktopEvents,
     scope: EventScope,
     name: &'static str,
-) -> (axlauncher_event::ScopedRegistration, mpsc::Receiver<E>) {
+    payload: fn(&E) -> M,
+) -> (axlauncher_event::ScopedRegistration, mpsc::Receiver<M>) {
     let (sender, received) = mpsc::channel();
     let observer = events
         .register(
             scope,
             Registration::post_hook(
                 CallbackOptions::new(name, 0, DEADLINE),
-                Observations(sender),
+                Observations(sender, payload),
             ),
         )
         .unwrap();
@@ -55,10 +56,20 @@ async fn profile_publication_and_session_selection_are_isolated_by_root() {
         DataDir::isolated(root.path().join("other")).unwrap(),
         &events,
     );
-    let (_observer, commits) = observe::<InstanceCommitted>(&events, instances.scope(), "commits");
-    let (_selection, session) =
-        observe::<InstanceSessionApplied>(&events, instances.selection_scope(), "selection");
-    let (_other, other_commits) = observe::<InstanceCommitted>(&events, other.scope(), "foreign");
+    let (_observer, commits) = observe(
+        &events,
+        instances.scope(),
+        "commits",
+        InstanceCommitted::commit,
+    );
+    let (_selection, session) = observe(
+        &events,
+        instances.scope(),
+        "selection",
+        |event: &InstanceSessionApplied| *event,
+    );
+    let (_other, other_commits) =
+        observe(&events, other.scope(), "foreign", InstanceCommitted::commit);
     assert_eq!(
         DesktopInstances::new(data, &events).scope(),
         instances.scope()
@@ -132,7 +143,7 @@ fn apply_selections(instances: &DesktopInstances, first: &str, second: &str) {
 }
 
 fn assert_observations(
-    commits: &mpsc::Receiver<InstanceCommitted>,
+    commits: &mpsc::Receiver<InstanceCommit>,
     session: &mpsc::Receiver<InstanceSessionApplied>,
     first: Uuid,
     second: Uuid,
@@ -168,25 +179,33 @@ async fn duplicate_instance_commit_envelopes_dispatch_only_once() {
     let bus = EventBus::new(BusConfig::default()).unwrap();
     let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
     let scope = EventScope::Root(Uuid::new_v4());
-    let (_registration, received) = observe::<InstanceCommitted>(&events, scope, "duplicates");
-    let payload = InstanceCommitted {
+    let (_registration, received) =
+        observe(&events, scope, "duplicates", InstanceCommitted::commit);
+    let commit = InstanceCommit {
         data_root: events.root_events(Path::new("test root")).scope(),
         instance: Some(Uuid::new_v4()),
         revision: 1,
         change: InstanceChange::JavaPreferenceChanged { automatic: true },
     };
-    let event = EventEnvelope::new(scope, EventOrigin::User, payload);
-    let _ = bus
-        .try_publish(event.clone())
-        .unwrap()
-        .wait()
-        .await
-        .unwrap();
+    let slot = events.try_reserve(scope).unwrap();
+    let envelope = || {
+        slot.envelope(
+            EventOrigin::User,
+            InstanceCommitted {
+                commit,
+                selection: Mutex::default(),
+            },
+            None,
+        )
+    };
+    let first = envelope();
+    let duplicate = envelope();
+    let _ = publish_reserved(slot, first).wait().await.unwrap();
     assert_eq!(
-        bus.try_publish(event).unwrap_err().reason(),
+        bus.try_publish(duplicate).unwrap_err().reason(),
         PublishRejection::Duplicate
     );
-    assert_eq!(received.try_iter().collect::<Vec<_>>(), [payload]);
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), [commit]);
 }
 
 #[tokio::test]
@@ -194,7 +213,8 @@ async fn reservation_timeout_cannot_create_an_instance() {
     use std::num::{NonZeroU8, NonZeroUsize};
 
     let limit = NonZeroUsize::MIN;
-    let bus = EventBus::new(BusConfig::new(limit, limit, limit, limit, NonZeroU8::MIN)).unwrap();
+    let slots = NonZeroUsize::new(2).unwrap();
+    let bus = EventBus::new(BusConfig::new(limit, slots, limit, limit, NonZeroU8::MIN)).unwrap();
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
@@ -213,5 +233,111 @@ async fn reservation_timeout_cannot_create_an_instance() {
             .unwrap()
             .exists()
     );
+    bus.shutdown().await;
+}
+
+struct SelectionProjection(Mutex<Option<tokio::sync::oneshot::Sender<InstanceSelectionSlot>>>);
+
+impl PostHook<InstanceCommitted> for SelectionProjection {
+    async fn after(
+        &self,
+        event: &EventEnvelope<InstanceCommitted>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        let slot = event.payload().take_selection_slot().unwrap();
+        assert!(self.0.lock().unwrap().take().unwrap().send(slot).is_ok());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn committed_profile_transfers_selection_capacity_through_shutdown() {
+    use std::num::{NonZeroU8, NonZeroUsize};
+
+    let limit = NonZeroUsize::MIN;
+    let slots = NonZeroUsize::new(2).unwrap();
+    let bus = EventBus::new(BusConfig::new(limit, slots, slots, slots, NonZeroU8::MIN)).unwrap();
+    let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
+    let root = tempfile::tempdir().unwrap();
+    let instances = DesktopInstances::new(DataDir::isolated(root.path()).unwrap(), &events);
+    let scope = instances.scope();
+    let (sender, slot) = tokio::sync::oneshot::channel();
+    let _observer = events
+        .register(
+            scope,
+            Registration::post_hook(
+                CallbackOptions::new("profile-projection", 0, DEADLINE),
+                SelectionProjection(Mutex::new(Some(sender))),
+            ),
+        )
+        .unwrap();
+    let (_selected, session) = observe(
+        &events,
+        scope,
+        "projected-selection",
+        |event: &InstanceSessionApplied| *event,
+    );
+    let directory = instances.create("Selected", Game::new("1.21.11")).unwrap();
+    let id = directory.file_name().unwrap().to_str().unwrap();
+    assert!(matches!(
+        bus.reserve(scope, Duration::ZERO),
+        Err(ReserveError::TimedOut)
+    ));
+    bus.close();
+    let slot = tokio::time::timeout(DEADLINE, slot).await.unwrap().unwrap();
+    assert!(slot.applied(None, Some(id), EventOrigin::User));
+    bus.shutdown().await;
+    assert_eq!(session.try_recv().unwrap().selected(), Some(profile_id(id)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rename_commit_exposes_only_opaque_folder_identity() {
+    use std::num::{NonZeroU8, NonZeroUsize};
+
+    let limit = NonZeroUsize::new(2).unwrap();
+    let bus = EventBus::new(BusConfig::new(limit, limit, limit, limit, NonZeroU8::MIN)).unwrap();
+    let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let instances = DesktopInstances::new(data.clone(), &events);
+    let profiles = data.path(DataPath::Profiles);
+    let source = profiles.join("SecretSourceName");
+    let destination = profiles.join("SecretDestinationName");
+    std::fs::create_dir_all(&source).unwrap();
+    let (_registration, commits) = observe(
+        &events,
+        instances.scope(),
+        "opaque-folders",
+        InstanceCommitted::commit,
+    );
+    let moved = InstanceFolderMove::new(&source, &destination);
+    assert!(moved.moved_from(&source));
+    assert!(moved.moved_to(&destination));
+    assert!(!moved.moved_from(&destination));
+    let slot = instances.reserve_profile_change().unwrap();
+    instances.order_commits().publish(
+        slot,
+        Some(Uuid::new_v4()),
+        InstanceChange::Renamed {
+            display_name_changed: true,
+            folder: Some(moved),
+        },
+    );
+    let commit = commits.recv_timeout(DEADLINE).unwrap();
+    assert!(matches!(
+        commit.change(),
+        InstanceChange::Renamed {
+            folder: Some(_),
+            ..
+        }
+    ));
+    let rendered = format!("{commit:?}");
+    for hidden in [
+        "SecretSourceName",
+        "SecretDestinationName",
+        root.path().to_str().unwrap(),
+    ] {
+        assert!(!rendered.contains(hidden), "commit exposed {hidden}");
+    }
     bus.shutdown().await;
 }

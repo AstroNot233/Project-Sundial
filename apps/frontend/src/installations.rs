@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use axlauncher_core::desktop::{
     events::DesktopEvents,
-    installation::{InstallEvent, InstallRequest, InstallTarget},
+    installation::{InstallRequest, InstallTarget, InstallTerminal},
     sources::DownloadOptions,
 };
 use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
@@ -21,7 +21,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::i18n::tr;
 
-use crate::event_subscriptions::subscribe;
+use crate::event_subscriptions::subscribe_event;
 use crate::installation_progress::{progress_message, should_report};
 
 pub(crate) enum Installation {
@@ -55,11 +55,10 @@ pub(crate) fn start(
     let request = InstallRequest::new(&paths, target, options, &observation.events)?
         .with_retry(observation.retry)
         .with_profile(observation.profile.as_deref());
-    let terminal = subscribe(
+    let terminal = subscribe_event::<InstallTerminal>(
         &observation.events,
-        request.scope(),
+        request.terminal_id(),
         "profile-install-settled",
-        |event: &InstallEvent| event.state.is_terminal(),
     );
     let task_directory = directory.clone();
     let task = cx.background_spawn(async move {
@@ -104,7 +103,7 @@ pub(crate) struct InstallationJob {
     pub(crate) task: Task<Result<Option<String>, String>>,
     pub(crate) terminal: (
         ScopedRegistration,
-        mpsc::Receiver<EventEnvelope<InstallEvent>>,
+        mpsc::Receiver<EventEnvelope<InstallTerminal>>,
     ),
 }
 

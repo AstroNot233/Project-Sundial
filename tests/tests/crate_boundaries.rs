@@ -261,13 +261,9 @@ fn verify_desktop_source(root: &Path, path: &Path) {
     if source.contains("refresh_for(") {
         let relative = path.strip_prefix(root).unwrap();
         assert!(
-            [
-                "panel/instances.rs",
-                "panel/instances/changes.rs",
-                "panel/instances/actions.rs"
-            ]
-            .iter()
-            .any(|allowed| relative == Path::new(allowed)),
+            ["panel/instances.rs", "panel/instances/changes.rs",]
+                .iter()
+                .any(|allowed| relative == Path::new(allowed)),
             "{path:?} initiates profile discovery outside the committed event handlers"
         );
     }

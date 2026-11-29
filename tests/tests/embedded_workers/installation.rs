@@ -5,11 +5,13 @@ use std::time::{Duration, Instant};
 
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle};
 use axlauncher_core::desktop::installation::{
-    InstallCancellation, InstallEvent, InstallRequest, InstallState, InstallTarget,
+    InstallCancellation, InstallEvent, InstallOutcome, InstallRequest, InstallState, InstallTarget,
+    InstallTerminal,
 };
 use axlauncher_core::desktop::sources::DownloadOptions;
 use axlauncher_core::event::{
-    CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
+    CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
+    Registration,
 };
 use axlauncher_download_spi::{DownloadJob, FileDownloader};
 use axlauncher_install::prepare::Progress;
@@ -269,25 +271,27 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
 
     let lock = fixture.data.game().lock(GameAccess::Launch).unwrap();
     let failed = request();
-    let (_observer, states) = observe_install(&events, &failed);
+    let (observer, terminal, mut observed) = observe_install(&events, &failed);
     assert!(
         failed
             .prepare(|_| {})
             .unwrap_err()
             .contains("Cannot lock shared game files")
     );
-    assert_install_outcome(&states, InstallState::Failed);
+    assert_install_outcome(&mut observed, InstallOutcome::Failed);
+    drop((observer, terminal));
     drop(lock);
 
     let (url, _server) = local_file(false);
     manifest(&fixture.data, &url);
     let successful = request();
-    let (_observer, states) = observe_install(&events, &successful);
+    let (observer, terminal, mut observed) = observe_install(&events, &successful);
     assert_eq!(
         successful.install(fixture.root.path(), |_| {}).unwrap(),
         None
     );
-    assert_install_outcome(&states, InstallState::Completed);
+    assert_install_outcome(&mut observed, InstallOutcome::Completed);
+    drop((observer, terminal));
     fs::remove_file(
         fixture
             .data
@@ -305,7 +309,7 @@ fn assert_cancelled_install(fixture: &Fixture, events: &DesktopEvents, request: 
     manifest(&fixture.data, &url);
     let cancellation = InstallCancellation::default();
     let cancelled = request.with_cancellation(cancellation.clone());
-    let (_observer, states) = observe_install(events, &cancelled);
+    let (_observer, _terminal, mut observed) = observe_install(events, &cancelled);
     let result = std::thread::scope(|scope| {
         let installing = scope.spawn(move || cancelled.prepare(|_| {}));
         stalled.ready.recv_timeout(DEADLINE).unwrap();
@@ -313,7 +317,7 @@ fn assert_cancelled_install(fixture: &Fixture, events: &DesktopEvents, request: 
         installing.join().unwrap()
     });
     assert_eq!(result.unwrap_err(), "Installation cancelled.");
-    assert_install_outcome(&states, InstallState::Cancelled);
+    assert_install_outcome(&mut observed, InstallOutcome::Cancelled);
     assert!(fixture.data.game().lock(GameAccess::Launch).is_ok());
 }
 
@@ -330,12 +334,26 @@ impl PostHook<InstallEvent> for InstallEvents {
     }
 }
 
+struct InstallTerminals(mpsc::Sender<InstallOutcome>);
+
+impl PostHook<InstallTerminal> for InstallTerminals {
+    async fn after(
+        &self,
+        event: &EventEnvelope<InstallTerminal>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        self.0.send(event.payload().outcome()).unwrap();
+        Ok(())
+    }
+}
+
 fn observe_install(
     events: &DesktopEvents,
     request: &InstallRequest,
 ) -> (
     axlauncher_core::event::ScopedRegistration,
-    mpsc::Receiver<InstallState>,
+    axlauncher_core::event::ScopedRegistration,
+    InstallationObservation,
 ) {
     let (sent, received) = mpsc::channel();
     let options = CallbackOptions::new("install-smoke", 0, DEADLINE);
@@ -345,23 +363,39 @@ fn observe_install(
             Registration::post_hook(options, InstallEvents(sent)),
         )
         .unwrap();
-    (observer, received)
+    let (terminal, outcomes) = mpsc::channel();
+    let terminal_observer = events
+        .register(
+            EventScope::System,
+            Registration::post_hook(
+                CallbackOptions::new("install-smoke-terminal", 0, DEADLINE),
+                InstallTerminals(terminal),
+            ),
+        )
+        .unwrap();
+    (
+        observer,
+        terminal_observer,
+        InstallationObservation {
+            states: received,
+            outcomes,
+        },
+    )
 }
 
-fn assert_install_outcome(events: &mpsc::Receiver<InstallState>, expected: InstallState) {
+struct InstallationObservation {
+    states: mpsc::Receiver<InstallState>,
+    outcomes: mpsc::Receiver<InstallOutcome>,
+}
+
+fn assert_install_outcome(observed: &mut InstallationObservation, expected: InstallOutcome) {
     assert_eq!(
-        events.recv_timeout(DEADLINE).unwrap(),
+        observed.states.recv_timeout(DEADLINE).unwrap(),
         InstallState::Preparing
     );
     assert_eq!(
-        events.recv_timeout(DEADLINE).unwrap(),
+        observed.states.recv_timeout(DEADLINE).unwrap(),
         InstallState::Started
     );
-    loop {
-        let state = events.recv_timeout(DEADLINE).unwrap();
-        if !matches!(state, InstallState::Progress(_)) {
-            assert_eq!(state, expected);
-            return;
-        }
-    }
+    assert_eq!(observed.outcomes.recv_timeout(DEADLINE).unwrap(), expected);
 }

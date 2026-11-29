@@ -33,15 +33,13 @@ pub enum InstallState {
     Started,
     Progress(Progress),
     Retrying(InstallRetry),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallOutcome {
     Completed,
     Failed,
     Cancelled,
-}
-
-impl InstallState {
-    pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
-    }
 }
 
 /// One step of a desktop install, tied to the attempt by its envelope.
@@ -50,6 +48,39 @@ pub struct InstallEvent {
     pub purpose: InstallPurpose,
     pub profile: Option<Uuid>,
     pub state: InstallState,
+}
+
+/// A terminal in the shared desktop lane with its original attempt identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstallTerminal {
+    attempt: EventScope,
+    purpose: InstallPurpose,
+    profile: Option<Uuid>,
+    outcome: InstallOutcome,
+}
+
+impl InstallTerminal {
+    pub const fn attempt(self) -> EventScope {
+        self.attempt
+    }
+
+    pub const fn purpose(self) -> InstallPurpose {
+        self.purpose
+    }
+
+    pub const fn profile(self) -> Option<Uuid> {
+        self.profile
+    }
+
+    pub const fn outcome(self) -> InstallOutcome {
+        self.outcome
+    }
+}
+
+impl EventPayload for InstallTerminal {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
 }
 
 impl EventPayload for InstallEvent {
@@ -118,18 +149,20 @@ impl<'a> Observation<'a> {
     }
 
     pub(super) fn finish(self, terminal: Reservation, succeeded: bool) {
-        let state = if succeeded {
-            InstallState::Completed
+        let outcome = if succeeded {
+            InstallOutcome::Completed
         } else if self.cancelled {
-            InstallState::Cancelled
+            InstallOutcome::Cancelled
         } else {
-            InstallState::Failed
+            InstallOutcome::Failed
         };
-        let event = terminal.envelope(
-            EventOrigin::System,
-            self.payload(state),
-            Some(&self.initial),
-        );
+        let terminal_event = InstallTerminal {
+            attempt: self.initial.scope,
+            purpose: self.purpose,
+            profile: self.profile,
+            outcome,
+        };
+        let event = terminal.envelope(EventOrigin::System, terminal_event, Some(&self.initial));
         publish_reserved(terminal, event);
     }
 

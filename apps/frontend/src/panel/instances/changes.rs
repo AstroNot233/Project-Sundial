@@ -3,15 +3,17 @@
 
 //! Projects committed changes and session selections into the active instance view.
 
-use axlauncher_core::desktop::events::fatal_delivery;
 use axlauncher_core::desktop::instances::{
-    InstanceChange, InstanceCommitted, InstanceCreation, InstanceSessionApplied,
+    InstanceChange, InstanceCommit, InstanceCommitted, InstanceCreation, InstanceFolderMove,
+    InstanceSelectionSlot, InstanceSessionApplied,
 };
-use axlauncher_core::event::{EventEnvelope, EventOrigin, EventScope, ReserveError};
+use axlauncher_core::event::{EventEnvelope, EventOrigin, EventScope};
 use axlauncher_ui::Context;
 
 use super::RootView;
-use crate::event_subscriptions::EventSubscription;
+use crate::event_subscriptions::{EventSubscription, subscribe_mapped};
+
+type Projection = (EventScope, InstanceCommit, Option<InstanceSelectionSlot>);
 
 pub(super) struct InstanceSubscriptions {
     scope: EventScope,
@@ -36,16 +38,19 @@ impl RootView {
             self.instances.selected_after = service.revision();
             InstanceSubscriptions {
                 scope: service.scope(),
-                _committed: EventSubscription::new(
-                    &self.events,
-                    service.scope(),
-                    "instance-view-commit",
+                _committed: EventSubscription::from_channel(
+                    subscribe_mapped(
+                        &self.events,
+                        service.scope(),
+                        "instance-view-commit",
+                        project,
+                    ),
                     Self::instance_committed,
                     cx,
                 ),
                 _selection: EventSubscription::new(
                     &self.events,
-                    service.selection_scope(),
+                    service.scope(),
                     "instance-view-selection",
                     Self::instance_session_applied,
                     cx,
@@ -56,16 +61,13 @@ impl RootView {
 
     fn instance_committed(
         &mut self,
-        event: &EventEnvelope<InstanceCommitted>,
+        (scope, commit, selection): Projection,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(service) = self.desktop_instances() else {
             return;
         };
-        let commit = *event.payload();
-        if event.metadata().scope != service.scope()
-            || commit.revision() <= self.instances.last_commit
-        {
+        if scope != service.scope() || commit.revision() <= self.instances.last_commit {
             return;
         }
         self.instances.last_commit = commit.revision();
@@ -73,14 +75,14 @@ impl RootView {
             InstanceChange::JavaPreferenceChanged { .. } | InstanceChange::JavaCatalogChanged => {
                 self.project_java_commit(commit, service.data_root());
             }
-            _ => self.project_profile_commit(event, cx),
+            _ => self.project_profile_commit(commit, selection, cx),
         }
         cx.notify();
     }
 
     fn project_java_commit(
         &mut self,
-        commit: InstanceCommitted,
+        commit: InstanceCommit,
         root: axlauncher_core::desktop::events::RootScope,
     ) {
         let selected = self
@@ -98,33 +100,36 @@ impl RootView {
 
     fn project_profile_commit(
         &mut self,
-        event: &EventEnvelope<InstanceCommitted>,
+        commit: InstanceCommit,
+        selection: Option<InstanceSelectionSlot>,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(paths) = self.paths.clone() else {
             return;
         };
         let old = self.selected_instance_id();
+        let moved = self.selected_folder_move(commit.change());
         self.instances.refresh_for(Some(&paths), &paths);
-        let commit = *event.payload();
+        if let Some(moved) = moved {
+            self.select_moved(old.as_deref(), |path| moved.moved_to(path));
+        }
         let origin = if let InstanceChange::Created(source) = commit.change() {
             self.profile_created(source, commit, &paths, cx);
             EventOrigin::User
         } else {
             EventOrigin::System
         };
-        match self.publish_instance_selection(old.as_deref(), origin) {
-            Ok(false) => self.invalidate_inspection(),
-            Ok(true) => (),
-            Err(ReserveError::Closed) => (),
-            Err(error) => fatal_delivery(event.metadata(), &error.to_string()),
+        let next = self.instances.selected().map(|entry| entry.profile.id());
+        let applied = selection.is_some_and(|slot| slot.applied(old.as_deref(), next, origin));
+        if !applied {
+            self.invalidate_inspection();
         }
     }
 
     fn profile_created(
         &mut self,
         source: InstanceCreation,
-        commit: InstanceCommitted,
+        commit: InstanceCommit,
         paths: &axlauncher_core::storage::DataDir,
         cx: &mut Context<'_, Self>,
     ) {
@@ -158,12 +163,47 @@ impl RootView {
     ) {
         if self
             .desktop_instances()
-            .is_some_and(|service| service.selection_scope() == event.metadata().scope)
+            .is_some_and(|service| service.scope() == event.metadata().scope)
         {
             self.invalidate_inspection();
             cx.notify();
         }
     }
+
+    fn selected_folder_move(&self, change: InstanceChange) -> Option<InstanceFolderMove> {
+        let InstanceChange::Renamed {
+            folder: Some(moved),
+            ..
+        } = change
+        else {
+            return None;
+        };
+        let selected = self.instances.selected()?;
+        moved.moved_from(&selected.directory).then_some(moved)
+    }
+
+    fn select_moved(
+        &mut self,
+        instance: Option<&str>,
+        matches_folder: impl Fn(&std::path::Path) -> bool,
+    ) {
+        if let Some(entry) =
+            self.instances.discovered.instances.iter().find(|entry| {
+                Some(entry.profile.id()) == instance && matches_folder(&entry.directory)
+            })
+        {
+            let directory = entry.directory.clone();
+            self.instances.select(&directory);
+        }
+    }
+}
+
+fn project(event: &EventEnvelope<InstanceCommitted>) -> Option<Projection> {
+    Some((
+        event.metadata().scope,
+        event.payload().commit(),
+        event.payload().take_selection_slot(),
+    ))
 }
 
 #[cfg(test)]

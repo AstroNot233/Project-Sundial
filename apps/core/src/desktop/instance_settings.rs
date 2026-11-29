@@ -18,7 +18,7 @@ use axlauncher_worker::instance_settings::{self, Edit, InvalidEdit, Reply, Valid
 use super::on_worker;
 use super::{
     events::DesktopEvents,
-    instances::{DesktopInstances, InstanceChange},
+    instances::{DesktopInstances, InstanceChange, InstanceFolderMove},
 };
 use uuid::Uuid;
 
@@ -146,7 +146,9 @@ fn commit_heap(
     memory: Option<MaximumHeap>,
     cancel: &EditCancellation,
 ) -> Result<Option<MaximumHeap>, EditError> {
-    let slot = instances.reserve_change().map_err(EditError::Admission)?;
+    let slot = instances
+        .reserve_profile_change()
+        .map_err(EditError::Admission)?;
     let mut commits = instances.order_commits();
     let saved = profile::set_memory_if_current(
         instance.directory(),
@@ -186,7 +188,9 @@ fn commit_name(
     name: &str,
     cancel: &EditCancellation,
 ) -> Result<Profile, EditError> {
-    let slot = instances.reserve_change().map_err(EditError::Admission)?;
+    let slot = instances
+        .reserve_profile_change()
+        .map_err(EditError::Admission)?;
     let mut commits = instances.order_commits();
     let saved = profile::rename_if_current(
         instance.directory(),
@@ -202,7 +206,7 @@ fn commit_name(
             Some(instance.uuid()),
             InstanceChange::Renamed {
                 display_name_changed: true,
-                folder_moved: false,
+                folder: None,
             },
         );
     }
@@ -220,7 +224,9 @@ pub fn rename_with_folder(
 ) -> Result<PathBuf, EditError> {
     let name = checked_name(data, instance, name, cancel)?;
     let instances = DesktopInstances::new(data.clone(), events);
-    let slot = instances.reserve_change().map_err(EditError::Admission)?;
+    let slot = instances
+        .reserve_profile_change()
+        .map_err(EditError::Admission)?;
     let mut commits = instances.order_commits();
     let destination = profile::rename_with_folder_if_current(
         data,
@@ -233,14 +239,15 @@ pub fn rename_with_folder(
     )
     .map_err(EditError::Instance)?;
     let display_name_changed = name != instance.name;
-    let folder_moved = destination != instance.directory();
-    if display_name_changed || folder_moved {
+    let folder = (destination != instance.directory())
+        .then(|| InstanceFolderMove::new(instance.directory(), &destination));
+    if display_name_changed || folder.is_some() {
         commits.publish(
             slot,
             Some(instance.uuid()),
             InstanceChange::Renamed {
                 display_name_changed,
-                folder_moved,
+                folder,
             },
         );
     }

@@ -50,12 +50,15 @@ impl Queue {
 
     pub(crate) fn check(&self, metadata: EventMetadata) -> Result<(), PublishRejection> {
         self.check_id(metadata)?;
-        self.check_capacity(metadata.scope)
+        self.check_capacity(metadata.scope, 1)
     }
 
-    fn check_capacity(&self, scope: EventScope) -> Result<(), PublishRejection> {
+    fn check_capacity(&self, scope: EventScope, count: usize) -> Result<(), PublishRejection> {
+        if count > self.scope_queue_limit {
+            return Err(PublishRejection::ScopeFull);
+        }
         match self.lanes.get(&scope) {
-            Some(lane) if lane.waiting.len() + lane.reserved >= self.scope_queue_limit => {
+            Some(lane) if lane.waiting.len() + lane.reserved > self.scope_queue_limit - count => {
                 Err(PublishRejection::ScopeFull)
             }
             None if self.lanes.len() == self.active_scope_limit => {
@@ -79,12 +82,16 @@ impl Queue {
         Ok(())
     }
 
-    pub(crate) fn reserve(&mut self, scope: EventScope) -> Result<(), PublishRejection> {
+    pub(crate) fn reserve(
+        &mut self,
+        scope: EventScope,
+        count: usize,
+    ) -> Result<(), PublishRejection> {
         if self.closed {
             return Err(PublishRejection::Closed);
         }
-        self.check_capacity(scope)?;
-        self.lanes.entry(scope).or_default().reserved += 1;
+        self.check_capacity(scope, count)?;
+        self.lanes.entry(scope).or_default().reserved += count;
         Ok(())
     }
 

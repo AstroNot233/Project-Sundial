@@ -130,6 +130,10 @@ pub struct Reservation {
 }
 
 impl Reservation {
+    pub const fn id(&self) -> EventId {
+        self.id
+    }
+
     /// Binds the final payload to the identity reserved before the operation.
     pub fn envelope<E: EventPayload>(
         &self,
@@ -228,7 +232,17 @@ impl EventBus {
         scope: EventScope,
         registration: Registration,
     ) -> Result<ScopedRegistration, RegistrationError> {
-        Registry::register(&self.shared.registry, scope, registration)
+        Registry::register(&self.shared.registry, scope, None, registration)
+    }
+
+    /// Registers a callback for one reserved event identity in an exact scope.
+    pub fn register_event(
+        &self,
+        scope: EventScope,
+        event: EventId,
+        registration: Registration,
+    ) -> Result<ScopedRegistration, RegistrationError> {
+        Registry::register(&self.shared.registry, scope, Some(event), registration)
     }
 
     /// Admits an event without waiting for queue capacity or callback results.
@@ -245,10 +259,28 @@ impl EventBus {
         scope: EventScope,
         timeout: Duration,
     ) -> Result<Reservation, ReserveError> {
+        let [slot] = self.reserve_slots(scope, timeout)?;
+        Ok(slot)
+    }
+
+    /// Acquires both slots atomically for a write and its possible follow-up.
+    pub fn reserve_pair(
+        &self,
+        scope: EventScope,
+        timeout: Duration,
+    ) -> Result<[Reservation; 2], ReserveError> {
+        self.reserve_slots(scope, timeout)
+    }
+
+    fn reserve_slots<const COUNT: usize>(
+        &self,
+        scope: EventScope,
+        timeout: Duration,
+    ) -> Result<[Reservation; COUNT], ReserveError> {
         let started = Instant::now();
         let mut queue = self.shared.queue();
         loop {
-            match queue.reserve(scope) {
+            match queue.reserve(scope, COUNT) {
                 Ok(()) => break,
                 Err(PublishRejection::Closed) => return Err(ReserveError::Closed),
                 Err(_) if started.elapsed() >= timeout => return Err(ReserveError::TimedOut),
@@ -261,11 +293,11 @@ impl EventBus {
                 .wait_timeout(queue, remaining)
                 .expect("event queue");
         }
-        Ok(Reservation {
+        Ok(std::array::from_fn(|_| Reservation {
             bus: self.clone(),
             scope: Some(scope),
             id: EventId::generate(),
-        })
+        }))
     }
 
     /// Admits one final event and closes admission atomically.
@@ -375,11 +407,11 @@ impl Shared {
 
     async fn dispatch(&self, job: Job) {
         let metadata = job.metadata();
-        let callbacks = self
-            .registry
-            .lock()
-            .expect("registry mutex")
-            .matching(job.event_type(), metadata.scope);
+        let callbacks = self.registry.lock().expect("registry mutex").matching(
+            job.event_type(),
+            metadata.scope,
+            metadata.id,
+        );
         let report = job.dispatch(&self.trace, self.attempts, &callbacks).await;
         self.trace
             .record(metadata, TraceOutcome::Dispatched(report));

@@ -13,8 +13,9 @@ use std::sync::{
 use std::time::Duration;
 
 use axlauncher_event::{
-    Delivery, EventBus, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
-    Registration, RegistrationError, Reservation, ReserveError, ScopedRegistration, TraceRecord,
+    Delivery, EventBus, EventEnvelope, EventId, EventMetadata, EventOrigin, EventPayload,
+    EventScope, Registration, RegistrationError, Reservation, ReserveError, ScopedRegistration,
+    TraceRecord,
 };
 use tokio::{
     runtime::Handle,
@@ -43,10 +44,6 @@ pub struct RootScope(Uuid);
 impl RootScope {
     pub const fn event_scope(self) -> EventScope {
         EventScope::Root(self.0)
-    }
-
-    pub(super) const fn ui_scope(self) -> EventScope {
-        EventScope::Ui(self.0)
     }
 }
 
@@ -109,6 +106,16 @@ impl DesktopEvents {
         self.bus.register(scope, registration)
     }
 
+    /// A callback for one reserved event in the shared system scope.
+    pub fn register_event(
+        &self,
+        event: EventId,
+        registration: Registration,
+    ) -> Result<ScopedRegistration, RegistrationError> {
+        self.bus
+            .register_event(EventScope::System, event, registration)
+    }
+
     /// A snapshot of the current bounded dispatch diagnostics.
     pub fn trace(&self) -> Vec<TraceRecord> {
         self.bus.trace()
@@ -120,6 +127,10 @@ impl DesktopEvents {
 
     pub(super) fn reserve(&self, scope: EventScope) -> Result<Reservation, ReserveError> {
         self.bus.reserve(scope, ADMISSION_TIMEOUT)
+    }
+
+    pub(super) fn reserve_pair(&self, scope: EventScope) -> Result<[Reservation; 2], ReserveError> {
+        self.bus.reserve_pair(scope, ADMISSION_TIMEOUT)
     }
 
     pub(super) fn try_reserve(&self, scope: EventScope) -> Result<Reservation, ReserveError> {
@@ -143,23 +154,20 @@ impl DesktopEvents {
 
 /// The reserved terminal event for a desktop request with a private result.
 pub struct RequestCompletion<E> {
-    scope: EventScope,
     slot: Reservation,
     settled: E,
 }
 
 impl<E: EventPayload> RequestCompletion<E> {
     pub(super) fn reserve(events: &DesktopEvents, settled: E) -> Result<Self, ReserveError> {
-        let scope = EventScope::Ui(Uuid::new_v4());
         Ok(Self {
-            scope,
-            slot: events.try_reserve(scope)?,
+            slot: events.try_reserve(EventScope::System)?,
             settled,
         })
     }
 
-    pub fn scope(&self) -> EventScope {
-        self.scope
+    pub fn id(&self) -> EventId {
+        self.slot.id()
     }
 
     pub async fn run<T>(self, request: impl Future<Output = T>) -> T {

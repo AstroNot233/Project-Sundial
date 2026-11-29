@@ -6,15 +6,13 @@
 use std::path::Path;
 
 use axlauncher_core::desktop::{
-    events::fatal_delivery,
     installation::{InstallTarget, install_key},
     launching::LaunchFailure,
     sources::DownloadOptions,
 };
-use axlauncher_core::event::{EventMetadata, EventOrigin, ReserveError};
 use axlauncher_core::install::prepare::Progress;
-use axlauncher_core::state::profile::Game;
-use axlauncher_core::storage::DataDir;
+use axlauncher_core::state::profile::{Game, read};
+use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 
 use crate::installations::{self, InstallObservation, Installation};
@@ -23,6 +21,33 @@ use crate::launches::{self, Launch};
 use super::super::RootView;
 
 impl RootView {
+    fn refresh_installed(
+        &mut self,
+        current: Option<&DataDir>,
+        job: &DataDir,
+        directory: &Path,
+    ) -> bool {
+        let profiles = job.path(DataPath::Profiles);
+        if current.map(|paths| paths.path(DataPath::Profiles)) != Some(profiles) {
+            return false;
+        }
+        let Some(entry) = self
+            .instances
+            .discovered
+            .instances
+            .iter_mut()
+            .find(|entry| entry.directory == directory)
+        else {
+            return false;
+        };
+        if let Ok(Some(profile)) = read(directory)
+            && profile.id() == entry.profile.id()
+        {
+            entry.profile = profile;
+        }
+        true
+    }
+
     /// A vanilla profile installs its Minecraft version; a loader profile
     /// acquires that version first, resolves the loader's profile, and
     /// prepares the files the loader's document names.
@@ -125,20 +150,13 @@ impl RootView {
             let progress = *updates.borrow_and_update();
             Self::show_installation_progress(&view, &game_root, &key, progress, cx)?;
         }
-        let completed = terminal
+        terminal
             .recv()
             .await
             .expect("live install completion subscription");
         let outcome = task.await;
         view.update(cx, |view, cx| {
-            view.finish_installation(
-                &paths,
-                (&directory, &key),
-                is_loader,
-                outcome,
-                completed.metadata(),
-                cx,
-            )
+            view.finish_installation(&paths, (&directory, &key), is_loader, outcome, cx)
         })
         .ok()
     }
@@ -175,7 +193,6 @@ impl RootView {
         (directory, key): (&Path, &str),
         recorded_profile: bool,
         outcome: Result<Option<String>, String>,
-        event: &EventMetadata,
         cx: &mut Context<'_, Self>,
     ) {
         self.instances.installing.remove(directory);
@@ -188,22 +205,12 @@ impl RootView {
             Ok(None) => Installation::Complete,
             Err(error) => Installation::Failed(error),
         };
-        if recorded_profile {
-            self.refresh_installed_profile(paths, event);
+        let current = self.paths.clone();
+        if recorded_profile && self.refresh_installed(current.as_ref(), paths, directory) {
+            self.invalidate_inspection();
         }
         self.set_installation(paths.game().root(), key, installation, cx);
         self.refresh_java_after_install(paths, cx);
-    }
-
-    fn refresh_installed_profile(&mut self, paths: &DataDir, event: &EventMetadata) {
-        let previous = self.selected_instance_id();
-        if self.instances.refresh_for(self.paths.as_ref(), paths) {
-            match self.publish_instance_selection(previous.as_deref(), EventOrigin::System) {
-                Ok(false) => self.invalidate_inspection(),
-                Ok(true) | Err(ReserveError::Closed) => (),
-                Err(error) => fatal_delivery(event, &error.to_string()),
-            }
-        }
     }
 
     fn installation(&self, root: &Path, version: &str) -> Option<&Installation> {
