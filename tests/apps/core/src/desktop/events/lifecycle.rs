@@ -266,6 +266,54 @@ fn shutdown_closes_admission_drains_and_flushes_before_worker_termination() {
     );
 }
 
+struct RecordShutdown(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl PostHook<LifecycleEvent> for RecordShutdown {
+    async fn after(
+        &self,
+        event: &EventEnvelope<LifecycleEvent>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        if event.payload().stage == Stage::Shutdown {
+            self.0.lock().unwrap().push("drain");
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn shutdown_stops_intake_drains_flushes_diagnostics_then_reaps() {
+    let mut lifecycle = DesktopLifecycle::new().unwrap();
+    let events = lifecycle.events();
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let _observer = events
+        .register(
+            EventScope::System,
+            Registration::post_hook(
+                CallbackOptions::new("shutdown-order", 0, DEADLINE),
+                RecordShutdown(Arc::clone(&order)),
+            ),
+        )
+        .unwrap();
+    let intake = Arc::clone(&order);
+    let flush = Arc::clone(&order);
+    let reap = Arc::clone(&order);
+    lifecycle
+        .shutdown_with(
+            move |_| flush.lock().unwrap().push("flush"),
+            move || intake.lock().unwrap().push("intake"),
+            move |()| reap.lock().unwrap().push("reap"),
+        )
+        .unwrap()
+        .join()
+        .unwrap();
+    let order = order.lock().unwrap();
+    let position = |name| order.iter().position(|entry| *entry == name).unwrap();
+    assert!(position("intake") < position("flush"));
+    assert!(position("drain") < position("flush"));
+    assert!(position("flush") < position("reap"));
+}
+
 #[test]
 fn initialization_failure_cannot_construct_a_desktop_lifecycle() {
     for failure in [

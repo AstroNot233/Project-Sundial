@@ -13,7 +13,7 @@ use axlauncher_spi::{Event, Telemetry};
 use axlauncher_telemetry::LoggingTelemetry;
 use tokio::runtime::{Builder, Runtime};
 
-use super::DesktopEvents;
+use super::{DesktopEvents, workers};
 use crate::WorkerImages;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +89,7 @@ impl std::error::Error for DesktopEventStartupError {}
 pub struct DesktopLifecycle {
     dispatch: Option<Dispatch>,
     events: DesktopEvents,
+    worker_events: std::sync::Arc<workers::WorkerEvents>,
     next: Option<Stage>,
 }
 
@@ -108,9 +109,11 @@ impl DesktopLifecycle {
         dispatch: Result<(Dispatch, DesktopEvents), DesktopEventStartupError>,
     ) -> Result<Self, DesktopEventStartupError> {
         let (dispatch, events) = dispatch?;
+        let worker_events = workers::WorkerEvents::install(events.clone());
         Ok(Self {
             events,
             dispatch: Some(dispatch),
+            worker_events,
             next: Some(Stage::Boot),
         })
     }
@@ -133,7 +136,7 @@ impl DesktopLifecycle {
         self.shutdown_with(
             |_| {},
             WorkerImages::begin_shutdown,
-            |workers| workers.join().expect("finish worker shutdown"),
+            |workers| workers.reap(),
         )
     }
 
@@ -141,21 +144,23 @@ impl DesktopLifecycle {
         &mut self,
         after_flush: impl FnOnce(&EventBus) + Send + 'static,
         begin_workers: impl FnOnce() -> T,
-        join_workers: impl FnOnce(T) + Send + 'static,
+        reap_workers: impl FnOnce(T) + Send + 'static,
     ) -> Option<JoinHandle<()>> {
         self.next.take()?;
+        self.worker_events.close();
         let dispatch = self.dispatch.take().expect("active desktop event runtime");
         dispatch.close();
         let workers = begin_workers();
         Some(thread::spawn(move || {
             dispatch.drain(after_flush);
-            join_workers(workers);
+            reap_workers(workers);
         }))
     }
 }
 
 impl Drop for DesktopLifecycle {
     fn drop(&mut self) {
+        self.worker_events.close();
         let Some(dispatch) = self.dispatch.take() else {
             return;
         };

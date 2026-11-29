@@ -11,18 +11,23 @@ use crate::i18n::text;
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::{
-    launching::{LaunchFailure, LaunchJob, Player},
+    events::DesktopEvents,
+    launching::{LaunchEvent, LaunchFailure, LaunchJob, LaunchTerminal, Player},
     sources::DownloadOptions,
 };
+use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
 use axlauncher_core::state::LauncherLanguage;
 use axlauncher_ui::{AppContext, Task};
-use tokio::sync::watch;
+use tokio::sync::mpsc;
+
+use crate::event_subscriptions::{subscribe, subscribe_event};
 
 #[derive(Clone)]
 pub(crate) enum Launch {
     Starting,
     Running,
     Exited,
+    Canceled,
     NeedsInstall(String),
     Failed(String),
 }
@@ -37,6 +42,7 @@ impl Launch {
             Self::Starting => text(language, "launch.starting"),
             Self::Running => text(language, "launch.running"),
             Self::Exited => text(language, "launch.exited"),
+            Self::Canceled => text(language, "launch.cancelled"),
             Self::NeedsInstall(error) | Self::Failed(error) => error,
         }
     }
@@ -46,24 +52,28 @@ pub(crate) fn start(
     job: LaunchJob,
     player: Player,
     options: DownloadOptions,
+    events: &DesktopEvents,
     cx: &mut impl AppContext,
-) -> LaunchTask {
-    let game_root = job.game_root().to_path_buf();
-    let directory = job.instance_directory().to_path_buf();
-    let version = job.version_id().to_owned();
-    let (sender, started) = watch::channel(false);
-    let task = cx.background_spawn(async move {
-        job.run(player, options, move || {
-            sender.send_replace(true);
-        })
-    });
-    LaunchTask {
+) -> Result<LaunchTask, ReserveError> {
+    let attempt = job.begin(events)?;
+    let game_root = attempt.game_root().to_path_buf();
+    let directory = attempt.instance_directory().to_path_buf();
+    let version = attempt.version_id().to_owned();
+    let updates =
+        subscribe::<LaunchEvent>(events, attempt.scope(), "instance-launch-progress", |_| {
+            true
+        });
+    let terminal =
+        subscribe_event::<LaunchTerminal>(events, attempt.terminal_id(), "instance-launch-settled");
+    let task = cx.background_spawn(async move { attempt.run(player, options) });
+    Ok(LaunchTask {
         game_root,
         directory,
         version,
-        started,
+        updates,
+        terminal,
         task,
-    }
+    })
 }
 
 /// A running launch: where it was started, what it reports, and its outcome.
@@ -71,6 +81,13 @@ pub(crate) struct LaunchTask {
     pub(crate) game_root: PathBuf,
     pub(crate) directory: PathBuf,
     pub(crate) version: String,
-    pub(crate) started: watch::Receiver<bool>,
+    pub(crate) updates: (
+        ScopedRegistration,
+        mpsc::Receiver<EventEnvelope<LaunchEvent>>,
+    ),
+    pub(crate) terminal: (
+        ScopedRegistration,
+        mpsc::Receiver<EventEnvelope<LaunchTerminal>>,
+    ),
     pub(crate) task: Task<Result<(), LaunchFailure>>,
 }

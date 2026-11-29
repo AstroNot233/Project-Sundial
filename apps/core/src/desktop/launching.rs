@@ -4,10 +4,13 @@
 //! Desktop launch orchestration across profiles, authentication and local files.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use axlauncher_domain::{memory::MemoryAllocation, normalize_game_language};
-use axlauncher_event::ReserveError;
+use axlauncher_event::{EventId, EventScope, ReserveError};
 use axlauncher_install::{loader, vanilla};
 use axlauncher_launch::{
     FlowError, GameLanguage, HeapPolicy, LaunchCommand, LaunchRequest, ProcessLauncher, SystemJava,
@@ -27,9 +30,14 @@ use crate::launch_accounts;
 
 use super::{
     accounts::{self, AccountKey, AccountRequestError, DesktopAccounts},
+    events::DesktopEvents,
     java, on_worker,
     sources::DownloadOptions,
 };
+
+mod observe;
+
+pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
 
 pub const DEFAULT_GAME_LANGUAGE: &str = "en_us";
 
@@ -45,8 +53,24 @@ pub enum Player {
 #[derive(Debug)]
 pub enum LaunchFailure {
     NeedsInstall(String),
+    JavaRequired(u32),
     Failed(String),
     Admission(ReserveError),
+    Canceled,
+}
+
+/// Prevents a launch that has not started its child process yet.
+#[derive(Clone, Default)]
+pub struct LaunchCancellation(Arc<AtomicBool>);
+
+impl LaunchCancellation {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 /// The same profile and version selection for preview, inspection and launch.
@@ -141,45 +165,15 @@ impl LaunchJob {
         Ok((java::provider(&self.data, &saved), request))
     }
 
-    /// Account resolution publishes its own terminal observation before the child starts.
-    pub fn run(
-        self,
-        player: Player,
-        options: DownloadOptions,
-        started: impl Fn() + Send + Sync + 'static,
-    ) -> Result<(), LaunchFailure> {
-        on_worker(self.launch(player, options, started))
-            .map_err(|error| LaunchFailure::Failed(error.to_string()))?
-    }
-
-    async fn launch(
-        self,
-        player: Player,
-        options: DownloadOptions,
-        started: impl Fn() + Send + Sync + 'static,
-    ) -> Result<(), LaunchFailure> {
-        let session = resolve_session(player, options).await?;
-        let lock = self
-            .request
-            .game_root
-            .lock(GameAccess::Launch)
-            .map_err(|error| {
-                LaunchFailure::Failed(format!("Cannot lock shared game files for launch: {error}"))
-            })?;
-        self.check_files()?;
-        let (java, request) = self.configured_launch().map_err(launch_error)?;
-
-        // Keep installers out until the child has opened the prepared files,
-        // but do not hold the launch lock for the whole play session.
-        let lock = Mutex::new(Some(lock));
-        let launcher = ProcessLauncher::reporting(move || {
-            drop(lock.lock().expect("launch guard").take());
-            started();
-        });
-        flow::launch_with_session(&java, &launcher, request, &session)
-            .await
-            .map(|_| ())
-            .map_err(launch_error)
+    /// Reserves the attempt identity before the view subscribes to its events.
+    pub fn begin(self, events: &DesktopEvents) -> Result<LaunchAttempt, ReserveError> {
+        let scope = EventScope::Launch(uuid::Uuid::new_v4());
+        let terminal = events.try_reserve(EventScope::System)?;
+        Ok(LaunchAttempt {
+            job: self,
+            observation: Some(observe::Observation::new(events, scope, terminal)),
+            cancellation: LaunchCancellation::default(),
+        })
     }
 
     fn check_files(&self) -> Result<(), LaunchFailure> {
@@ -191,6 +185,129 @@ impl LaunchJob {
         check(&self.request.game_root, self.version_id(), &Target::host()).map_err(|error| {
             LaunchFailure::NeedsInstall(format!("Install game files to continue. {error}"))
         })
+    }
+}
+
+/// A reserved launch whose scope and terminal identity are known before it starts.
+pub struct LaunchAttempt {
+    job: LaunchJob,
+    observation: Option<observe::Observation>,
+    cancellation: LaunchCancellation,
+}
+
+impl LaunchAttempt {
+    pub fn scope(&self) -> EventScope {
+        self.observation
+            .as_ref()
+            .expect("live launch attempt")
+            .scope()
+    }
+
+    pub fn terminal_id(&self) -> EventId {
+        self.observation
+            .as_ref()
+            .expect("live launch attempt")
+            .terminal_id()
+    }
+
+    pub fn with_cancellation(mut self, cancellation: LaunchCancellation) -> Self {
+        self.cancellation = cancellation;
+        self
+    }
+
+    pub fn game_root(&self) -> &Path {
+        self.job.game_root()
+    }
+
+    pub fn instance_directory(&self) -> &Path {
+        self.job.instance_directory()
+    }
+
+    pub fn version_id(&self) -> &str {
+        self.job.version_id()
+    }
+
+    pub fn run(self, player: Player, options: DownloadOptions) -> Result<(), LaunchFailure> {
+        on_worker(self.execute(player, options))
+            .map_err(|error| LaunchFailure::Failed(error.to_string()))?
+    }
+
+    async fn execute(
+        mut self,
+        player: Player,
+        options: DownloadOptions,
+    ) -> Result<(), LaunchFailure> {
+        if self.cancellation.is_cancelled() {
+            self.finish(observe::LaunchOutcome::Canceled, None);
+            return Err(LaunchFailure::Canceled);
+        }
+        let session = match resolve_session(player, options).await {
+            Ok(session) => session,
+            Err(failure) => return self.fail(failure),
+        };
+        if self.cancellation.is_cancelled() {
+            self.finish(observe::LaunchOutcome::Canceled, None);
+            return Err(LaunchFailure::Canceled);
+        }
+        let lock = match self.job.request.game_root.lock(GameAccess::Launch) {
+            Ok(lock) => lock,
+            Err(error) => {
+                return self.fail(LaunchFailure::Failed(format!(
+                    "Cannot lock shared game files for launch: {error}"
+                )));
+            }
+        };
+        if let Err(failure) = self.job.check_files() {
+            return self.fail(failure);
+        }
+        let (java, request) = match self.job.configured_launch() {
+            Ok(configured) => configured,
+            Err(error) => return self.fail(launch_error(error)),
+        };
+        self.advance(observe::LaunchState::Prepared);
+        if self.cancellation.is_cancelled() {
+            self.finish(observe::LaunchOutcome::Canceled, None);
+            return Err(LaunchFailure::Canceled);
+        }
+        self.advance(observe::LaunchState::Starting);
+
+        // Keep installers out until the child has opened the prepared files,
+        // but do not hold the launch lock for the whole play session.
+        let running = self
+            .observation
+            .as_ref()
+            .expect("live launch attempt")
+            .running_notice();
+        let lock = Mutex::new(Some(lock));
+        let launcher = ProcessLauncher::reporting(move || {
+            drop(lock.lock().expect("launch guard").take());
+            running();
+        });
+        match flow::launch_with_session(&java, &launcher, request, &session).await {
+            Ok(_) => {
+                self.finish(observe::LaunchOutcome::Exited, None);
+                Ok(())
+            }
+            Err(error) => self.fail(launch_error(error)),
+        }
+    }
+
+    fn advance(&mut self, state: observe::LaunchState) {
+        if let Some(observation) = self.observation.as_mut() {
+            observation.advance(state);
+        }
+    }
+
+    fn fail(&mut self, failure: LaunchFailure) -> Result<(), LaunchFailure> {
+        let (outcome, reason) = failure_details(&failure);
+        self.finish(outcome, reason);
+        Err(failure)
+    }
+
+    fn finish(&mut self, outcome: observe::LaunchOutcome, reason: Option<String>) {
+        if let Some(observation) = self.observation.take() {
+            observation.finish(outcome, reason);
+        }
     }
 }
 
@@ -248,13 +365,32 @@ async fn saved_session(
 }
 
 fn launch_error(error: FlowError) -> LaunchFailure {
-    let message = match error {
-        FlowError::NoMatchingJava { required, .. } => format!(
-            "Java {required} is required. Add a Java {required} installation or install the managed runtime."
+    match error {
+        FlowError::NoMatchingJava { required, .. } => LaunchFailure::JavaRequired(required),
+        error => LaunchFailure::Failed(error.to_string()),
+    }
+}
+
+fn failure_details(failure: &LaunchFailure) -> (LaunchOutcome, Option<String>) {
+    match failure {
+        LaunchFailure::NeedsInstall(reason) => (
+            LaunchOutcome::Failed(LaunchFailureKind::NeedsInstall),
+            Some(reason.clone()),
         ),
-        error => error.to_string(),
-    };
-    LaunchFailure::Failed(message)
+        LaunchFailure::JavaRequired(required) => (
+            LaunchOutcome::Failed(LaunchFailureKind::JavaRequired(*required)),
+            None,
+        ),
+        LaunchFailure::Admission(error) => (
+            LaunchOutcome::Failed(LaunchFailureKind::Admission),
+            Some(error.to_string()),
+        ),
+        LaunchFailure::Failed(reason) => (
+            LaunchOutcome::Failed(LaunchFailureKind::Other),
+            Some(reason.clone()),
+        ),
+        LaunchFailure::Canceled => (LaunchOutcome::Canceled, None),
+    }
 }
 
 #[cfg(test)]

@@ -234,8 +234,11 @@ profiles roots. A caller can lease that slot for a group of lookups; otherwise
 the last reply releases it. Only the provider's cooldown is shared across
 scopes and survives idle reaping, not catalog results.
 An installation worker exists only for its request. Runtime registration and
-game downloads complete through correlated host callbacks; registration returns
-the refreshed Java selection before a loader retry.
+game downloads complete through typed worker replies and correlated host
+callbacks; registration returns the refreshed Java selection before a loader
+retry. The host also observes every worker slot as `Spawn`, `Ready`, `Busy`,
+`Idle`, `Drain`, `Reap` and `Crash`. Workers never publish desktop events; the
+host maps those observations into `WorkerEvent` payloads in a worker scope.
 
 ## Desktop lifecycle and domain observations
 
@@ -263,9 +266,10 @@ Busy state, errors and focus remain in the view that owns the command.
 Windows, Linux and macOS have no shared native quit interception point in
 the current desktop shell. The bus streams failure diagnostics to Telemetry
 while the app runs, independently of its recent trace. On quit, it closes
-admission atomically with the `Shutdown` event, signals embedded workers to
-stop, drains admitted work and outstanding reservations, and waits for worker
-cleanup before exit.
+admission atomically with the `Shutdown` event and stops worker intake, drains
+admitted work and outstanding reservations, flushes dispatch diagnostics, and
+only then reaps worker processes before exit. A worker lifecycle event is never
+published after intake closes.
 The diagnostic stream is bounded and reports any overflow count at shutdown.
 Storage uses
 per-operation files and locks. Workers release their storage handles and
@@ -334,12 +338,27 @@ Progress observations are sampled at most once per 250 ms per attempt and
 identical consecutive samples are skipped. The existing progress channel gets
 every original worker update. The install reserves its terminal event in the
 shared system scope before starting and the view subscribes to that event
-identity, so an attempt does not hold a scope lane of its own. The profile and
-Java refresh consume the terminal outcome, while modpack game preparation
-publishes its own outcome and staged publication publishes the instance
-creation. Account and Java request completions follow the same shared-scope,
-event-identity rule. The bounded queue records telemetry overload rejections.
-Admitted events keep their IDs across handler attempts.
+identity, so an attempt does not hold a scope lane of its own. The states name
+request and retry, preparation, download transfer, loader and processor work,
+verification and finalization. The profile refresh and Java panel consume the
+terminal outcome through that event path; no install completion callback
+reaches the view. Modpack game preparation publishes its own outcome and
+staged publication publishes the instance creation. Account and Java request
+completions follow the same shared-scope, event-identity rule. The bounded
+queue records telemetry overload rejections. Admitted events keep their IDs
+across handler attempts. An attempt that ends without reporting an outcome
+publishes one failed terminal instead of losing the result.
+
+Each launch attempt reserves a launch scope and one terminal identity before
+the front end subscribes. The attempt publishes `Requested`, `Prepared`,
+`Starting` and `Running` only after the corresponding transition, then exactly
+one terminal `Exited`, `Failed` or `Canceled` outcome after the child process
+has exited. A failure before process start publishes the terminal outcome with
+its safe classification; a dropped attempt cannot leave the view waiting.
+Launch payloads carry only the attempt identity, state and a bounded failure
+reason, never a session or account credential. The post-launch account refresh
+continues through `LaunchAccountSettled`; the view projects launch state from
+the same typed event stream.
 
 ## Proposing a boundary change
 

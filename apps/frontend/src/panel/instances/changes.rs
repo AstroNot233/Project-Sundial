@@ -75,7 +75,7 @@ impl RootView {
             InstanceChange::JavaPreferenceChanged { .. } | InstanceChange::JavaCatalogChanged => {
                 self.project_java_commit(commit, service.data_root());
             }
-            _ => self.project_profile_commit(commit, selection, cx),
+            _ => self.project_profile_commit(commit, selection),
         }
         cx.notify();
     }
@@ -102,7 +102,6 @@ impl RootView {
         &mut self,
         commit: InstanceCommit,
         selection: Option<InstanceSelectionSlot>,
-        cx: &mut Context<'_, Self>,
     ) {
         let Some(paths) = self.paths.clone() else {
             return;
@@ -114,7 +113,7 @@ impl RootView {
             self.select_moved(old.as_deref(), |path| moved.moved_to(path));
         }
         let origin = if let InstanceChange::Created(source) = commit.change() {
-            self.profile_created(source, commit, &paths, cx);
+            self.profile_created(source, commit);
             EventOrigin::User
         } else {
             EventOrigin::System
@@ -126,13 +125,7 @@ impl RootView {
         }
     }
 
-    fn profile_created(
-        &mut self,
-        source: InstanceCreation,
-        commit: InstanceCommit,
-        paths: &axlauncher_core::storage::DataDir,
-        cx: &mut Context<'_, Self>,
-    ) {
+    fn profile_created(&mut self, source: InstanceCreation, commit: InstanceCommit) {
         let id = commit.instance().expect("created profile ID").to_string();
         let entry = self.instances.find_by_id(&id);
         if source == InstanceCreation::Modpack
@@ -146,13 +139,6 @@ impl RootView {
         {
             let directory = entry.directory.clone();
             self.instances.select(&directory);
-        }
-        if source == InstanceCreation::Modpack
-            && self
-                .desktop_instances()
-                .is_some_and(|service| service.data_root() == commit.data_root())
-        {
-            self.refresh_java_after_install(paths, cx);
         }
     }
 

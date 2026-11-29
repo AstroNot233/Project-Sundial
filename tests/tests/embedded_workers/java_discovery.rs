@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use axlauncher_storage::{DataPath, Document};
 use axlauncher_worker::java_discovery::{Candidate, Command};
-use axlauncher_worker::{Event, Images, Request, Service};
+use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
 
 use super::{Fixture, run_for};
 
@@ -13,6 +13,7 @@ const SCAN_DEADLINE: Duration = Duration::from_secs(90);
 fn java_discovery_starts_on_request_and_reaps_before_the_next_scan() {
     let fixture = Fixture::new();
     let worker = Service::<Candidate>::for_executable(
+        WorkerKind::JavaDiscovery,
         fixture.images.java_discovery,
         fixture.executable.clone(),
     );
@@ -54,8 +55,11 @@ async fn assert_scan(request: &mut Request<Candidate>) {
 fn a_java_discovery_image_not_matching_the_embedded_bytes_is_refused() {
     let fixture = Fixture::new();
     let wrong = Images::new(b"", b"", b"not the embedded library", b"", b"", b"");
-    let worker =
-        Service::<Candidate>::for_executable(wrong.java_discovery, fixture.executable.clone());
+    let worker = Service::<Candidate>::for_executable(
+        WorkerKind::JavaDiscovery,
+        wrong.java_discovery,
+        fixture.executable.clone(),
+    );
     let error = worker.request(&fixture.data, Command::Scan).err().unwrap();
     assert!(error.contains("worker library does not match the embedded image"));
     assert!(!fixture.has_extracted_libraries());

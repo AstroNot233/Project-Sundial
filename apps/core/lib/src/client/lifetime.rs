@@ -23,8 +23,11 @@ impl<Reply> Running<Reply> {
     ) {
         self.wait_process(&mut process, closed);
         let cleanup = scratch.close().and_then(|()| process.check_exit());
+        let clean = cleanup.is_ok();
         drop(process);
         drop(writer_lock);
+        self.observe(super::lifecycle::LifecycleMachine::crash_before_reap);
+        self.observe(|machine| machine.reaped(clean));
         let mut state = self.state.lock().expect("worker state");
         self.exited.send_replace(true);
         state.abandoned.clear();
@@ -127,11 +130,13 @@ impl<Reply> Running<Reply> {
     fn stop_locked(&self, state: &mut State<Reply>) {
         if state.stopping.is_none() {
             state.stopping = Some(Instant::now());
+            self.observe(super::lifecycle::LifecycleMachine::drain);
             let _ = self.writer.send(WriteFrame::Close);
         }
     }
 
     pub(super) fn failed(&self) {
+        self.observe(super::lifecycle::LifecycleMachine::crash);
         let mut state = self.state.lock().expect("worker state");
         self.stop_locked(&mut state);
         let exited = *self.exited.borrow();

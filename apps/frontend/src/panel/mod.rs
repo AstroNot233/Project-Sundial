@@ -253,14 +253,6 @@ impl RootView {
         self.java.read(cx).write_pending(profile)
     }
 
-    fn refresh_java_after_install(&mut self, paths: &DataDir, cx: &mut Context<'_, Self>) {
-        if self.paths.as_ref().map(|paths| paths.path(DataPath::Root))
-            == Some(paths.path(DataPath::Root))
-        {
-            self.java.update(cx, java::JavaPanel::refresh);
-        }
-    }
-
     fn player_changed(
         &mut self,
         _: Entity<InputState>,

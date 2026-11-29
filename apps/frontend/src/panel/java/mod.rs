@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::installation::{InstallOutcome, InstallTerminal};
 use axlauncher_core::desktop::java::JavaCatalog;
+use axlauncher_core::event::{EventEnvelope, EventScope};
 use axlauncher_core::launch::JavaRuntime;
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
@@ -20,6 +22,7 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
+use crate::event_subscriptions::EventSubscription;
 use crate::file_picker::choose_file;
 
 mod instance;
@@ -36,6 +39,7 @@ pub(super) struct JavaPanel {
     in_flight: BTreeMap<PathBuf, (u64, Activity)>,
     scope: u64,
     refresh_queued: bool,
+    install_events: Option<EventSubscription>,
 }
 
 pub(super) enum JavaEvent {
@@ -53,6 +57,7 @@ impl JavaPanel {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let mut panel = Self::idle(paths, events);
+        panel.watch_installs(cx);
         panel.run(Operation::Startup, cx);
         panel
     }
@@ -66,6 +71,27 @@ impl JavaPanel {
             in_flight: BTreeMap::new(),
             scope: 0,
             refresh_queued: false,
+            install_events: None,
+        }
+    }
+
+    fn watch_installs(&mut self, cx: &mut Context<'_, Self>) {
+        self.install_events = Some(EventSubscription::new(
+            &self.events,
+            EventScope::System,
+            "java-install-terminal",
+            Self::install_finished,
+            cx,
+        ));
+    }
+
+    fn install_finished(
+        &mut self,
+        event: &EventEnvelope<InstallTerminal>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if event.payload().outcome() == InstallOutcome::Ready {
+            self.refresh(cx);
         }
     }
 

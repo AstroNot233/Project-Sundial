@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use axlauncher_storage::DataDir;
 
 use crate::installation::{Command, Reply};
-use crate::{Image, Request, Service};
+use crate::{Image, Request, Service, WorkerKind};
 
 static POOL: OnceLock<Pool> = OnceLock::new();
 
@@ -30,10 +30,15 @@ pub(crate) fn configure(image: Image, executable: Result<PathBuf, String>) {
     });
 }
 
-pub(crate) fn close() -> impl FnOnce() {
-    let active = POOL.get().map(Pool::close).unwrap_or_default();
-    move || {
-        for worker in active {
+pub(crate) fn close() -> InstallShutdown {
+    InstallShutdown(POOL.get().map(Pool::close).unwrap_or_default())
+}
+
+pub(crate) struct InstallShutdown(Vec<Arc<Service<Reply>>>);
+
+impl InstallShutdown {
+    pub(crate) fn reap(self) {
+        for worker in self.0 {
             worker.wait_until_reaped();
         }
     }
@@ -52,8 +57,10 @@ impl Pool {
             return Err("Installation is shutting down.".into());
         }
         registry.active.retain(|worker| !worker.closed_and_reaped());
-        let service =
-            Arc::new(Service::new(self.image, self.executable.clone()).with_writer_lock(lock));
+        let service = Arc::new(
+            Service::new(WorkerKind::Install, self.image, self.executable.clone())
+                .with_writer_lock(lock),
+        );
         registry.active.push(Arc::clone(&service));
         Ok(Worker {
             service,

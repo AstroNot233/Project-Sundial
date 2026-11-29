@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::{Event, Image, Service};
+use crate::{Event, Image, Service, WorkerKind};
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_storage::{DataDir, DataPath};
 
@@ -24,7 +24,7 @@ pub(crate) fn take_workers() -> Vec<Arc<Service<Reply>>> {
 }
 
 fn new_worker(image: Image, executable: Result<PathBuf, String>) -> Arc<Service<Reply>> {
-    let worker = Arc::new(Service::new(image, executable));
+    let worker = Arc::new(Service::new(WorkerKind::Accounts, image, executable));
     let mut workers = WORKERS.lock().expect("account workers");
     workers.retain(|worker| !worker.closed_and_reaped());
     workers.push(Arc::clone(&worker));

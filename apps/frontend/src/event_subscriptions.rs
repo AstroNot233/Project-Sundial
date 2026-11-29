@@ -27,7 +27,7 @@ pub(crate) struct EventSubscription {
 }
 
 impl EventSubscription {
-    pub(crate) fn new<View: 'static, E: EventPayload + Copy>(
+    pub(crate) fn new<View: 'static, E: EventPayload + Clone>(
         events: &DesktopEvents,
         scope: EventScope,
         label: &'static str,
@@ -86,7 +86,7 @@ async fn project_events<View: 'static, Message: Send + 'static>(
     }
 }
 
-pub(crate) fn subscribe<E: EventPayload + Copy>(
+pub(crate) fn subscribe<E: EventPayload + Clone>(
     events: &DesktopEvents,
     scope: EventScope,
     label: &'static str,

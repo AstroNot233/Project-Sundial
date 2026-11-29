@@ -12,7 +12,7 @@ async fn configuring_java_discovery_is_lazy_and_the_application_can_close_it() {
     assert!(worker.running_id().is_none());
     assert!(!data.path(axlauncher_storage::DataPath::Cache).exists());
 
-    Images::begin_shutdown().join().unwrap();
+    Images::begin_shutdown().reap();
     assert!(worker.closed_and_reaped());
     assert_eq!(scan(&data).await.unwrap_err(), "The worker is closed.");
 }

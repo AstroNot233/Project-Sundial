@@ -24,10 +24,12 @@ use tokio::{
 use uuid::Uuid;
 
 mod lifecycle;
+mod workers;
 
 pub use lifecycle::{
     DesktopEventStartupError, DesktopLifecycle, LifecycleEvent, Stage, StageStatus,
 };
+pub use workers::WorkerEvent;
 
 /// An application-owned event context shared by desktop services.
 #[derive(Clone)]

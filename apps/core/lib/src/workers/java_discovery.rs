@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use axlauncher_storage::DataDir;
 use serde::{Deserialize, Serialize};
 
-use crate::{Event, Image, Service};
+use crate::{Event, Image, Service, WorkerKind};
 
 static WORKER: OnceLock<Service<Candidate>> = OnceLock::new();
 
@@ -29,7 +29,7 @@ impl Candidate {
 }
 
 pub(crate) fn configure(image: Image, executable: Result<PathBuf, String>) {
-    let _ = WORKER.set(Service::new(image, executable));
+    let _ = WORKER.set(Service::new(WorkerKind::JavaDiscovery, image, executable));
 }
 
 pub(crate) fn close() {
