@@ -171,10 +171,12 @@ fn assert_change(
     change: CommittedChange,
     selection: SelectionChange,
 ) {
-    assert_eq!(
-        events.recv_timeout(DEADLINE).unwrap(),
-        AccountCommit::new(change, Some(selection))
-    );
+    let commit = events.recv_timeout(DEADLINE).unwrap();
+    let rendered = format!("{commit:?}");
+    for hidden in ["token", "password", "secret", "://"] {
+        assert!(!rendered.contains(hidden), "commit exposed {hidden}");
+    }
+    assert_eq!(commit, AccountCommit::new(change, Some(selection)));
 }
 
 fn assert_offline_changes(
