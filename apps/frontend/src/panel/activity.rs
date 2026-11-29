@@ -7,14 +7,13 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use axlauncher_core::state::LauncherLanguage;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Div, ElementId, GroupBox,
     IntoElement, Label, ScrollableElement, div, h_flex, px, v_flex,
 };
 
-use crate::i18n::{interpolate, language, text, tr};
+use crate::i18n::{interpolate, language, tr};
 use crate::launches::Launch;
 
 use super::RootView;
@@ -44,7 +43,7 @@ enum Message {
 }
 
 impl Message {
-    fn render(&self, language: LauncherLanguage) -> String {
+    fn render(&self, cx: &App) -> String {
         match self {
             Self::Diagnostic(message) => message.clone(),
             Self::Launch {
@@ -52,11 +51,11 @@ impl Message {
                 version,
                 status,
             } => interpolate(
-                text(language, "activity.launch"),
+                tr(cx, "activity.launch"),
                 &[
                     ("directory", directory),
                     ("version", version),
-                    ("status", status.message(language)),
+                    ("status", status.message(language(cx))),
                 ],
             ),
         }
@@ -118,7 +117,6 @@ impl ActivityLog {
         let muted = cx.theme().muted_foreground;
         let success = cx.theme().success;
         let danger = cx.theme().danger;
-        let language = language(cx);
 
         self.entries
             .iter()
@@ -138,7 +136,7 @@ impl ActivityLog {
                             .text_color(muted),
                     )
                     .child(
-                        Label::new(entry.message.render(language))
+                        Label::new(entry.message.render(cx))
                             .id(ElementId::named_usize("activity-message", index))
                             .text_xs()
                             .text_color(color),

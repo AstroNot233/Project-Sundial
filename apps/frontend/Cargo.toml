@@ -10,9 +10,9 @@ description = "Axolotl Launcher application state, layout and window wiring"
 repository.workspace = true
 license.workspace = true
 
-# cargo-shear does not find the dependency in the mirrored tests/ tree.
+# cargo-shear does not find these dependencies in the mirrored tests/ tree.
 [package.metadata.cargo-shear]
-ignored = ["axlauncher_download_engine"]
+ignored = ["axlauncher_download_engine", "gpui-pre"]
 
 [dependencies]
 axlauncher_content_render = { workspace = true }
@@ -27,6 +27,7 @@ url = { workspace = true }
 
 [dev-dependencies]
 axlauncher_download_engine = { workspace = true }
+gpui-pre = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 zip = { workspace = true, features = ["deflate"] }
 
