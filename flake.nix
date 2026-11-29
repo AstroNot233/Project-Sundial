@@ -41,10 +41,7 @@
     }:
     let
       inherit (nixpkgs) lib;
-      systems = [
-        "x86_64-linux"
-        "aarch64-linux"
-      ];
+      systems = builtins.attrNames (import ./nix/platforms.nix);
 
       perSystem =
         system:

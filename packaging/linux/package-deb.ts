@@ -13,6 +13,7 @@ import { join } from "node:path";
 import {
   EXECUTABLE,
   READABLE,
+  type Architecture,
   argument,
   binaryArchitecture,
   copyInto,
@@ -24,7 +25,12 @@ const binary = argument(process.argv[2], "axlauncher binary");
 const outDir = argument(process.argv[3], "output directory");
 const version = workspaceVersion();
 /// Debian spells the two architectures differently from everyone else.
-const packageArchitecture = binaryArchitecture(binary) === "x86_64" ? "amd64" : "arm64";
+const DEBIAN_ARCHITECTURES: Record<Architecture, string> = {
+  x86_64: "amd64",
+  aarch64: "arm64",
+};
+
+const packageArchitecture = DEBIAN_ARCHITECTURES[binaryArchitecture(binary)];
 const stage = mkdtempSync(join(tmpdir(), "axlauncher-deb-"));
 
 try {

@@ -13,6 +13,7 @@
 }:
 let
   common = import ./common.nix { inherit lib; };
+  target = (import ./platforms.nix).${pkgs.stdenv.hostPlatform.system};
   newest = import ./newest.nix {
     inherit
       craneLib
@@ -28,11 +29,12 @@ let
       lib
       pkgs
       pkgsOld
+      target
       toolchain
       ;
   };
   portable = import ./portable.nix {
-    inherit pkgs;
+    inherit pkgs target;
     newest = newest.binary;
     inherit (common) version meta smokeWorker;
   };

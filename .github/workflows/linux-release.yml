@@ -99,7 +99,13 @@ jobs:
           node packaging/linux/package-appimage.ts portable dist
 
       - name: Upload the packages
+        # Named one by one, and a missing format fails the job: an artifact that
+        # silently holds two of the three is what a release would ship.
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: axlauncher-${{ inputs.arch }}-packages
-          path: dist/
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+          if-no-files-found: error

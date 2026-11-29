@@ -11,12 +11,8 @@
   version,
   meta,
   smokeWorker,
+  target,
 }:
-let
-  # A distribution installs the loader at a fixed name per architecture.
-  loaderName =
-    if pkgs.stdenv.hostPlatform.isAarch64 then "ld-linux-aarch64.so.1" else "ld-linux-x86-64.so.2";
-in
 pkgs.runCommand "axlauncher-portable-${version}"
   {
     nativeBuildInputs = [
@@ -33,7 +29,7 @@ pkgs.runCommand "axlauncher-portable-${version}"
     install -Dm755 ${../packaging/linux/portable-launcher.sh} "$out/bin/axlauncher"
 
     libdirs="${pkgs.glibc}/lib:${pkgs.gcc-unwrapped.lib}/lib:${pkgs.libxkbcommon}/lib:${pkgs.libxcb}/lib"
-    loader=$(readlink -f ${pkgs.glibc}/lib/${loaderName})
+    loader=$(readlink -f ${pkgs.glibc}/lib/${target.loaderName})
 
     # Copy exactly what the binary links, resolved against the store.
     "$loader" --library-path "$libdirs" --list "$out/libexec/axlauncher" >store.txt
@@ -65,7 +61,7 @@ pkgs.runCommand "axlauncher-portable-${version}"
           cp -Lf "$file" "$out/lib/$(basename "$file")"
         done
     done
-    cp -L "$loader" "$out/lib/${loaderName}"
+    cp -L "$loader" "$out/lib/${target.loaderName}"
 
     # Loaded by name at runtime, so the loader never lists them.
     for module in ${pkgs.glibc}/lib/libnss_*.so.*; do
@@ -86,7 +82,7 @@ pkgs.runCommand "axlauncher-portable-${version}"
 
     # The tree is self-contained when the bundled loader resolves every dependency
     # from inside it.
-    "$out/lib/${loaderName}" --library-path "$out/lib" \
+    "$out/lib/${target.loaderName}" --library-path "$out/lib" \
       --list "$out/libexec/axlauncher" >resolved.txt
     if grep ' => ' resolved.txt | grep -qv "$out/lib/"; then
       cat resolved.txt >&2

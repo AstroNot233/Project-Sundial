@@ -10,6 +10,7 @@
   lib,
   pkgs,
   pkgsOld,
+  target,
   toolchain,
 }:
 let
@@ -41,18 +42,7 @@ let
     "--remap-path-prefix=${pkgsOld.xorg.libxcb}=/build/xcb"
   ];
 
-  # Cargo names the linker variable after the target triple, and a distribution
-  # installs the loader at a fixed path per architecture.
-  target = pkgsOld.stdenv.hostPlatform.parsed.cpu.name;
-  cargoLinkerVariable =
-    "CARGO_TARGET_"
-    + lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] target)
-    + "_UNKNOWN_LINUX_GNU_LINKER";
-  interpreter =
-    if pkgsOld.stdenv.hostPlatform.isAarch64 then
-      "/lib/ld-linux-aarch64.so.1"
-    else
-      "/lib64/ld-linux-x86-64.so.2";
+  cargoLinkerVariable = "CARGO_TARGET_${target.cargoTarget}_LINKER";
 
   shared = {
     strictDeps = true;
@@ -138,7 +128,7 @@ in
       + common.buildPhase { patchImages = true; };
 
       installPhase = common.installPhase + ''
-        patchelf --set-interpreter ${interpreter} \
+        patchelf --set-interpreter ${target.interpreter} \
           --set-rpath '$ORIGIN/../lib' "$out/bin/axlauncher"
       '';
     }
