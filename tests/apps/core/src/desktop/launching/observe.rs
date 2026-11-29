@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axlauncher_event::{
-    BusConfig, CallbackError, CallbackOptions, DeliveryAttempt, EventBus, EventHandler,
-    HandlerOutcome, Registration, ScopedRegistration,
+    BusConfig, CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventBus,
+    EventEnvelope, EventHandler, HandlerOutcome, PostHook, Registration, ScopedRegistration,
 };
 use uuid::Uuid;
 
@@ -208,4 +208,74 @@ fn launch_payloads_carry_no_session_credentials() {
     };
     assert!(!format!("{terminal:?}").contains("accessToken"));
     assert!(!format!("{terminal:?}").contains("session"));
+}
+
+struct SlowRunning(Arc<Mutex<Vec<&'static str>>>);
+
+impl PostHook<LaunchEvent> for SlowRunning {
+    async fn after(
+        &self,
+        event: &EventEnvelope<LaunchEvent>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        record_running(&self.0, event.payload().state).await;
+        Ok(())
+    }
+}
+
+async fn record_running(order: &Mutex<Vec<&'static str>>, state: LaunchState) {
+    if state == LaunchState::Running {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        order.lock().unwrap().push("running");
+    }
+}
+
+struct SlowTerminal(Arc<Mutex<Vec<&'static str>>>);
+
+impl PostHook<LaunchTerminal> for SlowTerminal {
+    async fn after(
+        &self,
+        _: &EventEnvelope<LaunchTerminal>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        self.0.lock().unwrap().push("terminal");
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn terminal_waits_for_the_running_transition_to_dispatch() {
+    let bus = EventBus::new(BusConfig::default()).unwrap();
+    let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
+    let scope = EventScope::Launch(Uuid::new_v4());
+    let order = Arc::new(Mutex::new(Vec::new()));
+
+    let _running = events
+        .register(
+            scope,
+            Registration::post_hook(
+                CallbackOptions::new("slow-launch-running", 0, Duration::from_secs(5)),
+                SlowRunning(Arc::clone(&order)),
+            ),
+        )
+        .unwrap();
+    let _terminal = events
+        .register(
+            EventScope::System,
+            Registration::post_hook(
+                CallbackOptions::new("slow-launch-terminal", 0, Duration::from_secs(5)),
+                SlowTerminal(Arc::clone(&order)),
+            ),
+        )
+        .unwrap();
+    let terminal = events.try_reserve(EventScope::System).unwrap();
+    let mut attempt = Observation::new(&events, scope, terminal);
+    attempt.advance(LaunchState::Prepared);
+    attempt.advance(LaunchState::Starting);
+    attempt.running_notice()();
+    attempt
+        .finish_after_dispatch(LaunchOutcome::Exited, None)
+        .await;
+    bus.shutdown().await;
+    assert_eq!(*order.lock().unwrap(), ["running", "terminal"]);
 }

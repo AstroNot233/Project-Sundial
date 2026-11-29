@@ -20,7 +20,7 @@ use tokio::sync::mpsc;
 
 use crate::i18n::tr;
 
-use crate::event_subscriptions::{subscribe, subscribe_event};
+use crate::event_subscriptions::{subscribe_event, subscribe_lossy};
 use crate::installation_progress::state_message;
 
 pub(crate) enum Installation {
@@ -53,11 +53,10 @@ pub(crate) fn start(
     let request = InstallRequest::new(&paths, target, options, &observation.events)?
         .with_retry(observation.retry)
         .with_profile(observation.profile.as_deref());
-    let updates = subscribe::<InstallEvent>(
+    let updates = subscribe_lossy::<InstallEvent>(
         &observation.events,
         request.scope(),
         "profile-install-progress",
-        |_| true,
     );
     let terminal = subscribe_event::<InstallTerminal>(
         &observation.events,

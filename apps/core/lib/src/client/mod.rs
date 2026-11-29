@@ -364,7 +364,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
     fn write_process(&self, input: impl Write, outgoing: mpsc::Receiver<WriteFrame>) {
         if write_requests(input, outgoing).is_err() {
             // The reader still owns any replies already written by the worker.
-            self.stop();
+            self.failed();
         }
     }
 
@@ -374,7 +374,30 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         lock: Option<Arc<File>>,
         observe: &mut Option<ReplyObserver<Reply>>,
     ) -> Result<Option<Request<Reply>>, String> {
-        let mut state = self.state.lock().expect("worker state");
+        let prepared = {
+            let mut state = self.state.lock().expect("worker state");
+            self.prepare_request(&mut state, command, lock, observe)?
+        };
+        let Some((id, receiver)) = prepared else {
+            return Ok(None);
+        };
+        self.observe(lifecycle::LifecycleMachine::busy);
+        Ok(Some(Request {
+            receiver,
+            writer: self.writer.clone(),
+            exited: self.exited.subscribe(),
+            id,
+            finished: false,
+        }))
+    }
+
+    fn prepare_request(
+        &self,
+        state: &mut State<Reply>,
+        command: &impl Serialize,
+        lock: Option<Arc<File>>,
+        observe: &mut Option<ReplyObserver<Reply>>,
+    ) -> Result<Option<(u64, tokio::sync::mpsc::UnboundedReceiver<Event<Reply>>)>, String> {
         if state.stopping.is_some() {
             return Ok(None);
         }
@@ -395,14 +418,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
             state.requests.remove(&id);
             return Err("The worker pipe is closed.".into());
         }
-        self.observe(lifecycle::LifecycleMachine::busy);
-        Ok(Some(Request {
-            receiver,
-            writer: self.writer.clone(),
-            exited: self.exited.subscribe(),
-            id,
-            finished: false,
-        }))
+        Ok(Some((id, receiver)))
     }
 
     fn read_replies(&self, input: &mut impl io::Read) {
@@ -415,12 +431,18 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
     }
 
     fn deliver_reply(&self, output: Output<Reply>) -> Option<()> {
-        let mut state = self.state.lock().expect("worker state");
-        state.deliver(output)?;
-        if state.requests.is_empty() && state.stopping.is_none() {
+        let (idle, drained) = {
+            let mut state = self.state.lock().expect("worker state");
+            state.deliver(output)?;
+            let idle = state.requests.is_empty() && state.stopping.is_none();
+            (idle, self.stop_if_idle(&mut state))
+        };
+        if idle {
             self.observe(lifecycle::LifecycleMachine::idle);
         }
-        self.stop_if_idle(&mut state);
+        if drained {
+            self.observe(lifecycle::LifecycleMachine::drain);
+        }
         Some(())
     }
 }

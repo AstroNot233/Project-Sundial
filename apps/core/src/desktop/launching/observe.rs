@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::num::NonZeroU16;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axlauncher_event::{
-    EventCategory, EventEnvelope, EventId, EventMetadata, EventOrigin, EventPayload, EventScope,
-    LifecyclePhase, Reservation,
+    Delivery, EventCategory, EventEnvelope, EventId, EventMetadata, EventOrigin, EventPayload,
+    EventScope, LifecyclePhase, Reservation,
 };
 
 use super::DesktopEvents;
@@ -82,6 +82,7 @@ pub(super) struct Observation {
     initial: EventMetadata,
     terminal: Option<Reservation>,
     finished: Arc<AtomicBool>,
+    delivered: Arc<Mutex<Option<Delivery>>>,
     last: LaunchState,
 }
 
@@ -95,12 +96,13 @@ impl Observation {
             },
         );
         let initial = *first.metadata();
-        events.publish(first);
+        let delivery = events.publish(first);
         Self {
             events: events.clone(),
             initial,
             terminal: Some(terminal),
             finished: Arc::new(AtomicBool::new(false)),
+            delivered: Arc::new(Mutex::new(delivery)),
             last: LaunchState::Requested,
         }
     }
@@ -121,7 +123,8 @@ impl Observation {
             return;
         }
         self.last = state;
-        self.events.publish(self.event(state));
+        let delivery = self.events.publish(self.event(state));
+        *self.delivered.lock().expect("launch delivery") = delivery;
     }
 
     /// Runs after the child process actually starts.
@@ -129,10 +132,25 @@ impl Observation {
         let events = self.events.clone();
         let initial = self.initial;
         let finished = Arc::clone(&self.finished);
-        move || publish_running(&events, &initial, &finished)
+        let delivered = Arc::clone(&self.delivered);
+        move || publish_running(&events, &initial, &finished, &delivered)
     }
 
+    #[cfg(test)]
     pub(super) fn finish(mut self, outcome: LaunchOutcome, reason: Option<String>) {
+        self.finished.store(true, Ordering::Release);
+        self.publish_terminal(outcome, reason);
+    }
+
+    pub(super) async fn finish_after_dispatch(
+        mut self,
+        outcome: LaunchOutcome,
+        reason: Option<String>,
+    ) {
+        let delivery = self.delivered.lock().expect("launch delivery").take();
+        if let Some(delivery) = delivery {
+            let _ = delivery.wait().await;
+        }
         self.finished.store(true, Ordering::Release);
         self.publish_terminal(outcome, reason);
     }
@@ -184,11 +202,16 @@ const fn rank(state: LaunchState) -> u8 {
     }
 }
 
-fn publish_running(events: &DesktopEvents, initial: &EventMetadata, finished: &AtomicBool) {
+fn publish_running(
+    events: &DesktopEvents,
+    initial: &EventMetadata,
+    finished: &AtomicBool,
+    delivered: &Mutex<Option<Delivery>>,
+) {
     if finished.load(Ordering::Acquire) {
         return;
     }
-    events.publish(EventEnvelope::caused_by(
+    let delivery = events.publish(EventEnvelope::caused_by(
         initial.scope,
         EventOrigin::System,
         LaunchEvent {
@@ -196,6 +219,7 @@ fn publish_running(events: &DesktopEvents, initial: &EventMetadata, finished: &A
         },
         initial,
     ));
+    *delivered.lock().expect("launch delivery") = delivery;
 }
 
 #[cfg(test)]

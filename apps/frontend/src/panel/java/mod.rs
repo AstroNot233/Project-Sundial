@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::desktop::installation::{InstallOutcome, InstallTerminal};
+use axlauncher_core::desktop::installation::InstallTerminal;
 use axlauncher_core::desktop::java::JavaCatalog;
 use axlauncher_core::event::{EventEnvelope, EventScope};
 use axlauncher_core::launch::JavaRuntime;
@@ -87,12 +87,10 @@ impl JavaPanel {
 
     fn install_finished(
         &mut self,
-        event: &EventEnvelope<InstallTerminal>,
+        _event: &EventEnvelope<InstallTerminal>,
         cx: &mut Context<'_, Self>,
     ) {
-        if event.payload().outcome() == InstallOutcome::Ready {
-            self.refresh(cx);
-        }
+        self.refresh(cx);
     }
 
     pub(super) fn reload(&mut self, paths: Option<DataDir>, cx: &mut Context<'_, Self>) {

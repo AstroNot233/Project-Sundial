@@ -238,35 +238,40 @@ impl LaunchAttempt {
         options: DownloadOptions,
     ) -> Result<(), LaunchFailure> {
         if self.cancellation.is_cancelled() {
-            self.finish(observe::LaunchOutcome::Canceled, None);
+            self.finish_after_dispatch(observe::LaunchOutcome::Canceled, None)
+                .await;
             return Err(LaunchFailure::Canceled);
         }
         let session = match resolve_session(player, options).await {
             Ok(session) => session,
-            Err(failure) => return self.fail(failure),
+            Err(failure) => return self.fail(failure).await,
         };
         if self.cancellation.is_cancelled() {
-            self.finish(observe::LaunchOutcome::Canceled, None);
+            self.finish_after_dispatch(observe::LaunchOutcome::Canceled, None)
+                .await;
             return Err(LaunchFailure::Canceled);
         }
         let lock = match self.job.request.game_root.lock(GameAccess::Launch) {
             Ok(lock) => lock,
             Err(error) => {
-                return self.fail(LaunchFailure::Failed(format!(
-                    "Cannot lock shared game files for launch: {error}"
-                )));
+                return self
+                    .fail(LaunchFailure::Failed(format!(
+                        "Cannot lock shared game files for launch: {error}"
+                    )))
+                    .await;
             }
         };
         if let Err(failure) = self.job.check_files() {
-            return self.fail(failure);
+            return self.fail(failure).await;
         }
         let (java, request) = match self.job.configured_launch() {
             Ok(configured) => configured,
-            Err(error) => return self.fail(launch_error(error)),
+            Err(error) => return self.fail(launch_error(error)).await,
         };
         self.advance(observe::LaunchState::Prepared);
         if self.cancellation.is_cancelled() {
-            self.finish(observe::LaunchOutcome::Canceled, None);
+            self.finish_after_dispatch(observe::LaunchOutcome::Canceled, None)
+                .await;
             return Err(LaunchFailure::Canceled);
         }
         self.advance(observe::LaunchState::Starting);
@@ -285,10 +290,11 @@ impl LaunchAttempt {
         });
         match flow::launch_with_session(&java, &launcher, request, &session).await {
             Ok(_) => {
-                self.finish(observe::LaunchOutcome::Exited, None);
+                self.finish_after_dispatch(observe::LaunchOutcome::Exited, None)
+                    .await;
                 Ok(())
             }
-            Err(error) => self.fail(launch_error(error)),
+            Err(error) => self.fail(launch_error(error)).await,
         }
     }
 
@@ -298,15 +304,19 @@ impl LaunchAttempt {
         }
     }
 
-    fn fail(&mut self, failure: LaunchFailure) -> Result<(), LaunchFailure> {
+    async fn fail(&mut self, failure: LaunchFailure) -> Result<(), LaunchFailure> {
         let (outcome, reason) = failure_details(&failure);
-        self.finish(outcome, reason);
+        self.finish_after_dispatch(outcome, reason).await;
         Err(failure)
     }
 
-    fn finish(&mut self, outcome: observe::LaunchOutcome, reason: Option<String>) {
+    async fn finish_after_dispatch(
+        &mut self,
+        outcome: observe::LaunchOutcome,
+        reason: Option<String>,
+    ) {
         if let Some(observation) = self.observation.take() {
-            observation.finish(outcome, reason);
+            observation.finish_after_dispatch(outcome, reason).await;
         }
     }
 }

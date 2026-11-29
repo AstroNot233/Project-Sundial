@@ -159,6 +159,15 @@ impl RootView {
                 }
                 terminal = terminal.recv() => {
                     let terminal = terminal.expect("live install completion subscription");
+                    while let Ok(event) = updates.try_recv() {
+                        Self::show_installation_progress(
+                            &view,
+                            &game_root,
+                            &key,
+                            event.payload().state,
+                            cx,
+                        )?;
+                    }
                     let _ = task.await;
                     return view.update(cx, |view, cx| {
                         view.finish_installation(
@@ -233,10 +242,7 @@ impl RootView {
             ),
         };
         let current = self.paths.clone();
-        if terminal.outcome() == InstallOutcome::Ready
-            && recorded_profile
-            && self.refresh_installed(current.as_ref(), paths, directory)
-        {
+        if recorded_profile && self.refresh_installed(current.as_ref(), paths, directory) {
             self.invalidate_inspection();
         }
         self.set_installation(paths.game().root(), key, installation, cx);
@@ -325,6 +331,13 @@ impl RootView {
 
     /// Follows a started launch until it settles, reporting as the row expects.
     async fn watch_launch(launch: launches::LaunchTask, view: WeakEntity<Self>, cx: &mut AsyncApp) {
+        let status = |state| match state {
+            LaunchState::Requested | LaunchState::Prepared | LaunchState::Starting => {
+                Launch::Starting
+            }
+            LaunchState::Running => Launch::Running,
+        };
+
         let launches::LaunchTask {
             game_root,
             directory,
@@ -339,13 +352,7 @@ impl RootView {
                     let Some(event) = event else {
                         return;
                     };
-                    let state = event.payload().state;
-                    let launch = match state {
-                        LaunchState::Requested
-                        | LaunchState::Prepared
-                        | LaunchState::Starting => Launch::Starting,
-                        LaunchState::Running => Launch::Running,
-                    };
+                    let launch = status(event.payload().state);
                     if view
                         .update(cx, |view, cx| {
                             view.set_launch(&directory, &version, launch, cx)
@@ -359,6 +366,16 @@ impl RootView {
                     let Some(event) = event else {
                         return;
                     };
+                    while let Ok(event) = updates.try_recv() {
+                        let _ = view.update(cx, |view, cx| {
+                            view.set_launch(
+                                &directory,
+                                &version,
+                                status(event.payload().state),
+                                cx,
+                            )
+                        });
+                    }
                     let _ = task.await;
                     let _ = view.update(cx, |view, cx| {
                         view.apply_launch_terminal(&game_root, &directory, &version, event, cx)

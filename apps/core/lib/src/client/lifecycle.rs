@@ -23,17 +23,6 @@ impl WorkerKind {
         Self::Modrinth,
     ];
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Downloads => "downloads",
-            Self::Accounts => "accounts",
-            Self::JavaDiscovery => "java-discovery",
-            Self::InstanceSettings => "instance-settings",
-            Self::Install => "install",
-            Self::Modrinth => "modrinth",
-        }
-    }
-
     pub const fn code(self) -> u64 {
         match self {
             Self::Downloads => 1,

@@ -20,7 +20,7 @@ use axlauncher_core::state::LauncherLanguage;
 use axlauncher_ui::{AppContext, Task};
 use tokio::sync::mpsc;
 
-use crate::event_subscriptions::{subscribe, subscribe_event};
+use crate::event_subscriptions::{subscribe_event, subscribe_lossy};
 
 #[derive(Clone)]
 pub(crate) enum Launch {
@@ -60,9 +60,7 @@ pub(crate) fn start(
     let directory = attempt.instance_directory().to_path_buf();
     let version = attempt.version_id().to_owned();
     let updates =
-        subscribe::<LaunchEvent>(events, attempt.scope(), "instance-launch-progress", |_| {
-            true
-        });
+        subscribe_lossy::<LaunchEvent>(events, attempt.scope(), "instance-launch-progress");
     let terminal =
         subscribe_event::<LaunchTerminal>(events, attempt.terminal_id(), "instance-launch-settled");
     let task = cx.background_spawn(async move { attempt.run(player, options) });
