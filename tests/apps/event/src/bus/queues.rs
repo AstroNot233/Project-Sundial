@@ -195,3 +195,32 @@ fn runtime_shutdown_interrupts_active_and_queued_deliveries() {
     );
     futures::executor::block_on(bus.shutdown());
 }
+
+#[tokio::test]
+async fn reserved_terminal_delivery_survives_overload_and_shutdown() {
+    let limit = NonZeroUsize::MIN;
+    let bus = EventBus::new(BusConfig::new(limit, limit, limit, limit, NonZeroU8::MIN)).unwrap();
+    let scope = EventScope::System;
+    let slot = bus.reserve(scope, Duration::ZERO).unwrap();
+    assert_eq!(
+        bus.try_publish(event(scope, 1)).unwrap_err().reason(),
+        PublishRejection::ScopeFull
+    );
+    assert!(matches!(
+        bus.reserve(scope, Duration::ZERO),
+        Err(ReserveError::TimedOut)
+    ));
+    bus.close();
+    assert!(matches!(
+        bus.reserve(scope, Duration::ZERO),
+        Err(ReserveError::Closed)
+    ));
+    let terminal = slot.envelope(EventOrigin::System, event(scope, 2).payload().clone(), None);
+    let id = terminal.metadata().id;
+    let receipt = slot
+        .publish(terminal, |_| panic!("the terminal was interrupted"))
+        .unwrap();
+    bus.shutdown().await;
+    finish(receipt).await;
+    assert_eq!(bus.trace()[0].event.id, id);
+}
