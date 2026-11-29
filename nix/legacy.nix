@@ -10,6 +10,7 @@
   lib,
   pkgs,
   pkgsOld,
+  target,
   toolchain,
 }:
 let
@@ -41,6 +42,8 @@ let
     "--remap-path-prefix=${pkgsOld.xorg.libxcb}=/build/xcb"
   ];
 
+  cargoLinkerVariable = "CARGO_TARGET_${target.cargoTarget}_LINKER";
+
   shared = {
     strictDeps = true;
     dontConfigure = true;
@@ -52,7 +55,7 @@ let
     CXX = "${pkgsOld.stdenv.cc}/bin/c++";
     CMAKE_C_COMPILER = "${pkgsOld.stdenv.cc}/bin/cc";
     CMAKE_CXX_COMPILER = "${pkgsOld.stdenv.cc}/bin/c++";
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "${pkgsOld.stdenv.cc}/bin/cc";
+    "${cargoLinkerVariable}" = "${pkgsOld.stdenv.cc}/bin/cc";
 
     nativeBuildInputs = [
       pkgsOld.cmake
@@ -92,10 +95,12 @@ let
 
       src = dummySrc;
 
-      buildPhase = environment + common.buildPhase {
-        patchImages = false;
-        smoke = false;
-      };
+      buildPhase =
+        environment
+        + common.buildPhase {
+          patchImages = false;
+          smoke = false;
+        };
 
       installPhase = ''
         mkdir -p "$out"
@@ -123,7 +128,7 @@ in
       + common.buildPhase { patchImages = true; };
 
       installPhase = common.installPhase + ''
-        patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 \
+        patchelf --set-interpreter ${target.interpreter} \
           --set-rpath '$ORIGIN/../lib' "$out/bin/axlauncher"
       '';
     }

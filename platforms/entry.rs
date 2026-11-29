@@ -21,6 +21,10 @@ const IMAGES: frontend::WorkerImages = frontend::WorkerImages::new(
         "AXLAUNCHER_INSTALL_IMAGE",
         "Build the desktop launcher with pnpm build or pnpm dev."
     )),
+    include_bytes!(env!(
+        "AXLAUNCHER_MODRINTH_IMAGE",
+        "Build the desktop launcher with pnpm build or pnpm dev."
+    )),
 );
 
 pub(super) fn run() -> std::process::ExitCode {

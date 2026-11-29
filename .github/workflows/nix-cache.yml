@@ -13,14 +13,26 @@ name: Nix cache
 on:
   workflow_call:
     inputs:
+      arch:
+        description: Architecture for the artifact names; must agree with `system`
+        type: string
+        default: x86_64
       isLegacy:
         description: Build the glibc 2.35 binary for native packaging instead of the nix one
         type: boolean
         default: false
-      isRelease:
+      publish:
         description: Publish the binary to the release cache; only meaningful without `isLegacy`
         type: boolean
         default: false
+      runner:
+        description: Runner label to build on
+        type: string
+        default: ubuntu-24.04
+      system:
+        description: nix system to build for
+        type: string
+        default: x86_64-linux
     secrets:
       CACHIX_AUTH_TOKEN:
         required: false
@@ -33,7 +45,7 @@ permissions:
 jobs:
   build:
     name: ${{ inputs.isLegacy && 'Legacy binary' || 'Newest binary' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 120
     # `cachix` reads exactly one variable, `CACHIX_AUTH_TOKEN`, and a token
     # belongs to one cache. Name the two secrets after their cache and map the
@@ -63,21 +75,22 @@ jobs:
       # The two binaries share no build output: different stdenv, different
       # glibc. Each dependency stage is cached under its own name so that a
       # workspace change only recompiles the workspace.
-      # `cachix push` uploads the paths it is given and nothing else. A dependency
-      # stage references the toolchain and the vendored crates, and a substituter
-      # cannot hand it over while those are missing, so push the closure. The
-      # cache keeps only what cache.nixos.org does not already serve, so the check
-      # covers the stages themselves rather than walking the whole closure.
-      - name: Publish the crate dependencies
+      - name: Publish the newest crate dependencies
         # Build output goes to its own cache so a burst of CI output cannot
         # evict a release.
         if: ${{ !inputs.isLegacy && env.AXLM_BUILD_TOKEN != '' }}
         env:
           CACHIX_AUTH_TOKEN: ${{ env.AXLM_BUILD_TOKEN }}
         run: |
-          paths=$(nix build --print-out-paths .#axlauncher-cargo-deps)
+          paths=$(nix build --print-out-paths .#axlauncher-newest-deps)
           nix path-info --recursive $paths | xargs cachix push axlmc-cache
           nix path-info --store https://axlmc-cache.cachix.org $paths >/dev/null
+          # The stage is large and only serves the build it was made for. The
+          # vendored crates it references survive every workspace change, so pin
+          # them for a day and let the stage be collected first.
+          vendor=$(nix path-info --recursive $paths | grep -- '-vendor-cargo-deps$')
+          test -n "$vendor"
+          cachix pin axlmc-cache vendor "$vendor" --keep-days 1
 
       - name: Publish the legacy crate dependencies
         if: ${{ inputs.isLegacy && env.AXLM_BUILD_TOKEN != '' }}
@@ -87,6 +100,11 @@ jobs:
           paths=$(nix build --print-out-paths .#axlauncher-legacy-deps)
           nix path-info --recursive $paths | xargs cachix push axlmc-cache
           nix path-info --store https://axlmc-cache.cachix.org $paths >/dev/null
+          # Both stages reference the same vendored crates; pinning them from
+          # either job keeps the shared half of the cache alive.
+          vendor=$(nix path-info --recursive $paths | grep -- '-vendor-cargo-deps$')
+          test -n "$vendor"
+          cachix pin axlmc-cache vendor "$vendor" --keep-days 1
 
       - name: Build
         run: |
@@ -100,7 +118,7 @@ jobs:
         # Runs here because this job already built the binary the check reads.
         # `checks` is keyed by system, so the attribute path names it.
         if: ${{ inputs.isLegacy }}
-        run: nix build .#checks.x86_64-linux.legacy-elf
+        run: nix build .#checks.${{ inputs.system }}.legacy-elf
 
       - name: Exercise worker dispatch
         # The binary embeds the worker libraries and re-executes itself; an
@@ -122,15 +140,15 @@ jobs:
             *) echo "worker dispatch did not run" >&2; exit 1 ;;
           esac
 
-      - name: Publish the binary
+      - name: Publish the newest binary
         # The wrapper is a symlink plus two files, so building it locally is
         # cheaper than downloading it; only the binary is published.
-        if: ${{ !inputs.isLegacy && inputs.isRelease && env.AXLM_RELEASE_TOKEN != '' }}
+        if: ${{ !inputs.isLegacy && inputs.publish && env.AXLM_RELEASE_TOKEN != '' }}
         env:
           CACHIX_AUTH_TOKEN: ${{ env.AXLM_RELEASE_TOKEN }}
         run: nix build --print-out-paths .#axlauncher-newest | cachix push axlmc
 
-      - name: Publish the packaging binary
+      - name: Publish the legacy binary
         # A packaging input is not a release artifact; it only has to survive
         # long enough for the packaging job to substitute it.
         if: ${{ inputs.isLegacy && env.AXLM_BUILD_TOKEN != '' }}
@@ -142,18 +160,18 @@ jobs:
         if: ${{ !inputs.isLegacy }}
         run: |
           nix build --out-link portable .#axlauncher-portable
-          tar --zstd -cf axlauncher-portable-linux-x86_64.tar.zst -C portable .
+          tar --zstd -cf portable.tar.zst -C portable .
 
       - name: Upload the portable tree
         if: ${{ !inputs.isLegacy }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: axlauncher-portable-linux-x86_64
-          path: axlauncher-portable-linux-x86_64.tar.zst
+          name: axlauncher-${{ inputs.arch }}-portable
+          path: portable.tar.zst
 
       - name: Upload the binary
         if: ${{ inputs.isLegacy }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: axlauncher-legacy
+          name: axlauncher-${{ inputs.arch }}-legacy
           path: binary/bin/axlauncher

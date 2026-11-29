@@ -40,6 +40,7 @@ SPDX-License-Identifier = "GPL-3.0-only"
 [[annotations]]
 path = [
   "apps/core/lib/**",
+  "apps/core/network/src/metadata.rs",
   "apps/core/install/src/loader.rs",
   "apps/core/install/src/prepare.rs",
   "apps/core/install/src/vanilla.rs",
@@ -88,6 +89,21 @@ SPDX-License-Identifier = "GPL-3.0-only"
 # key=value) or that are matched by exact name in several places.
 [[annotations]]
 path = [".npmrc", ".editorconfig", ".gitattributes", ".gitignore"]
+SPDX-FileCopyrightText = "2026 Axolotl Team"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = [
+  ".env.example",
+  "apps/core/content/src/curseforge.rs",
+  "apps/core/content/src/curseforge/**",
+  "apps/core/spi/src/curseforge.rs",
+  "apps/core/src/desktop/curseforge.rs",
+  "apps/core/src/secrets.rs",
+  "tests/apps/core/content/src/curseforge.rs",
+  "tests/apps/core/src/secrets.rs",
+  "tests/tests/curseforge_secret_boundary.rs",
+]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
