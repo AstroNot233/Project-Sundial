@@ -96,9 +96,12 @@ impl<'a> Observation<'a> {
         self.publish(InstallState::Started);
     }
 
-    pub(super) fn update(&mut self, update: worker::Update) {
+    pub(super) fn update(&mut self, update: worker::Update, report: &mut impl FnMut(Progress)) {
         match update {
-            worker::Update::Progress(progress) => self.progress(progress, Instant::now()),
+            worker::Update::Progress(progress) => {
+                self.progress(progress, Instant::now());
+                report(progress);
+            }
             worker::Update::RetryingAfterJava => {
                 self.publish(InstallState::Retrying(InstallRetry::JavaProvisioned));
             }

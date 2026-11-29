@@ -50,6 +50,17 @@ impl Relay {
         let _ = self.reply.send(Reply::Progress(progress));
     }
 
+    fn cancelled(&self) {
+        let _ = self.reply.send(Reply::Cancelled);
+    }
+
+    fn loader_error(&self, error: loader::LoaderInstallError) -> String {
+        if matches!(error, loader::LoaderInstallError::Cancelled) {
+            self.cancelled();
+        }
+        error.to_string()
+    }
+
     async fn register(&self, executable: PathBuf, major: u32) -> Result<JavaPaths, String> {
         self.callbacks
             .request::<Result<JavaPaths, String>>(|callback| {
@@ -196,12 +207,7 @@ impl Install<'_> {
             }
             result => result,
         }
-        .map_err(|error| {
-            if matches!(error, loader::LoaderInstallError::Cancelled) {
-                let _ = self.relay.reply.send(Reply::Cancelled);
-            }
-            error.to_string()
-        })?;
+        .map_err(|error| self.relay.loader_error(error))?;
         Ok(installed.version_id)
     }
 
@@ -236,7 +242,7 @@ impl Install<'_> {
         tokio::select! {
             biased;
             () = self.cancel.cancelled() => {
-                let _ = self.relay.reply.send(Reply::Cancelled);
+                self.relay.cancelled();
                 Err("Installation cancelled.".into())
             }
             result = operation => result,

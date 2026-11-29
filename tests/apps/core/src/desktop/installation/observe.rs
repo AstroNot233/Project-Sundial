@@ -63,7 +63,7 @@ async fn progress_is_throttled_and_retried_callbacks_keep_the_event_identity() {
         total: 100,
     };
     burst_progress(&mut install, start);
-    install.update(worker::Update::RetryingAfterJava);
+    install.update(worker::Update::RetryingAfterJava, &mut |_| {});
     install.finish(true);
     bus.shutdown().await;
     let history = history.lock().unwrap();

@@ -115,9 +115,7 @@ impl DesktopLifecycle {
     pub fn events(&self) -> DesktopEvents {
         self.dispatch
             .as_ref()
-            .map_or_else(DesktopEvents::default, |dispatch| {
-                DesktopEvents::with_bus(dispatch.bus.clone())
-            })
+            .map_or_else(DesktopEvents::default, Dispatch::events)
     }
 
     /// Observes each startup stage once in bootstrap order.
@@ -147,16 +145,12 @@ impl DesktopLifecycle {
         terminate_workers: impl FnOnce() + Send + 'static,
     ) -> Option<JoinHandle<()>> {
         self.next.take()?;
-        let dispatch = self.dispatch.take();
-        if let Some(dispatch) = &dispatch {
-            let _ = dispatch
-                .bus
-                .close_with(notification(Stage::Shutdown, StageStatus::Closing));
-        }
+        let Some(dispatch) = self.dispatch.take() else {
+            return Some(thread::spawn(terminate_workers));
+        };
+        dispatch.close();
         Some(thread::spawn(move || {
-            if let Some(dispatch) = dispatch {
-                dispatch.drain(after_flush);
-            }
+            dispatch.drain(after_flush);
             terminate_workers();
         }))
     }
@@ -187,6 +181,15 @@ impl Dispatch {
             bus,
             reporter,
         })
+    }
+
+    fn events(&self) -> DesktopEvents {
+        DesktopEvents::with_bus(self.bus.clone())
+    }
+
+    fn close(&self) {
+        let shutdown = notification(Stage::Shutdown, StageStatus::Closing);
+        let _ = self.bus.close_with(shutdown);
     }
 
     fn drain(self, after_flush: impl FnOnce(&EventBus)) {

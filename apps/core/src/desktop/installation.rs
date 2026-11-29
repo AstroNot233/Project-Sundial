@@ -133,11 +133,7 @@ impl<'a> InstallRequest<'a> {
     ) -> Result<Option<String>, String> {
         let is_loader = self.target.is_loader();
         self.run(InstallPurpose::Profile, report, |installed| {
-            if is_loader {
-                persist_loader_result(directory, installed).map(Some)
-            } else {
-                installed.map(|_| None)
-            }
+            finish_profile(directory, is_loader, installed)
         })
     }
 
@@ -170,17 +166,23 @@ impl<'a> InstallRequest<'a> {
             self.options.downloader(self.data),
             self.cancellation,
             |path, major| java::register_provisioned(self.data, &path, major),
-            |update| {
-                observation.update(update);
-                if let worker::Update::Progress(progress) = update {
-                    report(progress);
-                }
-            },
+            |update| observation.update(update, &mut report),
         ));
         let result = finish(installed.unwrap_or_else(|error| Err(error.to_string())));
         observation.finish(result.is_ok());
         result
     }
+}
+
+fn finish_profile(
+    directory: &Path,
+    is_loader: bool,
+    installed: Result<String, String>,
+) -> Result<Option<String>, String> {
+    if is_loader {
+        return persist_loader_result(directory, installed).map(Some);
+    }
+    installed.map(|_| None)
 }
 
 fn persist_loader_result(

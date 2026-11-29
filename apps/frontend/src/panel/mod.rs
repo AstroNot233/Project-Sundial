@@ -71,12 +71,7 @@ impl RootView {
             loaded,
             events,
         } = startup;
-        let root_text = Self::data_root_text(loaded.paths.as_ref());
-        let root_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr(cx, "settings.data-directory.label"))
-                .default_value(root_text)
-        });
+        let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(
             loaded.paths.is_some(),
@@ -136,6 +131,19 @@ impl RootView {
     fn data_root_text(paths: Option<&DataDir>) -> String {
         paths.map_or_else(String::new, |paths| {
             paths.path(DataPath::Root).display().to_string()
+        })
+    }
+
+    fn new_root_input(
+        paths: Option<&DataDir>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<InputState> {
+        let root_text = Self::data_root_text(paths);
+        cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr(cx, "settings.data-directory.label"))
+                .default_value(root_text)
         })
     }
 
