@@ -87,6 +87,7 @@ struct SearchBody<'a> {
 
 fn search_route(origin: &Url, search: &Search) -> Result<Route, CatalogError> {
     let (query, offset, limit) = search.parameters();
+    let query = query.trim();
     let facets = (!search.facets.is_empty())
         .then(|| {
             let terms: Vec<Vec<String>> = search
@@ -102,7 +103,7 @@ fn search_route(origin: &Url, search: &Search) -> Result<Route, CatalogError> {
             json_string(&terms)
         })
         .transpose()?;
-    let index = search.sort.as_str();
+    let index = search.sort().as_str();
     match search.method {
         SearchMethod::Get => {
             let mut url = path(origin, &["v2", "search"]);

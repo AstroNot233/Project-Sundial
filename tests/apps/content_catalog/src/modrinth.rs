@@ -48,7 +48,7 @@ async fn searches_with_encoded_parameters_and_returns_typed_public_hits() {
     assert_eq!(page.hits[0].display_categories, ["fabric"]);
     let request = server.join().unwrap();
     assert!(request.starts_with(
-        "GET /v2/search?query=snow+%2B+ice+%26+%E9%9B%AA&offset=20&limit=10&index=relevance "
+        "GET /v2/search?query=snow+%2B+ice+%26+%E9%9B%AA&offset=20&limit=10&index=downloads "
     ));
     let headers = request.to_ascii_lowercase();
     assert!(headers.contains(&format!("user-agent: {}", USER_AGENT.to_ascii_lowercase())));

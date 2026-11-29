@@ -143,7 +143,7 @@ pub struct Search {
     offset: u32,
     limit: u8,
     #[serde(default)]
-    pub sort: SearchSort,
+    sort: Option<SearchSort>,
     #[serde(default)]
     pub facets: Vec<Vec<Facet>>,
     #[serde(default)]
@@ -151,18 +151,28 @@ pub struct Search {
 }
 
 impl Search {
-    /// An empty query browses the catalog; the provider caps each page at 100 hits.
+    /// Searches or browses the catalog by downloads unless a sort is specified.
     pub fn new(query: impl Into<String>, offset: u32, limit: u8) -> Result<Self, CatalogError> {
         let search = Self {
             query: query.into(),
             offset,
             limit,
-            sort: SearchSort::Relevance,
+            sort: None,
             facets: Vec::new(),
             method: SearchMethod::Get,
         };
         search.validate()?;
         Ok(search)
+    }
+
+    #[must_use]
+    pub fn with_sort(mut self, sort: SearchSort) -> Self {
+        self.sort = Some(sort);
+        self
+    }
+
+    pub fn sort(&self) -> SearchSort {
+        self.sort.unwrap_or_default()
     }
 
     pub fn parameters(&self) -> (&str, u32, u8) {

@@ -32,6 +32,7 @@ pub enum Provider {
 pub enum Query {
     Search {
         term: String,
+        sort: Option<SearchSort>,
         cursor: Option<PageCursor>,
     },
     Project {
@@ -44,6 +45,13 @@ pub enum Query {
     Match {
         value: String,
     },
+}
+
+/// Explicit ordering for a search. Omit it to sort by downloads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchSort {
+    Relevance,
+    Downloads,
 }
 
 #[derive(Clone, Copy)]

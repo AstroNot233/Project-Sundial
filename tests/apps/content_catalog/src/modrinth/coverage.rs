@@ -24,14 +24,14 @@ async fn catalog_routes() {
     let project = ProjectKey::new("demo").unwrap();
     let projects = Batch::new(vec![project.clone()]).unwrap();
     let version = VersionId::new("IIJJKKLL").unwrap();
-    let search = Search::new("", 0, 4).unwrap();
+    let search = Search::new("   ", 0, 4).unwrap();
     covered!(
-        "GET /v2/search",
+        "GET /v2/search?query=&offset=0&limit=4&index=downloads",
         Operation::Search(search.clone()),
         Search,
         r#"{"hits":[],"offset":0,"limit":4,"total_hits":0}"#
     );
-    let mut post = search;
+    let mut post = search.with_sort(SearchSort::Relevance);
     post.method = SearchMethod::Post;
     post.facets = vec![vec![Facet {
         field: FacetField::Versions,
@@ -45,6 +45,8 @@ async fn catalog_routes() {
         r#"{"hits":[],"page":1,"hits_per_page":4,"total_hits":0}"#
     );
     let body = post_body(&request);
+    assert_eq!(body["query"], "");
+    assert_eq!(body["index"], "relevance");
     assert_eq!(body["limit"], "4");
     assert_eq!(body["facets"], r#"[["game_versions:1.21.1"]]"#);
     project_routes(&project, &projects).await;

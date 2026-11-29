@@ -1,13 +1,16 @@
 use super::*;
 
-const SLUG_QUERY: &str = "/mods/search?gameId=432&classId=6&slug=example&index=0&pageSize=2";
+const SLUG_QUERY: &str = concat!(
+    "/mods/search?gameId=432&classId=6&slug=example",
+    "&sortField=6&sortOrder=desc&index=0&pageSize=2"
+);
 
 #[test]
 fn searches_across_multiple_categories_and_minecraft_versions() {
     let endpoint = concat!(
         "/mods/search?gameId=432&categoryIds=%5B8%2C9%5D",
         "&gameVersions=%5B%221.21.1%22%2C%221.21.4%22%5D",
-        "&modLoaderType=4&gameVersionTypeId=10&index=0&pageSize=5"
+        "&modLoaderType=4&gameVersionTypeId=10&sortField=6&sortOrder=desc&index=0&pageSize=5"
     );
     let client = catalog([page(endpoint, vec![project()], 0, 5, 1)]);
     let pagination = PageRequest::new(0, 5).unwrap();

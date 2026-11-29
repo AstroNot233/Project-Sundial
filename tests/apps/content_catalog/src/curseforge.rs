@@ -90,7 +90,10 @@ fn file() -> Value {
 fn search_and_listing_use_the_documented_query_keys_and_pagination() {
     let client = catalog([
         page(
-            "/mods/search?gameId=432&searchFilter=a%26b+%2B+c&classId=6&index=2&pageSize=1",
+            concat!(
+                "/mods/search?gameId=432&searchFilter=a%26b+%2B+c&classId=6",
+                "&sortField=6&sortOrder=desc&index=2&pageSize=1"
+            ),
             vec![project()],
             2,
             1,
@@ -98,7 +101,7 @@ fn search_and_listing_use_the_documented_query_keys_and_pagination() {
         ),
         page("/mods/24/files?index=0&pageSize=3", vec![file()], 0, 3, 1),
         page(
-            "/mods/search?gameId=432&index=9999&pageSize=1",
+            "/mods/search?gameId=432&sortField=6&sortOrder=desc&index=9999&pageSize=1",
             vec![project()],
             9999,
             1,
@@ -120,7 +123,7 @@ fn search_and_listing_use_the_documented_query_keys_and_pagination() {
             .unwrap();
         assert_eq!(result.items[0].file_name, "example.jar");
         assert!(result.next_request().is_none());
-        let query = Search::new("", PageRequest::new(9_999, 1).unwrap()).unwrap();
+        let query = Search::new("   ", PageRequest::new(9_999, 1).unwrap()).unwrap();
         assert!(client.search(query).await.unwrap().next_request().is_none());
     });
     assert!(client.network.exchanges.borrow().is_empty());

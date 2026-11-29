@@ -44,7 +44,7 @@ pub struct Search {
 }
 
 impl Search {
-    /// An empty term browses the Minecraft catalog.
+    /// Searches or browses the Minecraft catalog by downloads unless a sort is specified.
     pub fn new(term: impl Into<String>, page: PageRequest) -> Result<Self, CatalogError> {
         let term = term.into();
         if term.len() > MAX_QUERY_BYTES || term.chars().any(char::is_control) {
@@ -137,8 +137,9 @@ impl Search {
     pub(super) fn append(&self, url: &mut Url, game_id: u32) {
         let mut query = url.query_pairs_mut();
         query.append_pair("gameId", &game_id.to_string());
-        if !self.term.is_empty() {
-            query.append_pair("searchFilter", &self.term);
+        let term = self.term.trim();
+        if !term.is_empty() {
+            query.append_pair("searchFilter", term);
         }
         if let Some(class_id) = self.class_id {
             query.append_pair("classId", &class_id.to_string());
@@ -169,10 +170,11 @@ impl Search {
         if let Some(id) = self.game_version_type_id {
             query.append_pair("gameVersionTypeId", &id.to_string());
         }
-        if let Some((sort, order)) = self.sort {
-            query.append_pair("sortField", &(sort as u8).to_string());
-            query.append_pair("sortOrder", order.query_value());
-        }
+        let (sort, order) = self
+            .sort
+            .unwrap_or((SearchSort::TotalDownloads, SortOrder::Descending));
+        query.append_pair("sortField", &(sort as u8).to_string());
+        query.append_pair("sortOrder", order.query_value());
         drop(query);
         self.page.append(url);
     }

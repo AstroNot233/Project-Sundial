@@ -13,7 +13,7 @@ use axlauncher_ui::{
 
 use super::{
     Discover, MODES, Mode, Output, PROVIDERS, PageCursor, ProjectOutput, ProjectSummary,
-    ProjectTab, Provider, VersionSummary, tr,
+    ProjectTab, Provider, SORT_OPTIONS, VersionSummary, tr,
 };
 
 impl Render for Discover {
@@ -56,6 +56,9 @@ impl Discover {
             .gap_2()
             .child(providers)
             .child(modes)
+            .when(self.mode == Mode::Search, |controls| {
+                controls.child(self.render_sort(cx))
+            })
             .child(Label::new(input_label).text_sm())
             .child(
                 h_flex()
@@ -85,6 +88,18 @@ impl Discover {
                                 .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
                         )
                     }),
+            )
+    }
+
+    fn render_sort(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        v_flex()
+            .gap_1()
+            .child(Label::new(tr(cx, "discover.sort.label")).text_sm())
+            .child(
+                RadioGroup::horizontal("catalog-sort")
+                    .children(SORT_OPTIONS.map(|(_, key)| tr(cx, key)))
+                    .selected_index(SORT_OPTIONS.iter().position(|(sort, _)| *sort == self.sort))
+                    .on_change(cx.listener(Self::select_sort)),
             )
     }
 

@@ -6,11 +6,11 @@ use url::Url;
 
 use super::super::modrinth::{
     CatalogError, DesktopModrinth, HashAlgorithm, HashLookup, ProjectKey, ProjectVersions, Search,
-    SearchResult, Version, VersionFilters,
+    SearchResult, SearchSort as ModrinthSort, Version, VersionFilters,
 };
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectSummary, Query, VersionFile, VersionSummary,
+    ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,
 };
 
 pub(super) async fn query(paths: Option<&DataDir>, query: Query) -> Result<Lookup, String> {
@@ -18,7 +18,7 @@ pub(super) async fn query(paths: Option<&DataDir>, query: Query) -> Result<Looku
     let service = DesktopModrinth::new(paths.clone()).map_err(|error| error.to_string())?;
     let _lease = service.hold();
     match query {
-        Query::Search { term, cursor } => search(&service, term, offset(cursor)?)
+        Query::Search { term, sort, cursor } => search(&service, term, sort, offset(cursor)?)
             .await
             .map(Lookup::Search),
         Query::Project { key } => project(&service, key)
@@ -43,12 +43,16 @@ fn offset(cursor: Option<PageCursor>) -> Result<u32, String> {
 async fn search(
     service: &DesktopModrinth,
     term: String,
+    sort: Option<SearchSort>,
     offset: u32,
 ) -> Result<Page<ProjectSummary>, CatalogError> {
-    let SearchResult::Offset(page) = service
-        .search(Search::new(term, offset, PAGE_SIZE)?)
-        .await?
-    else {
+    let request = Search::new(term, offset, PAGE_SIZE)?;
+    let request = match sort {
+        Some(SearchSort::Relevance) => request.with_sort(ModrinthSort::Relevance),
+        Some(SearchSort::Downloads) => request.with_sort(ModrinthSort::Downloads),
+        None => request,
+    };
+    let SearchResult::Offset(page) = service.search(request).await? else {
         return Err(CatalogError::WorkerProtocol);
     };
     Ok(Page {

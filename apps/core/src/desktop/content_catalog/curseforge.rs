@@ -3,17 +3,20 @@
 
 use url::Url;
 
-use super::super::curseforge::{CatalogError, DesktopCurseForge, File, Mod, PageRequest, Search};
+use super::super::curseforge::{
+    CatalogError, DesktopCurseForge, File, Mod, PageRequest, Search, SearchSort as CurseForgeSort,
+    SortOrder,
+};
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectSummary, Query, VersionFile, VersionSummary,
+    ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,
 };
 
 const MODS_CLASS: u32 = 6;
 
 pub(super) async fn query(query: Query) -> Result<Lookup, String> {
     match query {
-        Query::Search { term, cursor } => search(term, page_request(cursor)?)
+        Query::Search { term, sort, cursor } => search(term, sort, page_request(cursor)?)
             .await
             .map(Lookup::Search),
         Query::Project { key } => project(&key)
@@ -39,8 +42,21 @@ fn page_request(cursor: Option<PageCursor>) -> Result<PageRequest, String> {
     }
 }
 
-async fn search(term: String, page: PageRequest) -> Result<Page<ProjectSummary>, CatalogError> {
+async fn search(
+    term: String,
+    sort: Option<SearchSort>,
+    page: PageRequest,
+) -> Result<Page<ProjectSummary>, CatalogError> {
     let request = Search::new(term, page)?;
+    let request = match sort {
+        Some(SearchSort::Relevance) => {
+            request.with_sort(CurseForgeSort::Featured, SortOrder::Descending)
+        }
+        Some(SearchSort::Downloads) => {
+            request.with_sort(CurseForgeSort::TotalDownloads, SortOrder::Descending)
+        }
+        None => request,
+    };
     let page = DesktopCurseForge.search(request).await?;
     Ok(Page {
         next: page

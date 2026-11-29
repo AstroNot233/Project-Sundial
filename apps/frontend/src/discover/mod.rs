@@ -6,7 +6,7 @@
 use axlauncher_content_render::{ContentDocument, ContentRenderer, ContentType};
 use axlauncher_core::desktop::content_catalog::{
     Description, DescriptionFormat, Lookup, Page, PageCursor, ProjectDetails, ProjectSummary,
-    Provider, Query, VersionSummary, lookup,
+    Provider, Query, SearchSort, VersionSummary, lookup,
 };
 use axlauncher_core::desktop::modrinth::HashAlgorithm;
 use axlauncher_core::storage::{DataDir, DataPath};
@@ -22,6 +22,11 @@ mod view;
 
 const PROVIDERS: [Provider; 2] = [Provider::Modrinth, Provider::CurseForge];
 const MODES: [Mode; 3] = [Mode::Search, Mode::Project, Mode::Match];
+const SORT_OPTIONS: [(Option<SearchSort>, &str); 3] = [
+    (None, "discover.sort.automatic"),
+    (Some(SearchSort::Relevance), "discover.sort.relevance"),
+    (Some(SearchSort::Downloads), "discover.sort.downloads"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -40,6 +45,7 @@ pub(super) struct Discover {
     paths: Option<DataDir>,
     provider: Provider,
     mode: Mode,
+    sort: Option<SearchSort>,
     tab: ProjectTab,
     input: Entity<InputState>,
     renderer: ContentRenderer,
@@ -59,6 +65,7 @@ struct Request {
 enum Output {
     Search {
         term: String,
+        sort: Option<SearchSort>,
         page: Page<ProjectSummary>,
         paged: bool,
     },
@@ -85,6 +92,7 @@ impl Discover {
             paths,
             provider: Provider::Modrinth,
             mode: Mode::Project,
+            sort: None,
             tab: ProjectTab::Description,
             input,
             renderer: project_content::renderer(),
@@ -126,6 +134,18 @@ impl Discover {
         }
     }
 
+    fn select_sort(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(&(sort, _)) = SORT_OPTIONS
+            .get(*index)
+            .filter(|(sort, _)| *sort != self.sort)
+        else {
+            return;
+        };
+        self.sort = sort;
+        self.clear_results(cx);
+        self.submit(cx);
+    }
+
     fn clear_results(&mut self, cx: &mut Context<'_, Self>) {
         self.request = None;
         self.output = None;
@@ -156,7 +176,7 @@ impl Discover {
         }
         let input = self.input.read(cx).value();
         let value = input.trim();
-        match query_for(self.provider, self.mode, value) {
+        match query_for(self.provider, self.mode, value, self.sort) {
             Ok(query) => self.start(query, cx),
             Err(key) => {
                 self.error = Some(tr(cx, key).into());
@@ -219,9 +239,10 @@ impl Discover {
 
     fn show_results(&mut self, query: Query, result: Lookup, cx: &mut Context<'_, Self>) {
         match (query, result) {
-            (Query::Search { term, cursor }, Lookup::Search(page)) => {
+            (Query::Search { term, sort, cursor }, Lookup::Search(page)) => {
                 self.output = Some(Output::Search {
                     term,
+                    sort,
                     page,
                     paged: cursor.is_some(),
                 });
@@ -290,8 +311,9 @@ impl Discover {
 
     fn page(&mut self, cursor: Option<PageCursor>, cx: &mut Context<'_, Self>) {
         let query = match &self.output {
-            Some(Output::Search { term, .. }) => Query::Search {
+            Some(Output::Search { term, sort, .. }) => Query::Search {
                 term: term.clone(),
+                sort: *sort,
                 cursor,
             },
             Some(Output::Project(project)) => Query::Versions {
@@ -304,10 +326,16 @@ impl Discover {
     }
 }
 
-fn query_for(provider: Provider, mode: Mode, value: &str) -> Result<Query, &'static str> {
+fn query_for(
+    provider: Provider,
+    mode: Mode,
+    value: &str,
+    sort: Option<SearchSort>,
+) -> Result<Query, &'static str> {
     match mode {
         Mode::Search => Ok(Query::Search {
             term: value.to_owned(),
+            sort,
             cursor: None,
         }),
         Mode::Project if value.is_empty() => Err("discover.enter-project"),

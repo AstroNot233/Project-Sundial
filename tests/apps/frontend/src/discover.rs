@@ -44,11 +44,24 @@ fn match_input_is_validated_for_the_selected_provider() {
     let sha1 = "1291977c6adf83781e8580c6bb7315e0322d7064";
     let fingerprint = "4294967295";
     assert!(
-        matches!(query_for(Provider::Modrinth, Mode::Match, sha1), Ok(Query::Match { value }) if value == sha1)
+        matches!(query_for(Provider::Modrinth, Mode::Match, sha1, None), Ok(Query::Match { value }) if value == sha1)
     );
     assert!(
-        matches!(query_for(Provider::CurseForge, Mode::Match, fingerprint), Ok(Query::Match { value }) if value == fingerprint)
+        matches!(query_for(Provider::CurseForge, Mode::Match, fingerprint, None), Ok(Query::Match { value }) if value == fingerprint)
     );
-    assert!(query_for(Provider::Modrinth, Mode::Match, fingerprint).is_err());
-    assert!(query_for(Provider::CurseForge, Mode::Match, sha1).is_err());
+    assert!(query_for(Provider::Modrinth, Mode::Match, fingerprint, None).is_err());
+    assert!(query_for(Provider::CurseForge, Mode::Match, sha1, None).is_err());
+}
+
+#[test]
+fn search_starts_on_the_first_page_with_the_selected_sort() {
+    for provider in PROVIDERS {
+        for (selected, _) in SORT_OPTIONS {
+            assert!(matches!(
+                query_for(provider, Mode::Search, "sodium", selected),
+                Ok(Query::Search { term, sort, cursor: None })
+                    if term == "sodium" && sort == selected
+            ));
+        }
+    }
 }

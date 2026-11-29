@@ -8,8 +8,8 @@ const MAX_VERSION_VALUE: usize = 64;
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchSort {
-    #[default]
     Relevance,
+    #[default]
     Downloads,
     Follows,
     Newest,
