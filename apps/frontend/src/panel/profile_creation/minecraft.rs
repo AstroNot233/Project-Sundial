@@ -17,15 +17,14 @@ pub(super) fn choices(
     catalog: &MinecraftCatalog,
     language: LauncherLanguage,
 ) -> SearchableVec<Choice> {
-    let choices: Vec<Choice> =
-        catalog
-            .entries()
-            .map(|(id, manifest_type)| {
-                let category = text(language, category_key(id, manifest_type));
-                Choice::new(id.to_owned(), format!("{id} · {category}"))
-            })
-            .collect();
-    
+    let choices: Vec<Choice> = catalog
+        .entries()
+        .map(|(id, manifest_type)| {
+            let category = text(language, category_key(id, manifest_type));
+            Choice::new(id.to_owned(), format!("{id} · {category}"))
+        })
+        .collect();
+
     SearchableVec::new(choices)
 }
 
