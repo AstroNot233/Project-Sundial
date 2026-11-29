@@ -1,4 +1,6 @@
-const IMAGES: axlauncher_frontend::WorkerImages = axlauncher_frontend::WorkerImages::new(
+use super::frontend;
+
+const IMAGES: frontend::WorkerImages = frontend::WorkerImages::new(
     include_bytes!(env!(
         "AXLAUNCHER_DOWNLOAD_IMAGE",
         "Build the desktop launcher with pnpm build or pnpm dev."
@@ -29,6 +31,6 @@ pub(super) fn run() -> std::process::ExitCode {
     if let Some(status) = IMAGES.dispatch() {
         return status;
     }
-    axlauncher_frontend::run(IMAGES);
+    frontend::run(IMAGES);
     std::process::ExitCode::SUCCESS
 }

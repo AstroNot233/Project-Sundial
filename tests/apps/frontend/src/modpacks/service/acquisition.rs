@@ -9,7 +9,7 @@ use std::path::Path;
 
 use axlauncher_core::desktop::curseforge::DesktopCurseForge;
 use axlauncher_core::network_spi::{FetchError, Network};
-use axlauncher_core::state::profile::{StagedProfile, discover};
+use axlauncher_core::state::profile::{Game, ProfileFolderName, StagedProfile, discover};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_modpack::{InstallPlan, ModpackPlugin, PlanOptions};
 
@@ -72,6 +72,55 @@ fn successive_manual_attempts_keep_the_staged_files_and_check_the_pinned_digest(
     );
     assert_eq!(fs::read(kept).unwrap(), b"keep");
     assert!(discover(&instances).instances.is_empty());
+}
+
+#[test]
+fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_directories() {
+    let root = tempfile::tempdir().unwrap();
+    let plan = fixture(root.path(), &[]);
+    let data = DataDir::isolated(root.path()).unwrap();
+    let instances = data.path(DataPath::Profiles);
+    let pack = StagedPack::new(plan, &data).unwrap();
+    let collision = instances.join("Fixture");
+    fs::create_dir(&collision).unwrap();
+    let folder = ProfileFolderName::new("Fixture").unwrap();
+    let game = Game::new("1.20.1");
+    fs::write(pack.staging.directory().join("prepared"), b"pack content").unwrap();
+
+    assert!(folder.check_available(instances).is_err());
+    assert!(pack.publish(&game, "1.20.1", &folder).is_err());
+    assert_eq!(fs::read_dir(&collision).unwrap().count(), 0);
+    assert!(discover(instances).instances.is_empty());
+
+    let folder = ProfileFolderName::new("My modpack save").unwrap();
+    let directory = pack.publish(&game, "1.20.1", &folder).unwrap();
+    assert_eq!(directory, instances.join("My modpack save"));
+    assert_eq!(
+        fs::read(directory.join("prepared")).unwrap(),
+        b"pack content"
+    );
+    let profiles = discover(instances);
+    assert_eq!(profiles.instances.len(), 1);
+    assert_eq!(profiles.instances[0].profile.instance.name, "Fixture");
+}
+
+#[test]
+fn modpack_folders_must_be_portable_and_outside_launcher_namespaces() {
+    for name in [
+        "",
+        "   ",
+        "../Fixture",
+        "a/b",
+        "NUL.cfg",
+        "CONIN$",
+        "Pack.",
+        ".Profile-Lock-test",
+        ".STAGING-pack",
+    ] {
+        assert!(ProfileFolderName::new(name).is_err(), "{name:?}");
+    }
+    assert!(ProfileFolderName::new(&"a".repeat(256)).is_err());
+    assert!(ProfileFolderName::new("整合包 1.0").is_ok());
 }
 
 struct FileServer<'a> {
