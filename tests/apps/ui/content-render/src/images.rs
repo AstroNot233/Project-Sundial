@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::io::Cursor;
+use std::path::Path;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use image::codecs::gif::GifEncoder;
-use image::{Delay, DynamicImage, Frame, ImageFormat, Rgba, RgbaImage};
+use image::error::LimitErrorKind;
+use image::{Delay, DynamicImage, Frame, ImageError, ImageFormat, Rgba, RgbaImage};
 
 use super::{
     MAX_DECODED_BYTES, SKELETON_HEIGHT, SKELETON_WIDTH, decode, log_target, make_skeleton,
@@ -121,27 +123,67 @@ fn decodes_svg_badges_by_content_and_charges_their_pixels() {
 }
 
 #[test]
-fn svg_rejects_canvas_over_budget_without_spending_it() {
-    let mut budget = 23;
-    let oversized = SVG_BADGE.replace("width='3'", "width='4097'");
-    for source in [SVG_BADGE, &oversized] {
-        assert!(matches!(
-            decode(source.as_bytes(), &mut budget),
-            Err(image::ImageError::Limits(_))
-        ));
-        assert_eq!(budget, 23);
+fn svg_text_badges_respect_the_remaining_document_pixel_budget() {
+    let source = include_bytes!("../fixtures/status-badge.svg");
+    let bytes = 96 * 20 * 4;
+    let mut budget = bytes - 1;
+    let Err(ImageError::Limits(error)) = decode(source, &mut budget) else {
+        panic!("the document pixel budget should reject the badge");
+    };
+    assert_eq!(error.kind(), LimitErrorKind::InsufficientMemory);
+    assert_eq!(budget, bytes - 1);
+
+    budget = bytes;
+    let image = decode(source, &mut budget).unwrap();
+    assert_eq!(image.as_bytes(0).unwrap().len(), bytes);
+    assert_eq!(budget, 0);
+}
+
+#[test]
+fn svg_rejects_oversized_width_and_height_with_enough_pixel_budget() {
+    let mut budget = MAX_DECODED_BYTES;
+    for source in [
+        SVG_BADGE.replacen("width='3'", "width='4097'", 1),
+        SVG_BADGE.replacen("height='2'", "height='4097'", 1),
+    ] {
+        let Err(ImageError::Limits(error)) = decode(source.as_bytes(), &mut budget) else {
+            panic!("the canvas dimensions should reject the badge");
+        };
+        assert_eq!(error.kind(), LimitErrorKind::DimensionError);
+        assert_eq!(budget, MAX_DECODED_BYTES);
     }
 }
 
 #[test]
-fn svg_does_not_render_nested_image_resources() {
-    let badge = SVG_BADGE.replace("</svg>", concat!(
-        "<image width='3' height='2' href='data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%223%22%20height=%222%22%3E",
-        "%3Crect%20width=%223%22%20height=%222%22%20fill=%22red%22/%3E%3C/svg%3E'/></svg>",
-    ));
+fn svg_ignores_embedded_and_local_image_resources() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/apps/ui/content-render/fixtures/status-badge.svg");
+    assert!(fixture.is_file());
+    let path = fixture
+        .to_str()
+        .unwrap()
+        .replace('&', "&amp;")
+        .replace('\'', "&apos;")
+        .replace('<', "&lt;");
+    let data = concat!(
+        "data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22",
+        "%20width=%223%22%20height=%222%22%3E%3Crect%20width=%223%22%20height=%222%22",
+        "%20fill=%22red%22/%3E%3C/svg%3E",
+    );
     let mut budget = 24;
-    let image = decode(badge.as_bytes(), &mut budget).unwrap();
-    assert_eq!(&image.as_bytes(0).unwrap()[..4], &[30, 20, 10, 255]);
+    let baseline = decode(SVG_BADGE.as_bytes(), &mut budget).unwrap();
+    for href in [data, path.as_str()] {
+        let badge = SVG_BADGE.replace(
+            "</svg>",
+            &format!(
+                "<image width='3' height='2' preserveAspectRatio='none' href='{href}'/></svg>",
+            ),
+        );
+        let mut budget = 24;
+        let image = decode(badge.as_bytes(), &mut budget).unwrap();
+        assert_eq!(image.as_bytes(0), baseline.as_bytes(0));
+        assert_eq!(budget, 0);
+    }
 }
 
 const SVG_BADGE: &str = "\u{feff}<?xml version='1.0'?><!-- badge --><svg xmlns='http://www.w3.org/2000/svg' width='3' height='2'><rect width='3' height='2' fill='#0a141e'/></svg>";

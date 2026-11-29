@@ -1,0 +1,12 @@
+<!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="20" viewBox="0 0 96 20"
+     role="img" aria-label="build: passing">
+  <path fill="#555" d="M0 0h42v20H0z"/>
+  <path fill="#4c1" d="M42 0h54v20H42z"/>
+  <g fill="#fff" font-family="Verdana, Geneva, DejaVu Sans, sans-serif" font-size="110"
+     text-anchor="middle" transform="scale(.1)">
+    <text x="210" y="140" textLength="270" lengthAdjust="spacingAndGlyphs">build</text>
+    <text x="690" y="140" textLength="380" lengthAdjust="spacingAndGlyphs">passing</text>
+  </g>
+</svg>
