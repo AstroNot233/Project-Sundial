@@ -18,6 +18,17 @@ fn extracts_a_centered_comparison_image_and_its_alt_text() {
 }
 
 #[test]
+fn serializes_the_contents_of_a_centered_html_fragment() {
+    let markdown = "<center>Before &amp; after<p>First<p>Second <em>paragraph</em></center>";
+    assert_eq!(
+        special_blocks(markdown),
+        [Block::CenteredHtml(
+            "Before &amp; after<p>First</p><p>Second <em>paragraph</em></p>".to_owned()
+        )]
+    );
+}
+
+#[test]
 fn preserves_a_standalone_badges_height() {
     let blocks =
         special_blocks(r#"<img height="42" src="https://cdn.modrinth.com/data/badge.webp"></img>"#);

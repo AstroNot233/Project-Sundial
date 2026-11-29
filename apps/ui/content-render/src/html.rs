@@ -11,7 +11,7 @@ use axlauncher_ui::{SharedString, SharedUri};
 use html5ever::serialize::SerializeOpts;
 use html5ever::tendril::TendrilSink as _;
 use html5ever::{Attribute, LocalName, ParseOpts, QualName};
-use html5ever::{local_name, namespace_url, ns, parse_fragment, serialize};
+use html5ever::{local_name, ns, parse_fragment, serialize};
 use markup5ever_rcdom::{Handle, Node, NodeData, RcDom, SerializableHandle};
 
 const PREVIEW_LINK: &str = "axolotl-image-preview:";
@@ -116,11 +116,14 @@ fn image_link(image: Handle, index: usize) -> Handle {
 }
 
 pub(super) fn fragment(source: &str) -> RcDom {
+    let options = ParseOpts::default();
+    let context_allows_scripting = options.tree_builder.scripting_enabled;
     parse_fragment(
         RcDom::default(),
-        ParseOpts::default(),
+        options,
         QualName::new(None, ns!(html), local_name!("div")),
         vec![],
+        context_allows_scripting,
     )
     .one(source)
 }

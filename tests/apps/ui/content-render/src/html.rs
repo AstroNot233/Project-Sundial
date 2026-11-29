@@ -38,6 +38,22 @@ fn preserves_image_links_and_ignores_author_supplied_preview_actions() {
 }
 
 #[test]
+fn keeps_noscript_images_out_of_preview_actions() {
+    let fallback = r#"<noscript><img src="fallback.png" alt="A &amp; B"></noscript>"#;
+    assert!(ImageLinks::prepare(fallback).is_none());
+
+    let source = format!(r#"{fallback}<img src="screenshot.png">"#);
+    let (html, links) = ImageLinks::prepare(&source).expect("preview links");
+    assert_eq!(
+        html,
+        format!(r#"{fallback}<a href="axolotl-image-preview:0"><img src="screenshot.png"></a>"#)
+    );
+    let (url, _) = links.image("axolotl-image-preview:0").expect("screenshot");
+    assert_eq!(url.as_ref(), "screenshot.png");
+    assert!(links.image("axolotl-image-preview:1").is_none());
+}
+
+#[test]
 fn keeps_documents_without_preview_actions_on_the_native_html_path() {
     assert!(ImageLinks::prepare(r#"<p>&lt;img src="example.png"&gt;</p>"#).is_none());
     assert!(
