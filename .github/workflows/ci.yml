@@ -21,6 +21,42 @@ jobs:
     name: Repository checks
     uses: ./.github/workflows/repo-check.yml
 
+  dco:
+    name: DCO sign-off
+    if: github.event_name == 'push' || github.base_ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the head and base history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Full history also fetches origin/main from the base repository for forks.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+
+      - name: Check pull request commits
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          # Match the bot's GitHub identity per commit, including on mixed-author PRs.
+          DCO_BOT_EMAIL: ${{ github.event.pull_request.user.type == 'Bot' && format('{0}+{1}@users.noreply.github.com', github.event.pull_request.user.id, github.event.pull_request.user.login) || '' }}
+        run: |
+          base="$(git merge-base origin/main HEAD)"
+          node scripts/check-commit-message.ts --range "$base" HEAD
+
+      - name: Check pushed commits
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: node scripts/check-commit-message.ts --range "$BEFORE" "$AFTER"
+
   rust:
     name: Desktop Rust (${{ matrix.os }})
     needs: repository
@@ -132,22 +168,25 @@ jobs:
   ci-result:
     name: CI result
     if: ${{ !cancelled() }}
-    needs: [repository, rust, architecture, nix-newest, nix-legacy, nix-outputs]
+    needs: [repository, dco, rust, architecture, nix-newest, nix-legacy, nix-outputs]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every check to pass
         shell: bash
         env:
           REPOSITORY_RESULT: ${{ needs.repository.result }}
+          DCO_RESULT: ${{ needs.dco.result }}
+          EXPECTED_DCO_RESULT: ${{ (github.event_name == 'push' || github.base_ref == 'main') && 'success' || 'skipped' }}
           RUST_RESULT: ${{ needs.rust.result }}
           ARCHITECTURE_RESULT: ${{ needs.architecture.result }}
           NEWEST_RESULT: ${{ needs.nix-newest.result }}
           LEGACY_RESULT: ${{ needs.nix-legacy.result }}
           OUTPUTS_RESULT: ${{ needs.nix-outputs.result }}
         run: |
-          printf '| Checks | Result |\n| --- | --- |\n| Repository | %s |\n| Desktop Rust | %s |\n| Architecture | %s |\n| Nix newest | %s |\n| Nix legacy | %s |\n| Nix outputs | %s |\n' \
-            "$REPOSITORY_RESULT" "$RUST_RESULT" "$ARCHITECTURE_RESULT" "$NEWEST_RESULT" "$LEGACY_RESULT" "$OUTPUTS_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          printf '| Checks | Result |\n| --- | --- |\n| Repository | %s |\n| DCO sign-off | %s |\n| Desktop Rust | %s |\n| Architecture | %s |\n| Nix newest | %s |\n| Nix legacy | %s |\n| Nix outputs | %s |\n' \
+            "$REPOSITORY_RESULT" "$DCO_RESULT" "$RUST_RESULT" "$ARCHITECTURE_RESULT" "$NEWEST_RESULT" "$LEGACY_RESULT" "$OUTPUTS_RESULT" >> "$GITHUB_STEP_SUMMARY"
           test "$REPOSITORY_RESULT" = success
+          test "$DCO_RESULT" = "$EXPECTED_DCO_RESULT"
           test "$RUST_RESULT" = success
           test "$ARCHITECTURE_RESULT" = success
           test "$NEWEST_RESULT" = success
