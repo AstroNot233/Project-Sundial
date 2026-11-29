@@ -258,6 +258,8 @@ pub struct ProjectHit {
     pub title: String,
     pub description: String,
     pub project_type: String,
+    #[serde(default)]
+    pub all_project_types: Vec<String>,
     pub icon_url: Option<String>,
     pub downloads: u64,
     pub author: Option<String>,

@@ -5,12 +5,13 @@ use axlauncher_storage::DataDir;
 use url::Url;
 
 use super::super::modrinth::{
-    CatalogError, DesktopModrinth, HashAlgorithm, HashLookup, ProjectKey, ProjectVersions, Search,
-    SearchResult, SearchSort as ModrinthSort, Version, VersionFilters,
+    CatalogError, Comparison, DesktopModrinth, Facet, FacetField, HashAlgorithm, HashLookup,
+    ProjectHit, ProjectKey, ProjectVersions, Search, SearchResult, SearchSort as ModrinthSort,
+    Version, VersionFilters,
 };
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,
+    ProjectKind, ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,
 };
 
 pub(super) async fn query(paths: Option<&DataDir>, query: Query) -> Result<Lookup, String> {
@@ -18,10 +19,15 @@ pub(super) async fn query(paths: Option<&DataDir>, query: Query) -> Result<Looku
     let service = DesktopModrinth::new(paths.clone()).map_err(|error| error.to_string())?;
     let _lease = service.hold();
     match query {
-        Query::Search { term, sort, cursor } => search(&service, term, sort, offset(cursor)?)
+        Query::Search {
+            term,
+            kind,
+            sort,
+            cursor,
+        } => search(&service, term, kind, sort, offset(cursor)?)
             .await
             .map(Lookup::Search),
-        Query::Project { key } => project(&service, key)
+        Query::Project { key, .. } => project(&service, key)
             .await
             .map(|item| Lookup::Project(Box::new(item))),
         Query::Versions { project_id, cursor } => versions(&service, project_id, offset(cursor)?)
@@ -43,15 +49,11 @@ fn offset(cursor: Option<PageCursor>) -> Result<u32, String> {
 async fn search(
     service: &DesktopModrinth,
     term: String,
+    kind: Option<ProjectKind>,
     sort: Option<SearchSort>,
     offset: u32,
 ) -> Result<Page<ProjectSummary>, CatalogError> {
-    let request = Search::new(term, offset, PAGE_SIZE)?;
-    let request = match sort {
-        Some(SearchSort::Relevance) => request.with_sort(ModrinthSort::Relevance),
-        Some(SearchSort::Downloads) => request.with_sort(ModrinthSort::Downloads),
-        None => request,
-    };
+    let request = search_request(term, kind, sort, offset)?;
     let SearchResult::Offset(page) = service.search(request).await? else {
         return Err(CatalogError::WorkerProtocol);
     };
@@ -59,18 +61,51 @@ async fn search(
         next: page
             .next_offset()
             .map(|offset| PageCursor(Cursor::Modrinth(offset))),
-        items: page
-            .into_hits()
-            .into_iter()
-            .map(|hit| ProjectSummary {
-                id: hit.project_id,
-                slug: Some(hit.slug),
-                name: hit.title,
-                summary: hit.description,
-                icon_url: hit.icon_url,
-            })
-            .collect(),
+        items: page.into_hits().into_iter().map(project_hit).collect(),
     })
+}
+
+fn search_request(
+    term: String,
+    kind: Option<ProjectKind>,
+    sort: Option<SearchSort>,
+    offset: u32,
+) -> Result<Search, CatalogError> {
+    let mut request = Search::new(term, offset, PAGE_SIZE)?;
+    if let Some(kind) = kind {
+        let project_type = kind.modrinth_type().ok_or(CatalogError::InvalidRequest)?;
+        request.facets.push(vec![Facet {
+            field: FacetField::ProjectType,
+            comparison: Comparison::Equal,
+            value: project_type.to_owned(),
+        }]);
+    }
+    let request = match sort {
+        Some(SearchSort::Relevance) => request.with_sort(ModrinthSort::Relevance),
+        Some(SearchSort::Downloads) => request.with_sort(ModrinthSort::Downloads),
+        None => request,
+    };
+    Ok(request)
+}
+
+fn project_hit(hit: ProjectHit) -> ProjectSummary {
+    // Modrinth's legacy primary type can say "mod" even for plugin-only results.
+    let types = if hit.all_project_types.is_empty() {
+        std::slice::from_ref(&hit.project_type)
+    } else {
+        &hit.all_project_types
+    };
+    ProjectSummary {
+        id: hit.project_id,
+        slug: Some(hit.slug),
+        name: hit.title,
+        summary: hit.description,
+        icon_url: hit.icon_url,
+        kinds: types
+            .iter()
+            .filter_map(|value| ProjectKind::from_modrinth(value))
+            .collect(),
+    }
 }
 
 async fn project(service: &DesktopModrinth, key: String) -> Result<ProjectDetails, CatalogError> {
@@ -93,6 +128,9 @@ async fn project(service: &DesktopModrinth, key: String) -> Result<ProjectDetail
             name: project.title,
             summary: project.description,
             icon_url: project.icon_url,
+            kinds: ProjectKind::from_modrinth(&project.project_type)
+                .into_iter()
+                .collect(),
         },
         description: Ok(Description {
             source: project.body,
@@ -170,3 +208,7 @@ fn version_summary(version: Version) -> VersionSummary {
             .collect(),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/src/desktop/content_catalog/modrinth.rs"]
+mod tests;

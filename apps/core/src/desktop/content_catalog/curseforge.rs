@@ -9,17 +9,20 @@ use super::super::curseforge::{
 };
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,
+    ProjectKind, ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,
 };
-
-const MODS_CLASS: u32 = 6;
 
 pub(super) async fn query(query: Query) -> Result<Lookup, String> {
     match query {
-        Query::Search { term, sort, cursor } => search(term, sort, page_request(cursor)?)
+        Query::Search {
+            term,
+            kind,
+            sort,
+            cursor,
+        } => search(term, kind, sort, page_request(cursor)?)
             .await
             .map(Lookup::Search),
-        Query::Project { key } => project(&key)
+        Query::Project { key, kind } => project(&key, kind)
             .await
             .map(|item| Lookup::Project(Box::new(item))),
         Query::Versions { project_id, cursor } => {
@@ -44,10 +47,15 @@ fn page_request(cursor: Option<PageCursor>) -> Result<PageRequest, String> {
 
 async fn search(
     term: String,
+    kind: Option<ProjectKind>,
     sort: Option<SearchSort>,
     page: PageRequest,
 ) -> Result<Page<ProjectSummary>, CatalogError> {
     let request = Search::new(term, page)?;
+    let request = match kind {
+        Some(kind) => request.with_class(kind.curseforge_class())?,
+        None => request,
+    };
     let request = match sort {
         Some(SearchSort::Relevance) => {
             request.with_sort(CurseForgeSort::Featured, SortOrder::Descending)
@@ -66,10 +74,14 @@ async fn search(
     })
 }
 
-async fn project(key: &str) -> Result<ProjectDetails, CatalogError> {
+async fn project(key: &str, kind: Option<ProjectKind>) -> Result<ProjectDetails, CatalogError> {
     let project = match key.parse::<u32>() {
         Ok(id) => DesktopCurseForge.get_mod(id).await?,
-        Err(_) => DesktopCurseForge.get_mod_by_slug(key, MODS_CLASS).await?,
+        Err(_) => {
+            DesktopCurseForge
+                .get_mod_by_slug(key, kind.map(ProjectKind::curseforge_class))
+                .await?
+        }
     };
     let (description, versions) = tokio::join!(
         DesktopCurseForge.description(project.id),
@@ -138,6 +150,11 @@ fn project_summary(project: Mod) -> ProjectSummary {
                 .filter(|url| !url.trim().is_empty())
                 .or_else(|| (!logo.url.trim().is_empty()).then_some(logo.url))
         }),
+        kinds: project
+            .class_id
+            .and_then(ProjectKind::from_curseforge)
+            .into_iter()
+            .collect(),
     }
 }
 

@@ -54,7 +54,7 @@ fn looks_up_a_project_by_slug_and_rejects_missing_or_ambiguous_matches() {
         page(SLUG_QUERY, vec![], 0, 2, 0),
         page(SLUG_QUERY, vec![project(), project()], 0, 2, 2),
     ]);
-    let project = block_on(client.get_mod_by_slug("example", 6)).unwrap();
+    let project = block_on(client.get_mod_by_slug("example", Some(6))).unwrap();
     assert_eq!(
         project.links.source_url.as_deref(),
         Some("https://example.invalid/source")
@@ -63,12 +63,49 @@ fn looks_up_a_project_by_slug_and_rejects_missing_or_ambiguous_matches() {
     assert_eq!(project.screenshots[0].id, 7);
     assert_eq!(project.download_count, Some(4_294_967_297));
     assert_eq!(
-        block_on(client.get_mod_by_slug("example", 6)).unwrap_err(),
+        block_on(client.get_mod_by_slug("example", Some(6))).unwrap_err(),
         CatalogError::NotFound
     );
     assert_eq!(
-        block_on(client.get_mod_by_slug("example", 6)).unwrap_err(),
+        block_on(client.get_mod_by_slug("example", Some(6))).unwrap_err(),
         CatalogError::InvalidResponse
+    );
+    assert!(client.network.exchanges.borrow().is_empty());
+}
+
+#[test]
+fn content_class_disambiguates_a_slug_shared_by_a_mod_and_a_resource_pack() {
+    const ANY_CLASS: &str = concat!(
+        "/mods/search?gameId=432&slug=example",
+        "&sortField=6&sortOrder=desc&index=0&pageSize=2"
+    );
+    const RESOURCE_PACK: &str = concat!(
+        "/mods/search?gameId=432&classId=12&slug=example",
+        "&sortField=6&sortOrder=desc&index=0&pageSize=2"
+    );
+    let mut pack = project();
+    pack["id"] = json!(25);
+    pack["classId"] = json!(12);
+    let client = catalog([
+        page(ANY_CLASS, vec![project(), pack.clone()], 0, 2, 2),
+        page(RESOURCE_PACK, vec![pack.clone()], 0, 2, 1),
+        page(ANY_CLASS, vec![pack], 0, 2, 1),
+    ]);
+    assert_eq!(
+        block_on(client.get_mod_by_slug("example", None)).unwrap_err(),
+        CatalogError::AmbiguousSlug
+    );
+    assert_eq!(
+        block_on(client.get_mod_by_slug("example", Some(12)))
+            .unwrap()
+            .id,
+        25
+    );
+    assert_eq!(
+        block_on(client.get_mod_by_slug("example", None))
+            .unwrap()
+            .id,
+        25
     );
     assert!(client.network.exchanges.borrow().is_empty());
 }

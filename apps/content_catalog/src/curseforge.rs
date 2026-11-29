@@ -58,14 +58,24 @@ impl<N: AuthNetwork> Catalog<N> {
         self.get(&mod_path(mod_id)?).await
     }
 
-    /// CurseForge slugs identify a project within a specific Minecraft content class.
-    pub async fn get_mod_by_slug(&self, slug: &str, class_id: u32) -> Result<Mod, CatalogError> {
-        let search = Search::new("", PageRequest::new(0, 2)?)?
-            .with_slug(slug)?
-            .with_class(class_id)?;
-        let project = self.search(search).await?.into_unique_item()?;
+    /// A class scopes a CurseForge slug to one type of Minecraft project.
+    pub async fn get_mod_by_slug(
+        &self,
+        slug: &str,
+        class_id: Option<u32>,
+    ) -> Result<Mod, CatalogError> {
+        let search = Search::new("", PageRequest::new(0, 2)?)?.with_slug(slug)?;
+        let search = match class_id {
+            Some(class) => search.with_class(class)?,
+            None => search,
+        };
+        let page = self.search(search).await?;
+        if class_id.is_none() && page.total_count() > 1 {
+            return Err(CatalogError::AmbiguousSlug);
+        }
+        let project = page.into_unique_item()?;
         if !project.slug.eq_ignore_ascii_case(slug)
-            || project.class_id != Some(class_id)
+            || class_id.is_some_and(|class| project.class_id != Some(class))
             || project.game_id != MINECRAFT_GAME_ID
         {
             return Err(CatalogError::InvalidResponse);

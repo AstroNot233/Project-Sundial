@@ -5,8 +5,8 @@
 
 use axlauncher_content_render::{ContentDocument, ContentImages, ContentRenderer, ContentType};
 use axlauncher_core::desktop::content_catalog::{
-    Description, DescriptionFormat, Lookup, Page, PageCursor, ProjectDetails, ProjectSummary,
-    Provider, Query, SearchSort, VersionSummary, lookup,
+    Description, DescriptionFormat, Lookup, Page, PageCursor, ProjectDetails, ProjectKind,
+    ProjectSummary, Provider, Query, SearchSort, VersionSummary, lookup,
 };
 use axlauncher_core::desktop::modrinth::HashAlgorithm;
 use axlauncher_core::storage::{DataDir, DataPath};
@@ -18,6 +18,8 @@ use crate::i18n::tr;
 use crate::project_content;
 
 mod download;
+mod kind_picker;
+mod project_icon;
 mod view;
 
 const PROVIDERS: [Provider; 2] = [Provider::Modrinth, Provider::CurseForge];
@@ -45,6 +47,7 @@ pub(super) struct Discover {
     paths: Option<DataDir>,
     provider: Provider,
     mode: Mode,
+    kind_picker: kind_picker::KindPicker,
     sort: Option<SearchSort>,
     tab: ProjectTab,
     input: Entity<InputState>,
@@ -65,6 +68,7 @@ struct Request {
 enum Output {
     Search {
         term: String,
+        kind: Option<ProjectKind>,
         sort: Option<SearchSort>,
         page: Page<ProjectSummary>,
         images: ContentImages,
@@ -89,10 +93,12 @@ impl Discover {
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe(&input, Self::input_event).detach();
+        let provider = Provider::Modrinth;
         Self {
             paths,
-            provider: Provider::Modrinth,
+            provider,
             mode: Mode::Project,
+            kind_picker: Self::new_kind_picker(provider, window, cx),
             sort: None,
             tab: ProjectTab::Description,
             input,
@@ -118,12 +124,13 @@ impl Discover {
         }
     }
 
-    fn select_provider(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
+    fn select_provider(&mut self, index: &usize, window: &mut Window, cx: &mut Context<'_, Self>) {
         if let Some(&provider) = PROVIDERS
             .get(*index)
             .filter(|&&provider| provider != self.provider)
         {
             self.provider = provider;
+            self.refresh_kind_picker(window, cx);
             self.clear_results(cx);
         }
     }
@@ -177,7 +184,7 @@ impl Discover {
         }
         let input = self.input.read(cx).value();
         let value = input.trim();
-        match query_for(self.provider, self.mode, value, self.sort) {
+        match query_for(self.provider, self.mode, value, self.kind(cx), self.sort) {
             Ok(query) => self.start(query, cx),
             Err(key) => {
                 self.error = Some(tr(cx, key).into());
@@ -240,9 +247,18 @@ impl Discover {
 
     fn show_results(&mut self, query: Query, result: Lookup, cx: &mut Context<'_, Self>) {
         match (query, result) {
-            (Query::Search { term, sort, cursor }, Lookup::Search(page)) => {
+            (
+                Query::Search {
+                    term,
+                    kind,
+                    sort,
+                    cursor,
+                },
+                Lookup::Search(page),
+            ) => {
                 self.output = Some(Output::Search {
                     term,
+                    kind,
                     sort,
                     page,
                     images: self.renderer.images(cx),
@@ -308,13 +324,16 @@ impl Discover {
     }
 
     fn project(&mut self, key: String, cx: &mut Context<'_, Self>) {
-        self.start(Query::Project { key }, cx);
+        self.start(Query::Project { key, kind: None }, cx);
     }
 
     fn page(&mut self, cursor: Option<PageCursor>, cx: &mut Context<'_, Self>) {
         let query = match &self.output {
-            Some(Output::Search { term, sort, .. }) => Query::Search {
+            Some(Output::Search {
+                term, kind, sort, ..
+            }) => Query::Search {
                 term: term.clone(),
+                kind: *kind,
                 sort: *sort,
                 cursor,
             },
@@ -332,17 +351,20 @@ fn query_for(
     provider: Provider,
     mode: Mode,
     value: &str,
+    kind: Option<ProjectKind>,
     sort: Option<SearchSort>,
 ) -> Result<Query, &'static str> {
     match mode {
         Mode::Search => Ok(Query::Search {
             term: value.to_owned(),
+            kind,
             sort,
             cursor: None,
         }),
         Mode::Project if value.is_empty() => Err("discover.enter-project"),
         Mode::Project => Ok(Query::Project {
             key: value.to_owned(),
+            kind,
         }),
         Mode::Match => {
             match provider {

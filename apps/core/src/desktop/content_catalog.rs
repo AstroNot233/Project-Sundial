@@ -14,10 +14,13 @@ use super::on_worker;
 mod curseforge;
 #[path = "content_catalog/download.rs"]
 mod download;
+#[path = "content_catalog/kind.rs"]
+mod kind;
 #[path = "content_catalog/modrinth.rs"]
 mod modrinth;
 
 pub use download::VersionFile;
+pub use kind::ProjectKind;
 
 const PAGE_SIZE: u8 = 16;
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(25);
@@ -32,11 +35,13 @@ pub enum Provider {
 pub enum Query {
     Search {
         term: String,
+        kind: Option<ProjectKind>,
         sort: Option<SearchSort>,
         cursor: Option<PageCursor>,
     },
     Project {
         key: String,
+        kind: Option<ProjectKind>,
     },
     Versions {
         project_id: String,
@@ -83,6 +88,7 @@ pub struct ProjectSummary {
     pub name: String,
     pub summary: String,
     pub icon_url: Option<String>,
+    pub kinds: Vec<ProjectKind>,
 }
 
 #[non_exhaustive]

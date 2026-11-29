@@ -44,24 +44,56 @@ fn match_input_is_validated_for_the_selected_provider() {
     let sha1 = "1291977c6adf83781e8580c6bb7315e0322d7064";
     let fingerprint = "4294967295";
     assert!(
-        matches!(query_for(Provider::Modrinth, Mode::Match, sha1, None), Ok(Query::Match { value }) if value == sha1)
+        matches!(query_for(Provider::Modrinth, Mode::Match, sha1, None, None), Ok(Query::Match { value }) if value == sha1)
     );
     assert!(
-        matches!(query_for(Provider::CurseForge, Mode::Match, fingerprint, None), Ok(Query::Match { value }) if value == fingerprint)
+        matches!(query_for(Provider::CurseForge, Mode::Match, fingerprint, None, None), Ok(Query::Match { value }) if value == fingerprint)
     );
-    assert!(query_for(Provider::Modrinth, Mode::Match, fingerprint, None).is_err());
-    assert!(query_for(Provider::CurseForge, Mode::Match, sha1, None).is_err());
+    assert!(query_for(Provider::Modrinth, Mode::Match, fingerprint, None, None).is_err());
+    assert!(query_for(Provider::CurseForge, Mode::Match, sha1, None, None).is_err());
 }
 
 #[test]
-fn search_starts_on_the_first_page_with_the_selected_sort() {
+fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
+    let selected_kind = Some(ProjectKind::ResourcePack);
     for provider in PROVIDERS {
         for (selected, _) in SORT_OPTIONS {
             assert!(matches!(
-                query_for(provider, Mode::Search, "sodium", selected),
-                Ok(Query::Search { term, sort, cursor: None })
-                    if term == "sodium" && sort == selected
+                query_for(provider, Mode::Search, "sodium", selected_kind, selected),
+                Ok(Query::Search { term, kind, sort, cursor: None })
+                    if term == "sodium" && sort == selected && kind == selected_kind
             ));
         }
     }
+    assert!(matches!(
+        query_for(Provider::CurseForge, Mode::Project, "fresh-animations", selected_kind, None),
+        Ok(Query::Project { key, kind }) if key == "fresh-animations" && kind == selected_kind
+    ));
+}
+
+#[test]
+fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
+    let app = TestAppContext::single();
+    let (handle, discover) = app.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Discover::new(None, window, cx))
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.update(|window, cx| {
+        discover.update(cx, |view, cx| view.select_mode(&0, window, cx));
+        discover.update(cx, |view, cx| view.select_provider(&1, window, cx));
+        let picker = discover.read(cx).kind_picker.clone();
+        picker.update(cx, |picker, cx| {
+            picker.set_selected_value(&Some(ProjectKind::World), window, cx);
+        });
+        assert_eq!(discover.read(cx).kind(cx), Some(ProjectKind::World));
+        window.draw(cx).clear(cx);
+        discover.update(cx, |view, cx| view.select_provider(&0, window, cx));
+        assert_eq!(picker.read(cx).selected_value(), Some(&None));
+        window.draw(cx).clear(cx);
+    });
+    app.quit();
 }

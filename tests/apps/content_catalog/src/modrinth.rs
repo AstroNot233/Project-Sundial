@@ -20,6 +20,7 @@ async fn searches_with_encoded_parameters_and_returns_typed_public_hits() {
         "hits": [{
             "project_id": "AABBCCDD", "slug": "my-mod", "title": "My Mod",
             "description": "Build things", "project_type": "mod", "icon_url": null,
+            "all_project_types": ["mod", "datapack"],
             "downloads": 74, "author": "builder", "license": "MIT", "client_side": "required",
             "display_categories": ["fabric"], "versions": ["1.21.1"],
             "access_token": "not-part-of-the-catalog"
@@ -46,6 +47,7 @@ async fn searches_with_encoded_parameters_and_returns_typed_public_hits() {
     assert_eq!(page.next_offset(), Some(21));
     assert_eq!(page.hits[0].author.as_deref(), Some("builder"));
     assert_eq!(page.hits[0].display_categories, ["fabric"]);
+    assert_eq!(page.hits[0].all_project_types, ["mod", "datapack"]);
     let request = server.join().unwrap();
     assert!(request.starts_with(
         "GET /v2/search?query=snow+%2B+ice+%26+%E9%9B%AA&offset=20&limit=10&index=downloads "

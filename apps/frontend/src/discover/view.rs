@@ -8,11 +8,12 @@ use axlauncher_content_render::ContentImages;
 use axlauncher_core::desktop::content_catalog::VersionFile;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Icon,
-    IconName, Input, IntoElement, Label, ObjectFit, RadioGroup, Render, Sizable, Window, div,
-    h_flex, img, v_flex,
+    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Input,
+    IntoElement, Label, RadioGroup, Render, Sizable, Window, div, h_flex, v_flex,
 };
 
+use super::kind_picker::kind_names;
+use super::project_icon::project_icon;
 use super::{
     Discover, MODES, Mode, Output, PROVIDERS, PageCursor, ProjectOutput, ProjectSummary,
     ProjectTab, Provider, SORT_OPTIONS, VersionSummary, tr,
@@ -58,6 +59,11 @@ impl Discover {
             .gap_2()
             .child(providers)
             .child(modes)
+            .when(
+                self.mode == Mode::Search
+                    || (self.mode == Mode::Project && self.provider == Provider::CurseForge),
+                |controls| controls.child(self.render_kind_picker(cx)),
+            )
             .when(self.mode == Mode::Search, |controls| {
                 controls.child(self.render_sort(cx))
             })
@@ -108,8 +114,7 @@ impl Discover {
     fn input_label(&self) -> &'static str {
         match (self.mode, self.provider) {
             (Mode::Search, _) => "discover.search-terms",
-            (Mode::Project, Provider::Modrinth) => "discover.project-key",
-            (Mode::Project, Provider::CurseForge) => "discover.curseforge-project-key",
+            (Mode::Project, _) => "discover.project-key",
             (Mode::Match, Provider::Modrinth) => "discover.sha1",
             (Mode::Match, Provider::CurseForge) => "discover.fingerprint",
         }
@@ -167,7 +172,12 @@ impl Discover {
                 window,
                 cx,
             ))
-            .child(div().flex_1().min_w_0().child(project_heading(project, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(project_heading(project, true, cx)),
+            )
             .child(self.project_button("catalog-search-project", &project.id, &project.id, cx))
     }
 
@@ -186,7 +196,7 @@ impl Discover {
         };
         v_flex()
             .gap_3()
-            .child(project_heading(&project.project, cx))
+            .child(project_heading(&project.project, false, cx))
             .child(tabs)
             .child(body)
             .into_any_element()
@@ -412,41 +422,19 @@ impl Mode {
     }
 }
 
-fn project_icon(
-    url: Option<&str>,
-    images: &ContentImages,
-    window: &mut Window,
-    cx: &mut App,
+fn project_heading(
+    project: &ProjectSummary,
+    show_types: bool,
+    cx: &App,
 ) -> impl IntoElement + use<> {
-    let icon = url.and_then(|url| images.load(url, window, cx));
-    let content = match icon {
-        Some(image) => img(image)
-            .id("catalog-project-icon")
-            .size_full()
-            .object_fit(ObjectFit::Contain)
-            .into_any_element(),
-        None => Icon::new(IconName::File)
-            .size_4()
-            .text_color(cx.theme().muted_foreground)
-            .into_any_element(),
-    };
-    div()
-        .size_10()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .overflow_hidden()
-        .bg(cx.theme().muted)
-        .child(content)
-}
-
-fn project_heading(project: &ProjectSummary, cx: &App) -> impl IntoElement + use<> {
     let identity = project.slug.as_ref().map_or_else(
         || project.id.clone(),
         |slug| format!("{} · {slug}", project.id),
     );
+    let kinds = show_types.then(|| kind_names(&project.kinds, cx)).flatten();
+    let identity = kinds
+        .map(|kinds| format!("{identity} · {kinds}"))
+        .unwrap_or(identity);
     v_flex()
         .min_w_0()
         .gap_1()

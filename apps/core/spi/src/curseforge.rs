@@ -162,6 +162,10 @@ pub enum CatalogError {
     AccessDenied { status: u16 },
     #[error("CurseForge did not find the requested resource.")]
     NotFound,
+    #[error(
+        "More than one CurseForge project uses this slug. Select a content type or enter a project ID."
+    )]
+    AmbiguousSlug,
     #[error("CurseForge rate limit reached; retry in {retry_after_seconds} seconds.")]
     RateLimited { retry_after_seconds: u32 },
     #[error("CurseForge returned HTTP {status}.")]

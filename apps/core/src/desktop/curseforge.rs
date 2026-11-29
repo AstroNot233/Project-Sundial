@@ -47,8 +47,12 @@ impl DesktopCurseForge {
         catalog()?.get_mod(mod_id).await
     }
 
-    /// CurseForge slugs identify a project within a specific Minecraft content class.
-    pub async fn get_mod_by_slug(&self, slug: &str, class_id: u32) -> Result<Mod, CatalogError> {
+    /// Resolves a unique CurseForge project, optionally within a Minecraft content class.
+    pub async fn get_mod_by_slug(
+        &self,
+        slug: &str,
+        class_id: Option<u32>,
+    ) -> Result<Mod, CatalogError> {
         catalog()?.get_mod_by_slug(slug, class_id).await
     }
 
