@@ -20,7 +20,7 @@ use axlauncher_state::profile::{Game, Profile, StagedProfile};
 use axlauncher_storage::{DataDir, DataPath, Directory, GameAccess, VersionPath};
 use axlauncher_worker::downloads::{Downloads, Route};
 use axlauncher_worker::installation::{Command, JavaPaths, Reply, Target, Update, install};
-use axlauncher_worker::{Cancellation, Event, Service};
+use axlauncher_worker::{Cancellation, Event, Service, WorkerKind};
 
 use super::{DEADLINE, Fixture, LocalFile, finish, kill, local_file, run, stand_in};
 
@@ -204,8 +204,11 @@ fn finish_staged(fixture: &Fixture, downloads: Downloads) {
 fn embedded_install_process_is_reaped_after_cancelled_request() {
     let fixture = Fixture::new();
     manifest(&fixture.data, "http://127.0.0.1:9/file");
-    let worker =
-        Service::<Reply>::for_executable(fixture.images.install, fixture.executable.clone());
+    let worker = Service::<Reply>::for_executable(
+        WorkerKind::Install,
+        fixture.images.install,
+        fixture.executable.clone(),
+    );
     let mut request = worker
         .request(&fixture.data, command(&fixture.data))
         .unwrap();
@@ -236,7 +239,8 @@ fn embedded_install_process_is_reaped_after_cancelled_request() {
 fn killing_an_install_worker_terminates_its_child_writer() {
     let fixture = Fixture::new();
     let child = stand_in::compile(fixture.root.path());
-    let worker = Service::<Reply>::for_executable(fixture.images.install, child);
+    let worker =
+        Service::<Reply>::for_executable(WorkerKind::Install, fixture.images.install, child);
     let mut request = worker
         .request(&fixture.data, command(&fixture.data))
         .unwrap();
@@ -290,7 +294,7 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
         successful.install(fixture.root.path(), |_| {}).unwrap(),
         None
     );
-    assert_install_outcome(&mut observed, InstallOutcome::Completed);
+    assert_install_outcome(&mut observed, InstallOutcome::Ready);
     drop((observer, terminal));
     fs::remove_file(
         fixture
@@ -317,7 +321,7 @@ fn assert_cancelled_install(fixture: &Fixture, events: &DesktopEvents, request: 
         installing.join().unwrap()
     });
     assert_eq!(result.unwrap_err(), "Installation cancelled.");
-    assert_install_outcome(&mut observed, InstallOutcome::Cancelled);
+    assert_install_outcome(&mut observed, InstallOutcome::Canceled);
     assert!(fixture.data.game().lock(GameAccess::Launch).is_ok());
 }
 
@@ -391,7 +395,7 @@ struct InstallationObservation {
 fn assert_install_outcome(observed: &mut InstallationObservation, expected: InstallOutcome) {
     assert_eq!(
         observed.states.recv_timeout(DEADLINE).unwrap(),
-        InstallState::Preparing
+        InstallState::Requested { retry: false }
     );
     assert_eq!(
         observed.states.recv_timeout(DEADLINE).unwrap(),

@@ -1,10 +1,8 @@
+use axlauncher_storage::WorkerLibrary;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::thread::JoinHandle;
-
-use axlauncher_storage::WorkerLibrary;
 
 use crate::account_client;
 use crate::accounts::Reply;
@@ -63,16 +61,29 @@ impl Images {
         crate::installer_client::configure(self.install, executable);
     }
 
-    /// Drains embedded workers off-thread, including ones already closing.
-    pub fn begin_shutdown() -> JoinHandle<()> {
+    /// Stops intake for every embedded worker without waiting for reaping.
+    pub fn begin_shutdown() -> WorkerShutdown {
         let accounts = account_client::take_workers();
         let settings = settings_client::take_workers();
         let catalogs = modrinth::take_workers();
-        let wait_installs = crate::installer_client::close();
-        std::thread::spawn(move || {
-            drain_workers(accounts, settings, catalogs);
-            wait_installs();
-        })
+        let installs = crate::installer_client::close();
+        crate::downloads::close();
+        java_discovery::close();
+        for worker in &accounts {
+            worker.close();
+        }
+        for worker in &settings {
+            worker.close();
+        }
+        for worker in &catalogs {
+            worker.close();
+        }
+        WorkerShutdown {
+            accounts,
+            settings,
+            catalogs,
+            installs,
+        }
     }
 
     /// Recognizes worker mode before opening a GUI or reading user settings.
@@ -110,33 +121,29 @@ impl Images {
     }
 }
 
-fn drain_workers(
+/// Intake already stopped; waits for every process and its scratch files.
+pub struct WorkerShutdown {
     accounts: Vec<Arc<Service<Reply>>>,
     settings: Vec<Arc<Service<instance_settings::Reply>>>,
     catalogs: Vec<Arc<Service<modrinth::Reply>>>,
-) {
-    crate::downloads::close();
-    java_discovery::close();
-    for worker in &accounts {
-        worker.close();
+    installs: crate::installer_client::InstallShutdown,
+}
+
+impl WorkerShutdown {
+    pub fn reap(self) {
+        for worker in self.accounts {
+            worker.close_and_wait();
+        }
+        for worker in self.settings {
+            worker.close_and_wait();
+        }
+        for worker in self.catalogs {
+            worker.close_and_wait();
+        }
+        crate::downloads::wait_closed();
+        java_discovery::wait_closed();
+        self.installs.reap();
     }
-    for worker in &settings {
-        worker.close();
-    }
-    for worker in &catalogs {
-        worker.close();
-    }
-    for worker in accounts {
-        worker.close_and_wait();
-    }
-    for worker in settings {
-        worker.close_and_wait();
-    }
-    for worker in catalogs {
-        worker.close_and_wait();
-    }
-    crate::downloads::wait_closed();
-    java_discovery::wait_closed();
 }
 
 /// A launcher that starts the binary through a loader sets this, because

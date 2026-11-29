@@ -89,7 +89,7 @@ impl ActivityLog {
 
     pub(super) fn record_launch(&mut self, directory: &Path, version: &str, status: &Launch) {
         let level = match status {
-            Launch::Starting | Launch::Running => Level::Info,
+            Launch::Starting | Launch::Running | Launch::Canceled => Level::Info,
             Launch::Exited => Level::Success,
             Launch::NeedsInstall(_) | Launch::Failed(_) => Level::Error,
         };

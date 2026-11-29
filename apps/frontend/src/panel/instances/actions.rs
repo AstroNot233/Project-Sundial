@@ -6,11 +6,10 @@
 use std::path::Path;
 
 use axlauncher_core::desktop::{
-    installation::{InstallTarget, install_key},
-    launching::LaunchFailure,
+    installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal, install_key},
+    launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
     sources::DownloadOptions,
 };
-use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::state::profile::{Game, read};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
@@ -104,7 +103,7 @@ impl RootView {
         self.set_installation(
             game_root,
             &key,
-            Installation::Running(Progress::Version),
+            Installation::Running(InstallState::Preparing),
             cx,
         );
         cx.spawn(async move |view, cx| {
@@ -142,34 +141,57 @@ impl RootView {
             is_loader,
             paths,
             game_root,
-            mut updates,
+            updates: (_progress, mut updates),
             task,
             terminal: (_registration, mut terminal),
         } = job;
-        while updates.changed().await.is_ok() {
-            let progress = *updates.borrow_and_update();
-            Self::show_installation_progress(&view, &game_root, &key, progress, cx)?;
+        loop {
+            tokio::select! {
+                event = updates.recv() => {
+                    let event = event?;
+                    Self::show_installation_progress(
+                        &view,
+                        &game_root,
+                        &key,
+                        event.payload().state,
+                        cx,
+                    )?;
+                }
+                terminal = terminal.recv() => {
+                    let terminal = terminal.expect("live install completion subscription");
+                    while let Ok(event) = updates.try_recv() {
+                        Self::show_installation_progress(
+                            &view,
+                            &game_root,
+                            &key,
+                            event.payload().state,
+                            cx,
+                        )?;
+                    }
+                    let _ = task.await;
+                    return view.update(cx, |view, cx| {
+                        view.finish_installation(
+                            &paths,
+                            (&directory, &key),
+                            is_loader,
+                            terminal.payload(),
+                            cx,
+                        )
+                    }).ok();
+                }
+            }
         }
-        terminal
-            .recv()
-            .await
-            .expect("live install completion subscription");
-        let outcome = task.await;
-        view.update(cx, |view, cx| {
-            view.finish_installation(&paths, (&directory, &key), is_loader, outcome, cx)
-        })
-        .ok()
     }
 
     fn show_installation_progress(
         view: &WeakEntity<Self>,
         game_root: &Path,
         key: &str,
-        progress: Progress,
+        state: InstallState,
         cx: &mut AsyncApp,
     ) -> Option<()> {
         view.update(cx, |view, cx| {
-            view.set_installation(game_root, key, Installation::Running(progress), cx)
+            view.set_installation(game_root, key, Installation::Running(state), cx)
         })
         .ok()
     }
@@ -192,25 +214,38 @@ impl RootView {
         paths: &DataDir,
         (directory, key): (&Path, &str),
         recorded_profile: bool,
-        outcome: Result<Option<String>, String>,
+        terminal: &InstallTerminal,
         cx: &mut Context<'_, Self>,
     ) {
         self.instances.installing.remove(directory);
-        let installation = match outcome {
-            Ok(Some(version)) => {
+        let installation = match terminal.outcome() {
+            InstallOutcome::Ready => {
+                let version = terminal
+                    .version()
+                    .map(|version| format!(" as {version}"))
+                    .unwrap_or_default();
                 self.activity
-                    .success(format!("{} installed as {version}", directory.display()));
+                    .success(format!("{} installed{version}", directory.display()));
                 Installation::Complete
             }
-            Ok(None) => Installation::Complete,
-            Err(error) => Installation::Failed(error),
+            InstallOutcome::Failed => Installation::Failed(
+                terminal
+                    .reason()
+                    .unwrap_or("The installation failed.")
+                    .to_owned(),
+            ),
+            InstallOutcome::Canceled => Installation::Failed(
+                terminal
+                    .reason()
+                    .unwrap_or("The installation was cancelled.")
+                    .to_owned(),
+            ),
         };
         let current = self.paths.clone();
         if recorded_profile && self.refresh_installed(current.as_ref(), paths, directory) {
             self.invalidate_inspection();
         }
         self.set_installation(paths.game().root(), key, installation, cx);
-        self.refresh_java_after_install(paths, cx);
     }
 
     fn installation(&self, root: &Path, version: &str) -> Option<&Installation> {
@@ -282,48 +317,108 @@ impl RootView {
         let player = self.accounts.read(cx).player(cx);
         self.set_launch(directory, job.version_id(), Launch::Starting, cx);
         let options = DownloadOptions::from_settings(self.settings.as_ref());
-        let launch = launches::start(job, player, options, cx);
+        let version = job.version_id().to_owned();
+        let launch = match launches::start(job, player, options, &self.events, cx) {
+            Ok(launch) => launch,
+            Err(error) => {
+                self.set_launch(directory, &version, Launch::Failed(error.to_string()), cx);
+                return;
+            }
+        };
         cx.spawn(async move |view, cx| Self::watch_launch(launch, view, cx).await)
             .detach();
     }
 
     /// Follows a started launch until it settles, reporting as the row expects.
     async fn watch_launch(launch: launches::LaunchTask, view: WeakEntity<Self>, cx: &mut AsyncApp) {
+        let status = |state| match state {
+            LaunchState::Requested | LaunchState::Prepared | LaunchState::Starting => {
+                Launch::Starting
+            }
+            LaunchState::Running => Launch::Running,
+        };
+
         let launches::LaunchTask {
             game_root,
             directory,
             version,
-            mut started,
+            updates: (_progress_registration, mut updates),
+            terminal: (_terminal_registration, mut terminal),
             task,
         } = launch;
-        let show_running = |view: &mut Self, cx: &mut Context<'_, Self>| {
-            view.set_launch(&directory, &version, Launch::Running, cx);
-        };
-        if started.changed().await.is_ok() {
-            let _ = view.update(cx, show_running);
+        loop {
+            tokio::select! {
+                event = updates.recv() => {
+                    let Some(event) = event else {
+                        return;
+                    };
+                    let launch = status(event.payload().state);
+                    if view
+                        .update(cx, |view, cx| {
+                            view.set_launch(&directory, &version, launch, cx)
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                event = terminal.recv() => {
+                    let Some(event) = event else {
+                        return;
+                    };
+                    while let Ok(event) = updates.try_recv() {
+                        let _ = view.update(cx, |view, cx| {
+                            view.set_launch(
+                                &directory,
+                                &version,
+                                status(event.payload().state),
+                                cx,
+                            )
+                        });
+                    }
+                    let _ = task.await;
+                    let _ = view.update(cx, |view, cx| {
+                        view.apply_launch_terminal(&game_root, &directory, &version, event, cx)
+                    });
+                    return;
+                }
+            }
         }
-        let outcome = task.await;
-        let _ = view.update(cx, |view, cx| {
-            view.finish_launch(&game_root, &directory, &version, outcome, cx)
-        });
     }
 
-    fn finish_launch(
+    fn apply_launch_terminal(
         &mut self,
         root: &Path,
         directory: &Path,
         version: &str,
-        outcome: Result<(), LaunchFailure>,
+        terminal: axlauncher_core::event::EventEnvelope<LaunchTerminal>,
         cx: &mut Context<'_, Self>,
     ) {
-        let launch = match outcome {
-            Ok(()) => Launch::Exited,
-            Err(LaunchFailure::NeedsInstall(reason)) => {
+        let launch = match terminal.payload().outcome() {
+            LaunchOutcome::Exited => Launch::Exited,
+            LaunchOutcome::Canceled => Launch::Canceled,
+            LaunchOutcome::Failed(LaunchFailureKind::NeedsInstall) => {
                 self.clear_completed_installation(root, directory);
-                Launch::NeedsInstall(reason)
+                Launch::NeedsInstall(
+                    terminal
+                        .payload()
+                        .reason()
+                        .unwrap_or("Install game files to continue.")
+                        .to_owned(),
+                )
             }
-            Err(LaunchFailure::Failed(reason)) => Launch::Failed(reason),
-            Err(LaunchFailure::Admission(error)) => Launch::Failed(error.to_string()),
+            LaunchOutcome::Failed(LaunchFailureKind::JavaRequired(required)) => {
+                Launch::Failed(format!(
+                    "Java {required} is required. Add a Java {required} installation or install the managed runtime."
+                ))
+            }
+            LaunchOutcome::Failed(_) => Launch::Failed(
+                terminal
+                    .payload()
+                    .reason()
+                    .unwrap_or("The game could not start.")
+                    .to_owned(),
+            ),
         };
         self.set_launch(directory, version, launch, cx);
     }

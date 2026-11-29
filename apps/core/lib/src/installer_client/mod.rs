@@ -15,7 +15,7 @@ use crate::installation::{Command, JavaPaths, Reply, Update};
 type TransferResult = (u64, Result<(), String>);
 
 mod workers;
-pub(crate) use workers::{close, configure};
+pub(crate) use workers::{InstallShutdown, close, configure};
 
 /// Runs one install in a new worker and keeps the game lock through both drains.
 pub async fn install(

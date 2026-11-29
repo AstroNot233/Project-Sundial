@@ -4,11 +4,13 @@
 use std::collections::HashSet;
 use std::num::NonZeroU8;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axlauncher_event::{
     BusConfig, CallbackError, CallbackOptions, DeliveryAttempt, EventBus, EventHandler, EventId,
-    EventMetadata, HandlerOutcome, Registration,
+    EventMetadata, HandlerOutcome, Registration, ScopedRegistration,
 };
+use axlauncher_install::prepare::Progress;
 use uuid::Uuid;
 
 use super::*;
@@ -55,7 +57,7 @@ impl EventHandler<InstallTerminal> for TerminalIdempotent {
         if history.applied.insert(event.metadata().id) {
             history
                 .terminals
-                .push((*event.payload(), *event.metadata()));
+                .push((event.payload().clone(), *event.metadata()));
         }
         if attempt.number == NonZeroU8::MIN {
             Err(CallbackError::Retryable)
@@ -65,40 +67,48 @@ impl EventHandler<InstallTerminal> for TerminalIdempotent {
     }
 }
 
-#[tokio::test]
-async fn progress_is_throttled_and_retried_callbacks_keep_the_event_identity() {
-    let bus = EventBus::new(BusConfig::default()).unwrap();
-    let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
-    let scope = EventScope::Installation(Uuid::new_v4());
-    let history = Arc::new(Mutex::new(History::default()));
+fn handlers(
+    bus: &EventBus,
+    scope: EventScope,
+    history: &Arc<Mutex<History>>,
+) -> (ScopedRegistration, ScopedRegistration) {
     let options = CallbackOptions::new("test-install", 0, Duration::from_secs(5));
-    let _handler = bus
+    let events = bus
         .register(
             scope,
-            Registration::handler(options, Idempotent(Arc::clone(&history))),
+            Registration::handler(options, Idempotent(Arc::clone(history))),
         )
         .unwrap();
-    let terminal = events.try_reserve(EventScope::System).unwrap();
-    let _terminal_handler = bus
+    let terminals = bus
         .register(
             EventScope::System,
             Registration::handler(
                 CallbackOptions::new("test-install-terminal", 0, Duration::from_secs(5)),
-                TerminalIdempotent(Arc::clone(&history)),
+                TerminalIdempotent(Arc::clone(history)),
             ),
         )
         .unwrap();
+    (events, terminals)
+}
+
+#[tokio::test]
+async fn install_states_follow_the_worker_lifecycle_and_keep_one_terminal() {
+    let bus = EventBus::new(BusConfig::default()).unwrap();
+    let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
+    let scope = EventScope::Installation(Uuid::new_v4());
+    let history = Arc::new(Mutex::new(History::default()));
+    let (_events, _terminals) = handlers(&bus, scope, &history);
+    let terminal = events.try_reserve(EventScope::System).unwrap();
     let profile = Uuid::new_v4();
-    let mut install =
-        Observation::new(&events, scope, InstallPurpose::Profile, Some(profile), true);
-    install.started();
-    let start = Progress::Downloading {
-        processed: 1,
-        total: 100,
-    };
-    burst_progress(&mut install, start);
-    install.update(worker::Update::RetryingAfterJava, &mut |_| {});
-    install.finish(terminal, true);
+    let install = Observation::new(
+        &events,
+        scope,
+        terminal,
+        InstallPurpose::Profile,
+        Some(profile),
+        true,
+    );
+    drive_install(install);
     bus.shutdown().await;
     let history = history.lock().unwrap();
     assert_eq!(
@@ -108,11 +118,20 @@ async fn progress_is_throttled_and_retried_callbacks_keep_the_event_identity() {
             .map(|(event, _)| event.state)
             .collect::<Vec<_>>(),
         [
-            InstallState::Preparing,
-            InstallState::Retrying(InstallRetry::Requested),
+            InstallState::Requested { retry: true },
             InstallState::Started,
-            InstallState::Progress(start),
-            InstallState::Progress(Progress::Finishing),
+            InstallState::Downloading {
+                processed: 1,
+                total: 100
+            },
+            InstallState::Downloading {
+                processed: 100,
+                total: 100
+            },
+            InstallState::Loader,
+            InstallState::Processing,
+            InstallState::Verifying,
+            InstallState::Finalizing,
             InstallState::Retrying(InstallRetry::JavaProvisioned),
         ]
     );
@@ -123,6 +142,28 @@ async fn progress_is_throttled_and_retried_callbacks_keep_the_event_identity() {
     );
     assert_eq!(history.deliveries, 2 * (history.events.len() + 1));
     assert_chain(&history, scope, profile, cause);
+}
+
+fn drive_install(mut install: Observation<'_>) {
+    install.started();
+    let start = Progress::Downloading {
+        processed: 1,
+        total: 100,
+    };
+    burst_progress(&mut install, start);
+    install.update(worker::Update::Progress(Progress::Loader), &mut |_| {});
+    install.update(worker::Update::Progress(Progress::Java), &mut |_| {});
+    install.update(
+        worker::Update::Progress(Progress::CheckingFiles),
+        &mut |_| {},
+    );
+    install.update(worker::Update::Progress(Progress::Finishing), &mut |_| {});
+    install.update(worker::Update::RetryingAfterJava, &mut |_| {});
+    install.finish(
+        InstallOutcome::Ready,
+        Some("fabric-loader-example".into()),
+        None,
+    );
 }
 
 fn assert_chain(history: &History, scope: EventScope, profile: Uuid, cause: EventId) {
@@ -137,10 +178,11 @@ fn assert_chain(history: &History, scope: EventScope, profile: Uuid, cause: Even
 
 fn assert_terminal(history: &History, scope: EventScope, profile: Uuid) -> EventId {
     assert_eq!(history.terminals.len(), 1);
-    let (terminal, metadata) = history.terminals[0];
+    let (terminal, metadata) = &history.terminals[0];
     assert_eq!(terminal.purpose(), InstallPurpose::Profile);
     assert_eq!(terminal.profile(), Some(profile));
-    assert_eq!(terminal.outcome(), InstallOutcome::Completed);
+    assert_eq!(terminal.outcome(), InstallOutcome::Ready);
+    assert_eq!(terminal.version(), Some("fabric-loader-example"));
     assert_eq!(terminal.attempt(), scope);
     assert_eq!(metadata.scope, EventScope::System);
     let cause = history.events[0].1.id;
@@ -160,8 +202,64 @@ fn burst_progress(install: &mut Observation<'_>, start: Progress) {
             now,
         );
     }
-    install.progress(start, now + PROGRESS_INTERVAL);
-    install.progress(Progress::Finishing, now + PROGRESS_INTERVAL);
+    let final_sample = Progress::Downloading {
+        processed: 100,
+        total: 100,
+    };
+    install.progress(final_sample, now);
+    install.progress(final_sample, now + PROGRESS_INTERVAL);
+}
+
+#[tokio::test]
+async fn a_dropped_attempt_still_reports_one_failed_terminal() {
+    let bus = EventBus::new(BusConfig::default()).unwrap();
+    let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
+    let scope = EventScope::Installation(Uuid::new_v4());
+    let history = Arc::new(Mutex::new(History::default()));
+    let (_events, _terminals) = handlers(&bus, scope, &history);
+    let terminal = events.try_reserve(EventScope::System).unwrap();
+    let install = Observation::new(
+        &events,
+        scope,
+        terminal,
+        InstallPurpose::Profile,
+        None,
+        false,
+    );
+    drop(install);
+    bus.shutdown().await;
+    let history = history.lock().unwrap();
+    assert_eq!(history.terminals.len(), 1);
+    assert_eq!(history.terminals[0].0.outcome(), InstallOutcome::Failed);
+    assert!(history.terminals[0].0.reason().is_some());
+}
+
+#[tokio::test]
+async fn a_cancelled_attempt_keeps_its_own_outcome() {
+    let bus = EventBus::new(BusConfig::default()).unwrap();
+    let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
+    let scope = EventScope::Installation(Uuid::new_v4());
+    let history = Arc::new(Mutex::new(History::default()));
+    let (_events, _terminals) = handlers(&bus, scope, &history);
+    let terminal = events.try_reserve(EventScope::System).unwrap();
+    let mut install = Observation::new(
+        &events,
+        scope,
+        terminal,
+        InstallPurpose::Profile,
+        None,
+        false,
+    );
+    install.update(worker::Update::Cancelled, &mut |_| {});
+    install.finish(
+        InstallOutcome::Canceled,
+        None,
+        Some("Installation cancelled.".into()),
+    );
+    bus.shutdown().await;
+    let history = history.lock().unwrap();
+    assert_eq!(history.terminals.len(), 1);
+    assert_eq!(history.terminals[0].0.outcome(), InstallOutcome::Canceled);
 }
 
 #[tokio::test]
@@ -176,11 +274,18 @@ async fn reserved_install_terminal_survives_a_saturated_progress_queue() {
     let scope = EventScope::Installation(Uuid::new_v4());
     let held = events.try_reserve(scope).unwrap();
     let terminal = events.try_reserve(EventScope::System).unwrap();
-    let mut install = Observation::new(&events, scope, InstallPurpose::Profile, None, false);
+    let mut install = Observation::new(
+        &events,
+        scope,
+        terminal,
+        InstallPurpose::Profile,
+        None,
+        false,
+    );
     install.progress(Progress::Finishing, Instant::now());
     bus.close();
     drop(held);
-    install.finish(terminal, true);
+    install.finish(InstallOutcome::Ready, None, None);
     bus.shutdown().await;
     let trace = events.trace();
     assert!(trace.iter().any(|record| matches!(
@@ -197,4 +302,18 @@ async fn reserved_install_terminal_survives_a_saturated_progress_queue() {
             .count(),
         1
     );
+}
+
+#[test]
+fn install_payloads_carry_no_session_credentials() {
+    let terminal = InstallTerminal {
+        attempt: EventScope::Installation(Uuid::new_v4()),
+        purpose: InstallPurpose::Profile,
+        profile: None,
+        outcome: InstallOutcome::Ready,
+        version: Some("fixture".into()),
+        reason: None,
+    };
+    assert!(!format!("{terminal:?}").contains("accessToken"));
+    assert!(!format!("{terminal:?}").contains("refreshToken"));
 }

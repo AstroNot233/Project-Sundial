@@ -23,14 +23,19 @@ impl<Reply> Running<Reply> {
     ) {
         self.wait_process(&mut process, closed);
         let cleanup = scratch.close().and_then(|()| process.check_exit());
+        let result = cleanup.map_err(|error| error.to_string());
+        let clean = result.is_ok();
         drop(process);
         drop(writer_lock);
-        let mut state = self.state.lock().expect("worker state");
+        {
+            let mut state = self.state.lock().expect("worker state");
+            state.abandoned.clear();
+            *self.reaped.lock().expect("worker reaper") = Some(result);
+        }
         self.exited.send_replace(true);
-        state.abandoned.clear();
-        *self.reaped.lock().expect("worker reaper") =
-            Some(cleanup.map_err(|error| error.to_string()));
         self.finished.notify_all();
+        self.observe(super::lifecycle::LifecycleMachine::crash_before_reap);
+        self.observe(|machine| machine.reaped(clean));
     }
 
     fn wait_process(&self, process: &mut Process, closed: &AtomicBool) {
@@ -70,9 +75,14 @@ impl<Reply> Running<Reply> {
     }
 
     pub(super) fn set_leases(&self, leases: usize) {
-        let mut state = self.state.lock().expect("worker state");
-        state.leases = leases;
-        self.stop_if_idle(&mut state);
+        let drained = {
+            let mut state = self.state.lock().expect("worker state");
+            state.leases = leases;
+            self.stop_if_idle(&mut state)
+        };
+        if drained {
+            self.observe(super::lifecycle::LifecycleMachine::drain);
+        }
     }
 
     pub(super) fn wait_for_exit(&self) -> io::Result<()> {
@@ -114,32 +124,46 @@ impl<Reply> Running<Reply> {
             .is_some_and(|started| started.elapsed() >= STOP_TIMEOUT)
     }
 
-    pub(super) fn stop_if_idle(&self, state: &mut State<Reply>) {
-        if state.requests.is_empty() && !state.retained && state.leases == 0 {
-            self.stop_locked(state);
-        }
+    pub(super) fn stop_if_idle(&self, state: &mut State<Reply>) -> bool {
+        state.requests.is_empty() && !state.retained && state.leases == 0 && self.stop_locked(state)
     }
 
     pub(super) fn stop(&self) {
-        self.stop_locked(&mut self.state.lock().expect("worker state"));
-    }
-
-    fn stop_locked(&self, state: &mut State<Reply>) {
-        if state.stopping.is_none() {
-            state.stopping = Some(Instant::now());
-            let _ = self.writer.send(WriteFrame::Close);
+        let drained = self.stop_locked(&mut self.state.lock().expect("worker state"));
+        if drained {
+            self.observe(super::lifecycle::LifecycleMachine::drain);
         }
     }
 
+    fn stop_locked(&self, state: &mut State<Reply>) -> bool {
+        if state.stopping.is_some() {
+            return false;
+        }
+        state.stopping = Some(Instant::now());
+        let _ = self.writer.send(WriteFrame::Close);
+        true
+    }
+
     pub(super) fn failed(&self) {
-        let mut state = self.state.lock().expect("worker state");
-        self.stop_locked(&mut state);
+        self.observe(super::lifecycle::LifecycleMachine::crash);
+        let drained = {
+            let mut state = self.state.lock().expect("worker state");
+            let drained = self.stop_locked(&mut state);
+            self.abandon_requests(&mut state);
+            drained
+        };
+        if drained {
+            self.observe(super::lifecycle::LifecycleMachine::drain);
+        }
+    }
+
+    fn abandon_requests(&self, state: &mut State<Reply>) {
         let exited = *self.exited.borrow();
         let State {
             requests,
             abandoned,
             ..
-        } = &mut *state;
+        } = state;
         for (_, mut pending) in requests.drain() {
             abandoned.extend(pending.lock.take().filter(|_| !exited));
             pending.deliver(Event::Disconnected);

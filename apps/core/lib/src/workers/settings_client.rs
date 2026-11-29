@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use axlauncher_storage::{DataDir, DataPath};
 
 use crate::instance_settings::{Edit, Reply};
-use crate::{Cancellation, Event, Image, Service};
+use crate::{Cancellation, Event, Image, Service, WorkerKind};
 
 type Worker = Arc<Service<Reply>>;
 type ScopeKey = (PathBuf, PathBuf, PathBuf);
@@ -31,7 +31,13 @@ impl Workers {
                 root(DataPath::Profiles),
                 root(DataPath::Cache),
             ))
-            .or_insert_with(|| Arc::new(Service::new(self.image, self.executable.clone())));
+            .or_insert_with(|| {
+                Arc::new(Service::new(
+                    WorkerKind::InstanceSettings,
+                    self.image,
+                    self.executable.clone(),
+                ))
+            });
         Ok(Arc::clone(worker))
     }
 }

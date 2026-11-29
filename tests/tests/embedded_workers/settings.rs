@@ -1,10 +1,8 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use axlauncher_core::desktop::{
     events::{DesktopEvents, DesktopLifecycle},
     instance_settings::{self, EditCancellation, EditError, InstanceTarget},
     java,
-    launching::{LaunchFailure, LaunchJob, Player},
+    launching::{LaunchEvent, LaunchFailure, LaunchJob, LaunchState, Player},
     sources::DownloadOptions,
 };
 use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
@@ -49,13 +47,15 @@ fn packaged_settings_edits_preserve_scope_and_do_not_affect_launch() {
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let instance = original(&fixture);
-    startup_inspection_preview_and_offline_launch_do_not_start_settings(&fixture, &instance);
+    startup_inspection_preview_and_offline_launch_do_not_start_settings(
+        &fixture, &instance, &events,
+    );
     settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
         &fixture, &instance, &events,
     );
     settings_edits_keep_inheritance_explicit_and_rename_in_place(&fixture, &instance, &events);
     rename_with_folder(&fixture, &events);
-    Images::begin_shutdown().join().unwrap();
+    Images::begin_shutdown().reap();
 }
 
 fn rename_with_folder(fixture: &Fixture, events: &DesktopEvents) {
@@ -272,6 +272,7 @@ fn invalid_edits_leave_the_marker_alone(
 fn settings_worker_is_lazy_shared_while_busy_and_reaped_after_use() {
     let fixture = Fixture::new();
     let settings = Service::<Reply>::for_executable(
+        WorkerKind::InstanceSettings,
         fixture.images.instance_settings,
         fixture.executable.clone(),
     );
@@ -322,8 +323,11 @@ fn settings_worker_is_lazy_shared_while_busy_and_reaped_after_use() {
 fn mismatched_settings_image_is_refused_without_a_write() {
     let fixture = Fixture::new();
     let wrong = Images::new(b"", b"", b"", b"not the embedded settings image", b"", b"");
-    let settings =
-        Service::<Reply>::for_executable(wrong.instance_settings, fixture.executable.clone());
+    let settings = Service::<Reply>::for_executable(
+        WorkerKind::InstanceSettings,
+        wrong.instance_settings,
+        fixture.executable.clone(),
+    );
     let error = settings
         .request(&fixture.data, Edit::Rename("Not applied".into()))
         .err()
@@ -340,6 +344,7 @@ fn mismatched_settings_image_is_refused_without_a_write() {
 fn startup_inspection_preview_and_offline_launch_do_not_start_settings(
     fixture: &Fixture,
     instance: &InstanceTarget,
+    events: &DesktopEvents,
 ) {
     let settings = state::load_settings(fixture.data.path(DataPath::Root)).unwrap();
     let game = fixture.data.game();
@@ -373,7 +378,7 @@ fn startup_inspection_preview_and_offline_launch_do_not_start_settings(
     assert!(job.inspect().unwrap().java().is_some());
     let session = Session::offline("Player");
     assert!(job.preview(&session).is_ok());
-    assert_launch_starts(job, session);
+    assert_launch_starts(job, session, events);
     assert!(!fixture.data.path(DataPath::Cache).join("workers").exists());
 }
 
@@ -387,14 +392,44 @@ fn register_fixture_runtime(fixture: &Fixture) {
     java::add(&fixture.data, &executable).unwrap();
 }
 
-fn assert_launch_starts(job: LaunchJob, session: Session) {
-    let started = std::sync::Arc::new(AtomicBool::new(false));
-    let process = started.clone();
-    let outcome = job.run(
+fn assert_launch_starts(job: LaunchJob, session: Session, events: &DesktopEvents) {
+    use axlauncher_core::event::{
+        CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
+    };
+
+    struct Running(std::sync::mpsc::Sender<()>);
+    impl PostHook<LaunchEvent> for Running {
+        async fn after(
+            &self,
+            event: &EventEnvelope<LaunchEvent>,
+            _: DispatchOutcome,
+        ) -> Result<(), CallbackError> {
+            notify_running(&self.0, event.payload().state);
+            Ok(())
+        }
+    }
+
+    fn notify_running(sender: &std::sync::mpsc::Sender<()>, state: LaunchState) {
+        if state == LaunchState::Running {
+            let _ = sender.send(());
+        }
+    }
+
+    let attempt = job.begin(events).unwrap();
+    let (sent, received) = std::sync::mpsc::channel();
+    let _running = events
+        .register(
+            attempt.scope(),
+            Registration::post_hook(
+                CallbackOptions::new("launch-smoke", 0, DEADLINE),
+                Running(sent),
+            ),
+        )
+        .unwrap();
+    let outcome = attempt.run(
         Player::Offline(session),
         DownloadOptions::from_settings(None),
-        move || process.store(true, Ordering::Release),
     );
-    assert!(started.load(Ordering::Acquire), "{outcome:?}");
+    assert!(received.recv_timeout(DEADLINE).is_ok(), "{outcome:?}");
     assert!(matches!(outcome, Err(LaunchFailure::Failed(_))));
 }

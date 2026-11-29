@@ -27,7 +27,7 @@ pub(crate) struct EventSubscription {
 }
 
 impl EventSubscription {
-    pub(crate) fn new<View: 'static, E: EventPayload + Copy>(
+    pub(crate) fn new<View: 'static, E: EventPayload + Clone>(
         events: &DesktopEvents,
         scope: EventScope,
         label: &'static str,
@@ -86,7 +86,7 @@ async fn project_events<View: 'static, Message: Send + 'static>(
     }
 }
 
-pub(crate) fn subscribe<E: EventPayload + Copy>(
+pub(crate) fn subscribe<E: EventPayload + Clone>(
     events: &DesktopEvents,
     scope: EventScope,
     label: &'static str,
@@ -95,6 +95,21 @@ pub(crate) fn subscribe<E: EventPayload + Copy>(
     subscribe_mapped(events, scope, label, move |event| {
         include(event.payload()).then(|| event.clone())
     })
+}
+
+/// Progress is best-effort; a slow view drops samples instead of aborting.
+pub(crate) fn subscribe_lossy<E: EventPayload + Clone>(
+    events: &DesktopEvents,
+    scope: EventScope,
+    label: &'static str,
+) -> (ScopedRegistration, mpsc::Receiver<EventEnvelope<E>>) {
+    subscribe_mapped_with(
+        events,
+        scope,
+        label,
+        |event| Some(event.clone()),
+        Overflow::Lossy,
+    )
 }
 
 /// Observes only the event published from one reservation.
@@ -121,6 +136,7 @@ fn subscribe_event_mapped<E: EventPayload + Clone, Message: Send + 'static>(
                 Forward {
                     sender,
                     project: Box::new(project),
+                    overflow: Overflow::Fatal,
                 },
             ),
         )
@@ -134,6 +150,16 @@ pub(crate) fn subscribe_mapped<E: EventPayload, Message: Send + 'static>(
     label: &'static str,
     project: impl Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync + 'static,
 ) -> (ScopedRegistration, mpsc::Receiver<Message>) {
+    subscribe_mapped_with(events, scope, label, project, Overflow::Fatal)
+}
+
+fn subscribe_mapped_with<E: EventPayload, Message: Send + 'static>(
+    events: &DesktopEvents,
+    scope: EventScope,
+    label: &'static str,
+    project: impl Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync + 'static,
+    overflow: Overflow,
+) -> (ScopedRegistration, mpsc::Receiver<Message>) {
     let (sender, receiver) = mpsc::channel(MAX_WAITING);
     let registration = events
         .register(
@@ -143,6 +169,7 @@ pub(crate) fn subscribe_mapped<E: EventPayload, Message: Send + 'static>(
                 Forward {
                     sender,
                     project: Box::new(project),
+                    overflow,
                 },
             ),
         )
@@ -153,6 +180,13 @@ pub(crate) fn subscribe_mapped<E: EventPayload, Message: Send + 'static>(
 struct Forward<E, Message> {
     sender: mpsc::Sender<Message>,
     project: Box<dyn Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync>,
+    overflow: Overflow,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Overflow {
+    Fatal,
+    Lossy,
 }
 
 impl<E: EventPayload, Message: Send + 'static> PostHook<E> for Forward<E, Message> {
@@ -161,9 +195,14 @@ impl<E: EventPayload, Message: Send + 'static> PostHook<E> for Forward<E, Messag
         event: &EventEnvelope<E>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        if let Some(projected) = (self.project)(event)
-            && let Err(mpsc::error::TrySendError::Full(_)) = self.sender.try_send(projected)
-        {
+        let Some(projected) = (self.project)(event) else {
+            return Ok(());
+        };
+        let full = matches!(
+            self.sender.try_send(projected),
+            Err(mpsc::error::TrySendError::Full(_))
+        );
+        if full && self.overflow == Overflow::Fatal {
             fatal_delivery(
                 event.metadata(),
                 "the desktop view could not keep up with committed changes",

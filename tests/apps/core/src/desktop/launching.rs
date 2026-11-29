@@ -162,16 +162,71 @@ fn a_profile_without_game_files_needs_install_and_starts_nothing() {
     assert_eq!(job.version_id(), "1.21.11");
     assert!(job.instance_directory().starts_with(profiles));
 
+    let lifecycle = DesktopLifecycle::start().unwrap();
     let failure = job
+        .begin(&lifecycle.events())
+        .unwrap()
         .run(
             Player::Offline(Session::offline("Player")),
             DownloadOptions::from_settings(None),
-            || panic!("missing files must not start a process"),
         )
         .unwrap_err();
     assert!(
         matches!(failure, LaunchFailure::NeedsInstall(reason) if reason.starts_with("Install game files to continue."))
     );
+}
+
+#[test]
+fn cancelling_before_the_child_starts_keeps_one_canceled_terminal() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use axlauncher_event::{
+        CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
+    };
+
+    struct Terminal(mpsc::Sender<LaunchTerminal>);
+
+    impl PostHook<LaunchTerminal> for Terminal {
+        async fn after(
+            &self,
+            event: &EventEnvelope<LaunchTerminal>,
+            _: DispatchOutcome,
+        ) -> Result<(), CallbackError> {
+            self.0.send(event.payload().clone()).unwrap();
+            Ok(())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let job = java_profile_job(&data);
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let attempt = job.begin(&events).unwrap();
+    let (sent, received) = mpsc::channel();
+    let _terminal = events
+        .register(
+            EventScope::System,
+            Registration::post_hook(
+                CallbackOptions::new("launch-cancel-test", 0, Duration::from_secs(5)),
+                Terminal(sent),
+            ),
+        )
+        .unwrap();
+    let cancellation = LaunchCancellation::default();
+    cancellation.cancel();
+    let failure = attempt
+        .with_cancellation(cancellation)
+        .run(
+            Player::Offline(Session::offline("Player")),
+            DownloadOptions::from_settings(None),
+        )
+        .unwrap_err();
+    assert!(matches!(failure, LaunchFailure::Canceled));
+    let terminal = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(terminal.outcome(), LaunchOutcome::Canceled);
+    assert!(received.try_recv().is_err());
 }
 
 #[test]
