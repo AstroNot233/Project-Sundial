@@ -3,7 +3,10 @@
 
 use std::path::PathBuf;
 #[cfg(windows)]
-use std::path::{Component, Prefix};
+use std::path::{Component, Path, Prefix};
+
+#[cfg(windows)]
+use sysinfo::{DiskRefreshKind, Disks};
 
 /// Conventional system, user and Mojang Java installation roots.
 pub fn java_search_roots() -> Vec<PathBuf> {
@@ -52,8 +55,21 @@ pub struct WindowsJavaPaths {
 
 #[cfg(windows)]
 impl WindowsJavaPaths {
+    /// Probes known Java locations even when fixed-drive enumeration is unavailable.
     pub fn discover() -> Self {
-        let drives = fixed_drives();
+        Self::from_disks(Disks::new_with_refreshed_list_specifics(
+            DiskRefreshKind::nothing(),
+        ))
+    }
+
+    fn from_disks(disks: Result<Disks, sysinfo::Error>) -> Self {
+        let drives = match disks {
+            Ok(disks) => disks
+                .iter()
+                .filter_map(|disk| fixed_drive_root(disk.mount_point(), disk.is_removable()))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
         Self {
             exploration_roots: exploration_roots(&drives),
             registry_homes: registry_homes(),
@@ -65,21 +81,15 @@ impl WindowsJavaPaths {
 }
 
 #[cfg(windows)]
-fn fixed_drives() -> Vec<PathBuf> {
-    sysinfo::Disks::new_with_refreshed_list()
-        .list()
-        .iter()
-        .filter(|disk| !disk.is_removable())
-        .map(sysinfo::Disk::mount_point)
-        .filter(|path| {
-            path.parent().is_none()
-                && matches!(
-                    path.components().next(),
-                    Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
-                )
-        })
-        .map(ToOwned::to_owned)
-        .collect()
+fn fixed_drive_root(path: &Path, removable: bool) -> Option<PathBuf> {
+    (!removable
+        && path.is_absolute()
+        && path.parent().is_none()
+        && matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
+        ))
+    .then(|| path.to_path_buf())
 }
 
 /// Locations explored for Windows Java installations by directory name.
@@ -177,3 +187,7 @@ fn platform_roots() -> Vec<PathBuf> {
 fn platform_roots() -> Vec<PathBuf> {
     Vec::new()
 }
+
+#[cfg(all(test, windows))]
+#[path = "../../../../tests/apps/core/storage/src/java_paths.rs"]
+mod tests;

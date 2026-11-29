@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::{fs, io, path::Path};
 
 use sha2::{Digest, Sha256};
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind, get_current_pid};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind, get_current_pid};
 use uuid::Uuid;
 
 use crate::AtomicFile;
@@ -105,11 +105,17 @@ fn is_digest(value: &str) -> bool {
 
 fn process_principal() -> Option<String> {
     let pid = get_current_pid().ok()?;
-    let mut system = System::new();
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[pid]),
-        ProcessRefreshKind::new().with_user(UpdateKind::Always),
-    );
+    refreshed_principal(System::new(), pid)
+}
+
+fn refreshed_principal(system: Result<System, sysinfo::Error>, pid: Pid) -> Option<String> {
+    let mut system = system.ok()?;
+    let refresh = ProcessRefreshKind::nothing()
+        .with_user(UpdateKind::Always)
+        .without_tasks();
+    if system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, refresh) == 0 {
+        return None;
+    }
     let process = system.process(pid)?;
     #[cfg(windows)]
     let principal = process.user_id()?;
@@ -117,7 +123,7 @@ fn process_principal() -> Option<String> {
     let principal = process.effective_user_id()?;
     let mut value = String::new();
     write!(&mut value, "{}", **principal).ok()?;
-    Some(value)
+    (!value.is_empty()).then_some(value)
 }
 
 #[cfg(windows)]
