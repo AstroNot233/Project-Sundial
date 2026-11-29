@@ -10,6 +10,11 @@ name: Linux release
 
 on:
   workflow_call:
+    inputs:
+      publish:
+        description: Publish the newest binary to the release cache
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,14 +25,14 @@ jobs:
     secrets: inherit
     with:
       isLegacy: false
-      isRelease: true
+      publish: ${{ inputs.publish }}
 
   legacy:
     uses: ./.github/workflows/nix-cache.yml
     secrets: inherit
     with:
       isLegacy: true
-      isRelease: true
+      publish: ${{ inputs.publish }}
 
   packages:
     name: Packages

@@ -17,7 +17,7 @@ on:
         description: Build the glibc 2.35 binary for native packaging instead of the nix one
         type: boolean
         default: false
-      isRelease:
+      publish:
         description: Publish the binary to the release cache; only meaningful without `isLegacy`
         type: boolean
         default: false
@@ -131,7 +131,7 @@ jobs:
       - name: Publish the newest binary
         # The wrapper is a symlink plus two files, so building it locally is
         # cheaper than downloading it; only the binary is published.
-        if: ${{ !inputs.isLegacy && inputs.isRelease && env.AXLM_RELEASE_TOKEN != '' }}
+        if: ${{ !inputs.isLegacy && inputs.publish && env.AXLM_RELEASE_TOKEN != '' }}
         env:
           CACHIX_AUTH_TOKEN: ${{ env.AXLM_RELEASE_TOKEN }}
         run: nix build --print-out-paths .#axlauncher-newest | cachix push axlmc

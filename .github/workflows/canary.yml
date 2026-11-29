@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Axolotl Team
 # SPDX-License-Identifier: GPL-3.0-only
 
-# Builds both binaries from `main` every eight hours so a broken build is noticed
-# between releases. It fills the build cache and uploads the trees; it never
-# tags, never creates a release and never writes to the release cache.
+# Produces the same artifacts a release does, on a schedule and on the changes
+# that invalidate the dependency stages. It never tags, never creates a release
+# and never writes to the release cache: everything lands in the run's
+# artifacts.
 #
-# Both binaries run here on purpose: they share no build output, so a cache that
-# only holds one of them still leaves the other compiling from scratch.
+# The lockfile trigger exists because a pull request that did not touch a
+# lockfile still needs the stages that lockfile describes, and waiting for the
+# next schedule means recompiling them every run until it arrives.
 
 name: Canary
 
@@ -15,6 +17,17 @@ on:
     # Every eight hours, UTC. GitHub runs scheduled workflows from the default
     # branch only, and may start them late under load.
     - cron: "0 */8 * * *"
+  push:
+    branches: [main]
+    # Anything that moves the key of a dependency stage: the lockfile, a
+    # manifest, the cargo configuration, and the flake lock that pins nixpkgs,
+    # crane and the rust toolchain.
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - "**/Cargo.toml"
+      - .cargo/config.toml
+      - flake.lock
   workflow_dispatch:
 
 concurrency:
@@ -25,16 +38,9 @@ permissions:
   contents: read
 
 jobs:
-  newest:
-    uses: ./.github/workflows/nix-cache.yml
+  linux:
+    name: Linux
+    uses: ./.github/workflows/linux-release.yml
     secrets: inherit
     with:
-      isLegacy: false
-      isRelease: false
-
-  legacy:
-    uses: ./.github/workflows/nix-cache.yml
-    secrets: inherit
-    with:
-      isLegacy: true
-      isRelease: false
+      publish: false
