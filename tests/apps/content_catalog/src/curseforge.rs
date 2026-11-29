@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 
 use super::*;
 
+#[path = "curseforge/extended.rs"]
+mod extended;
+
 struct Exchange {
     endpoint: String,
     body: Option<Value>,

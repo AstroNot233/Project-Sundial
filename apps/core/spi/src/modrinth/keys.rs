@@ -10,6 +10,9 @@ pub(super) const MAX_BATCH: usize = 100;
 pub struct Batch<T>(Vec<T>);
 
 impl<T> Batch<T> {
+    /// Maximum number of items in one catalog request.
+    pub const LIMIT: usize = MAX_BATCH;
+
     pub fn new(items: Vec<T>) -> Result<Self, CatalogError> {
         check_batch(&items)?;
         Ok(Self(items))

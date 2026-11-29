@@ -8,9 +8,15 @@ use axlauncher_spi::curseforge::MINECRAFT_GAME_ID;
 use serde::{Deserialize, de::DeserializeOwned};
 use url::Url;
 
+mod fingerprints;
 mod query;
-pub use axlauncher_spi::curseforge::{CatalogError, File, FileHash, Links, Mod};
-pub use query::{Category, Page, PageRequest, Search};
+pub use axlauncher_spi::curseforge::{
+    Author, CatalogError, File, FileDependency, FileHash, FileReleaseType, Links, Logo, Mod,
+};
+pub use fingerprints::FingerprintMatches;
+pub use query::{
+    Category, FileFilters, ModLoaderType, Page, PageRequest, Search, SearchSort, SortOrder,
+};
 
 const API_ROOT: &str = "https://api.curseforge.com/v1";
 const USER_AGENT: &str = concat!(
@@ -60,7 +66,19 @@ impl<N: AuthNetwork> Catalog<N> {
         mod_id: u32,
         page: PageRequest,
     ) -> Result<Page<File>, CatalogError> {
+        self.list_files_filtered(mod_id, page, &FileFilters::default())
+            .await
+    }
+
+    /// File listings can be filtered to the instance's game version and loader.
+    pub async fn list_files_filtered(
+        &self,
+        mod_id: u32,
+        page: PageRequest,
+        filters: &FileFilters,
+    ) -> Result<Page<File>, CatalogError> {
         let mut url = endpoint(&format!("{}/files", mod_path(mod_id)?));
+        filters.append(&mut url)?;
         page.append(&mut url);
         self.send::<Page<_>>(url, None).await?.validate(page)
     }

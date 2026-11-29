@@ -21,6 +21,23 @@ pub struct Mod {
     pub class_id: Option<u32>,
     pub allow_mod_distribution: Option<bool>,
     pub links: Links,
+    #[serde(default)]
+    pub authors: Vec<Author>,
+    pub logo: Option<Logo>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Author {
+    pub id: u32,
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Logo {
+    pub thumbnail_url: Option<String>,
+    pub url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,8 +58,40 @@ pub struct File {
     pub download_url: Option<String>,
     pub is_available: bool,
     pub game_versions: Vec<String>,
+    pub file_date: Option<String>,
+    pub file_fingerprint: Option<u32>,
+    pub release_type: Option<FileReleaseType>,
+    #[serde(default)]
+    pub dependencies: Vec<FileDependency>,
     #[serde(default)]
     pub hashes: Vec<FileHash>,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Deserialize)]
+#[serde(from = "u8")]
+pub enum FileReleaseType {
+    Release,
+    Beta,
+    Alpha,
+    Unknown(u8),
+}
+
+impl From<u8> for FileReleaseType {
+    fn from(value: u8) -> Self {
+        match value {
+            1 => Self::Release,
+            2 => Self::Beta,
+            3 => Self::Alpha,
+            other => Self::Unknown(other),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDependency {
+    pub mod_id: u32,
+    pub relation_type: u8,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,4 +124,6 @@ pub enum CatalogError {
     Transport,
     #[error("CurseForge returned an invalid or oversized response.")]
     InvalidResponse,
+    #[error("The CurseForge fingerprint index is not ready.")]
+    FingerprintIndexUnavailable,
 }

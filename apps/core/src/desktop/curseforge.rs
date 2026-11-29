@@ -6,8 +6,12 @@ use axlauncher_content_catalog::curseforge::Catalog;
 use axlauncher_network::auth::AuthHttp;
 use axlauncher_network_spi::auth::{ApiKey, AuthNetwork, TransportError};
 
-pub use axlauncher_content_catalog::curseforge::{Category, Page, PageRequest, Search};
-pub use axlauncher_spi::curseforge::{CatalogError, File, Mod, ModpackCatalog};
+pub use axlauncher_content_catalog::curseforge::{
+    Author, CatalogError, Category, File, FileDependency, FileFilters, FileHash, FileReleaseType,
+    FingerprintMatches, Links, Logo, Mod, ModLoaderType, Page, PageRequest, Search, SearchSort,
+    SortOrder,
+};
+pub use axlauncher_spi::curseforge::ModpackCatalog;
 
 static CATALOG: Mutex<Option<Arc<Catalog<AuthHttp>>>> = Mutex::new(None);
 
@@ -56,6 +60,16 @@ impl DesktopCurseForge {
         catalog()?.list_files(mod_id, page).await
     }
 
+    /// File listings can be filtered to the instance's game version and loader.
+    pub async fn list_files_filtered(
+        &self,
+        mod_id: u32,
+        page: PageRequest,
+        filters: &FileFilters,
+    ) -> Result<Page<File>, CatalogError> {
+        catalog()?.list_files_filtered(mod_id, page, filters).await
+    }
+
     pub async fn get_file(&self, mod_id: u32, file_id: u32) -> Result<File, CatalogError> {
         catalog()?.get_file(mod_id, file_id).await
     }
@@ -63,6 +77,17 @@ impl DesktopCurseForge {
     /// Looks up files by ID in bounded batches.
     pub async fn get_files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError> {
         catalog()?.get_files(ids).await
+    }
+
+    /// Queries precomputed CurseForge fingerprints against Minecraft files in bounded batches.
+    pub async fn match_fingerprints(
+        &self,
+        fingerprints: &[u32],
+    ) -> Result<FingerprintMatches, CatalogError> {
+        if fingerprints.is_empty() {
+            return Ok(FingerprintMatches::new());
+        }
+        catalog()?.match_fingerprints(fingerprints).await
     }
 
     pub async fn download_url(

@@ -1,6 +1,6 @@
 use axlauncher_spi::curseforge::CatalogError;
 use serde::Deserialize;
-use url::Url;
+use url::{Url, form_urlencoded::Serializer};
 
 const MAX_PAGE_SIZE: u8 = 50;
 const MAX_RESULT_WINDOW: u32 = 10_000;
@@ -32,6 +32,11 @@ impl PageRequest {
 pub struct Search {
     term: String,
     class_id: Option<u32>,
+    category_id: Option<u32>,
+    slug: Option<String>,
+    game_version: Option<String>,
+    loader: Option<ModLoaderType>,
+    sort: Option<(SearchSort, SortOrder)>,
     page: PageRequest,
 }
 
@@ -45,6 +50,11 @@ impl Search {
         Ok(Self {
             term,
             class_id: None,
+            category_id: None,
+            slug: None,
+            game_version: None,
+            loader: None,
+            sort: None,
             page,
         })
     }
@@ -53,6 +63,45 @@ impl Search {
         super::validate_id(class_id)?;
         self.class_id = Some(class_id);
         Ok(self)
+    }
+
+    pub fn with_category(mut self, category_id: u32) -> Result<Self, CatalogError> {
+        super::validate_id(category_id)?;
+        self.category_id = Some(category_id);
+        Ok(self)
+    }
+
+    pub fn with_slug(mut self, slug: impl Into<String>) -> Result<Self, CatalogError> {
+        let slug = slug.into();
+        if slug.is_empty()
+            || slug.len() > MAX_QUERY_BYTES
+            || !slug
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(CatalogError::InvalidRequest);
+        }
+        self.slug = Some(slug);
+        Ok(self)
+    }
+
+    pub fn with_game_version(mut self, version: impl Into<String>) -> Result<Self, CatalogError> {
+        let version = version.into();
+        validate_game_version(&version)?;
+        self.game_version = Some(version);
+        Ok(self)
+    }
+
+    #[must_use]
+    pub fn with_loader(mut self, loader: ModLoaderType) -> Self {
+        self.loader = Some(loader);
+        self
+    }
+
+    #[must_use]
+    pub fn with_sort(mut self, sort: SearchSort, order: SortOrder) -> Self {
+        self.sort = Some((sort, order));
+        self
     }
 
     pub(super) fn page(&self) -> PageRequest {
@@ -68,9 +117,108 @@ impl Search {
         if let Some(class_id) = self.class_id {
             query.append_pair("classId", &class_id.to_string());
         }
+        if let Some(category_id) = self.category_id {
+            query.append_pair("categoryId", &category_id.to_string());
+        }
+        if let Some(slug) = &self.slug {
+            query.append_pair("slug", slug);
+        }
+        append_compatibility(&mut query, self.game_version.as_deref(), self.loader);
+        if let Some((sort, order)) = self.sort {
+            query.append_pair("sortField", &(sort as u8).to_string());
+            query.append_pair("sortOrder", order.query_value());
+        }
         drop(query);
         self.page.append(url);
     }
+}
+
+/// Optional filters for the files published by one project.
+#[derive(Debug, Clone, Default)]
+pub struct FileFilters {
+    pub game_version: Option<String>,
+    pub loader: Option<ModLoaderType>,
+    pub game_version_type_id: Option<u32>,
+}
+
+impl FileFilters {
+    pub(super) fn append(&self, url: &mut Url) -> Result<(), CatalogError> {
+        if let Some(version) = &self.game_version {
+            validate_game_version(version)?;
+        }
+        let mut query = url.query_pairs_mut();
+        append_compatibility(&mut query, self.game_version.as_deref(), self.loader);
+        if let Some(id) = self.game_version_type_id {
+            super::validate_id(id)?;
+            query.append_pair("gameVersionTypeId", &id.to_string());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum ModLoaderType {
+    Any = 0,
+    Forge = 1,
+    Cauldron = 2,
+    LiteLoader = 3,
+    Fabric = 4,
+    Quilt = 5,
+    NeoForge = 6,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SearchSort {
+    Featured = 1,
+    Popularity = 2,
+    LastUpdated = 3,
+    Name = 4,
+    Author = 5,
+    TotalDownloads = 6,
+    Category = 7,
+    GameVersion = 8,
+    EarlyAccess = 9,
+    FeaturedReleased = 10,
+    ReleasedDate = 11,
+    Rating = 12,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SortOrder {
+    Ascending,
+    Descending,
+}
+
+impl SortOrder {
+    fn query_value(self) -> &'static str {
+        match self {
+            Self::Ascending => "asc",
+            Self::Descending => "desc",
+        }
+    }
+}
+
+fn append_compatibility(
+    query: &mut Serializer<'_, url::UrlQuery<'_>>,
+    version: Option<&str>,
+    loader: Option<ModLoaderType>,
+) {
+    if let Some(version) = version {
+        query.append_pair("gameVersion", version);
+    }
+    if let Some(loader) = loader {
+        query.append_pair("modLoaderType", &(loader as u8).to_string());
+    }
+}
+
+fn validate_game_version(version: &str) -> Result<(), CatalogError> {
+    if version.trim().is_empty()
+        || version.len() > MAX_QUERY_BYTES
+        || version.chars().any(char::is_control)
+    {
+        return Err(CatalogError::InvalidRequest);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]

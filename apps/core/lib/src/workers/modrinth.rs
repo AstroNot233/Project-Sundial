@@ -3,6 +3,8 @@
 use axlauncher_spi::modrinth::{CatalogError, Operation, Payload};
 use serde::{Deserialize, Serialize};
 
+#[path = "modrinth_batches.rs"]
+mod batches;
 #[path = "modrinth_client.rs"]
 mod client;
 
