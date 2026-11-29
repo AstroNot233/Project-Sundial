@@ -21,6 +21,10 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    # Defer TypeScript 7 and re-evaluate it in a focused PR.
+    ignore:
+      - dependency-name: "typescript"
+        versions: [">=7.0.0"]
 
   - package-ecosystem: github-actions
     directory: /
