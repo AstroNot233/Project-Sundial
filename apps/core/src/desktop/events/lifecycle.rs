@@ -105,11 +105,11 @@ impl DesktopLifecycle {
     }
 
     fn with_dispatch(
-        dispatch: Result<Dispatch, DesktopEventStartupError>,
+        dispatch: Result<(Dispatch, DesktopEvents), DesktopEventStartupError>,
     ) -> Result<Self, DesktopEventStartupError> {
-        let dispatch = dispatch?;
+        let (dispatch, events) = dispatch?;
         Ok(Self {
-            events: DesktopEvents::with_bus(dispatch.bus.clone(), dispatch.runtime.handle()),
+            events,
             dispatch: Some(dispatch),
             next: Some(Stage::Boot),
         })
@@ -173,7 +173,7 @@ struct Dispatch {
 }
 
 impl Dispatch {
-    fn start() -> Result<Self, DesktopEventStartupError> {
+    fn start() -> Result<(Self, DesktopEvents), DesktopEventStartupError> {
         let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("axlauncher-events")
@@ -185,12 +185,16 @@ impl Dispatch {
             EventBus::with_diagnostics(BusConfig::default())
                 .map_err(|_| DesktopEventStartupError::Inventory)?
         };
+        let events = DesktopEvents::with_bus(bus.clone(), runtime.handle());
         let reporter = runtime.spawn(report_diagnostics(diagnostics));
-        Ok(Self {
-            runtime,
-            bus,
-            reporter,
-        })
+        Ok((
+            Self {
+                runtime,
+                bus,
+                reporter,
+            },
+            events,
+        ))
     }
 
     fn close(&self) {

@@ -24,6 +24,7 @@ use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOption
 use crate::i18n::tr;
 
 mod content_debug;
+mod event_subscriptions;
 mod file_picker;
 mod i18n;
 mod installation_progress;

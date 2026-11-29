@@ -11,7 +11,7 @@ use axlauncher_core::event::{EventEnvelope, EventOrigin, EventScope, ReserveErro
 use axlauncher_ui::Context;
 
 use super::RootView;
-use crate::panel::event_updates::EventSubscription;
+use crate::event_subscriptions::EventSubscription;
 
 pub(super) struct InstanceSubscriptions {
     scope: EventScope,

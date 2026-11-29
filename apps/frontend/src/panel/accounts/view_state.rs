@@ -3,12 +3,16 @@
 
 //! Applies account snapshots after the request's terminal event.
 
-use axlauncher_core::desktop::accounts::AccountRequestSettled;
-use axlauncher_core::desktop::events::RootScope;
+use axlauncher_core::desktop::accounts::{
+    AccountRequestSettled, AccountSessionApplied, LaunchAccountSettled, root_scope,
+};
+use axlauncher_core::desktop::events::{DesktopEvents, RootScope};
+use axlauncher_core::event::{EventEnvelope, EventScope};
 use axlauncher_ui::{AppContext, Context, Task};
 
 use super::{AccountRootSession, AccountSnapshot, AccountSnapshotSlot, AccountsPanel};
-use crate::panel::event_updates::subscribe;
+use crate::event_subscriptions::{EventSubscription, subscribe};
+use crate::panel::RootView;
 
 impl AccountsPanel {
     pub(super) fn run_account_task<T: Send + 'static>(
@@ -64,4 +68,55 @@ pub(super) fn accept_account_snapshot(
     let changed = snapshot.as_ref() != Some(&next);
     *snapshot = Some(next);
     slot.applied(session, root, root_loaded, changed);
+}
+
+impl RootView {
+    pub(in crate::panel) fn subscribe_to_accounts(
+        events: &DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) -> [EventSubscription; 2] {
+        [
+            EventSubscription::new(
+                events,
+                EventScope::System,
+                "account-view-applied",
+                Self::account_applied,
+                cx,
+            ),
+            EventSubscription::new(
+                events,
+                EventScope::System,
+                "launch-account-settled",
+                Self::launch_account_settled,
+                cx,
+            ),
+        ]
+    }
+
+    fn account_applied(
+        &mut self,
+        event: &EventEnvelope<AccountSessionApplied>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let (AccountSessionApplied::RootChanged { root }
+        | AccountSessionApplied::Snapshot { root }) = *event.payload();
+        if self
+            .paths
+            .as_ref()
+            .is_some_and(|paths| root == root_scope(paths, &self.events))
+        {
+            self.invalidate_inspection();
+            cx.notify();
+        }
+    }
+
+    fn launch_account_settled(
+        &mut self,
+        event: &EventEnvelope<LaunchAccountSettled>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.accounts.update(cx, |accounts, cx| {
+            accounts.sync_launch_accounts(*event.payload(), cx)
+        });
+    }
 }

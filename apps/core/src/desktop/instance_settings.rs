@@ -15,8 +15,11 @@ use axlauncher_state::{self as state, SettingsError};
 use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::instance_settings::{self, Edit, InvalidEdit, Reply, ValidatedEdit};
 
-use super::instances::{DesktopInstances, InstanceChange};
 use super::on_worker;
+use super::{
+    events::DesktopEvents,
+    instances::{DesktopInstances, InstanceChange},
+};
 use uuid::Uuid;
 
 pub use axlauncher_worker::Cancellation as EditCancellation;
@@ -122,18 +125,19 @@ pub fn set_global_heap(
 
 /// An explicit instance heap remains explicit even when it equals the default.
 pub fn set_instance_heap(
-    instances: &DesktopInstances,
+    data: &DataDir,
+    events: &DesktopEvents,
     instance: &InstanceTarget,
     choice: InstanceHeap,
     cancel: &EditCancellation,
 ) -> Result<Option<MaximumHeap>, EditError> {
-    let data = instances.data();
     instance.check_scope(data)?;
     let edit = Edit::InstanceHeap(choice);
     let ValidatedEdit::InstanceHeap(memory) = checked(data, &edit, cancel)? else {
         return Err(different_edit());
     };
-    commit_heap(instances, instance, memory, cancel)
+    let instances = DesktopInstances::new(data.clone(), events);
+    commit_heap(&instances, instance, memory, cancel)
 }
 
 fn commit_heap(
@@ -165,13 +169,15 @@ fn commit_heap(
 
 /// Renaming edits the portable display name without changing the UUID or paths.
 pub fn rename(
-    instances: &DesktopInstances,
+    data: &DataDir,
+    events: &DesktopEvents,
     instance: &InstanceTarget,
     name: &str,
     cancel: &EditCancellation,
 ) -> Result<Profile, EditError> {
-    let name = checked_name(instances.data(), instance, name, cancel)?;
-    commit_name(instances, instance, &name, cancel)
+    let name = checked_name(data, instance, name, cancel)?;
+    let instances = DesktopInstances::new(data.clone(), events);
+    commit_name(&instances, instance, &name, cancel)
 }
 
 fn commit_name(
@@ -205,14 +211,15 @@ fn commit_name(
 
 /// Keeps the display name and folder move in one profile writer operation.
 pub fn rename_with_folder(
-    instances: &DesktopInstances,
+    data: &DataDir,
+    events: &DesktopEvents,
     instance: &InstanceTarget,
     name: &str,
     folder: &ProfileFolderName,
     cancel: &EditCancellation,
 ) -> Result<PathBuf, EditError> {
-    let data = instances.data();
     let name = checked_name(data, instance, name, cancel)?;
+    let instances = DesktopInstances::new(data.clone(), events);
     let slot = instances.reserve_change().map_err(EditError::Admission)?;
     let mut commits = instances.order_commits();
     let destination = profile::rename_with_folder_if_current(

@@ -127,10 +127,6 @@ impl DesktopInstances {
         self.data_root
     }
 
-    pub(super) fn data(&self) -> &DataDir {
-        &self.data
-    }
-
     /// A new profile is observable after its marker is committed.
     pub fn create(
         &self,

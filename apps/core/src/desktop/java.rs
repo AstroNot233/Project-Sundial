@@ -280,8 +280,12 @@ pub fn add(data: &DataDir, path: &Path) -> Result<JavaRuntime, JavaCatalogError>
 }
 
 /// Removes a listed Java and replaces any per-major preference that pointed to it.
-pub fn remove(instances: &DesktopInstances, path: &Path) -> Result<bool, JavaCatalogError> {
-    let data = instances.data();
+pub fn remove(
+    data: &DataDir,
+    events: &DesktopEvents,
+    path: &Path,
+) -> Result<bool, JavaCatalogError> {
+    let instances = DesktopInstances::new(data.clone(), events);
     let slot = instances
         .reserve_change()
         .map_err(JavaCatalogError::Admission)?;
@@ -318,13 +322,14 @@ pub fn set_preferred(data: &DataDir, major: u32, path: &Path) -> Result<(), Java
 
 /// Pins a runtime for a local instance, or restores its automatic selection.
 pub fn set_profile_preference(
-    instances: &DesktopInstances,
+    data: &DataDir,
+    events: &DesktopEvents,
     profile_id: &str,
     path: Option<&Path>,
 ) -> Result<(), JavaCatalogError> {
-    let data = instances.data();
     let path = validated_path(data, path, None)?;
     let automatic = path.is_none();
+    let instances = DesktopInstances::new(data.clone(), events);
     let slot = instances
         .reserve_change()
         .map_err(JavaCatalogError::Admission)?;

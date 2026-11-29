@@ -17,6 +17,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
 
 use crate::content_debug::ContentDebug;
+use crate::event_subscriptions::EventSubscription;
 use crate::i18n::tr;
 use crate::installations::Installation;
 use crate::launches::Launch;
@@ -27,7 +28,6 @@ pub(crate) mod accounts;
 mod activity;
 mod download_debug;
 mod environment;
-pub(crate) mod event_updates;
 mod instances;
 mod java;
 mod memory_edits;
@@ -64,7 +64,7 @@ pub(crate) struct RootView {
     environment_feedback: environment::EnvironmentFeedback,
     language_picker: environment::LanguagePicker,
     activity: activity::ActivityLog,
-    _account_events: [event_updates::EventSubscription; 2],
+    _account_events: [EventSubscription; 2],
 }
 
 impl RootView {

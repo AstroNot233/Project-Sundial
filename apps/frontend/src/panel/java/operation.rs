@@ -6,13 +6,12 @@
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::desktop::instances::DesktopInstances;
 use axlauncher_core::desktop::java::{self, JavaCatalog, JavaRequestSettled};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Context};
 
 use super::{JavaEvent, JavaPanel};
-use crate::panel::event_updates::subscribe;
+use crate::event_subscriptions::subscribe;
 
 pub(super) enum Activity {
     Loading,
@@ -94,15 +93,11 @@ impl Operation {
                 return java::list(paths).map_err(load_error);
             }
             Self::Add(path) => java::add(paths, &path).map(|_| ()),
-            Self::Remove(path) => {
-                java::remove(&DesktopInstances::new(paths.clone(), events), &path).map(|_| ())
-            }
+            Self::Remove(path) => java::remove(paths, events, &path).map(|_| ()),
             Self::Prefer { major, path } => java::set_preferred(paths, major, &path),
-            Self::Select { profile, path } => java::set_profile_preference(
-                &DesktopInstances::new(paths.clone(), events),
-                &profile,
-                path.as_deref(),
-            ),
+            Self::Select { profile, path } => {
+                java::set_profile_preference(paths, events, &profile, path.as_deref())
+            }
         };
         change.map_err(load_error)?;
         java::list(paths).map_err(|error| {

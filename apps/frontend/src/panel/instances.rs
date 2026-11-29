@@ -312,13 +312,13 @@ impl RootView {
         });
         let selected = target.clone();
         let edited = target;
-        let instances = DesktopInstances::new(paths, &self.events);
+        let events = self.events.clone();
         Ok(self.save_memory(
             scope,
             cancel,
             cx,
             move |cancel| {
-                instance_settings::set_instance_heap(&instances, &selected, choice, cancel)
+                instance_settings::set_instance_heap(&paths, &events, &selected, choice, cancel)
                     .map_err(|error| error.to_string())
             },
             move |view, _, _| view.verify_instance_memory(&edited),

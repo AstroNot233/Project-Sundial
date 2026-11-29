@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use axlauncher_core::desktop::accounts::{
-    AccountId, AccountSnapshot, Action, ChoiceId, LauncherId, Profile,
+    AccountId, AccountSnapshot, Action, ChoiceId, LauncherId, Profile, Reply, SignInCommit,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -17,10 +17,7 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-use super::{AccountsPanel, DesktopAccounts, SignInCancellation};
-
-mod operation;
-use operation::run;
+use super::{AccountsPanel, DesktopAccounts, FormInput, SignInCancellation};
 
 type ResultState = Result<Outcome, String>;
 
@@ -56,14 +53,7 @@ impl Form {
     pub(super) fn new<Owner: 'static>(
         window: &mut Window,
         cx: &mut Context<'_, Owner>,
-        on_input: impl FnMut(
-            &mut Owner,
-            &Entity<InputState>,
-            &InputEvent,
-            &mut Window,
-            &mut Context<'_, Owner>,
-        ) + Copy
-        + 'static,
+        on_input: FormInput<Owner>,
     ) -> Self {
         let url = cx
             .new(|cx| InputState::new(window, cx).placeholder("https://example.com/api/yggdrasil"));
@@ -457,6 +447,32 @@ impl AccountsPanel {
         let _ = view.update_in(cx, |view, window, cx| {
             view.finish_third_party(&service, result, window, cx)
         });
+    }
+}
+
+async fn run(action: Action, service: &DesktopAccounts, commit: &SignInCommit) -> ResultState {
+    match service
+        .sign_in(action, commit, |reply| {
+            if matches!(reply, Reply::Saving) {
+                commit.confirm_commit();
+            }
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        Some(Reply::Snapshot { snapshot, .. }) => Ok(Outcome::Saved(snapshot)),
+        Some(Reply::Profiles { choice, profiles }) if commit.is_pending() => {
+            Ok(Outcome::Profiles(ProfileChoice {
+                id: choice,
+                profiles,
+            }))
+        }
+        Some(Reply::Profiles { choice, .. }) => {
+            service.discard_choice(choice);
+            Ok(Outcome::Cancelled)
+        }
+        None => Ok(Outcome::Cancelled),
+        _ => Err("The account worker sent an invalid sign-in result.".into()),
     }
 }
 

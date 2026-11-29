@@ -31,6 +31,8 @@ mod view_state;
 use view_state::accept_account_snapshot;
 
 type AccountResult = (Option<AccountSnapshot>, Option<String>);
+type FormInput<Owner> =
+    fn(&mut Owner, &Entity<InputState>, &InputEvent, &mut Window, &mut Context<'_, Owner>);
 
 #[derive(Clone, Copy)]
 enum AccountForm {

@@ -158,12 +158,12 @@ fn java_preference_observations_follow_changes_and_registration_removal() {
     );
     let profile = profile::read(&directory).unwrap().unwrap();
     let runtime = java::test_runtime(&root.path().join("test-runtime"), 21);
-    assert!(java::set_profile_preference(&instances, profile.id(), Some(&runtime)).is_err());
+    assert!(java::set_profile_preference(&data, &events, profile.id(), Some(&runtime)).is_err());
     let runtime = java::add(&data, &runtime).unwrap();
     for _ in 0..2 {
-        java::set_profile_preference(&instances, profile.id(), Some(runtime.path())).unwrap();
+        java::set_profile_preference(&data, &events, profile.id(), Some(runtime.path())).unwrap();
     }
-    assert!(java::remove(&instances, runtime.path()).unwrap());
+    assert!(java::remove(&data, &events, runtime.path()).unwrap());
     for expected in [
         InstanceChange::JavaPreferenceChanged { automatic: false },
         InstanceChange::JavaCatalogChanged,

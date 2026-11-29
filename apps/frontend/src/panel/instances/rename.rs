@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::instance_settings::{self, EditCancellation, InstanceTarget};
-use axlauncher_core::desktop::instances::DesktopInstances;
 use axlauncher_core::state::profile::{DiscoveredProfile, ProfileFolderName};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{
@@ -91,12 +91,11 @@ impl RootView {
             );
         }
         self.instances.renaming.insert(directory.to_owned());
-        let instances = DesktopInstances::new(paths, &self.events);
+        let events = self.events.clone();
         let request_target = target.clone();
-        let task =
-            cx.background_spawn(
-                async move { save_rename(&instances, &request_target, &name, folder) },
-            );
+        let task = cx.background_spawn(async move {
+            save_rename(&paths, &events, &request_target, &name, folder)
+        });
         cx.notify();
         Ok(cx.spawn(async move |view, cx| {
             Self::apply_rename(view, target.directory(), task.await, cx)
@@ -133,7 +132,8 @@ impl RootView {
 }
 
 fn save_rename(
-    instances: &DesktopInstances,
+    paths: &DataDir,
+    events: &DesktopEvents,
     target: &InstanceTarget,
     name: &str,
     folder: Option<ProfileFolderName>,
@@ -141,9 +141,9 @@ fn save_rename(
     let cancel = EditCancellation::default();
     let renamed = match folder {
         Some(folder) => {
-            instance_settings::rename_with_folder(instances, target, name, &folder, &cancel)
+            instance_settings::rename_with_folder(paths, events, target, name, &folder, &cancel)
         }
-        None => instance_settings::rename(instances, target, name, &cancel)
+        None => instance_settings::rename(paths, events, target, name, &cancel)
             .map(|_| target.directory().to_owned()),
     };
     renamed.map_err(|error| error.to_string())

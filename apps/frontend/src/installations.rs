@@ -21,8 +21,8 @@ use tokio::sync::{mpsc, watch};
 
 use crate::i18n::tr;
 
+use crate::event_subscriptions::subscribe;
 use crate::installation_progress::{progress_message, should_report};
-use crate::panel::event_updates::subscribe;
 
 pub(crate) enum Installation {
     Running(Progress),

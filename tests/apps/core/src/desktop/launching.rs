@@ -6,7 +6,7 @@ use axlauncher_state::profile::{self, Game, InstallStatus, Profile, StagedProfil
 use axlauncher_storage::{Directory, Document, VersionPath};
 
 use super::*;
-use crate::desktop::{events::DesktopLifecycle, instances::DesktopInstances};
+use crate::desktop::events::DesktopLifecycle;
 
 #[test]
 fn a_saved_offline_player_does_not_bypass_account_resolution() {
@@ -185,11 +185,11 @@ fn a_profile_override_takes_precedence_even_with_a_different_java_major() {
     java::add(&data, &automatic).unwrap();
     java::add(&data, &selected).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let instances = DesktopInstances::new(data, &lifecycle.events());
-    java::set_profile_preference(&instances, id, Some(&selected)).unwrap();
+    let events = lifecycle.events();
+    java::set_profile_preference(&data, &events, id, Some(&selected)).unwrap();
     assert_selected_java(&job, &selected);
 
-    java::set_profile_preference(&instances, id, None).unwrap();
+    java::set_profile_preference(&data, &events, id, None).unwrap();
     assert_selected_java(&job, &automatic);
 }
 
@@ -204,8 +204,8 @@ fn a_missing_profile_java_uses_automatic_selection_until_it_returns() {
     java::add(&data, &fallback).unwrap();
     java::add(&data, &chosen).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let instances = DesktopInstances::new(data, &lifecycle.events());
-    java::set_profile_preference(&instances, &job.profile_id, Some(&chosen)).unwrap();
+    java::set_profile_preference(&data, &lifecycle.events(), &job.profile_id, Some(&chosen))
+        .unwrap();
     std::fs::remove_file(&chosen).unwrap();
 
     assert_selected_java(&job, &fallback);
