@@ -76,7 +76,7 @@ fn the_previous_lock_namespace_can_be_an_instance_directory() {
             .unwrap();
     assert_eq!(updated.instance.name, "Renamed");
     let held = Document::Profile.lock(&named).unwrap();
-    let holding = storage::instance_move_path(&named).unwrap();
+    let (holding, _holding_lock) = storage::reserve_instance_move(&named).unwrap();
     storage::move_instance_folder(&named, &holding).unwrap();
     assert!(check_identity(&holding, profile.id()).is_ok());
     drop(held);
@@ -93,7 +93,7 @@ fn a_replacement_captured_before_recycling_is_restored_untouched() {
     let replacement = Profile::new("Replacement", None);
     save(&original, &replacement).unwrap();
     fs::write(original.join("world"), b"replacement contents").unwrap();
-    let holding = storage::instance_move_path(&original).unwrap();
+    let (holding, _holding_lock) = storage::reserve_instance_move(&original).unwrap();
     storage::move_instance_folder(&original, &holding).unwrap();
 
     let error = remove_held(&original, &holding, expected.id()).unwrap_err();
@@ -106,6 +106,25 @@ fn a_replacement_captured_before_recycling_is_restored_untouched() {
     assert_eq!(read(&original).unwrap().unwrap().id(), replacement.id());
     assert!(check_identity(&alternate, expected.id()).is_ok());
     assert!(!holding.exists());
+}
+
+#[test]
+fn discovery_hides_an_active_move_and_lists_a_restored_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let original = create(root.path(), "Original", Game::new("1.21.11")).unwrap();
+    let (holding, lock) = storage::reserve_instance_move(&original).unwrap();
+    storage::move_instance_folder(&original, &holding).unwrap();
+
+    let active = super::super::discover(root.path());
+    assert!(active.instances.is_empty());
+    assert!(active.issues.is_empty());
+
+    // The recycle bin returns the profile to the holding path after deletion.
+    drop(lock);
+    let restored = super::super::discover(root.path());
+    assert_eq!(restored.instances.len(), 1);
+    assert_eq!(restored.instances[0].directory, holding);
+    assert_eq!(restored.instances[0].profile.instance.name, "Original");
 }
 
 #[cfg(unix)]

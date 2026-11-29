@@ -20,7 +20,8 @@ mod folders;
 pub use folders::{FolderRemoval, open_folder, remove_folder};
 mod instance_folders;
 pub use instance_folders::{
-    instance_move_path, is_reserved_instance_directory, move_instance_folder,
+    instance_move_is_active, is_reserved_instance_directory, move_instance_folder,
+    reserve_instance_move,
 };
 
 /// Opens an existing file for sequential verification.

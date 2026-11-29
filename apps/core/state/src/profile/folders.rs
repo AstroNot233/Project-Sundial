@@ -70,7 +70,7 @@ pub fn delete_folder(paths: &DataDir, directory: &Path, id: &str) -> io::Result<
         .lock(&directory)
         .map_err(io::Error::from)?;
     check_identity(&directory, id)?;
-    let holding = storage::instance_move_path(&directory)?;
+    let (holding, _holding_lock) = storage::reserve_instance_move(&directory)?;
     storage::move_instance_folder(&directory, &holding)?;
     remove_held(&directory, &holding, id)
 }

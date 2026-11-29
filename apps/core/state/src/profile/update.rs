@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_domain::memory::MaximumHeap;
 use axlauncher_storage::{
-    DataDir, DataPath, Document, instance_move_path, move_instance_folder, write_atomic,
+    DataDir, DataPath, Document, move_instance_folder, reserve_instance_move, write_atomic,
 };
 use serde_json::Value;
 
@@ -286,7 +286,7 @@ fn rename_directory(directory: &Path, destination: &Path, id: &str) -> io::Resul
     }
     // A case-insensitive volume resolves both spellings to the source. Claim
     // the new spelling through an unused name, retaining no-replace semantics.
-    let holding = instance_move_path(directory)?;
+    let (holding, _holding_lock) = reserve_instance_move(directory)?;
     move_instance_folder(directory, &holding)?;
     check_identity(&holding, id)
         .and_then(|()| move_instance_folder(&holding, destination))
