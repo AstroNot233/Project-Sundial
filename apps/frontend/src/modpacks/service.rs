@@ -14,7 +14,8 @@ use axlauncher_modpack::{ModpackPlugin, OptionId, Pack, PlanOptions};
 
 use axlauncher_core::desktop::{
     curseforge::DesktopCurseForge,
-    installation::{self, InstallTarget},
+    events::DesktopEvents,
+    installation::{InstallRequest, InstallTarget},
     sources::DownloadOptions,
 };
 
@@ -37,9 +38,11 @@ pub(super) enum Outcome {
 
 pub(super) struct PendingInstall {
     data: DataDir,
+    events: DesktopEvents,
     pack: StagedPack,
     game: Game,
     version: Option<String>,
+    game_attempted: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -83,9 +86,9 @@ pub(super) fn install(
     data: DataDir,
     pack: &Pack,
     folder: &ProfileFolderName,
-    selected: &BTreeSet<OptionId>,
-    policy: PlanOptions,
+    (selected, policy): (&BTreeSet<OptionId>, PlanOptions),
     options: DownloadOptions,
+    events: DesktopEvents,
     report: impl Fn(ProgressUpdate) + Sync,
 ) -> Result<Outcome, String> {
     folder
@@ -102,9 +105,11 @@ pub(super) fn install(
     let staged = StagedPack::new(plan, &data)?;
     Ok(Box::new(PendingInstall {
         data,
+        events,
         pack: staged,
         game,
         version: None,
+        game_attempted: false,
     })
     .resume(folder, &BTreeMap::new(), options, report))
 }
@@ -189,13 +194,16 @@ fn prepare_together(
     report: &(impl Fn(ProgressUpdate) + Sync),
 ) -> (Result<(), String>, Result<String, String>) {
     let concurrency = options.concurrency();
-    let (data, game) = (&install.data, &install.game);
+    let retry = std::mem::replace(&mut install.game_attempted, true);
+    let request = InstallTarget::for_game(&install.game).map(|target| {
+        InstallRequest::new(&install.data, target, options, &install.events).with_retry(retry)
+    });
     thread::scope(|scope| {
         // Java processors may block while running. The game worker stays
         // independent and is joined before the install can publish or pause.
         let worker = thread::Builder::new()
             .name("modpack-game".into())
-            .spawn_scoped(scope, move || prepare_game(data, game, options, report));
+            .spawn_scoped(scope, move || prepare_game(request, report));
         let files = install.pack.prepare(local, concurrency, &|state| {
             report(ProgressUpdate::Pack(state))
         });
@@ -218,14 +226,14 @@ fn install_runtime() -> Result<tokio::runtime::Runtime, String> {
 }
 
 fn prepare_game(
-    data: &DataDir,
-    game: &Game,
-    options: DownloadOptions,
+    request: Option<InstallRequest<'_>>,
     report: &impl Fn(ProgressUpdate),
 ) -> Result<String, String> {
-    let result = download_game(data, game, options, |stage| {
-        report(ProgressUpdate::Game(GameState::Preparing(stage)));
-    });
+    let result = request
+        .ok_or_else(|| "No supported installer for this game.".to_owned())
+        .and_then(|request| {
+            request.prepare(|stage| report(ProgressUpdate::Game(GameState::Preparing(stage))))
+        });
     let state = if result.is_ok() {
         GameState::Ready
     } else {
@@ -233,16 +241,6 @@ fn prepare_game(
     };
     report(ProgressUpdate::Game(state));
     result
-}
-
-fn download_game(
-    data: &DataDir,
-    game: &Game,
-    options: DownloadOptions,
-    report: impl Fn(GameProgress),
-) -> Result<String, String> {
-    let target = InstallTarget::for_game(game).ok_or("No supported installer for this game.")?;
-    installation::prepare(data, target, options, report)
 }
 
 #[cfg(test)]

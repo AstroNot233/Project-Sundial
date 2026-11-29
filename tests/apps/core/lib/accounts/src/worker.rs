@@ -98,3 +98,72 @@ async fn cancelling_launch_metadata_returns_no_identity() {
     .expect("cancellation did not interrupt the metadata request");
     assert!(matches!(reply, Ok(Reply::Cancelled)));
 }
+
+#[tokio::test]
+async fn committed_sign_in_relays_only_ids_from_a_credential_bearing_session() {
+    let root = tempfile::tempdir().unwrap();
+    let accounts = Accounts::new(
+        DataDir::isolated(root.path()).unwrap(),
+        UnavailableCredentials,
+    )
+    .unwrap();
+    let launcher = accounts.service.snapshot().await.unwrap().launcher();
+    let sign_in = yggdrasil::sign_in(&SignInProvider, ROOT, "example", "test-password")
+        .await
+        .unwrap();
+    let yggdrasil::SignIn::Complete(account) = sign_in else {
+        panic!("expected a verified profile");
+    };
+    let saved = accounts
+        .service
+        .remember_yggdrasil_with_commit(launcher, account, None, &SignInCommit::default())
+        .await
+        .unwrap();
+    let axlauncher_worker::accounts::AccountId::Yggdrasil { profile, server } = saved.id() else {
+        panic!("expected a third-party account ID");
+    };
+    assert_eq!(
+        serde_json::to_value(CommittedChange::SignedIn(saved)).unwrap(),
+        json!({
+            "SignedIn": {
+                "launcher": launcher.to_string(),
+                "id": { "kind": "yggdrasil", "uuid": { "profile": profile, "server": server } }
+            }
+        })
+    );
+}
+
+#[tokio::test]
+async fn committed_mutation_is_relayed_even_if_reading_the_snapshot_fails() {
+    use axlauncher_storage::{DataPath, Document};
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let accounts = Accounts::new(data.clone(), UnavailableCredentials).unwrap();
+    let (committed, notice) = accounts
+        .apply(Change::CreateLauncher {
+            name: "Fixture".into(),
+        })
+        .await
+        .unwrap();
+    let committed = committed.unwrap();
+    assert!(notice.is_none());
+    std::fs::write(
+        Document::Accounts.path(data.path(DataPath::Root)),
+        b"broken",
+    )
+    .unwrap();
+    let mut replies = Vec::new();
+    let result = accounts
+        .snapshot(
+            |reply| {
+                replies.push(reply);
+                Ok(())
+            },
+            None,
+            Some(committed),
+        )
+        .await;
+    assert!(result.is_err());
+    assert!(matches!(replies.as_slice(), [Reply::Committed(change)] if *change == committed));
+}

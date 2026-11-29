@@ -28,6 +28,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Installation processors | `install_runtime` starts and waits for Java processors. | The host holds the storage-owned game lock through process-tree exit and relayed download completion. Storage records unfinished processor passes per resolved version; local launch readiness rejects them. |
 | Java runtimes and game processes | `java_discovery` enumerates system-wide candidates from storage's roots and registry results. `launch` validates paths, selects Java and provides `ProcessLauncher`. `state` owns the Java catalog. | Use `core::desktop::java` to list or discover runtimes. Resolve a runtime through `Java::executable`. Pass the prepared `LaunchCommand` to `Launcher::launch`. |
 | Event output | `telemetry` implements the event sink. | Call `Telemetry::record(Event)`. Command metrics belong to `observability`. |
+| In-process lifecycle dispatch | `event` owns typed envelopes, scoped queues, callbacks and dispatch diagnostics. Core owns the desktop event context and publishes application events. | Use `core::desktop::events` for application composition and `core::event` for linked and scoped registrations. Telemetry remains the output sink. |
 | Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and passes directory changes to storage. | Frontend code imports components through `axlauncher_ui` and calls system APIs through `core`. Platform shells call `frontend::run`. |
 | Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | The [modpack service](../../apps/frontend/src/modpacks/service.rs) invokes the built-in plugin with a catalog capability, executes its credential-free plan through the existing system APIs, and publishes the new profile through `state`. It accepts a progress callback. The desktop view owns subscriptions and presentation. |
 
@@ -132,6 +133,7 @@ queueing and transfer.
 | `axlauncher_mod_metadata` | [mod_metadata](../../apps/core/content/mod_metadata/src/lib.rs) | Mod loader types and pure processing of local mod bytes, including file digests and fingerprints. Game launch rules belong to launch. |
 | `axlauncher_scheduler` | [scheduler](../../apps/core/scheduler/src/lib.rs) | Background work scheduling policy, currently priority `Band`. The originating system owns the work itself. |
 | `axlauncher_observability` | [observability](../../apps/core/observability/src/lib.rs) | Command metrics and diagnostic records, currently `CommandMetric`. Telemetry owns event output. |
+| `axlauncher_event` | [event](../../apps/event/src/lib.rs) | In-process lifecycle dispatch with no workspace dependencies. Application composition belongs to Core. |
 | `axlauncher_network` | [network](../../apps/core/network/src/lib.rs) | HTTP transport, retry classification and the shared download digest check. |
 | `axlauncher_storage` | [storage](../../apps/core/storage/src/lib.rs) | Public storage entry point, filesystem primitives, platform credentials and host discovery. Document owners define schemas. |
 | `axlauncher_storage_layout` | [layout](../../apps/core/storage/layout/src/lib.rs) | Storage-private implementation of directories, managed file locations and locks. Only storage may depend on it. |
@@ -190,6 +192,9 @@ queueing and transfer.
    Launcher SPI uses domain and network SPI; download SPI uses network SPI.
    App-facing code accesses the contracts through `core`, without an edge to
    another provider implementation.
+   Only Core links to `axlauncher_event` in production. Frontend passes its
+   Core event context to desktop services. Workers can report only their
+   versioned typed replies and cannot publish into the desktop bus.
    State and launch may depend on storage for managed paths and atomic writes. Only
    storage may depend on its internal layout crate. The account
    and download workers use storage, network, and the shared worker protocol.
@@ -237,6 +242,64 @@ scopes and survives idle reaping, not catalog results.
 An installation worker exists only for its request. Runtime registration and
 game downloads complete through correlated host callbacks; registration returns
 the refreshed Java selection before a loader retry.
+
+## Desktop lifecycle and domain observations
+
+`core::desktop::events::DesktopLifecycle` owns one bus and its runtime for
+each `frontend::run`. The frontend passes the event context to its account
+handles and installation requests. Embedded worker mode bypasses frontend
+startup. A context without a bus safely skips publication and scoped
+registration. A failure to start event dispatch leaves the launcher usable.
+
+The system scope observes `Boot → Config → Secrets → Storage → Identity →
+Accounts → ContentProviders → Ready`. Boot follows worker image configuration.
+Config observes settings loading and Storage observes discovery through the
+resolved paths. Recovered or read-only settings and incomplete discovery
+report a partial stage. Secrets, device identity, accounts and content providers keep
+their existing lazy initialization. Their startup events say `Deferred` when
+available on demand. If data paths cannot be resolved, Storage reports a failure
+and Identity and Accounts report unavailability. Ready records the main
+window's construction outcome. Stages are recorded at most once. An early
+shutdown drains whichever startup events were already admitted.
+
+Each observation runs the bus's pre-hooks, handlers and post-hooks. A veto or
+cancellation changes the dispatch outcome and skips handlers for that event.
+Lifecycle operations continue independently of their observations.
+Windows, Linux and macOS have no shared native quit interception point in
+the current desktop shell. The bus streams failure diagnostics to Telemetry
+while the app runs, independently of its recent trace. On quit, it closes
+admission atomically with the final `Shutdown` event, drains admitted work,
+flushes pending failure diagnostics and then calls the existing worker reaper.
+The diagnostic stream is bounded and reports any overflow count at shutdown.
+Storage uses
+per-operation files and locks. Workers release their storage handles and
+scratch directories during reaping, and the shell releases its path snapshots
+when it exits. Later shutdown requests do not start a second reaper.
+
+Account workers relay a typed `CommittedChange` as soon as a mutation commits,
+before reading the account snapshot. A later snapshot read error remains a
+request error and the committed change still reaches observers. Core publishes
+root availability once per desktop account handle on its first committed change
+or successful snapshot, using an opaque root scope. Launcher creation
+and selection, Minecraft selection or deselection, offline account addition,
+Microsoft and Yggdrasil sign-in, and removal publish the committed IDs.
+A removal can still report pending credential deletion through its existing
+notice. Reads, repeated selections and rolled-back writes publish no change.
+The raw device-user digest, account names, provider URLs and credentials are
+kept out of event payloads and diagnostics.
+
+Each desktop install attempt has an opaque installation scope and carries the
+instance UUID when the request comes from a saved profile. Core observes
+preparation, start, progress and one final state after worker cleanup and any
+required loader profile write. Worker replies for progress, cancellation and
+Java provisioning retries are typed. An explicit retry creates a new attempt.
+Progress observations are sampled at most once per 250 ms per attempt and
+identical consecutive samples are skipped. The existing progress channel gets
+every original worker update. Modpack game preparation reports only its own
+outcome, while modpack acquisition and profile publication keep their existing
+flow. Admission uses the bounded in-process queue and records overload
+rejections. Admitted events keep their IDs across handler attempts, so effects
+can deduplicate on the event ID.
 
 ## Proposing a boundary change
 

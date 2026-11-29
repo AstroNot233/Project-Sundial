@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::storage::DataDir;
 use std::sync::Arc;
 
+use axlauncher_core::desktop::{events::DesktopEvents, sources::DownloadOptions};
+use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{AppContext, AsyncWindowContext, Context, Task, WeakEntity, Window};
 use tokio::sync::watch;
 
 use super::{ImportEvent, ManualDownloads, ModpackImport, Progress, State};
 use crate::modpacks::service::{self, Outcome, ProgressUpdate};
-use axlauncher_core::desktop::sources::DownloadOptions;
 
 impl ModpackImport {
     pub(crate) fn install_progress(&self) -> Option<(&str, Progress)> {
@@ -23,6 +23,7 @@ impl ModpackImport {
         &mut self,
         paths: DataDir,
         options: DownloadOptions,
+        events: DesktopEvents,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -51,7 +52,15 @@ impl ModpackImport {
             let report = |change| report_progress(&progress, change);
             match pending {
                 Some(install) => Ok(install.resume(&folder, &local, options, report)),
-                None => service::install(paths, &pack, &folder, &selected, policy, options, report),
+                None => service::install(
+                    paths,
+                    &pack,
+                    &folder,
+                    (&selected, policy),
+                    options,
+                    events,
+                    report,
+                ),
             }
         });
         cx.spawn_in(window, async move |view, cx| {

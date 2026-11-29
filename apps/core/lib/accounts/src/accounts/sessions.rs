@@ -130,11 +130,11 @@ impl<S: CredentialStore> AccountService<S> {
         Ok(())
     }
 
-    pub fn create_launcher(&self, name: &str) -> Result<(), AccountError> {
+    pub fn create_launcher(&self, name: &str) -> Result<LauncherId, AccountError> {
         self.file.update(|root| root.create_launcher(name))
     }
 
-    pub fn select_launcher(&self, launcher: LauncherId) -> Result<(), AccountError> {
+    pub fn select_launcher(&self, launcher: LauncherId) -> Result<bool, AccountError> {
         self.file.update(|root| root.select_launcher(launcher))
     }
 
@@ -143,13 +143,18 @@ impl<S: CredentialStore> AccountService<S> {
         launcher: LauncherId,
         name: &str,
         uuid: Option<&str>,
-    ) -> Result<(), AccountError> {
+    ) -> Result<AccountKey, AccountError> {
         let account = McAccount::offline(name, uuid)?;
         self.file
             .update(|root| root.launcher_mut(launcher)?.add_offline(account))
+            .map(|id| AccountKey::new(launcher, id))
     }
 
-    pub fn select(&self, launcher: LauncherId, id: Option<AccountId>) -> Result<(), AccountError> {
+    pub fn select(
+        &self,
+        launcher: LauncherId,
+        id: Option<AccountId>,
+    ) -> Result<bool, AccountError> {
         self.file
             .update(|root| root.launcher_mut(launcher)?.select(id))
     }
@@ -172,6 +177,7 @@ impl<S: CredentialStore> AccountService<S> {
     ) -> Result<(), AccountError> {
         self.remember_with_commit(launcher, verified, expected, &SignInCommit::default())
             .await
+            .map(|_| ())
     }
 
     pub async fn remember_with_commit(
@@ -180,7 +186,7 @@ impl<S: CredentialStore> AccountService<S> {
         verified: VerifiedAccount,
         expected: Option<AccountId>,
         commit: &SignInCommit,
-    ) -> Result<(), AccountError> {
+    ) -> Result<AccountKey, AccountError> {
         let id = AccountId::Microsoft(verified.profile.id);
         if expected.is_some_and(|expected| id != expected) {
             return Err(MicrosoftError::WrongAccount.into());
@@ -217,6 +223,7 @@ impl<S: CredentialStore> AccountService<S> {
     ) -> Result<(), AccountError> {
         self.remember_yggdrasil_with_commit(launcher, verified, expected, &SignInCommit::default())
             .await
+            .map(|_| ())
     }
 
     pub async fn remember_yggdrasil_with_commit(
@@ -225,7 +232,7 @@ impl<S: CredentialStore> AccountService<S> {
         verified: yggdrasil::VerifiedAccount,
         expected: Option<AccountId>,
         commit: &SignInCommit,
-    ) -> Result<(), AccountError> {
+    ) -> Result<AccountKey, AccountError> {
         let id = yggdrasil::account_id(&verified.server, verified.profile.id());
         if expected.is_some_and(|expected| id != expected) {
             return Err(YggdrasilError::WrongProfile.into());
@@ -254,14 +261,14 @@ impl<S: CredentialStore> AccountService<S> {
         secret: &str,
         mut cached: Cached,
         commit: &SignInCommit,
-    ) -> Result<(), AccountError> {
+    ) -> Result<AccountKey, AccountError> {
         let mut sessions = self.sessions.lock().await;
         let key = AccountKey::new(launcher, account.id);
         let (credential, persisted) = self.persist(launcher, account, expected, secret, commit)?;
         cached.credential = credential;
         cached.session_only = !persisted;
         sessions.accounts.insert(key, cached);
-        Ok(())
+        Ok(key)
     }
 
     /// Resolves a saved offline player without opening an authentication client.

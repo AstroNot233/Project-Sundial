@@ -1,14 +1,23 @@
 use std::fs;
 use std::path::Path;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle};
+use axlauncher_core::desktop::installation::{
+    InstallCancellation, InstallEvent, InstallRequest, InstallState, InstallTarget,
+};
+use axlauncher_core::desktop::sources::DownloadOptions;
+use axlauncher_core::event::{
+    CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
+};
 use axlauncher_download_spi::{DownloadJob, FileDownloader};
 use axlauncher_install::prepare::Progress;
 use axlauncher_network::MirrorSettings;
 use axlauncher_state::profile::{Game, Profile, StagedProfile};
 use axlauncher_storage::{DataDir, DataPath, Directory, GameAccess, VersionPath};
 use axlauncher_worker::downloads::{Downloads, Route};
-use axlauncher_worker::installation::{Command, JavaPaths, Reply, Target, install};
+use axlauncher_worker::installation::{Command, JavaPaths, Reply, Target, Update, install};
 use axlauncher_worker::{Cancellation, Event, Service};
 
 use super::{DEADLINE, Fixture, LocalFile, finish, kill, local_file, run, stand_in};
@@ -161,7 +170,11 @@ fn finish_staged(fixture: &Fixture, downloads: Downloads) {
         downloads,
         Cancellation::default(),
         |_, _| unreachable!(),
-        |progress| phases.push(progress),
+        |update| {
+            if let Update::Progress(progress) = update {
+                phases.push(progress);
+            }
+        },
     ))
     .unwrap();
     assert!(phases.contains(&Progress::Downloading {
@@ -233,4 +246,126 @@ fn killing_an_install_worker_terminates_its_child_writer() {
     assert!(stand_in::wait_dead(worker_pid));
     assert!(stand_in::wait_dead(child_pid));
     fixture.wait_for_cleanup();
+}
+
+#[test]
+#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
+fn desktop_install_events_follow_success_failure_and_cancellation() {
+    let fixture = Fixture::new();
+    fixture
+        .images
+        .configure_for_executable(fixture.source_executable.clone());
+    let lifecycle = DesktopLifecycle::start();
+    let events = lifecycle.events();
+    let request = || {
+        InstallRequest::new(
+            &fixture.data,
+            InstallTarget::for_game(&Game::new(MINECRAFT)).unwrap(),
+            DownloadOptions::from_settings(None),
+            &events,
+        )
+    };
+
+    let lock = fixture.data.game().lock(GameAccess::Launch).unwrap();
+    let failed = request();
+    let (_observer, states) = observe_install(&events, &failed);
+    assert!(
+        failed
+            .prepare(|_| {})
+            .unwrap_err()
+            .contains("Cannot lock shared game files")
+    );
+    assert_install_outcome(&states, InstallState::Failed);
+    drop(lock);
+
+    let (url, _server) = local_file(false);
+    manifest(&fixture.data, &url);
+    let successful = request();
+    let (_observer, states) = observe_install(&events, &successful);
+    assert_eq!(
+        successful.install(fixture.root.path(), |_| {}).unwrap(),
+        None
+    );
+    assert_install_outcome(&states, InstallState::Completed);
+    fs::remove_file(
+        fixture
+            .data
+            .game()
+            .version_path(MINECRAFT, VersionPath::ClientJar),
+    )
+    .unwrap();
+
+    assert_cancelled_install(&fixture, &events, request());
+    fixture.wait_for_cleanup();
+}
+
+fn assert_cancelled_install(
+    fixture: &Fixture,
+    events: &DesktopEvents,
+    request: InstallRequest<'_>,
+) {
+    let (url, stalled) = local_file(true);
+    manifest(&fixture.data, &url);
+    let cancellation = InstallCancellation::default();
+    let cancelled = request.with_cancellation(cancellation.clone());
+    let (_observer, states) = observe_install(events, &cancelled);
+    let result = std::thread::scope(|scope| {
+        let installing = scope.spawn(move || cancelled.prepare(|_| {}));
+        stalled.ready.recv_timeout(DEADLINE).unwrap();
+        cancellation.cancel();
+        installing.join().unwrap()
+    });
+    assert_eq!(result.unwrap_err(), "Installation cancelled.");
+    assert_install_outcome(&states, InstallState::Cancelled);
+    assert!(fixture.data.game().lock(GameAccess::Launch).is_ok());
+}
+
+struct InstallEvents(mpsc::Sender<InstallState>);
+
+impl PostHook<InstallEvent> for InstallEvents {
+    async fn after(
+        &self,
+        event: &EventEnvelope<InstallEvent>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        self.0.send(event.payload().state).unwrap();
+        Ok(())
+    }
+}
+
+fn observe_install(
+    events: &DesktopEvents,
+    request: &InstallRequest<'_>,
+) -> (
+    axlauncher_core::event::ScopedRegistration,
+    mpsc::Receiver<InstallState>,
+) {
+    let (sent, received) = mpsc::channel();
+    let options = CallbackOptions::new("install-smoke", 0, DEADLINE);
+    let observer = events
+        .register(
+            request.scope(),
+            Registration::post_hook(options, InstallEvents(sent)),
+        )
+        .unwrap()
+        .unwrap();
+    (observer, received)
+}
+
+fn assert_install_outcome(events: &mpsc::Receiver<InstallState>, expected: InstallState) {
+    assert_eq!(
+        events.recv_timeout(DEADLINE).unwrap(),
+        InstallState::Preparing
+    );
+    assert_eq!(
+        events.recv_timeout(DEADLINE).unwrap(),
+        InstallState::Started
+    );
+    loop {
+        let state = events.recv_timeout(DEADLINE).unwrap();
+        if !matches!(state, InstallState::Progress(_)) {
+            assert_eq!(state, expected);
+            return;
+        }
+    }
 }

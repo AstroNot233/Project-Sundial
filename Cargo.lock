@@ -666,6 +666,7 @@ dependencies = [
  "axlauncher_content_catalog",
  "axlauncher_domain",
  "axlauncher_download_spi",
+ "axlauncher_event",
  "axlauncher_install",
  "axlauncher_launch",
  "axlauncher_loader",
@@ -686,6 +687,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "uuid",
  "zip",
 ]
 
@@ -723,6 +725,17 @@ dependencies = [
  "serde",
  "sha2 0.11.2",
  "url",
+]
+
+[[package]]
+name = "axlauncher_event"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "inventory",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

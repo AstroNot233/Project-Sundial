@@ -3,6 +3,8 @@
 
 //! Observability: event sink and spans.
 
+use std::io::{self, Write};
+
 use axlauncher_spi::{Event, Telemetry};
 
 /// Writes events to a log target; a real exporter replaces it.
@@ -11,6 +13,6 @@ pub struct LoggingTelemetry;
 
 impl Telemetry for LoggingTelemetry {
     fn record(&self, event: Event) {
-        eprintln!("[telemetry] {}", event.name);
+        let _ = writeln!(io::stderr().lock(), "[telemetry] {}", event.name);
     }
 }

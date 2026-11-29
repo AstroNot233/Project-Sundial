@@ -70,6 +70,7 @@ fn core_system(package: &str, directory: &Path) -> bool {
 fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
     match owner {
         "axlauncher_domain"
+        | "axlauncher_event"
         | "axlauncher_ui"
         | "axlauncher_policy_tests"
         | "axlauncher_storage_layout"
@@ -161,6 +162,7 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
 
 fn resource_owner(dependency: &str) -> Option<&'static str> {
     match dependency {
+        "axlauncher_event" => Some("axlauncher_core"),
         "reqwest" => Some("axlauncher_network"),
         "libloading" => Some("axlauncher_worker"),
         "keyring" | "sysinfo" | "windows-registry" => Some("axlauncher_storage"),

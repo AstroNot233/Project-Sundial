@@ -31,6 +31,7 @@ members = [
   "apps/core/storage",
   "apps/core/storage/layout",
   "apps/core/telemetry",
+  "apps/event",
   "apps/frontend",
   "apps/plugins/modpack",
   "apps/ui",
@@ -75,6 +76,7 @@ syn = "3.0.10"
 async-lock = "3.4.2"
 fastrand = "2.5.0"
 futures = "0.3.34"
+inventory = "0.3.25"
 # Async runtime and tasks: network, install, scheduler.
 tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
 
@@ -126,6 +128,7 @@ axlauncher_core = { path = "apps/core" }
 axlauncher_domain = { path = "apps/core/domain" }
 axlauncher_download_engine = { path = "apps/core/lib/download_engine" }
 axlauncher_download_spi = { path = "apps/core/spi/download" }
+axlauncher_event = { path = "apps/event" }
 axlauncher_frontend = { path = "apps/frontend" }
 axlauncher_install = { path = "apps/core/install" }
 axlauncher_install_runtime = { path = "apps/core/lib/installation" }

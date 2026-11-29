@@ -5,7 +5,9 @@ use axlauncher_network::auth::{AuthHttp, BrowserCallback, CallbackError};
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_spi::credentials::CredentialStore;
 use axlauncher_worker::Responder;
-use axlauncher_worker::accounts::{AccountId, ChoiceId, LauncherId, Method, Profile, Reply};
+use axlauncher_worker::accounts::{
+    AccountId, AccountKey, ChoiceId, CommittedChange, LauncherId, Method, Profile, Reply,
+};
 use uuid::Uuid;
 
 use crate::accounts::microsoft::{
@@ -104,11 +106,18 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
 
     async fn finish(
         &self,
-        outcome: Result<(), AccountError>,
+        outcome: Result<AccountKey, AccountError>,
         reply: Responder<Reply>,
     ) -> Result<(), String> {
         match outcome {
-            Ok(()) => self.snapshot(reply, None).await,
+            Ok(key) => {
+                self.snapshot(
+                    |observation| reply.send(observation),
+                    None,
+                    Some(CommittedChange::SignedIn(key)),
+                )
+                .await
+            }
             Err(AccountError::Cancelled) => reply.send(Reply::Cancelled),
             Err(error) => Err(error.to_string()),
         }

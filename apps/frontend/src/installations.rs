@@ -9,7 +9,8 @@
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::{
-    installation::{self, InstallTarget},
+    events::DesktopEvents,
+    installation::{InstallRequest, InstallTarget},
     sources::DownloadOptions,
 };
 use axlauncher_core::install::prepare::Progress;
@@ -42,6 +43,7 @@ pub(crate) fn start(
     directory: PathBuf,
     target: InstallTarget,
     options: DownloadOptions,
+    observation: InstallObservation,
     cx: &mut impl AppContext,
 ) -> InstallationJob {
     let key = target.key();
@@ -51,9 +53,10 @@ pub(crate) fn start(
     let task_paths = paths.clone();
     let task_directory = directory.clone();
     let task = cx.background_spawn(async move {
-        installation::install(&task_paths, &task_directory, target, options, |stage| {
-            report_progress(&progress, stage);
-        })
+        InstallRequest::new(&task_paths, target, options, &observation.events)
+            .with_retry(observation.retry)
+            .with_profile(observation.profile.as_deref())
+            .install(&task_directory, |stage| report_progress(&progress, stage))
     });
     InstallationJob {
         key,
@@ -63,6 +66,22 @@ pub(crate) fn start(
         game_root,
         updates,
         task,
+    }
+}
+
+pub(crate) struct InstallObservation {
+    events: DesktopEvents,
+    profile: Option<String>,
+    retry: bool,
+}
+
+impl InstallObservation {
+    pub(crate) fn new(events: DesktopEvents, profile: Option<String>, retry: bool) -> Self {
+        Self {
+            events,
+            profile,
+            retry,
+        }
     }
 }
 

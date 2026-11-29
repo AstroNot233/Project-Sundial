@@ -134,6 +134,8 @@ pub use crate::installer_client::install;
 #[derive(Deserialize, Serialize)]
 pub enum Reply {
     Progress(Progress),
+    RetryingAfterJava,
+    Cancelled,
     Download {
         callback: u64,
         file: File,
@@ -144,4 +146,12 @@ pub enum Reply {
         executable: NativePath,
     },
     Resolved(String),
+}
+
+/// Reports safe installation observations from the worker and host.
+#[derive(Clone, Copy)]
+pub enum Update {
+    Progress(Progress),
+    RetryingAfterJava,
+    Cancelled,
 }

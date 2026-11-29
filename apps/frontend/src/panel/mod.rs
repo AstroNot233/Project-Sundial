@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::sources::{DownloadOptions, fallen_proxy};
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::network_spi::ServiceHost;
@@ -38,6 +39,7 @@ const DEFAULT_PLAYER: &str = "Player";
 pub(crate) struct RootView {
     page: shell::Page,
     sidebar_collapsed: bool,
+    events: DesktopEvents,
     paths: Option<DataDir>,
     notice: Option<String>,
     settings: Option<SettingsData>,
@@ -66,13 +68,12 @@ pub(crate) struct RootView {
 
 impl RootView {
     pub(crate) fn new(startup: Startup, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let Startup { palette: _, loaded } = startup;
-        let root_text = Self::data_root_text(loaded.paths.as_ref());
-        let root_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr(cx, "settings.data-directory.label"))
-                .default_value(root_text)
-        });
+        let Startup {
+            palette: _,
+            loaded,
+            events,
+        } = startup;
+        let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(
             loaded.paths.is_some(),
@@ -93,11 +94,13 @@ impl RootView {
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
         let content_debug = cx.new(|cx| ContentDebug::new(window, cx));
         let download_sources = Self::new_download_sources(loaded.settings.as_ref(), window, cx);
-        let accounts = Self::new_accounts(&loaded, player_input.clone(), window, cx);
+        let accounts =
+            Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);
         let java = Self::new_java_panel(loaded.paths.clone(), cx);
         let mut view = Self {
             page: shell::Page::Home,
             sidebar_collapsed: false,
+            events,
             discover: cx.new(|cx| Discover::new(loaded.paths.clone(), window, cx)),
             paths: loaded.paths,
             notice: loaded.notice,
@@ -134,9 +137,23 @@ impl RootView {
         })
     }
 
+    fn new_root_input(
+        paths: Option<&DataDir>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<InputState> {
+        let root_text = Self::data_root_text(paths);
+        cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr(cx, "settings.data-directory.label"))
+                .default_value(root_text)
+        })
+    }
+
     fn new_accounts(
         loaded: &Loaded,
         player_input: Entity<InputState>,
+        events: DesktopEvents,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<accounts::AccountsPanel> {
@@ -145,6 +162,7 @@ impl RootView {
                 loaded.paths.as_ref(),
                 player_input,
                 loaded.settings.as_ref(),
+                events,
                 window,
                 cx,
             )
@@ -414,7 +432,10 @@ impl RootView {
         let options = axlauncher_core::desktop::sources::DownloadOptions::from_settings(
             self.settings.as_ref(),
         );
-        view.update(cx, |view, cx| view.install(paths, options, window, cx));
+        let events = self.events.clone();
+        view.update(cx, |view, cx| {
+            view.install(paths, options, events, window, cx)
+        });
     }
 
     fn record_modpack(
