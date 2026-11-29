@@ -5,7 +5,6 @@
 
 use axlauncher_core::desktop::{catalog, sources::DownloadOptions};
 use axlauncher_core::install::vanilla::MinecraftCatalog;
-use axlauncher_core::mc_version::{JavaVersionKind, classify_java};
 use axlauncher_core::spi::{LoaderKind, LoaderVersion};
 use axlauncher_core::state::profile::Game;
 use axlauncher_ui::component::IndexPath;
@@ -14,6 +13,9 @@ use axlauncher_ui::{
     SearchableVec, SelectEvent, SelectItem, SelectState, SharedString, WeakEntity, Window,
 };
 
+use crate::i18n::language;
+
+mod minecraft;
 mod view;
 
 const AUTOMATIC: &str = "";
@@ -107,6 +109,7 @@ pub(super) struct ProfileCreation {
     manual_build: Entity<InputState>,
     manual: bool,
     minecraft_status: CatalogStatus,
+    minecraft_catalog: Option<MinecraftCatalog>,
     loader_catalog: LoaderCatalog,
     enabled: bool,
     options: DownloadOptions,
@@ -152,6 +155,7 @@ impl ProfileCreation {
             manual_build,
             manual: false,
             minecraft_status: CatalogStatus::Idle,
+            minecraft_catalog: None,
             loader_catalog: LoaderCatalog::default(),
             enabled,
             options,
@@ -243,13 +247,25 @@ impl ProfileCreation {
             Ok(catalog) if catalog.is_empty() => CatalogStatus::Empty,
             Ok(catalog) => {
                 let entered = self.manual_game.read(cx).value();
-                let (items, selected) = minecraft_picker_items(&catalog, &entered);
+                let selected = minecraft::initial_value(&catalog, &entered);
+                let items = minecraft::choices(&catalog, language(cx));
                 set_picker(&self.minecraft, items, &selected, window, cx);
+                self.minecraft_catalog = Some(catalog);
                 CatalogStatus::Ready
             }
             Err(error) => CatalogStatus::Failed(error),
         };
         self.load_loader_versions(window, cx);
+    }
+
+    pub(super) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
+        let Some(catalog) = &self.minecraft_catalog else {
+            return;
+        };
+        let items = minecraft::choices(catalog, language(cx));
+        self.minecraft.update(cx, |picker, cx| {
+            picker.set_items(items, window, cx);
+        });
     }
 
     fn profile_version_changed(
@@ -410,35 +426,6 @@ fn copy_selection(
 fn nonempty(value: &str) -> Option<&str> {
     let value = value.trim();
     (!value.is_empty()).then_some(value)
-}
-
-fn minecraft_picker_items(
-    catalog: &MinecraftCatalog,
-    entered: &str,
-) -> (SearchableVec<Choice>, SharedString) {
-    let selected = nonempty(entered).unwrap_or_else(|| catalog.latest_release());
-    let items = SearchableVec::new(
-        catalog
-            .entries()
-            .map(|(id, manifest_type)| {
-                let category = minecraft_category(id, manifest_type);
-                Choice::new(id.to_owned(), format!("{id} · {category}"))
-            })
-            .collect::<Vec<_>>(),
-    );
-    (items, SharedString::from(selected.to_owned()))
-}
-
-fn minecraft_category(id: &str, manifest_type: &str) -> &'static str {
-    match classify_java(id, Some(manifest_type)).map(|version| version.kind()) {
-        Some(JavaVersionKind::Release) => "Release",
-        Some(JavaVersionKind::Snapshot) => "Snapshot",
-        Some(JavaVersionKind::PreRelease) => "Pre-release",
-        Some(JavaVersionKind::ReleaseCandidate) => "Release candidate",
-        Some(JavaVersionKind::OldBeta) => "Old beta",
-        Some(JavaVersionKind::OldAlpha) => "Old alpha",
-        None => "Other",
-    }
 }
 
 fn loader_choices() -> SearchableVec<Choice> {

@@ -5,8 +5,8 @@ use axlauncher_core::state::{LauncherLanguage, SettingsData, SettingsOrigin, upd
 use axlauncher_core::storage::DataPath;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, Context, Entity, IndexPath, IntoElement, Label, Select, SelectEvent,
-    SelectItem, SelectState, SharedString, Window, rems, v_flex,
+    App, Context, Entity, IndexPath, IntoElement, Label, Select, SelectEvent, SelectItem,
+    SelectState, SharedString, Window, rems, v_flex,
 };
 
 use crate::i18n::{interpolate, language, set_language, tr};
@@ -68,17 +68,14 @@ impl RootView {
 
     pub(super) fn render_language_picker(&self, cx: &App) -> impl IntoElement + use<> {
         let label = tr(cx, "settings.launcher-language.label");
-        v_flex()
-            .gap_1()
-            .child(Label::new(label).text_sm())
-            .child(
-                Select::new(&self.language_picker)
-                    .id("launcher-language")
-                    .accessibility_label(label)
-                    .w_48()
-                    .menu_width(rems(12.))
-                    .disabled(self.settings_readonly()),
-            )
+        v_flex().gap_1().child(Label::new(label).text_sm()).child(
+            Select::new(&self.language_picker)
+                .id("launcher-language")
+                .accessibility_label(label)
+                .w_48()
+                .menu_width(rems(12.))
+                .disabled(self.settings_readonly()),
+        )
     }
 
     fn save_launcher_language(
@@ -157,6 +154,9 @@ impl RootView {
         });
         self.environment.refresh_language(window, cx);
         self.download_sources.refresh_language(window, cx);
+        self.profile_creation.update(cx, |form, cx| {
+            form.refresh_language(window, cx);
+        });
     }
 
     fn sync_language_picker(&self, selected: LauncherLanguage, window: &mut Window, cx: &mut App) {
