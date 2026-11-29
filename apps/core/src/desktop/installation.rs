@@ -193,7 +193,7 @@ impl InstallRequest {
         let result = finish(installed);
         let outcome = if result.is_ok() {
             InstallOutcome::Ready
-        } else if self.cancellation.is_pending() || observation.was_cancelled() {
+        } else if !self.cancellation.is_pending() || observation.was_cancelled() {
             InstallOutcome::Canceled
         } else {
             InstallOutcome::Failed

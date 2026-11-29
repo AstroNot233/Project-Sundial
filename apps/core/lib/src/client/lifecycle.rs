@@ -1,6 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 /// The embedded service an observation belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,7 +71,7 @@ pub trait LifecycleObserver: Send + Sync {
     fn observe(&self, lifecycle: WorkerLifecycle);
 }
 
-static OBSERVERS: Mutex<Vec<(u64, Weak<dyn LifecycleObserver>)>> = Mutex::new(Vec::new());
+static OBSERVERS: Mutex<Vec<(u64, Arc<dyn LifecycleObserver>)>> = Mutex::new(Vec::new());
 static NEXT_OBSERVER: AtomicU64 = AtomicU64::new(1);
 static NEXT_WORKER: AtomicU64 = AtomicU64::new(1);
 
@@ -104,7 +104,7 @@ pub fn subscribe_lifecycle(observer: Arc<dyn LifecycleObserver>) -> LifecycleSub
     OBSERVERS
         .lock()
         .expect("worker lifecycle observers")
-        .push((id, Arc::downgrade(&observer)));
+        .push((id, observer));
     LifecycleSubscription { id: Some(id) }
 }
 
@@ -120,11 +120,10 @@ pub(crate) struct WorkerSlot {
 
 pub(crate) fn publish_lifecycle(kind: WorkerKind, worker: u64, state: WorkerState) {
     let observers: Vec<_> = {
-        let mut observers = OBSERVERS.lock().expect("worker lifecycle observers");
-        observers.retain(|(_, observer)| observer.strong_count() != 0);
+        let observers = OBSERVERS.lock().expect("worker lifecycle observers");
         observers
             .iter()
-            .filter_map(|(_, observer)| observer.upgrade())
+            .map(|(_, observer)| Arc::clone(observer))
             .collect()
     };
     let lifecycle = WorkerLifecycle {

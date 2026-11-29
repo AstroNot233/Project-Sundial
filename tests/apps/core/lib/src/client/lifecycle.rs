@@ -52,7 +52,7 @@ fn lifecycle_states_are_monotonic() {
 }
 
 #[derive(Default)]
-struct Capture(Mutex<Vec<WorkerLifecycle>>);
+struct Capture(Arc<Mutex<Vec<WorkerLifecycle>>>);
 
 impl LifecycleObserver for Capture {
     fn observe(&self, lifecycle: WorkerLifecycle) {
@@ -62,13 +62,13 @@ impl LifecycleObserver for Capture {
 
 #[test]
 fn closing_a_subscription_stops_host_observations() {
-    let capture = Arc::new(Capture::default());
-    let mut subscription = subscribe_lifecycle(capture.clone());
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let mut subscription = subscribe_lifecycle(Arc::new(Capture(observed.clone())));
     publish_lifecycle(WorkerKind::Modrinth, 5, WorkerState::Ready);
     subscription.close();
     publish_lifecycle(WorkerKind::Modrinth, 5, WorkerState::Idle);
     assert_eq!(
-        *capture.0.lock().unwrap(),
+        *observed.lock().unwrap(),
         [WorkerLifecycle {
             kind: WorkerKind::Modrinth,
             worker: 5,
