@@ -282,12 +282,14 @@ impl RootView {
         });
         match saved {
             Ok(data) => {
+                let launcher_language = data.launcher_language();
                 self.game_language
                     .set_value(data.default_game_language.clone(), window, cx);
                 self.theme = data.theme;
                 palette_for(self.theme).apply(cx);
                 self.set_settings(Some(data), cx);
                 self.origin = Some(SettingsOrigin::Stored);
+                self.apply_launcher_language(launcher_language, window, cx);
                 self.reload_sources(window, cx);
                 self.environment_feedback.show_saved(cx);
                 self.activity.success("Saved settings");
