@@ -43,8 +43,8 @@ export function requireTrue(condition: boolean, message: string): void {
   }
 }
 
-/// The package formats name the architecture differently: Debian says `amd64`,
-/// RPM and AppImage say `x86_64`, and both say `aarch64`/`arm64` the same way.
+/// Each format has its own name for the machine: Debian says `amd64` and
+/// `arm64`, RPM and AppImage say `x86_64` and `aarch64`.
 export type Architecture = "x86_64" | "aarch64";
 
 /// The ELF header carries the machine at a fixed offset, so the artifact names

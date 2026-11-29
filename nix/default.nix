@@ -45,7 +45,7 @@ let
   };
   checks = import ./checks.nix {
     legacy = legacy.binary;
-    inherit pkgs;
+    inherit pkgs target;
     inherit (common) glibcFloor;
   };
 in

@@ -98,9 +98,13 @@ jobs:
           tar --zstd -xf artifacts/portable.tar.zst -C portable
           node packaging/linux/package-appimage.ts portable dist
 
+      - name: Check the packages
+        # `if-no-files-found` only fires when nothing matched, so name the three
+        # formats here: a missing one has to fail rather than shrink the release.
+        run: ls dist/*.deb dist/*.rpm dist/*.AppImage
+
       - name: Upload the packages
-        # Named one by one, and a missing format fails the job: an artifact that
-        # silently holds two of the three is what a release would ship.
+        # Named one by one so a stray file in dist/ cannot ride along.
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: axlauncher-${{ inputs.arch }}-packages

@@ -6,9 +6,6 @@
 # `flake.nix` is this set of keys, so the two cannot disagree.
 {
   "x86_64-linux" = {
-    architecture = "x86_64";
-    # Debian spells the two architectures differently from everyone else.
-    debianArchitecture = "amd64";
     # A distribution installs the loader at this name and at this path.
     loaderName = "ld-linux-x86-64.so.2";
     interpreter = "/lib64/ld-linux-x86-64.so.2";
@@ -17,8 +14,6 @@
   };
 
   "aarch64-linux" = {
-    architecture = "aarch64";
-    debianArchitecture = "arm64";
     loaderName = "ld-linux-aarch64.so.1";
     interpreter = "/lib/ld-linux-aarch64.so.1";
     cargoTarget = "AARCH64_UNKNOWN_LINUX_GNU";
