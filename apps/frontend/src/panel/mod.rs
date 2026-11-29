@@ -15,6 +15,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
 
 use crate::content_debug::ContentDebug;
+use crate::discover::Discover;
 use crate::i18n::tr;
 use crate::installations::Installation;
 use crate::launches::Launch;
@@ -51,6 +52,7 @@ pub(crate) struct RootView {
     modpack: Entity<ModpackImport>,
     download_debug: Entity<download_debug::DownloadDebug>,
     content_debug: Entity<ContentDebug>,
+    discover: Entity<Discover>,
     download_sources: service_sources::DownloadSources,
     inspection: instances::launch::Inspection,
     memory_edits: memory_edits::MemoryEdits,
@@ -96,6 +98,7 @@ impl RootView {
         let mut view = Self {
             page: shell::Page::Home,
             sidebar_collapsed: false,
+            discover: cx.new(|cx| Discover::new(loaded.paths.clone(), window, cx)),
             paths: loaded.paths,
             notice: loaded.notice,
             settings: loaded.settings,
@@ -342,6 +345,8 @@ impl RootView {
         let same_instances = previous.map(|paths| paths.path(DataPath::Profiles))
             == current.map(|paths| paths.path(DataPath::Profiles));
         self.paths = loaded.paths;
+        self.discover
+            .update(cx, |view, cx| view.set_paths(self.paths.clone(), cx));
         self.modpack
             .update(cx, |view, cx| view.set_enabled(self.paths.is_some(), cx));
         let language = loaded

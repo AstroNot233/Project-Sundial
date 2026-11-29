@@ -274,6 +274,11 @@ pub struct Page<T> {
 }
 
 impl<T> Page<T> {
+    /// The results from this page in provider order.
+    pub fn into_items(self) -> Vec<T> {
+        self.items
+    }
+
     pub fn total_count(&self) -> u32 {
         self.pagination.total_count
     }

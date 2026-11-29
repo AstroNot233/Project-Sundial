@@ -34,6 +34,7 @@ axlauncher_state = { workspace = true }
 axlauncher_storage = { workspace = true }
 axlauncher_telemetry = { workspace = true }
 axlauncher_worker = { workspace = true }
+hex = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 url = { workspace = true }
 

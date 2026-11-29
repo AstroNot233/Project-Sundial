@@ -22,6 +22,7 @@ const MAX_VISIBLE_INSTALLATIONS: usize = 8;
 pub(super) enum Page {
     Home,
     Instances,
+    Discover,
     Settings,
     Debug,
 }
@@ -31,6 +32,7 @@ impl Page {
         match self {
             Self::Home => tr(cx, "navigation.home"),
             Self::Instances => tr(cx, "navigation.instances"),
+            Self::Discover => tr(cx, "navigation.discover"),
             Self::Settings => tr(cx, "navigation.settings"),
             Self::Debug => tr(cx, "navigation.debug"),
         }
@@ -40,6 +42,7 @@ impl Page {
         match self {
             Self::Home => IconName::LayoutDashboard,
             Self::Instances => IconName::Folder,
+            Self::Discover => IconName::Globe,
             Self::Settings => IconName::Settings,
             Self::Debug => IconName::SquareTerminal,
         }
@@ -76,7 +79,8 @@ impl RootView {
                     .gap_1()
                     .child(toggle)
                     .child(self.navigation_button(Page::Home, cx))
-                    .child(self.navigation_button(Page::Instances, cx)),
+                    .child(self.navigation_button(Page::Instances, cx))
+                    .child(self.navigation_button(Page::Discover, cx)),
             )
             .footer(
                 v_flex()
@@ -137,6 +141,7 @@ impl RootView {
         match self.page {
             Page::Home => vec![self.accounts.clone().into_any_element()],
             Page::Instances => vec![self.render_instances(cx)],
+            Page::Discover => vec![self.discover.clone().into_any_element()],
             Page::Settings => vec![
                 self.render_environment(self.render_language_picker(cx), cx),
                 self.render_memory(cx),

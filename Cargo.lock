@@ -682,6 +682,7 @@ dependencies = [
  "axlauncher_storage",
  "axlauncher_telemetry",
  "axlauncher_worker",
+ "hex",
  "tempfile",
  "tokio",
  "url",

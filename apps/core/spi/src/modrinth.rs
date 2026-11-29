@@ -228,6 +228,11 @@ pub struct SearchPage {
 }
 
 impl SearchPage {
+    /// The search hits from this page in provider order.
+    pub fn into_hits(self) -> Vec<ProjectHit> {
+        self.hits
+    }
+
     /// The offset after the returned hits, if the catalog has more results.
     pub fn next_offset(&self) -> Option<u32> {
         let count = u32::try_from(self.hits.len()).ok()?;

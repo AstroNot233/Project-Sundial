@@ -6,6 +6,7 @@
 use std::future::Future;
 
 pub mod catalog;
+pub mod content_catalog;
 pub mod curseforge;
 pub mod installation;
 pub mod instance_settings;

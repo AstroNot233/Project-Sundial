@@ -21,6 +21,7 @@ use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOption
 use crate::i18n::tr;
 
 mod content_debug;
+mod discover;
 mod file_picker;
 mod i18n;
 mod installation_progress;
@@ -28,6 +29,7 @@ mod installations;
 mod launches;
 mod modpacks;
 mod panel;
+mod project_content;
 
 use panel::RootView;
 
