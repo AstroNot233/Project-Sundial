@@ -14,6 +14,7 @@ let
       # apps/ui embeds the window icon with include_bytes!.
       ../packaging/icons
       ../apps/ui/content-render/assets
+      ../apps/frontend/locales
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml") ../.)
       (lib.fileset.fileFilter (file: file.hasExt "rs") ../.)
     ];
