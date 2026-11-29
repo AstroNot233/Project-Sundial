@@ -1,4 +1,4 @@
-use axlauncher_worker::modrinth::{
+use axlauncher_spi::modrinth::{
     CatalogError, Operation, Payload, Search, SearchMethod, VersionFilters, VersionType,
 };
 use serde::Serialize;

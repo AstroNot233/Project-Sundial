@@ -3,7 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use axlauncher_worker::modrinth::{
+use axlauncher_spi::modrinth::{
     Payload, ProjectKey, ProjectVersions, Search, VersionFilters, VersionType,
 };
 
@@ -11,7 +11,7 @@ use super::{Catalog, CatalogError, MetadataHttp, Operation, USER_AGENT, Url};
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 
-#[path = "catalog/coverage.rs"]
+#[path = "modrinth/coverage.rs"]
 mod coverage;
 
 #[tokio::test]
@@ -30,12 +30,13 @@ async fn searches_with_encoded_parameters_and_returns_typed_public_hits() {
             Search::new("snow + ice & 雪", 20, 10).unwrap(),
         ))
         .await;
+    let result = reply.into_parts().1.unwrap();
     assert!(
-        !serde_json::to_string(&reply)
+        !serde_json::to_string(&result)
             .unwrap()
             .contains("not-part-of-the-catalog")
     );
-    let Payload::Search(page) = reply.into_parts().1.unwrap() else {
+    let Payload::Search(page) = result else {
         panic!("expected a search page");
     };
     assert_eq!((page.offset, page.limit, page.total_hits), (20, 10, 42));
@@ -210,7 +211,7 @@ fn mock(response: String, delay: Duration, timeout: Duration) -> (Catalog, JoinH
     listener.set_nonblocking(true).unwrap();
     let catalog = Catalog {
         origin: Url::parse(&format!("http://{}/v2/", listener.local_addr().unwrap())).unwrap(),
-        http: std::cell::OnceCell::new(),
+        http: std::sync::OnceLock::new(),
     };
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())

@@ -17,6 +17,7 @@ void test("a system crate maps to its module", () => {
     "resources",
   ]);
   assert.deepEqual(modulesForPaths(["apps/core/content/src/lib.rs"]), ["content"]);
+  assert.deepEqual(modulesForPaths(["apps/content_catalog/src/modrinth.rs"]), ["content"]);
 });
 
 void test("the aggregator maps to domain", () => {

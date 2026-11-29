@@ -164,7 +164,7 @@ fn gets_mods_files_download_urls_html_and_categories() {
 }
 
 #[test]
-fn importer_batches_mod_and_file_ids_at_bounded_sizes() {
+fn catalog_batches_mod_and_file_ids_at_bounded_sizes() {
     let mods: Vec<_> = (1..=11).collect();
     let files: Vec<_> = (1..=26).collect();
     let batch = |endpoint: &str, field: &str, ids: &[u32]| Exchange {

@@ -2,11 +2,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use axlauncher_content::curseforge::Catalog;
+use axlauncher_content_catalog::curseforge::Catalog;
 use axlauncher_network::auth::AuthHttp;
 use axlauncher_network_spi::auth::{ApiKey, AuthNetwork, TransportError};
 
-pub use axlauncher_content::curseforge::{Category, Page, PageRequest, Search};
+pub use axlauncher_content_catalog::curseforge::{Category, Page, PageRequest, Search};
 pub use axlauncher_spi::curseforge::{CatalogError, File, Mod, ModpackCatalog};
 
 static CATALOG: Mutex<Option<Arc<Catalog<AuthHttp>>>> = Mutex::new(None);
@@ -43,6 +43,11 @@ impl DesktopCurseForge {
         catalog()?.get_mod(mod_id).await
     }
 
+    /// Looks up projects by ID in bounded batches.
+    pub async fn get_mods(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError> {
+        catalog()?.get_mods(ids).await
+    }
+
     pub async fn list_files(
         &self,
         mod_id: u32,
@@ -53,6 +58,11 @@ impl DesktopCurseForge {
 
     pub async fn get_file(&self, mod_id: u32, file_id: u32) -> Result<File, CatalogError> {
         catalog()?.get_file(mod_id, file_id).await
+    }
+
+    /// Looks up files by ID in bounded batches.
+    pub async fn get_files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError> {
+        catalog()?.get_files(ids).await
     }
 
     pub async fn download_url(
@@ -80,10 +90,10 @@ impl DesktopCurseForge {
 
 impl ModpackCatalog for DesktopCurseForge {
     async fn get_mods(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError> {
-        catalog()?.get_mods(ids).await
+        DesktopCurseForge::get_mods(self, ids).await
     }
 
     async fn get_files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError> {
-        catalog()?.get_files(ids).await
+        DesktopCurseForge::get_files(self, ids).await
     }
 }

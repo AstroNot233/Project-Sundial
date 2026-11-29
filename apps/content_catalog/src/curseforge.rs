@@ -4,11 +4,12 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axlauncher_network_spi::auth::{ApiKey, AuthNetwork, Body, Request, TransportError};
-use axlauncher_spi::curseforge::{CatalogError, File, MINECRAFT_GAME_ID, Mod, ModpackCatalog};
+use axlauncher_spi::curseforge::MINECRAFT_GAME_ID;
 use serde::{Deserialize, de::DeserializeOwned};
 use url::Url;
 
 mod query;
+pub use axlauncher_spi::curseforge::{CatalogError, File, FileHash, Links, Mod};
 pub use query::{Category, Page, PageRequest, Search};
 
 const API_ROOT: &str = "https://api.curseforge.com/v1";
@@ -49,6 +50,11 @@ impl<N: AuthNetwork> Catalog<N> {
         self.get(&mod_path(mod_id)?).await
     }
 
+    /// Looks up projects by ID in bounded batches.
+    pub async fn get_mods(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError> {
+        self.batch("/mods", "modIds", ids, MOD_BATCH_LIMIT).await
+    }
+
     pub async fn list_files(
         &self,
         mod_id: u32,
@@ -61,6 +67,12 @@ impl<N: AuthNetwork> Catalog<N> {
 
     pub async fn get_file(&self, mod_id: u32, file_id: u32) -> Result<File, CatalogError> {
         self.get(&file_path(mod_id, file_id)?).await
+    }
+
+    /// Looks up files by ID in bounded batches.
+    pub async fn get_files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError> {
+        self.batch("/mods/files", "fileIds", ids, FILE_BATCH_LIMIT)
+            .await
     }
 
     pub async fn download_url(
@@ -189,17 +201,6 @@ impl<N: AuthNetwork> Catalog<N> {
     }
 }
 
-impl<N: AuthNetwork> ModpackCatalog for Catalog<N> {
-    async fn get_mods(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError> {
-        self.batch("/mods", "modIds", ids, MOD_BATCH_LIMIT).await
-    }
-
-    async fn get_files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError> {
-        self.batch("/mods/files", "fileIds", ids, FILE_BATCH_LIMIT)
-            .await
-    }
-}
-
 #[derive(Deserialize)]
 struct Envelope<T> {
     data: T,
@@ -235,5 +236,5 @@ fn transport_error(error: TransportError) -> CatalogError {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/apps/core/content/src/curseforge.rs"]
+#[path = "../../../tests/apps/content_catalog/src/curseforge.rs"]
 mod tests;

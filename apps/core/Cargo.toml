@@ -16,6 +16,7 @@ ignored = ["axlauncher_modpack", "tempfile", "zip"]
 
 [dependencies]
 axlauncher_content = { workspace = true }
+axlauncher_content_catalog = { workspace = true }
 axlauncher_domain = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_install = { workspace = true }

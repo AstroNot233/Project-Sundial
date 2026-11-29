@@ -1,11 +1,12 @@
-use std::cell::OnceCell;
+//! Anonymous lookups against the public Modrinth API.
+
+use std::sync::OnceLock;
 
 use axlauncher_network::metadata::{MetadataError, MetadataHttp};
-use axlauncher_worker::modrinth::{CatalogError, Operation, Reply};
 use url::Url;
 
-#[path = "routes.rs"]
 mod routes;
+pub use axlauncher_spi::modrinth::*;
 
 const API_ORIGIN: &str = "https://api.modrinth.com/";
 const USER_AGENT: &str = concat!(
@@ -14,27 +15,44 @@ const USER_AGENT: &str = concat!(
     " (https://github.com/Axolotl-Launcher/Project-Sundial)"
 );
 
-pub(super) struct Catalog {
+/// Uses a bounded, credential-free HTTP client for typed catalog lookups.
+pub struct Catalog {
     origin: Url,
-    http: OnceCell<Result<MetadataHttp, MetadataError>>,
+    http: OnceLock<Result<MetadataHttp, MetadataError>>,
+}
+
+/// A lookup result and the server's cooldown hint for later requests.
+pub struct CatalogResponse {
+    cooldown_seconds: Option<u32>,
+    result: Result<Payload, CatalogError>,
+}
+
+impl CatalogResponse {
+    pub fn into_parts(self) -> (Option<u32>, Result<Payload, CatalogError>) {
+        (self.cooldown_seconds, self.result)
+    }
 }
 
 impl Catalog {
-    pub(super) fn desktop() -> Self {
+    /// The official API client initializes its HTTP transport on the first valid lookup.
+    pub fn public() -> Self {
         Self {
             origin: Url::parse(API_ORIGIN).expect("Modrinth catalog origin"),
-            http: OnceCell::new(),
+            http: OnceLock::new(),
         }
     }
 
-    pub(super) async fn lookup(&self, operation: Operation) -> Reply {
-        match self.fetch(&operation).await {
-            Ok(reply) => reply,
-            Err(error) => Reply::new(None, Err(error)),
-        }
+    /// Runs a public lookup and reports any cooldown the caller should honor.
+    pub async fn lookup(&self, operation: Operation) -> CatalogResponse {
+        self.fetch(&operation)
+            .await
+            .unwrap_or_else(|error| CatalogResponse {
+                cooldown_seconds: None,
+                result: Err(error),
+            })
     }
 
-    async fn fetch(&self, operation: &Operation) -> Result<Reply, CatalogError> {
+    async fn fetch(&self, operation: &Operation) -> Result<CatalogResponse, CatalogError> {
         operation.validate()?;
         let request = routes::lookup(&self.origin, operation)?;
         let http = self
@@ -47,12 +65,12 @@ impl Catalog {
             .send(method, target.clone(), format.accept())
             .await
             .map_err(|error| classify(error, None))?;
-        Ok(Reply::new(
-            delay,
-            result
+        Ok(CatalogResponse {
+            cooldown_seconds: delay,
+            result: result
                 .map_err(|error| classify(error, delay))
                 .and_then(|response| format.decode(&target, response)),
-        ))
+        })
     }
 }
 
@@ -71,5 +89,5 @@ fn classify(error: MetadataError, delay: Option<u32>) -> CatalogError {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/lib/modrinth/src/catalog.rs"]
+#[path = "../../../tests/apps/content_catalog/src/modrinth.rs"]
 mod tests;

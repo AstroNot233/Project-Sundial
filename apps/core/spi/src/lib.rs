@@ -15,6 +15,7 @@ pub mod credentials;
 pub mod curseforge;
 pub mod desktop;
 pub mod mc_version;
+pub mod modrinth;
 
 pub use axlauncher_domain::Id;
 

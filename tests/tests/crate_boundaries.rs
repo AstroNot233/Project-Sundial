@@ -60,6 +60,7 @@ fn provider_contract(package: &str) -> bool {
 
 fn core_system(package: &str, directory: &Path) -> bool {
     package == "axlauncher_worker"
+        || package == "axlauncher_content_catalog"
         || provider_contract(package)
         || directory.parent() == Some(Path::new("apps/core"))
         || (matches!(package, "axlauncher_mod_metadata" | "axlauncher_resources")
@@ -79,7 +80,16 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
             dependency,
             "axlauncher_launch" | "axlauncher_storage" | "axlauncher_worker"
         ),
-        "axlauncher_modrinth" => matches!(dependency, "axlauncher_network" | "axlauncher_worker"),
+        "axlauncher_content_catalog" => matches!(
+            dependency,
+            "axlauncher_network" | "axlauncher_network_spi" | "axlauncher_spi"
+        ),
+        "axlauncher_modrinth" => {
+            matches!(
+                dependency,
+                "axlauncher_content_catalog" | "axlauncher_worker"
+            )
+        }
         "axlauncher_storage" => {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }

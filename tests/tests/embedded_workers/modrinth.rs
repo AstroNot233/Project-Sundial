@@ -1,4 +1,5 @@
-use axlauncher_worker::modrinth::{CatalogError, Command, Reply};
+use axlauncher_spi::modrinth::CatalogError;
+use axlauncher_worker::modrinth::{Command, Reply};
 use axlauncher_worker::{Event, Request, Service};
 use serde_json::json;
 

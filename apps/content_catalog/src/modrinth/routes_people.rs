@@ -1,4 +1,4 @@
-use axlauncher_worker::modrinth::{CatalogError, Operation, Payload};
+use axlauncher_spi::modrinth::{CatalogError, Operation, Payload};
 use serde::Serialize;
 use url::Url;
 

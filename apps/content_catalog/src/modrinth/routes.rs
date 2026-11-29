@@ -1,5 +1,5 @@
 use axlauncher_network::metadata::{MetadataMethod, MetadataResponse};
-use axlauncher_worker::modrinth::{CatalogError, Operation, Payload, Redirect};
+use axlauncher_spi::modrinth::{CatalogError, Operation, Payload, Redirect};
 use serde::{Serialize, de::DeserializeOwned};
 use url::Url;
 
@@ -146,9 +146,9 @@ fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, CatalogError> {
 
 macro_rules! get {
     ($origin:expr, [$($segments:expr),+], $payload:ident) => {
-        $crate::catalog::routes::Route::get(
-            $crate::catalog::routes::path($origin, &[$($segments),+]),
-            |body| $crate::catalog::routes::parse(body).map(axlauncher_worker::modrinth::Payload::$payload),
+        $crate::modrinth::routes::Route::get(
+            $crate::modrinth::routes::path($origin, &[$($segments),+]),
+            |body| $crate::modrinth::routes::parse(body).map(axlauncher_spi::modrinth::Payload::$payload),
         )
     };
 }

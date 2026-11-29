@@ -1,0 +1,10 @@
+{
+  "name": "@axlauncher/content-catalog",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "cargo build --locked -p axlauncher_content_catalog",
+    "lint": "cargo clippy --locked -p axlauncher_content_catalog --all-targets -- -D warnings",
+    "test": "cargo test --locked -p axlauncher_content_catalog"
+  }
+}

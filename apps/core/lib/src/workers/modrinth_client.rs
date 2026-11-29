@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use axlauncher_spi::modrinth::*;
 use axlauncher_storage::{DataDir, DataPath};
 
-use crate::modrinth::*;
+use super::{Command, Reply};
 use crate::{Event, Image, Lease, Service};
 
 type Worker = Arc<Service<Reply>>;

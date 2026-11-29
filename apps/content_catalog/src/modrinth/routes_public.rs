@@ -1,5 +1,5 @@
 use axlauncher_network::metadata::MetadataMethod;
-use axlauncher_worker::modrinth::{
+use axlauncher_spi::modrinth::{
     CatalogError, ForgeLoader, HashAlgorithm, MavenCoordinate, MavenResult, Operation, Payload,
     RevenueRange, Tags,
 };

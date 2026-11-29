@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use axlauncher_worker::modrinth::*;
+use axlauncher_spi::modrinth::*;
 
 use super::{TIMEOUT, mock, response};
 
@@ -10,14 +10,8 @@ const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
 const CDN: &str = "https://cdn.modrinth.com/data/AABBCCDD/versions/IIJJKKLL/demo.jar";
 
 macro_rules! covered {
-    ($client:ident, $route:expr, $operation:expr, $payload:ident, redirect) => {{
-        let _ = DesktopModrinth::$client;
-        verify($route, $operation, stringify!($payload), moved()).await
-    }};
-    ($client:ident, $route:expr, $operation:expr, $payload:ident, $body:expr) => {{
-        let _ = DesktopModrinth::$client;
-        verify($route, $operation, stringify!($payload), ok($body)).await
-    }};
+    ($route:expr, $operation:expr, $payload:ident, redirect) => {{ verify($route, $operation, stringify!($payload), moved()).await }};
+    ($route:expr, $operation:expr, $payload:ident, $body:expr) => {{ verify($route, $operation, stringify!($payload), ok($body)).await }};
 }
 
 #[path = "coverage_people.rs"]
@@ -32,7 +26,6 @@ async fn catalog_routes() {
     let version = VersionId::new("IIJJKKLL").unwrap();
     let search = Search::new("", 0, 4).unwrap();
     covered!(
-        search,
         "GET /v2/search",
         Operation::Search(search.clone()),
         Search,
@@ -46,7 +39,6 @@ async fn catalog_routes() {
         value: "1.21.1".into(),
     }]];
     let request = covered!(
-        search,
         "POST /v3/search",
         Operation::Search(post),
         ModernSearch,
@@ -61,42 +53,36 @@ async fn catalog_routes() {
 
 async fn project_routes(project: &ProjectKey, projects: &Batch<ProjectKey>) {
     covered!(
-        get_project,
         "GET /v2/project/demo",
         Operation::Project(project.clone()),
         Project,
         PROJECT
     );
     covered!(
-        get_projects,
         "GET /v2/projects?ids=%5B%22demo%22%5D",
         Operation::Projects(projects.clone()),
         Projects,
         "[]"
     );
     covered!(
-        random_projects,
         "GET /v2/projects_random?count=2",
         Operation::RandomProjects(2),
         Projects,
         format!("[{PROJECT}]")
     );
     covered!(
-        check_project,
         "GET /v2/project/demo/check",
         Operation::CheckProject(project.clone()),
         ProjectCheck,
         r#"{"id":"AABBCCDD"}"#
     );
     covered!(
-        project_dependencies,
         "GET /v2/project/demo/dependencies",
         Operation::Dependencies(project.clone()),
         Dependencies,
         r#"{"projects":[],"versions":[]}"#
     );
     covered!(
-        project_disclosures,
         "GET /v3/project/demo/disclosures",
         Operation::Disclosures(project.clone()),
         Disclosures,
@@ -119,7 +105,6 @@ async fn content_resolution(project: &ProjectKey) {
         update_channel: Some(VersionType::Release),
     };
     let request = covered!(
-        resolve_content,
         "POST /v3/content/resolve",
         Operation::ResolveContent(query),
         Content,
@@ -142,7 +127,6 @@ async fn version_routes(project: ProjectKey, projects: Batch<ProjectKey>, versio
         filters: filters.clone(),
     };
     let request = covered!(
-        list_versions,
         "GET /v2/project/demo/version",
         Operation::Versions(query),
         Versions,
@@ -151,28 +135,24 @@ async fn version_routes(project: ProjectKey, projects: Batch<ProjectKey>, versio
     assert!(request.contains("limit=10&offset=20&include_changelog=false"));
     assert!(request.contains("loaders=%5B%22fabric%22%5D"));
     covered!(
-        get_version,
         "GET /v2/version/IIJJKKLL",
         Operation::Version(version.clone()),
         Version,
         VERSION
     );
     covered!(
-        get_project_version,
         "GET /v2/project/demo/version/1.0+client",
         Operation::ProjectVersion(project, VersionKey::new("1.0+client").unwrap()),
         Version,
         VERSION
     );
     covered!(
-        get_versions,
         "GET /v2/versions?ids=%5B%22IIJJKKLL%22%5D",
         Operation::BatchVersions(Batch::new(vec![version]).unwrap()),
         Versions,
         format!("[{VERSION}]")
     );
     covered!(
-        find_versions,
         "GET /v2/versions?project_ids=%5B%22demo%22%5D",
         Operation::FindVersions(VersionSearch { projects, filters }),
         Versions,
@@ -198,21 +178,18 @@ async fn hash_routes() {
     };
     let version_path = format!("GET /v2/version_file/{HASH}?algorithm=sha1");
     covered!(
-        version_by_hash,
         &version_path,
         Operation::FileVersion(hash.clone()),
         Version,
         VERSION
     );
     covered!(
-        file_location,
         &format!("GET /v2/version_file/{HASH}/download"),
         Operation::FileDownload(hash.clone()),
         Download,
         redirect
     );
     let request = covered!(
-        latest_version_by_hash,
         &format!("POST /v2/version_file/{HASH}/update"),
         Operation::FileUpdate(hash, filters.clone()),
         Version,
@@ -224,7 +201,6 @@ async fn hash_routes() {
 
 async fn hash_batches(batch: HashBatch, filters: UpdateFilters) {
     let request = covered!(
-        projects_by_hash,
         "POST /v2/version_file/project",
         Operation::ProjectsByHash(batch.clone()),
         ProjectsByHash,
@@ -232,7 +208,6 @@ async fn hash_batches(batch: HashBatch, filters: UpdateFilters) {
     );
     assert_eq!(post_body(&request)["hashes"][0], HASH);
     covered!(
-        versions_by_hash,
         "POST /v2/version_files",
         Operation::VersionsByHash(batch.clone()),
         VersionsByHash,
@@ -243,7 +218,6 @@ async fn hash_batches(batch: HashBatch, filters: UpdateFilters) {
         filters: filters.clone(),
     };
     let request = covered!(
-        latest_versions_by_hash,
         "POST /v2/version_files/update",
         Operation::UpdatesByHash(query.clone()),
         VersionsByHash,
@@ -251,7 +225,6 @@ async fn hash_batches(batch: HashBatch, filters: UpdateFilters) {
     );
     assert_eq!(post_body(&request)["game_versions"][0], "1.21.1");
     covered!(
-        all_matching_updates,
         "POST /v2/version_files/update_many",
         Operation::AllUpdatesByHash(query),
         UpdatesByHash,
@@ -266,7 +239,6 @@ async fn hash_batches(batch: HashBatch, filters: UpdateFilters) {
         .unwrap(),
     };
     let request = covered!(
-        individual_updates,
         "POST /v2/version_files/update_individual",
         Operation::IndividualUpdates(query),
         VersionsByHash,

@@ -1,5 +1,5 @@
 use axlauncher_network::metadata::MetadataMethod;
-use axlauncher_worker::modrinth::{
+use axlauncher_spi::modrinth::{
     HashAlgorithm, HashBatch, HashLookup, IndividualUpdates, Operation, Payload, UpdateFilters,
 };
 use serde::Serialize;
