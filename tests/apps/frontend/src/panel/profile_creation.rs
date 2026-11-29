@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{
-    AUTOMATIC, LoaderCatalog, LoaderKind, LoaderVersion, loader_build_choices, loader_choices,
-};
+use super::{AUTOMATIC, LoaderCatalog, LoaderKind, LoaderVersion, loader_choices};
 use axlauncher_core::state::{LauncherLanguage, profile::Game};
 use axlauncher_ui::{SelectDelegate, SelectItem, SharedString};
 
@@ -25,15 +23,22 @@ fn a_late_loader_response_cannot_complete_a_new_selection() {
 
 #[test]
 fn loader_labels_do_not_change_the_build_ids_saved_to_the_profile() {
+    let mut catalog = LoaderCatalog::default();
+    let kind = Some(LoaderKind::Forge);
+    assert!(
+        catalog
+            .build_choices(kind, LauncherLanguage::English)
+            .is_none()
+    );
+    catalog.ready(vec![LoaderVersion {
+        version: "47.4.28".into(),
+        stable: Some(true),
+    }]);
     for (language, automatic_label, stability_label) in [
         (LauncherLanguage::English, "Automatic", "Recommended"),
         (LauncherLanguage::SimplifiedChinese, "自动", "推荐"),
     ] {
-        let versions = vec![LoaderVersion {
-            version: "47.4.28".into(),
-            stable: Some(true),
-        }];
-        let choices = loader_build_choices(Some(LoaderKind::Forge), &versions, language);
+        let choices = catalog.build_choices(kind, language).unwrap();
         let automatic = choices.position(&SharedString::from(AUTOMATIC)).unwrap();
         assert_eq!(
             choices.item(automatic).unwrap().title().as_ref(),
@@ -46,6 +51,13 @@ fn loader_labels_do_not_change_the_build_ids_saved_to_the_profile() {
         );
         assert_eq!(choices.item(exact).unwrap().value().as_ref(), "47.4.28");
     }
+
+    catalog.restart();
+    assert!(
+        catalog
+            .build_choices(kind, LauncherLanguage::English)
+            .is_none()
+    );
 }
 
 #[test]

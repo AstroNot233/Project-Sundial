@@ -7,7 +7,7 @@ use std::path::Path;
 
 use axlauncher_core::desktop::launching::DEFAULT_GAME_LANGUAGE;
 use axlauncher_core::domain::normalize_game_language;
-use axlauncher_core::state::{SettingsOrigin, ThemeChoice, update_settings};
+use axlauncher_core::state::{SettingsChange, SettingsOrigin, ThemeChoice, update_settings};
 use axlauncher_core::storage::{DataDir, DataPath, Directory, Document};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -87,7 +87,8 @@ impl RootView {
         let language = self.game_language.value(cx);
         let save_disabled = read_only
             || self.settings.as_ref().is_some_and(|settings| {
-                settings.theme == self.theme && language.trim() == settings.default_game_language
+                settings.theme() == self.theme
+                    && language.trim() == settings.default_game_language()
             });
 
         GroupBox::new()
@@ -264,7 +265,7 @@ impl RootView {
         };
 
         let raw_language = self.game_language.value(cx);
-        let language_changed = raw_language.trim() != settings.default_game_language;
+        let language_changed = raw_language.trim() != settings.default_game_language();
         let language = normalize_game_language(&raw_language);
         if language_changed && language.is_none() {
             self.environment_feedback.clear();
@@ -273,19 +274,25 @@ impl RootView {
             cx.notify();
             return;
         }
-        let theme = (settings.theme != self.theme).then_some(self.theme);
-        let language = language.filter(|_| language_changed);
+        let theme = (settings.theme() != self.theme).then_some(self.theme);
+        let changes = [
+            theme.map(SettingsChange::Theme),
+            language
+                .filter(|_| language_changed)
+                .map(SettingsChange::DefaultGameLanguage),
+        ];
         let saved = update_settings(paths.path(DataPath::Root), |data| {
-            data.theme = theme.unwrap_or(data.theme);
-            data.default_game_language =
-                language.unwrap_or_else(|| std::mem::take(&mut data.default_game_language));
+            changes
+                .into_iter()
+                .flatten()
+                .for_each(|change| data.apply_change(change));
         });
         match saved {
             Ok(data) => {
                 let launcher_language = data.launcher_language();
                 self.game_language
-                    .set_value(data.default_game_language.clone(), window, cx);
-                self.theme = data.theme;
+                    .set_value(data.default_game_language().to_owned(), window, cx);
+                self.theme = data.theme();
                 palette_for(self.theme).apply(cx);
                 self.set_settings(Some(data), cx);
                 self.origin = Some(SettingsOrigin::Stored);

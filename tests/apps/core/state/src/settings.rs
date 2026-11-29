@@ -87,7 +87,10 @@ fn memory_defaults_to_automatic_and_manual_settings_roundtrip() {
     );
     let heap = axlauncher_domain::memory::MaximumHeap::new(6144).unwrap();
     update_settings(temp.path(), |settings| {
-        settings.set_memory(MemoryAllocation::Manual(heap));
+        assert!(settings.replace_memory_if_current(
+            MemoryAllocation::Automatic,
+            MemoryAllocation::Manual(heap),
+        ));
     })
     .unwrap();
     assert_eq!(
@@ -285,7 +288,7 @@ fn the_launcher_language_defaults_and_persists_independently_of_minecraft() {
 
 #[test]
 fn an_unrecognized_launcher_language_survives_unrelated_updates() {
-    for invalid in [r#""fr-FR""#, "null", "42"] {
+    for invalid in [r#""fr-FR""#, "null", "42", r#"{"language": "fr-FR"}"#] {
         let temp = TempRoot::new();
         let root = temp.path();
         seed(
@@ -301,7 +304,10 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
         assert_eq!(loaded.data.theme, ThemeChoice::Light);
         assert_eq!(loaded.data.default_game_language, "ja_jp");
 
-        let saved = update_settings(root, |data| data.theme = ThemeChoice::Dark).unwrap();
+        let saved = update_settings(root, |data| {
+            data.apply_change(SettingsChange::Theme(ThemeChoice::Dark));
+        })
+        .unwrap();
         assert_eq!(saved.theme, ThemeChoice::Dark);
         assert_eq!(saved.default_game_language, "ja_jp");
         let document: Value = serde_json::from_slice(

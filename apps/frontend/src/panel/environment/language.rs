@@ -115,17 +115,17 @@ impl RootView {
             return;
         };
         self.game_language.sync_saved(
-            &previous.default_game_language,
-            &saved.default_game_language,
+            previous.default_game_language(),
+            saved.default_game_language(),
             window,
             cx,
         );
-        if self.theme == previous.theme && self.theme != saved.theme {
-            self.theme = saved.theme;
+        if self.theme == previous.theme() && self.theme != saved.theme() {
+            self.theme = saved.theme();
             palette_for(self.theme).apply(cx);
         }
         if previous.memory() != saved.memory()
-            || previous.use_fallen_proxy != saved.use_fallen_proxy
+            || previous.use_fallen_proxy() != saved.use_fallen_proxy()
         {
             self.invalidate_inspection();
         }

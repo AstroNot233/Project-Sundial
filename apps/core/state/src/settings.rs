@@ -52,64 +52,61 @@ pub enum SourcePreference {
     MirrorPreferred,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(from = "SettingsDataDocument", into = "SettingsDataDocument")]
-pub struct SettingsData {
-    memory: MemoryAllocation,
-    pub theme: ThemeChoice,
-    /// The language of the launcher interface.
-    launcher_language: LauncherLanguage,
-    unrecognized_launcher_language: Option<Value>,
-    /// The initial Minecraft language, with an empty value following the launcher.
-    pub default_game_language: String,
-    /// How many files may be requested at once.
-    pub max_concurrent_downloads: u32,
-    /// How many files may be written at once.
-    pub max_concurrent_writes: u32,
-    /// The page the launcher opens on.
-    pub default_page: String,
-    /// Whether the launcher may send usage data.
-    pub telemetry: bool,
-    /// Where the game's metadata comes from.
-    pub minecraft_metadata_source: SourcePreference,
-    /// Where the game's files come from.
-    pub minecraft_file_source: SourcePreference,
-    /// Where artifacts and metadata from Maven Central come from.
-    pub maven_central_source: SourcePreference,
-    /// Whether to forward Microsoft-account Minecraft services through Fallen-Proxy.
-    pub use_fallen_proxy: bool,
-    /// Fields a newer build wrote; saving keeps them for that build.
-    pub extra: BTreeMap<String, serde_json::Value>,
+/// A class of downloads with a configurable source.
+#[derive(Debug, Clone, Copy)]
+pub enum DownloadSource {
+    MinecraftMetadata,
+    MinecraftFiles,
+    MavenCentral,
 }
 
-#[derive(Serialize, Deserialize)]
-struct SettingsDataDocument {
+/// A single preference change that leaves other settings untouched.
+pub enum SettingsChange {
+    Theme(ThemeChoice),
+    DefaultGameLanguage(String),
+    DownloadSource(DownloadSource, SourcePreference),
+    FallenProxy(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingsData {
     #[serde(default, deserialize_with = "document::read_preference")]
     memory: MemoryAllocation,
     #[serde(default)]
     theme: ThemeChoice,
-    #[serde(default = "default_launcher_language_value")]
-    launcher_language: Value,
+    /// The language of the launcher interface.
+    #[serde(default)]
+    launcher_language: LauncherLanguagePreference,
+    /// The initial Minecraft language, with an empty value following the launcher.
     #[serde(default)]
     default_game_language: String,
+    /// How many files may be requested at once.
     #[serde(default = "default_download_concurrency")]
-    max_concurrent_downloads: u32,
+    pub max_concurrent_downloads: u32,
+    /// How many files may be written at once.
     #[serde(default = "default_concurrency")]
-    max_concurrent_writes: u32,
+    pub max_concurrent_writes: u32,
+    /// The page the launcher opens on.
     #[serde(default)]
-    default_page: String,
+    pub default_page: String,
+    /// Whether the launcher may send usage data.
     #[serde(default)]
-    telemetry: bool,
+    pub telemetry: bool,
+    /// Where the game's metadata comes from.
     #[serde(default)]
     minecraft_metadata_source: SourcePreference,
+    /// Where the game's files come from.
     #[serde(default)]
     minecraft_file_source: SourcePreference,
+    /// Where artifacts and metadata from Maven Central come from.
     #[serde(default)]
     maven_central_source: SourcePreference,
+    /// Whether to forward Microsoft-account Minecraft services through Fallen-Proxy.
     #[serde(default)]
     use_fallen_proxy: bool,
+    /// Fields a newer build wrote; saving keeps them for that build.
     #[serde(flatten, default)]
-    extra: BTreeMap<String, Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// A language supported by the launcher interface.
@@ -122,79 +119,88 @@ pub enum LauncherLanguage {
     SimplifiedChinese,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum LauncherLanguagePreference {
+    Known(LauncherLanguage),
+    // Keep an unsupported value on disk without using it for the interface.
+    Unknown(Value),
+}
+
+impl Default for LauncherLanguagePreference {
+    fn default() -> Self {
+        Self::Known(LauncherLanguage::default())
+    }
+}
+
 impl SettingsData {
+    pub fn launcher_language(&self) -> LauncherLanguage {
+        match self.launcher_language {
+            LauncherLanguagePreference::Known(language) => language,
+            LauncherLanguagePreference::Unknown(_) => LauncherLanguage::default(),
+        }
+    }
+
+    pub fn set_launcher_language(&mut self, language: LauncherLanguage) {
+        self.launcher_language = LauncherLanguagePreference::Known(language);
+    }
+
     pub const fn memory(&self) -> MemoryAllocation {
         self.memory
     }
 
-    pub fn set_memory(&mut self, memory: MemoryAllocation) {
+    /// Applies the validated memory choice only if the snapshot still matches.
+    pub fn replace_memory_if_current(
+        &mut self,
+        expected: MemoryAllocation,
+        memory: MemoryAllocation,
+    ) -> bool {
+        if self.memory != expected {
+            return false;
+        }
         self.memory = memory;
+        true
     }
 
-    pub const fn launcher_language(&self) -> LauncherLanguage {
-        self.launcher_language
+    pub const fn theme(&self) -> ThemeChoice {
+        self.theme
     }
 
-    pub fn set_launcher_language(&mut self, language: LauncherLanguage) {
-        self.launcher_language = language;
-        self.unrecognized_launcher_language = None;
+    pub fn default_game_language(&self) -> &str {
+        &self.default_game_language
     }
-}
 
-impl From<SettingsDataDocument> for SettingsData {
-    fn from(document: SettingsDataDocument) -> Self {
-        let (launcher_language, unrecognized_launcher_language) =
-            match serde_json::from_value(document.launcher_language.clone()) {
-                Ok(language) => (language, None),
-                Err(_) => (
-                    LauncherLanguage::default(),
-                    Some(document.launcher_language),
-                ),
-            };
-        Self {
-            memory: document.memory,
-            theme: document.theme,
-            launcher_language,
-            unrecognized_launcher_language,
-            default_game_language: document.default_game_language,
-            max_concurrent_downloads: document.max_concurrent_downloads,
-            max_concurrent_writes: document.max_concurrent_writes,
-            default_page: document.default_page,
-            telemetry: document.telemetry,
-            minecraft_metadata_source: document.minecraft_metadata_source,
-            minecraft_file_source: document.minecraft_file_source,
-            maven_central_source: document.maven_central_source,
-            use_fallen_proxy: document.use_fallen_proxy,
-            extra: document.extra,
+    pub const fn download_source(&self, source: DownloadSource) -> SourcePreference {
+        match source {
+            DownloadSource::MinecraftMetadata => self.minecraft_metadata_source,
+            DownloadSource::MinecraftFiles => self.minecraft_file_source,
+            DownloadSource::MavenCentral => self.maven_central_source,
         }
     }
-}
 
-impl From<SettingsData> for SettingsDataDocument {
-    fn from(data: SettingsData) -> Self {
-        let launcher_language = data.unrecognized_launcher_language.unwrap_or_else(|| {
-            serde_json::to_value(data.launcher_language).expect("language serializes")
-        });
-        Self {
-            memory: data.memory,
-            theme: data.theme,
-            launcher_language,
-            default_game_language: data.default_game_language,
-            max_concurrent_downloads: data.max_concurrent_downloads,
-            max_concurrent_writes: data.max_concurrent_writes,
-            default_page: data.default_page,
-            telemetry: data.telemetry,
-            minecraft_metadata_source: data.minecraft_metadata_source,
-            minecraft_file_source: data.minecraft_file_source,
-            maven_central_source: data.maven_central_source,
-            use_fallen_proxy: data.use_fallen_proxy,
-            extra: data.extra,
+    pub const fn use_fallen_proxy(&self) -> bool {
+        self.use_fallen_proxy
+    }
+
+    /// Applies a preference without replacing unrelated values in the snapshot.
+    pub fn apply_change(&mut self, change: SettingsChange) {
+        match change {
+            SettingsChange::Theme(theme) => self.theme = theme,
+            SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
+            SettingsChange::DownloadSource(source, preference) => {
+                self.set_download_source(source, preference);
+            }
+            SettingsChange::FallenProxy(enabled) => self.use_fallen_proxy = enabled,
         }
     }
-}
 
-fn default_launcher_language_value() -> Value {
-    serde_json::to_value(LauncherLanguage::default()).expect("language serializes")
+    fn set_download_source(&mut self, source: DownloadSource, preference: SourcePreference) {
+        match source {
+            DownloadSource::MinecraftMetadata => self.minecraft_metadata_source = preference,
+            DownloadSource::MinecraftFiles => self.minecraft_file_source = preference,
+            DownloadSource::MavenCentral => self.maven_central_source = preference,
+        }
+    }
 }
 
 const fn default_download_concurrency() -> u32 {
@@ -211,8 +217,7 @@ impl Default for SettingsData {
         Self {
             memory: MemoryAllocation::default(),
             theme: ThemeChoice::default(),
-            launcher_language: LauncherLanguage::default(),
-            unrecognized_launcher_language: None,
+            launcher_language: LauncherLanguagePreference::default(),
             default_game_language: String::new(),
             max_concurrent_downloads: default_download_concurrency(),
             max_concurrent_writes: default_concurrency(),
@@ -414,10 +419,9 @@ pub fn set_memory_if_current(
     let _guard = lock_settings(root)?;
     let path = Document::Settings.path(root);
     let (mut data, mut document) = editable_settings(&path)?;
-    if data.memory != expected {
+    if !data.replace_memory_if_current(expected, memory) {
         return Err(SettingsError::ChangedMemory);
     }
-    data.set_memory(memory);
     document["data"]["memory"] = serde_json::to_value(memory).expect("memory serializes");
     if !begin_commit() {
         return Err(SettingsError::Cancelled);

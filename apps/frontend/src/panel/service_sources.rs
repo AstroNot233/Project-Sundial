@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use axlauncher_core::state::{
-    SettingsData, SettingsError, SettingsOrigin, SourcePreference, update_settings,
+    DownloadSource, SettingsChange, SettingsData, SettingsError, SettingsOrigin, SourcePreference,
+    update_settings,
 };
 use axlauncher_core::storage::DataPath;
 use axlauncher_ui::prelude::*;
@@ -49,45 +50,32 @@ fn source_options(cx: &App) -> Vec<SourceOption> {
 
 type SourceSelect = Entity<SelectState<Vec<SourceOption>>>;
 
-#[derive(Clone, Copy)]
-enum SourceField {
-    Metadata,
-    Files,
-    MavenCentral,
+fn current_source(source: DownloadSource, settings: Option<&SettingsData>) -> SourcePreference {
+    settings.map_or(SourcePreference::default(), |settings| {
+        settings.download_source(source)
+    })
 }
 
-impl SourceField {
-    fn read(self, settings: Option<&SettingsData>) -> SourcePreference {
-        settings.map_or(SourcePreference::default(), |settings| match self {
-            Self::Metadata => settings.minecraft_metadata_source,
-            Self::Files => settings.minecraft_file_source,
-            Self::MavenCentral => settings.maven_central_source,
-        })
-    }
+fn save_source(
+    root: &Path,
+    source: DownloadSource,
+    preference: SourcePreference,
+) -> Result<SettingsData, SettingsError> {
+    update_settings(root, |settings| {
+        settings.apply_change(SettingsChange::DownloadSource(source, preference));
+    })
+}
 
-    fn save(
-        self,
-        root: &Path,
-        preference: SourcePreference,
-    ) -> Result<SettingsData, SettingsError> {
-        update_settings(root, |settings| match self {
-            Self::Metadata => settings.minecraft_metadata_source = preference,
-            Self::Files => settings.minecraft_file_source = preference,
-            Self::MavenCentral => settings.maven_central_source = preference,
-        })
-    }
-
-    fn select(
-        self,
-        settings: Option<&SettingsData>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> SourceSelect {
-        let value = self.read(settings);
-        let options = source_options(cx);
-        let index = options.iter().position(|option| option.0 == value);
-        cx.new(|cx| SelectState::new(options, index.map(IndexPath::new), window, cx))
-    }
+fn new_source_select(
+    source: DownloadSource,
+    settings: Option<&SettingsData>,
+    window: &mut Window,
+    cx: &mut App,
+) -> SourceSelect {
+    let value = current_source(source, settings);
+    let options = source_options(cx);
+    let index = options.iter().position(|option| option.0 == value);
+    cx.new(|cx| SelectState::new(options, index.map(IndexPath::new), window, cx))
 }
 
 pub(in crate::panel) struct DownloadSources {
@@ -100,9 +88,9 @@ pub(in crate::panel) struct DownloadSources {
 impl DownloadSources {
     fn new(settings: Option<&SettingsData>, window: &mut Window, cx: &mut App) -> Self {
         Self {
-            metadata: SourceField::Metadata.select(settings, window, cx),
-            files: SourceField::Files.select(settings, window, cx),
-            maven_central: SourceField::MavenCentral.select(settings, window, cx),
+            metadata: new_source_select(DownloadSource::MinecraftMetadata, settings, window, cx),
+            files: new_source_select(DownloadSource::MinecraftFiles, settings, window, cx),
+            maven_central: new_source_select(DownloadSource::MavenCentral, settings, window, cx),
             error: None,
         }
     }
@@ -121,16 +109,16 @@ impl DownloadSources {
         cx: &mut App,
     ) {
         for (field, select) in self.selectors() {
-            sync_select(select, field.read(settings), window, cx);
+            sync_select(select, current_source(field, settings), window, cx);
         }
         self.error = error;
     }
 
-    fn selectors(&self) -> [(SourceField, &SourceSelect); 3] {
+    fn selectors(&self) -> [(DownloadSource, &SourceSelect); 3] {
         [
-            (SourceField::Metadata, &self.metadata),
-            (SourceField::Files, &self.files),
-            (SourceField::MavenCentral, &self.maven_central),
+            (DownloadSource::MinecraftMetadata, &self.metadata),
+            (DownloadSource::MinecraftFiles, &self.files),
+            (DownloadSource::MavenCentral, &self.maven_central),
         ]
     }
 }
@@ -165,7 +153,7 @@ impl RootView {
     }
 
     fn watch_source(
-        field: SourceField,
+        field: DownloadSource,
         select: &SourceSelect,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -194,7 +182,7 @@ impl RootView {
 
     fn save_download_source(
         &mut self,
-        field: SourceField,
+        field: DownloadSource,
         value: SourcePreference,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -203,13 +191,13 @@ impl RootView {
             self.reload_sources(window, cx);
             return;
         };
-        if field.read(self.settings.as_ref()) == value {
+        if current_source(field, self.settings.as_ref()) == value {
             self.reload_sources(window, cx);
             cx.notify();
             return;
         }
 
-        let saved = field.save(paths.path(DataPath::Root), value);
+        let saved = save_source(paths.path(DataPath::Root), field, value);
         self.finish_source_save(saved, window, cx);
     }
 
@@ -223,7 +211,7 @@ impl RootView {
             return;
         };
         let saved = update_settings(paths.path(DataPath::Root), |settings| {
-            settings.use_fallen_proxy = enabled;
+            settings.apply_change(SettingsChange::FallenProxy(enabled));
         });
         if saved.is_ok() {
             self.invalidate_inspection();

@@ -87,6 +87,15 @@ impl LoaderCatalog {
         matches!(self.status, CatalogStatus::Ready)
     }
 
+    fn build_choices(
+        &self,
+        kind: Option<LoaderKind>,
+        language: LauncherLanguage,
+    ) -> Option<SearchableVec<Choice>> {
+        self.is_ready()
+            .then(|| loader_build_choices(kind, &self.versions, language))
+    }
+
     fn ready(&mut self, versions: Vec<LoaderVersion>) {
         self.versions = versions;
         self.status = CatalogStatus::Ready;
@@ -235,41 +244,6 @@ impl ProfileCreation {
         }
     }
 
-    fn load_minecraft_versions(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if matches!(self.minecraft_status, CatalogStatus::Loading) {
-            return;
-        }
-        self.minecraft_status = CatalogStatus::Loading;
-        let options = self.options.clone();
-        let task = cx.background_spawn(async move { catalog::minecraft_versions(options) });
-        cx.spawn_in(window, async move |view, cx| {
-            Self::complete_minecraft_request(view, cx, task.await);
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn set_minecraft_versions(
-        &mut self,
-        result: Result<MinecraftCatalog, String>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.minecraft_status = match result {
-            Ok(catalog) if catalog.is_empty() => CatalogStatus::Empty,
-            Ok(catalog) => {
-                let entered = self.manual_game.read(cx).value();
-                let selected = minecraft::initial_value(&catalog, &entered);
-                let items = minecraft::choices(&catalog, language(cx));
-                set_picker(&self.minecraft, items, &selected, window, cx);
-                self.minecraft_catalog = Some(catalog);
-                CatalogStatus::Ready
-            }
-            Err(error) => CatalogStatus::Failed(error),
-        };
-        self.load_loader_versions(window, cx);
-    }
-
     pub(super) fn refresh_language(&self, window: &mut Window, cx: &mut App) {
         let language = language(cx);
         self.loader.update(cx, |picker, cx| {
@@ -286,35 +260,18 @@ impl ProfileCreation {
         self.refresh_loader_build_labels(language, window, cx);
     }
 
-    fn refresh_minecraft_labels(
-        &self,
-        language: LauncherLanguage,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let Some(catalog) = &self.minecraft_catalog else {
-            return;
-        };
-        let items = minecraft::choices(catalog, language);
-        self.minecraft.update(cx, |picker, cx| {
-            picker.set_items(items, window, cx);
-        });
-    }
-
     fn refresh_loader_build_labels(
         &self,
         language: LauncherLanguage,
         window: &mut Window,
         cx: &mut App,
     ) {
-        if !self.loader_catalog.is_ready() {
+        let Some(items) = self
+            .loader_catalog
+            .build_choices(self.loader_kind(cx), language)
+        else {
             return;
-        }
-        let items = loader_build_choices(
-            self.loader_kind(cx),
-            &self.loader_catalog.versions,
-            language,
-        );
+        };
         self.loader_version.update(cx, |picker, cx| {
             picker.set_items(items, window, cx);
         });
@@ -421,16 +378,6 @@ impl ProfileCreation {
         let game = SharedString::from(game.to_owned());
         self.minecraft.update(cx, |picker, cx| {
             picker.set_selected_value(&game, window, cx)
-        });
-    }
-
-    fn complete_minecraft_request(
-        view: WeakEntity<Self>,
-        cx: &mut AsyncWindowContext,
-        result: Result<MinecraftCatalog, String>,
-    ) {
-        let _ = view.update_in(cx, |view, window, cx| {
-            view.set_minecraft_versions(result, window, cx)
         });
     }
 
