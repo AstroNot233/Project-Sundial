@@ -6,7 +6,6 @@
 use axlauncher_core::install::vanilla::MinecraftCatalog;
 use axlauncher_core::mc_version::{JavaVersionKind, classify_java};
 use axlauncher_core::state::LauncherLanguage;
-use axlauncher_ui::base::input::Search;
 use axlauncher_ui::{SearchableVec, SharedString};
 
 use crate::i18n::text;
