@@ -26,7 +26,7 @@ mod settings;
 #[path = "../apps/core/lib/installation/tests/stand_in.rs"]
 mod stand_in;
 
-use accounts::{account_snapshot, assert_account};
+use accounts::{account_snapshot, assert_account, assert_added};
 
 const DEADLINE: Duration = Duration::from_secs(15);
 static IMAGES: OnceLock<Images> = OnceLock::new();
@@ -198,7 +198,7 @@ fn account_worker_never_reuses_sessions_across_data_roots() {
             uuid: String::new(),
         }),
     );
-    run(assert_account(&mut add));
+    run(assert_added(&mut add, launcher));
 
     let other = DataDir::isolated(fixture.root.path().join("other profile")).unwrap();
     let action = || {

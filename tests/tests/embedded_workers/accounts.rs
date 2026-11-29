@@ -15,6 +15,15 @@ use axlauncher_worker::accounts::AccountSnapshot;
 
 use super::*;
 
+pub(super) async fn assert_added(request: &mut Request<Reply>, launcher: LauncherId) {
+    assert!(matches!(
+        request.next().await,
+        Some(Event::Reply(Reply::Committed(CommittedChange::OfflineAdded(key))))
+            if key.launcher() == launcher
+    ));
+    assert_account(request).await;
+}
+
 pub(super) async fn assert_account(read: &mut Request<Reply>) {
     let Some(Event::Reply(Reply::Snapshot {
         snapshot, notice, ..
