@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use uuid::Uuid;
 
-/// Routing and lifecycle classification of a payload type.
+/// Routing and lifecycle classification of a credential-free payload type.
 pub trait EventPayload: Send + Sync + 'static {
     const CATEGORY: EventCategory;
     const PHASE: LifecyclePhase;
@@ -191,5 +191,5 @@ impl<E> fmt::Debug for EventEnvelope<E> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/apps/core/event/src/contract.rs"]
+#[path = "../../../tests/apps/event/src/contract.rs"]
 mod tests;

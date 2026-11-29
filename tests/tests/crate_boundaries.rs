@@ -59,7 +59,7 @@ fn provider_contract(package: &str) -> bool {
 }
 
 fn core_system(package: &str, directory: &Path) -> bool {
-    package == "axlauncher_worker"
+    matches!(package, "axlauncher_event" | "axlauncher_worker")
         || provider_contract(package)
         || directory.parent() == Some(Path::new("apps/core"))
         || (matches!(package, "axlauncher_mod_metadata" | "axlauncher_resources")

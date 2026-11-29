@@ -1,20 +1,64 @@
-use std::future::Future;
+use std::any::TypeId;
 use std::num::NonZeroU8;
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::time::Duration;
 
-use futures::FutureExt;
+use tokio::sync::oneshot;
 
-use crate::contract::EventMetadata;
+use crate::contract::{EventEnvelope, EventMetadata, EventPayload};
 use crate::diagnostics::{
-    CallbackFailure, DispatchOutcome, DispatchReport, EventDecision, FailureKind, Trace,
-    TraceOutcome,
+    CallbackFailure, CallbackStage, DispatchOutcome, DispatchReport, EventDecision, FailureKind,
+    Trace, TraceOutcome,
 };
 use crate::registration::{
-    Callback, CallbackError, DeliveryAttempt, ErasedEnvelope, HandlerOutcome, PreOutcome,
-    Registration,
+    DeliveryAttempt, ErasedEnvelope, HandlerOutcome, PreOutcome, Registration,
 };
+
+pub(crate) struct Job {
+    event: Box<ErasedEnvelope>,
+    metadata: EventMetadata,
+    receipt: oneshot::Sender<DispatchReport>,
+}
+
+impl Job {
+    pub(crate) fn new<E: EventPayload>(
+        event: EventEnvelope<E>,
+        receipt: oneshot::Sender<DispatchReport>,
+    ) -> Self {
+        Self {
+            metadata: *event.metadata(),
+            event: Box::new(event),
+            receipt,
+        }
+    }
+
+    pub(crate) const fn metadata(&self) -> EventMetadata {
+        self.metadata
+    }
+
+    pub(crate) fn event_type(&self) -> TypeId {
+        self.event.as_ref().type_id()
+    }
+
+    pub(crate) async fn dispatch(
+        &self,
+        trace: &Trace,
+        attempts: NonZeroU8,
+        callbacks: &[Arc<Registration>],
+    ) -> DispatchReport {
+        dispatch(
+            self.event.as_ref(),
+            self.metadata,
+            trace,
+            attempts,
+            callbacks,
+        )
+        .await
+    }
+
+    pub(crate) fn finish(self, report: DispatchReport) {
+        let _ = self.receipt.send(report);
+    }
+}
 
 struct Dispatch<'a> {
     event: &'a ErasedEnvelope,
@@ -23,7 +67,7 @@ struct Dispatch<'a> {
     attempts: NonZeroU8,
 }
 
-pub(crate) async fn dispatch(
+async fn dispatch(
     event: &ErasedEnvelope,
     metadata: EventMetadata,
     trace: &Trace,
@@ -56,17 +100,16 @@ pub(crate) async fn dispatch(
 
 impl Dispatch<'_> {
     async fn advance(&self, registration: &Registration, outcome: &mut DispatchOutcome) -> bool {
-        match registration.callback() {
-            Callback::Pre(hook) => {
-                let result = invoke(registration, hook(self.event, ())).await;
+        match registration.key().stage {
+            CallbackStage::Pre => {
+                let result = registration.run_pre(self.event).await;
                 self.apply_pre_result(registration, result, outcome);
             }
-            Callback::Handler(handler) => {
-                let result =
-                    deliver(self, registration, |attempt| handler(self.event, attempt)).await;
+            CallbackStage::Handler => {
+                let result = deliver(self, registration).await;
                 Self::apply_handler_result(registration, result, outcome);
             }
-            Callback::Post(_) => return false,
+            CallbackStage::Post => return false,
         }
         outcome.decision == EventDecision::Allowed && outcome.stopped_by.is_none()
     }
@@ -124,20 +167,13 @@ impl Dispatch<'_> {
     }
 }
 
-async fn deliver<F>(
-    dispatch: &Dispatch<'_>,
-    registration: &Registration,
-    call: impl Fn(DeliveryAttempt) -> F,
-) -> Option<HandlerOutcome>
-where
-    F: Future<Output = Result<HandlerOutcome, CallbackError>>,
-{
+async fn deliver(dispatch: &Dispatch<'_>, registration: &Registration) -> Option<HandlerOutcome> {
     for number in 1..=dispatch.attempts.get() {
         let attempt = DeliveryAttempt {
             number: NonZeroU8::new(number).expect("attempts start at one"),
             limit: dispatch.attempts,
         };
-        let kind = match invoke(registration, call(attempt)).await {
+        let kind = match registration.run_handler(dispatch.event, attempt).await {
             Ok(outcome) => return Some(outcome),
             Err(kind) => kind,
         };
@@ -158,32 +194,14 @@ async fn observe(
 ) -> usize {
     let mut failures = 0;
     for registration in callbacks {
-        let Callback::Post(hook) = registration.callback() else {
+        if registration.key().stage != CallbackStage::Post {
             continue;
-        };
-        let result = invoke(registration, hook(dispatch.event, outcome)).await;
+        }
+        let result = registration.run_post(dispatch.event, outcome).await;
         if let Err(kind) = result {
             failures += 1;
             dispatch.record_failure(registration, NonZeroU8::MIN, kind, false);
         }
     }
     failures
-}
-
-async fn invoke<O>(
-    registration: &Registration,
-    call: impl Future<Output = Result<O, CallbackError>>,
-) -> Result<O, FailureKind> {
-    let timeout: Duration = registration.options().timeout;
-    // The typed adapter invokes user code only when polled, including synchronous handlers.
-    let result = AssertUnwindSafe(async { tokio::time::timeout(timeout, call).await })
-        .catch_unwind()
-        .await;
-    match result {
-        Ok(Ok(Ok(value))) => Ok(value),
-        Ok(Ok(Err(CallbackError::Retryable))) => Err(FailureKind::Retryable),
-        Ok(Ok(Err(CallbackError::Permanent))) => Err(FailureKind::Permanent),
-        Ok(Err(_)) => Err(FailureKind::TimedOut),
-        Err(_) => Err(FailureKind::Panicked),
-    }
 }

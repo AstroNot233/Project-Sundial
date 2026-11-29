@@ -10,11 +10,11 @@ publish = false
 
 [[test]]
 name = "inventory"
-path = "../../../tests/apps/core/event/tests/inventory.rs"
+path = "../../tests/apps/event/tests/inventory.rs"
 
 [[test]]
 name = "inventory_conflict"
-path = "../../../tests/apps/core/event/tests/inventory_conflict.rs"
+path = "../../tests/apps/event/tests/inventory_conflict.rs"
 
 [dependencies]
 futures = { workspace = true }

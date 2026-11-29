@@ -1,13 +1,15 @@
 use std::any::{Any, TypeId};
 use std::future::Future;
 use std::num::NonZeroU8;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::FutureExt;
 use futures::future::BoxFuture;
 
 use crate::contract::{EventEnvelope, EventPayload};
-use crate::diagnostics::{CallbackStage, DispatchOutcome};
+use crate::diagnostics::{CallbackStage, DispatchOutcome, FailureKind};
 
 /// Error classification for dispatch diagnostics and retry policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +89,7 @@ type Invoke<Context, Output> = Box<
         + Sync,
 >;
 
-pub(crate) enum Callback {
+enum Callback {
     Pre(Invoke<(), PreOutcome>),
     Handler(Invoke<DeliveryAttempt, HandlerOutcome>),
     Post(Invoke<DispatchOutcome, ()>),
@@ -153,8 +155,50 @@ impl Registration {
         self.options
     }
 
-    pub(crate) const fn callback(&self) -> &Callback {
-        &self.callback
+    pub(crate) async fn run_pre(&self, event: &ErasedEnvelope) -> Result<PreOutcome, FailureKind> {
+        let Callback::Pre(hook) = &self.callback else {
+            unreachable!("pre-hook stage");
+        };
+        invoke(self.options.timeout, hook(event, ())).await
+    }
+
+    pub(crate) async fn run_handler(
+        &self,
+        event: &ErasedEnvelope,
+        attempt: DeliveryAttempt,
+    ) -> Result<HandlerOutcome, FailureKind> {
+        let Callback::Handler(handler) = &self.callback else {
+            unreachable!("handler stage");
+        };
+        invoke(self.options.timeout, handler(event, attempt)).await
+    }
+
+    pub(crate) async fn run_post(
+        &self,
+        event: &ErasedEnvelope,
+        outcome: DispatchOutcome,
+    ) -> Result<(), FailureKind> {
+        let Callback::Post(hook) = &self.callback else {
+            unreachable!("post-hook stage");
+        };
+        invoke(self.options.timeout, hook(event, outcome)).await
+    }
+}
+
+async fn invoke<O>(
+    timeout: Duration,
+    call: impl Future<Output = Result<O, CallbackError>>,
+) -> Result<O, FailureKind> {
+    // The typed adapter invokes user code only when polled, including synchronous handlers.
+    let result = AssertUnwindSafe(async { tokio::time::timeout(timeout, call).await })
+        .catch_unwind()
+        .await;
+    match result {
+        Ok(Ok(Ok(value))) => Ok(value),
+        Ok(Ok(Err(CallbackError::Retryable))) => Err(FailureKind::Retryable),
+        Ok(Ok(Err(CallbackError::Permanent))) => Err(FailureKind::Permanent),
+        Ok(Err(_)) => Err(FailureKind::TimedOut),
+        Err(_) => Err(FailureKind::Panicked),
     }
 }
 

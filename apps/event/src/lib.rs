@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-#![cfg_attr(doctest, doc = include_str!("../../../../tests/apps/core/event/tests/signatures.md"))]
+#![cfg_attr(doctest, doc = include_str!("../../../tests/apps/event/tests/signatures.md"))]
 
 //! Typed in-process event dispatch, lifecycle hooks and bounded diagnostics.
 

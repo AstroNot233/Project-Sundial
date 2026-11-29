@@ -1,46 +1,8 @@
-use std::any::TypeId;
 use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 
-use tokio::sync::oneshot;
-
-use crate::contract::{EventEnvelope, EventId, EventMetadata, EventPayload, EventScope};
-use crate::diagnostics::{DispatchReport, PublishRejection};
-use crate::registration::ErasedEnvelope;
-
-pub(crate) struct Job {
-    event: Box<ErasedEnvelope>,
-    metadata: EventMetadata,
-    receipt: oneshot::Sender<DispatchReport>,
-}
-
-impl Job {
-    pub(crate) fn new<E: EventPayload>(
-        event: EventEnvelope<E>,
-        receipt: oneshot::Sender<DispatchReport>,
-    ) -> Self {
-        Self {
-            metadata: *event.metadata(),
-            event: Box::new(event),
-            receipt,
-        }
-    }
-
-    pub(crate) const fn metadata(&self) -> EventMetadata {
-        self.metadata
-    }
-
-    pub(crate) fn event(&self) -> &ErasedEnvelope {
-        self.event.as_ref()
-    }
-
-    pub(crate) fn event_type(&self) -> TypeId {
-        self.event().type_id()
-    }
-
-    pub(crate) fn finish(self, report: DispatchReport) {
-        let _ = self.receipt.send(report);
-    }
-}
+use crate::contract::{EventId, EventMetadata, EventScope};
+use crate::diagnostics::PublishRejection;
+use crate::dispatch::Job;
 
 #[derive(Default)]
 pub(crate) struct Lane {

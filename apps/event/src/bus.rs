@@ -7,8 +7,8 @@ use tokio::sync::{Notify, oneshot};
 
 use crate::contract::{EventEnvelope, EventPayload, EventScope};
 use crate::diagnostics::{DispatchReport, PublishRejection, Trace, TraceOutcome, TraceRecord};
-use crate::dispatch::dispatch;
-use crate::queue::{Job, Queue};
+use crate::dispatch::Job;
+use crate::queue::Queue;
 use crate::registration::Registration;
 use crate::registry::{RegistrationError, Registry, ScopedRegistration};
 
@@ -214,14 +214,7 @@ impl Shared {
             .lock()
             .expect("registry mutex")
             .matching(job.event_type(), metadata.scope);
-        let report = dispatch(
-            job.event(),
-            metadata,
-            &self.trace,
-            self.attempts,
-            &callbacks,
-        )
-        .await;
+        let report = job.dispatch(&self.trace, self.attempts, &callbacks).await;
         self.trace
             .record(metadata, TraceOutcome::Dispatched(report));
         self.queue().complete(metadata);
@@ -274,5 +267,5 @@ impl Drop for Runner {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/apps/core/event/src/bus.rs"]
+#[path = "../../../tests/apps/event/src/bus.rs"]
 mod tests;
