@@ -2,6 +2,32 @@ use super::*;
 
 #[test]
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn current_process_refresh_reads_a_native_principal() {
+    let principal = process_principal().expect("current process principal");
+    #[cfg(windows)]
+    assert!(principal.starts_with("S-1-"));
+    #[cfg(not(windows))]
+    assert!(principal.parse::<u32>().is_ok());
+}
+
+#[test]
+fn a_failed_process_probe_uses_the_saved_unknown_namespace() {
+    let config = tempfile::tempdir().unwrap();
+    let pid = Pid::from_u32(u32::MAX);
+    let machine = Some("00112233445566778899aabbccddeeff");
+    let resolve = |system| {
+        let principal = refreshed_principal(system, pid);
+        assert!(principal.is_none());
+        DeviceUserId::resolve(principal.as_deref(), machine, Some(config.path())).unwrap()
+    };
+    let unavailable = resolve(Err(sysinfo::Error::Unsupported));
+    let missing = resolve(System::new());
+    assert_eq!(unavailable.as_str(), missing.as_str());
+    assert!(config.path().join("unknown/device-user-id").is_file());
+}
+
+#[test]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn current_user_has_a_stable_digest() {
     let config = tempfile::tempdir().unwrap();
     let current = || {
