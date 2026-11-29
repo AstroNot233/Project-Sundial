@@ -133,6 +133,11 @@ fn project_summary(project: Mod) -> ProjectSummary {
         slug: Some(project.slug),
         name: project.name,
         summary: project.summary,
+        icon_url: project.logo.and_then(|logo| {
+            logo.thumbnail_url
+                .filter(|url| !url.trim().is_empty())
+                .or_else(|| (!logo.url.trim().is_empty()).then_some(logo.url))
+        }),
     }
 }
 

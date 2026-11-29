@@ -3,7 +3,7 @@
 
 //! Request and result state for the Discover page.
 
-use axlauncher_content_render::{ContentDocument, ContentRenderer, ContentType};
+use axlauncher_content_render::{ContentDocument, ContentImages, ContentRenderer, ContentType};
 use axlauncher_core::desktop::content_catalog::{
     Description, DescriptionFormat, Lookup, Page, PageCursor, ProjectDetails, ProjectSummary,
     Provider, Query, SearchSort, VersionSummary, lookup,
@@ -67,6 +67,7 @@ enum Output {
         term: String,
         sort: Option<SearchSort>,
         page: Page<ProjectSummary>,
+        images: ContentImages,
         paged: bool,
     },
     Project(Box<ProjectOutput>),
@@ -244,6 +245,7 @@ impl Discover {
                     term,
                     sort,
                     page,
+                    images: self.renderer.images(cx),
                     paged: cursor.is_some(),
                 });
             }

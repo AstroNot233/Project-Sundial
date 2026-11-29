@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 
 use crate::i18n::interpolate;
+use axlauncher_content_render::ContentImages;
 use axlauncher_core::desktop::content_catalog::VersionFile;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Input,
-    IntoElement, Label, RadioGroup, Render, Sizable, Window, div, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Icon,
+    IconName, Input, IntoElement, Label, ObjectFit, RadioGroup, Render, Sizable, Window, div,
+    h_flex, img, v_flex,
 };
 
 use super::{
@@ -17,7 +19,7 @@ use super::{
 };
 
 impl Render for Discover {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         v_flex()
             .id("discover")
             .flex_shrink_0()
@@ -31,7 +33,7 @@ impl Render for Discover {
             .children(
                 self.output
                     .as_ref()
-                    .map(|result| self.render_output(result, cx)),
+                    .map(|result| self.render_output(result, window, cx)),
             )
     }
 }
@@ -113,9 +115,19 @@ impl Discover {
         }
     }
 
-    fn render_output(&self, result: &Output, cx: &Context<'_, Self>) -> AnyElement {
+    fn render_output(
+        &self,
+        result: &Output,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         match result {
-            Output::Search { page, paged, .. } => v_flex()
+            Output::Search {
+                page,
+                images,
+                paged,
+                ..
+            } => v_flex()
                 .gap_2()
                 .when(page.items.is_empty(), |list| {
                     list.child(muted(tr(cx, "discover.no-projects"), cx))
@@ -123,7 +135,7 @@ impl Discover {
                 .children(
                     page.items
                         .iter()
-                        .map(|project| self.render_search_result(project, cx)),
+                        .map(|project| self.render_search_result(project, images, window, cx)),
                 )
                 .children(self.render_pagination(*paged, page.next, cx))
                 .into_any_element(),
@@ -135,7 +147,9 @@ impl Discover {
     fn render_search_result(
         &self,
         project: &ProjectSummary,
-        cx: &Context<'_, Self>,
+        images: &ContentImages,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         h_flex()
             .id(ElementId::from((
@@ -144,11 +158,16 @@ impl Discover {
             )))
             .items_start()
             .gap_3()
-            .justify_between()
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(project_heading(project, cx))
+            .child(project_icon(
+                project.icon_url.as_deref(),
+                images,
+                window,
+                cx,
+            ))
+            .child(div().flex_1().min_w_0().child(project_heading(project, cx)))
             .child(self.project_button("catalog-search-project", &project.id, &project.id, cx))
     }
 
@@ -391,6 +410,36 @@ impl Mode {
             Self::Match => "discover.match-action",
         }
     }
+}
+
+fn project_icon(
+    url: Option<&str>,
+    images: &ContentImages,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let icon = url.and_then(|url| images.load(url, window, cx));
+    let content = match icon {
+        Some(image) => img(image)
+            .id("catalog-project-icon")
+            .size_full()
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        None => Icon::new(IconName::File)
+            .size_4()
+            .text_color(cx.theme().muted_foreground)
+            .into_any_element(),
+    };
+    div()
+        .size_10()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .overflow_hidden()
+        .bg(cx.theme().muted)
+        .child(content)
 }
 
 fn project_heading(project: &ProjectSummary, cx: &App) -> impl IntoElement + use<> {

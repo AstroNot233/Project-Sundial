@@ -67,6 +67,7 @@ async fn search(
                 slug: Some(hit.slug),
                 name: hit.title,
                 summary: hit.description,
+                icon_url: hit.icon_url,
             })
             .collect(),
     })
@@ -91,6 +92,7 @@ async fn project(service: &DesktopModrinth, key: String) -> Result<ProjectDetail
             slug: Some(project.slug),
             name: project.title,
             summary: project.description,
+            icon_url: project.icon_url,
         },
         description: Ok(Description {
             source: project.body,

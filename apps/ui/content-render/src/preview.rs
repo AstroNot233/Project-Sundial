@@ -3,10 +3,13 @@
 
 //! Adapts Markdown and HTML documents to GPUI's native text view.
 
+use std::sync::Arc;
+
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, App, ClickEvent, Entity, IntoElement, MarkdownExtensions, MarkdownNode,
-    MouseButton, SharedString, SharedUri, TextView, TextViewState, Window, div, v_flex,
+    MouseButton, RenderImage, SharedString, SharedUri, TextView, TextViewState, Window, div,
+    v_flex,
 };
 use url::Url;
 
@@ -46,6 +49,11 @@ impl ContentRenderer {
         }
     }
 
+    /// Image resources and their cache live as long as the returned handle.
+    pub fn images(&self, cx: &mut App) -> ContentImages {
+        ContentImages(ImageCache::new(self.fetch.clone(), cx))
+    }
+
     /// A complete source snapshot. The optional HTTP(S) base resolves relative links and images.
     pub fn document(
         &self,
@@ -75,6 +83,20 @@ impl ContentRenderer {
                 .then(|| extensions(resources.clone())),
             resources,
             image_links: html.map(|(_, links)| links),
+        }
+    }
+}
+
+/// A bounded image collection that shares the renderer's transport and decoder.
+pub struct ContentImages(Entity<ImageCache>);
+
+impl ContentImages {
+    /// The current view redraws when the image finishes loading.
+    pub fn load(&self, url: &str, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+        let uri = image_uri(web_url(url.trim(), None)?);
+        match ImageCache::state(&self.0, uri, window, cx) {
+            ImageState::Ready(image) => Some(image),
+            ImageState::Loading | ImageState::Unavailable => None,
         }
     }
 }
@@ -121,11 +143,13 @@ impl DocumentResources {
     }
 
     fn image_uri(&self, raw: &str) -> Option<SharedUri> {
-        self.url(raw).map(|mut url| {
-            url.set_fragment(None);
-            SharedUri::from(String::from(url))
-        })
+        self.url(raw).map(image_uri)
     }
+}
+
+fn image_uri(mut url: Url) -> SharedUri {
+    url.set_fragment(None);
+    SharedUri::from(String::from(url))
 }
 
 fn extensions(resources: DocumentResources) -> MarkdownExtensions {

@@ -82,6 +82,7 @@ pub struct ProjectSummary {
     pub slug: Option<String>,
     pub name: String,
     pub summary: String,
+    pub icon_url: Option<String>,
 }
 
 #[non_exhaustive]
