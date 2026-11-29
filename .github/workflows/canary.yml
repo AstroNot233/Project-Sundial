@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Axolotl Team
 # SPDX-License-Identifier: GPL-3.0-only
 
-# Produces the same artifacts a release does, on a schedule and on the changes
-# that invalidate the dependency stages. It never tags, never creates a release
-# and never writes to the release cache: everything lands in the run's
-# artifacts.
+# Produces the same artifacts a release does, for both architectures, on a
+# schedule and on the changes that invalidate the dependency stages. It never
+# tags, never creates a release and never writes to the release cache:
+# everything lands in the run's artifacts.
 #
 # The lockfile trigger exists because a pull request that did not touch a
 # lockfile still needs the stages that lockfile describes, and waiting for the
@@ -38,9 +38,22 @@ permissions:
   contents: read
 
 jobs:
-  linux:
-    name: Linux
+  linux-x86_64:
+    name: Linux x86_64
     uses: ./.github/workflows/linux-release.yml
     secrets: inherit
     with:
+      arch: x86_64
       publish: false
+      runner: ubuntu-24.04
+      system: x86_64-linux
+
+  linux-aarch64:
+    name: Linux aarch64
+    uses: ./.github/workflows/linux-release.yml
+    secrets: inherit
+    with:
+      arch: aarch64
+      publish: false
+      runner: ubuntu-24.04-arm
+      system: aarch64-linux

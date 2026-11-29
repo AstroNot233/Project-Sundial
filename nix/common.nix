@@ -45,7 +45,10 @@ in
     homepage = manifest.workspace.package.repository;
     license = lib.licenses.gpl3Only;
     mainProgram = "axlauncher";
-    platforms = [ "x86_64-linux" ];
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
   };
 
   # Symbols baked at link time decide the floor, so this is the oldest glibc the

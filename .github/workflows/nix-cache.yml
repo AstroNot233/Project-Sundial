@@ -13,6 +13,10 @@ name: Nix cache
 on:
   workflow_call:
     inputs:
+      arch:
+        description: Architecture for the artifact names; must agree with `system`
+        type: string
+        default: x86_64
       isLegacy:
         description: Build the glibc 2.35 binary for native packaging instead of the nix one
         type: boolean
@@ -21,6 +25,14 @@ on:
         description: Publish the binary to the release cache; only meaningful without `isLegacy`
         type: boolean
         default: false
+      runner:
+        description: Runner label to build on
+        type: string
+        default: ubuntu-24.04
+      system:
+        description: nix system to build for
+        type: string
+        default: x86_64-linux
     secrets:
       CACHIX_AUTH_TOKEN:
         required: false
@@ -33,7 +45,7 @@ permissions:
 jobs:
   build:
     name: ${{ inputs.isLegacy && 'Legacy binary' || 'Newest binary' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 120
     # `cachix` reads exactly one variable, `CACHIX_AUTH_TOKEN`, and a token
     # belongs to one cache. Name the two secrets after their cache and map the
@@ -106,7 +118,7 @@ jobs:
         # Runs here because this job already built the binary the check reads.
         # `checks` is keyed by system, so the attribute path names it.
         if: ${{ inputs.isLegacy }}
-        run: nix build .#checks.x86_64-linux.legacy-elf
+        run: nix build .#checks.${{ inputs.system }}.legacy-elf
 
       - name: Exercise worker dispatch
         # The binary embeds the worker libraries and re-executes itself; an
@@ -148,18 +160,18 @@ jobs:
         if: ${{ !inputs.isLegacy }}
         run: |
           nix build --out-link portable .#axlauncher-portable
-          tar --zstd -cf axlauncher-portable-linux-x86_64.tar.zst -C portable .
+          tar --zstd -cf portable.tar.zst -C portable .
 
       - name: Upload the portable tree
         if: ${{ !inputs.isLegacy }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: axlauncher-portable-linux-x86_64
-          path: axlauncher-portable-linux-x86_64.tar.zst
+          name: axlauncher-${{ inputs.arch }}-portable
+          path: portable.tar.zst
 
       - name: Upload the binary
         if: ${{ inputs.isLegacy }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: axlauncher-legacy
+          name: axlauncher-${{ inputs.arch }}-legacy
           path: binary/bin/axlauncher

@@ -41,6 +41,19 @@ let
     "--remap-path-prefix=${pkgsOld.xorg.libxcb}=/build/xcb"
   ];
 
+  # Cargo names the linker variable after the target triple, and a distribution
+  # installs the loader at a fixed path per architecture.
+  target = pkgsOld.stdenv.hostPlatform.parsed.cpu.name;
+  cargoLinkerVariable =
+    "CARGO_TARGET_"
+    + lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] target)
+    + "_UNKNOWN_LINUX_GNU_LINKER";
+  interpreter =
+    if pkgsOld.stdenv.hostPlatform.isAarch64 then
+      "/lib/ld-linux-aarch64.so.1"
+    else
+      "/lib64/ld-linux-x86-64.so.2";
+
   shared = {
     strictDeps = true;
     dontConfigure = true;
@@ -52,7 +65,7 @@ let
     CXX = "${pkgsOld.stdenv.cc}/bin/c++";
     CMAKE_C_COMPILER = "${pkgsOld.stdenv.cc}/bin/cc";
     CMAKE_CXX_COMPILER = "${pkgsOld.stdenv.cc}/bin/c++";
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "${pkgsOld.stdenv.cc}/bin/cc";
+    "${cargoLinkerVariable}" = "${pkgsOld.stdenv.cc}/bin/cc";
 
     nativeBuildInputs = [
       pkgsOld.cmake
@@ -92,10 +105,12 @@ let
 
       src = dummySrc;
 
-      buildPhase = environment + common.buildPhase {
-        patchImages = false;
-        smoke = false;
-      };
+      buildPhase =
+        environment
+        + common.buildPhase {
+          patchImages = false;
+          smoke = false;
+        };
 
       installPhase = ''
         mkdir -p "$out"
@@ -123,7 +138,7 @@ in
       + common.buildPhase { patchImages = true; };
 
       installPhase = common.installPhase + ''
-        patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 \
+        patchelf --set-interpreter ${interpreter} \
           --set-rpath '$ORIGIN/../lib' "$out/bin/axlauncher"
       '';
     }

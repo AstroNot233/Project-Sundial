@@ -74,7 +74,9 @@ Both binaries live under `__axlbin`: `newest` links against nixpkgs' glibc and
 backs `packages.axlauncher` and the AppImage, while `legacy` links against glibc
 2.35 and replaces the store interpreter and rpath for native packages. The
 `legacy-elf` check fails when that ELF references the store or needs glibc newer
-than 2.35 (Ubuntu 22.04).
+than 2.35 (Ubuntu 22.04). Both run for `x86_64-linux` and `aarch64-linux`; each
+architecture builds and packages on a runner of its own, because the legacy
+binary is linked by that architecture's 22.11 toolchain.
 
 `newest` is a release artifact and goes to the release cache; `legacy` is a
 packaging input and goes to the build cache only. The wrapper is not cached: it
