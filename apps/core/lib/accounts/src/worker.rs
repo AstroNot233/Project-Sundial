@@ -157,7 +157,8 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
             Ok((committed, notice)) => (committed, notice.map(str::to_owned)),
             Err(error) => (None, Some(error.to_string())),
         };
-        self.snapshot(reply, notice, committed).await
+        self.snapshot(|observation| reply.send(observation), notice, committed)
+            .await
     }
 
     async fn apply(
@@ -202,20 +203,19 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
 
     async fn snapshot(
         &self,
-        reply: Responder<Reply>,
+        mut send: impl FnMut(Reply) -> Result<(), String>,
         notice: Option<String>,
         committed: Option<CommittedChange>,
     ) -> Result<(), String> {
+        if let Some(committed) = committed {
+            let _ = send(Reply::Committed(committed));
+        }
         let snapshot = self
             .service
             .snapshot()
             .await
             .map_err(|error| error.to_string())?;
-        reply.send(Reply::Snapshot {
-            snapshot,
-            notice,
-            committed,
-        })
+        send(Reply::Snapshot { snapshot, notice })
     }
 
     async fn resolve(

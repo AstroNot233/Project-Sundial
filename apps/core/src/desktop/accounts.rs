@@ -10,6 +10,7 @@ use axlauncher_event::{
     EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope, LifecyclePhase,
 };
 use axlauncher_storage::DataDir;
+use axlauncher_worker::AccountObservation;
 use uuid::Uuid;
 
 use super::events::DesktopEvents;
@@ -23,7 +24,7 @@ pub use axlauncher_worker::accounts::{
 /// An account root became available or committed a mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountEvent {
-    RootAvailable { launcher: LauncherId },
+    RootAvailable,
     Changed(CommittedChange),
 }
 
@@ -42,15 +43,18 @@ pub fn for_root(
     let events = events.clone();
     let scope = scope.event_scope();
     let available = Mutex::new(false);
-    DesktopAccounts::new(data, move |launcher, committed| {
+    DesktopAccounts::new(data, move |observation| {
         let mut available = available.lock().expect("account event scope");
         if !*available {
-            let root = AccountEvent::RootAvailable { launcher };
             *available = events
-                .publish(EventEnvelope::new(scope, EventOrigin::System, root))
+                .publish(EventEnvelope::new(
+                    scope,
+                    EventOrigin::System,
+                    AccountEvent::RootAvailable,
+                ))
                 .is_some();
         }
-        if let Some(committed) = committed {
+        if let AccountObservation::Committed(committed) = observation {
             events.publish(EventEnvelope::new(
                 scope,
                 EventOrigin::User,

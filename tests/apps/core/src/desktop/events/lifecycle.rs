@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use axlauncher_event::{
     CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventDecision, EventHandler,
-    HandlerOutcome, PostHook, PreHook, PreOutcome, Registration,
+    HandlerOutcome, PostHook, PreHook, PreOutcome, Registration, TraceOutcome,
 };
 use tokio::sync::Notify;
 
@@ -75,16 +75,16 @@ fn lifecycle_is_ordered_idempotent_and_scoped_to_the_application() {
         first.observe(stage, StageStatus::Ready);
         first.observe(stage, StageStatus::Ready);
     }
-    first.shutdown_with(drop, || {}).unwrap().join().unwrap();
+    first.shutdown_with(|_| {}, || {}).unwrap().join().unwrap();
     assert!(
         first
-            .shutdown_with(drop, || panic!("duplicate shutdown"))
+            .shutdown_with(|_| {}, || panic!("duplicate shutdown"))
             .is_none()
     );
     first.observe(Stage::Boot, StageStatus::Ready);
     second.observe(Stage::Boot, StageStatus::Ready);
     second.observe(Stage::Config, StageStatus::Failed);
-    second.shutdown_with(drop, || {}).unwrap().join().unwrap();
+    second.shutdown_with(|_| {}, || {}).unwrap().join().unwrap();
     assert_eq!(
         seen.try_iter().map(|(stage, ..)| stage).collect::<Vec<_>>(),
         [STARTUP.as_slice(), &[Stage::Shutdown]].concat()
@@ -153,7 +153,7 @@ fn lifecycle_hooks_affect_delivery_and_observe_later_stages_after_a_veto() {
     let (terminated, workers) = mpsc::channel();
     lifecycle
         .shutdown_with(
-            move |records| flushed.send(records).unwrap(),
+            move |bus| flushed.send(bus.trace()).unwrap(),
             move || terminated.send(()).unwrap(),
         )
         .unwrap()
@@ -230,9 +230,9 @@ fn shutdown_closes_admission_drains_and_flushes_before_worker_termination() {
     let flushed = send.clone();
     let reaper = lifecycle
         .shutdown_with(
-            move |trace| {
+            move |bus| {
                 assert_eq!(
-                    trace
+                    bus.trace()
                         .iter()
                         .filter(|entry| matches!(entry.outcome, TraceOutcome::Dispatched(_)))
                         .count(),

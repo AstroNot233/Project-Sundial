@@ -111,8 +111,12 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
     ) -> Result<(), String> {
         match outcome {
             Ok(key) => {
-                self.snapshot(reply, None, Some(CommittedChange::SignedIn(key)))
-                    .await
+                self.snapshot(
+                    |observation| reply.send(observation),
+                    None,
+                    Some(CommittedChange::SignedIn(key)),
+                )
+                .await
             }
             Err(AccountError::Cancelled) => reply.send(Reply::Cancelled),
             Err(error) => Err(error.to_string()),

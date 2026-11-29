@@ -76,6 +76,11 @@ dispatches. A failed attempt with `will_retry == false` or a rejected event
 with a capacity error is a terminal failure in the ring. Old entries are
 evicted at capacity (1,024 by default).
 
+`EventBus::with_diagnostics` also returns a bounded stream of callback failures,
+capacity rejections and interrupted events. Successes do not occupy its slots.
+Consume the stream during the session. `shutdown` closes it after draining the
+bus, and `missed` counts records omitted when the stream was full.
+
 Use credential-free payloads, opaque scope IDs and source-level callback
 labels. The envelope's `Debug` output and the trace contain only metadata and
 typed outcomes. The bus emits no logs and discards callback error and panic

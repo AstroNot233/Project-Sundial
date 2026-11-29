@@ -5,8 +5,8 @@ use std::num::NonZeroU16;
 use std::thread::{self, JoinHandle};
 
 use axlauncher_event::{
-    BusConfig, EventBus, EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope,
-    LifecyclePhase, TraceOutcome, TraceRecord,
+    BusConfig, Diagnostics, EventBus, EventCategory, EventEnvelope, EventOrigin, EventPayload,
+    EventScope, LifecyclePhase,
 };
 use axlauncher_spi::{Event, Telemetry};
 use axlauncher_telemetry::LoggingTelemetry;
@@ -84,7 +84,7 @@ impl DispatchStartError {
 
 /// Owns one desktop application's bus and its callback executor.
 pub struct DesktopLifecycle {
-    dispatch: Option<(Runtime, EventBus)>,
+    dispatch: Option<Dispatch>,
     next: Option<Stage>,
 }
 
@@ -97,7 +97,7 @@ impl DesktopLifecycle {
     }
 
     fn new() -> Self {
-        let dispatch = match start_dispatch() {
+        let dispatch = match Dispatch::start() {
             Ok(dispatch) => Some(dispatch),
             Err(reason) => {
                 LoggingTelemetry.record(Event {
@@ -115,8 +115,8 @@ impl DesktopLifecycle {
     pub fn events(&self) -> DesktopEvents {
         self.dispatch
             .as_ref()
-            .map_or_else(DesktopEvents::default, |(_, bus)| {
-                DesktopEvents::with_bus(bus.clone())
+            .map_or_else(DesktopEvents::default, |dispatch| {
+                DesktopEvents::with_bus(dispatch.bus.clone())
             })
     }
 
@@ -131,45 +131,69 @@ impl DesktopLifecycle {
 
     /// Closes admission on the caller and drains dispatch before reaping embedded workers.
     pub fn begin_shutdown(&mut self) -> Option<JoinHandle<()>> {
-        self.shutdown_with(flush_diagnostics, || {
-            WorkerImages::begin_shutdown()
-                .join()
-                .expect("finish worker shutdown");
-        })
+        self.shutdown_with(
+            |_| {},
+            || {
+                WorkerImages::begin_shutdown()
+                    .join()
+                    .expect("finish worker shutdown");
+            },
+        )
     }
 
     fn shutdown_with(
         &mut self,
-        flush: impl FnOnce(Vec<TraceRecord>) + Send + 'static,
+        after_flush: impl FnOnce(&EventBus) + Send + 'static,
         terminate_workers: impl FnOnce() + Send + 'static,
     ) -> Option<JoinHandle<()>> {
         self.next.take()?;
         let dispatch = self.dispatch.take();
-        if let Some((_, bus)) = &dispatch {
-            let _ = bus.close_with(notification(Stage::Shutdown, StageStatus::Closing));
+        if let Some(dispatch) = &dispatch {
+            let _ = dispatch
+                .bus
+                .close_with(notification(Stage::Shutdown, StageStatus::Closing));
         }
         Some(thread::spawn(move || {
-            if let Some((runtime, bus)) = &dispatch {
-                runtime.block_on(bus.shutdown());
-                flush(bus.trace());
+            if let Some(dispatch) = dispatch {
+                dispatch.drain(after_flush);
             }
             terminate_workers();
         }))
     }
 }
 
-fn start_dispatch() -> Result<(Runtime, EventBus), DispatchStartError> {
-    let runtime = Builder::new_multi_thread()
-        .worker_threads(1)
-        .thread_name("axlauncher-events")
-        .enable_all()
-        .build()
-        .map_err(|_| DispatchStartError::Runtime)?;
-    let bus = {
-        let _runtime = runtime.enter();
-        EventBus::new(BusConfig::default()).map_err(|_| DispatchStartError::Inventory)?
-    };
-    Ok((runtime, bus))
+struct Dispatch {
+    runtime: Runtime,
+    bus: EventBus,
+    reporter: tokio::task::JoinHandle<()>,
+}
+
+impl Dispatch {
+    fn start() -> Result<Self, DispatchStartError> {
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("axlauncher-events")
+            .enable_all()
+            .build()
+            .map_err(|_| DispatchStartError::Runtime)?;
+        let (bus, diagnostics) = {
+            let _runtime = runtime.enter();
+            EventBus::with_diagnostics(BusConfig::default())
+                .map_err(|_| DispatchStartError::Inventory)?
+        };
+        let reporter = runtime.spawn(report_diagnostics(diagnostics));
+        Ok(Self {
+            runtime,
+            bus,
+            reporter,
+        })
+    }
+
+    fn drain(self, after_flush: impl FnOnce(&EventBus)) {
+        self.runtime.block_on(self.bus.shutdown());
+        let _ = self.runtime.block_on(self.reporter);
+        after_flush(&self.bus);
+    }
 }
 
 fn notification(stage: Stage, status: StageStatus) -> EventEnvelope<LifecycleEvent> {
@@ -180,18 +204,24 @@ fn notification(stage: Stage, status: StageStatus) -> EventEnvelope<LifecycleEve
     )
 }
 
-fn flush_diagnostics(records: Vec<TraceRecord>) {
-    records
-        .into_iter()
-        .filter(|record| !matches!(record.outcome, TraceOutcome::Dispatched(_)))
-        .for_each(|record| {
+async fn report_diagnostics(mut diagnostics: Diagnostics) {
+    while let Some(record) = diagnostics.recv().await {
+        let _ = tokio::task::spawn_blocking(move || {
             LoggingTelemetry.record(Event {
                 name: format!(
                     "Event dispatch {}: {:?}",
                     record.event.kind.payload_type, record.outcome
                 ),
             });
+        })
+        .await;
+    }
+    let missed = diagnostics.missed();
+    if missed != 0 {
+        LoggingTelemetry.record(Event {
+            name: format!("Event diagnostics queue omitted {missed} failure records"),
         });
+    }
 }
 
 #[cfg(test)]

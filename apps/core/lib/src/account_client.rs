@@ -9,7 +9,7 @@ use axlauncher_storage::{DataDir, DataPath};
 
 use crate::accounts::{
     AccountKey, AccountSnapshot, Action, Change, ChoiceId, Command, CommittedChange, Identity,
-    LauncherId, Reply, SignInCommit,
+    Reply, SignInCommit,
 };
 
 static IMAGE: OnceLock<(Image, Result<PathBuf, String>)> = OnceLock::new();
@@ -34,14 +34,17 @@ fn new_worker(image: Image, executable: Result<PathBuf, String>) -> Arc<Service<
 pub struct DesktopAccounts {
     data: Mutex<DataDir>,
     worker: Option<Arc<Service<Reply>>>,
-    observe: Box<dyn Fn(LauncherId, Option<CommittedChange>) + Send + Sync>,
+    observe: Box<dyn Fn(Observation) + Send + Sync>,
+}
+
+/// Credential-free observations from the account worker.
+pub enum Observation {
+    RootAvailable,
+    Committed(CommittedChange),
 }
 
 impl DesktopAccounts {
-    pub fn new(
-        data: DataDir,
-        observe: impl Fn(LauncherId, Option<CommittedChange>) + Send + Sync + 'static,
-    ) -> Arc<Self> {
+    pub fn new(data: DataDir, observe: impl Fn(Observation) + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             data: Mutex::new(data),
             worker: IMAGE
@@ -156,27 +159,29 @@ impl DesktopAccounts {
                 Some(Event::Reply(
                     reply @ (Reply::Saving | Reply::Browser { .. } | Reply::Device { .. }),
                 )) => stage(reply),
+                Some(Event::Reply(Reply::Committed(change))) => self.committed(change),
                 Some(Event::Reply(Reply::Cancelled)) => final_reply = None,
                 Some(Event::Reply(reply)) => final_reply = Some(reply),
-                Some(Event::Finished(result)) => {
-                    result?;
-                    return Ok(self.observe_reply(final_reply));
-                }
+                Some(Event::Finished(result)) => return self.finish(result, final_reply),
                 Some(Event::Disconnected) | None => return disconnected(),
             }
         }
     }
 
-    fn observe_reply(&self, mut reply: Option<Reply>) -> Option<Reply> {
-        if let Some(Reply::Snapshot {
-            snapshot,
-            committed,
-            ..
-        }) = &mut reply
-        {
-            (self.observe)(snapshot.launcher(), committed.take());
+    fn committed(&self, change: CommittedChange) {
+        (self.observe)(Observation::Committed(change));
+    }
+
+    fn finish(
+        &self,
+        result: Result<(), String>,
+        reply: Option<Reply>,
+    ) -> Result<Option<Reply>, String> {
+        result?;
+        if matches!(reply, Some(Reply::Snapshot { .. })) {
+            (self.observe)(Observation::RootAvailable);
         }
-        reply
+        Ok(reply)
     }
 }
 

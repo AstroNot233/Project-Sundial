@@ -340,8 +340,8 @@ pub enum Reply {
     Snapshot {
         snapshot: AccountSnapshot,
         notice: Option<String>,
-        committed: Option<CommittedChange>,
     },
+    Committed(CommittedChange),
     Browser {
         url: String,
     },

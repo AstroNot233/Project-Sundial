@@ -295,11 +295,20 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
     )
     .unwrap();
 
+    assert_cancelled_install(&fixture, &events, request());
+    fixture.wait_for_cleanup();
+}
+
+fn assert_cancelled_install(
+    fixture: &Fixture,
+    events: &DesktopEvents,
+    request: InstallRequest<'_>,
+) {
     let (url, stalled) = local_file(true);
     manifest(&fixture.data, &url);
     let cancellation = InstallCancellation::default();
-    let cancelled = request().with_cancellation(cancellation.clone());
-    let (_observer, states) = observe_install(&events, &cancelled);
+    let cancelled = request.with_cancellation(cancellation.clone());
+    let (_observer, states) = observe_install(events, &cancelled);
     let result = std::thread::scope(|scope| {
         let installing = scope.spawn(move || cancelled.prepare(|_| {}));
         stalled.ready.recv_timeout(DEADLINE).unwrap();
@@ -309,7 +318,6 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
     assert_eq!(result.unwrap_err(), "Installation cancelled.");
     assert_install_outcome(&states, InstallState::Cancelled);
     assert!(fixture.data.game().lock(GameAccess::Launch).is_ok());
-    fixture.wait_for_cleanup();
 }
 
 struct InstallEvents(mpsc::Sender<InstallState>);

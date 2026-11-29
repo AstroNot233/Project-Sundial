@@ -6,7 +6,10 @@ use tokio::runtime::Handle;
 use tokio::sync::{Notify, oneshot};
 
 use crate::contract::{EventEnvelope, EventPayload, EventScope};
-use crate::diagnostics::{DispatchReport, PublishRejection, Trace, TraceOutcome, TraceRecord};
+use crate::diagnostics::{
+    DiagnosticSender, Diagnostics, DispatchReport, PublishRejection, Trace, TraceOutcome,
+    TraceRecord,
+};
 use crate::dispatch::Job;
 use crate::queue::Queue;
 use crate::registration::Registration;
@@ -117,6 +120,17 @@ pub struct EventBus {
 impl EventBus {
     /// Starts with the callbacks linked through the compile-time inventory.
     pub fn new(config: BusConfig) -> Result<Self, StartError> {
+        Self::start(config, None)
+    }
+
+    /// Provides live failure diagnostics while retaining the usual recent trace.
+    pub fn with_diagnostics(config: BusConfig) -> Result<(Self, Diagnostics), StartError> {
+        let (sender, diagnostics) = DiagnosticSender::new(config.trace_capacity.get());
+        let bus = Self::start(config, Some(sender))?;
+        Ok((bus, diagnostics))
+    }
+
+    fn start(config: BusConfig, diagnostics: Option<DiagnosticSender>) -> Result<Self, StartError> {
         let runtime = Handle::try_current().map_err(|_| StartError::NoRuntime)?;
         let registry = Registry::from_inventory()?;
         Ok(Self {
@@ -128,7 +142,7 @@ impl EventBus {
                     config.queued_per_scope.get(),
                     config.deduplication_window.get(),
                 )),
-                trace: Trace::new(config.trace_capacity.get()),
+                trace: Trace::new(config.trace_capacity.get(), diagnostics),
                 attempts: config.handler_attempts,
                 drained: Notify::new(),
             }),
@@ -175,7 +189,6 @@ impl EventBus {
             queue.check(metadata)
         };
         if let Err(reason) = eligibility {
-            drop(queue);
             self.shared
                 .trace
                 .record(metadata, TraceOutcome::Rejected(reason));
@@ -218,6 +231,7 @@ impl EventBus {
             notified.await;
             notified = self.shared.drained.notified();
         }
+        self.shared.trace.finish_diagnostics();
     }
 }
 

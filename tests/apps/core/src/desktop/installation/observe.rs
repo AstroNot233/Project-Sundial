@@ -58,23 +58,11 @@ async fn progress_is_throttled_and_retried_callbacks_keep_the_event_identity() {
     let mut install =
         Observation::new(&events, scope, InstallPurpose::Profile, Some(profile), true);
     install.started();
-    let now = Instant::now();
     let start = Progress::Downloading {
         processed: 1,
         total: 100,
     };
-    install.progress(start, now);
-    for processed in 2..100 {
-        install.progress(
-            Progress::Downloading {
-                processed,
-                total: 100,
-            },
-            now,
-        );
-    }
-    install.progress(start, now + PROGRESS_INTERVAL);
-    install.progress(Progress::Finishing, now + PROGRESS_INTERVAL);
+    burst_progress(&mut install, start);
     install.update(worker::Update::RetryingAfterJava);
     install.finish(true);
     bus.shutdown().await;
@@ -105,4 +93,20 @@ async fn progress_is_throttled_and_retried_callbacks_keep_the_event_identity() {
         assert_eq!(metadata.correlation_id, cause);
         assert_eq!(metadata.causation_id, Some(cause));
     }
+}
+
+fn burst_progress(install: &mut Observation<'_>, start: Progress) {
+    let now = Instant::now();
+    install.progress(start, now);
+    for processed in 2..100 {
+        install.progress(
+            Progress::Downloading {
+                processed,
+                total: 100,
+            },
+            now,
+        );
+    }
+    install.progress(start, now + PROGRESS_INTERVAL);
+    install.progress(Progress::Finishing, now + PROGRESS_INTERVAL);
 }

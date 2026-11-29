@@ -132,3 +132,38 @@ async fn committed_sign_in_relays_only_ids_from_a_credential_bearing_session() {
         })
     );
 }
+
+#[tokio::test]
+async fn committed_mutation_is_relayed_even_if_reading_the_snapshot_fails() {
+    use axlauncher_storage::{DataPath, Document};
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let accounts = Accounts::new(data.clone(), UnavailableCredentials).unwrap();
+    let (committed, notice) = accounts
+        .apply(Change::CreateLauncher {
+            name: "Fixture".into(),
+        })
+        .await
+        .unwrap();
+    let committed = committed.unwrap();
+    assert!(notice.is_none());
+    std::fs::write(
+        Document::Accounts.path(data.path(DataPath::Root)),
+        b"broken",
+    )
+    .unwrap();
+    let mut replies = Vec::new();
+    let result = accounts
+        .snapshot(
+            |reply| {
+                replies.push(reply);
+                Ok(())
+            },
+            None,
+            Some(committed),
+        )
+        .await;
+    assert!(result.is_err());
+    assert!(matches!(replies.as_slice(), [Reply::Committed(change)] if *change == committed));
+}

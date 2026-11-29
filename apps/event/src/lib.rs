@@ -18,8 +18,8 @@ pub use contract::{
     EventScope, LifecyclePhase, ScopeFilter, ScopeKind,
 };
 pub use diagnostics::{
-    CallbackFailure, CallbackStage, DispatchOutcome, DispatchReport, EventDecision, FailureKind,
-    PublishRejection, TraceOutcome, TraceRecord,
+    CallbackFailure, CallbackStage, Diagnostics, DispatchOutcome, DispatchReport, EventDecision,
+    FailureKind, PublishRejection, TraceOutcome, TraceRecord,
 };
 pub use registration::{
     CallbackError, CallbackOptions, DeliveryAttempt, EventHandler, HandlerOutcome, PostHook,

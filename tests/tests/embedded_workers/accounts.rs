@@ -34,7 +34,6 @@ pub(super) fn account_snapshot(fixture: &Fixture, worker: &Service<Reply>) -> Ac
         let Some(Event::Reply(Reply::Snapshot {
             snapshot,
             notice: None,
-            committed: None,
         })) = read.next().await
         else {
             panic!("expected account snapshot");
@@ -74,9 +73,7 @@ fn desktop_account_events_report_only_committed_changes_in_their_root() {
     assert!(notice.is_none());
     assert_eq!(
         received.recv_timeout(DEADLINE).unwrap(),
-        AccountEvent::RootAvailable {
-            launcher: initial.launcher()
-        }
+        AccountEvent::RootAvailable
     );
     let second_path = fixture.root.path().join("other user data");
     let second_scope = AccountScope::default();
@@ -89,9 +86,7 @@ fn desktop_account_events_report_only_committed_changes_in_their_root() {
     let (other_root, _) = run(other.change(Change::Read)).unwrap();
     assert_eq!(
         other_events.recv_timeout(DEADLINE).unwrap(),
-        AccountEvent::RootAvailable {
-            launcher: other_root.launcher()
-        }
+        AccountEvent::RootAvailable
     );
 
     assert_launcher_changes(

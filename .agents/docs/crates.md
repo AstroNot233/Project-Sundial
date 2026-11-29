@@ -260,16 +260,21 @@ Each observation runs the bus's pre-hooks, handlers and post-hooks. A veto or
 cancellation changes the dispatch outcome and skips handlers for that event.
 Lifecycle operations continue independently of their observations.
 Windows, Linux and macOS have no shared native quit interception point in
-the current desktop shell. On quit, the bus closes admission atomically with
-the final `Shutdown` event, drains admitted work, flushes failure diagnostics
-through Telemetry and then calls the existing worker reaper. Storage uses
+the current desktop shell. The bus streams failure diagnostics to Telemetry
+while the app runs, independently of its recent trace. On quit, it closes
+admission atomically with the final `Shutdown` event, drains admitted work,
+flushes pending failure diagnostics and then calls the existing worker reaper.
+The diagnostic stream is bounded and reports any overflow count at shutdown.
+Storage uses
 per-operation files and locks. Workers release their storage handles and
 scratch directories during reaping, and the shell releases its path snapshots
 when it exits. Later shutdown requests do not start a second reaper.
 
-Account workers relay a typed `CommittedChange` with the successful snapshot
-reply. Core publishes root availability once per desktop account handle after
-the first successful snapshot, using an opaque root scope. Launcher creation
+Account workers relay a typed `CommittedChange` as soon as a mutation commits,
+before reading the account snapshot. A later snapshot read error remains a
+request error and the committed change still reaches observers. Core publishes
+root availability once per desktop account handle on its first committed change
+or successful snapshot, using an opaque root scope. Launcher creation
 and selection, Minecraft selection or deselection, offline account addition,
 Microsoft and Yggdrasil sign-in, and removal publish the committed IDs.
 A removal can still report pending credential deletion through its existing
