@@ -281,6 +281,14 @@ impl PostHook<LifecycleEvent> for RecordShutdown {
     }
 }
 
+struct StorageHandle(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl Drop for StorageHandle {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().push("storage");
+    }
+}
+
 #[test]
 fn shutdown_stops_intake_drains_flushes_diagnostics_then_reaps_before_storage_release() {
     let mut lifecycle = DesktopLifecycle::new().unwrap();
@@ -298,14 +306,17 @@ fn shutdown_stops_intake_drains_flushes_diagnostics_then_reaps_before_storage_re
     let intake = Arc::clone(&order);
     let flush = Arc::clone(&order);
     let reap = Arc::clone(&order);
-    let storage = Arc::clone(&order);
+    let storage = StorageHandle(Arc::clone(&order));
     lifecycle
         .shutdown_with(
             move |_| flush.lock().unwrap().push("flush"),
-            move || intake.lock().unwrap().push("intake"),
-            move |()| {
+            move || {
+                intake.lock().unwrap().push("intake");
+                storage
+            },
+            move |storage: StorageHandle| {
                 reap.lock().unwrap().push("reap");
-                storage.lock().unwrap().push("storage");
+                drop(storage);
             },
         )
         .unwrap()
