@@ -29,7 +29,10 @@ pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discove
 pub use folders::{ProfileFolderName, delete_folder, open_folder};
 pub use game::{Game, Loader};
 pub use installation::{mark_failed, mark_installed};
-pub use resources::{Resource, ResourceKind, count_enabled_mods, scan_resources};
+pub use resources::{
+    Resource, ResourceKind, ToggleState, count_enabled_mods, scan_kind, scan_resources,
+    toggle_state,
+};
 pub use staged::StagedProfile;
 pub use update::{
     ProfileUpdateError, rename_if_current, rename_with_folder_if_current, set_memory_if_current,
