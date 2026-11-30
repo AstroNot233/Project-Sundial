@@ -4,9 +4,11 @@
 //! Published artifact versions from the Forge and NeoForge Maven indexes.
 
 use axlauncher_mc_version::{MavenArtifact, MavenBuilds, MavenTarget};
-use axlauncher_network_spi::{FetchKind, Network};
-use axlauncher_spi::{LoaderError, LoaderKind};
+use axlauncher_network_spi::{FetchError, FetchKind, Network};
+use axlauncher_spi::{LoaderError, LoaderInstaller, LoaderKind};
 use serde::Deserialize;
+
+use crate::library;
 
 const FORGE: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
 const NEOFORGE: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
@@ -33,16 +35,87 @@ pub(super) fn target(loader: LoaderKind, game: &str) -> Result<MavenTarget<'_>, 
     MavenTarget::classify(loader, game).ok_or_else(|| no_versions(loader, game))
 }
 
-pub(super) fn installer_url(artifact: MavenArtifact, coordinate: &str) -> String {
-    let (root, name) = repository(artifact);
-    format!("{root}/{coordinate}/{name}-{coordinate}-installer.jar")
+pub(super) fn installer(
+    target: &MavenTarget<'_>,
+    coordinate: &str,
+) -> Result<LoaderInstaller, LoaderError> {
+    let (root, group, name) = repository(target.artifact());
+    let path = library::path(
+        target.loader(),
+        &format!("{group}:{name}:{coordinate}:installer"),
+    )?;
+    Ok(LoaderInstaller {
+        url: format!("{root}/{coordinate}/{name}-{coordinate}-installer.jar"),
+        sha1: None,
+        path: format!("libraries/{path}"),
+    })
 }
 
-fn repository(artifact: MavenArtifact) -> (&'static str, &'static str) {
+pub(super) async fn locate(
+    network: &impl Network,
+    target: &MavenTarget<'_>,
+    coordinate: &str,
+) -> Result<LoaderInstaller, LoaderError> {
+    let mut installer = installer(target, coordinate)?;
+    installer.sha1 = published_sha1(network, target.loader(), &installer.url).await?;
+    Ok(installer)
+}
+
+enum Sidecar {
+    Missing,
+    Error(LoaderError),
+}
+
+pub(super) async fn published_sha1(
+    network: &impl Network,
+    loader: LoaderKind,
+    url: &str,
+) -> Result<Option<String>, LoaderError> {
+    let result = network
+        .fetch_with(
+            &format!("{url}.sha1"),
+            FetchKind::UnverifiedMetadata,
+            |response| parse_sha1(loader, response),
+        )
+        .await;
+    match result {
+        Ok(sha1) => Ok(Some(sha1)),
+        Err(Sidecar::Missing) => Ok(None),
+        Err(Sidecar::Error(error)) => Err(error),
+    }
+}
+
+fn parse_sha1(
+    loader: LoaderKind,
+    response: Result<Vec<u8>, FetchError>,
+) -> Result<String, Sidecar> {
+    let bytes = match response {
+        Ok(bytes) => bytes,
+        Err(FetchError::Rejected { status: 404, .. }) => return Err(Sidecar::Missing),
+        Err(source) => return Err(Sidecar::Error(LoaderError::Unavailable { loader, source })),
+    };
+    let digest = bytes
+        .split(|byte| byte.is_ascii_whitespace())
+        .find(|token| !token.is_empty());
+    let digest = digest
+        .filter(|token| token.len() == 40 && token.iter().all(u8::is_ascii_hexdigit))
+        .ok_or_else(|| {
+            Sidecar::Error(LoaderError::Malformed {
+                loader,
+                reason: "an invalid installer SHA-1".into(),
+            })
+        })?;
+    Ok(digest
+        .iter()
+        .map(|byte| char::from(byte.to_ascii_lowercase()))
+        .collect())
+}
+
+fn repository(artifact: MavenArtifact) -> (&'static str, &'static str, &'static str) {
     match artifact {
-        MavenArtifact::Forge => (FORGE, "forge"),
-        MavenArtifact::NeoForge => (NEOFORGE, "neoforge"),
-        MavenArtifact::NeoForge1201 => (NEOFORGE_1201, "forge"),
+        MavenArtifact::Forge => (FORGE, "net.minecraftforge", "forge"),
+        MavenArtifact::NeoForge => (NEOFORGE, "net.neoforged", "neoforge"),
+        MavenArtifact::NeoForge1201 => (NEOFORGE_1201, "net.neoforged", "forge"),
     }
 }
 
@@ -52,7 +125,7 @@ pub(super) async fn fetch_builds<T>(
     accept: impl Fn(MavenBuilds) -> Result<T, LoaderError>,
 ) -> Result<T, LoaderError> {
     let loader = target.loader();
-    let (root, _) = repository(target.artifact());
+    let (root, _, _) = repository(target.artifact());
     let url = format!("{root}/maven-metadata.xml");
     network
         .fetch_with(&url, FetchKind::UnverifiedMetadata, |response| {
@@ -102,3 +175,7 @@ fn no_versions(loader: LoaderKind, game: &str) -> LoaderError {
         game_version: game.to_owned(),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/core/loader/src/maven_metadata.rs"]
+mod tests;

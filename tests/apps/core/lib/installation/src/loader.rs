@@ -201,10 +201,10 @@ impl axlauncher_spi::ModLoader for FakeLoader {
         }])
     }
 
-    async fn profile(
+    async fn resolve(
         &self,
         request: axlauncher_spi::LoaderRequest,
-    ) -> Result<LoaderProfile, axlauncher_spi::LoaderError> {
+    ) -> Result<LoaderResolution, axlauncher_spi::LoaderError> {
         if self.fail {
             return Err(axlauncher_spi::LoaderError::NoVersions {
                 loader: self.kind(),
@@ -216,7 +216,7 @@ impl axlauncher_spi::ModLoader for FakeLoader {
         } else {
             ""
         };
-        Ok(LoaderProfile {
+        Ok(LoaderResolution::Profile(LoaderProfile {
             version_id: format!("fabric-loader-0.20.1-{}", request.game_version),
             document: format!(
                 r#"{{"id":"fabric-loader-0.20.1-{}","inheritsFrom":"{}","mainClass":"net.example.Fabric"{processors}}}"#,
@@ -224,6 +224,16 @@ impl axlauncher_spi::ModLoader for FakeLoader {
             )
             .into_bytes(),
             files: self.files.clone(),
+        }))
+    }
+
+    fn installer_profile(
+        &self,
+        _: &[u8],
+        _: &str,
+    ) -> Result<LoaderProfile, axlauncher_spi::LoaderError> {
+        Err(axlauncher_spi::LoaderError::Unsupported {
+            loader: self.kind(),
         })
     }
 }

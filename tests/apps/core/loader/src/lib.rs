@@ -201,7 +201,7 @@ fn a_profile_for_the_named_version_is_returned_verbatim() {
         .with(FABRIC_PROFILE_URL, FABRIC_PROFILE);
     let api = LoaderApi::fabric(network);
 
-    let profile = block_on(api.profile(request(Some("0.20.1")))).expect("profile");
+    let profile = expect_profile(block_on(api.resolve(request(Some("0.20.1")))).expect("profile"));
 
     assert_eq!(profile.version_id, "1.21.11-0.20.1");
     assert_eq!(profile.document, FABRIC_PROFILE.as_bytes());
@@ -215,7 +215,7 @@ fn without_a_named_version_the_recommended_one_is_used() {
         .with(FABRIC_PROFILE_URL, FABRIC_PROFILE);
     let api = LoaderApi::fabric(network);
 
-    let profile = block_on(api.profile(request(None))).expect("profile");
+    let profile = expect_profile(block_on(api.resolve(request(None))).expect("profile"));
 
     // 0.20.1 is the stable entry; the beta listed after it is not chosen.
     assert_eq!(profile.version_id, "1.21.11-0.20.1");
@@ -234,7 +234,7 @@ fn a_loader_that_states_no_stability_uses_its_first_entry() {
         .with(profile_url, &quilt_profile);
     let api = LoaderApi::quilt(network);
 
-    let profile = block_on(api.profile(request(None))).expect("profile");
+    let profile = expect_profile(block_on(api.resolve(request(None))).expect("profile"));
 
     assert_eq!(profile.version_id, "1.21.11-0.20.0-beta.9");
 }
@@ -244,7 +244,7 @@ fn a_version_the_provider_does_not_offer_is_named_rather_than_fetched() {
     let network = FakeNetwork::default().with(FABRIC_VERSIONS_URL, FABRIC_LISTING);
     let api = LoaderApi::fabric(network);
 
-    let error = block_on(api.profile(request(Some("0.99.0")))).expect_err("unknown");
+    let error = block_on(api.resolve(request(Some("0.99.0")))).expect_err("unknown");
 
     assert!(
         matches!(error, LoaderError::UnknownVersion { ref version, .. } if version == "0.99.0"),
@@ -264,7 +264,7 @@ fn a_profile_that_extends_another_game_version_is_malformed() {
         .with(FABRIC_PROFILE_URL, &mismatched);
     let api = LoaderApi::fabric(network);
 
-    let error = block_on(api.profile(request(Some("0.20.1")))).expect_err("mismatch");
+    let error = block_on(api.resolve(request(Some("0.20.1")))).expect_err("mismatch");
 
     assert!(matches!(error, LoaderError::Malformed { .. }), "{error}");
 }
@@ -294,7 +294,7 @@ fn the_loader_catalog_routes_supported_kinds_and_identifies_an_unwired_kind() {
     let fabric = provider(network, LoaderKind::Fabric).unwrap();
     let builds = block_on(fabric.versions("1.21.11")).unwrap();
     assert_eq!(builds[0].version, "0.20.1");
-    let profile = block_on(fabric.profile(request(Some("0.20.1")))).unwrap();
+    let profile = expect_profile(block_on(fabric.resolve(request(Some("0.20.1")))).unwrap());
     assert_eq!(profile.version_id, "1.21.11-0.20.1");
 
     for kind in LoaderKind::ALL {
@@ -336,11 +336,13 @@ fn legacy_fabric_resolves_a_historical_profile_under_its_own_id() {
         .with(profile_url, document);
     let api = LoaderApi::legacy_fabric(network);
 
-    let profile = block_on(api.profile(LoaderRequest {
-        game_version: "1.3.1".into(),
-        loader_version: None,
-    }))
-    .expect("profile");
+    let profile = expect_profile(
+        block_on(api.resolve(LoaderRequest {
+            game_version: "1.3.1".into(),
+            loader_version: None,
+        }))
+        .expect("profile"),
+    );
 
     assert_eq!(api.kind(), LoaderKind::LegacyFabric);
     assert_eq!(profile.version_id, "legacy-fabric-loader-0.13.0-1.3.1");
@@ -353,4 +355,25 @@ fn legacy_fabric_resolves_a_historical_profile_under_its_own_id() {
         "https://maven.legacyfabric.net/org/lwjgl/lwjgl/lwjgl-platform/2.9.4+legacyfabric.17/lwjgl-platform-2.9.4+legacyfabric.17-natives-windows.jar"
     );
     assert_eq!(api.network.asked(), vec![versions_url, profile_url]);
+}
+
+fn expect_profile(resolution: LoaderResolution) -> LoaderProfile {
+    let LoaderResolution::Profile(profile) = resolution else {
+        panic!("expected a profile")
+    };
+    profile
+}
+
+#[test]
+fn metadata_loaders_do_not_read_installers() {
+    for kind in [
+        LoaderKind::Fabric,
+        LoaderKind::LegacyFabric,
+        LoaderKind::Quilt,
+    ] {
+        let api = provider(FakeNetwork::default(), kind).unwrap();
+        assert!(
+            matches!(api.installer_profile(b"archive", "1.20.1"), Err(LoaderError::Unsupported { loader }) if loader == kind)
+        );
+    }
 }

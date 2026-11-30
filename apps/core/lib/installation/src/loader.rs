@@ -3,14 +3,10 @@
 
 //! Writing a resolved loader profile into the game root.
 //!
-//! A [`ModLoader`] provider answers with a version document and, for a loader
-//! that needs them, the files its installer would place. Neither touches the
-//! filesystem. Storage supplies the game tree; installation validates the
-//! document and the paths a provider supplies.
-//!
-//! The id and the paths come from a network answer, so both are checked here
-//! rather than trusted: a version id becomes a directory name and a file path
-//! is joined under the game root.
+//! Installation acquires the vanilla version and resolves the loader in
+//! parallel. If the provider names an installer archive, installation downloads
+//! it through the file downloader and hands its bytes to the provider.
+//! Installation validates the resolved profile and files before placement.
 
 use std::fmt;
 use std::io;
@@ -18,9 +14,11 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_install::prepare::{Prepared, Progress};
 use axlauncher_launch::{ChainError, Version, resolve};
-use axlauncher_spi::LoaderProfile;
+use axlauncher_spi::{LoaderProfile, LoaderResolution};
 use axlauncher_storage::{GameDir, VersionPath, processor_marker::ProcessorMarker, write_atomic};
 use axlauncher_worker::Cancellation;
+
+mod installer;
 
 /// Longest version id accepted; long enough for any loader's own scheme.
 const MAX_ID_LEN: usize = 120;
@@ -212,6 +210,8 @@ pub enum LoaderInstallError {
     Vanilla(String),
     /// The loader's own metadata could not be resolved.
     Provider(axlauncher_spi::LoaderError),
+    /// The installer archive could not be acquired.
+    Installer(String),
     /// The resolved profile could not be written.
     Place(PlaceError),
     /// The profile on disk could not be read back.
@@ -239,6 +239,9 @@ impl fmt::Display for LoaderInstallError {
         match self {
             Self::Vanilla(message) => formatter.write_str(message),
             Self::Provider(error) => write!(formatter, "cannot resolve the loader: {error}"),
+            Self::Installer(error) => {
+                write!(formatter, "cannot download the loader installer: {error}")
+            }
             Self::Place(error) => write!(formatter, "cannot write the loader profile: {error}"),
             Self::Document { id, source } => {
                 write!(formatter, "cannot read loader profile {id}: {source}")
@@ -267,15 +270,17 @@ impl std::error::Error for LoaderInstallError {
             Self::Document { source, .. } => Some(source),
             Self::Prepare(source) => Some(source),
             Self::Processors(source) => Some(source),
-            Self::Incomplete { .. } | Self::Java { .. } | Self::Vanilla(_) | Self::Cancelled => {
-                None
-            }
+            Self::Incomplete { .. }
+            | Self::Java { .. }
+            | Self::Vanilla(_)
+            | Self::Installer(_)
+            | Self::Cancelled => None,
         }
     }
 }
 
-/// A loader install is one download pass: the vanilla version underneath is
-/// acquired first, the profile is placed as a self-contained document (which
+/// A loader install prepares the vanilla version and resolves the loader.
+/// It then places the profile as a self-contained document (which
 /// resolves what it inherits and needs the parent on disk), and every file the
 /// resolved profile names is prepared. Preparing the resolved profile is what
 /// keeps the parent's client jar and libraries in the same pass instead of a
@@ -339,19 +344,18 @@ where
         &self,
         mut report: impl FnMut(Progress),
     ) -> Result<(Version, Prepared), LoaderInstallError> {
-        let request = self.request.clone();
-
+        let game = &self.request.game_version;
+        axlauncher_install::vanilla::check_id(game).map_err(LoaderInstallError::Vanilla)?;
         report(Progress::Version);
-        crate::vanilla::ensure_version(self.network, self.game_root, &request.game_version)
-            .await
-            .map_err(LoaderInstallError::Vanilla)?;
-
+        let (vanilla, resolution) = tokio::join!(
+            crate::vanilla::ensure_version(self.network, self.game_root, game),
+            self.loader.resolve(self.request.clone()),
+        );
+        vanilla.map_err(LoaderInstallError::Vanilla)?;
         report(Progress::Loader);
         let profile = self
-            .loader
-            .profile(request)
-            .await
-            .map_err(LoaderInstallError::Provider)?;
+            .profile(resolution.map_err(LoaderInstallError::Provider)?)
+            .await?;
         let placed = place(self.game_root, &profile).map_err(LoaderInstallError::Place)?;
 
         let version = axlauncher_launch::version::load(self.game_root, &placed.version_id)
@@ -373,6 +377,22 @@ where
         .map_err(LoaderInstallError::Prepare)?;
 
         Ok((version, prepared))
+    }
+
+    async fn profile(
+        &self,
+        resolution: LoaderResolution,
+    ) -> Result<LoaderProfile, LoaderInstallError> {
+        match resolution {
+            LoaderResolution::Profile(profile) => Ok(profile),
+            LoaderResolution::Installer(installer) => {
+                let bytes =
+                    installer::download(self.downloader, self.game_root, &installer).await?;
+                self.loader
+                    .installer_profile(&bytes, &self.request.game_version)
+                    .map_err(LoaderInstallError::Provider)
+            }
+        }
     }
 
     async fn finish_install(

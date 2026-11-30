@@ -1,20 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Resolving a mod loader into the version profile an install follows.
+//! Resolving a mod loader into a version profile or installer archive.
 //!
 //! A loader's metadata service publishes two things a launcher needs: the
 //! loader versions it offers for a game version, and a version profile — a
 //! document that names the vanilla version in `inheritsFrom` and adds the
-//! loader's main class, libraries and arguments. Installing a loader is
-//! therefore fetching one document, not running an installer.
+//! loader's main class, libraries and arguments. Forge and NeoForge keep the
+//! profile in an archive that the installation system downloads.
 //!
 //! [`provider`] selects a [`ModLoader`] for both catalog requests and installs.
 //! Loaders with different formats keep their parsing and resolution separate.
 
 use axlauncher_network_spi::{FetchError, FetchKind, Network};
 use axlauncher_spi::{
-    LoaderError, LoaderKind, LoaderProfile, LoaderRequest, LoaderVersion, ModLoader,
+    LoaderError, LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution, LoaderVersion,
+    ModLoader,
 };
 use serde::Deserialize;
 
@@ -214,7 +215,7 @@ impl<N: Network> ModLoader for LoaderApi<N> {
             .await
     }
 
-    async fn profile(&self, request: LoaderRequest) -> Result<LoaderProfile, LoaderError> {
+    async fn resolve(&self, request: LoaderRequest) -> Result<LoaderResolution, LoaderError> {
         let listing = self.versions_url(&request.game_version);
         let chosen = self
             .network
@@ -240,10 +241,16 @@ impl<N: Network> ModLoader for LoaderApi<N> {
         } else {
             (format!("{}-{chosen}", request.game_version), bytes)
         };
-        Ok(LoaderProfile {
+        Ok(LoaderResolution::Profile(LoaderProfile {
             version_id,
             document,
             files: Vec::new(),
+        }))
+    }
+
+    fn installer_profile(&self, _: &[u8], _: &str) -> Result<LoaderProfile, LoaderError> {
+        Err(LoaderError::Unsupported {
+            loader: self.kind(),
         })
     }
 }

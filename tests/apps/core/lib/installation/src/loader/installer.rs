@@ -1,0 +1,214 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::cell::{Cell, RefCell};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+
+use axlauncher_download_engine::Direct;
+use axlauncher_install::prepare::Progress;
+use axlauncher_launch::Target;
+use axlauncher_network_spi::{FetchError, Network};
+use axlauncher_spi::{
+    Java, JavaMode, LoaderError, LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution,
+    LoaderVersion, ModLoader,
+};
+
+use super::super::InstallRequest;
+use super::*;
+
+const URL: &str = "https://maven.example/installer.jar";
+const PATH: &str = "libraries/example/installer.jar";
+const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+const GAME: &str = "1.20.1";
+
+struct TestNetwork {
+    calls: RefCell<Vec<String>>,
+    installer: Result<Vec<u8>, FetchError>,
+}
+
+impl Network for TestNetwork {
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        self.calls.borrow_mut().push(url.into());
+        if url == URL {
+            return self.installer.clone();
+        }
+        Err(FetchError::Fatal("no vanilla manifest".into()))
+    }
+}
+
+#[derive(Default)]
+struct InstallerLoader {
+    calls: Cell<usize>,
+    bytes: RefCell<Vec<Vec<u8>>>,
+}
+
+impl ModLoader for InstallerLoader {
+    fn kind(&self) -> LoaderKind {
+        LoaderKind::Forge
+    }
+
+    async fn versions(&self, _: &str) -> Result<Vec<LoaderVersion>, LoaderError> {
+        unreachable!()
+    }
+
+    async fn resolve(&self, _: LoaderRequest) -> Result<LoaderResolution, LoaderError> {
+        self.calls.set(self.calls.get() + 1);
+        Err(LoaderError::Unsupported {
+            loader: self.kind(),
+        })
+    }
+
+    fn installer_profile(
+        &self,
+        installer: &[u8],
+        game: &str,
+    ) -> Result<LoaderProfile, LoaderError> {
+        assert_eq!(game, GAME);
+        self.bytes.borrow_mut().push(installer.to_vec());
+        Ok(LoaderProfile {
+            version_id: GAME.into(),
+            document: Vec::new(),
+            files: Vec::new(),
+        })
+    }
+}
+
+impl Java for InstallerLoader {
+    fn executable(&self, _: JavaMode) -> Option<PathBuf> {
+        None
+    }
+    fn executable_for(&self, _: u32, _: JavaMode) -> Option<PathBuf> {
+        None
+    }
+
+    fn executable_at(&self, _: &Path, _: Option<u32>, _: JavaMode) -> Option<PathBuf> {
+        None
+    }
+}
+
+fn run<T>(task: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(task)
+}
+
+fn setup(path: &str) -> LoaderInstaller {
+    LoaderInstaller {
+        url: URL.into(),
+        sha1: Some(SHA1.into()),
+        path: path.into(),
+    }
+}
+
+#[test]
+fn downloads_verifies_and_reuses_the_installer_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let game_root = GameDir::standalone(root.path());
+    let network = TestNetwork {
+        calls: RefCell::default(),
+        installer: Ok(b"abc".to_vec()),
+    };
+    let loader = InstallerLoader::default();
+    let downloader = Direct(&network);
+    let target = Target::host();
+    let request = install_request(&network, &downloader, &loader, &game_root, &target, GAME);
+    let destination = root.path().join(PATH);
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::write(&destination, b"old").unwrap();
+    for _ in 0..2 {
+        run(request.profile(LoaderResolution::Installer(setup(PATH)))).unwrap();
+    }
+    assert_eq!(*network.calls.borrow(), [URL]);
+    assert_eq!(*loader.bytes.borrow(), [b"abc".to_vec(), b"abc".to_vec()]);
+    assert_eq!(std::fs::read(destination).unwrap(), b"abc");
+}
+
+#[test]
+fn an_unsafe_path_is_refused_before_a_download() {
+    let root = tempfile::tempdir().unwrap();
+    let network = TestNetwork {
+        calls: RefCell::default(),
+        installer: Ok(Vec::new()),
+    };
+    let game = GameDir::standalone(root.path());
+    let error = run(download(
+        &Direct(&network),
+        &game,
+        &setup("../installer.jar"),
+    ))
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        LoaderInstallError::Place(PlaceError::InvalidPath { .. })
+    ));
+    assert!(network.calls.borrow().is_empty());
+}
+
+#[test]
+fn a_failed_download_is_reported_as_an_installer_error() {
+    let root = tempfile::tempdir().unwrap();
+    let network = TestNetwork {
+        calls: RefCell::default(),
+        installer: Err(FetchError::Fatal("no installer".into())),
+    };
+    let game = GameDir::standalone(root.path());
+    let error = run(download(&Direct(&network), &game, &setup(PATH))).unwrap_err();
+    assert!(
+        matches!(error, LoaderInstallError::Installer(reason) if reason.contains("no installer"))
+    );
+    assert!(!root.path().join(PATH).exists());
+}
+
+#[test]
+fn vanilla_errors_win_over_loader_errors() {
+    assert_vanilla_failure(GAME, 1, &[Progress::Version]);
+}
+
+#[test]
+fn invalid_game_versions_do_not_reach_the_provider() {
+    assert_vanilla_failure("../invalid", 0, &[]);
+}
+
+fn assert_vanilla_failure(id: &str, calls: usize, expected: &[Progress]) {
+    let root = tempfile::tempdir().unwrap();
+    let game = GameDir::standalone(root.path());
+    let loader = InstallerLoader::default();
+    let network = TestNetwork {
+        calls: RefCell::default(),
+        installer: Ok(Vec::new()),
+    };
+    let downloader = Direct(&network);
+    let target = Target::host();
+    let request = install_request(&network, &downloader, &loader, &game, &target, id);
+    let mut reports = Vec::new();
+    let error = run(request.install(|stage| reports.push(stage))).unwrap_err();
+    assert!(matches!(error, LoaderInstallError::Vanilla(_)));
+    assert_eq!(loader.calls.get(), calls);
+    assert_eq!(reports, expected);
+}
+
+fn install_request<'a>(
+    network: &'a TestNetwork,
+    downloader: &'a Direct<'a, TestNetwork>,
+    loader: &'a InstallerLoader,
+    game_root: &'a GameDir,
+    target: &'a Target,
+    id: &str,
+) -> InstallRequest<'a, TestNetwork, Direct<'a, TestNetwork>, InstallerLoader, InstallerLoader> {
+    InstallRequest {
+        network,
+        downloader,
+        loader,
+        java: loader,
+        game_root,
+        request: LoaderRequest {
+            game_version: id.into(),
+            loader_version: None,
+        },
+        target,
+        concurrency: 1,
+    }
+}

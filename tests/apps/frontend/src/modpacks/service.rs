@@ -4,11 +4,11 @@ use std::path::Path;
 
 use axlauncher_core::loader;
 use axlauncher_core::network_spi::{FetchError, Network};
-use axlauncher_core::spi::{LoaderError, LoaderKind, LoaderRequest, ModLoader};
+use axlauncher_core::spi::{LoaderKind, LoaderRequest, LoaderResolution, ModLoader};
 
 const MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
 const COORDINATE: &str = "1.20.1-47.1.5";
-const EXPECTED_INSTALLER: &str = "fixture installer requested";
+const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 
 struct PublishedBuild;
 
@@ -22,9 +22,9 @@ impl Network for PublishedBuild {
         }
         assert_eq!(
             url,
-            format!("{MAVEN}/{COORDINATE}/forge-{COORDINATE}-installer.jar")
+            format!("{MAVEN}/{COORDINATE}/forge-{COORDINATE}-installer.jar.sha1")
         );
-        Err(FetchError::Fatal(EXPECTED_INSTALLER.into()))
+        Ok(SHA1.as_bytes().to_vec())
     }
 }
 
@@ -57,15 +57,18 @@ fn an_imported_neoforge_build_requests_the_same_artifact_as_the_picker() {
         let pack = super::inspect(&path).unwrap();
         let (kind, imported) = pack.game().loader().unwrap();
         assert_eq!((kind, imported), (LoaderKind::NeoForge, build));
-        let error = futures::executor::block_on(provider.profile(LoaderRequest {
+        let resolution = futures::executor::block_on(provider.resolve(LoaderRequest {
             game_version: pack.game().minecraft().into(),
             loader_version: Some(imported.into()),
         }))
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            LoaderError::Unavailable { source: FetchError::Fatal(reason), .. }
-                if reason == EXPECTED_INSTALLER
-        ));
+        .unwrap();
+        let LoaderResolution::Installer(installer) = resolution else {
+            panic!("expected an installer")
+        };
+        assert_eq!(
+            installer.url,
+            format!("{MAVEN}/{COORDINATE}/forge-{COORDINATE}-installer.jar")
+        );
+        assert_eq!(installer.sha1.as_deref(), Some(SHA1));
     }
 }
