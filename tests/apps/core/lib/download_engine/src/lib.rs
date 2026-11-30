@@ -136,6 +136,45 @@ fn the_engine_tries_explicit_sources_before_a_fallback_mirror_and_deduplicates_i
 }
 
 #[test]
+fn a_url_explicitly_listed_by_the_caller_keeps_its_failure_even_if_it_is_a_mirror() {
+    paused(async {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("artifact.jar");
+        let job = crate::retry_tests::job(&destination, &[ABSENT_ORIGIN, TIMING_OUT_SOURCE], 3);
+        let result = Direct(&UnavailableMirror).download(job, None).await;
+        assert!(
+            matches!(result, Err(DownloadFailure::Other(_))),
+            "{result:?}"
+        );
+    });
+}
+
+const ABSENT_ORIGIN: &str = "https://original.invalid/artifact.jar";
+const TIMING_OUT_SOURCE: &str = "https://mirror.invalid/artifact.jar";
+
+struct UnavailableMirror;
+
+impl Network for UnavailableMirror {
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        match url {
+            ABSENT_ORIGIN => Err(FetchError::Rejected {
+                status: 404,
+                body: Vec::new(),
+            }),
+            TIMING_OUT_SOURCE => Err(FetchError::Retryable("mirror timeout".into())),
+            _ => panic!("unexpected source: {url}"),
+        }
+    }
+
+    fn download_mirror(&self, url: &str, _: bool) -> Option<DownloadMirror> {
+        (url == ABSENT_ORIGIN).then(|| DownloadMirror {
+            url: TIMING_OUT_SOURCE.into(),
+            preferred: true,
+        })
+    }
+}
+
+#[test]
 fn additional_verification_rejects_cached_and_downloaded_bytes_before_promotion() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("file.jar");

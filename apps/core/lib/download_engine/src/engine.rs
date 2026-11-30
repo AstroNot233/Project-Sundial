@@ -186,7 +186,7 @@ impl DownloadEngine {
             };
             source.failed(error);
         }
-        Err(source_failure(&sources))
+        Err(source_failure(&sources, job.sources))
     }
 
     async fn ready_source<'a, 'url>(
@@ -426,6 +426,16 @@ impl<'a> Source<'a> {
         })
     }
 
+    fn not_found(&self) -> bool {
+        matches!(
+            self.error,
+            Some(TransferError::Open(FetchError::Rejected {
+                status: 404,
+                ..
+            }))
+        )
+    }
+
     fn describe_failure(&self) -> String {
         let error = self.error.as_ref().expect("attempted source");
         let origin = self
@@ -446,7 +456,22 @@ impl<'a> Source<'a> {
     }
 }
 
-fn source_failure(sources: &[Source<'_>]) -> DownloadFailure {
+fn source_failure(sources: &[Source<'_>], originals: &[&str]) -> DownloadFailure {
+    // A caller can explicitly list the same URL that the mirror policy supplies.
+    let is_original = |source: &Source<'_>| originals.contains(&source.url.as_ref());
+    let missing = sources
+        .iter()
+        .find(|source| is_original(source) && source.not_found());
+    if let Some(missing) = missing
+        && sources.iter().all(|source| {
+            source.not_found()
+                || (!is_original(source)
+                    && !source.integrity_retry_used
+                    && mirror_unavailable(source.error.as_ref()))
+        })
+    {
+        return DownloadFailure::NotFound(missing.describe_failure());
+    }
     let Some(source) = sources
         .iter()
         .filter_map(|source| Some((source.failure_rank()?, source)))
@@ -455,19 +480,17 @@ fn source_failure(sources: &[Source<'_>]) -> DownloadFailure {
     else {
         return "no download source supplied".into();
     };
-    let message = source.describe_failure();
-    if sources.iter().all(|source| {
-        matches!(
-            source.error,
-            Some(TransferError::Open(FetchError::Rejected {
-                status: 404,
-                ..
-            }))
-        )
-    }) {
-        DownloadFailure::NotFound(message)
-    } else {
-        DownloadFailure::Other(message)
+    DownloadFailure::Other(source.describe_failure())
+}
+
+fn mirror_unavailable(error: Option<&TransferError>) -> bool {
+    match error {
+        Some(
+            TransferError::RangeRecoveryExhausted(error) | TransferError::RangeWaitExceeded(error),
+        ) => mirror_unavailable(Some(error)),
+        Some(TransferError::CoolingDown(_) | TransferError::RetryWaitExceeded) => true,
+        Some(error) => error.retryable(),
+        None => false,
     }
 }
 

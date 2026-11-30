@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use axlauncher_download_engine::Direct;
 use axlauncher_install::prepare::Progress;
 use axlauncher_launch::Target;
-use axlauncher_network_spi::{FetchError, Network};
+use axlauncher_network_spi::{DownloadMirror, FetchError, Network};
 use axlauncher_spi::{
     Java, JavaMode, LoaderError, LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution,
     LoaderVersion, ModLoader,
@@ -225,20 +225,30 @@ fn install_request<'a>(
 
 const ALTERNATE_URL: &str = "https://maven.example/historical-installer.jar";
 const ALTERNATE_PATH: &str = "example/historical-installer.jar";
+const MIRROR_URL: &str = "https://mirror.example/installer.jar";
 
 struct HistoricalNetwork {
     primary: Result<Vec<u8>, FetchError>,
+    mirror: Option<Result<Vec<u8>, FetchError>>,
     calls: RefCell<Vec<String>>,
 }
 
 impl Network for HistoricalNetwork {
     async fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
         self.calls.borrow_mut().push(url.into());
-        if url == URL {
-            return self.primary.clone();
+        match url {
+            URL => self.primary.clone(),
+            MIRROR_URL => self.mirror.clone().expect("configured mirror"),
+            ALTERNATE_URL => Ok(b"abc".to_vec()),
+            _ => panic!("unexpected installer URL: {url}"),
         }
-        assert_eq!(url, ALTERNATE_URL);
-        Ok(b"abc".to_vec())
+    }
+
+    fn download_mirror(&self, url: &str, _: bool) -> Option<DownloadMirror> {
+        (url == URL && self.mirror.is_some()).then(|| DownloadMirror {
+            url: MIRROR_URL.into(),
+            preferred: false,
+        })
     }
 }
 
@@ -246,13 +256,7 @@ impl Network for HistoricalNetwork {
 fn a_historical_installer_uses_its_own_path_when_the_primary_returns_404() {
     let root = tempfile::tempdir().unwrap();
     let game = GameDir::standalone(root.path());
-    let network = HistoricalNetwork {
-        primary: Err(FetchError::Rejected {
-            status: 404,
-            body: Vec::new(),
-        }),
-        calls: RefCell::default(),
-    };
+    let network = missing_primary(None);
     let mut primary = setup(PATH);
     primary.sha1 = None;
     let alternate = LoaderInstaller {
@@ -274,11 +278,84 @@ fn a_historical_installer_uses_its_own_path_when_the_primary_returns_404() {
 }
 
 #[test]
+fn a_mirror_timeout_preserves_the_primary_404_and_reaches_the_historical_installer() {
+    let root = tempfile::tempdir().unwrap();
+    let game = GameDir::standalone(root.path());
+    let network = missing_primary(Some(Err(FetchError::Retryable("timeout".into()))));
+    let mut primary = setup(PATH);
+    primary.sha1 = None;
+    let alternate = LoaderInstaller {
+        url: ALTERNATE_URL.into(),
+        sha1: None,
+        path: ALTERNATE_PATH.into(),
+    };
+
+    let bytes = run(download(
+        &Direct(&network),
+        &game,
+        &primary,
+        Some(&alternate),
+    ))
+    .unwrap();
+    let calls = network.calls.into_inner();
+    assert_eq!(calls.first().map(String::as_str), Some(URL));
+    assert!(
+        calls[1..calls.len() - 1]
+            .iter()
+            .all(|url| url == MIRROR_URL)
+    );
+    assert!(calls.len() > 2);
+    assert_eq!(calls.last().map(String::as_str), Some(ALTERNATE_URL));
+    assert_eq!(bytes, b"abc");
+}
+
+#[test]
+fn a_mirror_checksum_mismatch_takes_precedence_over_the_primary_404() {
+    let root = tempfile::tempdir().unwrap();
+    let game = GameDir::standalone(root.path());
+    let network = missing_primary(Some(Ok(b"bad".to_vec())));
+    let alternate = LoaderInstaller {
+        url: ALTERNATE_URL.into(),
+        sha1: Some(SHA1.into()),
+        path: ALTERNATE_PATH.into(),
+    };
+    let error = run(download(
+        &Direct(&network),
+        &game,
+        &setup(PATH),
+        Some(&alternate),
+    ))
+    .unwrap_err();
+    assert!(
+        matches!(error, LoaderInstallError::Installer(reason) if reason.contains("SHA-1 mismatch"))
+    );
+    assert!(
+        !network
+            .calls
+            .borrow()
+            .iter()
+            .any(|url| url == ALTERNATE_URL)
+    );
+}
+
+fn missing_primary(mirror: Option<Result<Vec<u8>, FetchError>>) -> HistoricalNetwork {
+    HistoricalNetwork {
+        primary: Err(FetchError::Rejected {
+            status: 404,
+            body: Vec::new(),
+        }),
+        mirror,
+        calls: RefCell::default(),
+    }
+}
+
+#[test]
 fn a_bad_primary_checksum_does_not_try_the_historical_installer() {
     let root = tempfile::tempdir().unwrap();
     let game = GameDir::standalone(root.path());
     let network = HistoricalNetwork {
         primary: Ok(b"bad".to_vec()),
+        mirror: None,
         calls: RefCell::default(),
     };
     let alternate = LoaderInstaller {
