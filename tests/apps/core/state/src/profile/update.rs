@@ -19,7 +19,7 @@ fn fixture(root: &Path) -> (PathBuf, String) {
 }
 
 #[test]
-fn rename_only_changes_the_exact_name_and_keeps_the_local_java_binding() {
+fn rename_preserves_other_profile_fields_and_the_local_java_binding() {
     let root = tempfile::tempdir().unwrap();
     let (directory, id) = fixture(root.path());
     let path = Document::Profile.path(&directory);
@@ -29,7 +29,9 @@ fn rename_only_changes_the_exact_name_and_keeps_the_local_java_binding() {
     before["instance"]["future"] = json!({"keep": true});
     before["game"]["future"] = json!(42);
     before["custom"] = json!(["keep"]);
-    fs::write(&path, serde_json::to_vec(&before).unwrap()).unwrap();
+    let mut original = before.clone();
+    original["content"] = json!({"files": {}});
+    fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
     javas::update(root.path(), |catalog| {
         catalog.set_profile_preference(&id, Some(root.path().join("java")));
     })

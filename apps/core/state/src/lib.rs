@@ -9,7 +9,6 @@
 //! must not be damaged by an older one.
 
 mod document;
-pub mod files;
 pub mod javas;
 pub mod jobs;
 pub mod profile;

@@ -4,7 +4,7 @@
 # Replicating the reference's data model: the minimal set
 
 > Scope: eight of the reference's 108 tables, mapped onto this project's
-> versioned JSON documents instead of SQLite.
+> versioned JSON documents and the planned instance content cache.
 > Reference: Axolotl `v1.11.2-beta.2`, `packages/app-lib/migrations/`.
 
 ## What the reference actually has
@@ -35,19 +35,20 @@ internals never enter the schema.
 
 ## Shape on our side
 
-A JSON document per domain, each inside the envelope already used by
-`settings.json` and `instance.json`:
+Launcher records use versioned JSON documents. AXO-8 plans separate caches
+for local file digests and remote catalog metadata.
 
 ```
-data/
-  instances/<id>/instance.json     # was: instances row (+ instance_links)
-  instances/<id>/files.json        # was: instance_files rows
+<DataPath::Root>/
+  profiles/<id>/.axlprofile        # was: instances row (+ instance_links)
+  profiles/<id>/.axlcache          # planned: local instance file digests
+  data/content.db                  # planned: shared catalog metadata (SQLite)
   settings.json                    # was: settings row
   javas.json                       # was: java_versions + discovered_javas
   jobs/<id>.json                   # was: install_jobs row (+ items inline)
 ```
 
-### `instances` → `instance.json`
+### `instances` → `.axlprofile`
 
 Reference columns mapped, with what we drop and why:
 
@@ -60,22 +61,16 @@ Reference columns mapped, with what we drop and why:
 | `update_channel`, `launcher_feature_version` | **drop** | Versioning our own schema replaces both |
 | `applied_content_set_id` | **drop** | References content sets, outside this set |
 
-`instance_links` folds in as an optional `link` object, since it is 1:1 with
-the row and we have no join to perform. Only `link_kind` and the Modrinth ids
-are kept; the server, hosting and shared-instance columns belong to features
-this project does not have.
+`instance_links` folds in as an optional `source` object that records the
+pack provider, project ID, version ID and file name.
 
-### `instance_files` → `files.json`
+### `instance_files` → `.axlcache` (planned)
 
-| Column | Ours | Note |
-|---|---|---|
-| `relative_path`, `file_name`, `enabled` | keep | `file_name` is derivable but the reference stores it; drop it and derive |
-| `sha1`, `size`, `missing` | keep | `missing` is what makes a launch decide to re-download |
-| `id` | **drop** | `(instance, relative_path)` is the real key, as the reference's UNIQUE constraint says |
-| `added_at`, `modified_at` | keep | |
-
-The file collection is a map keyed by `relative_path` rather than an array: the
-reference's uniqueness constraint is the real key, and a map enforces it.
+AXO-8 scans the instance directory and keeps a per-instance TSV cache keyed
+by relative path. Each row records size, modification time in nanoseconds
+and SHA-1 when available. The scan derives enabled state from the file name
+and removes rows for files that have disappeared. A shared `content.db`
+caches provider matches, project and version metadata, and update checks.
 
 ### `settings` → `settings.json`
 
@@ -102,18 +97,14 @@ envelope. Items nest inside the job: they are never queried apart from it.
 
 ## Order of work
 
-1. `state::files` — the per-instance file index, with its map key and the
-   `missing` flag. Tests: round-trip, key uniqueness, a missing entry, a
-   corrupt document.
-2. `state::instances` — extend the existing manifest with the kept columns and
-   the optional `link`. Tests: old documents still parse (the new fields are
-   optional), and the dropped fields are absent.
-3. `state::javas` — chosen and discovered, with the size/mtime cache check.
-4. `state::jobs` — a job document with an opaque state and inline items.
-5. `settings` — add the concurrency and mirror fields.
+1. `state::profile` — the instance marker with its optional pack `source`.
+2. `state::javas` — chosen and discovered, with the size/mtime cache check.
+3. `state::jobs` — a job document with an opaque state and inline items.
+4. `settings` — add the concurrency and mirror fields.
+5. AXO-8 — the local file digest cache and shared catalog cache.
 
-Each is a document with `schema_version`, using the same refusal rules as the
-existing ones: a newer schema is read-only, never migrated.
+The JSON documents use `schema_version` and refuse writes to a newer schema.
+AXO-8's caches can be rebuilt from the filesystem and catalog providers.
 
 ## What the full-range run found (added after the first implementation)
 
@@ -150,8 +141,6 @@ LWJGL 3.4.3 and its sound engine started.
 
 ## What this deliberately does not do
 
-- No SQLite. The reference uses it to join and index 108 tables; we have eight
-  documents and no joins.
 - No content sets, resources, synchronisation, telemetry events, AI settings,
   translation caches or screenshot grouping. Those are separate features with
   their own data, not part of "list an instance and launch it".
@@ -160,8 +149,5 @@ LWJGL 3.4.3 and its sound engine started.
 
 ## Open questions
 
-1. `instance_files` for a large modpack is thousands of rows; a single JSON
-   document loads all of them. Acceptable until a real pack is measured, but
-   the reference indexes `sha1` and `missing` for a reason.
-2. The reference stores timestamps as Unix milliseconds. We should match,
-   rather than inventing a format, so an external converter is a direct map.
+The reference stores timestamps as Unix milliseconds. An external converter
+would need to map those timestamps to each destination field's format.

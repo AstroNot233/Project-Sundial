@@ -235,7 +235,7 @@ fn edit_field(
     {
         return Err(ProfileUpdateError::ChangedProfile(directory.to_owned()));
     }
-    write_marker(path.clone(), &document).map_err(ProfileUpdateError::Write)?;
+    write_marker(path.clone(), document).map_err(ProfileUpdateError::Write)?;
     if let Some(destination) = destination {
         move_folder(directory, destination, &path, &bytes, expected_id)?;
     }
