@@ -44,13 +44,31 @@ fn match_input_is_validated_for_the_selected_provider() {
     let sha1 = "1291977c6adf83781e8580c6bb7315e0322d7064";
     let fingerprint = "4294967295";
     assert!(
-        matches!(query_for(Provider::Modrinth, Mode::Match, sha1, None, None), Ok(Query::Match { value }) if value == sha1)
+        matches!(query_for(Provider::Modrinth, Mode::Match, sha1, None, SearchSort::Downloads), Ok(Query::Match { value }) if value == sha1)
     );
     assert!(
-        matches!(query_for(Provider::CurseForge, Mode::Match, fingerprint, None, None), Ok(Query::Match { value }) if value == fingerprint)
+        matches!(query_for(Provider::CurseForge, Mode::Match, fingerprint, None, SearchSort::Downloads), Ok(Query::Match { value }) if value == fingerprint)
     );
-    assert!(query_for(Provider::Modrinth, Mode::Match, fingerprint, None, None).is_err());
-    assert!(query_for(Provider::CurseForge, Mode::Match, sha1, None, None).is_err());
+    assert!(
+        query_for(
+            Provider::Modrinth,
+            Mode::Match,
+            fingerprint,
+            None,
+            SearchSort::Downloads
+        )
+        .is_err()
+    );
+    assert!(
+        query_for(
+            Provider::CurseForge,
+            Mode::Match,
+            sha1,
+            None,
+            SearchSort::Downloads
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -60,13 +78,13 @@ fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
         for (selected, _) in sort_options(provider) {
             assert!(matches!(
                 query_for(provider, Mode::Search, "sodium", selected_kind, selected),
-                Ok(Query::Search { term, kind, sort, cursor: None })
+                Ok(Query::Search { term, kind, sort: Some(sort), cursor: None })
                     if term == "sodium" && sort == selected && kind == selected_kind
             ));
         }
     }
     assert!(matches!(
-        query_for(Provider::CurseForge, Mode::Project, "fresh-animations", selected_kind, None),
+        query_for(Provider::CurseForge, Mode::Project, "fresh-animations", selected_kind, SearchSort::Downloads),
         Ok(Query::Project { key, kind }) if key == "fresh-animations" && kind == selected_kind
     ));
 }
@@ -74,13 +92,17 @@ fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
 #[test]
 fn provider_sort_labels_match_their_catalog_orderings() {
     let modes = |provider| sort_options(provider).collect::<Vec<_>>();
+    let downloads = (SearchSort::Downloads, "discover.sort.downloads");
     assert_eq!(
-        modes(Provider::Modrinth)[1],
-        (Some(SearchSort::Relevance), "discover.sort.relevance")
+        modes(Provider::Modrinth),
+        [
+            downloads,
+            (SearchSort::Relevance, "discover.sort.relevance")
+        ]
     );
     assert_eq!(
-        modes(Provider::CurseForge)[1],
-        (Some(SearchSort::Featured), "discover.sort.featured")
+        modes(Provider::CurseForge),
+        [downloads, (SearchSort::Featured, "discover.sort.featured")]
     );
 }
 
@@ -96,6 +118,7 @@ fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
     });
     let mut window = VisualTestContext::from_window(handle, &app);
     window.update(|window, cx| {
+        assert_eq!(discover.read(cx).sort, SearchSort::Downloads);
         discover.update(cx, |view, cx| view.select_mode(&0, window, cx));
         discover.update(cx, |view, cx| view.select_provider(&1, window, cx));
         let picker = discover.read(cx).kind_picker.clone();
@@ -104,8 +127,10 @@ fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
         });
         assert_eq!(discover.read(cx).kind(cx), Some(ProjectKind::World));
         window.draw(cx).clear(cx);
+        discover.update(cx, |view, _| view.sort = SearchSort::Featured);
         discover.update(cx, |view, cx| view.select_provider(&0, window, cx));
         assert_eq!(picker.read(cx).selected_value(), Some(&None));
+        assert_eq!(discover.read(cx).sort, SearchSort::Downloads);
         window.draw(cx).clear(cx);
     });
     app.quit();

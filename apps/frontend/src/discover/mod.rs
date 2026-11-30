@@ -23,17 +23,16 @@ mod view;
 
 const PROVIDERS: [Provider; 2] = [Provider::Modrinth, Provider::CurseForge];
 const MODES: [Mode; 3] = [Mode::Search, Mode::Project, Mode::Match];
-const SORT_OPTIONS: [(Option<SearchSort>, &str); 4] = [
-    (None, "discover.sort.automatic"),
-    (Some(SearchSort::Relevance), "discover.sort.relevance"),
-    (Some(SearchSort::Featured), "discover.sort.featured"),
-    (Some(SearchSort::Downloads), "discover.sort.downloads"),
+const SORT_OPTIONS: [(SearchSort, &str); 3] = [
+    (SearchSort::Downloads, "discover.sort.downloads"),
+    (SearchSort::Relevance, "discover.sort.relevance"),
+    (SearchSort::Featured, "discover.sort.featured"),
 ];
 
-fn sort_options(provider: Provider) -> impl Iterator<Item = (Option<SearchSort>, &'static str)> {
+fn sort_options(provider: Provider) -> impl Iterator<Item = (SearchSort, &'static str)> {
     SORT_OPTIONS
         .into_iter()
-        .filter(move |(sort, _)| sort.is_none_or(|sort| sort.is_supported_by(provider)))
+        .filter(move |(sort, _)| sort.is_supported_by(provider))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,7 +53,7 @@ pub(super) struct Discover {
     provider: Provider,
     mode: Mode,
     kind_picker: kind_picker::KindPicker,
-    sort: Option<SearchSort>,
+    sort: SearchSort,
     tab: ProjectTab,
     input: Entity<InputState>,
     renderer: ContentRenderer,
@@ -105,7 +104,7 @@ impl Discover {
             provider,
             mode: Mode::Project,
             kind_picker: Self::new_kind_picker(provider, window, cx),
-            sort: None,
+            sort: SearchSort::Downloads,
             tab: ProjectTab::Description,
             input,
             renderer: project_content::renderer(),
@@ -131,15 +130,18 @@ impl Discover {
     }
 
     fn select_provider(&mut self, index: &usize, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Some(&provider) = PROVIDERS
+        let Some(&provider) = PROVIDERS
             .get(*index)
             .filter(|&&provider| provider != self.provider)
-        {
-            self.provider = provider;
-            self.sort = self.sort.filter(|sort| sort.is_supported_by(provider));
-            self.refresh_kind_picker(window, cx);
-            self.clear_results(cx);
+        else {
+            return;
+        };
+        self.provider = provider;
+        if !self.sort.is_supported_by(provider) {
+            self.sort = SearchSort::Downloads;
         }
+        self.refresh_kind_picker(window, cx);
+        self.clear_results(cx);
     }
 
     fn select_mode(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
@@ -359,13 +361,13 @@ fn query_for(
     mode: Mode,
     value: &str,
     kind: Option<ProjectKind>,
-    sort: Option<SearchSort>,
+    sort: SearchSort,
 ) -> Result<Query, &'static str> {
     match mode {
         Mode::Search => Ok(Query::Search {
             term: value.to_owned(),
             kind,
-            sort,
+            sort: Some(sort),
             cursor: None,
         }),
         Mode::Project if value.is_empty() => Err("discover.enter-project"),
