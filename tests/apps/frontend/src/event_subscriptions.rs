@@ -35,6 +35,7 @@ struct Recorder {
     commits: Vec<EventScope>,
     selections: Vec<Option<String>>,
     subscriptions: PanelSubscriptions,
+    queued: Option<EventSubscription>,
 }
 
 impl Recorder {
@@ -172,6 +173,59 @@ fn dropping_a_panel_subscription_cancels_delivery() {
     assert_eq!(delivered.load(Ordering::SeqCst), 0);
     assert_eq!(observed.load(Ordering::SeqCst), 1);
     cx.quit();
+}
+
+#[test]
+fn quitting_drains_a_retained_panels_inbox() {
+    struct Tracked(Arc<AtomicUsize>);
+
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let root = tempfile::tempdir().unwrap();
+    let instances = instances(root.path(), &events);
+    let cx = TestAppContext::single();
+    let recorder = cx.update(|cx| cx.new(|_| Recorder::default()));
+    let released = Arc::new(AtomicUsize::new(0));
+    // Keep a real exact-scope registration; inject the queued value directly
+    // so only the quit drain can release it.
+    let (registration, _unused) = subscribe_mapped::<InstanceCommitted, u8>(
+        &events,
+        instances.scope(),
+        "quit-release",
+        |_| None,
+    );
+    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    sender.try_send(Tracked(Arc::clone(&released))).unwrap();
+    let apply = |_: &mut Recorder, _: Tracked, _: &mut Context<'_, Recorder>| {};
+    cx.update(|cx| {
+        recorder.update(cx, |recorder, cx| {
+            recorder.queued = Some(EventSubscription::from_channel(
+                (registration, receiver),
+                "quit-release",
+                apply,
+                cx,
+            ));
+        })
+    });
+    assert_eq!(released.load(Ordering::SeqCst), 0);
+
+    cx.quit();
+
+    assert_eq!(
+        released.load(Ordering::SeqCst),
+        1,
+        "quitting must release values queued for a still-retained panel"
+    );
+    assert!(
+        cx.read(|cx| recorder.read(cx).queued.is_some()),
+        "the panel outlives the quit hook, so only the quit hook can drain its inbox"
+    );
 }
 
 #[test]

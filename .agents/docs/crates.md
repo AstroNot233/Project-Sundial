@@ -371,7 +371,9 @@ Registration labels make repeated binding idempotent. A panel subscribes only
 to the exact scope it displays, so one window or data root cannot receive
 another scope's account, instance, install or launch events. A stale envelope
 that was already queued is checked against the current scope before it changes
-panel state.
+panel state. Each subscription also drains its inbox during app quit, before the
+desktop bus starts draining, so a panel retained until process teardown cannot
+hold a reservation open.
 An active install or launch watcher is operation-scoped rather than a panel
 scope binding: the root view keeps it until its terminal, so switching data
 roots cannot strand the row in `Running`. The watcher drops with its panel.

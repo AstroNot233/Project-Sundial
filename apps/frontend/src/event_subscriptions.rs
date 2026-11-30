@@ -10,7 +10,7 @@
 //! its order and terminals use a separate reliable channel.
 
 use std::{
-    future::poll_fn,
+    future::{poll_fn, ready},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -20,7 +20,7 @@ use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventId, EventPayload,
     EventScope, PostHook, Registration, ScopedRegistration,
 };
-use axlauncher_ui::{AsyncApp, Context, Task, WeakEntity};
+use axlauncher_ui::{AsyncApp, Context, Subscription, Task, WeakEntity};
 use tokio::sync::{mpsc, watch};
 
 const MAX_WAITING: usize = 64;
@@ -135,7 +135,8 @@ pub(crate) struct EventSubscription {
     registration: Option<ScopedRegistration>,
     task: Option<Task<()>>,
     label: &'static str,
-    close: Option<Box<dyn Fn()>>,
+    close: Option<Arc<dyn Fn()>>,
+    quit: Option<Subscription>,
 }
 
 impl EventSubscription {
@@ -188,8 +189,9 @@ impl EventSubscription {
         let task = cx.spawn(async move |view, cx| {
             project_events(view, cx, incoming, apply).await;
         });
-        let close = Box::new(move || close_inbox(&updates));
-        Self::owned(registration, task, label, Some(close))
+        let close: Arc<dyn Fn()> = Arc::new(move || close_inbox(&updates));
+        let quit = Self::close_on_quit(cx, &close);
+        Self::owned(registration, task, label, Some(close), quit)
     }
 
     fn from_latest_channel<View: 'static, Message: Clone + Send + Sync + 'static>(
@@ -202,21 +204,38 @@ impl EventSubscription {
         let task = cx.spawn(async move |view, cx| {
             project_latest(view, cx, updates, apply).await;
         });
-        Self::owned(registration, task, label, Some(close))
+        let close: Arc<dyn Fn()> = Arc::from(close);
+        let quit = Self::close_on_quit(cx, &close);
+        Self::owned(registration, task, label, Some(close), quit)
     }
 
     fn owned(
         registration: ScopedRegistration,
         task: Task<()>,
         label: &'static str,
-        close: Option<Box<dyn Fn()>>,
+        close: Option<Arc<dyn Fn()>>,
+        quit: Subscription,
     ) -> Self {
         Self {
             registration: Some(registration),
             task: Some(task),
             label,
             close,
+            quit: Some(quit),
         }
+    }
+
+    /// Releases queued values before the desktop bus starts draining at quit,
+    /// even if the entity's own release is still pending.
+    fn close_on_quit<View: 'static>(
+        cx: &mut Context<'_, View>,
+        close: &Arc<dyn Fn()>,
+    ) -> Subscription {
+        let close = Arc::clone(close);
+        cx.on_app_quit(move |_, _| {
+            close();
+            ready(())
+        })
     }
 }
 
@@ -225,6 +244,7 @@ impl Drop for EventSubscription {
         if let Some(close) = self.close.take() {
             close();
         }
+        self.quit.take();
         // Remove the registration before stopping the projection task so no
         // post-hook can observe a half-live subscription.
         self.registration.take();
