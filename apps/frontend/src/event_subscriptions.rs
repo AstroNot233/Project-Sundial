@@ -12,19 +12,21 @@
 use std::{
     future::{poll_fn, ready},
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
-use axlauncher_core::desktop::events::{DesktopEvents, fatal_delivery};
-use axlauncher_core::event::{
-    CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventId, EventPayload,
-    EventScope, PostHook, Registration, ScopedRegistration,
-};
+use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::event::{EventEnvelope, EventPayload, EventScope, ScopedRegistration};
 use axlauncher_ui::{AsyncApp, Context, Subscription, Task, WeakEntity};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
-const MAX_WAITING: usize = 64;
-const CALLBACK_TIMEOUT: Duration = Duration::from_secs(1);
+mod inbox;
+
+#[cfg(test)]
+pub(crate) use inbox::DeliveryGate;
+pub(crate) use inbox::{
+    LatestReceiver, LatestSubscription, SubscriptionInbox, close_inbox, close_latest, subscribe,
+    subscribe_event, subscribe_latest, subscribe_mapped,
+};
 
 /// Subscriptions owned by one panel or entity lifetime.
 ///
@@ -166,20 +168,23 @@ impl EventSubscription {
             _registration,
             updates,
             closed,
+            gate,
         } = subscribe_latest(events, scope, label);
         Self::from_latest_channel(
             (_registration, updates),
             label,
-            Box::new(move || {
-                closed.send_replace(true);
-            }),
+            Box::new(move || close_latest(&gate, &closed)),
             move |view, event, cx| apply(view, &event, cx),
             cx,
         )
     }
 
     pub(crate) fn from_channel<View: 'static, Message: Send + 'static>(
-        (registration, updates): (ScopedRegistration, mpsc::Receiver<Message>),
+        SubscriptionInbox {
+            registration,
+            updates,
+            gate,
+        }: SubscriptionInbox<Message>,
         label: &'static str,
         apply: impl Fn(&mut View, Message, &mut Context<'_, View>) + 'static,
         cx: &mut Context<'_, View>,
@@ -189,7 +194,7 @@ impl EventSubscription {
         let task = cx.spawn(async move |view, cx| {
             project_events(view, cx, incoming, apply).await;
         });
-        let close: Arc<dyn Fn()> = Arc::new(move || close_inbox(&updates));
+        let close: Arc<dyn Fn()> = Arc::new(move || close_inbox(&gate, &updates));
         let quit = Self::close_on_quit(cx, &close);
         Self::owned(registration, task, label, Some(close), quit)
     }
@@ -252,12 +257,6 @@ impl Drop for EventSubscription {
     }
 }
 
-fn close_inbox<Message>(updates: &Mutex<mpsc::Receiver<Message>>) {
-    let mut updates = updates.lock().expect("desktop event inbox");
-    updates.close();
-    while updates.try_recv().is_ok() {}
-}
-
 async fn project_events<View: 'static, Message: Send + 'static>(
     view: WeakEntity<View>,
     cx: &mut AsyncApp,
@@ -286,199 +285,6 @@ async fn project_latest<View: 'static, Message: Clone + Send + Sync + 'static>(
         if view.update(cx, |view, cx| apply(view, event, cx)).is_err() {
             return;
         }
-    }
-}
-
-/// Receives only the newest progress sample; older samples are replaced.
-pub(crate) struct LatestReceiver<T> {
-    updates: watch::Receiver<Option<T>>,
-    closed: watch::Receiver<bool>,
-}
-
-/// A latest-value subscription that keeps its registration and close sender alive.
-pub(crate) struct LatestSubscription<T> {
-    _registration: ScopedRegistration,
-    updates: LatestReceiver<T>,
-    closed: watch::Sender<bool>,
-}
-
-impl<T: Clone> LatestSubscription<T> {
-    pub(crate) async fn changed(&mut self) -> bool {
-        self.updates.changed().await
-    }
-
-    pub(crate) fn latest(&mut self) -> Option<T> {
-        self.updates.latest()
-    }
-
-    pub(crate) fn try_latest(&mut self) -> Option<T> {
-        self.updates.try_latest()
-    }
-}
-
-impl<T: Clone> LatestReceiver<T> {
-    pub(crate) async fn changed(&mut self) -> bool {
-        tokio::select! {
-            changed = self.updates.changed() => changed.is_ok(),
-            _ = self.closed.changed() => false,
-        }
-    }
-
-    pub(crate) fn latest(&mut self) -> Option<T> {
-        self.updates.borrow_and_update().clone()
-    }
-
-    pub(crate) fn try_latest(&mut self) -> Option<T> {
-        if !self.updates.has_changed().unwrap_or(false) {
-            return None;
-        }
-        self.latest()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_receiver(updates: watch::Receiver<Option<T>>) -> Self {
-        let (_sender, closed) = watch::channel(false);
-        Self { updates, closed }
-    }
-}
-
-pub(crate) fn subscribe<E: EventPayload + Clone>(
-    events: &DesktopEvents,
-    scope: EventScope,
-    label: &'static str,
-    include: fn(&E) -> bool,
-) -> (ScopedRegistration, mpsc::Receiver<EventEnvelope<E>>) {
-    subscribe_mapped(events, scope, label, move |event| {
-        include(event.payload()).then(|| event.clone())
-    })
-}
-
-/// Progress is best-effort; a slow view keeps only the newest sample.
-pub(crate) fn subscribe_latest<E: EventPayload + Clone>(
-    events: &DesktopEvents,
-    scope: EventScope,
-    label: &'static str,
-) -> LatestSubscription<EventEnvelope<E>> {
-    let (sender, receiver) = watch::channel(None);
-    let (closed, close) = watch::channel(false);
-    let registration = events
-        .register(
-            scope,
-            Registration::post_hook(
-                CallbackOptions::new(label, 0, CALLBACK_TIMEOUT),
-                Latest {
-                    sender,
-                    project: Box::new(|event: &EventEnvelope<E>| Some(event.clone())),
-                },
-            ),
-        )
-        .expect("one latest subscription for each event in a panel scope");
-    LatestSubscription {
-        _registration: registration,
-        updates: LatestReceiver {
-            updates: receiver,
-            closed: close,
-        },
-        closed,
-    }
-}
-
-/// Observes only the event published from one reservation.
-pub(crate) fn subscribe_event<E: EventPayload + Clone>(
-    events: &DesktopEvents,
-    event: EventId,
-    label: &'static str,
-) -> (ScopedRegistration, mpsc::Receiver<EventEnvelope<E>>) {
-    subscribe_event_mapped(events, event, label, |event| Some(event.clone()))
-}
-
-fn subscribe_event_mapped<E: EventPayload + Clone, Message: Send + 'static>(
-    events: &DesktopEvents,
-    event: EventId,
-    label: &'static str,
-    project: impl Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync + 'static,
-) -> (ScopedRegistration, mpsc::Receiver<Message>) {
-    let (sender, receiver) = mpsc::channel(1);
-    let registration = events
-        .register_event(
-            event,
-            Registration::post_hook(
-                CallbackOptions::new(label, 0, CALLBACK_TIMEOUT),
-                Forward {
-                    sender,
-                    project: Box::new(project),
-                },
-            ),
-        )
-        .expect("one subscription for each reserved desktop event");
-    (registration, receiver)
-}
-
-pub(crate) fn subscribe_mapped<E: EventPayload, Message: Send + 'static>(
-    events: &DesktopEvents,
-    scope: EventScope,
-    label: &'static str,
-    project: impl Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync + 'static,
-) -> (ScopedRegistration, mpsc::Receiver<Message>) {
-    let (sender, receiver) = mpsc::channel(MAX_WAITING);
-    let registration = events
-        .register(
-            scope,
-            Registration::post_hook(
-                CallbackOptions::new(label, 0, CALLBACK_TIMEOUT),
-                Forward {
-                    sender,
-                    project: Box::new(project),
-                },
-            ),
-        )
-        .expect("desktop view has one subscription for each event in its scope");
-    (registration, receiver)
-}
-
-struct Forward<E, Message> {
-    sender: mpsc::Sender<Message>,
-    project: Box<dyn Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync>,
-}
-
-impl<E: EventPayload, Message: Send + 'static> PostHook<E> for Forward<E, Message> {
-    async fn after(
-        &self,
-        event: &EventEnvelope<E>,
-        _: DispatchOutcome,
-    ) -> Result<(), CallbackError> {
-        let Some(projected) = (self.project)(event) else {
-            return Ok(());
-        };
-        let full = matches!(
-            self.sender.try_send(projected),
-            Err(mpsc::error::TrySendError::Full(_))
-        );
-        if full {
-            fatal_delivery(
-                event.metadata(),
-                "the desktop view could not keep up with committed changes",
-            );
-        }
-        Ok(())
-    }
-}
-
-struct Latest<E, Message> {
-    sender: watch::Sender<Option<Message>>,
-    project: Box<dyn Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync>,
-}
-
-impl<E: EventPayload, Message: Send + Sync + 'static> PostHook<E> for Latest<E, Message> {
-    async fn after(
-        &self,
-        event: &EventEnvelope<E>,
-        _: DispatchOutcome,
-    ) -> Result<(), CallbackError> {
-        if let Some(projected) = (self.project)(event) {
-            self.sender.send_replace(Some(projected));
-        }
-        Ok(())
     }
 }
 

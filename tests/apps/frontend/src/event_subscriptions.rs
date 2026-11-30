@@ -28,6 +28,9 @@ use gpui::TestAppContext;
 use super::*;
 use crate::launches;
 
+#[path = "event_subscriptions/delivery.rs"]
+mod delivery;
+
 const DEADLINE: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
@@ -194,7 +197,9 @@ fn quitting_drains_a_retained_panels_inbox() {
     let released = Arc::new(AtomicUsize::new(0));
     // Keep a real exact-scope registration; inject the queued value directly
     // so only the quit drain can release it.
-    let (registration, _unused) = subscribe_mapped::<InstanceCommitted, u8>(
+    let SubscriptionInbox {
+        registration, gate, ..
+    } = subscribe_mapped::<InstanceCommitted, u8>(
         &events,
         instances.scope(),
         "quit-release",
@@ -206,7 +211,11 @@ fn quitting_drains_a_retained_panels_inbox() {
     cx.update(|cx| {
         recorder.update(cx, |recorder, cx| {
             recorder.queued = Some(EventSubscription::from_channel(
-                (registration, receiver),
+                SubscriptionInbox {
+                    registration,
+                    updates: receiver,
+                    gate,
+                },
                 "quit-release",
                 apply,
                 cx,
