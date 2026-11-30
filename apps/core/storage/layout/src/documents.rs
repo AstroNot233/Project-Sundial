@@ -47,6 +47,7 @@ impl Document {
 #[derive(Clone, Copy)]
 pub enum ManagedFile<'name> {
     SettingsQuarantine,
+    InstanceContentCache,
     InstanceOptions,
     InstanceMods,
     JobDocument(&'name str),
@@ -57,6 +58,7 @@ impl ManagedFile<'_> {
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
             Self::SettingsQuarantine => directory.join("settings.json.invalid"),
+            Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
             Self::JobDocument(id) => directory.join(format!("{id}.json")),
