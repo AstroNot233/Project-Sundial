@@ -1,6 +1,5 @@
 use std::any::TypeId;
 use std::num::NonZeroU8;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -127,18 +126,20 @@ impl Dispatch<'_> {
         match registration.key().stage {
             CallbackStage::Pre => {
                 let started = Instant::now();
-                self.notify_started(registration);
+                registration.notify_started(self.metadata);
                 let span = callback_span(self.metadata, registration, "pre", None);
                 let result = registration
                     .run_pre(self.event)
                     .instrument(span.clone())
                     .await;
-                self.notify_finished(
-                    registration,
-                    pre_completion(&result),
-                    started.elapsed(),
-                    None,
-                    false,
+                registration.notify_finished(
+                    self.metadata,
+                    CallbackObservation {
+                        completion: pre_completion(&result),
+                        elapsed: started.elapsed(),
+                        attempt: None,
+                        will_retry: false,
+                    },
                 );
                 self.apply_pre_result(registration, result, outcome);
             }
@@ -202,41 +203,6 @@ impl Dispatch<'_> {
             }),
         );
     }
-
-    fn notify_started(&self, registration: &Registration) {
-        let Some(observer) = registration.observer() else {
-            return;
-        };
-        let metadata = self.metadata;
-        let key = registration.key();
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            observer.started(metadata, key.stage, key.id);
-        }));
-    }
-
-    fn notify_finished(
-        &self,
-        registration: &Registration,
-        completion: CallbackCompletion,
-        elapsed: std::time::Duration,
-        attempt: Option<NonZeroU8>,
-        will_retry: bool,
-    ) {
-        let Some(observer) = registration.observer() else {
-            return;
-        };
-        let metadata = self.metadata;
-        let key = registration.key();
-        let observation = CallbackObservation {
-            completion,
-            elapsed,
-            attempt,
-            will_retry,
-        };
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            observer.finished(metadata, key.stage, key.id, observation);
-        }));
-    }
 }
 
 async fn deliver(dispatch: &Dispatch<'_>, registration: &Registration) -> Option<HandlerOutcome> {
@@ -246,7 +212,7 @@ async fn deliver(dispatch: &Dispatch<'_>, registration: &Registration) -> Option
             limit: dispatch.attempts,
         };
         let started = Instant::now();
-        dispatch.notify_started(registration);
+        registration.notify_started(dispatch.metadata);
         let span = callback_span(
             dispatch.metadata,
             registration,
@@ -257,13 +223,15 @@ async fn deliver(dispatch: &Dispatch<'_>, registration: &Registration) -> Option
             .run_handler(dispatch.event, attempt)
             .instrument(span.clone())
             .await;
-        dispatch.notify_finished(
-            registration,
-            handler_completion(&result),
-            started.elapsed(),
-            Some(attempt.number),
-            matches!(&result, Err(FailureKind::Retryable | FailureKind::TimedOut))
-                && attempt.number < attempt.limit,
+        registration.notify_finished(
+            dispatch.metadata,
+            CallbackObservation {
+                completion: handler_completion(&result),
+                elapsed: started.elapsed(),
+                attempt: Some(attempt.number),
+                will_retry: matches!(&result, Err(FailureKind::Retryable | FailureKind::TimedOut))
+                    && attempt.number < attempt.limit,
+            },
         );
         let kind = match result {
             Ok(outcome) => return Some(outcome),
@@ -291,18 +259,20 @@ async fn observe(
             continue;
         }
         let started = Instant::now();
-        dispatch.notify_started(registration);
+        registration.notify_started(dispatch.metadata);
         let span = callback_span(dispatch.metadata, registration, "post", None);
         let result = registration
             .run_post(dispatch.event, outcome)
             .instrument(span)
             .await;
-        dispatch.notify_finished(
-            registration,
-            post_completion(&result),
-            started.elapsed(),
-            None,
-            false,
+        registration.notify_finished(
+            dispatch.metadata,
+            CallbackObservation {
+                completion: post_completion(&result),
+                elapsed: started.elapsed(),
+                attempt: None,
+                will_retry: false,
+            },
         );
         if let Err(kind) = result {
             failures += 1;

@@ -1,15 +1,17 @@
 use std::any::{Any, TypeId};
 use std::future::Future;
 use std::num::NonZeroU8;
-use std::panic::AssertUnwindSafe;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
 
-use crate::contract::{EventEnvelope, EventPayload};
-use crate::diagnostics::{CallbackObserver, CallbackStage, DispatchOutcome, FailureKind};
+use crate::contract::{EventEnvelope, EventMetadata, EventPayload};
+use crate::diagnostics::{
+    CallbackObservation, CallbackObserver, CallbackStage, DispatchOutcome, FailureKind,
+};
 
 /// Error classification for dispatch diagnostics and retry policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,8 +165,31 @@ impl Registration {
         self.options
     }
 
-    pub(crate) fn observer(&self) -> Option<&Arc<dyn CallbackObserver>> {
-        self.observer.as_ref()
+    /// Reports that this callback is about to run. A panicking observer is
+    /// isolated and cannot change the dispatch result.
+    pub(crate) fn notify_started(&self, metadata: EventMetadata) {
+        let Some(observer) = &self.observer else {
+            return;
+        };
+        let key = self.key();
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            observer.started(metadata, key.stage, key.id);
+        }));
+    }
+
+    /// Reports the bounded result of one attempt to this callback's observer.
+    pub(crate) fn notify_finished(
+        &self,
+        metadata: EventMetadata,
+        observation: CallbackObservation,
+    ) {
+        let Some(observer) = &self.observer else {
+            return;
+        };
+        let key = self.key();
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            observer.finished(metadata, key.stage, key.id, observation);
+        }));
     }
 
     pub(crate) async fn run_pre(&self, event: &ErasedEnvelope) -> Result<PreOutcome, FailureKind> {
