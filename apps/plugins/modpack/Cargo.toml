@@ -13,6 +13,7 @@ license.workspace = true
 [dependencies]
 axlauncher_download_spi = { workspace = true }
 axlauncher_spi = { workspace = true }
+futures = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -22,7 +23,6 @@ url = { workspace = true }
 zip = { workspace = true, features = ["deflate"] }
 
 [dev-dependencies]
-futures = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 

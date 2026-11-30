@@ -407,10 +407,6 @@ impl Download {
             .map_or(Ok(()), |digest| digest.verify(input))
     }
 }
-
-// Cargo Shear scans imports inside the crate but misses the mirrored tests.
-#[cfg(test)]
-use futures as test_futures;
 #[cfg(test)]
 use sha2 as test_sha2;
 #[cfg(test)]
