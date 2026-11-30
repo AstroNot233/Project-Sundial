@@ -66,3 +66,7 @@ mod range_identity;
 #[cfg(test)]
 #[path = "../../../../../tests/apps/core/lib/download_engine/src/lib/range_recovery.rs"]
 mod range_recovery;
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/lib/download_engine/src/lib/range_splitting.rs"]
+mod range_splitting;

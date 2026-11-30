@@ -6,14 +6,13 @@ use std::sync::Mutex;
 
 use tokio::sync::watch;
 
-pub(crate) const MIN_RANGE_BYTES: u64 = 16 * 1024;
-
 pub(crate) struct WeightedConnections {
     state: Mutex<State>,
 }
 
 struct State {
     limit: usize,
+    min_split: u64,
     next_id: u64,
     files: BTreeMap<u64, FileDemand>,
 }
@@ -27,10 +26,11 @@ struct FileDemand {
 }
 
 impl WeightedConnections {
-    pub(crate) fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize, min_split: u64) -> Self {
         Self {
             state: Mutex::new(State {
                 limit,
+                min_split,
                 next_id: 0,
                 files: BTreeMap::new(),
             }),
@@ -76,30 +76,29 @@ impl WeightedConnections {
 
 impl State {
     fn allocate(&mut self) {
-        let total_demand = self
-            .files
-            .values()
-            .fold(0usize, |sum, file| sum.saturating_add(file.cap()));
+        let total_demand = self.files.values().fold(0usize, |sum, file| {
+            sum.saturating_add(file.cap(self.min_split))
+        });
         if total_demand <= self.limit {
             self.files
                 .values_mut()
-                .for_each(|file| file.target = file.cap());
+                .for_each(|file| file.target = file.cap(self.min_split));
             return;
         }
 
         let mut candidates = BinaryHeap::new();
         let mut admitted = 0;
         for (&id, file) in &mut self.files {
-            file.target = usize::from(file.cap() > 0 && admitted < self.limit);
+            file.target = usize::from(file.cap(self.min_split) > 0 && admitted < self.limit);
             admitted += file.target;
-            candidates.extend(file.priority(id));
+            candidates.extend(file.priority(id, self.min_split));
         }
         // Highest averages with one slot reserved for each admitted file.
         let mut slots = admitted..self.limit;
         while let Some((_, std::cmp::Reverse(id))) = slots.next().and_then(|_| candidates.pop()) {
             let file = self.files.get_mut(&id).expect("allocated file");
             file.target += 1;
-            candidates.extend(file.priority(id));
+            candidates.extend(file.priority(id, self.min_split));
         }
     }
 }
@@ -113,28 +112,25 @@ impl FileDemand {
         });
     }
 
-    fn cap(&self) -> usize {
+    fn cap(&self, min_split: u64) -> usize {
         if self.width == 0 {
             return 0;
         }
-        self.remaining
-            .map_or(1, |remaining| range_width(remaining, self.width))
+        self.remaining.map_or(1, |remaining| {
+            usize::try_from(remaining / min_split)
+                .unwrap_or(usize::MAX)
+                .clamp(1, self.width)
+        })
     }
 
-    fn priority(&self, id: u64) -> Option<(u128, std::cmp::Reverse<u64>)> {
-        (self.target > 0 && self.target < self.cap()).then(|| {
+    fn priority(&self, id: u64, min_split: u64) -> Option<(u128, std::cmp::Reverse<u64>)> {
+        (self.target > 0 && self.target < self.cap(min_split)).then(|| {
             let weight = u128::from(self.remaining.unwrap_or(1));
             // A fixed-point quotient keeps ties deterministic for small files.
             let priority = (weight << 32) / (self.target as u128 + 1);
             (priority, std::cmp::Reverse(id))
         })
     }
-}
-
-pub(crate) fn range_width(total: u64, limit: usize) -> usize {
-    usize::try_from(total / MIN_RANGE_BYTES)
-        .unwrap_or(usize::MAX)
-        .clamp(1, limit)
 }
 
 pub(crate) struct FileShare<'a> {
@@ -164,16 +160,16 @@ impl FileShare<'_> {
         });
     }
 
-    pub(crate) fn record_written(&self, bytes: u64) {
-        if bytes == 0 {
-            return;
-        }
-        self.pool.rebalance(|state| {
-            let file = state.files.get_mut(&self.id).expect("registered file");
-            file.remaining = file
-                .remaining
-                .map(|remaining| remaining.saturating_sub(bytes));
-        });
+    pub(crate) fn target(&self) -> usize {
+        *self.changed.borrow()
+    }
+
+    pub(crate) async fn target_above(&self, active: usize) {
+        let _ = self
+            .changed
+            .subscribe()
+            .wait_for(|&target| target > active)
+            .await;
     }
 
     pub(crate) async fn acquire(&self) -> ShareLease<'_> {

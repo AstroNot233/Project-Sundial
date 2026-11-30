@@ -72,14 +72,19 @@ validation.
 
 File transfers use HTTP/1.1 by default, including range requests. HTTP/2 is
 available through an explicit download policy. Metadata negotiates HTTP normally.
-HTTP/1.1 downloads can split known files from 32 KiB, with an initial range
-size of at least 16 KiB. Under contention, the scheduler weights each file's
-share by its remaining bytes and applies changes as connections are released.
-HTTP/2 retains its 4 MiB range threshold and 8 MiB initial range. Only
-standalone jobs probe for an unknown size. A ranged transfer uses a strong
-ETag with `If-Range`, or a trusted whole-file digest. A range retry requests
-the unwritten interval and validates the returned interval, total and any
-established ETag. A conditional partial response may omit its ETag.
+Ranged transfers start with one range covering the entire file. The threshold
+is 32 KiB for HTTP/1.1 and 4 MiB for HTTP/2 or automatic protocol selection.
+Only standalone jobs probe for an unknown size. When files compete for
+connections, the scheduler reserves one connection per admitted file and
+allocates spare capacity by remaining bytes. When a file can open another
+connection, it splits the range with the longest estimated time left. The cut
+is proportional to the measured rates. Both parts keep at least 512 KiB by
+default, or two seconds of work at the original connection's measured rate,
+whichever is larger.
+A ranged transfer uses a strong ETag with `If-Range`, or a trusted whole-file
+digest. A range retry covers only the unwritten portion up to the segment's
+current end. It validates the returned interval, total and any established ETag.
+A conditional partial response may omit its ETag.
 Without a trusted whole-file digest, the effective resource must also remain
 the same across requests. Unsupported or inconsistent ranges
 trigger a whole-file transfer from a clean stage. Whole-file transfers read
@@ -89,7 +94,8 @@ mismatch allows one clean whole-file retry per source within the shared
 request budget, after trying ready alternate sources.
 
 Each file has three recovery requests per source across probes, ranges and
-whole-file transfers. A recovery uses its budget when dispatched. Adjacent
+whole-file transfers. A recovery uses its budget when dispatched. New split
+tails use no recovery budget. Adjacent
 failed intervals can share one recovery request after backoff. HTTP 429 and
 503 with `Retry-After` cool down the submitted origin across jobs. HTTP 429
 without a usable hint uses a short local cooldown. The engine tries ready

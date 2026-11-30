@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::fs;
+use std::num::NonZeroU64;
 
 use axlauncher_network_spi::{
     ByteRange, DownloadEtag, DownloadRepresentation, DownloadResponse, FetchError, RangeRequest,
@@ -11,7 +12,15 @@ use axlauncher_network_spi::{
 use bytes::Bytes;
 
 use super::retry_tests::{ALTERNATE, Body, OLD_TAG, PRIMARY, SIZE, Script, job, paused, whole};
-use super::{DownloadEngine, test_tempfile};
+use super::{DownloadEngine, DownloadPolicy, test_tempfile};
+use crate::ranges::MIN_RANGE_BYTES;
+
+pub(super) fn split_engine() -> DownloadEngine {
+    DownloadEngine::new(DownloadPolicy {
+        min_split: NonZeroU64::new(MIN_RANGE_BYTES).unwrap(),
+        ..DownloadPolicy::default()
+    })
+}
 
 const NEW_TAG: &[u8] = b"\"new\"";
 
@@ -60,7 +69,7 @@ fn assert_representation_restart(resource: &str, tag: &'static [u8]) {
                 .push(range.map(|range| range.interval.start));
             Ok(changed_representation(range, resource, tag))
         });
-        DownloadEngine::default()
+        split_engine()
             .download(&network, job(&destination, &[PRIMARY], SIZE))
             .await
             .unwrap();
@@ -100,7 +109,7 @@ fn assert_whole_without_validator(etag: Option<DownloadEtag>) {
             calls.borrow_mut().push(range.map(|range| range.interval));
             Ok(unvalidated_response(range, etag.clone()))
         });
-        DownloadEngine::default()
+        split_engine()
             .download(&network, job(&destination, &[PRIMARY], SIZE))
             .await
             .unwrap();
@@ -109,7 +118,7 @@ fn assert_whole_without_validator(etag: Option<DownloadEtag>) {
             [
                 Some(ByteRange {
                     start: 0,
-                    end: SIZE / 2
+                    end: SIZE
                 }),
                 None
             ]
@@ -146,7 +155,7 @@ fn a_trusted_digest_allows_ranges_without_an_etag() {
             calls.borrow_mut().push(range.interval.start);
             Ok(partial(range, representation(PRIMARY, None)))
         });
-        DownloadEngine::default()
+        split_engine()
             .download_verified(
                 &network,
                 job(&destination, &[PRIMARY], SIZE),
@@ -202,7 +211,7 @@ fn assert_range_protocol_fallback(failure: RangeFailure) {
                 |range| failure.respond(range),
             )
         });
-        DownloadEngine::default()
+        split_engine()
             .download(&network, job(&destination, &[PRIMARY], SIZE))
             .await
             .unwrap();
@@ -243,7 +252,7 @@ fn a_conditional_partial_response_can_omit_its_etag() {
             assert_eq!(range.if_range, tag.is_none().then_some(OLD_TAG));
             Ok(partial(range, representation(PRIMARY, tag)))
         });
-        DownloadEngine::default()
+        split_engine()
             .download(&network, job(&destination, &[PRIMARY], SIZE))
             .await
             .unwrap();
@@ -263,7 +272,7 @@ fn a_whole_file_digest_allows_rotating_redirect_signatures() {
             let resource = format!("https://primary.invalid/file?signature={signature}");
             Ok(partial(range, representation(&resource, Some(OLD_TAG))))
         });
-        DownloadEngine::default()
+        split_engine()
             .download_verified(
                 &network,
                 job(&destination, &[PRIMARY], SIZE),

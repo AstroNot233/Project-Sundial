@@ -5,7 +5,7 @@ use std::fmt;
 use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use axlauncher_network_spi::{
@@ -19,6 +19,9 @@ use crate::resources::{BUFFER_BYTES, Bandwidth, Lease, Quota};
 use crate::retry::{Attempts, Cooldowns, origin_throttle};
 use crate::stage::Stage;
 use crate::weighted::{FileShare, ShareLease};
+
+mod segment;
+pub(crate) use segment::{CopyResult, SegmentActivity};
 
 pub(crate) struct TransferResources {
     connections: Quota,
@@ -173,10 +176,9 @@ impl<Net: Network> Transfer<'_, Net> {
         if let Some(share) = self.share {
             share.set_remaining(None);
         }
-        let activity = SegmentActivity::new(0, true);
-        self.copy(&mut connection.response.body, stage, 0, None, &activity)
+        let activity = SegmentActivity::whole();
+        self.copy_body(&mut connection.response.body, stage, &activity, false)
             .await
-            .result
     }
 
     pub(crate) async fn open_whole(
@@ -265,31 +267,23 @@ impl<Net: Network> Transfer<'_, Net> {
     pub(crate) async fn segment<Body: DownloadBody>(
         &self,
         stage: &Stage,
-        expected: ResponseRange,
+        total: u64,
         validator: Option<&RangeValidator>,
         recovery: bool,
         activity: &SegmentActivity,
         initial: Option<Connection<'_, Body>>,
-    ) -> CopyResult {
+    ) -> Result<(), TransferError> {
+        let interval = activity.request();
+        let expected = ResponseRange { interval, total };
         if let Some(connection) = initial {
             return self
                 .copy_segment(stage, expected, validator, activity, connection)
                 .await;
         }
         let tag = validator.map(RangeValidator::tag);
-        let connection = match self
-            .open_for_range(expected.interval, tag, recovery, Some(activity))
-            .await
-        {
-            Ok(connection) => connection,
-            Err(error) => {
-                return CopyResult {
-                    end: expected.interval.start,
-                    dispatched: activity.dispatched(),
-                    result: Err(error),
-                };
-            }
-        };
+        let connection = self
+            .open_for_range(interval, tag, recovery, Some(activity))
+            .await?;
         self.copy_segment(stage, expected, validator, activity, connection)
             .await
     }
@@ -301,65 +295,37 @@ impl<Net: Network> Transfer<'_, Net> {
         validator: Option<&RangeValidator>,
         activity: &SegmentActivity,
         mut connection: Connection<'_, impl DownloadBody>,
-    ) -> CopyResult {
+    ) -> Result<(), TransferError> {
         let response = &mut connection.response;
         if response.range != Some(expected)
             || !validator
                 .is_none_or(|validator| validator.matches(response.representation.as_ref()))
         {
-            return CopyResult {
-                end: expected.interval.start,
-                dispatched: true,
-                result: Err(TransferError::RangeUnavailable),
-            };
+            return Err(TransferError::RangeUnavailable);
         }
-        self.copy(
-            &mut response.body,
-            stage,
-            expected.interval.start,
-            Some(expected.interval.end),
-            activity,
-        )
-        .await
-    }
-
-    async fn copy(
-        &self,
-        body: &mut impl DownloadBody,
-        stage: &Stage,
-        start: u64,
-        end: Option<u64>,
-        activity: &SegmentActivity,
-    ) -> CopyResult {
-        let mut position = start;
-        let result = self
-            .copy_body(body, stage, &mut position, end, activity)
-            .await;
-        CopyResult {
-            end: position,
-            dispatched: true,
-            result,
-        }
+        self.copy_body(&mut response.body, stage, activity, true)
+            .await
     }
 
     async fn copy_body(
         &self,
         body: &mut impl DownloadBody,
         stage: &Stage,
-        position: &mut u64,
-        end: Option<u64>,
         activity: &SegmentActivity,
+        ranged: bool,
     ) -> Result<(), TransferError> {
-        while let Some((chunk, buffer)) = self.read(body).await.map_err(TransferError::Body)? {
-            self.write_chunk(stage, position, end, chunk, activity, Arc::new(buffer))
+        let mut position = activity.request().start;
+        while !activity.reached(position)
+            && let Some((chunk, buffer)) = self.read(body).await.map_err(TransferError::Body)?
+        {
+            self.write_chunk(stage, &mut position, chunk, activity, Arc::new(buffer))
                 .await?;
         }
-        if end.is_some_and(|expected| expected != *position) {
-            return Err(TransferError::Body(FetchError::Retryable(
-                "download ended before the declared length".into(),
-            )));
+        if ranged {
+            activity.ended(position)
+        } else {
+            Ok(())
         }
-        Ok(())
     }
 
     async fn read(
@@ -375,7 +341,6 @@ impl<Net: Network> Transfer<'_, Net> {
         &self,
         stage: &Stage,
         position: &mut u64,
-        end: Option<u64>,
         chunk: Bytes,
         activity: &SegmentActivity,
         buffer: Arc<Lease>,
@@ -384,15 +349,24 @@ impl<Net: Network> Transfer<'_, Net> {
         self.resources
             .bytes_received
             .fetch_add(length, Ordering::Relaxed);
-        if end.is_some_and(|expected| expected.saturating_sub(*position) < length) {
+        if activity.exceeds_request(*position, length) {
             return Err(TransferError::RangeUnavailable);
         }
-        for start in (0..chunk.len()).step_by(BUFFER_BYTES) {
-            let bytes = chunk.slice(start..(start + BUFFER_BYTES).min(chunk.len()));
-            let length = bytes.len();
+        let mut pieces = (0..chunk.len())
+            .step_by(BUFFER_BYTES)
+            .map(|start| chunk.slice(start..(start + BUFFER_BYTES).min(chunk.len())));
+        while let Some((bytes, length)) = pieces.next().and_then(|bytes| {
+            let length = activity.reserve(*position, bytes.len())?;
+            Some((bytes, length))
+        }) {
             self.resources.bandwidth.acquire(length).await;
             stage
-                .write(*position, bytes, buffer.clone(), activity.written.clone())
+                .write(
+                    *position,
+                    bytes.slice(..length),
+                    buffer.clone(),
+                    activity.written.clone(),
+                )
                 .await?;
             *position += length as u64;
         }
@@ -433,41 +407,5 @@ impl RangeValidator {
                     |etag| matches!(etag, DownloadEtag::Strong(tag) if *tag == self.tag),
                 )
         })
-    }
-}
-
-pub(crate) struct CopyResult {
-    pub(crate) end: u64,
-    pub(crate) dispatched: bool,
-    pub(crate) result: Result<(), TransferError>,
-}
-
-pub(crate) struct SegmentActivity {
-    written: Arc<AtomicU64>,
-    dispatched: AtomicBool,
-}
-
-impl SegmentActivity {
-    pub(crate) fn new(start: u64, dispatched: bool) -> Self {
-        Self {
-            written: Arc::new(AtomicU64::new(start)),
-            dispatched: AtomicBool::new(dispatched),
-        }
-    }
-
-    fn mark_dispatched(&self) {
-        self.dispatched.store(true, Ordering::Relaxed);
-    }
-
-    fn dispatched(&self) -> bool {
-        self.dispatched.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn paused(&self, status: u16) -> CopyResult {
-        CopyResult {
-            end: self.written.load(Ordering::Relaxed),
-            dispatched: self.dispatched(),
-            result: Err(TransferError::CoolingDown(status)),
-        }
     }
 }

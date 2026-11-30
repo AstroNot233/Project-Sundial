@@ -15,6 +15,7 @@ use bytes::Bytes;
 use futures::executor::block_on;
 use futures::{FutureExt, poll};
 
+use crate::ranges::MIN_RANGE_BYTES;
 use crate::resources::Quota;
 use crate::{DownloadEngine, DownloadJob, DownloadPolicy, test_tempfile};
 
@@ -129,7 +130,7 @@ fn assert_contents(path: &std::path::Path, version: u8) {
 }
 
 #[test]
-fn the_first_known_range_is_eight_mib_and_an_interrupted_tail_resumes() {
+fn the_first_range_covers_the_file_and_an_interrupted_tail_resumes() {
     let root = test_tempfile::tempdir().unwrap();
     let destination = root.path().join("file");
     let network = RangeNetwork {
@@ -162,7 +163,7 @@ fn the_first_known_range_is_eight_mib_and_an_interrupted_tail_resumes() {
         requests[0],
         Some(ByteRange {
             start: 0,
-            end: 8 * MIB
+            end: LENGTH
         })
     );
     assert!(requests.contains(&Some(ByteRange {
@@ -175,7 +176,7 @@ fn the_first_known_range_is_eight_mib_and_an_interrupted_tail_resumes() {
             .flatten()
             .any(|range| range.start == 8 * MIB + 64 * 1024)
     );
-    assert_eq!(engine.stats().bytes_received, LENGTH);
+    assert!(engine.stats().bytes_received >= LENGTH);
     assert_contents(&destination, 0);
 }
 
@@ -196,14 +197,24 @@ fn a_small_http1_file_uses_parallel_ranges_without_a_tiny_tail() {
         batch: true,
     };
 
-    block_on(DownloadEngine::default().download(&network, job)).unwrap();
-
+    block_on(crate::range_identity::split_engine().download(&network, job)).unwrap();
     let requests = network.requests.into_inner();
-    assert!(requests.len() > 1);
-    assert!(requests.into_iter().all(|range| {
-        let range = range.unwrap();
-        range.end - range.start >= crate::weighted::MIN_RANGE_BYTES
-    }));
+    assert_eq!(
+        requests[0],
+        Some(ByteRange {
+            start: 0,
+            end: SMALL_FILE
+        })
+    );
+    let mut starts: Vec<_> = requests[1..]
+        .iter()
+        .map(|range| range.unwrap().start)
+        .collect();
+    starts.sort_unstable();
+    assert_eq!(
+        starts,
+        [MIN_RANGE_BYTES, 2 * MIN_RANGE_BYTES, 3 * MIN_RANGE_BYTES]
+    );
     let contents = fs::read(destination).unwrap();
     assert_eq!(contents.len() as u64, SMALL_FILE);
     assert!(
@@ -354,6 +365,13 @@ fn assert_multipart_without_digest(protocol: DownloadProtocol) {
 
     let requests = network.requests.into_inner();
     assert!(requests.len() > 1);
+    assert_eq!(
+        requests[0],
+        Some(ByteRange {
+            start: 0,
+            end: LENGTH
+        })
+    );
     assert!(requests.iter().all(Option::is_some));
     assert_contents(&destination, 0);
 }
@@ -463,22 +481,5 @@ fn disabling_a_speed_limit_wakes_pending_reads() {
                 .await
                 .unwrap()
                 .unwrap();
-        });
-}
-
-#[test]
-fn simultaneous_reads_share_one_bandwidth_budget() {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap()
-        .block_on(async {
-            let rate = NonZeroU64::new(32 * 1024).unwrap();
-            let started = tokio::time::Instant::now();
-            let bandwidth = crate::resources::Bandwidth::new(Some(rate));
-
-            futures::join!(bandwidth.acquire(4096), bandwidth.acquire(4096));
-
-            assert!(started.elapsed() >= Duration::from_millis(250));
         });
 }

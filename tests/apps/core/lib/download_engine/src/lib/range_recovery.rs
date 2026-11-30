@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
 use axlauncher_network_spi::{
@@ -13,10 +13,10 @@ use axlauncher_network_spi::{
 use bytes::Bytes;
 use tokio::time::Instant;
 
-use super::range_identity::representation;
+use super::range_identity::{representation, split_engine};
 use super::retry_tests::{ALTERNATE, Body, OLD_TAG, PRIMARY, Script, job, paused, whole};
 use super::{DownloadEngine, DownloadPolicy, test_tempfile};
-use crate::weighted::MIN_RANGE_BYTES;
+use crate::ranges::MIN_RANGE_BYTES;
 
 #[test]
 fn four_adjacent_failed_ranges_share_a_single_recovery() {
@@ -47,6 +47,7 @@ async fn check_simultaneous_failures(width: usize, disjoint: bool) {
     });
     let engine = DownloadEngine::new(DownloadPolicy {
         connections_per_file: NonZeroUsize::new(width).unwrap(),
+        min_split: NonZeroU64::new(MIN_RANGE_BYTES).unwrap(),
         ..DownloadPolicy::default()
     });
     let sources = [PRIMARY, ALTERNATE];
@@ -111,7 +112,7 @@ async fn check_throttled_range(use_alternate: bool) {
         }
         Ok(partial(range, total, false))
     });
-    let engine = DownloadEngine::default();
+    let engine = split_engine();
     let sources = [PRIMARY, ALTERNATE];
     engine
         .download(
@@ -159,7 +160,7 @@ fn throttling_cancels_an_active_body_and_keeps_its_written_prefix() {
         let network = StalledRange {
             calls: RefCell::new(Vec::new()),
         };
-        let engine = DownloadEngine::default();
+        let engine = split_engine();
         let total = 2 * MIN_RANGE_BYTES;
         let sources = [PRIMARY];
         let task = engine.download(&network, job(&destination, &sources, total));
@@ -167,7 +168,23 @@ fn throttling_cancels_an_active_body_and_keeps_its_written_prefix() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(network.calls.into_inner(), [0, MIN_RANGE_BYTES, 1]);
+        assert_eq!(
+            network.calls.into_inner(),
+            [
+                ByteRange {
+                    start: 0,
+                    end: total
+                },
+                ByteRange {
+                    start: MIN_RANGE_BYTES,
+                    end: total
+                },
+                ByteRange {
+                    start: 1,
+                    end: total
+                },
+            ]
+        );
         assert_eq!(engine.stats().bytes_received, total);
         assert_eq!(engine.stats().active_connections, 0);
         assert_eq!(fs::read(destination).unwrap(), vec![b'a'; total as usize]);
@@ -175,7 +192,7 @@ fn throttling_cancels_an_active_body_and_keeps_its_written_prefix() {
 }
 
 struct StalledRange {
-    calls: RefCell<Vec<u64>>,
+    calls: RefCell<Vec<ByteRange>>,
 }
 
 impl Network for StalledRange {
@@ -190,7 +207,7 @@ impl Network for StalledRange {
         range: Option<RangeRequest<'_>>,
     ) -> Result<DownloadResponse<impl DownloadBody>, FetchError> {
         let interval = range.unwrap().interval;
-        self.calls.borrow_mut().push(interval.start);
+        self.calls.borrow_mut().push(interval);
         let total = 2 * MIN_RANGE_BYTES;
         if interval.start == MIN_RANGE_BYTES {
             return Err(FetchError::HttpRetryable {

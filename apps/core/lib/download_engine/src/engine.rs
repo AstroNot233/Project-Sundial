@@ -26,12 +26,16 @@ use crate::{DEFAULT_CONCURRENCY, DownloadJob};
 
 const DEFAULT_BUFFER_BUDGET: NonZeroUsize = NonZeroUsize::new(16 * 1024 * 1024).unwrap();
 
+const DEFAULT_MIN_SPLIT: NonZeroU64 = NonZeroU64::new(512 * 1024).unwrap();
+
 /// Limits shared by all transfers performed by one engine.
 #[derive(Debug, Clone, Copy)]
 pub struct DownloadPolicy {
     pub connections: NonZeroUsize,
     pub connections_per_host: NonZeroUsize,
     pub connections_per_file: NonZeroUsize,
+    /// Smallest split part, with at least two seconds of work kept at the observed speed.
+    pub min_split: NonZeroU64,
     pub buffer_bytes: NonZeroUsize,
     pub bytes_per_second: Option<NonZeroU64>,
     pub protocol: DownloadProtocol,
@@ -43,6 +47,7 @@ impl Default for DownloadPolicy {
             connections: NonZeroUsize::new(DEFAULT_CONCURRENCY).unwrap(),
             connections_per_host: NonZeroUsize::MAX,
             connections_per_file: NonZeroUsize::new(DEFAULT_FILE_CONNECTIONS).unwrap(),
+            min_split: DEFAULT_MIN_SPLIT,
             buffer_bytes: DEFAULT_BUFFER_BUDGET,
             bytes_per_second: None,
             protocol: DownloadProtocol::default(),
@@ -76,7 +81,10 @@ impl DownloadEngine {
             ),
             hosts: Quotas::default(),
             destinations: Quotas::default(),
-            http1_connections: WeightedConnections::new(policy.connections.get()),
+            http1_connections: WeightedConnections::new(
+                policy.connections.get(),
+                policy.min_split.get(),
+            ),
             policy,
         }
     }
@@ -299,6 +307,7 @@ impl<'a> Source<'a> {
         let result = FileTransfer {
             transfer: &transfer,
             parallelism: engine.policy.connections_per_file.get(),
+            min_split: engine.policy.min_split.get(),
             has_digest,
             probe_unknown: !job.batch,
         }
