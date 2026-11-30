@@ -62,7 +62,11 @@ fn an_imported_neoforge_build_requests_the_same_artifact_as_the_picker() {
             loader_version: Some(imported.into()),
         }))
         .unwrap();
-        let LoaderResolution::Installer(installer) = resolution else {
+        let LoaderResolution::Installer {
+            primary: installer,
+            alternate: None,
+        } = resolution
+        else {
             panic!("expected an installer")
         };
         assert_eq!(

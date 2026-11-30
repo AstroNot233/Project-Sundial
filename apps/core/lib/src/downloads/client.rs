@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use axlauncher_download_spi::{
-    DownloadJob, DownloadOutcome, ExtraDigest, FileDownloader, MissingFile, TransferStats, batch,
+    DownloadFailure, DownloadJob, DownloadOutcome, ExtraDigest, FileDownloader, MissingFile,
+    TransferStats, batch,
 };
 use axlauncher_network_spi::auth::ApiKey;
 use axlauncher_storage::DataDir;
@@ -35,12 +36,12 @@ pub(crate) fn wait_closed() {
 /// Reads cached worker telemetry without starting or keeping it alive.
 pub fn stats() -> TransferStats {
     match WORKER.get().and_then(Service::status) {
-        Some((true, stats)) => stats,
-        Some((false, mut stats)) => {
+        Some((true, Reply::Stats(stats))) => stats,
+        Some((false, Reply::Stats(mut stats))) => {
             stats.active_connections = 0;
             stats
         }
-        None => TransferStats::default(),
+        _ => TransferStats::default(),
     }
 }
 
@@ -92,7 +93,7 @@ impl Downloads {
     pub(crate) async fn finish_guarded(
         mut request: Request<Reply>,
         cancel: Cancellation,
-    ) -> Result<(), String> {
+    ) -> Result<(), DownloadFailure> {
         let reply = tokio::select! {
             biased;
             () = cancel.cancelled() => {
@@ -108,19 +109,28 @@ impl Downloads {
 async fn drain_transfer(
     mut request: Request<Reply>,
     mut reply: Option<Event<Reply>>,
-) -> Result<(), String> {
+) -> Result<(), DownloadFailure> {
+    let mut missing = false;
     let mut invalid = false;
-    while matches!(reply, Some(Event::Reply(_))) {
-        invalid = true;
-        request.cancel();
+    while let Some(Event::Reply(frame)) = reply {
+        if matches!(frame, Reply::NotFound) && !missing {
+            missing = true;
+        } else {
+            invalid = true;
+            request.cancel();
+        }
         reply = request.next().await;
     }
     if let Some(Event::Finished(result)) = reply {
-        return if invalid {
-            Err("The download worker sent an invalid reply.".into())
+        if invalid || (missing && result.is_ok()) {
+            return Err("The download worker sent an invalid reply.".into());
+        }
+        let failure = if missing {
+            DownloadFailure::NotFound
         } else {
-            result
+            DownloadFailure::Other
         };
+        return result.map_err(failure);
     }
     request.wait_for_process().await;
     Err("The download worker exited without a terminal reply.".into())
@@ -135,7 +145,7 @@ impl FileDownloader for Downloads {
         &self,
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
-    ) -> Result<(), String> {
+    ) -> Result<(), DownloadFailure> {
         let worker = WORKER
             .get()
             .ok_or("The embedded download worker is unavailable.")?;
@@ -143,10 +153,8 @@ impl FileDownloader for Downloads {
             Transfer::new_with_key(self.route.clone(), job, digest, (self.curseforge_key)())
                 .map_err(|error| error.to_string())?;
         let mut response = worker.request(&self.data, transfer)?;
-        match response.next().await {
-            Some(Event::Finished(result)) => result,
-            _ => Err("The download worker sent an invalid reply.".into()),
-        }
+        let reply = response.next().await;
+        drain_transfer(response, reply).await
     }
 
     fn batch<'a>(

@@ -284,7 +284,10 @@ async fn download(
         size: file.size_hint(),
         batch: true,
     };
-    downloader.download(job, file.extra_digest()).await
+    downloader
+        .download(job, file.extra_digest())
+        .await
+        .map_err(|error| error.to_string())
 }
 
 fn copy_verified(source: &Path, destination: &Path, download: &Download) -> io::Result<()> {

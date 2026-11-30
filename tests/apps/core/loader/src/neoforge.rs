@@ -194,7 +194,7 @@ fn pinned_builds_use_published_checksums_without_a_listing() {
         assert_eq!(installer.sha1.as_deref(), Some(SHA1));
         assert_eq!(
             installer.path,
-            format!("libraries/net/neoforged/{artifact}/{coordinate}/{filename}")
+            format!("net/neoforged/{artifact}/{coordinate}/{filename}")
         );
     }
 }
@@ -244,7 +244,11 @@ fn resolve_installer(
         game_version: game.into(),
         loader_version: Some(requested.into()),
     };
-    let LoaderResolution::Installer(installer) = block_on(api.resolve(request))? else {
+    let LoaderResolution::Installer {
+        primary: installer,
+        alternate: None,
+    } = block_on(api.resolve(request))?
+    else {
         panic!("expected an installer")
     };
     Ok(installer)

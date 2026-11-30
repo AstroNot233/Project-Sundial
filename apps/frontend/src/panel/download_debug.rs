@@ -356,7 +356,7 @@ fn run_probe(
         match select(cancel, transfer).await {
             Either::Left(_) => ProbeStatus::Cancelled,
             Either::Right((Ok(()), _)) => ProbeStatus::Complete(destination.clone()),
-            Either::Right((Err(error), _)) => ProbeStatus::Failed(error),
+            Either::Right((Err(error), _)) => ProbeStatus::Failed(error.to_string()),
         }
     })
 }

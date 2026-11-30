@@ -10,11 +10,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use axlauncher_download_spi::{DEFAULT_FILE_CONNECTIONS, TransferStats};
+use axlauncher_download_spi::{DownloadFailure, TransferStats};
 use axlauncher_network_spi::{DownloadProtocol, FetchError, Network};
 use axlauncher_storage::AtomicFile;
 use url::{Origin, Url};
 
+use crate::DownloadJob;
 use crate::blocking::{blocking, until_cancelled};
 use crate::ranges::{FileTransfer, TransferMode};
 use crate::resources::Quotas;
@@ -23,41 +24,11 @@ use crate::stage::Stage;
 use crate::transfer::{Transfer, TransferError, TransferResources};
 use crate::verify::{Verification, already_verified, has_digest, verify};
 use crate::weighted::WeightedConnections;
-use crate::{DEFAULT_CONCURRENCY, DownloadJob};
 
+mod policy;
 mod sources;
+pub use policy::DownloadPolicy;
 use sources::ordered_sources;
-
-const DEFAULT_BUFFER_BUDGET: NonZeroUsize = NonZeroUsize::new(16 * 1024 * 1024).unwrap();
-
-const DEFAULT_MIN_SPLIT: NonZeroU64 = NonZeroU64::new(512 * 1024).unwrap();
-
-/// Limits shared by all transfers performed by one engine.
-#[derive(Debug, Clone, Copy)]
-pub struct DownloadPolicy {
-    pub connections: NonZeroUsize,
-    pub connections_per_host: NonZeroUsize,
-    pub connections_per_file: NonZeroUsize,
-    /// Smallest split part, with at least two seconds of work kept at the observed speed.
-    pub min_split: NonZeroU64,
-    pub buffer_bytes: NonZeroUsize,
-    pub bytes_per_second: Option<NonZeroU64>,
-    pub protocol: DownloadProtocol,
-}
-
-impl Default for DownloadPolicy {
-    fn default() -> Self {
-        Self {
-            connections: NonZeroUsize::new(DEFAULT_CONCURRENCY).unwrap(),
-            connections_per_host: NonZeroUsize::MAX,
-            connections_per_file: NonZeroUsize::new(DEFAULT_FILE_CONNECTIONS).unwrap(),
-            min_split: DEFAULT_MIN_SPLIT,
-            buffer_bytes: DEFAULT_BUFFER_BUDGET,
-            bytes_per_second: None,
-            protocol: DownloadProtocol::default(),
-        }
-    }
-}
 
 /// The scheduler and shared resources for full and ranged file transfers.
 pub struct DownloadEngine {
@@ -131,6 +102,7 @@ impl DownloadEngine {
     ) -> Result<(), String> {
         self.download_job(network, job, None, pending(), || true)
             .await
+            .map_err(|error| error.to_string())
     }
 
     /// Applies additional integrity checks to cached files and each source before promotion.
@@ -145,6 +117,7 @@ impl DownloadEngine {
         let verify: Verification = Arc::new(verify);
         self.download_job(network, job, Some(&verify), pending(), || true)
             .await
+            .map_err(|error| error.to_string())
     }
 
     pub(crate) async fn download_job(
@@ -154,7 +127,7 @@ impl DownloadEngine {
         verify: Option<&Verification>,
         cancelled: impl Future<Output = ()>,
         begin_commit: impl FnOnce() -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), DownloadFailure> {
         let mut cancelled = std::pin::pin!(cancelled);
         let path = std::path::absolute(job.destination).map_err(|error| error.to_string())?;
         let exclusive = self.destinations.for_key(path, NonZeroUsize::MIN);
@@ -176,7 +149,7 @@ impl DownloadEngine {
             staging.commit(&destination)
         })
         .await
-        .map_err(|error| TransferError::Disk(error).to_string())
+        .map_err(|error| TransferError::Disk(error).to_string().into())
     }
 
     async fn prepare(
@@ -184,7 +157,7 @@ impl DownloadEngine {
         network: &impl Network,
         job: DownloadJob<'_>,
         verify: Option<&Verification>,
-    ) -> Result<Option<AtomicFile>, String> {
+    ) -> Result<Option<AtomicFile>, DownloadFailure> {
         if already_verified(job, verify)
             .await
             .map_err(|error| error.to_string())?
@@ -199,7 +172,7 @@ impl DownloadEngine {
         network: &impl Network,
         job: DownloadJob<'_>,
         verify: Option<&Verification>,
-    ) -> Result<AtomicFile, String> {
+    ) -> Result<AtomicFile, DownloadFailure> {
         let mut sources: Vec<_> = ordered_sources(network, job.sources, has_digest(job, verify))
             .into_iter()
             .map(Source::new)
@@ -208,7 +181,7 @@ impl DownloadEngine {
         while let Some(source) = self.ready_source(&mut sources, &mut wait).await {
             let error = match source.attempt(self, network, job, verify, &mut wait).await {
                 Ok(staging) => return Ok(staging),
-                Err(error @ TransferError::Disk(_)) => return Err(error.to_string()),
+                Err(error @ TransferError::Disk(_)) => return Err(error.to_string().into()),
                 Err(error) => error,
             };
             source.failed(error);
@@ -237,7 +210,7 @@ impl DownloadEngine {
     }
 }
 
-fn cancelled_error() -> String {
+fn cancelled_error() -> DownloadFailure {
     "Download cancelled.".into()
 }
 
@@ -473,15 +446,29 @@ impl<'a> Source<'a> {
     }
 }
 
-fn source_failure(sources: &[Source<'_>]) -> String {
-    sources
+fn source_failure(sources: &[Source<'_>]) -> DownloadFailure {
+    let Some(source) = sources
         .iter()
         .filter_map(|source| Some((source.failure_rank()?, source)))
         .max_by_key(|(rank, _)| *rank)
-        .map_or_else(
-            || "no download source supplied".into(),
-            |(_, source)| source.describe_failure(),
+        .map(|(_, source)| source)
+    else {
+        return "no download source supplied".into();
+    };
+    let message = source.describe_failure();
+    if sources.iter().all(|source| {
+        matches!(
+            source.error,
+            Some(TransferError::Open(FetchError::Rejected {
+                status: 404,
+                ..
+            }))
         )
+    }) {
+        DownloadFailure::NotFound(message)
+    } else {
+        DownloadFailure::Other(message)
+    }
 }
 
 #[cfg(all(test, feature = "worker"))]

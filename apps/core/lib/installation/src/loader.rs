@@ -383,16 +383,20 @@ where
         &self,
         resolution: LoaderResolution,
     ) -> Result<LoaderProfile, LoaderInstallError> {
-        match resolution {
-            LoaderResolution::Profile(profile) => Ok(profile),
-            LoaderResolution::Installer(installer) => {
-                let bytes =
-                    installer::download(self.downloader, self.game_root, &installer).await?;
-                self.loader
-                    .installer_profile(&bytes, &self.request.game_version)
-                    .map_err(LoaderInstallError::Provider)
-            }
-        }
+        let (primary, alternate) = match resolution {
+            LoaderResolution::Profile(profile) => return Ok(profile),
+            LoaderResolution::Installer { primary, alternate } => (primary, alternate),
+        };
+        let bytes = installer::download(
+            self.downloader,
+            self.game_root,
+            &primary,
+            alternate.as_ref(),
+        )
+        .await?;
+        self.loader
+            .installer_profile(&bytes, &self.request.game_version)
+            .map_err(LoaderInstallError::Provider)
     }
 
     async fn finish_install(

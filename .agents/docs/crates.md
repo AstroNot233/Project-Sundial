@@ -220,7 +220,9 @@ queueing and transfer.
    in profile or installer URLs. A published profile or installer checksum can
    resolve a pin without a listing. Installation downloads Forge and NeoForge
    installer archives through the injected downloader before asking the provider
-   for a profile. Keep calls across these edges within the listed purposes.
+   for a profile. It builds installer destinations under `GameDir::libraries()`
+   from the provider's Maven paths. Historical Forge coordinates may supply an
+   alternate artifact, which installation tries after a confirmed HTTP 404. Keep calls across these edges within the listed purposes.
 4. When ownership changes, update this guide and the
    [dependency policy test](../../tests/tests/crate_boundaries.rs) together.
    The test inspects production and build dependency declarations, including

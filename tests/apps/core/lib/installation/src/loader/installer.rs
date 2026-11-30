@@ -18,7 +18,7 @@ use super::super::InstallRequest;
 use super::*;
 
 const URL: &str = "https://maven.example/installer.jar";
-const PATH: &str = "libraries/example/installer.jar";
+const PATH: &str = "example/installer.jar";
 const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const GAME: &str = "1.20.1";
 
@@ -115,11 +115,15 @@ fn downloads_verifies_and_reuses_the_installer_bytes() {
     let downloader = Direct(&network);
     let target = Target::host();
     let request = install_request(&network, &downloader, &loader, &game_root, &target, GAME);
-    let destination = root.path().join(PATH);
+    let destination = GameDir::standalone(root.path()).libraries().join(PATH);
     std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
     std::fs::write(&destination, b"old").unwrap();
     for _ in 0..2 {
-        run(request.profile(LoaderResolution::Installer(setup(PATH)))).unwrap();
+        run(request.profile(LoaderResolution::Installer {
+            primary: setup(PATH),
+            alternate: None,
+        }))
+        .unwrap();
     }
     assert_eq!(*network.calls.borrow(), [URL]);
     assert_eq!(*loader.bytes.borrow(), [b"abc".to_vec(), b"abc".to_vec()]);
@@ -138,6 +142,7 @@ fn an_unsafe_path_is_refused_before_a_download() {
         &Direct(&network),
         &game,
         &setup("../installer.jar"),
+        None,
     ))
     .unwrap_err();
     assert!(matches!(
@@ -155,11 +160,16 @@ fn a_failed_download_is_reported_as_an_installer_error() {
         installer: Err(FetchError::Fatal("no installer".into())),
     };
     let game = GameDir::standalone(root.path());
-    let error = run(download(&Direct(&network), &game, &setup(PATH))).unwrap_err();
+    let error = run(download(&Direct(&network), &game, &setup(PATH), None)).unwrap_err();
     assert!(
         matches!(error, LoaderInstallError::Installer(reason) if reason.contains("no installer"))
     );
-    assert!(!root.path().join(PATH).exists());
+    assert!(
+        !GameDir::standalone(root.path())
+            .libraries()
+            .join(PATH)
+            .exists()
+    );
 }
 
 #[test]
@@ -211,4 +221,81 @@ fn install_request<'a>(
         target,
         concurrency: 1,
     }
+}
+
+const ALTERNATE_URL: &str = "https://maven.example/historical-installer.jar";
+const ALTERNATE_PATH: &str = "example/historical-installer.jar";
+
+struct HistoricalNetwork {
+    primary: Result<Vec<u8>, FetchError>,
+    calls: RefCell<Vec<String>>,
+}
+
+impl Network for HistoricalNetwork {
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        self.calls.borrow_mut().push(url.into());
+        if url == URL {
+            return self.primary.clone();
+        }
+        assert_eq!(url, ALTERNATE_URL);
+        Ok(b"abc".to_vec())
+    }
+}
+
+#[test]
+fn a_historical_installer_uses_its_own_path_when_the_primary_returns_404() {
+    let root = tempfile::tempdir().unwrap();
+    let game = GameDir::standalone(root.path());
+    let network = HistoricalNetwork {
+        primary: Err(FetchError::Rejected {
+            status: 404,
+            body: Vec::new(),
+        }),
+        calls: RefCell::default(),
+    };
+    let mut primary = setup(PATH);
+    primary.sha1 = None;
+    let alternate = LoaderInstaller {
+        url: ALTERNATE_URL.into(),
+        sha1: None,
+        path: ALTERNATE_PATH.into(),
+    };
+    let bytes = run(download(
+        &Direct(&network),
+        &game,
+        &primary,
+        Some(&alternate),
+    ))
+    .unwrap();
+    assert_eq!(*network.calls.borrow(), [URL, ALTERNATE_URL]);
+    assert_eq!(bytes, b"abc");
+    assert!(!game.libraries().join(PATH).exists());
+    assert!(game.libraries().join(ALTERNATE_PATH).is_file());
+}
+
+#[test]
+fn a_bad_primary_checksum_does_not_try_the_historical_installer() {
+    let root = tempfile::tempdir().unwrap();
+    let game = GameDir::standalone(root.path());
+    let network = HistoricalNetwork {
+        primary: Ok(b"bad".to_vec()),
+        calls: RefCell::default(),
+    };
+    let alternate = LoaderInstaller {
+        url: ALTERNATE_URL.into(),
+        sha1: Some(SHA1.into()),
+        path: ALTERNATE_PATH.into(),
+    };
+    let error = run(download(
+        &Direct(&network),
+        &game,
+        &setup(PATH),
+        Some(&alternate),
+    ))
+    .unwrap_err();
+    assert!(
+        matches!(error, LoaderInstallError::Installer(reason) if reason.contains("SHA-1 mismatch"))
+    );
+    assert!(!network.calls.borrow().contains(&ALTERNATE_URL.to_owned()));
+    assert!(!game.libraries().join(ALTERNATE_PATH).exists());
 }

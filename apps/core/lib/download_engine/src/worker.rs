@@ -1,13 +1,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axlauncher_download_spi::DownloadFailure;
 use axlauncher_network::ReqwestNetwork;
 use axlauncher_worker::downloads::{Reply, Transfer, TransferRoute};
 use axlauncher_worker::{Cancellation, Responder, serve};
 
-use crate::{DownloadEngine, verify::Verification};
+use crate::{DownloadEngine, verify::extra_digest};
 
 const STATS_INTERVAL: Duration = Duration::from_millis(150);
 const ROUTE_CACHE_LIMIT: usize = 8;
@@ -41,10 +41,7 @@ impl Downloads {
         let network = self.network(transfer.route())?;
         let file = transfer.file();
         let sources = file.sources();
-        let verify = file.digest().map(|digest| {
-            let verify: Verification = Arc::new(move |file| digest.verify(file));
-            verify
-        });
+        let verify = file.digest().map(extra_digest);
         let operation = DownloadEngine::shared().download_job(
             &network,
             file.job(&sources),
@@ -53,15 +50,18 @@ impl Downloads {
             || cancel.begin_commit(),
         );
         let result = self.run(operation, reply).await;
-        reply.status(DownloadEngine::shared().stats());
-        result
+        reply.status(Reply::Stats(DownloadEngine::shared().stats()));
+        if matches!(&result, Err(DownloadFailure::NotFound(_))) {
+            reply.send(Reply::NotFound)?;
+        }
+        result.map_err(|error| error.to_string())
     }
 
     async fn run(
         &self,
-        operation: impl Future<Output = Result<(), String>>,
+        operation: impl Future<Output = Result<(), DownloadFailure>>,
         reply: Responder<Reply>,
-    ) -> Result<(), String> {
+    ) -> Result<(), DownloadFailure> {
         let mut operation = std::pin::pin!(operation);
         loop {
             tokio::select! {
@@ -80,7 +80,7 @@ impl Downloads {
             .is_none_or(|last| now.duration_since(last) >= STATS_INTERVAL)
         {
             self.last_stats.set(Some(now));
-            reply.status(DownloadEngine::shared().stats());
+            reply.status(Reply::Stats(DownloadEngine::shared().stats()));
         }
     }
 

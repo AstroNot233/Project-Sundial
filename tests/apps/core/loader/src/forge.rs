@@ -352,14 +352,12 @@ fn assert_installer(
     id: &str,
 ) {
     assert_eq!(
-        resolution,
-        LoaderResolution::Installer(LoaderInstaller {
+        installer_candidate(resolution),
+        LoaderInstaller {
             url: format!("{MAVEN}/{coordinate}/forge-{coordinate}-installer.jar"),
             sha1: Some(SHA1.into()),
-            path: format!(
-                "libraries/net/minecraftforge/forge/{coordinate}/forge-{coordinate}-installer.jar"
-            ),
-        })
+            path: format!("net/minecraftforge/forge/{coordinate}/forge-{coordinate}-installer.jar"),
+        }
     );
     assert_eq!(
         api.installer_profile(&installer(game, id), game)
@@ -408,7 +406,19 @@ fn a_missing_checksum_and_offline_listing_keep_the_primary_coordinate() {
         game_version: "1.7.10".into(),
         loader_version: Some("10.13.4.1614".into()),
     };
-    let candidate = installer_candidate(block_on(api.resolve(request)).unwrap());
+    let LoaderResolution::Installer {
+        primary: candidate,
+        alternate: Some(alternate),
+    } = block_on(api.resolve(request)).unwrap()
+    else {
+        panic!("expected both coordinates")
+    };
+    assert!(
+        alternate
+            .url
+            .ends_with("forge-1.7.10-10.13.4.1614-1.7.10-installer.jar")
+    );
+    assert_eq!(alternate.sha1, None);
     assert!(
         candidate
             .url
@@ -447,7 +457,10 @@ fn missing_historical_checksums(metadata: Result<Vec<u8>, FetchError>) -> FakeNe
 }
 
 fn installer_candidate(resolution: LoaderResolution) -> LoaderInstaller {
-    let LoaderResolution::Installer(candidate) = resolution else {
+    let LoaderResolution::Installer {
+        primary: candidate, ..
+    } = resolution
+    else {
         panic!("expected an installer")
     };
     candidate

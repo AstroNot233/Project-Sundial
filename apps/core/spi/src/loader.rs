@@ -107,7 +107,10 @@ pub struct LoaderProfile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoaderResolution {
     Profile(LoaderProfile),
-    Installer(LoaderInstaller),
+    Installer {
+        primary: LoaderInstaller,
+        alternate: Option<LoaderInstaller>,
+    },
 }
 
 /// An installer archive to download before its profile can be read.
@@ -117,7 +120,7 @@ pub struct LoaderInstaller {
     pub url: String,
     /// The SHA-1 published beside the archive, when available.
     pub sha1: Option<String>,
-    /// The path under the game root, with `/` separators.
+    /// The path under the libraries directory, with `/` separators.
     pub path: String,
 }
 

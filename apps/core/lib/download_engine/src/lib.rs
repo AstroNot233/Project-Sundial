@@ -3,7 +3,9 @@
 
 //! Concurrent file downloads with digest verification and atomic writes.
 
-use axlauncher_download_spi::{ExtraDigest, FileDownloader};
+use std::future::pending;
+
+use axlauncher_download_spi::{DownloadFailure, ExtraDigest, FileDownloader};
 use axlauncher_network_spi::Network;
 
 mod blocking;
@@ -34,16 +36,11 @@ impl<Transport: Network> FileDownloader for Direct<'_, Transport> {
         &self,
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
-    ) -> Result<(), String> {
-        let engine = DownloadEngine::shared();
-        match digest {
-            Some(digest) => {
-                engine
-                    .download_verified(self.0, job, move |file| digest.verify(file))
-                    .await
-            }
-            None => engine.download(self.0, job).await,
-        }
+    ) -> Result<(), DownloadFailure> {
+        let verify = digest.map(verify::extra_digest);
+        DownloadEngine::shared()
+            .download_job(self.0, job, verify.as_ref(), pending(), || true)
+            .await
     }
 }
 

@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use crate::library;
 
+const NOT_FOUND: u16 = 404;
 const FORGE: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
 const NEOFORGE: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
 const NEOFORGE_1201: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
@@ -47,7 +48,7 @@ pub(super) fn installer(
     Ok(LoaderInstaller {
         url: format!("{root}/{coordinate}/{name}-{coordinate}-installer.jar"),
         sha1: None,
-        path: format!("libraries/{path}"),
+        path,
     })
 }
 
@@ -91,7 +92,9 @@ fn parse_sha1(
 ) -> Result<String, Sidecar> {
     let bytes = match response {
         Ok(bytes) => bytes,
-        Err(FetchError::Rejected { status: 404, .. }) => return Err(Sidecar::Missing),
+        Err(FetchError::Rejected {
+            status: NOT_FOUND, ..
+        }) => return Err(Sidecar::Missing),
         Err(source) => return Err(Sidecar::Error(LoaderError::Unavailable { loader, source })),
     };
     let digest = bytes

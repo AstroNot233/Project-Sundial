@@ -46,14 +46,20 @@ impl<N: Network> ModLoader for NeoForgeApi<N> {
             && let installer = maven_metadata::locate(&self.network, &target, &coordinate).await?
             && installer.sha1.is_some()
         {
-            return Ok(LoaderResolution::Installer(installer));
+            return Ok(LoaderResolution::Installer {
+                primary: installer,
+                alternate: None,
+            });
         }
         let coordinate =
             maven_metadata::resolve(&self.network, &target, request.loader_version.as_deref())
                 .await?;
         maven_metadata::locate(&self.network, &target, &coordinate)
             .await
-            .map(LoaderResolution::Installer)
+            .map(|primary| LoaderResolution::Installer {
+                primary,
+                alternate: None,
+            })
     }
 
     fn installer_profile(

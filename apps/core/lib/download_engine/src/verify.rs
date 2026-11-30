@@ -6,6 +6,7 @@ use std::io::{self, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
+use axlauncher_download_spi::ExtraDigest;
 use axlauncher_network::verify_reader_any;
 use axlauncher_storage::AtomicFile;
 
@@ -14,6 +15,10 @@ use crate::blocking::blocking;
 use crate::transfer::TransferError;
 
 pub(crate) type Verification = Arc<dyn Fn(&mut File) -> io::Result<()> + Send + Sync>;
+
+pub(crate) fn extra_digest(digest: ExtraDigest) -> Verification {
+    Arc::new(move |file| digest.verify(file))
+}
 
 pub(crate) fn has_digest(job: DownloadJob<'_>, verify: Option<&Verification>) -> bool {
     job.sha1.is_some() || !job.sha1_alternatives.is_empty() || verify.is_some()

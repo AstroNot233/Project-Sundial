@@ -29,6 +29,9 @@ mod neoforge;
 mod providers;
 pub use providers::{provider, supported_kinds};
 
+const BAD_REQUEST: u16 = 400;
+const NOT_FOUND: u16 = 404;
+
 /// Fabric's metadata service, whose scheme the `/versions/...` paths below are
 /// written for.
 const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
@@ -150,7 +153,8 @@ impl<N: Network> LoaderApi<N> {
         let bytes = match response {
             Ok(bytes) => bytes,
             Err(FetchError::Rejected {
-                status: 400 | 404, ..
+                status: BAD_REQUEST | NOT_FOUND,
+                ..
             }) => return Err(self.unknown_version(chosen)),
             Err(source) => {
                 return Err(LoaderError::Unavailable {

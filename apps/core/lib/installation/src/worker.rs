@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 
-use axlauncher_download_spi::{DownloadJob, ExtraDigest, FileDownloader};
+use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest, FileDownloader};
 use axlauncher_install::prepare::{Prepared, Progress};
 use axlauncher_launch::{Java, JavaMode, SystemJava, Target, version};
 use axlauncher_network::ReqwestNetwork;
@@ -79,10 +79,10 @@ impl FileDownloader for Relay {
         &self,
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
-    ) -> Result<(), String> {
+    ) -> Result<(), DownloadFailure> {
         let file = File::new(job, digest).map_err(|error| error.to_string())?;
         self.callbacks
-            .request::<Result<(), String>>(|callback| {
+            .request::<Result<(), DownloadFailure>>(|callback| {
                 self.reply.send(Reply::Download { callback, file })
             })
             .await?

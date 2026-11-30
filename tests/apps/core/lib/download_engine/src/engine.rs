@@ -41,7 +41,10 @@ fn cancelling_during_verification_waits_for_disk_work_without_publishing() {
         cancel.cancel();
         assert!(poll!(&mut operation).is_pending());
         release.send(()).unwrap();
-        assert_eq!(operation.await.unwrap_err(), "Download cancelled.");
+        assert_eq!(
+            operation.await.unwrap_err().to_string(),
+            "Download cancelled."
+        );
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
     });
 }
