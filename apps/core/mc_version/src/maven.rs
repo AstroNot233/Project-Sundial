@@ -60,10 +60,21 @@ impl<'game> MavenTarget<'game> {
         let Convention::Forge(target) = &self.convention else {
             return None;
         };
-        if !is_coordinate_version(self.game) || !is_coordinate_version(requested) {
+        if !is_path_safe_version(self.game) || !is_path_safe_version(requested) {
             return None;
         }
         target.coordinates(requested)
+    }
+
+    /// Maps a pinned NeoForge version to a coordinate in this game series.
+    pub fn neoforge_coordinate(&self, requested: &str) -> Option<String> {
+        let Convention::NeoForge(target) = &self.convention else {
+            return None;
+        };
+        if !is_path_safe_version(requested) {
+            return None;
+        }
+        target.coordinate(requested)
     }
 
     /// Filters by game version and orders the published builds together with
@@ -83,7 +94,7 @@ impl<'game> MavenTarget<'game> {
     }
 
     fn parse(&self, coordinate: String) -> Option<MavenBuild> {
-        if !is_coordinate_version(&coordinate) {
+        if !is_path_safe_version(&coordinate) {
             return None;
         }
         let details = match &self.convention {
@@ -109,10 +120,12 @@ struct BuildDetails<'version> {
     alias: Option<&'version str>,
 }
 
-fn is_coordinate_version(coordinate: &str) -> bool {
-    !coordinate.is_empty()
-        && coordinate.as_bytes().last() != Some(&b'.')
-        && coordinate
+/// A version is safe to use as one URL path segment if it is non-empty,
+/// contains only ASCII alphanumerics or `.+-_`, and does not end with a dot.
+pub fn is_path_safe_version(version: &str) -> bool {
+    !version.is_empty()
+        && !version.ends_with('.')
+        && version
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b".+-_".contains(&byte))
 }

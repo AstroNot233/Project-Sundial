@@ -39,6 +39,15 @@ impl<N: Network> ModLoader for NeoForgeApi<N> {
 
     async fn resolve(&self, request: LoaderRequest) -> Result<LoaderResolution, LoaderError> {
         let target = maven_metadata::target(self.kind(), &request.game_version)?;
+        if let Some(coordinate) = request
+            .loader_version
+            .as_deref()
+            .and_then(|version| target.neoforge_coordinate(version))
+            && let installer = maven_metadata::locate(&self.network, &target, &coordinate).await?
+            && installer.sha1.is_some()
+        {
+            return Ok(LoaderResolution::Installer(installer));
+        }
         let coordinate =
             maven_metadata::resolve(&self.network, &target, request.loader_version.as_deref())
                 .await?;

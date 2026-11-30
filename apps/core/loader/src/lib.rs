@@ -7,11 +7,13 @@
 //! loader versions it offers for a game version, and a version profile — a
 //! document that names the vanilla version in `inheritsFrom` and adds the
 //! loader's main class, libraries and arguments. Forge and NeoForge keep the
-//! profile in an archive that the installation system downloads.
+//! profile in an archive that the installation system downloads. Pinned
+//! versions can resolve directly from the profile or installer checksum.
 //!
 //! [`provider`] selects a [`ModLoader`] for both catalog requests and installs.
 //! Loaders with different formats keep their parsing and resolution separate.
 
+use axlauncher_mc_version::is_path_safe_version;
 use axlauncher_network_spi::{FetchError, FetchKind, Network};
 use axlauncher_spi::{
     LoaderError, LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution, LoaderVersion,
@@ -127,34 +129,36 @@ impl<N: Network> LoaderApi<N> {
             .collect())
     }
 
-    fn choose_version(
-        &self,
-        request: &LoaderRequest,
-        response: Result<Vec<u8>, FetchError>,
-    ) -> Result<String, LoaderError> {
-        let offers = self.parse_versions(&request.game_version, response)?;
-        let Some(requested) = &request.loader_version else {
-            return Ok(recommended(&offers).version.clone());
-        };
-        offers
-            .into_iter()
-            .find(|offer| &offer.version == requested)
-            .map(|offer| offer.version)
-            .ok_or_else(|| LoaderError::UnknownVersion {
-                loader: self.kind,
-                version: requested.clone(),
-            })
+    async fn recommended_version(&self, game: &str) -> Result<String, LoaderError> {
+        let offers = self.versions(game).await?;
+        Ok(recommended(&offers).version.clone())
+    }
+
+    fn unknown_version(&self, version: &str) -> LoaderError {
+        LoaderError::UnknownVersion {
+            loader: self.kind,
+            version: version.to_owned(),
+        }
     }
 
     fn parse_profile(
         &self,
         game_version: &str,
+        chosen: &str,
         response: Result<Vec<u8>, FetchError>,
     ) -> Result<(ProfileHead, Vec<u8>), LoaderError> {
-        let bytes = response.map_err(|source| LoaderError::Unavailable {
-            loader: self.kind,
-            source,
-        })?;
+        let bytes = match response {
+            Ok(bytes) => bytes,
+            Err(FetchError::Rejected {
+                status: 400 | 404, ..
+            }) => return Err(self.unknown_version(chosen)),
+            Err(source) => {
+                return Err(LoaderError::Unavailable {
+                    loader: self.kind,
+                    source,
+                });
+            }
+        };
         let head: ProfileHead =
             serde_json::from_slice(&bytes).map_err(|error| LoaderError::Malformed {
                 loader: self.kind,
@@ -216,19 +220,17 @@ impl<N: Network> ModLoader for LoaderApi<N> {
     }
 
     async fn resolve(&self, request: LoaderRequest) -> Result<LoaderResolution, LoaderError> {
-        let listing = self.versions_url(&request.game_version);
-        let chosen = self
-            .network
-            .fetch_with(&listing, FetchKind::UnverifiedMetadata, |response| {
-                self.choose_version(&request, response)
-            })
-            .await?;
+        let chosen = match request.loader_version {
+            Some(version) if is_path_safe_version(&version) => version,
+            Some(version) => return Err(self.unknown_version(&version)),
+            None => self.recommended_version(&request.game_version).await?,
+        };
 
         let url = self.profile_url(&request.game_version, &chosen);
         let (head, bytes) = self
             .network
             .fetch_with(&url, FetchKind::UnverifiedMetadata, |response| {
-                self.parse_profile(&request.game_version, response)
+                self.parse_profile(&request.game_version, &chosen, response)
             })
             .await?;
 

@@ -22,7 +22,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | CurseForge catalog | `content::curseforge` owns the fixed API routes, query validation and response models. `network::auth` sends bounded authenticated requests. | Use `core::desktop::curseforge::DesktopCurseForge` for public metadata; the modpack planner takes the `ModpackCatalog` port for its pinned files. |
 | CurseForge application secret | `core::secrets` resolves the launcher's `.env*`, process environment and optional build-time default. | Application wiring injects a typed key into the catalog and the private download-worker request for the authenticated CurseForge CDN. No install plan, UI or worker configuration file carries a key. Use `storage::sanitize_child_environment` for subprocess commands so they cannot inherit the runtime key. |
 | Mod loader metadata services | `loader` lists versions and resolves profiles or installer locations through an injected `Network`. It reads downloaded installer bytes. | `loader::provider` supplies the `ModLoader` implementation. `install_runtime` downloads installers using their published SHA-1 when available and places the resulting profile. |
-| Minecraft version naming | `mc_version` classifies Mojang catalog entries and matches the Maven versions published for each Forge or NeoForge game line. It has no I/O. | Call `core::mc_version::classify_java` for catalog classification. The loader uses `MavenTarget` for both listing and installation. Standalone tools may explicitly wrap `BuiltinJavaVersionParser` with the SPI fallback; the launcher installs no fallback parser. |
+| Minecraft version naming | `mc_version` classifies Mojang catalog entries and matches the Maven versions published for each Forge or NeoForge game line. It has no I/O. | Call `core::mc_version::classify_java` for catalog classification. The loader uses `MavenTarget` for listings and pinned Maven coordinates. `is_path_safe_version` validates pins used in profile URLs. Standalone tools may explicitly wrap `BuiltinJavaVersionParser` with the SPI fallback; the launcher installs no fallback parser. |
 | Game version documents, classpath, JARs and natives | `launch` reads version files and JARs, evaluates launch rules and extracts natives. | Use `flow::launch` for prepared installations. Installation planning reuses `version::Version`, the library model and `rules::Target` to decide what to download. |
 | Installation processors | `install_runtime` starts and waits for Java processors. | The host holds the storage-owned game lock through process-tree exit and relayed download completion. Storage records unfinished processor passes per resolved version; local launch readiness rejects them. |
 | Java runtimes and game processes | `java_discovery` enumerates system-wide candidates from storage's roots and registry results. `launch` validates paths, selects Java and provides `ProcessLauncher`. `state` owns the Java catalog. | Use `core::desktop::java` to list or discover runtimes. Resolve a runtime through `Java::executable`. Pass the prepared `LaunchCommand` to `Launcher::launch`. |
@@ -216,10 +216,11 @@ queueing and transfer.
    plans, chooses a loader provider and uses the shared Java selection rules
    with the host's registered paths and preferences. The loader calls `mc_version` for
    Maven build resolution. Installation starts vanilla acquisition and loader
-   resolution together. It downloads Forge and NeoForge installer archives
-   through the injected downloader before asking the provider for a profile.
-   Keep calls across these edges within the listed
-   purposes.
+   resolution together. Providers validate pinned versions before putting them
+   in profile or installer URLs. A published profile or installer checksum can
+   resolve a pin without a listing. Installation downloads Forge and NeoForge
+   installer archives through the injected downloader before asking the provider
+   for a profile. Keep calls across these edges within the listed purposes.
 4. When ownership changes, update this guide and the
    [dependency policy test](../../tests/tests/crate_boundaries.rs) together.
    The test inspects production and build dependency declarations, including

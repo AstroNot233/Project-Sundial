@@ -220,38 +220,32 @@ fn a_named_loader_version_is_fetched_even_when_no_promotion_names_it() {
         "1.20.1-47.4.0",
         "1.20.1-forge-47.4.0",
     );
+    assert_eq!(api.network.metadata_requests.get(), 0);
 }
 
 #[test]
 fn a_historical_build_goes_directly_to_its_published_coordinate() {
     let coordinate = "1.7.10-10.13.4.1614-1.7.10";
     let profile_id = "1.7.10-Forge10.13.4.1614-1.7.10";
-    let mut network = catalog();
+    let mut network = FakeNetwork::default();
+    let short = "1.7.10-10.13.4.1614";
+    network
+        .responses
+        .insert(sidecar_url(short), Err(missing_sidecar()));
     network.responses.insert(
         format!("{MAVEN}/{coordinate}/forge-{coordinate}-installer.jar.sha1"),
         Ok(SHA1.as_bytes().to_vec()),
     );
     let api = ForgeApi::new(network);
-    let listed = block_on(api.versions("1.7.10")).unwrap();
-    assert_eq!(listed[0].version, "10.13.4.1614");
-    for version in [listed[0].version.as_str(), coordinate] {
+    for version in ["10.13.4.1614", coordinate] {
         let resolved = block_on(api.resolve(LoaderRequest {
             game_version: "1.7.10".into(),
             loader_version: Some(version.into()),
         }))
         .unwrap();
-        assert_installer(
-            &api,
-            resolved,
-            if coordinate.starts_with("1.7.10") {
-                "1.7.10"
-            } else {
-                "1.20.1"
-            },
-            coordinate,
-            profile_id,
-        );
+        assert_installer(&api, resolved, "1.7.10", coordinate, profile_id);
     }
+    assert_eq!(api.network.metadata_requests.get(), 0);
 }
 
 #[test]
@@ -277,17 +271,8 @@ fn a_named_installer_remains_reachable_when_the_index_is_down_or_malformed() {
             loader_version: Some(request.into()),
         }))
         .unwrap();
-        assert_installer(
-            &api,
-            resolved,
-            if coordinate.starts_with("1.7.10") {
-                "1.7.10"
-            } else {
-                "1.20.1"
-            },
-            coordinate,
-            profile_id,
-        );
+        assert_installer(&api, resolved, "1.20.1", coordinate, profile_id);
+        assert_eq!(api.network.metadata_requests.get(), 0);
     }
 }
 
@@ -382,4 +367,88 @@ fn assert_installer(
             .version_id,
         id
     );
+}
+
+fn sidecar_url(coordinate: &str) -> String {
+    format!("{MAVEN}/{coordinate}/forge-{coordinate}-installer.jar.sha1")
+}
+
+fn missing_sidecar() -> FetchError {
+    FetchError::Rejected {
+        status: 404,
+        body: Vec::new(),
+    }
+}
+
+#[test]
+fn two_missing_sidecars_fall_back_to_a_listed_coordinate() {
+    let api = ForgeApi::new(missing_historical_checksums(Ok(METADATA
+        .as_bytes()
+        .to_vec())));
+    let request = LoaderRequest {
+        game_version: "1.7.10".into(),
+        loader_version: Some("10.13.4.1614".into()),
+    };
+    let candidate = installer_candidate(block_on(api.resolve(request)).unwrap());
+    assert!(
+        candidate
+            .url
+            .ends_with("forge-1.7.10-10.13.4.1614-1.7.10-installer.jar")
+    );
+    assert_eq!(candidate.sha1, None);
+    assert_eq!(api.network.metadata_requests.get(), 1);
+}
+
+#[test]
+fn a_missing_checksum_and_offline_listing_keep_the_primary_coordinate() {
+    let api = ForgeApi::new(missing_historical_checksums(Err(FetchError::Retryable(
+        "offline".into(),
+    ))));
+    let request = LoaderRequest {
+        game_version: "1.7.10".into(),
+        loader_version: Some("10.13.4.1614".into()),
+    };
+    let candidate = installer_candidate(block_on(api.resolve(request)).unwrap());
+    assert!(
+        candidate
+            .url
+            .ends_with("forge-1.7.10-10.13.4.1614-installer.jar")
+    );
+    assert_eq!(candidate.sha1, None);
+    assert_eq!(api.network.metadata_requests.get(), 1);
+}
+
+#[test]
+fn a_missing_checksum_and_unlisted_build_give_unknown_version() {
+    let document = METADATA.replace("10.13.4.1614", "10.13.4.1613");
+    let api = ForgeApi::new(missing_historical_checksums(Ok(document.into_bytes())));
+    let request = LoaderRequest {
+        game_version: "1.7.10".into(),
+        loader_version: Some("10.13.4.1614".into()),
+    };
+    assert!(
+        matches!(block_on(api.resolve(request)), Err(LoaderError::UnknownVersion { version, .. }) if version == "10.13.4.1614")
+    );
+    assert_eq!(api.network.metadata_requests.get(), 1);
+}
+
+fn missing_historical_checksums(metadata: Result<Vec<u8>, FetchError>) -> FakeNetwork {
+    FakeNetwork {
+        responses: BTreeMap::from([
+            (format!("{MAVEN}/maven-metadata.xml"), metadata),
+            (sidecar_url("1.7.10-10.13.4.1614"), Err(missing_sidecar())),
+            (
+                sidecar_url("1.7.10-10.13.4.1614-1.7.10"),
+                Err(missing_sidecar()),
+            ),
+        ]),
+        ..FakeNetwork::default()
+    }
+}
+
+fn installer_candidate(resolution: LoaderResolution) -> LoaderInstaller {
+    let LoaderResolution::Installer(candidate) = resolution else {
+        panic!("expected an installer")
+    };
+    candidate
 }

@@ -96,3 +96,36 @@ fn neoforge_scopes_each_selector_and_patch_to_its_exact_game() {
     assert!(MavenTarget::classify(LoaderKind::NeoForge, "Custom 26.1").is_none());
     assert!(MavenTarget::classify(LoaderKind::Fabric, "26.1").is_none());
 }
+
+#[test]
+fn pinned_neoforge_coordinates_use_the_listing_rules() {
+    let target = MavenTarget::classify(LoaderKind::NeoForge, "1.20.1").unwrap();
+    for version in ["47.1.5", "1.20.1-47.1.5"] {
+        assert_eq!(
+            target.neoforge_coordinate(version).as_deref(),
+            Some("1.20.1-47.1.5")
+        );
+    }
+    let target = MavenTarget::classify(LoaderKind::NeoForge, "1.20.2").unwrap();
+    assert_eq!(
+        target.neoforge_coordinate("20.2.93").as_deref(),
+        Some("20.2.93")
+    );
+    for version in ["1.20.1-47.1.5", "20.3.17", "20.2.93/anything", "20.2.93."] {
+        assert!(target.neoforge_coordinate(version).is_none(), "{version}");
+    }
+    let target = MavenTarget::classify(LoaderKind::Forge, "1.20.1").unwrap();
+    assert!(target.neoforge_coordinate("47.1.5").is_none());
+}
+
+#[test]
+fn path_safe_versions_are_single_url_segments() {
+    for version in ["0.20.1", "v1.2-beta+snapshot_1", "47.1.5"] {
+        assert!(super::is_path_safe_version(version), "{version}");
+    }
+    for version in [
+        "", ".", "v1.", "../a", "a b", "a?b", "a#b", "a%2fb", "a\\b", "a:b", "版",
+    ] {
+        assert!(!super::is_path_safe_version(version), "{version}");
+    }
+}

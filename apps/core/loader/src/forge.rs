@@ -85,15 +85,13 @@ impl<N: Network> ModLoader for ForgeApi<N> {
 
     async fn resolve(&self, request: LoaderRequest) -> Result<LoaderResolution, LoaderError> {
         let target = maven_metadata::target(self.kind(), &request.game_version)?;
-        let coordinate = match request.loader_version.as_deref() {
-            Some(requested) if !requested.trim().is_empty() => {
-                self.named_coordinate(&target, requested).await?
-            }
-            _ => self.default_coordinate(&target).await?,
+        let installer = if let Some(requested) = request.loader_version.as_deref() {
+            self.pinned(&target, requested).await?
+        } else {
+            let coordinate = self.default_coordinate(&target).await?;
+            self.candidate(&target, &coordinate).await?
         };
-        self.install(&target, &coordinate)
-            .await
-            .map(LoaderResolution::Installer)
+        Ok(LoaderResolution::Installer(installer))
     }
 
     fn installer_profile(
@@ -138,20 +136,23 @@ impl<N: Network> ForgeApi<N> {
         .await
     }
 
-    async fn named_coordinate(
+    async fn pinned(
         &self,
         target: &MavenTarget<'_>,
         requested: &str,
-    ) -> Result<String, LoaderError> {
+    ) -> Result<LoaderInstaller, LoaderError> {
+        let candidate = self.candidate(target, requested).await?;
+        if candidate.sha1.is_some() {
+            return Ok(candidate);
+        }
         match maven_metadata::resolve(&self.network, target, Some(requested)).await {
-            Err(LoaderError::Unavailable { .. } | LoaderError::Malformed { .. }) => {
-                Ok(requested.to_owned())
-            }
-            result => result,
+            Ok(coordinate) => maven_metadata::locate(&self.network, target, &coordinate).await,
+            Err(LoaderError::Unavailable { .. } | LoaderError::Malformed { .. }) => Ok(candidate),
+            Err(error) => Err(error),
         }
     }
 
-    async fn install(
+    async fn candidate(
         &self,
         target: &MavenTarget<'_>,
         requested: &str,

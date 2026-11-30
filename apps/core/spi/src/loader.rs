@@ -191,9 +191,8 @@ impl std::error::Error for LoaderError {
 
 /// Loader versions and profiles from a loader's metadata service.
 ///
-/// The two calls are separate because a picker lists versions long before it
-/// resolves one, and a resolution must not fetch a listing a caller already
-/// has.
+/// A picker can list versions before resolving one. A pinned resolution
+/// can use a profile endpoint or installer checksum directly.
 pub trait ModLoader {
     /// Which loader this provider installs.
     fn kind(&self) -> LoaderKind;

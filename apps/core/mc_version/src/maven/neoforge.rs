@@ -43,6 +43,19 @@ impl<'game> Target<'game> {
         }
     }
 
+    pub(super) fn coordinate(&self, requested: &str) -> Option<String> {
+        let prefixed = requested
+            .strip_prefix(FORGE_GAME)
+            .is_some_and(|rest| rest.starts_with('-'));
+        let coordinate = if matches!(self, Self::Forge) && !prefixed {
+            format!("{FORGE_GAME}-{requested}")
+        } else {
+            requested.to_owned()
+        };
+        self.parse(&coordinate)?;
+        Some(coordinate)
+    }
+
     pub(super) fn parse<'version>(
         &self,
         coordinate: &'version str,
