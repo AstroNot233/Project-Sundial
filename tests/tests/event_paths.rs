@@ -23,6 +23,19 @@ const FRONTEND_LIB: &str = include_str!("../../apps/frontend/src/lib.rs");
 const PLATFORM_ENTRY: &str = include_str!("../../platforms/entry.rs");
 const CRATE_GUIDE: &str = include_str!("../../.agents/docs/crates.md");
 const EVENT_README: &str = include_str!("../../apps/event/README.md");
+const CONTENT_TASKS: &str = include_str!("../../apps/core/src/desktop/events/content/tasks.rs");
+const CONTENT_OBSERVE: &str = include_str!("../../apps/core/src/desktop/events/content/observe.rs");
+const DESKTOP_LIFECYCLE: &str = include_str!("../../apps/core/src/desktop/events/lifecycle.rs");
+
+#[test]
+fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {
+    assert!(CONTENT_TASKS.contains("EventScope::Instance"));
+    assert!(CONTENT_TASKS.contains("reserve(EventScope::System, Duration::ZERO)"));
+    assert!(!CONTENT_TASKS.contains("EventScope::Root"));
+    assert!(CONTENT_OBSERVE.contains("LifecyclePhase::Progress"));
+    assert!(CONTENT_OBSERVE.contains("publish_reserved("));
+    assert!(DESKTOP_LIFECYCLE.contains("close_content();"));
+}
 
 #[test]
 fn launch_state_comes_from_the_event_stream() {

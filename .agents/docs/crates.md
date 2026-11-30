@@ -305,6 +305,13 @@ never published after intake closes. The diagnostic stream is bounded and
 reports any overflow count at shutdown. Later shutdown requests do not start a
 second reaper or emit a second lifecycle event.
 
+Instance content refreshes use opaque session scopes keyed by directory.
+They publish sampled progress in the instance lane and reserve one terminal
+in the system lane. A request for a running instance coalesces with its
+existing ticket. Desktop shutdown cancels content work before closing event
+admission. A launcher-initiated folder move or deletion holds new refreshes
+until the active refresh releases its file handles.
+
 Account and instance writes reserve an event slot and identity before the
 owner mutates durable data. The reservation counts toward the existing queue
 limits. A closed or saturated bus returns a typed admission error before the

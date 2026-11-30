@@ -32,7 +32,7 @@ impl Document {
         let (name, mode) = match self {
             Self::Profile => {
                 // Windows cannot move a directory while its lock file is open inside it.
-                return file_lock::profile(directory);
+                return file_lock::profile(directory, Mode::WaitExclusive);
             }
             Self::Accounts => ("accounts.lock", Mode::WaitExclusive),
             Self::Settings => ("settings.lock", Mode::WaitExclusive),
@@ -40,6 +40,11 @@ impl Document {
             Self::RuntimeReceipt => (".axlauncher-install.lock", Mode::TryExclusive),
         };
         file_lock::with_parents(&directory.join(name), mode)
+    }
+
+    /// A profile cache writer can leave a busy instance without waiting for its lock.
+    pub fn try_lock_profile(directory: &Path) -> Result<File, LockError> {
+        file_lock::profile(directory, Mode::TryExclusive)
     }
 }
 

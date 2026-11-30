@@ -79,6 +79,7 @@ fastrand = "2.5.0"
 futures = "0.3.34"
 # Async runtime and tasks: network, install, scheduler.
 tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
 
 base64 = "0.23.1"
 # Byte and text handling.
@@ -123,6 +124,7 @@ keyring = "4.2.0"
 
 axlauncher_content = { path = "apps/core/content" }
 axlauncher_content_catalog = { path = "apps/content_catalog" }
+axlauncher_content_index = { path = "apps/core/content/content_index" }
 axlauncher_content_render = { path = "apps/ui/content-render" }
 axlauncher_core = { path = "apps/core" }
 axlauncher_domain = { path = "apps/core/domain" }

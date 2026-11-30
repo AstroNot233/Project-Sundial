@@ -124,7 +124,7 @@ fn racy_hashes_are_queued_then_reused_after_verification_outside_the_window() {
     let result = plan(&initial, [recent.clone(), future, boundary]);
     assert_eq!(result.needs_hash, std::slice::from_ref(&recent));
     assert_eq!(result.reused.len(), 2);
-    assert!(initial.get(recent.path()).unwrap().sha1.is_some());
+    assert!(initial.get(&path("recent.jar")).unwrap().sha1.is_some());
 
     let root = tempfile::tempdir().unwrap();
     assert!(

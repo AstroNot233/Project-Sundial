@@ -23,6 +23,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
+use self::content::{ContentTasks, DesktopContent, FOLDER_RELEASE_TIMEOUT, FolderRelease};
+use axlauncher_storage::DataDir;
+
+pub mod content;
 mod lifecycle;
 mod workers;
 
@@ -37,6 +41,7 @@ pub struct DesktopEvents {
     bus: EventBus,
     runtime: Handle,
     roots: Arc<Mutex<HashMap<PathBuf, Arc<RootEvents>>>>,
+    content: Arc<ContentTasks>,
 }
 
 /// Opaque identity of a managed root for the lifetime of a desktop session.
@@ -84,7 +89,20 @@ impl DesktopEvents {
             bus,
             runtime: runtime.clone(),
             roots: Arc::default(),
+            content: Arc::new(ContentTasks::new()),
         }
+    }
+
+    pub(super) fn content_service(&self, data: DataDir) -> DesktopContent {
+        DesktopContent::bind(data, self.bus.clone(), Arc::clone(&self.content))
+    }
+
+    fn close_content(&self) {
+        self.content.close();
+    }
+
+    pub(super) fn release_content(&self, directory: &Path) -> std::io::Result<FolderRelease<'_>> {
+        self.content.release(directory, FOLDER_RELEASE_TIMEOUT)
     }
 
     pub(super) fn root_events(&self, path: &Path) -> Arc<RootEvents> {

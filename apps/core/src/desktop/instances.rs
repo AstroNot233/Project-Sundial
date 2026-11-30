@@ -210,6 +210,10 @@ impl DesktopInstances {
         directory: &Path,
         id: &str,
     ) -> Result<FolderRemoval, InstanceWriteError<io::Error>> {
+        let _released = self
+            .events
+            .release_content(directory)
+            .map_err(InstanceWriteError::Write)?;
         let slot = self.reserve_profile_change()?;
         let mut commits = self.order_commits();
         let outcome =

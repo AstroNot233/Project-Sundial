@@ -29,19 +29,25 @@ impl ScanFile {
         }
     }
 
-    pub fn path(&self) -> &ContentPath {
+    fn path(&self) -> &ContentPath {
         &self.path
     }
 
-    pub fn size(&self) -> u64 {
+    fn size(&self) -> u64 {
         self.size
     }
 
-    pub fn stamp(&self) -> Option<FileStamp> {
+    fn stamp(&self) -> Option<FileStamp> {
         Some(FileStamp {
             size: self.size,
             mtime_ns: self.mtime_ns?,
         })
+    }
+
+    /// The path and stat needed to read a queued file.
+    pub fn into_parts(self) -> (ContentPath, u64, Option<FileStamp>) {
+        let stamp = self.stamp();
+        (self.path, self.size, stamp)
     }
 
     fn reuse_toggle<'a>(

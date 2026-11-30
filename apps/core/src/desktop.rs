@@ -18,6 +18,8 @@ pub mod launching;
 pub mod project_images;
 pub mod sources;
 
+pub use events::content;
+
 pub mod downloads {
     use axlauncher_download_spi::PackOrigins;
     use axlauncher_storage::DataDir;

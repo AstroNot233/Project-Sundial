@@ -52,7 +52,7 @@ pub(super) fn in_existing_directory(path: &Path, mode: Mode) -> Result<File, Loc
     })
 }
 
-pub(super) fn profile(directory: &Path) -> Result<File, LockError> {
+pub(super) fn profile(directory: &Path, mode: Mode) -> Result<File, LockError> {
     let directory_error = |source| LockError {
         path: directory.to_owned(),
         source,
@@ -72,7 +72,7 @@ pub(super) fn profile(directory: &Path) -> Result<File, LockError> {
     // have room for a suffix. No directory in the instance list owns the locks.
     let digest = hex::encode(Sha256::digest(name.as_encoded_bytes()));
     let lock_path = canonical.with_file_name(format!("{PROFILE_LOCK_PREFIX}{digest}"));
-    in_existing_directory(&lock_path, Mode::WaitExclusive)
+    in_existing_directory(&lock_path, mode)
 }
 
 pub(super) fn with_parents(path: &Path, mode: Mode) -> Result<File, LockError> {
