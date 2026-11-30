@@ -16,6 +16,8 @@ use tokio::runtime::{Builder, Runtime};
 use super::DesktopEvents;
 
 mod batches;
+mod curseforge;
+mod file_reads;
 mod listing;
 mod modrinth;
 mod observe;

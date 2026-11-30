@@ -19,7 +19,10 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{RefreshMode, RemoteCoverage, batches::Batcher, remote::RemoteCatalog};
+use super::{
+    RefreshMode, RemoteCoverage, batches::Batcher, curseforge, file_reads::LocalHash,
+    remote::RemoteCatalog,
+};
 
 const MODRINTH: Platform = Platform::Modrinth;
 const UPDATE_BATCH: usize = 25;
@@ -51,7 +54,7 @@ impl From<ResolveError> for RemoteCoverage {
 
 pub(super) fn start_desktop(
     data: DataDir,
-    hashes: mpsc::UnboundedReceiver<Sha1>,
+    hashes: mpsc::UnboundedReceiver<LocalHash>,
     progress: mpsc::UnboundedSender<usize>,
     mode: RefreshMode,
     target: Option<Target>,
@@ -76,7 +79,7 @@ pub(super) fn start_desktop(
 
 async fn resolve_desktop(
     data: DataDir,
-    hashes: mpsc::UnboundedReceiver<Sha1>,
+    hashes: mpsc::UnboundedReceiver<LocalHash>,
     progress: mpsc::UnboundedSender<usize>,
     mode: RefreshMode,
     target: Option<Target>,
@@ -91,61 +94,79 @@ async fn resolve_desktop(
         RefreshMode::Normal => Freshen::Expired,
         RefreshMode::Revalidate => Freshen::All,
     };
-    resolve(
-        index,
-        &catalog,
-        hashes,
-        progress,
+    let context = ResolveContext {
+        catalog: &catalog,
+        forge: Some(&crate::desktop::curseforge::DesktopCurseForge),
+        progress: &progress,
         mode,
-        target.as_ref(),
-        &stop,
-    )
-    .await
+        target: target.as_ref(),
+        stop: &stop,
+    };
+    resolve(index, hashes, context).await
 }
 
 async fn resolve(
     index: ContentIndex,
-    catalog: &impl RemoteCatalog,
-    mut hashes: mpsc::UnboundedReceiver<Sha1>,
-    progress: mpsc::UnboundedSender<usize>,
-    mode: Freshen,
-    target: Option<&Target>,
-    stop: &CancellationToken,
+    mut hashes: mpsc::UnboundedReceiver<LocalHash>,
+    context: ResolveContext<'_, impl RemoteCatalog, impl curseforge::Catalog>,
 ) -> RemoteCoverage {
-    let work = resolve_batches(index, catalog, &mut hashes, &progress, mode, target);
+    let stop = context.stop;
+    let work = resolve_batches(index, &mut hashes, context);
     tokio::select! {
         biased;
         () = stop.cancelled() => RemoteCoverage::Offline,
-        result = work => result.map_or_else(RemoteCoverage::from, |()| RemoteCoverage::Modrinth),
+        result = work => result.unwrap_or_else(RemoteCoverage::from),
     }
+}
+
+struct ResolveContext<'a, M, C> {
+    catalog: &'a M,
+    forge: Option<&'a C>,
+    progress: &'a mpsc::UnboundedSender<usize>,
+    mode: Freshen,
+    target: Option<&'a Target>,
+    stop: &'a CancellationToken,
 }
 
 async fn resolve_batches(
     index: ContentIndex,
-    catalog: &impl RemoteCatalog,
-    hashes: &mut mpsc::UnboundedReceiver<Sha1>,
-    progress: &mpsc::UnboundedSender<usize>,
-    mode: Freshen,
-    target: Option<&Target>,
-) -> Result<(), ResolveError> {
+    hashes: &mut mpsc::UnboundedReceiver<LocalHash>,
+    context: ResolveContext<'_, impl RemoteCatalog, impl curseforge::Catalog>,
+) -> Result<RemoteCoverage, ResolveError> {
     let mut batcher = Batcher::new();
     let mut seen = BTreeSet::new();
+    let mut forge = curseforge::Fallback::new(context.forge);
     loop {
         let mut batch = batcher.receive(hashes).await;
         if batch.is_empty() {
             break;
         }
-        batch.retain(|hash| seen.insert(hash.clone()));
-        let count = batch.len();
-        resolve_batch(&index, catalog, batch.clone(), mode).await?;
-        let _ = progress.send(count);
-        if let Some(target) = target {
-            updates::check(&index, catalog, batch, target.clone(), mode).await?;
-            let _ = progress.send(0);
-        }
+        batch.retain(|hash| seen.insert(hash.sha1().clone()));
+        context.resolve_batch(&index, &mut forge, batch).await?;
     }
     database(index, |index| index.collect()).await?;
-    Ok(())
+    Ok(forge.coverage())
+}
+
+impl<'a, M: RemoteCatalog, C: curseforge::Catalog> ResolveContext<'a, M, C> {
+    async fn resolve_batch(
+        &self,
+        index: &ContentIndex,
+        forge: &mut curseforge::Fallback<'a, C>,
+        locals: Vec<LocalHash>,
+    ) -> Result<(), ResolveError> {
+        let hashes: Vec<_> = locals.iter().map(|file| file.sha1().clone()).collect();
+        resolve_batch(index, self.catalog, hashes.clone(), self.mode).await?;
+        forge
+            .resolve(index, locals, self.target, self.mode, self.stop)
+            .await?;
+        let _ = self.progress.send(hashes.len());
+        if let Some(target) = self.target {
+            updates::check(index, self.catalog, hashes, target.clone(), self.mode).await?;
+            let _ = self.progress.send(0);
+        }
+        Ok(())
+    }
 }
 
 async fn resolve_batch(

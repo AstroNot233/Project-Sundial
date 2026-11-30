@@ -36,6 +36,20 @@ pub(super) fn modrinth(target: &Target) -> UpdateFilters {
     }
 }
 
+pub(super) fn curseforge(target: &Target) -> Vec<u8> {
+    target
+        .loaders()
+        .iter()
+        .filter_map(|loader| match loader.as_str() {
+            "forge" => Some(1),
+            "fabric" => Some(4),
+            "quilt" => Some(5),
+            "neoforge" => Some(6),
+            _ => None,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 #[path = "../../../../../../tests/apps/core/src/desktop/events/content/targets.rs"]
 mod tests;

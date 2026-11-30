@@ -15,6 +15,7 @@ struct Records<'a> {
     projects: &'a [ProjectRecord],
     lookups: &'a [Lookup],
     updates: &'a [UpdateRecord],
+    fingerprints: &'a [(Sha1, u32)],
 }
 
 impl ContentIndex {
@@ -26,11 +27,23 @@ impl ContentIndex {
         lookups: &[Lookup],
         updates: &[UpdateRecord],
     ) -> Result<(), IndexError> {
+        self.store_with_fingerprints(versions, projects, lookups, updates, &[])
+    }
+
+    pub fn store_with_fingerprints(
+        &self,
+        versions: &[VersionRecord],
+        projects: &[ProjectRecord],
+        lookups: &[Lookup],
+        updates: &[UpdateRecord],
+        fingerprints: &[(Sha1, u32)],
+    ) -> Result<(), IndexError> {
         let records = Records {
             versions,
             projects,
             lookups,
             updates,
+            fingerprints,
         };
         self.write(|transaction, now| self.store_records(transaction, now, records))
     }
@@ -54,6 +67,9 @@ impl ContentIndex {
         for update in records.updates {
             store_update(transaction, update, now, self.ttl(now, CHECK_TTL))?;
         }
+        for (sha1, fingerprint) in records.fingerprints {
+            store_fingerprint(transaction, sha1, *fingerprint, now)?;
+        }
         Ok(())
     }
 
@@ -66,14 +82,21 @@ impl ContentIndex {
     }
 
     pub fn store_fingerprint(&self, sha1: &Sha1, fingerprint: u32) -> Result<(), IndexError> {
-        self.write(|transaction, now| {
-            touch(transaction, sha1, now)?;
-            transaction
-                .prepare_cached("UPDATE file SET fingerprint = ?1 WHERE sha1 = ?2")?
-                .execute(params![fingerprint, sha1.as_str()])?;
-            Ok(())
-        })
+        self.write(|transaction, now| store_fingerprint(transaction, sha1, fingerprint, now))
     }
+}
+
+fn store_fingerprint(
+    connection: &Connection,
+    sha1: &Sha1,
+    fingerprint: u32,
+    now: i64,
+) -> Result<(), IndexError> {
+    touch(connection, sha1, now)?;
+    connection
+        .prepare_cached("UPDATE file SET fingerprint = ?1 WHERE sha1 = ?2")?
+        .execute(params![fingerprint, sha1.as_str()])?;
+    Ok(())
 }
 
 fn touch(connection: &Connection, sha1: &Sha1, now: i64) -> Result<(), IndexError> {

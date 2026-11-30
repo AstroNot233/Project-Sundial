@@ -1,0 +1,207 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use axlauncher_content_index::{FileStamp, unix_nanos};
+use axlauncher_storage::DataDir;
+
+use super::*;
+
+const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+const OTHER_HASH: &str = "a000000000000000000000000000000000000000";
+
+#[derive(Default)]
+struct Fake {
+    failure: Option<CatalogError>,
+    calls: AtomicUsize,
+}
+
+impl Catalog for Fake {
+    fn configured(&self) -> bool {
+        true
+    }
+
+    async fn fingerprints(&self, _: &[u32]) -> Result<FingerprintMatches, CatalogError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.failure.map_or_else(|| Ok(BTreeMap::new()), Err)
+    }
+
+    async fn projects(&self, _: &[u32]) -> Result<Vec<Mod>, CatalogError> {
+        Ok(Vec::new())
+    }
+    async fn files(&self, _: &[u32]) -> Result<Vec<File>, CatalogError> {
+        Ok(Vec::new())
+    }
+}
+
+fn setup() -> (
+    tempfile::TempDir,
+    ContentIndex,
+    std::path::PathBuf,
+    FileStamp,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let path = root.path().join("mod.jar");
+    std::fs::write(&path, b"abc").unwrap();
+    let stamp = FileStamp {
+        size: 3,
+        mtime_ns: unix_nanos(path.metadata().unwrap().modified().unwrap()).unwrap(),
+    };
+    (root, ContentIndex::new(&data), path, stamp)
+}
+
+#[tokio::test]
+async fn fingerprinting_requires_a_definite_modrinth_miss_and_reuses_the_stored_value() {
+    let (_root, index, path, stamp) = setup();
+    let fake = Fake::default();
+    let sha1 = HASH.parse::<Sha1>().unwrap();
+    let local = || LocalHash::new(sha1.clone(), path.clone(), Some(stamp), None);
+    let stop = CancellationToken::new();
+    let mut fallback = Fallback::new(Some(&fake));
+    fallback
+        .resolve(&index, vec![local()], None, Freshen::Expired, &stop)
+        .await
+        .unwrap();
+    assert_eq!(fake.calls.load(Ordering::Relaxed), 0);
+    miss(&index, &sha1);
+    fallback
+        .resolve(&index, vec![local()], None, Freshen::Expired, &stop)
+        .await
+        .unwrap();
+    assert_eq!(
+        index.fingerprint(&sha1).unwrap(),
+        Some(axlauncher_mod_metadata::murmurhash2(b"abc"))
+    );
+    std::fs::remove_file(&path).unwrap();
+    fallback
+        .resolve(&index, vec![local()], None, Freshen::All, &stop)
+        .await
+        .unwrap();
+    assert_eq!(fake.calls.load(Ordering::Relaxed), 2);
+    let entry = index.describe(&[sha1], None).unwrap().remove(0);
+    assert!(entry.unmatched);
+}
+
+#[tokio::test]
+async fn errors_skip_the_rest_of_the_round_and_keep_fingerprints_and_lookups_unwritten() {
+    let (_root, index, path, stamp) = setup();
+    let sha1 = HASH.parse::<Sha1>().unwrap();
+    miss(&index, &sha1);
+    for failure in [
+        CatalogError::MissingApiKey,
+        CatalogError::InvalidApiKey,
+        CatalogError::FingerprintIndexUnavailable,
+        CatalogError::RateLimited {
+            retry_after_seconds: 5,
+        },
+        CatalogError::AccessDenied { status: 403 },
+    ] {
+        assert_skipped(&index, &path, stamp, &sha1, failure).await;
+    }
+}
+
+async fn assert_skipped(
+    index: &ContentIndex,
+    path: &std::path::Path,
+    stamp: FileStamp,
+    sha1: &Sha1,
+    failure: CatalogError,
+) {
+    let fake = Fake {
+        failure: Some(failure),
+        ..Fake::default()
+    };
+    let local = || LocalHash::new(sha1.clone(), path.to_owned(), Some(stamp), None);
+    let stop = CancellationToken::new();
+    let mut fallback = Fallback::new(Some(&fake));
+    for _ in 0..2 {
+        fallback
+            .resolve(index, vec![local()], None, Freshen::Expired, &stop)
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        fallback.coverage(),
+        RemoteCoverage::CurseForgeSkipped | RemoteCoverage::RateLimited { .. }
+    ));
+    assert_eq!(index.fingerprint(sha1).unwrap(), None);
+    assert_eq!(
+        index
+            .lookup_needs(std::slice::from_ref(sha1), PLATFORM, Freshen::Expired)
+            .unwrap(),
+        std::slice::from_ref(sha1)
+    );
+    assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
+}
+
+fn miss(index: &ContentIndex, sha1: &Sha1) {
+    index
+        .store(
+            &[],
+            &[],
+            &[Lookup {
+                sha1: sha1.clone(),
+                platform: Platform::Modrinth,
+                version: None,
+            }],
+            &[],
+        )
+        .unwrap();
+}
+
+fn file(hash: Option<&str>, id: u32, length: u64, date: &str) -> File {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "modId": 5, "gameId": 432, "displayName": "Demo", "fileName": "demo.jar",
+        "fileLength": length, "isAvailable": true, "gameVersions": ["1.20.1"], "fileDate": date,
+        "releaseType": 1, "hashes": hash.map(|value| vec![serde_json::json!({"algo": 1, "value": value})]).unwrap_or_default()
+    })).unwrap()
+}
+
+#[test]
+fn fingerprints_reject_sha1_collisions_and_ambiguous_length_matches() {
+    let (_root, _, path, stamp) = setup();
+    let local = LocalHash::new(HASH.parse().unwrap(), path, Some(stamp), None);
+    let date = "2026-01-01T00:00:00Z";
+    let wrong = file(Some(OTHER_HASH), 1, 3, date);
+    assert!(match_file(&[wrong], &local).is_none());
+    assert_eq!(match_file(&[file(None, 2, 3, date)], &local).unwrap().id, 2);
+    assert!(match_file(&[file(None, 2, 3, date), file(None, 3, 3, date)], &local).is_none());
+    let preferred = [file(None, 2, 3, date), file(Some(HASH), 3, 3, date)];
+    assert_eq!(match_file(&preferred, &local).unwrap().id, 3);
+}
+
+#[test]
+fn compatible_indexes_match_the_exact_game_loader_and_channel() {
+    let project: Mod = serde_json::from_str(
+        r#"{
+        "id": 5, "gameId": 432, "name": "Demo", "slug": "demo", "summary": "Demo", "links": {},
+        "latestFilesIndexes": [
+            {"gameVersion": "1.20.1", "fileId": 1, "releaseType": 1, "modLoader": 1},
+            {"gameVersion": "1.20.1", "fileId": 2, "releaseType": 2, "modLoader": 6},
+            {"gameVersion": "1.20.1", "fileId": 3, "releaseType": 3, "modLoader": 1},
+            {"gameVersion": "1.20.1", "fileId": 4, "releaseType": 1},
+            {"gameVersion": "1.20.1", "fileId": 5, "releaseType": 1, "modLoader": 4},
+            {"gameVersion": "1.21.11", "fileId": 6, "releaseType": 1, "modLoader": 6}
+        ]
+    }"#,
+    )
+    .unwrap();
+    let target = Target::new(
+        vec!["neoforge".into(), "forge".into()],
+        "1.20.1".into(),
+        Channel::Beta,
+    );
+    assert_eq!(compatible_ids(&project, &target, &[6, 1]), [1, 2]);
+    let older = file(Some(HASH), 1, 3, "2026-01-01T00:00:00Z");
+    let later = file(Some(OTHER_HASH), 2, 3, "2026-01-02T00:00:00Z");
+    assert_eq!(
+        newest([&later, &older].into_iter())
+            .unwrap()
+            .unwrap()
+            .reference
+            .id(),
+        "2"
+    );
+}

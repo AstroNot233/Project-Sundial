@@ -698,6 +698,7 @@ dependencies = [
  "axlauncher_telemetry",
  "axlauncher_worker",
  "hex",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "time",

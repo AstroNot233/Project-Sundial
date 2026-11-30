@@ -8,6 +8,24 @@ use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
 use super::{ContentIndex, Description, Freshen, IndexError, ProjectRecord, VersionRecord};
 
 impl ContentIndex {
+    pub fn lookup_misses(
+        &self,
+        hashes: &[Sha1],
+        platform: Platform,
+    ) -> Result<Vec<Sha1>, IndexError> {
+        let connection = self.connection()?;
+        let now = self.now();
+        let mut misses = Vec::new();
+        for hash in hashes {
+            let row = lookup(&connection, hash, platform)?;
+            misses.extend(
+                row.filter(|row| lookup_missed(row, now))
+                    .map(|_| hash.clone()),
+            );
+        }
+        Ok(misses)
+    }
+
     pub fn lookup_needs(
         &self,
         hashes: &[Sha1],
@@ -137,6 +155,10 @@ fn describe_update(
 }
 
 type LookupRow = (Option<VersionRef>, Option<i64>);
+
+fn lookup_missed(row: &LookupRow, now: i64) -> bool {
+    matches!(row, (None, Some(expires)) if *expires > now)
+}
 
 fn lookup_fresh(row: Option<&LookupRow>, mode: Freshen, now: i64) -> bool {
     row.is_some_and(|(_, expires)| {

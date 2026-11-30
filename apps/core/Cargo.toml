@@ -12,7 +12,7 @@ license.workspace = true
 
 # cargo-shear does not find these dependencies in the mirrored tests/ tree.
 [package.metadata.cargo-shear]
-ignored = ["axlauncher_modpack", "tempfile", "zip"]
+ignored = ["axlauncher_modpack", "serde_json", "tempfile", "zip"]
 
 [dependencies]
 axlauncher_content = { workspace = true }
@@ -46,6 +46,7 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 axlauncher_modpack = { workspace = true }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 zip = { workspace = true }
 

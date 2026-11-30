@@ -239,19 +239,19 @@ async fn run_target(
     let (send, receive) = mpsc::unbounded_channel();
     let (progress, _received) = mpsc::unbounded_channel();
     for hash in hashes {
-        send.send(hash.clone()).unwrap();
+        assert!(send.send(LocalHash::synthetic(hash.clone())).is_ok());
     }
     drop(send);
-    resolve(
-        index.clone(),
+    let stop = CancellationToken::new();
+    let context = ResolveContext {
         catalog,
-        receive,
-        progress,
+        forge: None::<&crate::desktop::curseforge::DesktopCurseForge>,
+        progress: &progress,
         mode,
         target,
-        &CancellationToken::new(),
-    )
-    .await
+        stop: &stop,
+    };
+    resolve(index.clone(), receive, context).await
 }
 
 #[tokio::test]

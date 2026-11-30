@@ -34,6 +34,8 @@ pub struct ContentRefreshEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteCoverage {
     Modrinth,
+    Complete,
+    CurseForgeSkipped,
     Offline,
     RateLimited { retry_after_seconds: u32 },
     IndexUnavailable,
