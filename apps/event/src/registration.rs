@@ -112,7 +112,7 @@ pub(crate) struct RegistrationKey {
     pub(crate) id: &'static str,
 }
 
-/// Type-checked callback ready for inventory or scoped runtime registration.
+/// Type-checked callback ready for scoped runtime registration.
 pub struct Registration {
     event: TypeId,
     options: CallbackOptions,

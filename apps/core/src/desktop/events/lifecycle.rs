@@ -71,15 +71,11 @@ impl EventPayload for LifecycleEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopEventStartupError {
     Runtime,
-    Inventory,
 }
 
 impl fmt::Display for DesktopEventStartupError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Runtime => "could not start the desktop event callback executor",
-            Self::Inventory => "desktop event callback inventory was rejected",
-        })
+        formatter.write_str("could not start the desktop event callback executor")
     }
 }
 
@@ -188,7 +184,7 @@ impl Dispatch {
         let (bus, diagnostics) = {
             let _runtime = runtime.enter();
             EventBus::with_diagnostics(BusConfig::default())
-                .map_err(|_| DesktopEventStartupError::Inventory)?
+                .map_err(|_| DesktopEventStartupError::Runtime)?
         };
         let events = DesktopEvents::with_bus(bus.clone(), runtime.handle());
         let reporter = runtime.spawn(report_diagnostics(diagnostics));

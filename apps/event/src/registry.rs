@@ -2,9 +2,9 @@ use std::any::TypeId;
 use std::cmp::Reverse;
 use std::sync::{Arc, Mutex, Weak};
 
-use crate::contract::{EventId, EventScope, ScopeFilter};
+use crate::contract::{EventId, EventScope};
 use crate::diagnostics::CallbackStage;
-use crate::registration::{CallbackOptions, Registration, RegistrationKey};
+use crate::registration::{Registration, RegistrationKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RegistrationError {
@@ -23,7 +23,7 @@ pub enum RegistrationError {
 #[must_use = "keep the guard alive for as long as the callback is registered"]
 pub struct ScopedRegistration {
     registry: Weak<Mutex<Registry>>,
-    scope: ScopeFilter,
+    scope: EventScope,
     event: Option<EventId>,
     key: RegistrationKey,
 }
@@ -40,34 +40,8 @@ impl Drop for ScopedRegistration {
     }
 }
 
-#[doc(hidden)]
-pub struct InventoryEntry {
-    scope: ScopeFilter,
-    location: (&'static str, &'static str, u32, u32),
-    options: CallbackOptions,
-    create: fn(CallbackOptions) -> Registration,
-}
-
-impl InventoryEntry {
-    pub const fn new(
-        scope: ScopeFilter,
-        location: (&'static str, &'static str, u32, u32),
-        options: CallbackOptions,
-        create: fn(CallbackOptions) -> Registration,
-    ) -> Self {
-        Self {
-            scope,
-            location,
-            options,
-            create,
-        }
-    }
-}
-
-inventory::collect!(InventoryEntry);
-
 struct ScopedCallback {
-    scope: ScopeFilter,
+    scope: EventScope,
     event: Option<EventId>,
     registration: Arc<Registration>,
 }
@@ -78,23 +52,12 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    pub(crate) fn from_inventory() -> Result<Self, RegistrationError> {
-        let mut registry = Self::default();
-        let mut entries: Vec<_> = inventory::iter::<InventoryEntry>.into_iter().collect();
-        entries.sort_unstable_by_key(|entry| (entry.location, entry.options.id));
-        for entry in entries {
-            registry.insert(entry.scope, None, &Arc::new((entry.create)(entry.options)))?;
-        }
-        Ok(registry)
-    }
-
     pub(crate) fn register(
         registry: &Arc<Mutex<Self>>,
         scope: EventScope,
         event: Option<EventId>,
         registration: Registration,
     ) -> Result<ScopedRegistration, RegistrationError> {
-        let scope = ScopeFilter::Exact(scope);
         let registration = Arc::new(registration);
         registry
             .lock()
@@ -110,7 +73,7 @@ impl Registry {
 
     fn insert(
         &mut self,
-        scope: ScopeFilter,
+        scope: EventScope,
         event: Option<EventId>,
         registration: &Arc<Registration>,
     ) -> Result<(), RegistrationError> {
@@ -124,7 +87,7 @@ impl Registry {
         }
         if self.callbacks.iter().any(|item| {
             item.registration.key() == key
-                && item.scope.overlaps(scope)
+                && item.scope == scope
                 && (item.event.is_none() || event.is_none() || item.event == event)
         }) {
             return Err(RegistrationError::Duplicate {
@@ -148,7 +111,7 @@ impl Registry {
 
     fn remove(
         &mut self,
-        scope: ScopeFilter,
+        scope: EventScope,
         event: Option<EventId>,
         key: RegistrationKey,
     ) -> Option<ScopedCallback> {
@@ -170,7 +133,7 @@ impl Registry {
             .iter()
             .filter(|item| {
                 item.registration.key().event == event
-                    && item.scope.matches(scope)
+                    && item.scope == scope
                     && item.event.is_none_or(|reserved| reserved == id)
             })
             .map(|item| Arc::clone(&item.registration))

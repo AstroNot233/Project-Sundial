@@ -61,8 +61,6 @@ impl Default for BusConfig {
 pub enum StartError {
     #[error("starting the bus requires a Tokio runtime with time enabled")]
     NoRuntime,
-    #[error("invalid event inventory: {0}")]
-    Inventory(#[from] RegistrationError),
 }
 
 /// A rejected publication retains the original envelope and its identity.
@@ -195,7 +193,7 @@ pub struct EventBus {
 }
 
 impl EventBus {
-    /// Starts with the callbacks linked through the compile-time inventory.
+    /// Starts an empty registry; callbacks register at runtime.
     pub fn new(config: BusConfig) -> Result<Self, StartError> {
         Self::start(config, None)
     }
@@ -209,7 +207,7 @@ impl EventBus {
 
     fn start(config: BusConfig, diagnostics: Option<DiagnosticSender>) -> Result<Self, StartError> {
         let runtime = Handle::try_current().map_err(|_| StartError::NoRuntime)?;
-        let registry = Registry::from_inventory()?;
+        let registry = Registry::default();
         Ok(Self {
             runtime,
             shared: Arc::new(Shared {
