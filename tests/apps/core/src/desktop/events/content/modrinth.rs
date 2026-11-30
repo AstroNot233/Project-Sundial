@@ -21,6 +21,8 @@ struct Fake {
     group: bool,
     team_fails: bool,
     requested: Mutex<Vec<Vec<String>>>,
+    compatible_requests: Mutex<Vec<UpdateFilters>>,
+    omit_compatible: bool,
 }
 
 impl RemoteCatalog for Fake {
@@ -85,6 +87,13 @@ impl RemoteCatalog for Fake {
         hashes: &[String],
         filters: &UpdateFilters,
     ) -> Result<ByHash<Vec<Version>>, CatalogError> {
+        if filters.loaders.is_some() {
+            self.compatible_requests
+                .lock()
+                .unwrap()
+                .push(filters.clone());
+            return Ok(self.compatible(hashes));
+        }
         assert!(filters.loaders.is_none() && filters.game_versions.is_none());
         Ok(hashes
             .iter()
@@ -102,6 +111,21 @@ impl RemoteCatalog for Fake {
 }
 
 impl Fake {
+    fn compatible(&self, hashes: &[String]) -> ByHash<Vec<Version>> {
+        if self.omit_compatible {
+            return BTreeMap::new();
+        }
+        hashes
+            .iter()
+            .map(|hash| {
+                let primary = example_version("primary", WRONG_HASH, "2026-01-03T00:00:00Z");
+                let mut secondary = example_version("secondary", hash, "2026-01-04T00:00:00Z");
+                secondary.files[0].primary = false;
+                (hash.clone(), vec![secondary, primary])
+            })
+            .collect()
+    }
+
     fn reported_hash<'a>(&self, hash: &'a Sha1) -> &'a str {
         if self.wrong_hash {
             WRONG_HASH
@@ -202,6 +226,16 @@ async fn run(
     hashes: &[Sha1],
     mode: Freshen,
 ) -> RemoteCoverage {
+    run_target(index, catalog, hashes, mode, None).await
+}
+
+async fn run_target(
+    index: &ContentIndex,
+    catalog: &Fake,
+    hashes: &[Sha1],
+    mode: Freshen,
+    target: Option<&Target>,
+) -> RemoteCoverage {
     let (send, receive) = mpsc::unbounded_channel();
     let (progress, _received) = mpsc::unbounded_channel();
     for hash in hashes {
@@ -214,9 +248,49 @@ async fn run(
         receive,
         progress,
         mode,
+        target,
         &CancellationToken::new(),
     )
     .await
+}
+
+#[tokio::test]
+async fn compatible_updates_use_primary_files_and_cache_absence() {
+    let (_root, index) = index();
+    let hashes = [hash(2)];
+    let target = Target::new(
+        vec!["quilt".into(), "fabric".into()],
+        "1.21.11".into(),
+        Channel::Release,
+    );
+    let catalog = Fake {
+        matched: Some(hashes[0].clone()),
+        ..Fake::default()
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            run_target(&index, &catalog, &hashes, Freshen::Expired, Some(&target)).await,
+            RemoteCoverage::Modrinth
+        );
+    }
+    {
+        let requests = catalog.compatible_requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].loaders.as_deref().unwrap(), ["quilt", "fabric"]);
+    }
+    let updated = index.describe(&hashes, Some(&target)).unwrap().remove(0);
+    assert_eq!(updated.update.unwrap().label, "primary");
+    let catalog = Fake {
+        omit_compatible: true,
+        ..Fake::default()
+    };
+    assert_eq!(
+        run_target(&index, &catalog, &hashes, Freshen::All, Some(&target)).await,
+        RemoteCoverage::Modrinth
+    );
+    let checked = index.describe(&hashes, Some(&target)).unwrap().remove(0);
+    assert!(checked.update_checked);
+    assert!(checked.update.is_none());
 }
 
 #[tokio::test]

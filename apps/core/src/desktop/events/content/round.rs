@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use axlauncher_content_index::{
-    Cache, CacheRow, ContentPath, FileStamp, HashedFile, ScanFile, Sha1, hash_file, plan,
+    Cache, CacheRow, ContentPath, FileStamp, HashedFile, ScanFile, Sha1, Target, hash_file, plan,
     unix_nanos,
 };
 use axlauncher_state::profile::{self, Resource, ResourceKind};
@@ -22,7 +22,7 @@ use super::{
     ContentEntry, ContentError, ContentInstance, ContentStage, RefreshMode, RefreshOutcome,
     RemoteCoverage, UpdateState,
     listing::{local_update_state, read_profile},
-    modrinth,
+    modrinth, targets,
 };
 
 const HASH_CONCURRENCY: usize = 2;
@@ -35,6 +35,7 @@ struct Inventory {
     cache: Cache,
     files: BTreeMap<ContentPath, InventoryFile>,
     update: UpdateState,
+    target: Option<Target>,
     hashed: usize,
     resolved: usize,
     reverified: bool,
@@ -77,7 +78,14 @@ async fn refresh(
     let (send_hash, hashes) = mpsc::unbounded_channel();
     let (send_progress, mut progress) = mpsc::unbounded_channel();
     inventory.send_cached(&send_hash);
-    let remote = modrinth::start_desktop(data.clone(), hashes, send_progress, mode, stop.clone());
+    let remote = modrinth::start_desktop(
+        data.clone(),
+        hashes,
+        send_progress,
+        mode,
+        inventory.target(),
+        stop.clone(),
+    );
     let mut work = HashWork {
         stop,
         send: send_hash,
@@ -152,12 +160,17 @@ impl Inventory {
                 cache,
                 files,
                 update: local_update_state(&profile),
+                target: profile.game().and_then(targets::from_game),
                 hashed: 0,
                 resolved: 0,
                 reverified: false,
             },
             queue,
         ))
+    }
+
+    fn target(&self) -> Option<Target> {
+        self.target.clone()
     }
 
     async fn hash(
@@ -253,7 +266,12 @@ impl Inventory {
             .files
             .iter()
             .map(|(path, file)| {
-                ContentEntry::local(path.as_str(), file.size, file.sha1.clone(), self.update)
+                ContentEntry::local(
+                    path.as_str(),
+                    file.size,
+                    file.sha1.clone(),
+                    self.update.clone(),
+                )
             })
             .collect();
         Some((entries, self.hashed, self.resolved))

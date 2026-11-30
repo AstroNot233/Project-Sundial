@@ -80,8 +80,8 @@ pub struct Target {
 
 impl Target {
     pub fn new(mut loaders: Vec<String>, minecraft: String, channel: Channel) -> Self {
-        loaders.sort_unstable();
-        loaders.dedup();
+        let mut seen = std::collections::BTreeSet::new();
+        loaders.retain(|loader| seen.insert(loader.clone()));
         Self {
             loaders,
             minecraft,
@@ -107,9 +107,11 @@ impl Target {
     }
 
     pub(crate) fn key(&self) -> String {
+        let mut loaders: Vec<_> = self.loaders.iter().map(String::as_str).collect();
+        loaders.sort_unstable();
         format!(
             "{}|{}|{}",
-            self.loaders.join(","),
+            loaders.join(","),
             self.minecraft,
             self.channel.as_str()
         )

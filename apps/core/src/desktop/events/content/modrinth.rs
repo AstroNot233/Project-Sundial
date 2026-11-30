@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
     Channel, ContentIndex, Freshen, IndexError, Lookup, Platform, ProjectRecord, ProjectRef, Sha1,
-    VersionRecord, VersionRef,
+    Target, VersionRecord, VersionRef,
 };
 use axlauncher_spi::modrinth::{
     CatalogError, Member, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionType,
@@ -23,6 +23,7 @@ use super::{RefreshMode, RemoteCoverage, batches::Batcher, remote::RemoteCatalog
 
 const MODRINTH: Platform = Platform::Modrinth;
 const UPDATE_BATCH: usize = 25;
+mod updates;
 
 #[derive(Debug, thiserror::Error)]
 enum ResolveError {
@@ -53,6 +54,7 @@ pub(super) fn start_desktop(
     hashes: mpsc::UnboundedReceiver<Sha1>,
     progress: mpsc::UnboundedSender<usize>,
     mode: RefreshMode,
+    target: Option<Target>,
     stop: CancellationToken,
 ) -> oneshot::Receiver<RemoteCoverage> {
     let (finish, outcome) = oneshot::channel();
@@ -65,7 +67,7 @@ pub(super) fn start_desktop(
                 .max_blocking_threads(1)
                 .build()
                 .map_or(RemoteCoverage::Offline, |runtime| {
-                    runtime.block_on(resolve_desktop(data, hashes, progress, mode, stop))
+                    runtime.block_on(resolve_desktop(data, hashes, progress, mode, target, stop))
                 });
             let _ = finish.send(coverage);
         });
@@ -77,6 +79,7 @@ async fn resolve_desktop(
     hashes: mpsc::UnboundedReceiver<Sha1>,
     progress: mpsc::UnboundedSender<usize>,
     mode: RefreshMode,
+    target: Option<Target>,
     stop: CancellationToken,
 ) -> RemoteCoverage {
     let index = ContentIndex::new(&data);
@@ -88,7 +91,16 @@ async fn resolve_desktop(
         RefreshMode::Normal => Freshen::Expired,
         RefreshMode::Revalidate => Freshen::All,
     };
-    resolve(index, &catalog, hashes, progress, mode, &stop).await
+    resolve(
+        index,
+        &catalog,
+        hashes,
+        progress,
+        mode,
+        target.as_ref(),
+        &stop,
+    )
+    .await
 }
 
 async fn resolve(
@@ -97,9 +109,10 @@ async fn resolve(
     mut hashes: mpsc::UnboundedReceiver<Sha1>,
     progress: mpsc::UnboundedSender<usize>,
     mode: Freshen,
+    target: Option<&Target>,
     stop: &CancellationToken,
 ) -> RemoteCoverage {
-    let work = resolve_batches(index, catalog, &mut hashes, &progress, mode);
+    let work = resolve_batches(index, catalog, &mut hashes, &progress, mode, target);
     tokio::select! {
         biased;
         () = stop.cancelled() => RemoteCoverage::Offline,
@@ -113,6 +126,7 @@ async fn resolve_batches(
     hashes: &mut mpsc::UnboundedReceiver<Sha1>,
     progress: &mpsc::UnboundedSender<usize>,
     mode: Freshen,
+    target: Option<&Target>,
 ) -> Result<(), ResolveError> {
     let mut batcher = Batcher::new();
     let mut seen = BTreeSet::new();
@@ -123,8 +137,12 @@ async fn resolve_batches(
         }
         batch.retain(|hash| seen.insert(hash.clone()));
         let count = batch.len();
-        resolve_batch(&index, catalog, batch, mode).await?;
+        resolve_batch(&index, catalog, batch.clone(), mode).await?;
         let _ = progress.send(count);
+        if let Some(target) = target {
+            updates::check(&index, catalog, batch, target.clone(), mode).await?;
+            let _ = progress.send(0);
+        }
     }
     database(index, |index| index.collect()).await?;
     Ok(())

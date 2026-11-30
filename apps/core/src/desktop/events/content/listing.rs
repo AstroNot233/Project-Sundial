@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Cache, ContentIndex, Description, ProjectRecord, VersionRecord};
+use axlauncher_content_index::{
+    Cache, ContentIndex, Description, ProjectRecord, Target, VersionRecord,
+};
 use axlauncher_state::profile::{self, Profile, ResourceKind};
 use axlauncher_storage::DataDir;
 
-use super::{ContentError, ContentInstance, Platform, RefreshTicket, Sha1};
+use super::{ContentError, ContentInstance, Platform, RefreshTicket, Sha1, targets};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentState {
@@ -15,10 +17,17 @@ pub enum ContentState {
     Identified(Platform),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateState {
     NotApplicable,
     Unchecked,
+    UpToDate {
+        stale: bool,
+    },
+    Available {
+        version: Box<VersionRecord>,
+        stale: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,9 +82,19 @@ impl ContentEntry {
         self.project = description.project;
         self.latest = description.latest;
         self.project_stale = description.project_stale;
+        if description.update_checked {
+            let stale = description.update_stale;
+            self.update = match description.update {
+                Some(version) => UpdateState::Available {
+                    version: Box::new(version),
+                    stale,
+                },
+                None => UpdateState::UpToDate { stale },
+            };
+        }
     }
 
-    fn read_metadata(entries: &mut [Self], index: &ContentIndex) {
+    fn read_metadata(entries: &mut [Self], index: &ContentIndex, target: Option<&Target>) {
         let hashes: Vec<_> = entries
             .iter()
             .filter_map(|entry| entry.sha1.clone())
@@ -83,7 +102,7 @@ impl ContentEntry {
         if hashes.is_empty() {
             return;
         }
-        let Ok(metadata) = index.describe(&hashes, None) else {
+        let Ok(metadata) = index.describe(&hashes, target) else {
             return;
         };
         for (entry, description) in entries
@@ -103,8 +122,15 @@ pub struct ContentList {
     pub revision: u64,
 }
 
-pub(super) fn with_metadata(mut list: ContentList, data: &DataDir) -> ContentList {
-    ContentEntry::read_metadata(&mut list.entries, &ContentIndex::new(data));
+pub(super) fn with_metadata(
+    mut list: ContentList,
+    data: &DataDir,
+    instance: &ContentInstance,
+) -> ContentList {
+    let target = read_profile(instance)
+        .ok()
+        .and_then(|profile| profile.game().and_then(targets::from_game));
+    ContentEntry::read_metadata(&mut list.entries, &ContentIndex::new(data), target.as_ref());
     list
 }
 
@@ -122,7 +148,7 @@ pub(super) fn cached_entries(
                 path.as_str(),
                 row.stamp.size,
                 row.sha1.clone(),
-                update,
+                update.clone(),
             ))
         })
         .collect())
@@ -142,15 +168,9 @@ pub(super) fn read_profile(instance: &ContentInstance) -> Result<Profile, Conten
 }
 
 pub(super) fn local_update_state(profile: &Profile) -> UpdateState {
-    let loader = profile.game().and_then(|game| game.loader.as_ref());
-    if loader.is_none_or(|loader| {
-        matches!(
-            loader.kind.trim().to_ascii_lowercase().as_str(),
-            "vanilla" | "optifine"
-        )
-    }) {
-        UpdateState::NotApplicable
-    } else {
+    if profile.game().and_then(targets::from_game).is_some() {
         UpdateState::Unchecked
+    } else {
+        UpdateState::NotApplicable
     }
 }

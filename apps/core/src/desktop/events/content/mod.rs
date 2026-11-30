@@ -21,6 +21,7 @@ mod modrinth;
 mod observe;
 mod remote;
 mod round;
+mod targets;
 mod tasks;
 
 pub use axlauncher_content_index::{Platform, ProjectRef, Sha1, VersionRef};
@@ -162,7 +163,7 @@ impl DesktopContent {
             .spawn_blocking(move || {
                 tasks
                     .list(&instance)
-                    .map(|list| listing::with_metadata(list, &data))
+                    .map(|list| listing::with_metadata(list, &data, &instance))
             })
             .await
             .map_err(|_| ContentError::Runtime)?
