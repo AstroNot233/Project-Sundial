@@ -53,6 +53,10 @@ impl Document {
 pub enum ManagedFile<'name> {
     SettingsQuarantine,
     InstanceContentCache,
+    ContentIcon {
+        digest: &'name str,
+        extension: &'name str,
+    },
     InstanceOptions,
     InstanceMods,
     JobDocument(&'name str),
@@ -64,6 +68,9 @@ impl ManagedFile<'_> {
         match self {
             Self::SettingsQuarantine => directory.join("settings.json.invalid"),
             Self::InstanceContentCache => directory.join(".axlcache"),
+            Self::ContentIcon { digest, extension } => {
+                directory.join(format!("{digest}.{extension}"))
+            }
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
             Self::JobDocument(id) => directory.join(format!("{id}.json")),

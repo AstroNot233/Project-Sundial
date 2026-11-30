@@ -17,8 +17,9 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
-    ContentError, ContentInstance, ContentList, RefreshError, RefreshMode, RefreshOutcome,
-    RefreshTicket, listing::cached_entries, observe::ContentObservation, round, runtime,
+    ContentError, ContentInstance, ContentList, ProjectRef, RefreshError, RefreshMode,
+    RefreshOutcome, RefreshTicket, listing::cached_entries, observe::ContentObservation, project,
+    round, runtime,
 };
 
 const MAX_ACTIVE_REFRESHES: usize = 2;
@@ -37,6 +38,7 @@ struct State {
     closed: bool,
     scopes: HashMap<PathBuf, Uuid>,
     refreshes: HashMap<PathBuf, Active>,
+    projects: HashMap<ProjectRef, RefreshTicket>,
     moving: HashMap<PathBuf, usize>,
 }
 
@@ -168,7 +170,7 @@ impl ContentTasks {
         if let Some(active) = state.refreshes.get_mut(instance.directory()) {
             return active.coalesce(instance, mode);
         }
-        if state.refreshes.len() >= MAX_ADMITTED_REFRESHES {
+        if state.refreshes.len() + state.projects.len() >= MAX_ADMITTED_REFRESHES {
             return Err(RefreshError::Busy);
         }
         let terminal = bus
@@ -198,6 +200,43 @@ impl ContentTasks {
             observe: ContentObservation::new(bus.clone(), scope, terminal),
         };
         runtime.spawn(job.run(mode));
+        Ok(ticket)
+    }
+
+    pub(super) fn force_project(
+        self: &Arc<Self>,
+        bus: &EventBus,
+        data: &DataDir,
+        instance: &ContentInstance,
+        project_ref: &ProjectRef,
+    ) -> Result<RefreshTicket, RefreshError> {
+        let runtime = runtime().ok_or(RefreshError::Runtime)?;
+        let scope = self.scope(instance.directory());
+        let mut state = self.state.lock().expect("content tasks");
+        if state.closed {
+            return Err(RefreshError::Closed);
+        }
+        if let Some(ticket) = state.projects.get(project_ref) {
+            return Ok(*ticket);
+        }
+        if state.refreshes.len() + state.projects.len() >= MAX_ADMITTED_REFRESHES {
+            return Err(RefreshError::Busy);
+        }
+        let terminal = bus
+            .reserve(EventScope::System, Duration::ZERO)
+            .map_err(admission_error)?;
+        let ticket = RefreshTicket {
+            terminal: terminal.id(),
+        };
+        state.projects.insert(project_ref.clone(), ticket);
+        let job = ProjectJob {
+            tasks: Arc::clone(self),
+            data: data.clone(),
+            instance: instance.clone(),
+            project: project_ref.clone(),
+            observe: ContentObservation::project(bus.clone(), scope, terminal),
+        };
+        runtime.spawn(job.run());
         Ok(ticket)
     }
 
@@ -233,6 +272,62 @@ impl ContentTasks {
             ));
         }
         Ok(release)
+    }
+}
+
+struct ProjectJob {
+    tasks: Arc<ContentTasks>,
+    data: DataDir,
+    instance: ContentInstance,
+    project: ProjectRef,
+    observe: ContentObservation,
+}
+
+impl ProjectJob {
+    async fn run(mut self) {
+        let tasks = Arc::clone(&self.tasks);
+        let permit = tokio::select! {
+            biased;
+            () = tasks.shutdown.cancelled() => None,
+            permit = tasks.active.acquire() => permit.ok(),
+        };
+        let Some(_permit) = permit else {
+            self.observe.finish(RefreshOutcome::Canceled);
+            return;
+        };
+        self.observe.progress(
+            super::ContentStage::Resolving,
+            self.tasks.next_revision(),
+            0,
+            0,
+            0,
+        );
+        let (data, instance, project_ref, stop) = (
+            self.data.clone(),
+            self.instance.clone(),
+            self.project.clone(),
+            tasks.shutdown.child_token(),
+        );
+        let outcome = tokio::task::spawn_blocking(move || {
+            project::refresh(data, instance, project_ref, stop)
+        })
+        .await
+        .unwrap_or(RefreshOutcome::Failed(
+            super::ContentFailure::EndedWithoutOutcome,
+        ));
+        self.observe.settle_progress().await;
+        self.observe.finish(outcome);
+    }
+}
+
+impl Drop for ProjectJob {
+    fn drop(&mut self) {
+        self.tasks
+            .state
+            .lock()
+            .expect("content tasks")
+            .projects
+            .remove(&self.project);
     }
 }
 

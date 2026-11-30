@@ -8,6 +8,39 @@ use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
 use super::{ContentIndex, Description, Freshen, IndexError, ProjectRecord, VersionRecord};
 
 impl ContentIndex {
+    pub fn cached_projects(&self, hashes: &[Sha1]) -> Result<Vec<ProjectRecord>, IndexError> {
+        let mut seen = std::collections::BTreeSet::new();
+        Ok(self
+            .describe(hashes, None)?
+            .into_iter()
+            .filter_map(|entry| entry.project)
+            .filter(|project| seen.insert(project.reference.clone()))
+            .collect())
+    }
+
+    pub fn project_targets(&self, project: &ProjectRef) -> Result<Vec<Target>, IndexError> {
+        let connection = self.connection()?;
+        let mut query =
+            connection.prepare_cached("SELECT target FROM update_check WHERE project_ref = ?1")?;
+        let keys = query
+            .query_map([project.as_str()], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(keys.iter().filter_map(|key| Target::stored(key)).collect())
+    }
+
+    pub fn project_match(&self, project: &ProjectRef) -> Result<Option<Sha1>, IndexError> {
+        let connection = self.connection()?;
+        let hash: Option<String> = connection
+            .prepare_cached(
+                "SELECT lookup.sha1 FROM file_lookup lookup
+            JOIN version ON version.version_ref = lookup.version_ref
+            WHERE version.project_ref = ?1 ORDER BY version.published_at DESC, lookup.sha1 LIMIT 1",
+            )?
+            .query_row([project.as_str()], |row| row.get(0))
+            .optional()?;
+        Ok(hash.and_then(|hash| hash.parse().ok()))
+    }
+
     pub fn lookup_misses(
         &self,
         hashes: &[Sha1],

@@ -38,6 +38,24 @@ async fn check_batch(
     target: &Target,
     batch: &[(ProjectRef, Sha1)],
 ) -> Result<(), ResolveError> {
+    let (versions, updates) = fetch_batch(catalog, target, batch).await?;
+    database(index.clone(), move |index| {
+        index.store(&versions, &[], &[], &updates)
+    })
+    .await
+}
+
+pub(super) async fn fetch_batch(
+    catalog: &impl RemoteCatalog,
+    target: &Target,
+    batch: &[(ProjectRef, Sha1)],
+) -> Result<
+    (
+        Vec<axlauncher_content_index::VersionRecord>,
+        Vec<UpdateRecord>,
+    ),
+    ResolveError,
+> {
     let request: Vec<_> = batch.iter().map(|(_, sha1)| sha1.to_string()).collect();
     let mut response = catalog
         .updates(&request, &targets::modrinth(target))
@@ -54,10 +72,7 @@ async fn check_batch(
         });
         versions.extend(candidate);
     }
-    database(index.clone(), move |index| {
-        index.store(&versions, &[], &[], &updates)
-    })
-    .await
+    Ok((versions, updates))
 }
 
 fn groups(

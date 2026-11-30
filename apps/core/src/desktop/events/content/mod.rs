@@ -18,9 +18,11 @@ use super::DesktopEvents;
 mod batches;
 mod curseforge;
 mod file_reads;
+mod icons;
 mod listing;
 mod modrinth;
 mod observe;
+mod project;
 mod remote;
 mod round;
 mod targets;
@@ -29,11 +31,18 @@ mod tasks;
 pub use axlauncher_content_index::{Platform, ProjectRef, Sha1, VersionRef};
 pub use listing::{ContentEntry, ContentList, ContentState, UpdateState};
 pub use observe::{
-    ContentRefreshEvent, ContentRefreshTerminal, ContentStage, RefreshOutcome, RemoteCoverage,
+    ContentRefreshEvent, ContentRefreshTerminal, ContentStage, RefreshKind, RefreshOutcome,
+    RemoteCoverage,
 };
 pub(super) use tasks::ContentTasks;
 pub(in crate::desktop) use tasks::FolderRelease;
 pub(super) const FOLDER_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
+
+type ProjectReplacement = (
+    axlauncher_content_index::ProjectRecord,
+    Vec<axlauncher_content_index::VersionRecord>,
+    Vec<axlauncher_content_index::UpdateRecord>,
+);
 
 /// A discovered instance directory and the portable identity observed there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +112,7 @@ pub enum ContentFailure {
     InstanceChanged,
     InventoryUnavailable,
     EndedWithoutOutcome,
+    ProjectUnavailable,
 }
 
 impl From<ContentError> for ContentFailure {
@@ -150,6 +160,19 @@ impl DesktopContent {
             return Err(RefreshError::InstanceChanged);
         }
         self.tasks.refresh(&self.bus, &self.data, instance, mode)
+    }
+
+    /// Revalidates one project's metadata, update targets and icon as a unit.
+    pub fn force_refresh_project(
+        &self,
+        instance: &ContentInstance,
+        project: &ProjectRef,
+    ) -> Result<RefreshTicket, RefreshError> {
+        if !instance.belongs_to(&self.data) {
+            return Err(RefreshError::InstanceChanged);
+        }
+        self.tasks
+            .force_project(&self.bus, &self.data, instance, project)
     }
 
     /// The running snapshot or persisted inventory, read without remote requests.

@@ -649,6 +649,8 @@ dependencies = [
  "axlauncher_mod_metadata",
  "axlauncher_storage",
  "fastrand",
+ "hex",
+ "md-5 0.11.0",
  "rusqlite",
  "serde_json",
  "tempfile",

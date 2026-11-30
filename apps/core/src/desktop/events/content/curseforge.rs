@@ -18,6 +18,9 @@ use super::{RemoteCoverage, file_reads::LocalHash};
 
 const PLATFORM: Platform = Platform::CurseForge;
 
+mod project;
+pub(super) use project::fetch_project;
+
 pub(super) trait Catalog {
     fn configured(&self) -> bool;
     async fn fingerprints(&self, fingerprints: &[u32]) -> Result<FingerprintMatches, CatalogError>;
@@ -151,7 +154,11 @@ async fn resolve(
 }
 
 impl Batch {
-    fn store(self, index: &ContentIndex) -> Result<(), IndexError> {
+    fn into_replacement(mut self) -> Option<super::ProjectReplacement> {
+        Some((self.projects.pop()?, self.versions, self.updates))
+    }
+
+    fn store(&self, index: &ContentIndex) -> Result<(), IndexError> {
         index.store_with_fingerprints(
             &self.versions,
             &self.projects,

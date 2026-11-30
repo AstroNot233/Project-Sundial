@@ -48,10 +48,17 @@ pub enum RefreshOutcome {
     Failed(ContentFailure),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshKind {
+    Instance,
+    Project,
+}
+
 /// One reliable terminal in the system lane for an admitted content refresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContentRefreshTerminal {
     pub subject: EventScope,
+    pub kind: RefreshKind,
     pub outcome: RefreshOutcome,
     pub revision: u64,
 }
@@ -74,6 +81,7 @@ pub(super) struct ContentObservation {
     terminal: Option<Reservation>,
     last_progress: Option<Delivery>,
     revision: u64,
+    kind: RefreshKind,
 }
 
 impl ContentObservation {
@@ -84,7 +92,14 @@ impl ContentObservation {
             terminal: Some(terminal),
             last_progress: None,
             revision: 0,
+            kind: RefreshKind::Instance,
         }
+    }
+
+    pub(super) fn project(bus: EventBus, scope: EventScope, slot: Reservation) -> Self {
+        let mut observe = Self::new(bus, scope, slot);
+        observe.kind = RefreshKind::Project;
+        observe
     }
 
     pub(super) fn progress(
@@ -130,6 +145,7 @@ impl ContentObservation {
         };
         let terminal = ContentRefreshTerminal {
             subject: self.scope,
+            kind: self.kind,
             outcome,
             revision: self.revision,
         };

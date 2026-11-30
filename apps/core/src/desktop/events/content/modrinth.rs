@@ -26,7 +26,9 @@ use super::{
 
 const MODRINTH: Platform = Platform::Modrinth;
 const UPDATE_BATCH: usize = 25;
+mod project;
 mod updates;
+pub(super) use project::fetch_project;
 
 #[derive(Debug, thiserror::Error)]
 enum ResolveError {
@@ -162,9 +164,18 @@ impl<'a, M: RemoteCatalog, C: curseforge::Catalog> ResolveContext<'a, M, C> {
             .await?;
         let _ = self.progress.send(hashes.len());
         if let Some(target) = self.target {
-            updates::check(index, self.catalog, hashes, target.clone(), self.mode).await?;
+            updates::check(
+                index,
+                self.catalog,
+                hashes.clone(),
+                target.clone(),
+                self.mode,
+            )
+            .await?;
             let _ = self.progress.send(0);
         }
+        super::icons::refresh_for_hashes(index, hashes, self.stop).await;
+        let _ = self.progress.send(0);
         Ok(())
     }
 }

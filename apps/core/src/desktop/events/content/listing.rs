@@ -42,6 +42,7 @@ pub struct ContentEntry {
     pub version: Option<VersionRecord>,
     pub latest: Option<VersionRecord>,
     pub project_stale: bool,
+    pub icon: Option<std::path::PathBuf>,
 }
 
 impl ContentEntry {
@@ -69,6 +70,7 @@ impl ContentEntry {
             version: None,
             latest: None,
             project_stale: false,
+            icon: None,
         }
     }
 
@@ -111,6 +113,10 @@ impl ContentEntry {
             .zip(metadata)
         {
             entry.identify(description);
+            entry.icon = entry
+                .project
+                .as_ref()
+                .and_then(|project| index.project_icon(&project.reference).ok().flatten());
         }
     }
 }

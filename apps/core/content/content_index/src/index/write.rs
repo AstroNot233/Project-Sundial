@@ -3,9 +3,10 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::PreparedIcon;
 use crate::{Sha1, VersionRef, clock::DAY};
 
-use super::{ContentIndex, IndexError, Lookup, ProjectRecord, UpdateRecord, VersionRecord};
+use super::{ContentIndex, IndexError, Lookup, ProjectRecord, UpdateRecord, VersionRecord, icons};
 
 const PROJECT_TTL: i64 = 7 * DAY;
 const CHECK_TTL: i64 = 2 * DAY;
@@ -19,6 +20,41 @@ struct Records<'a> {
 }
 
 impl ContentIndex {
+    pub fn replace_project(
+        &self,
+        project: &ProjectRecord,
+        versions: &[VersionRecord],
+        updates: &[UpdateRecord],
+        icon: Option<PreparedIcon>,
+    ) -> Result<(), IndexError> {
+        self.write(|transaction, now| {
+            let records = Records {
+                versions,
+                projects: std::slice::from_ref(project),
+                lookups: &[],
+                updates,
+                fingerprints: &[],
+            };
+            self.store_records(transaction, now, records)?;
+            self.store_replacement_icon(transaction, project, icon, now)
+        })
+    }
+
+    fn store_replacement_icon(
+        &self,
+        connection: &Connection,
+        project: &ProjectRecord,
+        icon: Option<PreparedIcon>,
+        now: i64,
+    ) -> Result<(), IndexError> {
+        if let Some((url, icon)) = project.icon_url.as_deref().zip(icon) {
+            return icons::commit(connection, self.icons(), &project.reference, url, icon, now);
+        }
+        connection
+            .prepare_cached("DELETE FROM project_icon WHERE project_ref = ?1")?
+            .execute([project.reference.as_str()])?;
+        Ok(())
+    }
     /// Installs complete metadata and its references in a single transaction.
     pub fn store(
         &self,

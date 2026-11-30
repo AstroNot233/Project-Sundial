@@ -34,6 +34,13 @@ macro_rules! reference {
                 self.0.split_once(':').map_or(self.as_str(), |(_, id)| id)
             }
 
+            pub fn platform(&self) -> Option<Platform> {
+                let (platform, _) = self.0.split_once(':')?;
+                [Platform::Modrinth, Platform::CurseForge]
+                    .into_iter()
+                    .find(|item| item.as_str() == platform)
+            }
+
             pub(crate) fn stored(value: String) -> Self {
                 Self(value)
             }
@@ -115,5 +122,15 @@ impl Target {
             self.minecraft,
             self.channel.as_str()
         )
+    }
+
+    pub(crate) fn stored(key: &str) -> Option<Self> {
+        let (loaders, rest) = key.split_once('|')?;
+        let (minecraft, channel) = rest.split_once('|')?;
+        Some(Self::new(
+            loaders.split(',').map(str::to_owned).collect(),
+            minecraft.to_owned(),
+            Channel::stored(channel)?,
+        ))
     }
 }
