@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::fs::File;
+use std::future::pending;
 use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
@@ -14,7 +15,7 @@ use axlauncher_network_spi::{DownloadProtocol, FetchError, Network};
 use axlauncher_storage::AtomicFile;
 use url::{Origin, Url};
 
-use crate::blocking::blocking;
+use crate::blocking::{blocking, until_cancelled};
 use crate::ranges::{FileTransfer, TransferMode};
 use crate::resources::Quotas;
 use crate::retry::{Attempts, Delay, WaitBudget, cooldown_jitter};
@@ -23,6 +24,9 @@ use crate::transfer::{Transfer, TransferError, TransferResources};
 use crate::verify::{Verification, already_verified, has_digest, verify};
 use crate::weighted::WeightedConnections;
 use crate::{DEFAULT_CONCURRENCY, DownloadJob};
+
+mod sources;
+use sources::ordered_sources;
 
 const DEFAULT_BUFFER_BUDGET: NonZeroUsize = NonZeroUsize::new(16 * 1024 * 1024).unwrap();
 
@@ -125,7 +129,8 @@ impl DownloadEngine {
         network: &impl Network,
         job: DownloadJob<'_>,
     ) -> Result<(), String> {
-        self.download_job(network, job, None).await
+        self.download_job(network, job, None, pending(), || true)
+            .await
     }
 
     /// Applies additional integrity checks to cached files and each source before promotion.
@@ -138,25 +143,33 @@ impl DownloadEngine {
         verify: impl Fn(&mut File) -> io::Result<()> + Send + Sync + 'static,
     ) -> Result<(), String> {
         let verify: Verification = Arc::new(verify);
-        self.download_job(network, job, Some(&verify)).await
+        self.download_job(network, job, Some(&verify), pending(), || true)
+            .await
     }
 
-    async fn download_job(
+    pub(crate) async fn download_job(
         &self,
         network: &impl Network,
         job: DownloadJob<'_>,
         verify: Option<&Verification>,
+        cancelled: impl Future<Output = ()>,
+        begin_commit: impl FnOnce() -> bool,
     ) -> Result<(), String> {
+        let mut cancelled = std::pin::pin!(cancelled);
         let path = std::path::absolute(job.destination).map_err(|error| error.to_string())?;
         let exclusive = self.destinations.for_key(path, NonZeroUsize::MIN);
-        let lease = exclusive.acquire().await;
-        if already_verified(job, verify)
+        let lease = tokio::select! {
+            biased;
+            () = &mut cancelled => return Err(cancelled_error()),
+            lease = exclusive.acquire() => lease,
+        };
+        let staged = until_cancelled(self.prepare(network, job, verify), cancelled)
             .await
-            .map_err(|error| error.to_string())?
-        {
-            return Ok(());
+            .ok_or_else(cancelled_error)??;
+        if !begin_commit() {
+            return Err(cancelled_error());
         }
-        let staging = self.try_sources(network, job, verify).await?;
+        let Some(staging) = staged else { return Ok(()) };
         let destination = job.destination.to_owned();
         blocking(move || {
             let _lease = lease;
@@ -164,6 +177,21 @@ impl DownloadEngine {
         })
         .await
         .map_err(|error| TransferError::Disk(error).to_string())
+    }
+
+    async fn prepare(
+        &self,
+        network: &impl Network,
+        job: DownloadJob<'_>,
+        verify: Option<&Verification>,
+    ) -> Result<Option<AtomicFile>, String> {
+        if already_verified(job, verify)
+            .await
+            .map_err(|error| error.to_string())?
+        {
+            return Ok(None);
+        }
+        self.try_sources(network, job, verify).await.map(Some)
     }
 
     async fn try_sources(
@@ -207,6 +235,10 @@ impl DownloadEngine {
             .filter_map(|(index, source)| Some((index, source.priority(&self.resources)?)))
             .min_by_key(|(_, priority)| (priority.delay, priority.used))
     }
+}
+
+fn cancelled_error() -> String {
+    "Download cancelled.".into()
 }
 
 #[derive(Clone, Copy)]
@@ -452,32 +484,6 @@ fn source_failure(sources: &[Source<'_>]) -> String {
         )
 }
 
-fn ordered_sources<'a>(
-    network: &impl Network,
-    originals: &[&'a str],
-    has_digest: bool,
-) -> Vec<Cow<'a, str>> {
-    let mut sources = Vec::with_capacity(originals.len());
-    let mut fallback = Vec::new();
-    for &original in originals {
-        if sources.contains(&Cow::Borrowed(original)) {
-            continue;
-        }
-        match network.download_mirror(original, has_digest) {
-            Some(mirror) if mirror.preferred => push_source(&mut sources, Cow::Owned(mirror.url)),
-            Some(mirror) => fallback.push(Cow::Owned(mirror.url)),
-            None => (),
-        }
-        push_source(&mut sources, Cow::Borrowed(original));
-    }
-    for mirror in fallback {
-        push_source(&mut sources, mirror);
-    }
-    sources
-}
-
-fn push_source<'a>(sources: &mut Vec<Cow<'a, str>>, source: Cow<'a, str>) {
-    if !sources.contains(&source) {
-        sources.push(source);
-    }
-}
+#[cfg(all(test, feature = "worker"))]
+#[path = "../../../../../tests/apps/core/lib/download_engine/src/engine.rs"]
+mod tests;
