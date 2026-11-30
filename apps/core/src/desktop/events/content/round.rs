@@ -11,27 +11,32 @@ use axlauncher_content_index::{
     unix_nanos,
 };
 use axlauncher_state::profile::{self, Resource, ResourceKind};
-use axlauncher_storage::Document;
-use tokio::{sync::Semaphore, task::JoinSet};
+use axlauncher_storage::{DataDir, Document};
+use tokio::{
+    sync::{Semaphore, mpsc},
+    task::JoinSet,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{
     ContentEntry, ContentError, ContentInstance, ContentStage, RefreshMode, RefreshOutcome,
     RemoteCoverage, UpdateState,
     listing::{local_update_state, read_profile},
+    modrinth,
 };
 
 const HASH_CONCURRENCY: usize = 2;
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 static HASH_READS: Semaphore = Semaphore::const_new(HASH_CONCURRENCY);
 
-type Sample = Option<(Vec<ContentEntry>, usize)>;
+type Sample = Option<(Vec<ContentEntry>, usize, usize)>;
 
 struct Inventory {
     cache: Cache,
     files: BTreeMap<ContentPath, InventoryFile>,
     update: UpdateState,
     hashed: usize,
+    resolved: usize,
     reverified: bool,
 }
 
@@ -43,37 +48,66 @@ struct InventoryFile {
 }
 
 pub(super) async fn run(
+    data: &DataDir,
     instance: &ContentInstance,
     stop: &CancellationToken,
-    _mode: RefreshMode,
+    mode: RefreshMode,
     mut publish: impl FnMut(ContentStage, Sample) + Send,
 ) -> RefreshOutcome {
     publish(ContentStage::Scanning, None);
-    match refresh(instance, stop, &mut publish).await {
-        Ok(()) if stop.is_cancelled() => RefreshOutcome::Canceled,
-        Ok(()) => RefreshOutcome::Completed(RemoteCoverage::Offline),
+    match refresh(data, instance, stop, mode, &mut publish).await {
+        Ok(_) if stop.is_cancelled() => RefreshOutcome::Canceled,
+        Ok(coverage) => RefreshOutcome::Completed(coverage),
         Err(error) => RefreshOutcome::Failed(error.into()),
     }
 }
 
 async fn refresh(
+    data: &DataDir,
     instance: &ContentInstance,
     stop: &CancellationToken,
+    mode: RefreshMode,
     publish: &mut (impl FnMut(ContentStage, Sample) + Send),
-) -> Result<(), ContentError> {
+) -> Result<RemoteCoverage, ContentError> {
     let target = instance.clone();
     let (mut inventory, queue) = tokio::task::spawn_blocking(move || Inventory::scan(&target))
         .await
         .map_err(|_| ContentError::Runtime)??;
     publish(ContentStage::Hashing, inventory.sample());
+    let (send_hash, hashes) = mpsc::unbounded_channel();
+    let (send_progress, mut progress) = mpsc::unbounded_channel();
+    inventory.send_cached(&send_hash);
+    let remote = modrinth::start_desktop(data.clone(), hashes, send_progress, mode, stop.clone());
+    let mut work = HashWork {
+        stop,
+        send: send_hash,
+        progress: &mut progress,
+    };
     inventory
-        .hash(instance.directory(), queue, stop, publish)
+        .hash(instance.directory(), queue, &mut work, publish)
         .await?;
-    publish(ContentStage::Finishing, inventory.sample());
+    drop(work);
+    let cache = inventory.stage_cache();
     let target = instance.clone();
-    tokio::task::spawn_blocking(move || inventory.save(&target))
-        .await
-        .map_err(|_| ContentError::Runtime)?
+    let save = tokio::task::spawn_blocking(move || cache.save(&target));
+    while let Some(count) = progress.recv().await {
+        inventory.publish_resolved(count, publish);
+    }
+    publish(ContentStage::Finishing, inventory.sample());
+    save.await.map_err(|_| ContentError::Runtime)??;
+    Ok(remote.await.unwrap_or(RemoteCoverage::Offline))
+}
+
+struct HashWork<'a> {
+    stop: &'a CancellationToken,
+    send: mpsc::UnboundedSender<Sha1>,
+    progress: &'a mut mpsc::UnboundedReceiver<usize>,
+}
+
+struct CacheWrite {
+    cache: Cache,
+    rows: BTreeMap<ContentPath, CacheRow>,
+    reverified: bool,
 }
 
 impl Inventory {
@@ -119,6 +153,7 @@ impl Inventory {
                 files,
                 update: local_update_state(&profile),
                 hashed: 0,
+                resolved: 0,
                 reverified: false,
             },
             queue,
@@ -129,22 +164,54 @@ impl Inventory {
         &mut self,
         directory: &Path,
         queue: Vec<ContentPath>,
-        stop: &CancellationToken,
+        work: &mut HashWork<'_>,
         publish: &mut (impl FnMut(ContentStage, Sample) + Send),
     ) -> Result<(), ContentError> {
         let mut queue = queue.into_iter();
         let mut pending = JoinSet::new();
         for _ in 0..HASH_CONCURRENCY {
-            spawn_hash(&mut pending, &mut queue, directory, stop);
+            spawn_hash(&mut pending, &mut queue, directory, work.stop);
         }
         let mut last_sample = Instant::now();
-        while let Some(result) = pending.join_next().await {
+        while let Some(result) = self.next_hash(&mut pending, work.progress, publish).await {
             let (path, result) = result.map_err(|_| ContentError::Runtime)?;
-            self.record(&path, result);
+            self.record(&path, result, &work.send);
             self.sample_if_due(&mut last_sample, publish);
-            spawn_hash(&mut pending, &mut queue, directory, stop);
+            spawn_hash(&mut pending, &mut queue, directory, work.stop);
         }
         Ok(())
+    }
+
+    async fn next_hash(
+        &mut self,
+        pending: &mut JoinSet<HashResult>,
+        progress: &mut mpsc::UnboundedReceiver<usize>,
+        publish: &mut (impl FnMut(ContentStage, Sample) + Send),
+    ) -> Option<Result<HashResult, tokio::task::JoinError>> {
+        loop {
+            tokio::select! {
+                Some(count) = progress.recv() => {
+                    self.publish_resolved(count, publish);
+                }
+                result = pending.join_next() => return result,
+            }
+        }
+    }
+
+    fn publish_resolved(&mut self, count: usize, publish: &mut impl FnMut(ContentStage, Sample)) {
+        self.resolved += count;
+        publish(ContentStage::Resolving, self.sample());
+    }
+
+    fn send_cached(&self, send: &mpsc::UnboundedSender<Sha1>) {
+        for sha1 in self
+            .files
+            .values()
+            .filter(|file| !file.verify)
+            .filter_map(|file| file.sha1.as_ref())
+        {
+            let _ = send.send(sha1.clone());
+        }
     }
 
     fn sample_if_due(&self, last: &mut Instant, publish: &mut impl FnMut(ContentStage, Sample)) {
@@ -154,7 +221,12 @@ impl Inventory {
         }
     }
 
-    fn record(&mut self, path: &ContentPath, hashed: Option<HashedFile>) {
+    fn record(
+        &mut self,
+        path: &ContentPath,
+        hashed: Option<HashedFile>,
+        send: &mpsc::UnboundedSender<Sha1>,
+    ) {
         let Some(hashed) = hashed else {
             return;
         };
@@ -170,6 +242,7 @@ impl Inventory {
                 size: hashed.size,
                 mtime_ns,
             });
+        let _ = send.send(hashed.sha1.clone());
         file.sha1 = Some(hashed.sha1);
         self.reverified |= std::mem::take(&mut file.verify);
         self.hashed += 1;
@@ -183,26 +256,36 @@ impl Inventory {
                 ContentEntry::local(path.as_str(), file.size, file.sha1.clone(), self.update)
             })
             .collect();
-        Some((entries, self.hashed))
+        Some((entries, self.hashed, self.resolved))
     }
 
-    fn save(self, instance: &ContentInstance) -> Result<(), ContentError> {
+    fn stage_cache(&mut self) -> CacheWrite {
         let rows = self
             .files
-            .into_iter()
+            .iter()
             .filter_map(|(path, file)| {
                 let stamp = file.stamp?;
-                let sha1 = file.sha1.filter(|_| !file.verify);
-                Some((path, CacheRow { stamp, sha1 }))
+                let sha1 = file.sha1.clone().filter(|_| !file.verify);
+                Some((path.clone(), CacheRow { stamp, sha1 }))
             })
             .collect();
+        CacheWrite {
+            cache: std::mem::take(&mut self.cache),
+            rows,
+            reverified: self.reverified,
+        }
+    }
+}
+
+impl CacheWrite {
+    fn save(self, instance: &ContentInstance) -> Result<(), ContentError> {
         let directory = instance.directory();
         let _lock = Document::try_lock_profile(directory).map_err(cache_lock_error)?;
         read_profile(instance)?;
         let written_at = unix_nanos(SystemTime::now())
             .ok_or_else(|| io::Error::other("clock outside content cache range"))?;
         self.cache
-            .save(directory, &rows, written_at, self.reverified)?;
+            .save(directory, &self.rows, written_at, self.reverified)?;
         Ok(())
     }
 }
@@ -226,8 +309,10 @@ fn scan_file(resource: Resource) -> Option<ScanFile> {
     ))
 }
 
+type HashResult = (ContentPath, Option<HashedFile>);
+
 fn spawn_hash(
-    pending: &mut JoinSet<(ContentPath, Option<HashedFile>)>,
+    pending: &mut JoinSet<HashResult>,
     queue: &mut impl Iterator<Item = ContentPath>,
     directory: &Path,
     stop: &CancellationToken,

@@ -11,6 +11,7 @@ use std::sync::{
 use std::time::Duration;
 
 use axlauncher_event::{EventBus, EventScope, ReserveError};
+use axlauncher_storage::DataDir;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -54,11 +55,11 @@ pub(super) struct Slot {
 impl Slot {
     fn apply_sample(
         &self,
-        update: Option<(Vec<super::ContentEntry>, usize)>,
+        update: Option<(Vec<super::ContentEntry>, usize, usize)>,
         revision: u64,
-    ) -> (usize, usize) {
-        let Some((entries, hashed)) = update else {
-            return (0, 0);
+    ) -> (usize, usize, usize) {
+        let Some((entries, hashed, resolved)) = update else {
+            return (0, 0, 0);
         };
         let files = entries.len();
         self.publish(ContentList {
@@ -66,7 +67,7 @@ impl Slot {
             refresh: Some(self.ticket()),
             revision,
         });
-        (files, hashed)
+        (files, hashed, resolved)
     }
 
     pub(super) fn ticket(&self) -> RefreshTicket {
@@ -151,6 +152,7 @@ impl ContentTasks {
     pub(super) fn refresh(
         self: &Arc<Self>,
         bus: &EventBus,
+        data: &DataDir,
         instance: &ContentInstance,
         mode: RefreshMode,
     ) -> Result<RefreshTicket, RefreshError> {
@@ -190,6 +192,7 @@ impl ContentTasks {
         );
         let job = Job {
             tasks: Arc::clone(self),
+            data: data.clone(),
             instance: instance.clone(),
             slot,
             observe: ContentObservation::new(bus.clone(), scope, terminal),
@@ -275,6 +278,7 @@ impl Drop for FolderRelease<'_> {
 
 struct Job {
     tasks: Arc<ContentTasks>,
+    data: DataDir,
     instance: ContentInstance,
     slot: Arc<Slot>,
     observe: ContentObservation,
@@ -285,6 +289,7 @@ impl Job {
         self.observe.progress(
             super::ContentStage::Queued,
             self.tasks.next_revision(),
+            0,
             0,
             0,
         );
@@ -309,11 +314,17 @@ impl Job {
         let tasks = &self.tasks;
         let slot = &self.slot;
         let observe = &mut self.observe;
-        let outcome = round::run(&self.instance, slot.stop(), mode, |stage, update| {
-            let revision = tasks.next_revision();
-            let (files, hashed) = slot.apply_sample(update, revision);
-            observe.progress(stage, revision, files, hashed);
-        })
+        let outcome = round::run(
+            &self.data,
+            &self.instance,
+            slot.stop(),
+            mode,
+            |stage, update| {
+                let revision = tasks.next_revision();
+                let (files, hashed, resolved) = slot.apply_sample(update, revision);
+                observe.progress(stage, revision, files, hashed, resolved);
+            },
+        )
         .await;
         observe.settle_progress().await;
         outcome

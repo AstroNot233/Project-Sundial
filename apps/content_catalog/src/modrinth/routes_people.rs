@@ -37,7 +37,7 @@ pub(super) fn select(origin: &Url, operation: &Operation) -> Selection {
             ["v2", "team", id.as_str(), "members"],
             Members
         )),
-        Operation::Teams(ids) => batch(origin, &["v2", "teams"], ids, |body| {
+        Operation::Teams(ids) => batch(origin, &["v3", "teams"], ids, |body| {
             parse(body).map(Payload::Teams)
         }),
         _ => return groups(origin, operation),

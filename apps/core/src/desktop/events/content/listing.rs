@@ -1,15 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::Cache;
+use axlauncher_content_index::{Cache, ContentIndex, Description, ProjectRecord, VersionRecord};
 use axlauncher_state::profile::{self, Profile, ResourceKind};
+use axlauncher_storage::DataDir;
 
-use super::{ContentError, ContentInstance, RefreshTicket, Sha1};
+use super::{ContentError, ContentInstance, Platform, RefreshTicket, Sha1};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentState {
     Unhashed,
     Unresolved,
+    Unmatched,
+    Identified(Platform),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +29,10 @@ pub struct ContentEntry {
     pub sha1: Option<Sha1>,
     pub state: ContentState,
     pub update: UpdateState,
+    pub project: Option<ProjectRecord>,
+    pub version: Option<VersionRecord>,
+    pub latest: Option<VersionRecord>,
+    pub project_stale: bool,
 }
 
 impl ContentEntry {
@@ -49,6 +56,42 @@ impl ContentEntry {
             sha1,
             state,
             update,
+            project: None,
+            version: None,
+            latest: None,
+            project_stale: false,
+        }
+    }
+
+    fn identify(&mut self, description: Description) {
+        if let Some(platform) = description.platform {
+            self.state = ContentState::Identified(platform);
+        } else if description.unmatched {
+            self.state = ContentState::Unmatched;
+        }
+        self.version = description.installed;
+        self.project = description.project;
+        self.latest = description.latest;
+        self.project_stale = description.project_stale;
+    }
+
+    fn read_metadata(entries: &mut [Self], index: &ContentIndex) {
+        let hashes: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| entry.sha1.clone())
+            .collect();
+        if hashes.is_empty() {
+            return;
+        }
+        let Ok(metadata) = index.describe(&hashes, None) else {
+            return;
+        };
+        for (entry, description) in entries
+            .iter_mut()
+            .filter(|entry| entry.sha1.is_some())
+            .zip(metadata)
+        {
+            entry.identify(description);
         }
     }
 }
@@ -58,6 +101,11 @@ pub struct ContentList {
     pub entries: Vec<ContentEntry>,
     pub refresh: Option<RefreshTicket>,
     pub revision: u64,
+}
+
+pub(super) fn with_metadata(mut list: ContentList, data: &DataDir) -> ContentList {
+    ContentEntry::read_metadata(&mut list.entries, &ContentIndex::new(data));
+    list
 }
 
 pub(super) fn cached_entries(

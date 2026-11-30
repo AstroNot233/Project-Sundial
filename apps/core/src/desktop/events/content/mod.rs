@@ -15,12 +15,15 @@ use tokio::runtime::{Builder, Runtime};
 
 use super::DesktopEvents;
 
+mod batches;
 mod listing;
+mod modrinth;
 mod observe;
+mod remote;
 mod round;
 mod tasks;
 
-pub use axlauncher_content_index::Sha1;
+pub use axlauncher_content_index::{Platform, ProjectRef, Sha1, VersionRef};
 pub use listing::{ContentEntry, ContentList, ContentState, UpdateState};
 pub use observe::{
     ContentRefreshEvent, ContentRefreshTerminal, ContentStage, RefreshOutcome, RemoteCoverage,
@@ -143,7 +146,7 @@ impl DesktopContent {
         if !instance.belongs_to(&self.data) {
             return Err(RefreshError::InstanceChanged);
         }
-        self.tasks.refresh(&self.bus, instance, mode)
+        self.tasks.refresh(&self.bus, &self.data, instance, mode)
     }
 
     /// The running snapshot or persisted inventory, read without remote requests.
@@ -152,10 +155,15 @@ impl DesktopContent {
             return Err(ContentError::InstanceChanged);
         }
         let tasks = Arc::clone(&self.tasks);
+        let data = self.data.clone();
         let instance = instance.clone();
         runtime()
             .ok_or(ContentError::Runtime)?
-            .spawn_blocking(move || tasks.list(&instance))
+            .spawn_blocking(move || {
+                tasks
+                    .list(&instance)
+                    .map(|list| listing::with_metadata(list, &data))
+            })
             .await
             .map_err(|_| ContentError::Runtime)?
     }

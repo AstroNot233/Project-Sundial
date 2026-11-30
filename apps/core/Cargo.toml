@@ -38,6 +38,7 @@ axlauncher_telemetry = { workspace = true }
 axlauncher_worker = { workspace = true }
 hex = { workspace = true }
 thiserror = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tokio-util = { workspace = true }
 url = { workspace = true }

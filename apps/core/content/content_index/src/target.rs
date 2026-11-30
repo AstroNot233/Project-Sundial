@@ -30,6 +30,10 @@ macro_rules! reference {
                 &self.0
             }
 
+            pub fn id(&self) -> &str {
+                self.0.split_once(':').map_or(self.as_str(), |(_, id)| id)
+            }
+
             pub(crate) fn stored(value: String) -> Self {
                 Self(value)
             }

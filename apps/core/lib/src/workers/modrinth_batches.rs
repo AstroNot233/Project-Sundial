@@ -2,12 +2,25 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_spi::modrinth::{
     Batch, BulkUpdate, CatalogError, HashAlgorithm, HashBatch, IndividualUpdate, IndividualUpdates,
-    Project, ProjectKey, UpdateFilters, Version, VersionId,
+    Member, Organization, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionId,
 };
 
 use super::DesktopModrinth;
 
 impl DesktopModrinth {
+    pub async fn teams_batched(&self, ids: &[TeamId]) -> Result<Vec<Vec<Member>>, CatalogError> {
+        let _lease = self.hold();
+        collect_batches(ids, async |batch| self.teams(batch).await).await
+    }
+
+    pub async fn get_organizations_batched(
+        &self,
+        keys: &[ProjectKey],
+    ) -> Result<Vec<Organization>, CatalogError> {
+        let _lease = self.hold();
+        collect_batches(keys, async |batch| self.get_organizations(batch).await).await
+    }
+
     /// Project details for an arbitrarily sized list of IDs or slugs.
     pub async fn get_projects_batched(
         &self,

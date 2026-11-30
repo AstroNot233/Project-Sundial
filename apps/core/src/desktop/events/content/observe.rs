@@ -33,7 +33,10 @@ pub struct ContentRefreshEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteCoverage {
+    Modrinth,
     Offline,
+    RateLimited { retry_after_seconds: u32 },
+    IndexUnavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +91,7 @@ impl ContentObservation {
         revision: u64,
         files: usize,
         hashed: usize,
+        resolved: usize,
     ) {
         self.revision = revision;
         let terminal = self
@@ -103,7 +107,7 @@ impl ContentObservation {
                 stage,
                 files,
                 hashed,
-                resolved: 0,
+                resolved,
                 revision,
             },
         );
