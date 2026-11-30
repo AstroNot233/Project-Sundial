@@ -2,26 +2,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::path::Path;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
-use axlauncher_network_spi::{ByteRange, DownloadBody, Network, ResponseRange};
+use axlauncher_network_spi::{ByteRange, Network};
 use axlauncher_storage::AtomicFile;
-use futures::{StreamExt, future::Either, stream::FuturesUnordered};
-use tokio::sync::watch;
 
 use crate::retry::WaitBudget;
-use crate::transfer::{
-    Connection, CopyResult, RangeValidator, SegmentActivity, Transfer, TransferError,
-};
-use crate::weighted::{MIN_RANGE_BYTES, range_width};
+use crate::stage::Stage;
+use crate::transfer::{RangeValidator, Transfer, TransferError};
 
+mod download;
 mod schedule;
-use schedule::{Schedule, Work};
+mod segments;
 
-const MIN_SEGMENT: u64 = 256 * 1024;
-const INITIAL_SEGMENT: u64 = 8 * 1024 * 1024;
+use download::RangePolicy;
+use schedule::Schedule;
 
+pub(crate) const MIN_RANGE_BYTES: u64 = 16 * 1024;
 const RANGE_THRESHOLD: u64 = 4 * 1024 * 1024;
 const PROBE: ByteRange = ByteRange { start: 0, end: 1 };
 
@@ -37,6 +33,7 @@ pub(crate) enum TransferMode {
 pub(crate) struct FileTransfer<'a, 'resources, Net> {
     pub(crate) transfer: &'a Transfer<'resources, Net>,
     pub(crate) parallelism: usize,
+    pub(crate) min_split: u64,
     pub(crate) has_digest: bool,
     pub(crate) probe_unknown: bool,
 }
@@ -50,23 +47,26 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
         mode: &mut TransferMode,
         wait: &mut WaitBudget,
     ) -> Result<(), TransferError> {
-        let stage = Mutex::new(staging);
+        let stage = Stage::new(staging)?;
         if matches!(mode, TransferMode::Whole) {
             return self.transfer.open_whole(&stage, self.is_recovery()).await;
         }
         let attempt = self.run_ranges(size, &stage, mode, wait).await;
+        stage.drain().await;
+        drop(stage);
         if !matches!(attempt, Err(TransferError::RangeUnavailable)) {
             return attempt;
         }
         *mode = TransferMode::Whole;
-        **stage.lock().expect("staged download lock") = AtomicFile::new(destination)?;
+        *staging = Stage::create(destination).await?;
+        let stage = Stage::new(staging)?;
         self.transfer.open_whole(&stage, false).await
     }
 
     async fn run_ranges(
         &self,
         size: Option<u64>,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         mode: &mut TransferMode,
         wait: &mut WaitBudget,
     ) -> Result<(), TransferError> {
@@ -95,7 +95,7 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
 
     async fn probe(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         mode: &mut TransferMode,
         wait: &mut WaitBudget,
     ) -> Result<(), TransferError> {
@@ -121,18 +121,19 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
 
     async fn ranged(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         total: u64,
         mode: &mut TransferMode,
         wait: &mut WaitBudget,
         recovery: bool,
     ) -> Result<(), TransferError> {
-        let (width, chunk, minimum) = self.range_plan(total);
         if let Some(share) = self.transfer.share {
             share.set_remaining(Some(total));
         }
-        let end = total.min(chunk);
-        let interval = ByteRange { start: 0, end };
+        let interval = ByteRange {
+            start: 0,
+            end: total,
+        };
         let connection = self
             .transfer
             .open_for_range(interval, None, recovery, None)
@@ -148,16 +149,14 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
         {
             return Err(TransferError::RangeUnavailable);
         }
-        let source = RangeSource {
-            total,
-            width,
-            chunk,
-            minimum,
-            validator,
+        let source = RangeSource { total, validator };
+        let mut progress = RangeProgress {
+            source,
+            work: Schedule::default(),
         };
-        let mut progress = RangeProgress::new(source, interval.end);
-        let result = download(
+        let result = download::download(
             self.transfer,
+            self.range_policy(),
             stage,
             &mut progress,
             Some((interval, connection)),
@@ -172,14 +171,22 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
 
     async fn continue_ranges(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         progress: &mut RangeProgress,
         wait: &mut WaitBudget,
     ) -> Result<(), TransferError> {
         if let Some(share) = self.transfer.share {
             share.set_remaining(Some(progress.work.unwritten()));
         }
-        download::<Net, Option<bytes::Bytes>>(self.transfer, stage, progress, None, wait).await
+        download::download::<Net, Option<bytes::Bytes>>(
+            self.transfer,
+            self.range_policy(),
+            stage,
+            progress,
+            None,
+            wait,
+        )
+        .await
     }
 
     fn is_recovery(&self) -> bool {
@@ -194,157 +201,22 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
         }
     }
 
-    fn range_plan(&self, total: u64) -> (usize, u64, u64) {
-        let limit = self.parallelism;
-        let http1 = self.transfer.share.is_some();
-        let width = if http1 {
-            range_width(total, limit)
-        } else {
-            limit
-        };
-        let chunk = match (width, http1) {
-            (1, _) => total,
-            (_, true) => total.div_ceil(width as u64).min(INITIAL_SEGMENT),
-            (_, false) => INITIAL_SEGMENT,
-        };
-        let minimum = if http1 { MIN_RANGE_BYTES } else { MIN_SEGMENT };
-        (width, chunk, minimum)
+    fn range_policy(&self) -> RangePolicy {
+        RangePolicy {
+            parallelism: self.parallelism,
+            min_split: self.min_split,
+        }
     }
 }
 
 struct RangeSource {
     total: u64,
-    width: usize,
-    chunk: u64,
-    minimum: u64,
     validator: Option<RangeValidator>,
 }
 
 pub(crate) struct RangeProgress {
     source: RangeSource,
     work: Schedule,
-}
-
-impl RangeProgress {
-    fn new(source: RangeSource, first_end: u64) -> Self {
-        let work = Schedule::new(first_end, source.total, source.chunk, source.minimum);
-        Self { source, work }
-    }
-}
-
-async fn download<Net: Network, Body: DownloadBody>(
-    transfer: &Transfer<'_, Net>,
-    stage: &Mutex<&mut AtomicFile>,
-    progress: &mut RangeProgress,
-    initial: Option<(ByteRange, Connection<'_, Body>)>,
-    wait: &mut WaitBudget,
-) -> Result<(), TransferError> {
-    let RangeProgress { source, work } = progress;
-    let mut active = FuturesUnordered::new();
-    let (pause, paused) = watch::channel(None);
-    if let Some((interval, connection)) = initial {
-        active.push(run(
-            transfer,
-            stage,
-            Work::fresh(interval),
-            source,
-            Some(connection),
-            paused.clone(),
-        ));
-    }
-    let mut demand = source.width;
-    let mut cooldown = None;
-    loop {
-        if cooldown.is_none() {
-            active.extend(
-                (active.len()..source.width)
-                    .map_while(|_| work.next())
-                    .map(|next| run(transfer, stage, next, source, None, paused.clone())),
-            );
-        }
-        update_demand(transfer, &mut demand, active.len());
-        if active.is_empty()
-            && let Some(error) = cooldown.take()
-        {
-            return Err(error);
-        }
-        if active.is_empty() && !work.wait_next(wait).await? {
-            return Ok(());
-        }
-        if active.is_empty() {
-            continue;
-        }
-        let delay = (cooldown.is_none() && active.len() < source.width)
-            .then(|| work.next_delay())
-            .flatten();
-        let Some((item, result, elapsed)) = complete_or_wake(&mut active, delay, wait).await else {
-            continue;
-        };
-        let written = work.completed(transfer.attempts, item, result, elapsed, &mut cooldown)?;
-        if let Some(status) = cooldown.as_ref().and_then(TransferError::throttle_status) {
-            pause.send_if_modified(|current| current.replace(status).is_none());
-        }
-        if let Some(share) = transfer.share {
-            share.record_written(written);
-        }
-    }
-}
-
-fn update_demand(transfer: &Transfer<'_, impl Network>, demand: &mut usize, active: usize) {
-    if let Some(share) = transfer.share
-        && *demand != active
-    {
-        *demand = active;
-        share.set_width(active);
-    }
-}
-
-async fn complete_or_wake<T>(
-    active: &mut (impl futures::Stream<Item = T> + Unpin),
-    delay: Option<Duration>,
-    wait: &mut WaitBudget,
-) -> Option<T> {
-    let Some(delay) = delay.filter(|&delay| wait.allows(delay)) else {
-        return active.next().await;
-    };
-    let started = tokio::time::Instant::now();
-    let timer = std::pin::pin!(tokio::time::sleep(delay));
-    let completed = match futures::future::select(active.next(), timer).await {
-        Either::Left((completed, _)) => completed,
-        Either::Right(_) => None,
-    };
-    wait.charge(started);
-    completed
-}
-
-async fn run<Net: Network>(
-    transfer: &Transfer<'_, Net>,
-    stage: &Mutex<&mut AtomicFile>,
-    work: Work,
-    source: &RangeSource,
-    initial: Option<Connection<'_, impl DownloadBody>>,
-    mut pause: watch::Receiver<Option<u16>>,
-) -> (Work, CopyResult, Duration) {
-    let start = Instant::now();
-    let interval = work.interval();
-    let activity = SegmentActivity::new(interval.start, initial.is_some());
-    let copying = transfer.segment(
-        stage,
-        ResponseRange {
-            interval,
-            total: source.total,
-        },
-        source.validator.as_ref(),
-        work.is_recovery(),
-        &activity,
-        initial,
-    );
-    let result = tokio::select! {
-        biased;
-        status = pause.wait_for(Option::is_some) => activity.paused(status.expect("active range schedule").expect("cooldown status")),
-        result = copying => result,
-    };
-    (work, result, start.elapsed())
 }
 
 fn restore_mode(

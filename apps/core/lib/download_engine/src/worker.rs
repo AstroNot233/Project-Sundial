@@ -2,12 +2,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use axlauncher_download_spi::FileDownloader;
+use axlauncher_download_spi::DownloadFailure;
 use axlauncher_network::ReqwestNetwork;
 use axlauncher_worker::downloads::{Reply, Route, Transfer};
 use axlauncher_worker::{Cancellation, Responder, serve};
 
-use crate::{Direct, DownloadEngine};
+use crate::{DownloadEngine, verify::extra_digest};
 
 const STATS_INTERVAL: Duration = Duration::from_millis(150);
 const ROUTE_CACHE_LIMIT: usize = 8;
@@ -39,26 +39,33 @@ impl Downloads {
             return Err("Download cancelled.".into());
         }
         let network = self.network(transfer.route())?;
-        let direct = Direct(&network);
         let file = transfer.file();
         let sources = file.sources();
-        let operation = direct.download(file.job(&sources), file.digest());
-        let result = self.run(operation, reply, cancel).await;
-        reply.status(DownloadEngine::shared().stats());
-        result
+        let verify = file.digest().map(extra_digest);
+        let operation = DownloadEngine::shared().download_job(
+            &network,
+            file.job(&sources),
+            verify.as_ref(),
+            cancel.cancelled(),
+            || cancel.begin_commit(),
+        );
+        let result = self.run(operation, reply).await;
+        reply.status(Reply::Stats(DownloadEngine::shared().stats()));
+        if matches!(&result, Err(DownloadFailure::NotFound(_))) {
+            reply.send(Reply::NotFound)?;
+        }
+        result.map_err(|error| error.to_string())
     }
 
     async fn run(
         &self,
-        operation: impl Future<Output = Result<(), String>>,
+        operation: impl Future<Output = Result<(), DownloadFailure>>,
         reply: Responder<Reply>,
-        cancel: Cancellation,
-    ) -> Result<(), String> {
+    ) -> Result<(), DownloadFailure> {
         let mut operation = std::pin::pin!(operation);
         loop {
             tokio::select! {
                 biased;
-                () = cancel.cancelled() => return Err("Download cancelled.".into()),
                 result = &mut operation => return result,
                 () = tokio::time::sleep(STATS_INTERVAL) => self.sample(reply),
             }
@@ -73,7 +80,7 @@ impl Downloads {
             .is_none_or(|last| now.duration_since(last) >= STATS_INTERVAL)
         {
             self.last_stats.set(Some(now));
-            reply.status(DownloadEngine::shared().stats());
+            reply.status(Reply::Stats(DownloadEngine::shared().stats()));
         }
     }
 

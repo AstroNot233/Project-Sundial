@@ -25,7 +25,8 @@ use axlauncher_network_spi::FetchError;
 
 mod loader;
 pub use loader::{
-    LoaderError, LoaderFile, LoaderKind, LoaderProfile, LoaderRequest, LoaderVersion, ModLoader,
+    LoaderError, LoaderFile, LoaderInstaller, LoaderKind, LoaderProfile, LoaderRequest,
+    LoaderResolution, LoaderVersion, ModLoader,
 };
 
 /// Reads and writes bytes under the launcher's data directory.

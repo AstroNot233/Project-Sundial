@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::fmt;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
@@ -188,13 +189,42 @@ impl PackOrigins {
     }
 }
 
+/// Failure details needed by callers choosing whether to try another artifact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DownloadFailure {
+    NotFound(String),
+    Other(String),
+}
+
+impl From<String> for DownloadFailure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for DownloadFailure {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl fmt::Display for DownloadFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound(message) | Self::Other(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for DownloadFailure {}
+
 /// Promotes a file only after it passes the requested integrity checks.
 pub trait FileDownloader {
     fn download(
         &self,
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
-    ) -> impl Future<Output = Result<(), String>>;
+    ) -> impl Future<Output = Result<(), DownloadFailure>>;
 
     /// Reports file outcomes in completion order. Dropping the stream cancels unfinished work.
     fn batch<'a>(
@@ -230,7 +260,8 @@ pub fn batch<'a>(
                     },
                     None,
                 )
-                .await;
+                .await
+                .map_err(|error| error.to_string());
             DownloadOutcome {
                 path: file.path.clone(),
                 result,

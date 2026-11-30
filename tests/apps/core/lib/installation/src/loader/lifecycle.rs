@@ -7,7 +7,8 @@ use axlauncher_install::loader::check_files;
 use axlauncher_launch::Target;
 use axlauncher_network_spi::{FetchError, Network};
 use axlauncher_spi::{
-    Java, JavaMode, LoaderError, LoaderFile, LoaderKind, LoaderRequest, LoaderVersion, ModLoader,
+    Java, JavaMode, LoaderError, LoaderFile, LoaderKind, LoaderRequest, LoaderResolution,
+    LoaderVersion, ModLoader,
 };
 use axlauncher_storage::{CURSEFORGE_API_KEY, GameAccess};
 
@@ -127,8 +128,12 @@ impl ModLoader for Fixture {
     async fn versions(&self, _: &str) -> Result<Vec<LoaderVersion>, LoaderError> {
         unreachable!()
     }
-    async fn profile(&self, _: LoaderRequest) -> Result<LoaderProfile, LoaderError> {
-        Ok(self.profile.clone())
+    async fn resolve(&self, _: LoaderRequest) -> Result<LoaderResolution, LoaderError> {
+        Ok(LoaderResolution::Profile(self.profile.clone()))
+    }
+
+    fn installer_profile(&self, _: &[u8], _: &str) -> Result<LoaderProfile, LoaderError> {
+        unreachable!()
     }
 }
 

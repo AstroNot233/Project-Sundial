@@ -3,9 +3,8 @@
 
 //! Reading a loader's installer archive.
 //!
-//! Forge and NeoForge ship an installer jar rather than a metadata service
-//! answer. The jar holds what a launcher needs to turn it into a version
-//! profile:
+//! Installation downloads the Forge or NeoForge installer and passes its bytes
+//! to the provider. The archive supplies the files for the version profile:
 //!
 //! - `version.json`: the profile itself, inheriting from the vanilla version;
 //! - `install_profile.json`: the processors that patch the client jar, the
@@ -26,7 +25,6 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 
 use axlauncher_domain::maven;
-use axlauncher_network_spi::{FetchKind, Network};
 use axlauncher_spi::{LoaderError, LoaderFile, LoaderKind, LoaderProfile};
 use serde_json::{Map, Value};
 
@@ -48,23 +46,6 @@ const EMBEDDED_GROUP: &str = "axlauncher.embedded";
 const CLIENT: &str = "client";
 const MAX_INSTALLER_CONTENTS: u64 = 256 * 1024 * 1024;
 const MAX_INSTALLER_ENTRY: u64 = 64 * 1024 * 1024;
-
-pub(crate) async fn fetch(
-    network: &impl Network,
-    kind: LoaderKind,
-    url: &str,
-    game_version: &str,
-) -> Result<LoaderProfile, LoaderError> {
-    network
-        .fetch_with(url, FetchKind::UnverifiedFile, |response| {
-            let bytes = response.map_err(|source| LoaderError::Unavailable {
-                loader: kind,
-                source,
-            })?;
-            parse(kind, &bytes, game_version)
-        })
-        .await
-}
 
 /// Reads `bytes` as an installer and returns the profile it describes.
 pub(crate) fn parse(

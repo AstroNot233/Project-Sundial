@@ -175,3 +175,81 @@ fn minecraft_1_20_1_only_uses_its_own_maven_repository() {
     let listed = block_on(NeoForgeApi::new(network).versions("1.20.1")).unwrap();
     assert_eq!(listed[0].version, "1.20.1-47.1.5");
 }
+
+const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+
+#[test]
+fn pinned_builds_use_published_checksums_without_a_listing() {
+    for (game, requested, repository, artifact, coordinate) in [
+        ("1.20.2", "20.2.93", MAVEN, "neoforge", "20.2.93"),
+        ("1.20.1", "47.1.5", LEGACY_MAVEN, "forge", "1.20.1-47.1.5"),
+    ] {
+        let filename = format!("{artifact}-{coordinate}-installer.jar");
+        let url = format!("{repository}/{coordinate}/{filename}");
+        let network = FakeNetwork {
+            responses: BTreeMap::from([(format!("{url}.sha1"), Ok(SHA1.as_bytes().to_vec()))]),
+        };
+        let installer = resolve_installer(network, game, requested).unwrap();
+        assert_eq!(installer.url, url);
+        assert_eq!(installer.sha1.as_deref(), Some(SHA1));
+        assert_eq!(
+            installer.path,
+            format!("net/neoforged/{artifact}/{coordinate}/{filename}")
+        );
+    }
+}
+
+#[test]
+fn a_missing_pinned_checksum_falls_back_to_the_listing() {
+    let installer = resolve_without_checksum("20.2.93").unwrap();
+    assert_eq!(
+        installer.url,
+        format!("{MAVEN}/20.2.93/neoforge-20.2.93-installer.jar")
+    );
+    assert_eq!(installer.sha1, None);
+    assert!(
+        matches!(resolve_without_checksum("20.2.92"), Err(LoaderError::UnknownVersion { version, .. }) if version == "20.2.92")
+    );
+}
+
+fn resolve_without_checksum(
+    requested: &str,
+) -> Result<axlauncher_spi::LoaderInstaller, LoaderError> {
+    let sidecar = format!("{MAVEN}/{requested}/neoforge-{requested}-installer.jar.sha1");
+    let network = FakeNetwork {
+        responses: BTreeMap::from([
+            (
+                format!("{MAVEN}/maven-metadata.xml"),
+                Ok(METADATA.as_bytes().to_vec()),
+            ),
+            (
+                sidecar,
+                Err(FetchError::Rejected {
+                    status: 404,
+                    body: Vec::new(),
+                }),
+            ),
+        ]),
+    };
+    resolve_installer(network, "1.20.2", requested)
+}
+
+fn resolve_installer(
+    network: FakeNetwork,
+    game: &str,
+    requested: &str,
+) -> Result<axlauncher_spi::LoaderInstaller, LoaderError> {
+    let api = NeoForgeApi::new(network);
+    let request = LoaderRequest {
+        game_version: game.into(),
+        loader_version: Some(requested.into()),
+    };
+    let LoaderResolution::Installer {
+        primary: installer,
+        alternate: None,
+    } = block_on(api.resolve(request))?
+    else {
+        panic!("expected an installer")
+    };
+    Ok(installer)
+}

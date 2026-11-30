@@ -438,10 +438,7 @@ fn read_game_directory(
         return Err(PackError::Invalid(format!("{path} must be a directory")));
     }
     let files = archive::read_layer(archive, &prefix)?;
-    let exists = !files.is_empty()
-        || archive
-            .entries()
-            .any(|(entry, _)| entry.starts_with(&prefix));
+    let exists = !files.is_empty() || archive.entries_under(&prefix).next().is_some();
     Ok(exists.then_some(files))
 }
 

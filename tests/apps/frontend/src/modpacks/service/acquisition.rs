@@ -13,9 +13,11 @@ use axlauncher_core::state::profile::{Game, ProfileFolderName, StagedProfile, di
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_modpack::{InstallPlan, ModpackPlugin, PlanOptions};
 
-use super::{ManualFile, StagedPack, download_remaining, supply_manual_files, test_zip as zip};
+use super::{
+    ManualFile, PackState, StagedPack, download_remaining, supply_manual_files, test_zip as zip,
+};
 
-fn fixture(root: &Path, files: &[&str]) -> InstallPlan {
+fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
     let archive = root.join("fixture.mrpack");
     let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
     zip.start_file(
@@ -23,8 +25,8 @@ fn fixture(root: &Path, files: &[&str]) -> InstallPlan {
         zip::write::SimpleFileOptions::default(),
     )
     .unwrap();
-    let files = files.iter().map(|file| format!(r#"{{"path":"mods/{file}",
-        "fileSize":3,"downloads":["https://cdn.modrinth.com/data/{file}"],
+    let files = files.iter().map(|(file, size)| format!(r#"{{"path":"mods/{file}",
+        "fileSize":{size},"downloads":["https://cdn.modrinth.com/data/{file}"],
         "hashes":{{"sha1":"a9993e364706816aba3e25717850c26c9cd0d89d",
         "sha512":"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"}}}}"#)).collect::<Vec<_>>().join(",");
     write!(
@@ -46,7 +48,7 @@ fn fixture(root: &Path, files: &[&str]) -> InstallPlan {
 #[test]
 fn successive_manual_attempts_keep_the_staged_files_and_check_the_pinned_digest() {
     let temp = tempfile::tempdir().unwrap();
-    let plan = fixture(temp.path(), &["pending.jar"]);
+    let plan = fixture(temp.path(), &[("pending.jar", 3)]);
     let instances = temp.path().join("profiles");
     let staging = StagedProfile::new(&instances).unwrap();
     let kept = staging.directory().join("already-downloaded.jar");
@@ -143,7 +145,7 @@ impl Network for FileServer<'_> {
 #[test]
 fn retry_only_requests_failed_pack_downloads() {
     let temp = tempfile::tempdir().unwrap();
-    let plan = fixture(temp.path(), &["first.jar", "second.jar"]);
+    let plan = fixture(temp.path(), &[("first.jar", 3), ("second.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
     let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
     let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
@@ -177,4 +179,100 @@ fn retry_only_requests_failed_pack_downloads() {
     assert_eq!(retry.calls.into_inner(), ["first.jar"]);
     assert!(pack.remaining.is_empty());
     assert!(discover(data.path(DataPath::Profiles)).instances.is_empty());
+}
+
+#[test]
+fn downloads_largest_first_and_reports_processed_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let plan = fixture(
+        temp.path(),
+        &[
+            ("small.jar", 3),
+            ("largest.jar", u64::MAX),
+            ("medium.jar", 9),
+        ],
+    );
+    let data = DataDir::isolated(temp.path()).unwrap();
+    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let server = FileServer {
+        unreachable: Some("medium.jar"),
+        calls: RefCell::default(),
+    };
+    let states = RefCell::new(Vec::new());
+    let result = futures::executor::block_on(download_remaining(
+        &mut pack,
+        &axlauncher_download_engine::Direct(&server),
+        1,
+        &|state| {
+            states.borrow_mut().push(state);
+        },
+    ));
+    // A failed file still counts toward processed bytes.
+    assert!(result.is_err());
+    assert_eq!(
+        server.calls.into_inner(),
+        ["largest.jar", "medium.jar", "small.jar"]
+    );
+    let states = states.into_inner();
+    assert_eq!(states.len(), 4);
+    assert!(matches!(
+        states[0],
+        PackState::Downloading {
+            processed: 0,
+            total: 3,
+            done_bytes: 0,
+            total_bytes: u64::MAX
+        }
+    ));
+    assert!(matches!(
+        states[3],
+        PackState::Downloading {
+            processed: 3,
+            total: 3,
+            done_bytes: u64::MAX,
+            total_bytes: u64::MAX
+        }
+    ));
+}
+
+#[test]
+fn processed_bytes_include_failed_downloads_with_known_sizes() {
+    let temp = tempfile::tempdir().unwrap();
+    let plan = fixture(temp.path(), &[("failed.jar", 10), ("success.jar", 3)]);
+    let data = DataDir::isolated(temp.path()).unwrap();
+    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let server = FileServer {
+        unreachable: Some("failed.jar"),
+        calls: RefCell::default(),
+    };
+    let states = RefCell::new(Vec::new());
+    let result = futures::executor::block_on(download_remaining(
+        &mut pack,
+        &axlauncher_download_engine::Direct(&server),
+        1,
+        &|state| states.borrow_mut().push(state),
+    ));
+    assert!(result.is_err());
+    let states = states.into_inner();
+    assert!(matches!(
+        states[1],
+        PackState::Downloading {
+            processed: 1,
+            total: 2,
+            done_bytes: 10,
+            total_bytes: 13
+        }
+    ));
+    assert!(matches!(
+        states[2],
+        PackState::Downloading {
+            processed: 2,
+            total: 2,
+            done_bytes: 13,
+            total_bytes: 13
+        }
+    ));
+    assert_eq!(pack.remaining.len(), 1);
 }

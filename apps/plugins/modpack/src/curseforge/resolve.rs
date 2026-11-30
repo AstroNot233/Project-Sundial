@@ -22,15 +22,10 @@ pub(super) async fn downloads(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let files: BTreeMap<_, _> = catalog
-        .get_files(&file_ids)
-        .await?
-        .into_iter()
-        .map(|file| (file.id, file))
-        .collect();
-    let projects: BTreeMap<_, _> = catalog
-        .get_mods(&project_ids)
-        .await?
+    let (files, projects) =
+        futures::try_join!(catalog.get_files(&file_ids), catalog.get_mods(&project_ids))?;
+    let files = files.into_iter().map(|file| (file.id, file)).collect();
+    let projects = projects
         .into_iter()
         .map(|project| (project.id, project))
         .collect();

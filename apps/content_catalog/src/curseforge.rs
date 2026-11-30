@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use axlauncher_network_spi::auth::{ApiKey, AuthNetwork, Body, Request, TransportError};
 use axlauncher_spi::curseforge::MINECRAFT_GAME_ID;
+use futures::{StreamExt, TryStreamExt, stream};
 use serde::{Deserialize, de::DeserializeOwned};
 use url::Url;
 
@@ -28,6 +29,7 @@ const USER_AGENT: &str = concat!(
 );
 const FILE_BATCH_LIMIT: usize = 25;
 const MOD_BATCH_LIMIT: usize = 10;
+const BATCH_CONCURRENCY: usize = 4;
 const DEFAULT_RETRY_SECONDS: u32 = 60;
 const MAX_RETRY_SECONDS: u32 = 3600;
 
@@ -249,16 +251,25 @@ impl<N: AuthNetwork> Catalog<N> {
             return Err(CatalogError::InvalidRequest);
         }
         let url = endpoint(path);
-        let mut results = Vec::new();
-        for chunk in ids.chunks(limit) {
-            let body = Body::Json(serde_json::json!({ field: chunk }).to_string());
-            let items: Vec<T> = self.data(url.clone(), Some(body)).await?;
-            let items = (items.len() <= chunk.len())
-                .then_some(items)
-                .ok_or(CatalogError::InvalidResponse)?;
-            results.extend(items);
-        }
-        Ok(results)
+        let batches: Vec<Vec<T>> = stream::iter(ids.chunks(limit))
+            .map(|chunk| self.batch_chunk(&url, field, chunk))
+            .buffered(BATCH_CONCURRENCY)
+            .try_collect()
+            .await?;
+        Ok(batches.into_iter().flatten().collect())
+    }
+
+    async fn batch_chunk<T: DeserializeOwned>(
+        &self,
+        url: &Url,
+        field: &str,
+        chunk: &[u32],
+    ) -> Result<Vec<T>, CatalogError> {
+        let body = Body::Json(serde_json::json!({ field: chunk }).to_string());
+        let items: Vec<T> = self.data(url.clone(), Some(body)).await?;
+        (items.len() <= chunk.len())
+            .then_some(items)
+            .ok_or(CatalogError::InvalidResponse)
     }
 }
 

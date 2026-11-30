@@ -56,6 +56,8 @@ pub(super) enum PackState {
     Downloading {
         processed: usize,
         total: usize,
+        done_bytes: u64,
+        total_bytes: u64,
     },
     Supplying,
     ManualFiles,

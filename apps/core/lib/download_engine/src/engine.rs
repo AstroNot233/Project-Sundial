@@ -3,50 +3,32 @@
 
 use std::borrow::Cow;
 use std::fs::File;
+use std::future::pending;
 use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use axlauncher_download_spi::{DEFAULT_FILE_CONNECTIONS, TransferStats};
+use axlauncher_download_spi::{DownloadFailure, TransferStats};
 use axlauncher_network_spi::{DownloadProtocol, FetchError, Network};
 use axlauncher_storage::AtomicFile;
 use url::{Origin, Url};
 
+use crate::DownloadJob;
+use crate::blocking::{blocking, until_cancelled};
 use crate::ranges::{FileTransfer, TransferMode};
 use crate::resources::Quotas;
 use crate::retry::{Attempts, Delay, WaitBudget, cooldown_jitter};
+use crate::stage::Stage;
 use crate::transfer::{Transfer, TransferError, TransferResources};
 use crate::verify::{Verification, already_verified, has_digest, verify};
 use crate::weighted::WeightedConnections;
-use crate::{DEFAULT_CONCURRENCY, DownloadJob};
 
-const DEFAULT_BUFFER_BUDGET: NonZeroUsize = NonZeroUsize::new(16 * 1024 * 1024).unwrap();
-
-/// Limits shared by all transfers performed by one engine.
-#[derive(Debug, Clone, Copy)]
-pub struct DownloadPolicy {
-    pub connections: NonZeroUsize,
-    pub connections_per_host: NonZeroUsize,
-    pub connections_per_file: NonZeroUsize,
-    pub buffer_bytes: NonZeroUsize,
-    pub bytes_per_second: Option<NonZeroU64>,
-    pub protocol: DownloadProtocol,
-}
-
-impl Default for DownloadPolicy {
-    fn default() -> Self {
-        Self {
-            connections: NonZeroUsize::new(DEFAULT_CONCURRENCY).unwrap(),
-            connections_per_host: NonZeroUsize::MAX,
-            connections_per_file: NonZeroUsize::new(DEFAULT_FILE_CONNECTIONS).unwrap(),
-            buffer_bytes: DEFAULT_BUFFER_BUDGET,
-            bytes_per_second: None,
-            protocol: DownloadProtocol::default(),
-        }
-    }
-}
+mod policy;
+mod sources;
+pub use policy::DownloadPolicy;
+use sources::ordered_sources;
 
 /// The scheduler and shared resources for full and ranged file transfers.
 pub struct DownloadEngine {
@@ -74,7 +56,10 @@ impl DownloadEngine {
             ),
             hosts: Quotas::default(),
             destinations: Quotas::default(),
-            http1_connections: WeightedConnections::new(policy.connections.get()),
+            http1_connections: WeightedConnections::new(
+                policy.connections.get(),
+                policy.min_split.get(),
+            ),
             policy,
         }
     }
@@ -115,7 +100,9 @@ impl DownloadEngine {
         network: &impl Network,
         job: DownloadJob<'_>,
     ) -> Result<(), String> {
-        self.download_job(network, job, None).await
+        self.download_job(network, job, None, pending(), || true)
+            .await
+            .map_err(|error| error.to_string())
     }
 
     /// Applies additional integrity checks to cached files and each source before promotion.
@@ -128,25 +115,56 @@ impl DownloadEngine {
         verify: impl Fn(&mut File) -> io::Result<()> + Send + Sync + 'static,
     ) -> Result<(), String> {
         let verify: Verification = Arc::new(verify);
-        self.download_job(network, job, Some(&verify)).await
+        self.download_job(network, job, Some(&verify), pending(), || true)
+            .await
+            .map_err(|error| error.to_string())
     }
 
-    async fn download_job(
+    pub(crate) async fn download_job(
         &self,
         network: &impl Network,
         job: DownloadJob<'_>,
         verify: Option<&Verification>,
-    ) -> Result<(), String> {
+        cancelled: impl Future<Output = ()>,
+        begin_commit: impl FnOnce() -> bool,
+    ) -> Result<(), DownloadFailure> {
+        let mut cancelled = std::pin::pin!(cancelled);
         let path = std::path::absolute(job.destination).map_err(|error| error.to_string())?;
         let exclusive = self.destinations.for_key(path, NonZeroUsize::MIN);
-        let _lease = exclusive.acquire().await;
+        let lease = tokio::select! {
+            biased;
+            () = &mut cancelled => return Err(cancelled_error()),
+            lease = exclusive.acquire() => lease,
+        };
+        let staged = until_cancelled(self.prepare(network, job, verify), cancelled)
+            .await
+            .ok_or_else(cancelled_error)??;
+        if !begin_commit() {
+            return Err(cancelled_error());
+        }
+        let Some(staging) = staged else { return Ok(()) };
+        let destination = job.destination.to_owned();
+        blocking(move || {
+            let _lease = lease;
+            staging.commit(&destination)
+        })
+        .await
+        .map_err(|error| TransferError::Disk(error).to_string().into())
+    }
+
+    async fn prepare(
+        &self,
+        network: &impl Network,
+        job: DownloadJob<'_>,
+        verify: Option<&Verification>,
+    ) -> Result<Option<AtomicFile>, DownloadFailure> {
         if already_verified(job, verify)
             .await
             .map_err(|error| error.to_string())?
         {
-            return Ok(());
+            return Ok(None);
         }
-        self.try_sources(network, job, verify).await
+        self.try_sources(network, job, verify).await.map(Some)
     }
 
     async fn try_sources(
@@ -154,7 +172,7 @@ impl DownloadEngine {
         network: &impl Network,
         job: DownloadJob<'_>,
         verify: Option<&Verification>,
-    ) -> Result<(), String> {
+    ) -> Result<AtomicFile, DownloadFailure> {
         let mut sources: Vec<_> = ordered_sources(network, job.sources, has_digest(job, verify))
             .into_iter()
             .map(Source::new)
@@ -162,13 +180,13 @@ impl DownloadEngine {
         let mut wait = WaitBudget::default();
         while let Some(source) = self.ready_source(&mut sources, &mut wait).await {
             let error = match source.attempt(self, network, job, verify, &mut wait).await {
-                Ok(()) => return Ok(()),
-                Err(error @ TransferError::Disk(_)) => return Err(error.to_string()),
+                Ok(staging) => return Ok(staging),
+                Err(error @ TransferError::Disk(_)) => return Err(error.to_string().into()),
                 Err(error) => error,
             };
             source.failed(error);
         }
-        Err(source_failure(&sources))
+        Err(source_failure(&sources, job.sources))
     }
 
     async fn ready_source<'a, 'url>(
@@ -190,6 +208,10 @@ impl DownloadEngine {
             .filter_map(|(index, source)| Some((index, source.priority(&self.resources)?)))
             .min_by_key(|(_, priority)| (priority.delay, priority.used))
     }
+}
+
+fn cancelled_error() -> DownloadFailure {
+    "Download cancelled.".into()
 }
 
 #[derive(Clone, Copy)]
@@ -242,13 +264,12 @@ impl<'a> Source<'a> {
         job: DownloadJob<'_>,
         check: Option<&Verification>,
         wait: &mut WaitBudget,
-    ) -> Result<(), TransferError> {
+    ) -> Result<AtomicFile, TransferError> {
         let mut staging = self
             .receive(engine, network, job, has_digest(job, check), wait)
             .await?;
         self.verify_stage(&mut staging, job, check).await?;
-        staging.commit(job.destination)?;
-        Ok(())
+        Ok(staging)
     }
 
     async fn receive(
@@ -286,11 +307,12 @@ impl<'a> Source<'a> {
         };
         let mut staging = match self.staging.take() {
             Some(staging) => staging,
-            None => AtomicFile::new(job.destination)?,
+            None => Stage::create(job.destination).await?,
         };
         let result = FileTransfer {
             transfer: &transfer,
             parallelism: engine.policy.connections_per_file.get(),
+            min_split: engine.policy.min_split.get(),
             has_digest,
             probe_unknown: !job.batch,
         }
@@ -404,6 +426,16 @@ impl<'a> Source<'a> {
         })
     }
 
+    fn not_found(&self) -> bool {
+        matches!(
+            self.error,
+            Some(TransferError::Open(FetchError::Rejected {
+                status: 404,
+                ..
+            }))
+        )
+    }
+
     fn describe_failure(&self) -> String {
         let error = self.error.as_ref().expect("attempted source");
         let origin = self
@@ -424,43 +456,44 @@ impl<'a> Source<'a> {
     }
 }
 
-fn source_failure(sources: &[Source<'_>]) -> String {
-    sources
+fn source_failure(sources: &[Source<'_>], originals: &[&str]) -> DownloadFailure {
+    // A caller can explicitly list the same URL that the mirror policy supplies.
+    let is_original = |source: &Source<'_>| originals.contains(&source.url.as_ref());
+    let missing = sources
+        .iter()
+        .find(|source| is_original(source) && source.not_found());
+    if let Some(missing) = missing
+        && sources.iter().all(|source| {
+            source.not_found()
+                || (!is_original(source)
+                    && !source.integrity_retry_used
+                    && mirror_unavailable(source.error.as_ref()))
+        })
+    {
+        return DownloadFailure::NotFound(missing.describe_failure());
+    }
+    let Some(source) = sources
         .iter()
         .filter_map(|source| Some((source.failure_rank()?, source)))
         .max_by_key(|(rank, _)| *rank)
-        .map_or_else(
-            || "no download source supplied".into(),
-            |(_, source)| source.describe_failure(),
-        )
+        .map(|(_, source)| source)
+    else {
+        return "no download source supplied".into();
+    };
+    DownloadFailure::Other(source.describe_failure())
 }
 
-fn ordered_sources<'a>(
-    network: &impl Network,
-    originals: &[&'a str],
-    has_digest: bool,
-) -> Vec<Cow<'a, str>> {
-    let mut sources = Vec::with_capacity(originals.len());
-    let mut fallback = Vec::new();
-    for &original in originals {
-        if sources.contains(&Cow::Borrowed(original)) {
-            continue;
-        }
-        match network.download_mirror(original, has_digest) {
-            Some(mirror) if mirror.preferred => push_source(&mut sources, Cow::Owned(mirror.url)),
-            Some(mirror) => fallback.push(Cow::Owned(mirror.url)),
-            None => (),
-        }
-        push_source(&mut sources, Cow::Borrowed(original));
+fn mirror_unavailable(error: Option<&TransferError>) -> bool {
+    match error {
+        Some(
+            TransferError::RangeRecoveryExhausted(error) | TransferError::RangeWaitExceeded(error),
+        ) => mirror_unavailable(Some(error)),
+        Some(TransferError::CoolingDown(_) | TransferError::RetryWaitExceeded) => true,
+        Some(error) => error.retryable(),
+        None => false,
     }
-    for mirror in fallback {
-        push_source(&mut sources, mirror);
-    }
-    sources
 }
 
-fn push_source<'a>(sources: &mut Vec<Cow<'a, str>>, source: Cow<'a, str>) {
-    if !sources.contains(&source) {
-        sources.push(source);
-    }
-}
+#[cfg(all(test, feature = "worker"))]
+#[path = "../../../../../tests/apps/core/lib/download_engine/src/engine.rs"]
+mod tests;

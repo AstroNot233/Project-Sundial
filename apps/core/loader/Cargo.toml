@@ -6,7 +6,7 @@ name = "axlauncher_loader"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Mod loader providers: resolving a loader version into the version profile an install follows."
+description = "Mod loader catalogs, profile resolution and installer archive parsing."
 repository.workspace = true
 license.workspace = true
 

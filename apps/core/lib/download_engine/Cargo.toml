@@ -22,7 +22,7 @@ axlauncher_worker = { workspace = true, optional = true }
 bytes = { workspace = true }
 fastrand = { workspace = true }
 futures = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }
 url = { workspace = true }
 
 [dev-dependencies]

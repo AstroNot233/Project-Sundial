@@ -9,12 +9,13 @@ license.workspace = true
 
 # cargo-shear does not find dependencies in the mirrored tests/ tree.
 [package.metadata.cargo-shear]
-ignored = ["futures", "reqwest", "tokio"]
+ignored = ["reqwest", "tokio"]
 
 [dependencies]
 axlauncher_network = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 axlauncher_spi = { workspace = true }
+futures = { workspace = true }
 quick-xml = { workspace = true, features = ["serialize"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -22,7 +23,6 @@ time = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
-futures = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 

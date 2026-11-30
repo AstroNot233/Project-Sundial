@@ -242,21 +242,33 @@ impl Pack {
         options: PlanOptions,
         catalog: &impl ModpackCatalog,
     ) -> Result<InstallPlan, PackError> {
-        let mut downloads = match &self.files {
-            PackFiles::Modrinth(files) => files.plan(selected),
-            PackFiles::CurseForge(files) => files.plan(selected, options, catalog).await?,
+        let downloads = match &self.files {
+            PackFiles::Modrinth(files) => {
+                let mut downloads = files.plan(selected);
+                self.remove_overridden_downloads(&mut downloads);
+                downloads
+            }
+            PackFiles::CurseForge(files) => {
+                let mut downloads = files.plan(selected, options, catalog).await?;
+                self.check_curseforge_paths(&mut downloads)?;
+                downloads
+            }
             PackFiles::Bundled => PlannedDownloads {
                 files: Vec::new(),
                 origins: PackOrigins::None,
             },
         };
+        Ok(InstallPlan {
+            name: self.name.clone(),
+            game: self.game.clone(),
+            bundled: self.bundled.clone(),
+            downloads,
+        })
+    }
+
+    fn check_curseforge_paths(&self, downloads: &mut PlannedDownloads) -> Result<(), PackError> {
         paths::check_tree(downloads.files.iter().map(Download::path))?;
-        downloads.files.retain(|file| {
-            self.bundled
-                .entries
-                .binary_search_by(|(path, _)| path.as_str().cmp(file.path()))
-                .is_err()
-        });
+        self.remove_overridden_downloads(downloads);
         paths::check_tree(
             downloads
                 .files
@@ -264,12 +276,16 @@ impl Pack {
                 .map(Download::path)
                 .chain(self.bundled.entries.iter().map(|(path, _)| path.as_str())),
         )?;
-        Ok(InstallPlan {
-            name: self.name.clone(),
-            game: self.game.clone(),
-            bundled: self.bundled.clone(),
-            downloads,
-        })
+        Ok(())
+    }
+
+    fn remove_overridden_downloads(&self, downloads: &mut PlannedDownloads) {
+        downloads.files.retain(|file| {
+            self.bundled
+                .entries
+                .binary_search_by(|(path, _)| path.as_str().cmp(file.path()))
+                .is_err()
+        });
     }
 }
 
@@ -391,10 +407,6 @@ impl Download {
             .map_or(Ok(()), |digest| digest.verify(input))
     }
 }
-
-// Cargo Shear scans imports inside the crate but misses the mirrored tests.
-#[cfg(test)]
-use futures as test_futures;
 #[cfg(test)]
 use sha2 as test_sha2;
 #[cfg(test)]

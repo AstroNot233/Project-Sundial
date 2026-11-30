@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::io::{self, Seek};
 use std::path::{Path, PathBuf};
@@ -137,7 +138,7 @@ async fn download_remaining(
     concurrency: usize,
     report: &impl Fn(PackState),
 ) -> Result<(), String> {
-    let remaining = std::mem::take(&mut pack.remaining);
+    let mut remaining = std::mem::take(&mut pack.remaining);
     let total = remaining.len();
     let limit = if concurrency == 0 {
         DEFAULT_CONCURRENCY
@@ -146,13 +147,28 @@ async fn download_remaining(
     };
     let directory = pack.staging.directory();
     let files = pack.plan.downloads();
+    let size = |index: usize| files[index].size_hint().unwrap_or(0);
+    remaining.sort_by_key(|&index| Reverse(size(index)));
+    let total_bytes = remaining
+        .iter()
+        .copied()
+        .map(size)
+        .fold(0u64, u64::saturating_add);
     let mut jobs =
         stream::iter(remaining.into_iter().map(|index| async move {
             (index, acquire(downloader, directory, &files[index]).await)
         }))
         .buffer_unordered(limit);
-    let report_count = |processed| report(PackState::Downloading { processed, total });
-    report_count(0);
+    let report_progress = |processed, done_bytes| {
+        report(PackState::Downloading {
+            processed,
+            total,
+            done_bytes,
+            total_bytes,
+        })
+    };
+    report_progress(0, 0);
+    let mut done_bytes = 0u64;
     let mut processed = 0;
     let mut failure = None;
     while let Some((index, result)) = jobs.next().await {
@@ -164,9 +180,8 @@ async fn download_remaining(
             }
         }
         processed += 1;
-        if processed == total || processed.is_multiple_of((total / 100).max(1)) {
-            report_count(processed);
-        }
+        done_bytes = done_bytes.saturating_add(size(index));
+        report_progress(processed, done_bytes);
     }
     failure.map_or(Ok(()), Err)
 }
@@ -269,7 +284,10 @@ async fn download(
         size: file.size_hint(),
         batch: true,
     };
-    downloader.download(job, file.extra_digest()).await
+    downloader
+        .download(job, file.extra_digest())
+        .await
+        .map_err(|error| error.to_string())
 }
 
 fn copy_verified(source: &Path, destination: &Path, download: &Download) -> io::Result<()> {

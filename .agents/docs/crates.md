@@ -16,14 +16,14 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Launcher accounts, Minecraft accounts and system credentials | `accounts` owns the device-user hierarchy, Microsoft and Yggdrasil authentication, and session refresh. `storage` owns the device-user digest and platform credential store. | Use `core::desktop::accounts::DesktopAccounts`. The worker receives the data directory, derives its own device-user scope, and returns only that scope's launcher summaries and selected launcher's Minecraft accounts, without credential references. |
 | Settings and instance manifests | `state` owns settings, `.axlprofile` creation and discovery, install status and runtime selections. | Use `load_settings` and `update_settings` for general settings. Desktop callers use `core::desktop::instances` for creation, staged publication and removal, `core::desktop::instance_settings` for heap and name edits, and `core::desktop::java` for per-instance Java preferences. Core sequences the owning State writes and observes successful commits. Use `profile::discover` and `profile::scan_resources` for reads and `profile::mark_installed` or `profile::mark_failed` for install outcomes. Standalone tools can use State directly. `StateStore` serves the separate ID-based `InstanceRecord` API. |
 | File downloads | `download_engine` schedules connections and ranges, manages shared bandwidth and buffers, tries alternate sources and verifies files before promotion. | Inject `download_spi::FileDownloader`. The desktop client uses the shared download worker; the standalone converter explicitly injects `download_engine::Direct`. |
-| Installation files and asset indexes | `install` plans missing files, exposes the game catalog and local readiness, and prepares the pinned third-party authentication agent. `install_runtime` performs game-file preparation, loader placement and managed Java provisioning. | Desktop callers use `desktop::installation`; the standalone converter injects its `Network` and `FileDownloader` directly into `install_runtime` under the storage lock. `auth_agent::prepare` remains on the host. |
+| Installation files and asset indexes | `install` plans missing files, exposes the game catalog and local readiness, and prepares the pinned third-party authentication agent. `install_runtime` performs game-file preparation, loader placement and managed Java provisioning. It acquires loader installers through the injected `FileDownloader`. | Desktop callers use `desktop::installation`; the standalone converter injects its `Network` and `FileDownloader` directly into `install_runtime` under the storage lock. `auth_agent::prepare` remains on the host. |
 | Embedded service libraries and processes | `worker` owns native loading, process and request lifetimes, and the local wire protocol. `storage` owns the scratch layout. | Desktop shells embed the worker artifacts and dispatch worker mode before GPUI. Desktop clients share the same process manager and never link to the implementations. |
 | Public Modrinth API | `content_catalog::modrinth` owns the fixed public routes and typed response decoding. The shared operations and value types live in `spi::modrinth`. | Use `core::desktop::modrinth::DesktopModrinth` for anonymous catalog lookups and public metadata. The embedded adapter forwards validated operations to the catalog, which returns download redirect locations and uses bounded metadata transport. |
 | CurseForge catalog | `content_catalog::curseforge` owns the fixed API routes, query validation and batch policy. `network::auth` sends bounded authenticated requests. | Use `core::desktop::curseforge::DesktopCurseForge` for project and file metadata. The desktop adapter supplies the modpack planner's `ModpackCatalog` port through the same public lookup methods. |
 | Local mod identification | Local callers read archived mod bytes. `mod_metadata` supplies SHA-1, SHA-512 and CurseForge-compatible MurmurHash2 functions. | Compute file digests or fingerprints in the local workflow, then pass the precomputed values to the respective desktop catalog. |
 | CurseForge application secret | `core::secrets` resolves the launcher's `.env*`, process environment and optional build-time default. | Application wiring injects a typed key into the catalog for requests to `api.curseforge.com`. File downloads use the public CurseForge CDNs. Use `storage::sanitize_child_environment` for subprocess commands so they cannot inherit the runtime key. |
-| Mod loader metadata services | `loader` lists versions and resolves version profiles through an injected `Network`. | `loader::provider` supplies the `ModLoader` implementation. `install_runtime` places the resulting profile. |
-| Minecraft version naming | `mc_version` classifies Mojang catalog entries and matches the Maven versions published for each Forge or NeoForge game line. It has no I/O. | Call `core::mc_version::classify_java` for catalog classification. The loader uses `MavenTarget` for both listing and installation. Standalone tools may explicitly wrap `BuiltinJavaVersionParser` with the SPI fallback; the launcher installs no fallback parser. |
+| Mod loader metadata services | `loader` lists versions and resolves profiles or installer locations through an injected `Network`. It reads downloaded installer bytes. | `loader::provider` supplies the `ModLoader` implementation. `install_runtime` downloads installers using their published SHA-1 when available and places the resulting profile. |
+| Minecraft version naming | `mc_version` classifies Mojang catalog entries and matches the Maven versions published for each Forge or NeoForge game line. It has no I/O. | Call `core::mc_version::classify_java` for catalog classification. The loader uses `MavenTarget` for listings and pinned Maven coordinates. `is_path_safe_version` validates pins used in profile URLs. Standalone tools may explicitly wrap `BuiltinJavaVersionParser` with the SPI fallback; the launcher installs no fallback parser. |
 | Game version documents, classpath, JARs and natives | `launch` reads version files and JARs, evaluates launch rules and extracts natives. | Use `flow::launch` for prepared installations. Installation planning reuses `version::Version`, the library model and `rules::Target` to decide what to download. |
 | Installation processors | `install_runtime` starts and waits for Java processors. | The host holds the storage-owned game lock through process-tree exit and relayed download completion. Storage records unfinished processor passes per resolved version; local launch readiness rejects them. |
 | Java runtimes and game processes | `java_discovery` enumerates system-wide candidates from storage's roots and registry results. `launch` validates paths, selects Java and provides `ProcessLauncher`. `state` owns the Java catalog. | Use `core::desktop::java` to list or discover runtimes. Resolve a runtime through `Java::executable`. Pass the prepared `LaunchCommand` to `Launcher::launch`. |
@@ -73,14 +73,19 @@ validation.
 
 File transfers use HTTP/1.1 by default, including range requests. HTTP/2 is
 available through an explicit download policy. Metadata negotiates HTTP normally.
-HTTP/1.1 downloads can split known files from 32 KiB, with an initial range
-size of at least 16 KiB. Under contention, the scheduler weights each file's
-share by its remaining bytes and applies changes as connections are released.
-HTTP/2 retains its 4 MiB range threshold and 8 MiB initial range. Only
-standalone jobs probe for an unknown size. A ranged transfer uses a strong
-ETag with `If-Range`, or a trusted whole-file digest. A range retry requests
-the unwritten interval and validates the returned interval, total and any
-established ETag. A conditional partial response may omit its ETag.
+Ranged transfers start with one range covering the entire file. The threshold
+is 32 KiB for HTTP/1.1 and 4 MiB for HTTP/2 or automatic protocol selection.
+Only standalone jobs probe for an unknown size. When files compete for
+connections, the scheduler reserves one connection per admitted file and
+allocates spare capacity by remaining bytes. When a file can open another
+connection, it splits the range with the longest estimated time left. The cut
+is proportional to the measured rates. Both parts keep at least 512 KiB by
+default, or two seconds of work at the original connection's measured rate,
+whichever is larger.
+A ranged transfer uses a strong ETag with `If-Range`, or a trusted whole-file
+digest. A range retry covers only the unwritten portion up to the segment's
+current end. It validates the returned interval, total and any established ETag.
+A conditional partial response may omit its ETag.
 Without a trusted whole-file digest, the effective resource must also remain
 the same across requests. Unsupported or inconsistent ranges
 trigger a whole-file transfer from a clean stage. Whole-file transfers read
@@ -94,7 +99,8 @@ If the edge returns a 404 for a byte range, the transport makes a plain GET
 to discover a redirect and requests the original range from the approved target.
 
 Each file has three recovery requests per source across probes, ranges and
-whole-file transfers. A recovery uses its budget when dispatched. Adjacent
+whole-file transfers. A recovery uses its budget when dispatched. New split
+tails use no recovery budget. Adjacent
 failed intervals can share one recovery request after backoff. HTTP 429 and
 503 with `Retry-After` cool down the submitted origin across jobs. HTTP 429
 without a usable hint uses a short local cooldown. The engine tries ready
@@ -128,7 +134,7 @@ queueing and transfer.
 | `axlauncher_content` | [content](../../apps/core/content/src/lib.rs) | The installable content model and `StaticProvider` implementation of `ContentProvider::list`. |
 | `axlauncher_content_catalog` | [content_catalog](../../apps/content_catalog/src/lib.rs) | Remote Modrinth and CurseForge lookups using Network transport and shared SPI types. Core wires the CurseForge client. The embedded Modrinth adapter wires the anonymous client. |
 | `axlauncher_resources` | [resources](../../apps/core/content/resources/src/lib.rs) | User-managed resource records, currently `Favorite`. Downloadable game assets belong to install. |
-| `axlauncher_loader` | [loader](../../apps/core/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Quilt, Forge and NeoForge. |
+| `axlauncher_loader` | [loader](../../apps/core/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Legacy Fabric, Quilt, Forge and NeoForge. |
 | `axlauncher_mc_version` | [mc_version](../../apps/core/mc_version/src/lib.rs) | Pure version classification, build matching and ordering. It does not read foreign launcher data or decide how to install or launch a version. |
 | `axlauncher_mod_metadata` | [mod_metadata](../../apps/core/content/mod_metadata/src/lib.rs) | Mod loader types and pure processing of local mod bytes, including file digests and fingerprints. Game launch rules belong to launch. |
 | `axlauncher_scheduler` | [scheduler](../../apps/core/scheduler/src/lib.rs) | Background work scheduling policy, currently priority `Band`. The originating system owns the work itself. |
@@ -145,7 +151,7 @@ queueing and transfer.
 | `axlauncher_modrinth` | [Modrinth worker adapter](../../apps/core/lib/modrinth/src/lib.rs) | Hosts the Modrinth catalog client, handles cancellation and relays results over the worker protocol. |
 | `axlauncher_worker` | [worker](../../apps/core/lib/src/lib.rs) | Verified native loading, request framing, and shared process lifetime. |
 | `axlauncher_install` | [install](../../apps/core/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
-| `axlauncher_install_runtime` | [installation](../../apps/core/lib/installation/src/lib.rs) | Game file preparation, loader placement, Java provisioning and processor execution. It relays file writes to the shared desktop download service; it does not link the download engine. |
+| `axlauncher_install_runtime` | [installation](../../apps/core/lib/installation/src/lib.rs) | Game file preparation, loader installer download and placement, Java provisioning and processor execution. It relays file writes to the shared desktop download service; it does not link the download engine. |
 | `axlauncher_launch` | [launch](../../apps/core/launch/src/lib.rs) | Building and executing a command from prepared files. JAR extraction uses the crate-local `NativeReader` interface. |
 | `axlauncher_telemetry` | [telemetry](../../apps/core/telemetry/src/lib.rs) | Event sink implementation, currently `LoggingTelemetry`. |
 | `axlauncher_core` | [core](../../apps/core/src/lib.rs) | Application-facing system re-exports and desktop request orchestration. Delegates each operation to its owning system or SPI provider. |
@@ -219,8 +225,14 @@ queueing and transfer.
    the shared version model and rules. The installation runtime reuses these
    plans, chooses a loader provider and uses the shared Java selection rules
    with the host's registered paths and preferences. The loader calls `mc_version` for
-   Maven build resolution. Keep calls across these edges within the listed
-   purposes.
+   Maven build resolution. Installation starts vanilla acquisition and loader
+   resolution together. Providers validate pinned versions before putting them
+   in profile or installer URLs. A published profile or installer checksum can
+   resolve a pin without a listing. Installation downloads Forge and NeoForge
+   installer archives through the injected downloader before asking the provider
+   for a profile. It builds installer destinations under `GameDir::libraries()`
+   from the provider's Maven paths. Historical Forge coordinates may supply an
+   alternate artifact, which installation tries after a confirmed HTTP 404. Keep calls across these edges within the listed purposes.
 4. When ownership changes, update this guide and the
    [dependency policy test](../../tests/tests/crate_boundaries.rs) together.
    The test inspects production and build dependency declarations, including

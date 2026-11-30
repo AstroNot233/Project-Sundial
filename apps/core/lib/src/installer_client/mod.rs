@@ -12,7 +12,7 @@ use crate::{Cancellation, Event, Request};
 
 use crate::installation::{Command, JavaPaths, Reply, Update};
 
-type TransferResult = (u64, Result<(), String>);
+type TransferResult = (u64, Result<(), axlauncher_download_spi::DownloadFailure>);
 
 mod workers;
 pub(crate) use workers::{InstallShutdown, close, configure};
@@ -161,7 +161,12 @@ impl Relays {
     ) -> Result<(), String> {
         let transfer = match self.downloads.start_guarded(file, Arc::clone(&self.lock)) {
             Ok(transfer) => transfer,
-            Err(error) => return request.respond(callback, Err::<(), _>(error)),
+            Err(error) => {
+                return request.respond(
+                    callback,
+                    Err::<(), axlauncher_download_spi::DownloadFailure>(error.into()),
+                );
+            }
         };
         let cancel = self.cancel.clone();
         self.tasks

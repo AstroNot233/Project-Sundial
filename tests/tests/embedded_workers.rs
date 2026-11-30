@@ -441,6 +441,13 @@ impl LocalFile {
 }
 
 fn local_file(stall: bool) -> (String, LocalFile) {
+    serve_file(
+        stall,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n",
+    )
+}
+
+fn serve_file(stall: bool, headers: &'static [u8]) -> (String, LocalFile) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}/file", listener.local_addr().unwrap());
@@ -453,9 +460,7 @@ fn local_file(stall: bool) -> (String, LocalFile) {
         let mut request = BufReader::new(&stream).lines().map(Result::unwrap);
         assert_eq!(request.next().as_deref(), Some("GET /file HTTP/1.1"));
         assert!(request.any(|line| line.is_empty()));
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n")
-            .unwrap();
+        stream.write_all(headers).unwrap();
         let _ = sender.send(());
         if stall && released.recv_timeout(DEADLINE).is_err() {
             return;
@@ -486,3 +491,6 @@ fn accept(listener: &TcpListener) -> std::net::TcpStream {
         }
     }
 }
+
+#[path = "embedded_workers/downloads.rs"]
+mod download_tests;

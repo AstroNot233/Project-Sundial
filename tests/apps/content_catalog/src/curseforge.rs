@@ -1,5 +1,7 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::future::poll_fn;
+use std::task::Poll;
 
 use axlauncher_network_spi::auth::Response;
 use futures::executor::block_on;
@@ -255,4 +257,77 @@ fn bad_pagination_and_non_https_downloads_are_rejected() {
         block_on(client.download_url(24, 17)).unwrap_err(),
         CatalogError::InvalidResponse
     );
+}
+
+#[derive(Default)]
+struct ConcurrentHttp {
+    requests: Cell<usize>,
+    active: Cell<usize>,
+    peak: Cell<usize>,
+    throttle: Option<usize>,
+}
+
+impl AuthNetwork for ConcurrentHttp {
+    async fn send(&self, _: Request<'_>) -> Result<Response, TransportError> {
+        let index = self.requests.get();
+        self.requests.set(index + 1);
+        self.active.set(self.active.get() + 1);
+        self.peak.set(self.peak.get().max(self.active.get()));
+        yield_once().await;
+        self.active.set(self.active.get() - 1);
+        let response = if self.throttle == Some(index) {
+            Response::new(429, Vec::new())
+        } else {
+            Response::new(200, b"{\"data\":[]}".to_vec())
+        };
+        Ok(response)
+    }
+}
+
+async fn yield_once() {
+    let mut first_poll = true;
+    poll_fn(|cx| {
+        if std::mem::take(&mut first_poll) {
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+}
+
+#[test]
+fn planning_nine_batches_peaks_at_four_concurrent_requests() {
+    let key = ApiKey::new(&"a".repeat(30)).unwrap();
+    let client = Catalog::new(ConcurrentHttp::default(), key);
+    let ids: Vec<_> = (1..=90).collect();
+    assert!(block_on(client.get_mods(&ids)).unwrap().is_empty());
+    assert_eq!(client.network.requests.get(), 9);
+    assert_eq!(client.network.peak.get(), 4);
+}
+
+#[test]
+fn a_throttled_batch_sets_the_shared_cooldown() {
+    let key = ApiKey::new(&"a".repeat(30)).unwrap();
+    let client = Catalog::new(
+        ConcurrentHttp {
+            throttle: Some(1),
+            ..ConcurrentHttp::default()
+        },
+        key,
+    );
+    let ids: Vec<_> = (1..=90).collect();
+    assert_eq!(
+        block_on(client.get_mods(&ids)).unwrap_err(),
+        CatalogError::RateLimited {
+            retry_after_seconds: 60
+        }
+    );
+    let calls = client.network.requests.get();
+    assert!(matches!(
+        block_on(client.get_files(&ids)),
+        Err(CatalogError::RateLimited { .. })
+    ));
+    assert_eq!(client.network.requests.get(), calls);
 }

@@ -96,7 +96,7 @@ impl FileDownloader for CheckTransfer {
         &self,
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
-    ) -> Result<(), String> {
+    ) -> Result<(), axlauncher_download_spi::DownloadFailure> {
         assert_eq!(job.sources, &[self.0]);
         assert_eq!(job.destination, Path::new("chosen.jar"));
         assert_eq!(job.sha1, Some(SHA1));

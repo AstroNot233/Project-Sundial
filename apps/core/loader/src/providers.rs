@@ -3,7 +3,8 @@
 
 use axlauncher_network_spi::Network;
 use axlauncher_spi::{
-    LoaderError, LoaderKind, LoaderProfile, LoaderRequest, LoaderVersion, ModLoader,
+    LoaderError, LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution, LoaderVersion,
+    ModLoader,
 };
 
 use crate::{LoaderApi, forge::ForgeApi, neoforge::NeoForgeApi};
@@ -51,11 +52,23 @@ impl<N: Network> ModLoader for Provider<N> {
         }
     }
 
-    async fn profile(&self, request: LoaderRequest) -> Result<LoaderProfile, LoaderError> {
+    async fn resolve(&self, request: LoaderRequest) -> Result<LoaderResolution, LoaderError> {
         match self {
-            Self::Metadata(api) => api.profile(request).await,
-            Self::Forge(api) => api.profile(request).await,
-            Self::NeoForge(api) => api.profile(request).await,
+            Self::Metadata(api) => api.resolve(request).await,
+            Self::Forge(api) => api.resolve(request).await,
+            Self::NeoForge(api) => api.resolve(request).await,
+        }
+    }
+
+    fn installer_profile(
+        &self,
+        bytes: &[u8],
+        game_version: &str,
+    ) -> Result<LoaderProfile, LoaderError> {
+        match self {
+            Self::Metadata(api) => api.installer_profile(bytes, game_version),
+            Self::Forge(api) => api.installer_profile(bytes, game_version),
+            Self::NeoForge(api) => api.installer_profile(bytes, game_version),
         }
     }
 }

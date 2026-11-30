@@ -5,7 +5,8 @@
 //!
 //! Forge publishes two loader versions per game version, `latest` and
 //! `recommended`, in one small JSON document. Everything else about an install
-//! comes from its installer jar. The Maven catalog also lists builds without a
+//! comes from an installer jar downloaded by the installation system. The
+//! Maven catalog also lists builds without a
 //! promotion, including historical builds.
 
 use std::collections::BTreeMap;
@@ -14,7 +15,8 @@ use std::time::Duration;
 use axlauncher_mc_version::MavenTarget;
 use axlauncher_network_spi::{FetchError, FetchKind, Network};
 use axlauncher_spi::{
-    LoaderError, LoaderKind, LoaderProfile, LoaderRequest, LoaderVersion, ModLoader,
+    LoaderError, LoaderInstaller, LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution,
+    LoaderVersion, ModLoader,
 };
 use serde::Deserialize;
 
@@ -26,7 +28,6 @@ const PROMOTIONS: &str =
 
 /// Limit how long optional recommendations can hold up the Maven listing.
 const CATALOG_PROMOTIONS_TIMEOUT: Duration = Duration::from_secs(3);
-const INSTALLER_NOT_FOUND: u16 = 404;
 
 /// The channels a promotion entry can name.
 const RECOMMENDED: &str = "recommended";
@@ -82,15 +83,27 @@ impl<N: Network> ModLoader for ForgeApi<N> {
         Ok(versions)
     }
 
-    async fn profile(&self, request: LoaderRequest) -> Result<LoaderProfile, LoaderError> {
+    async fn resolve(&self, request: LoaderRequest) -> Result<LoaderResolution, LoaderError> {
         let target = maven_metadata::target(self.kind(), &request.game_version)?;
-        let coordinate = match request.loader_version.as_deref() {
-            Some(requested) if !requested.trim().is_empty() => {
-                self.named_coordinate(&target, requested).await?
-            }
-            _ => self.default_coordinate(&target).await?,
+        let requested = request
+            .loader_version
+            .as_deref()
+            .filter(|version| !version.trim().is_empty());
+        let (primary, alternate) = if let Some(requested) = requested {
+            self.pinned(&target, requested).await?
+        } else {
+            let coordinate = self.default_coordinate(&target).await?;
+            self.candidates(&target, &coordinate).await?
         };
-        self.install(&target, &coordinate).await
+        Ok(LoaderResolution::Installer { primary, alternate })
+    }
+
+    fn installer_profile(
+        &self,
+        bytes: &[u8],
+        game_version: &str,
+    ) -> Result<LoaderProfile, LoaderError> {
+        installer::parse(self.kind(), bytes, game_version)
     }
 }
 
@@ -127,24 +140,54 @@ impl<N: Network> ForgeApi<N> {
         .await
     }
 
-    async fn named_coordinate(
+    async fn pinned(
         &self,
         target: &MavenTarget<'_>,
         requested: &str,
-    ) -> Result<String, LoaderError> {
-        match maven_metadata::resolve(&self.network, target, Some(requested)).await {
-            Err(LoaderError::Unavailable { .. } | LoaderError::Malformed { .. }) => {
-                Ok(requested.to_owned())
-            }
-            result => result,
+    ) -> Result<(LoaderInstaller, Option<LoaderInstaller>), LoaderError> {
+        let (primary, alternate) = self.candidates(target, requested).await?;
+        if primary.sha1.is_some() {
+            return Ok((primary, alternate));
         }
+        let coordinate = match maven_metadata::resolve(&self.network, target, Some(requested)).await
+        {
+            Ok(coordinate) => coordinate,
+            Err(LoaderError::Unavailable { .. } | LoaderError::Malformed { .. }) => {
+                return Ok((primary, alternate));
+            }
+            Err(error) => return Err(error),
+        };
+        self.prefer_listed(target, &coordinate, primary, alternate)
+            .await
     }
 
-    async fn install(
+    async fn prefer_listed(
+        &self,
+        target: &MavenTarget<'_>,
+        coordinate: &str,
+        primary: LoaderInstaller,
+        alternate: Option<LoaderInstaller>,
+    ) -> Result<(LoaderInstaller, Option<LoaderInstaller>), LoaderError> {
+        let listed = maven_metadata::installer(target, coordinate)?;
+        if primary.url == listed.url {
+            return Ok((primary, alternate));
+        }
+        if let Some(alternate) = alternate.filter(|alternate| alternate.url == listed.url) {
+            return Ok((alternate, Some(primary)));
+        }
+        if let Some((_, Some(other))) = target.forge_coordinates(coordinate)
+            && maven_metadata::installer(target, &other)?.url == primary.url
+        {
+            return Ok((primary, None));
+        }
+        self.candidates(target, coordinate).await
+    }
+
+    async fn candidates(
         &self,
         target: &MavenTarget<'_>,
         requested: &str,
-    ) -> Result<LoaderProfile, LoaderError> {
+    ) -> Result<(LoaderInstaller, Option<LoaderInstaller>), LoaderError> {
         let (primary, alternate) =
             target
                 .forge_coordinates(requested)
@@ -152,29 +195,19 @@ impl<N: Network> ForgeApi<N> {
                     loader: self.kind(),
                     version: requested.to_owned(),
                 })?;
-        let result = self.fetch_installer(target, &primary).await;
-        if let Err(LoaderError::Unavailable {
-            source:
-                FetchError::Rejected {
-                    status: INSTALLER_NOT_FOUND,
-                    ..
-                },
-            ..
-        }) = &result
-            && let Some(alternate) = alternate
-        {
-            return self.fetch_installer(target, &alternate).await;
+        let primary = maven_metadata::locate(&self.network, target, &primary).await?;
+        let Some(alternate) = alternate.filter(|_| primary.sha1.is_none()) else {
+            return Ok((primary, None));
+        };
+        match maven_metadata::locate(&self.network, target, &alternate).await {
+            Ok(alternate) if alternate.sha1.is_some() => Ok((alternate, Some(primary))),
+            Ok(alternate) => Ok((primary, Some(alternate))),
+            Err(LoaderError::Unavailable {
+                source: FetchError::Retryable(_) | FetchError::HttpRetryable { .. },
+                ..
+            }) => Ok((primary, None)),
+            Err(error) => Err(error),
         }
-        result
-    }
-
-    async fn fetch_installer(
-        &self,
-        target: &MavenTarget<'_>,
-        coordinate: &str,
-    ) -> Result<LoaderProfile, LoaderError> {
-        let url = maven_metadata::installer_url(target.artifact(), coordinate);
-        installer::fetch(&self.network, self.kind(), &url, target.game()).await
     }
 }
 
@@ -207,3 +240,7 @@ fn no_versions(game_version: &str) -> LoaderError {
 #[cfg(test)]
 #[path = "../../../../tests/apps/core/loader/src/forge.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/core/loader/src/forge_review.rs"]
+mod review_tests;

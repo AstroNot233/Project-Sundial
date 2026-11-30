@@ -181,22 +181,32 @@ impl axlauncher_spi::ModLoader for FixedLoader {
         }])
     }
 
-    async fn profile(
+    async fn resolve(
         &self,
         request: axlauncher_spi::LoaderRequest,
+    ) -> Result<axlauncher_spi::LoaderResolution, axlauncher_spi::LoaderError> {
+        Ok(axlauncher_spi::LoaderResolution::Profile(
+            axlauncher_spi::LoaderProfile {
+                version_id: format!("{}-0.20.1", request.game_version),
+                document: serde_json::to_vec(&serde_json::json!({
+                    "id": "fabric-loader-0.20.1-1.21.11",
+                    "inheritsFrom": request.game_version,
+                }))
+                .expect("profile document"),
+                files: vec![axlauncher_spi::LoaderFile {
+                    path: "libraries/example.jar".into(),
+                    bytes: b"jar".to_vec(),
+                }],
+            },
+        ))
+    }
+
+    fn installer_profile(
+        &self,
+        _: &[u8],
+        _: &str,
     ) -> Result<axlauncher_spi::LoaderProfile, axlauncher_spi::LoaderError> {
-        Ok(axlauncher_spi::LoaderProfile {
-            version_id: format!("{}-0.20.1", request.game_version),
-            document: serde_json::to_vec(&serde_json::json!({
-                "id": "fabric-loader-0.20.1-1.21.11",
-                "inheritsFrom": request.game_version,
-            }))
-            .expect("profile document"),
-            files: vec![axlauncher_spi::LoaderFile {
-                path: "libraries/example.jar".into(),
-                bytes: b"jar".to_vec(),
-            }],
-        })
+        unreachable!()
     }
 }
 
@@ -207,12 +217,15 @@ fn install_from(
     game_root: &Path,
     game_version: &str,
 ) -> Result<Vec<String>, String> {
-    let profile = futures_lite_block_on(loader.profile(axlauncher_spi::LoaderRequest {
+    let resolution = futures_lite_block_on(loader.resolve(axlauncher_spi::LoaderRequest {
         game_version: game_version.into(),
         loader_version: None,
     }))
     .map_err(|error| error.to_string())?;
 
+    let axlauncher_spi::LoaderResolution::Profile(profile) = resolution else {
+        return Err("expected a resolved profile".into());
+    };
     let placed = axlauncher_install_runtime::loader::place(
         &axlauncher_storage::GameDir::standalone(game_root),
         &profile,

@@ -3,19 +3,10 @@
 
 //! The port for resolving mod loader versions and installation profiles.
 //!
-//! A launcher never runs a loader's own code to install it. It asks the
-//! loader's metadata service for a version profile — a version document that
-//! inherits from the vanilla game — and installs what that document names.
-//! Every loader answers differently, so the contract stays at the level they
-//! share:
-//!
-//! - which loader versions exist for a game version;
-//! - the version document that turns a vanilla game into a loader-enabled one.
-//!
-//! Everything after the document is loader-independent and already lives
-//! elsewhere: the install system writes it and downloads what it names, the
-//! launch system resolves what it inherits and runs its processors. A provider
-//! therefore needs no filesystem, no Java and no launcher state.
+//! Fabric, Legacy Fabric and Quilt publish profiles directly. Forge and
+//! NeoForge resolve to an installer archive. Installation downloads and verifies
+//! that file, then passes its bytes back to the provider to read the profile.
+//! Providers need no filesystem, Java or launcher state.
 
 use std::fmt;
 use std::future::Future;
@@ -112,6 +103,27 @@ pub struct LoaderProfile {
     pub files: Vec<LoaderFile>,
 }
 
+/// The profile or installer selected for a loader installation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoaderResolution {
+    Profile(LoaderProfile),
+    Installer {
+        primary: LoaderInstaller,
+        alternate: Option<LoaderInstaller>,
+    },
+}
+
+/// An installer archive to download before its profile can be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoaderInstaller {
+    /// The official installer URL.
+    pub url: String,
+    /// The SHA-1 published beside the archive, when available.
+    pub sha1: Option<String>,
+    /// The path under the libraries directory, with `/` separators.
+    pub path: String,
+}
+
 /// One file a loader's installer places.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoaderFile {
@@ -123,7 +135,7 @@ pub struct LoaderFile {
 /// Why a loader could not be listed or resolved.
 #[derive(Debug)]
 pub enum LoaderError {
-    /// The launcher has no provider for this loader.
+    /// The launcher has no provider for this loader, or the provider does not read installers.
     Unsupported { loader: LoaderKind },
     /// The metadata service could not be reached, or refused the request.
     Unavailable {
@@ -182,9 +194,8 @@ impl std::error::Error for LoaderError {
 
 /// Loader versions and profiles from a loader's metadata service.
 ///
-/// The two calls are separate because a picker lists versions long before it
-/// resolves one, and a resolution must not fetch a listing a caller already
-/// has.
+/// A picker can list versions before resolving one. A pinned resolution
+/// can use a profile endpoint or installer checksum directly.
 pub trait ModLoader {
     /// Which loader this provider installs.
     fn kind(&self) -> LoaderKind;
@@ -200,11 +211,18 @@ pub trait ModLoader {
         game_version: &str,
     ) -> impl Future<Output = Result<Vec<LoaderVersion>, LoaderError>>;
 
-    /// Resolves a loader into the profile an install writes and follows.
-    fn profile(
+    /// Resolves a loader into a profile or the installer that contains it.
+    fn resolve(
         &self,
         request: LoaderRequest,
-    ) -> impl Future<Output = Result<LoaderProfile, LoaderError>>;
+    ) -> impl Future<Output = Result<LoaderResolution, LoaderError>>;
+
+    /// Reads an installer this provider resolved into the profile an install writes.
+    fn installer_profile(
+        &self,
+        installer: &[u8],
+        game_version: &str,
+    ) -> Result<LoaderProfile, LoaderError>;
 }
 
 #[cfg(test)]

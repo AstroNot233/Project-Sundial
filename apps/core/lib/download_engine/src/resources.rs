@@ -166,3 +166,7 @@ impl Bucket {
         Some(Duration::from_secs_f64((count as f64 - self.tokens) / rate))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/lib/download_engine/src/resources.rs"]
+mod tests;

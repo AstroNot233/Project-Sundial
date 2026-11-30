@@ -136,7 +136,11 @@ impl File {
     }
 }
 
-pub type Reply = TransferStats;
+#[derive(Clone, Serialize, Deserialize)]
+pub enum Reply {
+    Stats(TransferStats),
+    NotFound,
+}
 
 #[cfg(test)]
 #[path = "../../../../tests/apps/core/lib/src/downloads.rs"]

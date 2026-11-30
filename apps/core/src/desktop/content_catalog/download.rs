@@ -154,6 +154,7 @@ impl Source {
                 self.digest,
             )
             .await
+            .map_err(|error| error.to_string())
     }
 }
 

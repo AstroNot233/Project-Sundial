@@ -11,9 +11,9 @@ use axlauncher_spi::curseforge::{CatalogError, File as CurseForgeFile, Mod, Modp
 use serde_json::{Value, json};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-use super::test_futures::executor::block_on;
 use super::test_tempfile as tempfile;
 use super::{InstallPlan, ModpackPlugin, OptionId, Pack, PackError, PackSource, PlanOptions};
+use futures::executor::block_on;
 
 mod multimc;
 

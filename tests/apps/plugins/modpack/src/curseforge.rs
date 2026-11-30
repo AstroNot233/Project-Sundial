@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::{PinnedFile, resolve};
 use crate::PlanOptions;
-use crate::test_futures::executor::block_on;
+use futures::executor::block_on;
 
 const FILE: u32 = 1_234_005;
 const PROJECT: u32 = 21;

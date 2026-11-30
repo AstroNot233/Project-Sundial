@@ -66,9 +66,14 @@ fn register_path<'a>(
     seen: &mut BTreeMap<String, (&'a str, bool)>,
     path: &'a str,
 ) -> Result<(), PackError> {
-    for (end, _) in path.match_indices('/').chain([(path.len(), "")]) {
+    let normalized: String = path.to_lowercase().nfc().collect();
+    let ends = path.match_indices('/').chain([(path.len(), "")]);
+    let normalized_ends = normalized
+        .match_indices('/')
+        .chain([(normalized.len(), "")]);
+    for ((end, _), (key_end, _)) in ends.zip(normalized_ends) {
         let prefix = &path[..end];
-        let key: String = prefix.to_lowercase().nfc().collect();
+        let key = normalized[..key_end].to_owned();
         let is_file = end == path.len();
         let previous = seen.insert(key, (prefix, is_file));
         if previous.is_some_and(|(old, was_file)| old != prefix || was_file || is_file) {
@@ -94,3 +99,7 @@ pub(super) fn validate_version(version: &str) -> Result<(), PackError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/plugins/modpack/src/paths.rs"]
+mod tests;
