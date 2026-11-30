@@ -10,13 +10,9 @@ use url::Url;
 
 use super::on_worker;
 
-#[path = "content_catalog/curseforge.rs"]
 mod curseforge;
-#[path = "content_catalog/download.rs"]
 mod download;
-#[path = "content_catalog/kind.rs"]
 mod kind;
-#[path = "content_catalog/modrinth.rs"]
 mod modrinth;
 
 pub use download::VersionFile;

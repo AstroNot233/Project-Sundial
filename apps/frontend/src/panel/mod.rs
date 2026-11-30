@@ -131,15 +131,15 @@ impl RootView {
             launch_watchers: HashMap::new(),
         };
 
-        view.bind_events(cx);
-        view.record_loaded_selection(None);
-        view.record_data_root();
+        view.initialize_events(cx);
         view
     }
 
-    fn bind_events(&mut self, cx: &mut Context<'_, Self>) {
+    fn initialize_events(&mut self, cx: &mut Context<'_, Self>) {
         self.bind_account_events(cx);
         self.bind_instance_events(cx);
+        self.record_loaded_selection(None);
+        self.record_data_root();
     }
 
     fn data_root_text(paths: Option<&DataDir>) -> String {
