@@ -23,12 +23,9 @@ use axlauncher_ui::{
     InputState, Task, WeakEntity, Window,
 };
 
-use crate::event_subscriptions::PanelSubscriptions;
-
 mod launcher_controls;
 mod login;
 mod render;
-mod subscriptions;
 mod third_party;
 mod view_state;
 use view_state::accept_account_snapshot;
@@ -71,7 +68,6 @@ pub(super) struct AccountsPanel {
     offline_trigger: FocusHandle,
     login: Option<login::Attempt>,
     third_party: third_party::Form,
-    subscriptions: PanelSubscriptions,
 }
 
 impl AccountsPanel {
@@ -115,9 +111,7 @@ impl AccountsPanel {
             offline_trigger: cx.focus_handle(),
             login: None,
             third_party,
-            subscriptions: PanelSubscriptions::default(),
         };
-        panel.bind_account_events(cx);
         panel.refresh_accounts(cx);
         panel
     }
@@ -134,7 +128,6 @@ impl AccountsPanel {
         } else {
             self.reset(paths, window, cx);
         }
-        self.bind_account_events(cx);
         self.refresh_accounts(cx);
         cx.notify();
     }
@@ -149,7 +142,6 @@ impl AccountsPanel {
         self.error = None;
         self.working = false;
         self.add_offline = None;
-        self.subscriptions.reset();
         self.clear_launcher_name(window, cx);
         self.login = None;
         self.third_party.reset(window, cx);

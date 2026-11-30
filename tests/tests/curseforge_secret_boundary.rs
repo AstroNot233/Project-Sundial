@@ -4,18 +4,20 @@ use std::fs;
 use std::path::Path;
 
 #[test]
-fn workers_do_not_load_curseforge_credentials() {
+fn workers_and_catalog_do_not_load_curseforge_credentials() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for_rust_file(&root.join("apps/core/lib"), &|path, source| {
-        assert!(
-            !source.contains("\".env"),
-            "worker reads a runtime manifest: {path:?}"
-        );
-        assert!(
-            !source.contains("CURSEFORGE_API_KEY"),
-            "worker accesses the process or build-time key: {path:?}"
-        );
-    });
+    for directory in ["apps/core/lib", "apps/content_catalog/src"] {
+        for_rust_file(&root.join(directory), &|path, source| {
+            assert!(
+                !source.contains("\".env"),
+                "provider reads a runtime manifest: {path:?}"
+            );
+            assert!(
+                !source.contains("CURSEFORGE_API_KEY"),
+                "provider accesses the process or build-time key: {path:?}"
+            );
+        });
+    }
 }
 
 #[test]

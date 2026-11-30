@@ -18,16 +18,17 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | File downloads | `download_engine` schedules connections and ranges, manages shared bandwidth and buffers, tries alternate sources and verifies files before promotion. | Inject `download_spi::FileDownloader`. The desktop client uses the shared download worker; the standalone converter explicitly injects `download_engine::Direct`. |
 | Installation files and asset indexes | `install` plans missing files, exposes the game catalog and local readiness, and prepares the pinned third-party authentication agent. `install_runtime` performs game-file preparation, loader placement and managed Java provisioning. It acquires loader installers through the injected `FileDownloader`. | Desktop callers use `desktop::installation`; the standalone converter injects its `Network` and `FileDownloader` directly into `install_runtime` under the storage lock. `auth_agent::prepare` remains on the host. |
 | Embedded service libraries and processes | `worker` owns native loading, process and request lifetimes, and the local wire protocol. `storage` owns the scratch layout. | Desktop shells embed the worker artifacts and dispatch worker mode before GPUI. Desktop clients share the same process manager and never link to the implementations. |
-| Public Modrinth API | `modrinth` owns a closed allowlist of public endpoints, validates query inputs at the service boundary and projects each response into typed results. | Use `core::desktop::modrinth::DesktopModrinth` for anonymous catalog lookups and public metadata. No caller can request an arbitrary URL; the worker does not follow download redirects, support authentication or store results. |
-| CurseForge catalog | `content::curseforge` owns the fixed API routes, query validation and response models. `network::auth` sends bounded authenticated requests. | Use `core::desktop::curseforge::DesktopCurseForge` for public metadata; the modpack planner takes the `ModpackCatalog` port for its pinned files. |
-| CurseForge application secret | `core::secrets` resolves the launcher's `.env*`, process environment and optional build-time default. | Application wiring injects a typed key into the catalog and the private download-worker request for the authenticated CurseForge CDN. No install plan, UI or worker configuration file carries a key. Use `storage::sanitize_child_environment` for subprocess commands so they cannot inherit the runtime key. |
+| Public Modrinth API | `content_catalog::modrinth` owns the fixed public routes and typed response decoding. The shared operations and value types live in `spi::modrinth`. | Use `core::desktop::modrinth::DesktopModrinth` for anonymous catalog lookups and public metadata. The embedded adapter forwards validated operations to the catalog, which returns download redirect locations and uses bounded metadata transport. |
+| CurseForge catalog | `content_catalog::curseforge` owns the fixed API routes, query validation and batch policy. `network::auth` sends bounded authenticated requests. | Use `core::desktop::curseforge::DesktopCurseForge` for project and file metadata. The desktop adapter supplies the modpack planner's `ModpackCatalog` port through the same public lookup methods. |
+| Local mod identification | Local callers read archived mod bytes. `mod_metadata` supplies SHA-1, SHA-512 and CurseForge-compatible MurmurHash2 functions. | Compute file digests or fingerprints in the local workflow, then pass the precomputed values to the respective desktop catalog. |
+| CurseForge application secret | `core::secrets` resolves the launcher's `.env*`, process environment and optional build-time default. | Application wiring injects a typed key into the catalog for requests to `api.curseforge.com`. File downloads use the public CurseForge CDNs. Use `storage::sanitize_child_environment` for subprocess commands so they cannot inherit the runtime key. |
 | Mod loader metadata services | `loader` lists versions and resolves profiles or installer locations through an injected `Network`. It reads downloaded installer bytes. | `loader::provider` supplies the `ModLoader` implementation. `install_runtime` downloads installers using their published SHA-1 when available and places the resulting profile. |
 | Minecraft version naming | `mc_version` classifies Mojang catalog entries and matches the Maven versions published for each Forge or NeoForge game line. It has no I/O. | Call `core::mc_version::classify_java` for catalog classification. The loader uses `MavenTarget` for listings and pinned Maven coordinates. `is_path_safe_version` validates pins used in profile URLs. Standalone tools may explicitly wrap `BuiltinJavaVersionParser` with the SPI fallback; the launcher installs no fallback parser. |
 | Game version documents, classpath, JARs and natives | `launch` reads version files and JARs, evaluates launch rules and extracts natives. | Use `flow::launch` for prepared installations. Installation planning reuses `version::Version`, the library model and `rules::Target` to decide what to download. |
 | Installation processors | `install_runtime` starts and waits for Java processors. | The host holds the storage-owned game lock through process-tree exit and relayed download completion. Storage records unfinished processor passes per resolved version; local launch readiness rejects them. |
 | Java runtimes and game processes | `java_discovery` enumerates system-wide candidates from storage's roots and registry results. `launch` validates paths, selects Java and provides `ProcessLauncher`. `state` owns the Java catalog. | Use `core::desktop::java` to list or discover runtimes. Resolve a runtime through `Java::executable`. Pass the prepared `LaunchCommand` to `Launcher::launch`. |
 | Event output | `telemetry` implements the event sink. | Call `Telemetry::record(Event)`. Command metrics belong to `observability`. |
-| In-process lifecycle dispatch | `event` owns typed envelopes, scoped queues, callbacks and dispatch diagnostics. Core owns the desktop event context and publishes application events. | Use `core::desktop::events` for application composition and `core::event` for linked and scoped registrations. Telemetry remains the output sink. |
+| In-process lifecycle dispatch | `event` owns typed envelopes, scoped queues, runtime callbacks and dispatch diagnostics. Core owns the desktop event context and is the only production publisher. | Use `core::desktop::events` for application composition and `core::event` for scoped registrations. There is no compile-time registration inventory. Telemetry remains the output sink. |
 | Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and owns panel-scoped event subscriptions. | Frontend code imports components through `axlauncher_ui`, calls system APIs through `core`, and keeps each panel's event handles in its `PanelSubscriptions` owner. Platform shells call `frontend::run`. |
 | Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | The [modpack service](../../apps/frontend/src/modpacks/service.rs) invokes the built-in plugin with a catalog capability and executes its credential-free plan through the existing system APIs. Core observes publication of the staged profile after State makes it discoverable. The service accepts a progress callback. The desktop view owns subscriptions and presentation. |
 
@@ -93,6 +94,10 @@ supplied, before atomically publishing the staging file. A verification
 mismatch allows one clean whole-file retry per source within the shared
 request budget, after trying ready alternate sources.
 
+CurseForge file downloads add the other approved ForgeCDN hosts as sources.
+If the edge returns a 404 for a byte range, the transport makes a plain GET
+to discover a redirect and requests the original range from the approved target.
+
 Each file has three recovery requests per source across probes, ranges and
 whole-file transfers. A recovery uses its budget when dispatched. New split
 tails use no recovery budget. Adjacent
@@ -126,14 +131,15 @@ queueing and transfer.
 | `axlauncher_spi` | [spi](../../apps/core/spi/src/lib.rs) | Launcher provider contracts for credentials, storage, content, loaders, version naming, Java, process launch and telemetry. |
 | `axlauncher_network_spi` | [network SPI](../../apps/core/spi/network/src/lib.rs) | Buffered network requests, incremental HTTP transfers and authenticated HTTP exchanges. This crate has no workspace dependencies. |
 | `axlauncher_download_spi` | [download SPI](../../apps/core/spi/download/src/lib.rs) | Integrity-checked file and batch downloads. Uses network SPI for the transfer protocol. |
-| `axlauncher_content` | [content](../../apps/core/content/src/lib.rs) | The installable content catalogue. `StaticProvider` implements `ContentProvider::list` and returns `ContentSummary` records. |
+| `axlauncher_content` | [content](../../apps/core/content/src/lib.rs) | The installable content model and `StaticProvider` implementation of `ContentProvider::list`. |
+| `axlauncher_content_catalog` | [content_catalog](../../apps/content_catalog/src/lib.rs) | Remote Modrinth and CurseForge lookups using Network transport and shared SPI types. Core wires the CurseForge client. The embedded Modrinth adapter wires the anonymous client. |
 | `axlauncher_resources` | [resources](../../apps/core/content/resources/src/lib.rs) | User-managed resource records, currently `Favorite`. Downloadable game assets belong to install. |
 | `axlauncher_loader` | [loader](../../apps/core/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Legacy Fabric, Quilt, Forge and NeoForge. |
 | `axlauncher_mc_version` | [mc_version](../../apps/core/mc_version/src/lib.rs) | Pure version classification, build matching and ordering. It does not read foreign launcher data or decide how to install or launch a version. |
-| `axlauncher_mod_metadata` | [mod_metadata](../../apps/core/content/mod_metadata/src/lib.rs) | Mod and loader metadata, currently the `Loader` enum. Game launch rules belong to launch. |
+| `axlauncher_mod_metadata` | [mod_metadata](../../apps/core/content/mod_metadata/src/lib.rs) | Mod loader types and pure processing of local mod bytes, including file digests and fingerprints. Game launch rules belong to launch. |
 | `axlauncher_scheduler` | [scheduler](../../apps/core/scheduler/src/lib.rs) | Background work scheduling policy, currently priority `Band`. The originating system owns the work itself. |
 | `axlauncher_observability` | [observability](../../apps/core/observability/src/lib.rs) | Command metrics and diagnostic records, currently `CommandMetric`. Telemetry owns event output. |
-| `axlauncher_event` | [event](../../apps/event/src/lib.rs) | In-process lifecycle dispatch with no workspace dependencies. Application composition belongs to Core. |
+| `axlauncher_event` | [event](../../apps/event/src/lib.rs) | In-process lifecycle dispatch with runtime-only scoped registration and no workspace dependencies. Application composition belongs to Core. |
 | `axlauncher_network` | [network](../../apps/core/network/src/lib.rs) | HTTP transport, retry classification and the shared download digest check. |
 | `axlauncher_storage` | [storage](../../apps/core/storage/src/lib.rs) | Public storage entry point, filesystem primitives, platform credentials and host discovery. Document owners define schemas. |
 | `axlauncher_storage_layout` | [layout](../../apps/core/storage/layout/src/lib.rs) | Storage-private implementation of directories, managed file locations and locks. Only storage may depend on it. |
@@ -142,7 +148,7 @@ queueing and transfer.
 | `axlauncher_download_engine` | [download_engine](../../apps/core/lib/download_engine/src/lib.rs) | Execution and progress reporting for file downloads. |
 | `axlauncher_java_discovery` | [java_discovery](../../apps/core/lib/java_discovery/src/lib.rs) | On-demand, read-only system Java candidate enumeration in an embedded worker. |
 | `axlauncher_instance_settings` | [instance_settings](../../apps/core/lib/instance_settings/src/lib.rs) | Validation of heap and display name edits only; no document, path, or installer access. |
-| `axlauncher_modrinth` | [modrinth](../../apps/core/lib/modrinth/src/lib.rs) | Public Modrinth catalog lookup through Network's bounded metadata transport; no authenticated routes, storage or account data. |
+| `axlauncher_modrinth` | [Modrinth worker adapter](../../apps/core/lib/modrinth/src/lib.rs) | Hosts the Modrinth catalog client, handles cancellation and relays results over the worker protocol. |
 | `axlauncher_worker` | [worker](../../apps/core/lib/src/lib.rs) | Verified native loading, request framing, and shared process lifetime. |
 | `axlauncher_install` | [install](../../apps/core/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
 | `axlauncher_install_runtime` | [installation](../../apps/core/lib/installation/src/lib.rs) | Game file preparation, loader installer download and placement, Java provisioning and processor execution. It relays file writes to the shared desktop download service; it does not link the download engine. |
@@ -192,9 +198,13 @@ queueing and transfer.
    Launcher SPI uses domain and network SPI; download SPI uses network SPI.
    App-facing code accesses the contracts through `core`, without an edge to
    another provider implementation.
-   Only Core links to `axlauncher_event` in production. Frontend passes its
-   Core event context to desktop services. Workers can report only their
-   versioned typed replies and cannot publish into the desktop bus.
+   Only Core links to `axlauncher_event` in production and only Core composes
+   or publishes the desktop bus. Frontend passes its Core event context to
+   desktop services, reserves request completion slots and registers scoped
+   subscriptions; it cannot name `EventBus` or publish. Workers can report
+   only their versioned typed replies and cannot publish into the desktop bus.
+   No production crate outside Core may hold an optional bus or a second
+   callback path for event-covered state.
    State and launch may depend on storage for managed paths and atomic writes. Only
    storage may depend on its internal layout crate. The account
    and download workers use storage, network, and the shared worker protocol.
@@ -251,13 +261,19 @@ callbacks; registration returns the refreshed Java selection before a loader
 retry. The host also observes every worker slot as `Spawn`, `Ready`, `Busy`,
 `Idle`, `Drain`, `Reap` and `Crash`. Workers never publish desktop events; the
 host maps those observations into `WorkerEvent` payloads in a worker scope.
+Event payloads and diagnostics carry opaque identities, typed state and bounded
+failure reasons only; no credential, token, provider URL or account secret
+enters an envelope, receipt or trace.
 
 ## Desktop lifecycle and domain observations
 
 `core::desktop::events::DesktopLifecycle` owns one bus and its runtime for
 each `frontend::run`. Startup returns an error if the runtime or registrations
 cannot initialize. The platform reports the error and exits before opening a
-window. Embedded worker mode bypasses frontend startup.
+window. There is no optional or no-bus startup path and no fallback lifecycle:
+`DesktopLifecycle::start` is a prerequisite, and an initialization failure is
+propagated instead of opening a window without dispatch. Embedded worker mode
+bypasses frontend startup because it never composes a desktop bus.
 
 The system scope observes `Boot → Config → Secrets → Storage → Identity →
 Accounts → ContentProviders → Ready`. Boot follows worker image configuration.
@@ -268,7 +284,8 @@ their existing lazy initialization. Their startup events say `Deferred` when
 available on demand. If data paths cannot be resolved, Storage reports a failure
 and Identity and Accounts report unavailability. Ready records the main
 window's construction outcome. Stages are recorded at most once. An early
-shutdown drains whichever startup events were already admitted.
+shutdown drains whichever startup events were already admitted. Shutdown is not
+a startup stage; it is admitted once through `close_with`.
 
 Each observation runs the bus's pre-hooks, handlers and post-hooks. A veto or
 cancellation changes dispatch and skips handlers for that event. The view
@@ -277,16 +294,15 @@ handler is vetoed or fails. Its bounded channel contains typed event envelopes.
 Busy state, errors and focus remain in the view that owns the command.
 Windows, Linux and macOS have no shared native quit interception point in
 the current desktop shell. The bus streams failure diagnostics to Telemetry
-while the app runs, independently of its recent trace. On quit, it closes
-admission atomically with the `Shutdown` event and stops worker intake, drains
-admitted work and outstanding reservations, flushes dispatch diagnostics, and
-only then reaps worker processes before exit. A worker lifecycle event is never
-published after intake closes.
-The diagnostic stream is bounded and reports any overflow count at shutdown.
-Storage uses
-per-operation files and locks. Workers release their storage handles and
-scratch directories during reaping, and the shell releases its path snapshots
-when it exits. Later shutdown requests do not start a second reaper.
+while the app runs, independently of its recent trace. Shutdown is one ordered
+sequence: stop worker intake and close event admission atomically with the
+`Shutdown` event, drain admitted callbacks and outstanding reservations, flush
+dispatch diagnostics, reap worker processes, then release storage. Workers
+release their storage handles and scratch directories during reaping, and the
+shell drops its `DataDir` snapshots when it exits. A worker lifecycle event is
+never published after intake closes. The diagnostic stream is bounded and
+reports any overflow count at shutdown. Later shutdown requests do not start a
+second reaper or emit a second lifecycle event.
 
 Account and instance writes reserve an event slot and identity before the
 owner mutates durable data. The reservation counts toward the existing queue
@@ -390,6 +406,12 @@ An active install or launch watcher is operation-scoped rather than a panel
 scope binding: the root view keeps it until its terminal, so switching data
 roots cannot strand the row in `Running`. The watcher drops with its panel.
 
+No panel may trigger a second refresh or completion callback for account,
+instance, install, launch or worker state that the bound event path already
+covers. Committed state reaches the view through its exact-scope subscription;
+a request-private result reaches its caller only after the reserved settling
+event. Reaching past that path for event-covered state is a boundary violation.
+
 Repeating progress and snapshot notifications use a latest-value mailbox.
 The dispatch post-hook replaces the newest sample instead of growing a queue,
 so a slow panel redraws once with the newest state and never delays dispatch.
@@ -402,11 +424,28 @@ System-scope account session notifications stay ordered: replacing one root's
 notification with another would lose the refresh for the panel that is
 currently displayed.
 
-The download diagnostics rate sample and the modpack pack-progress callback
-remain request-local: no desktop event carries transfer statistics or pack
-planning progress, so neither duplicates an event path. Worker lifecycle
-observations stay host-only and use the same exact-scope subscription
-mechanism when a worker surface needs them.
+## Remaining request-local surfaces
+
+These surfaces stay request-local because they are not boundary events for
+durable account, instance, install, launch or worker state:
+
+- The sign-in stage callback in `DesktopAccounts::sign_in` carries a transient
+  browser URL or device code to the panel that owns the request. It is a UI
+  prompt, not committed account state; `AccountCommitted` records the worker
+  commit, and `AccountRequestSettled` plus `AccountSessionApplied` carry the
+  view's durable facts.
+- The modpack pack-planning progress callback and the download diagnostics rate
+  sample have no desktop event because no other scope consumes them. Transfer
+  statistics and pack selection remain in the view that owns the request.
+- Initial settings, path, account and profile discovery loads at startup or an
+  explicit reload are boundary reads. They establish the snapshot before the
+  scoped subscription generation, so they are not refresh triggers for
+  event-covered state.
+- Pure validation, formatting, parsing and path helpers do not publish events.
+  A command result that changes no durable state remains its caller's value.
+
+Worker lifecycle observations stay host-only and use the same exact-scope
+subscription mechanism when a worker surface needs them.
 
 ## Proposing a boundary change
 

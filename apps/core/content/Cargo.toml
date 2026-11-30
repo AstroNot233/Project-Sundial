@@ -6,17 +6,13 @@ name = "axlauncher_content"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Content model and providers: modpacks, mods, resource packs, and the provider abstraction that CurseForge, Modrinth and local files implement."
+description = "Installable content summaries and static providers"
 repository.workspace = true
 license.workspace = true
 
 [dependencies]
 axlauncher_network_spi = { workspace = true }
 axlauncher_spi = { workspace = true }
-futures = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-url = { workspace = true }
 
 [lints]
 workspace = true

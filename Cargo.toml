@@ -4,6 +4,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "apps/content_catalog",
   "apps/core",
   "apps/core/content",
   "apps/core/content/mod_metadata",
@@ -75,7 +76,6 @@ syn = "3.0.10"
 async-lock = "3.4.2"
 fastrand = "2.5.0"
 futures = "0.3.34"
-inventory = "0.3.25"
 # Async runtime and tasks: network, install, scheduler.
 tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
 
@@ -121,6 +121,7 @@ uuid = { version = "1.29.3", features = ["serde", "v4"] }
 keyring = "4.2.0"
 
 axlauncher_content = { path = "apps/core/content" }
+axlauncher_content_catalog = { path = "apps/content_catalog" }
 axlauncher_content_render = { path = "apps/ui/content-render" }
 axlauncher_core = { path = "apps/core" }
 axlauncher_domain = { path = "apps/core/domain" }

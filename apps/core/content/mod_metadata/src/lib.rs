@@ -3,6 +3,10 @@
 
 //! Loaders and mod metadata.
 
+mod fingerprint;
+
+pub use fingerprint::{murmurhash2, sha1, sha512};
+
 /// Which mod loader a version targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Loader {

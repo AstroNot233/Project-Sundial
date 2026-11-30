@@ -13,6 +13,15 @@ use serde::Deserialize;
 
 const GUIDE: &str = include_str!("../../.agents/docs/crates.md");
 
+const WORKER_IMPLEMENTATIONS: [&str; 6] = [
+    "axlauncher_accounts",
+    "axlauncher_download_engine",
+    "axlauncher_java_discovery",
+    "axlauncher_instance_settings",
+    "axlauncher_install_runtime",
+    "axlauncher_modrinth",
+];
+
 #[derive(Deserialize)]
 struct Workspace {
     packages: Vec<Package>,
@@ -61,6 +70,7 @@ fn provider_contract(package: &str) -> bool {
 
 fn core_system(package: &str, directory: &Path) -> bool {
     package == "axlauncher_worker"
+        || package == "axlauncher_content_catalog"
         || provider_contract(package)
         || directory.parent() == Some(Path::new("apps/core"))
         || (matches!(package, "axlauncher_mod_metadata" | "axlauncher_resources")
@@ -81,7 +91,16 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
             dependency,
             "axlauncher_launch" | "axlauncher_storage" | "axlauncher_worker"
         ),
-        "axlauncher_modrinth" => matches!(dependency, "axlauncher_network" | "axlauncher_worker"),
+        "axlauncher_content_catalog" => matches!(
+            dependency,
+            "axlauncher_network" | "axlauncher_network_spi" | "axlauncher_spi"
+        ),
+        "axlauncher_modrinth" => {
+            matches!(
+                dependency,
+                "axlauncher_content_catalog" | "axlauncher_worker"
+            )
+        }
         "axlauncher_storage" => {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }
@@ -219,6 +238,59 @@ fn production_dependencies_respect_crate_boundaries() {
 }
 
 #[test]
+fn only_core_links_the_event_crate_in_production() {
+    let workspace = workspace();
+    for package in &workspace.packages {
+        if matches!(
+            package.name.as_str(),
+            "axlauncher_event" | "axlauncher_core" | "axlauncher_policy_tests"
+        ) {
+            continue;
+        }
+        for dependency in package
+            .dependencies
+            .iter()
+            .filter(|dependency| dependency.kind.as_deref() != Some("dev"))
+        {
+            assert_ne!(
+                dependency.name, "axlauncher_event",
+                "{} -> axlauncher_event must stay inside Core",
+                package.name
+            );
+        }
+    }
+}
+
+#[test]
+fn production_crates_do_not_link_worker_implementations() {
+    let workspace = workspace();
+    for package in &workspace.packages {
+        // The standalone converter injects the installation and download
+        // implementations directly; it is the documented tool exception.
+        if WORKER_IMPLEMENTATIONS.contains(&package.name.as_str())
+            || matches!(
+                package.name.as_str(),
+                "axlauncher_mmc_convert" | "axlauncher_policy_tests"
+            )
+        {
+            continue;
+        }
+        for dependency in package
+            .dependencies
+            .iter()
+            .filter(|dependency| dependency.kind.as_deref() != Some("dev"))
+        {
+            assert!(
+                !WORKER_IMPLEMENTATIONS.contains(&dependency.name.as_str()),
+                "{} -> {} links a worker implementation",
+                package.name,
+                dependency.name
+            );
+        }
+    }
+}
+
+#[test]
 fn desktop_profile_writes_enter_through_the_observing_core_services() {
     let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
     verify_desktop_event_paths(&frontend, &frontend);
@@ -237,7 +309,7 @@ fn verify_desktop_event_paths(root: &Path, directory: &Path) {
 }
 
 fn verify_desktop_source(root: &Path, path: &Path) {
-    const DIRECT_PATHS: [&str; 12] = [
+    const DIRECT_PATHS: [&str; 25] = [
         "profile::create",
         "StagedProfile",
         "delete_folder",
@@ -250,6 +322,19 @@ fn verify_desktop_source(root: &Path, path: &Path) {
         "ImportEvent::Installed",
         "apply_heap_snapshot",
         "DesktopEvents::default",
+        "DesktopLifecycle::default",
+        "Option<DesktopEvents>",
+        "Option<DesktopLifecycle>",
+        "NoBus",
+        "no_bus",
+        "without_events",
+        "fallback_events",
+        "EventBus",
+        "try_publish",
+        "close_with",
+        "publish_reserved",
+        "subscribe_lossy",
+        "AccountCommitted",
     ];
     let source = fs::read_to_string(path).unwrap();
     for bypass in DIRECT_PATHS {

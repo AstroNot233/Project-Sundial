@@ -21,6 +21,14 @@ use crate::{
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
+#[test]
+fn starting_a_bus_requires_a_runtime() {
+    assert!(matches!(
+        EventBus::new(BusConfig::default()),
+        Err(StartError::NoRuntime)
+    ));
+}
+
 #[derive(Clone)]
 struct Sample(usize);
 

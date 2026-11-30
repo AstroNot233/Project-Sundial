@@ -3,10 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axlauncher_spi::curseforge::{File, MINECRAFT_GAME_ID, Mod, ModpackCatalog};
+use axlauncher_download_spi::PackOrigins;
+use axlauncher_spi::curseforge::{File, FileHash, MINECRAFT_GAME_ID, Mod, ModpackCatalog};
 use url::Url;
 
-use super::{PinnedFile, allows_cdn, cdn_url};
+use super::{PinnedFile, allows_cdn};
 use crate::{Download, PackError, paths};
 
 pub(super) async fn downloads(
@@ -64,8 +65,8 @@ fn download(file: &File, project: &Mod, automatic: bool) -> Result<Download, Pac
             file.file_name
         )));
     }
-    let sha1 = hash::<20>(file, 1)?.map(hex::encode);
-    let md5 = hash::<16>(file, 2)?;
+    let sha1 = hash::<20>(file, FileHash::SHA1)?.map(hex::encode);
+    let md5 = hash::<16>(file, FileHash::MD5)?;
     let has_digest = sha1.is_some() || md5.is_some();
     let urls = urls(file, project, automatic, has_digest);
     let manual_url = has_digest.then(|| manual_page(project, file.id)).flatten();
@@ -98,8 +99,11 @@ fn urls(file: &File, project: &Mod, automatic: bool, has_digest: bool) -> Vec<St
     if let Some(provided) = provided {
         return vec![provided.into()];
     }
-    if automatic && has_digest {
-        return vec![cdn_url(file.id, &file.file_name)];
+    if automatic
+        && has_digest
+        && let Some(url) = PackOrigins::curseforge_file_url(file.id, &file.file_name)
+    {
+        return vec![url.into()];
     }
     Vec::new()
 }

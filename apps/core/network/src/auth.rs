@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_network_spi::auth::{AuthNetwork, Body, Request, Response, TransportError};
-use reqwest::header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, RETRY_AFTER, USER_AGENT};
 use url::Url;
 
 mod callback;
@@ -72,11 +72,7 @@ impl AuthHttp {
             None => builder,
         };
         let builder = match api_key {
-            Some(key) => builder.header(
-                "x-api-key",
-                super::api_key_header(key.expose_secret())
-                    .map_err(|_| TransportError::InvalidResponse)?,
-            ),
+            Some(key) => builder.header("x-api-key", api_key_header(key.expose_secret())?),
             None => builder,
         };
         read_response(
@@ -96,6 +92,12 @@ impl AuthNetwork for AuthHttp {
         }
         self.send_to(request.url, request).await
     }
+}
+
+fn api_key_header(key: &str) -> Result<HeaderValue, TransportError> {
+    let mut value = HeaderValue::from_str(key).map_err(|_| TransportError::InvalidResponse)?;
+    value.set_sensitive(true);
+    Ok(value)
 }
 
 fn fallen_service_url(request: &Request<'_>, host: &ServiceHost) -> Option<Url> {

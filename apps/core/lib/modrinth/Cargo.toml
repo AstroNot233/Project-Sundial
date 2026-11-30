@@ -3,26 +3,14 @@ name = "axlauncher_modrinth"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Modrinth public API in an on-demand embedded worker"
+description = "Embedded worker adapter for the Modrinth public catalog"
 repository.workspace = true
 license.workspace = true
 
-# cargo-shear does not find the dependency in the mirrored tests/ tree.
-[package.metadata.cargo-shear]
-ignored = ["reqwest"]
-
 [dependencies]
-axlauncher_network = { workspace = true }
+axlauncher_content_catalog = { workspace = true }
 axlauncher_worker = { workspace = true }
-quick-xml = { workspace = true, features = ["serialize"] }
-serde = { workspace = true }
-serde_json = { workspace = true }
-time = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
-url = { workspace = true }
-
-[dev-dependencies]
-reqwest = { workspace = true }
 
 [lints]
 workspace = true

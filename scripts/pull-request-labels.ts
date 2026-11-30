@@ -16,6 +16,7 @@ export interface ModuleRoute {
 }
 
 export const MODULE_ROUTES: readonly ModuleRoute[] = [
+  { prefix: "apps/content_catalog/", module: "content" },
   { prefix: "apps/core/domain/", module: "domain" },
   { prefix: "apps/core/content/resources/", module: "resources" },
   { prefix: "apps/core/content/mod_metadata/", module: "mod-metadata" },

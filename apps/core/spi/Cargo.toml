@@ -15,6 +15,7 @@ axlauncher_domain = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+time = { workspace = true }
 
 [lints]
 workspace = true

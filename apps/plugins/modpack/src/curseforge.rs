@@ -18,7 +18,6 @@ use crate::{
 mod resolve;
 
 const MARKER: &str = "manifest.json";
-const CDN: &str = "https://edge.forgecdn.net";
 
 pub(super) struct Reader;
 
@@ -236,16 +235,6 @@ impl Files {
 
 fn allows_cdn(url: &Url) -> bool {
     PackOrigins::CurseForge.allows(url, true)
-}
-
-fn cdn_url(id: u32, file_name: &str) -> String {
-    let encoded: String = url::form_urlencoded::byte_serialize(file_name.as_bytes()).collect();
-    format!(
-        "{CDN}/files/{}/{}/{}",
-        id / 1000,
-        id % 1000,
-        encoded.replace('+', "%20")
-    )
 }
 
 #[cfg(test)]

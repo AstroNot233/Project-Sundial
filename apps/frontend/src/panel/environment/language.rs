@@ -156,6 +156,8 @@ impl RootView {
         self.profile_creation.update(cx, |form, cx| {
             form.refresh_language(window, cx);
         });
+        self.discover
+            .update(cx, |view, cx| view.refresh_kind_picker(window, cx));
     }
 
     fn sync_language_picker(&self, selected: LauncherLanguage, window: &mut Window, cx: &mut App) {

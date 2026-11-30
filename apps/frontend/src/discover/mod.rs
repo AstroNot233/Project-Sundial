@@ -1,0 +1,387 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Request and result state for the Discover page.
+
+use axlauncher_content_render::{ContentDocument, ContentImages, ContentRenderer, ContentType};
+use axlauncher_core::desktop::content_catalog::{
+    Description, DescriptionFormat, Lookup, MatchInputError, Page, PageCursor, ProjectDetails,
+    ProjectKind, ProjectSummary, Provider, Query, SearchSort, VersionSummary, lookup,
+};
+use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_ui::prelude::*;
+use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
+use futures::channel::oneshot;
+
+use crate::i18n::tr;
+use crate::project_content;
+
+mod download;
+mod kind_picker;
+mod project_icon;
+mod view;
+
+const PROVIDERS: [Provider; 2] = [Provider::Modrinth, Provider::CurseForge];
+const MODES: [Mode; 3] = [Mode::Search, Mode::Project, Mode::Match];
+const SORT_OPTIONS: [(SearchSort, &str); 3] = [
+    (SearchSort::Downloads, "discover.sort.downloads"),
+    (SearchSort::Relevance, "discover.sort.relevance"),
+    (SearchSort::Featured, "discover.sort.featured"),
+];
+
+fn sort_options(provider: Provider) -> impl Iterator<Item = (SearchSort, &'static str)> {
+    SORT_OPTIONS
+        .into_iter()
+        .filter(move |(sort, _)| sort.is_supported_by(provider))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Search,
+    Project,
+    Match,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectTab {
+    Description,
+    Versions,
+}
+
+pub(super) struct Discover {
+    paths: Option<DataDir>,
+    provider: Provider,
+    mode: Mode,
+    kind_picker: kind_picker::KindPicker,
+    sort: SearchSort,
+    tab: ProjectTab,
+    input: Entity<InputState>,
+    renderer: ContentRenderer,
+    request: Option<Request>,
+    sequence: u64,
+    output: Option<Output>,
+    error: Option<String>,
+    download: download::Status,
+}
+
+struct Request {
+    id: u64,
+    // Dropping the sender stops the desktop runtime's pending lookup.
+    _cancel: oneshot::Sender<()>,
+}
+
+enum Output {
+    Search {
+        term: String,
+        kind: Option<ProjectKind>,
+        sort: Option<SearchSort>,
+        page: Page<ProjectSummary>,
+        images: ContentImages,
+        paged: bool,
+    },
+    Project(Box<ProjectOutput>),
+    Matches(Vec<VersionSummary>),
+}
+
+struct ProjectOutput {
+    project: ProjectSummary,
+    description: Result<Option<ContentDocument>, String>,
+    versions: Result<Page<VersionSummary>, String>,
+    paged: bool,
+}
+
+impl Discover {
+    pub(super) fn new(
+        paths: Option<DataDir>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe(&input, Self::input_event).detach();
+        let provider = Provider::Modrinth;
+        Self {
+            paths,
+            provider,
+            mode: Mode::Project,
+            kind_picker: Self::new_kind_picker(provider, window, cx),
+            sort: SearchSort::Downloads,
+            tab: ProjectTab::Description,
+            input,
+            renderer: project_content::renderer(),
+            request: None,
+            sequence: 0,
+            output: None,
+            error: None,
+            download: download::Status::default(),
+        }
+    }
+
+    pub(super) fn set_paths(&mut self, paths: Option<DataDir>, cx: &mut Context<'_, Self>) {
+        let changed = [DataPath::Root, DataPath::Cache, DataPath::Profiles]
+            .into_iter()
+            .any(|path| {
+                self.paths.as_ref().map(|data| data.path(path))
+                    != paths.as_ref().map(|data| data.path(path))
+            });
+        self.paths = paths;
+        if changed {
+            self.clear_results(cx);
+        }
+    }
+
+    fn select_provider(&mut self, index: &usize, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(&provider) = PROVIDERS
+            .get(*index)
+            .filter(|&&provider| provider != self.provider)
+        else {
+            return;
+        };
+        self.provider = provider;
+        if !self.sort.is_supported_by(provider) {
+            self.sort = SearchSort::Downloads;
+        }
+        self.refresh_kind_picker(window, cx);
+        self.clear_results(cx);
+    }
+
+    fn select_mode(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Some(&mode) = MODES.get(*index).filter(|&&mode| mode != self.mode) {
+            self.mode = mode;
+            self.clear_results(cx);
+        }
+    }
+
+    fn select_sort(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some((sort, _)) = sort_options(self.provider)
+            .nth(*index)
+            .filter(|(sort, _)| *sort != self.sort)
+        else {
+            return;
+        };
+        self.sort = sort;
+        self.clear_results(cx);
+        self.submit(cx);
+    }
+
+    fn clear_results(&mut self, cx: &mut Context<'_, Self>) {
+        self.request = None;
+        self.output = None;
+        self.error = None;
+        cx.notify();
+    }
+
+    fn input_event(
+        &mut self,
+        _: Entity<InputState>,
+        event: &InputEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if matches!(
+            event,
+            InputEvent::PressEnter {
+                secondary: false,
+                shift: false
+            }
+        ) {
+            self.submit(cx);
+        }
+    }
+
+    fn submit(&mut self, cx: &mut Context<'_, Self>) {
+        if self.request.is_some() {
+            return;
+        }
+        let input = self.input.read(cx).value();
+        let value = input.trim();
+        match query_for(self.provider, self.mode, value, self.kind(cx), self.sort) {
+            Ok(query) => self.start(query, cx),
+            Err(key) => {
+                self.error = Some(tr(cx, key).into());
+                cx.notify();
+            }
+        }
+    }
+
+    fn cancel(&mut self, cx: &mut Context<'_, Self>) {
+        self.request = None;
+        cx.notify();
+    }
+
+    fn start(&mut self, query: Query, cx: &mut Context<'_, Self>) {
+        if self.request.is_some() {
+            return;
+        }
+        self.error = None;
+        self.sequence = self.sequence.wrapping_add(1);
+        let id = self.sequence;
+        let (sender, cancellation) = oneshot::channel();
+        self.request = Some(Request {
+            id,
+            _cancel: sender,
+        });
+        let paths = self.paths.clone();
+        let provider = self.provider;
+        let lookup_query = query.clone();
+        let cancelled = async move {
+            let _ = cancellation.await;
+        };
+        let task = cx.background_spawn(async move {
+            lookup(paths.as_ref(), provider, lookup_query, cancelled)
+        });
+        cx.spawn(async move |view, cx| {
+            let response = task.await;
+            let _ = view.update(cx, |view, cx| view.finish(id, query, response, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn finish(
+        &mut self,
+        id: u64,
+        query: Query,
+        response: Result<Lookup, String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.request.as_ref().map(|request| request.id) != Some(id) {
+            return;
+        }
+        self.request = None;
+        match response {
+            Ok(result) => self.show_results(query, result, cx),
+            Err(error) => self.error = Some(error),
+        }
+        cx.notify();
+    }
+
+    fn show_results(&mut self, query: Query, result: Lookup, cx: &mut Context<'_, Self>) {
+        match (query, result) {
+            (
+                Query::Search {
+                    term,
+                    kind,
+                    sort,
+                    cursor,
+                },
+                Lookup::Search(page),
+            ) => {
+                self.output = Some(Output::Search {
+                    term,
+                    kind,
+                    sort,
+                    page,
+                    images: self.renderer.images(cx),
+                    paged: cursor.is_some(),
+                });
+            }
+            (Query::Project { .. }, Lookup::Project(project)) => self.show_project(*project, cx),
+            (Query::Versions { cursor, .. }, Lookup::Versions(versions)) => {
+                self.show_version_page(versions, cursor.is_some())
+            }
+            (Query::Match { .. }, Lookup::Matches(matches)) => {
+                self.output = Some(Output::Matches(matches))
+            }
+            _ => self.error = Some(tr(cx, "discover.invalid-result").into()),
+        }
+    }
+
+    fn show_version_page(&mut self, versions: Page<VersionSummary>, paged: bool) {
+        if let Some(Output::Project(project)) = &mut self.output {
+            project.versions = Ok(versions);
+            project.paged = paged;
+        }
+    }
+
+    fn select_tab(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
+        self.tab = if *index == 0 {
+            ProjectTab::Description
+        } else {
+            ProjectTab::Versions
+        };
+        cx.notify();
+    }
+
+    fn show_project(&mut self, details: ProjectDetails, cx: &mut Context<'_, Self>) {
+        self.tab = ProjectTab::Description;
+        let description = details
+            .description
+            .map(|description| self.document(description, cx));
+        self.output = Some(Output::Project(Box::new(ProjectOutput {
+            project: details.project,
+            description,
+            versions: details.versions,
+            paged: false,
+        })));
+    }
+
+    fn document(
+        &self,
+        description: Description,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<ContentDocument> {
+        if description.source.trim().is_empty() {
+            return None;
+        }
+        let kind = match description.format {
+            DescriptionFormat::Markdown => ContentType::Markdown,
+            DescriptionFormat::Html => ContentType::Html,
+        };
+        Some(
+            self.renderer
+                .document(kind, &description.source, description.base_url, cx),
+        )
+    }
+
+    fn project(&mut self, key: String, cx: &mut Context<'_, Self>) {
+        self.start(Query::Project { key, kind: None }, cx);
+    }
+
+    fn page(&mut self, cursor: Option<PageCursor>, cx: &mut Context<'_, Self>) {
+        let query = match &self.output {
+            Some(Output::Search {
+                term, kind, sort, ..
+            }) => Query::Search {
+                term: term.clone(),
+                kind: *kind,
+                sort: *sort,
+                cursor,
+            },
+            Some(Output::Project(project)) => Query::Versions {
+                project_id: project.project.id.clone(),
+                cursor,
+            },
+            _ => return,
+        };
+        self.start(query, cx);
+    }
+}
+
+fn query_for(
+    provider: Provider,
+    mode: Mode,
+    value: &str,
+    kind: Option<ProjectKind>,
+    sort: SearchSort,
+) -> Result<Query, &'static str> {
+    match mode {
+        Mode::Search => Ok(Query::Search {
+            term: value.to_owned(),
+            kind,
+            sort: Some(sort),
+            cursor: None,
+        }),
+        Mode::Project if value.is_empty() => Err("discover.enter-project"),
+        Mode::Project => Ok(Query::Project {
+            key: value.to_owned(),
+            kind,
+        }),
+        Mode::Match => Query::match_file(provider, value).map_err(|error| match error {
+            MatchInputError::Sha1 => "discover.invalid-sha1",
+            MatchInputError::Fingerprint => "discover.invalid-fingerprint",
+        }),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/frontend/src/discover.rs"]
+mod tests;

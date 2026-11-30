@@ -44,13 +44,7 @@ pub struct ReqwestNetwork {
     file_http2: reqwest::Client,
     mirrors: Option<Arc<mirrors::Mirrors>>,
     request_policy: Option<fn(&Url) -> bool>,
-    download_key: Option<DownloadKey>,
-}
-
-#[derive(Debug, Clone)]
-struct DownloadKey {
-    host: &'static str,
-    value: reqwest::header::HeaderValue,
+    range_redirect: Option<transfer::RangeRedirect>,
 }
 
 impl ReqwestNetwork {
@@ -63,7 +57,7 @@ impl ReqwestNetwork {
             client,
             mirrors: None,
             request_policy: None,
-            download_key: None,
+            range_redirect: None,
         }
     }
 
@@ -85,18 +79,13 @@ impl ReqwestNetwork {
     /// A desktop client scoped to the caller's allowed origins, including redirects.
     pub fn desktop_with_download_policy(
         allow: fn(&Url) -> bool,
-        key: Option<(&'static str, &axlauncher_network_spi::auth::ApiKey)>,
+        range_redirect_host: Option<&'static str>,
     ) -> Result<Self, FetchError> {
-        let key = key
-            .map(|(host, value)| {
-                api_key_header(value.expose_secret()).map(|value| DownloadKey { host, value })
-            })
-            .transpose()?;
         Self::build(
             DohConfig::default(),
             MirrorSettings::default(),
             Some(allow),
-            key,
+            range_redirect_host,
         )
     }
 
@@ -104,7 +93,7 @@ impl ReqwestNetwork {
         config: DohConfig,
         settings: MirrorSettings,
         allow: Option<fn(&Url) -> bool>,
-        download_key: Option<DownloadKey>,
+        range_redirect_host: Option<&'static str>,
     ) -> Result<Self, FetchError> {
         use std::time::Duration;
 
@@ -114,12 +103,11 @@ impl ReqwestNetwork {
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS
         );
-        let key_host = download_key.as_ref().map(|key| key.host);
         let builder = || {
             reqwest::Client::builder()
                 .dns_resolver(resolver.clone())
                 .user_agent(&user_agent)
-                .redirect(redirect_policy(allow, key_host))
+                .redirect(redirect_policy(allow))
                 .pool_idle_timeout(Duration::from_secs(15 * 60))
                 .connect_timeout(Duration::from_secs(15))
         };
@@ -128,6 +116,13 @@ impl ReqwestNetwork {
                 .build()
                 .map_err(|error| FetchError::Fatal(error.to_string()))
         };
+        let range_redirect = range_redirect_host
+            .zip(allow)
+            .map(|(host, allow)| {
+                build(builder().redirect(reqwest::redirect::Policy::none()))
+                    .map(|client| transfer::RangeRedirect::new(host, client, allow))
+            })
+            .transpose()?;
         Ok(Self {
             client: build(builder().timeout(Duration::from_secs(120)))?,
             file_auto: build(builder())?,
@@ -135,7 +130,7 @@ impl ReqwestNetwork {
             file_http2: build(builder().http2_prior_knowledge())?,
             mirrors: Some(Arc::new(mirrors::Mirrors::new(settings))),
             request_policy: allow,
-            download_key,
+            range_redirect,
         })
     }
 
@@ -168,12 +163,6 @@ impl ReqwestNetwork {
         FetchError::Retryable(error.to_string())
     }
 
-    fn download_key(&self, url: &str) -> Option<&reqwest::header::HeaderValue> {
-        let key = self.download_key.as_ref()?;
-        let url = Url::parse(url).ok()?;
-        key_host_matches(&url, key.host).then_some(&key.value)
-    }
-
     async fn fetch_exact(&self, url: &str) -> Result<Vec<u8>, FetchError> {
         self.check_target(url)?;
         let _permit = match self.mirrors.as_ref().and_then(|mirrors| {
@@ -203,37 +192,10 @@ impl ReqwestNetwork {
     }
 }
 
-fn api_key_header(key: &str) -> Result<reqwest::header::HeaderValue, FetchError> {
-    let mut value = reqwest::header::HeaderValue::from_str(key)
-        .map_err(|_| FetchError::Fatal("invalid API key header value".into()))?;
-    value.set_sensitive(true);
-    Ok(value)
-}
-
-fn key_host_matches(url: &Url, host: &str) -> bool {
-    url.scheme() == "https"
-        && url.host_str() == Some(host)
-        && url.port().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-}
-
-fn allows_key_redirect(host: &str, first: Option<&Url>, next: &Url) -> bool {
-    !first.is_some_and(|url| key_host_matches(url, host)) || key_host_matches(next, host)
-}
-
-fn redirect_policy(
-    allow: Option<fn(&Url) -> bool>,
-    key_host: Option<&'static str>,
-) -> reqwest::redirect::Policy {
+fn redirect_policy(allow: Option<fn(&Url) -> bool>) -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(move |attempt| {
         if allow.is_some_and(|allow| !allow(attempt.url())) {
             return attempt.error("redirect target is outside the download policy");
-        }
-        if key_host.is_some_and(|host| {
-            !allows_key_redirect(host, attempt.previous().first(), attempt.url())
-        }) {
-            return attempt.error("refusing to redirect a keyed download outside its origin");
         }
         redirect(attempt)
     })
@@ -293,9 +255,14 @@ impl Network for ReqwestNetwork {
             DownloadProtocol::Http1 => (&self.file_http1, Some(reqwest::Version::HTTP_11)),
             DownloadProtocol::Http2 => (&self.file_http2, Some(reqwest::Version::HTTP_2)),
         };
-        transfer::open(client, url, version, range, self.download_key(url), || {
-            self.connect_failed(url)
-        })
+        transfer::open(
+            client,
+            url,
+            version,
+            range,
+            self.range_redirect.as_ref(),
+            || self.connect_failed(url),
+        )
         .await
         .map_err(FetchError::from)
     }

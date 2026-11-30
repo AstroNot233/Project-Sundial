@@ -21,12 +21,65 @@ pub struct Mod {
     pub class_id: Option<u32>,
     pub allow_mod_distribution: Option<bool>,
     pub links: Links,
+    #[serde(default)]
+    pub authors: Vec<Author>,
+    pub logo: Option<Logo>,
+    pub download_count: Option<u64>,
+    pub date_created: Option<String>,
+    pub date_modified: Option<String>,
+    pub date_released: Option<String>,
+    pub primary_category_id: Option<u32>,
+    #[serde(default)]
+    pub categories: Vec<Category>,
+    #[serde(default)]
+    pub screenshots: Vec<Screenshot>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Author {
+    pub id: u32,
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Logo {
+    pub thumbnail_url: Option<String>,
+    pub url: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Links {
     pub website_url: Option<String>,
+    pub wiki_url: Option<String>,
+    pub issues_url: Option<String>,
+    pub source_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Category {
+    pub id: u32,
+    pub game_id: u32,
+    pub name: String,
+    pub slug: String,
+    pub class_id: Option<u32>,
+    pub parent_category_id: Option<u32>,
+    pub is_class: Option<bool>,
+    pub icon_url: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Screenshot {
+    pub id: u32,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,14 +94,64 @@ pub struct File {
     pub download_url: Option<String>,
     pub is_available: bool,
     pub game_versions: Vec<String>,
+    pub file_date: Option<String>,
+    pub file_fingerprint: Option<u32>,
+    pub release_type: Option<FileReleaseType>,
+    pub download_count: Option<u64>,
+    pub is_server_pack: Option<bool>,
+    pub server_pack_file_id: Option<u32>,
+    #[serde(default)]
+    pub sortable_game_versions: Vec<FileGameVersion>,
+    #[serde(default)]
+    pub dependencies: Vec<FileDependency>,
     #[serde(default)]
     pub hashes: Vec<FileHash>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileGameVersion {
+    pub game_version_name: String,
+    pub game_version_type_id: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Deserialize)]
+#[serde(from = "u8")]
+pub enum FileReleaseType {
+    Release,
+    Beta,
+    Alpha,
+    Unknown(u8),
+}
+
+impl From<u8> for FileReleaseType {
+    fn from(value: u8) -> Self {
+        match value {
+            1 => Self::Release,
+            2 => Self::Beta,
+            3 => Self::Alpha,
+            other => Self::Unknown(other),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDependency {
+    pub mod_id: u32,
+    pub relation_type: u8,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct FileHash {
     pub algo: u32,
     pub value: String,
+}
+
+impl FileHash {
+    // Values from the CurseForge HashAlgo enum.
+    pub const SHA1: u32 = 1;
+    pub const MD5: u32 = 2;
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, thiserror::Error)]
@@ -65,6 +168,10 @@ pub enum CatalogError {
     AccessDenied { status: u16 },
     #[error("CurseForge did not find the requested resource.")]
     NotFound,
+    #[error(
+        "More than one CurseForge project uses this slug. Select a content type or enter a project ID."
+    )]
+    AmbiguousSlug,
     #[error("CurseForge rate limit reached; retry in {retry_after_seconds} seconds.")]
     RateLimited { retry_after_seconds: u32 },
     #[error("CurseForge returned HTTP {status}.")]
@@ -75,4 +182,6 @@ pub enum CatalogError {
     Transport,
     #[error("CurseForge returned an invalid or oversized response.")]
     InvalidResponse,
+    #[error("The CurseForge fingerprint index is not ready.")]
+    FingerprintIndexUnavailable,
 }

@@ -11,20 +11,18 @@ describes one of several stages or outcomes.
 
 ## Registration and dispatch
 
-Declare linked callbacks with `event_handler!(Payload, options, filter, function)`,
-`hook!(pre, Payload, options, filter, function)` or
-`hook!(post, Payload, options, filter, function)`. The compiler checks the
-function signature and that its future is `Send`. `EventBus::new` loads the
-linked registrations on the current time-enabled Tokio runtime.
-`EventBus::register` installs a typed `Registration` in one exact scope. Keep
-the returned `ScopedRegistration` alive for the desired lifetime. Each dispatch
-takes a snapshot when the event reaches the head of its scope queue.
+`EventBus::new` requires the current time-enabled Tokio runtime and starts with
+an empty registry. `EventBus::register` installs a typed `Registration` in one
+exact scope. Keep the returned `ScopedRegistration` alive for the desired
+lifetime. Each dispatch takes a snapshot when the event reaches the head of its
+scope queue. There is no compile-time callback inventory: production callers
+register through the desktop event context, so a second linked path cannot
+duplicate dispatch.
 
 The bus rejects duplicate callback IDs when the payload type, stage and scope
-filters overlap. IDs may repeat across disjoint scopes, payload types or
-stages. For inventory entries, registration order is lexical module and source
-file order, then line, column and ID. Runtime registrations follow inventory
-entries in the order the registry accepts them.
+overlap. IDs may repeat across disjoint scopes, payload types or stages.
+Runtime registration order is the order the registry accepts it; callbacks
+with equal priority run in that order.
 
 Each event runs pre-hooks, then handlers, then post-hooks. Within each stage,
 higher priority runs first and registration order breaks ties. A pre-hook
