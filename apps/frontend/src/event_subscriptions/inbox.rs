@@ -40,6 +40,9 @@ impl DeliveryGate {
 
     pub(crate) fn close(&self, close: impl FnOnce()) {
         let mut closed = self.closed.lock().expect("desktop event delivery gate");
+        if *closed {
+            return;
+        }
         *closed = true;
         close();
     }

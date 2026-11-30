@@ -5,6 +5,18 @@ use std::task::{Context as TaskContext, Wake, Waker};
 
 use super::*;
 
+struct CountingWaker(Arc<AtomicUsize>);
+
+impl Wake for CountingWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 struct BlockingWaker {
     entered: std::sync::mpsc::Sender<()>,
     release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
@@ -97,5 +109,53 @@ fn a_closed_subscription_does_not_deliver_again() {
         delivered.load(Ordering::SeqCst),
         0,
         "a closed subscription must not deliver again"
+    );
+}
+
+#[test]
+fn a_second_close_does_not_run_its_callback() {
+    let gate = DeliveryGate::default();
+    let closes = Arc::new(AtomicUsize::new(0));
+    let first = Arc::clone(&closes);
+    gate.close(move || {
+        first.fetch_add(1, Ordering::SeqCst);
+    });
+    let second = Arc::clone(&closes);
+    gate.close(move || {
+        second.fetch_add(1, Ordering::SeqCst);
+    });
+    assert_eq!(
+        closes.load(Ordering::SeqCst),
+        1,
+        "a second close, such as Drop after the quit hook, must not run again"
+    );
+}
+
+#[test]
+fn a_repeated_latest_close_does_not_send_again() {
+    use std::future::Future;
+
+    let (sender, mut receiver) = tokio::sync::watch::channel(false);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let waker = Waker::from(Arc::new(CountingWaker(Arc::clone(&wakes))));
+    let mut task = TaskContext::from_waker(&waker);
+
+    let mut changed = Box::pin(receiver.changed());
+    assert!(changed.as_mut().poll(&mut task).is_pending());
+
+    let gate = DeliveryGate::default();
+    close_latest(&gate, &sender);
+    assert!(changed.as_mut().poll(&mut task).is_ready());
+    let first_wakes = wakes.load(Ordering::SeqCst);
+    drop(changed);
+
+    let mut changed = Box::pin(receiver.changed());
+    assert!(changed.as_mut().poll(&mut task).is_pending());
+    close_latest(&gate, &sender);
+    assert!(changed.as_mut().poll(&mut task).is_pending());
+    assert_eq!(
+        wakes.load(Ordering::SeqCst),
+        first_wakes,
+        "a second latest close must not wake the projection task again"
     );
 }
