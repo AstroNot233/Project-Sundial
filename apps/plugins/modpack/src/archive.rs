@@ -49,13 +49,13 @@ impl Archive {
         if !file.metadata()?.is_file() {
             return Err(PackError::Invalid("Select a local ZIP file".into()));
         }
-        let mut zip = ZipArchive::new(BufReader::new(file))?;
+        let zip = ZipArchive::new(BufReader::new(file))?;
         if zip.len() > MAX_ENTRIES || zip.has_duplicate_names() {
             return Err(PackError::Invalid(
                 "ZIP has too many entries or duplicate names".into(),
             ));
         }
-        let entries = read_entries(&mut zip)?;
+        let entries = read_entries(&zip)?;
         Ok(Self { zip, entries })
     }
 
@@ -73,6 +73,16 @@ impl Archive {
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, Entry)> {
         self.entries
             .iter()
+            .map(|(path, entry)| (path.as_str(), *entry))
+    }
+
+    pub(crate) fn entries_under<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> impl Iterator<Item = (&'a str, Entry)> {
+        self.entries
+            .range(prefix.to_owned()..)
+            .take_while(move |(path, _)| path.starts_with(prefix))
             .map(|(path, entry)| (path.as_str(), *entry))
     }
 
@@ -103,12 +113,10 @@ impl Archive {
     }
 }
 
-fn read_entries(
-    zip: &mut ZipArchive<BufReader<File>>,
-) -> Result<BTreeMap<String, Entry>, PackError> {
+fn read_entries(zip: &ZipArchive<BufReader<File>>) -> Result<BTreeMap<String, Entry>, PackError> {
     let mut entries = BTreeMap::new();
     for index in 0..zip.len() {
-        let file = zip.by_index_raw(index)?;
+        let file = zip.by_index_data(index)?;
         let name = file.name()?.into_owned();
         let directory = file.is_dir() && !file.is_symlink();
         let regular = file.is_file()
@@ -136,7 +144,7 @@ pub(super) fn read_layer(
     prefix: &str,
 ) -> Result<BTreeMap<String, Entry>, PackError> {
     let mut layer = BTreeMap::new();
-    for (name, entry) in archive.entries() {
+    for (name, entry) in archive.entries_under(prefix) {
         let Some(path) = name.strip_prefix(prefix).filter(|path| !path.is_empty()) else {
             continue;
         };
