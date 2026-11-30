@@ -26,6 +26,8 @@ const EVENT_README: &str = include_str!("../../apps/event/README.md");
 const CONTENT_TASKS: &str = include_str!("../../apps/core/src/desktop/events/content/tasks.rs");
 const CONTENT_OBSERVE: &str = include_str!("../../apps/core/src/desktop/events/content/observe.rs");
 const DESKTOP_LIFECYCLE: &str = include_str!("../../apps/core/src/desktop/events/lifecycle.rs");
+const CONTENT_DEBUG: &str =
+    include_str!("../../apps/frontend/src/panel/instances/content_debug/content_index_debug.rs");
 
 #[test]
 fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {
@@ -35,6 +37,8 @@ fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane()
     assert!(CONTENT_OBSERVE.contains("LifecyclePhase::Progress"));
     assert!(CONTENT_OBSERVE.contains("publish_reserved("));
     assert!(DESKTOP_LIFECYCLE.contains("close_content();"));
+    assert!(CONTENT_DEBUG.contains("subscribe_latest("));
+    assert!(CONTENT_DEBUG.contains("subscribe_event::<ContentRefreshTerminal>"));
 }
 
 #[test]

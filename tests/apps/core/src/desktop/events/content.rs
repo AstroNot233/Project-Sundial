@@ -281,3 +281,80 @@ fn shutdown_reaps_admitted_refreshes_including_work_waiting_for_a_permit() {
         Err(RefreshError::Closed)
     );
 }
+
+#[test]
+fn local_refresh_reuses_a_disabled_rename_and_rehashes_only_edited_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let instance = fixture(&data);
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let content = DesktopContent::new(data, &events);
+    let (_terminal, terminal) = terminals(&events);
+    let (_progress, progress, finish) = pause_finishing(&events, content.scope(&instance));
+    finish.add_permits(3);
+    let mods = ManagedFile::InstanceMods.path(instance.directory());
+    let original = mods.join("example.jar");
+    let disabled = mods.join("example.jar.disabled");
+    let other = mods.join("other.jar");
+    fs::write(&other, b"another mod").unwrap();
+    age_file(&original);
+    age_file(&other);
+
+    assert_eq!(
+        refresh_local(&content, &instance, &progress, &terminal).hashed,
+        2
+    );
+    fs::rename(&original, &disabled).unwrap();
+    assert_eq!(
+        refresh_local(&content, &instance, &progress, &terminal).hashed,
+        0
+    );
+    let read = || {
+        runtime()
+            .unwrap()
+            .block_on(content.list(&instance))
+            .unwrap()
+            .entries
+    };
+    let before = read();
+    assert!(!before[0].enabled);
+    assert_eq!(before[0].state, ContentState::Unresolved);
+
+    fs::write(disabled, b"changed bytes").unwrap();
+    assert_eq!(
+        refresh_local(&content, &instance, &progress, &terminal).hashed,
+        1
+    );
+    let after = read();
+    assert_ne!(before[0].sha1, after[0].sha1);
+    assert_eq!(before[1], after[1]);
+    assert_eq!(after[0].state, ContentState::Unresolved);
+}
+
+fn age_file(path: &Path) {
+    let modified = std::time::SystemTime::now() - Duration::from_secs(30);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+}
+
+fn refresh_local(
+    content: &DesktopContent,
+    instance: &ContentInstance,
+    progress: &mpsc::Receiver<ContentRefreshEvent>,
+    terminal: &mpsc::Receiver<ContentRefreshTerminal>,
+) -> ContentRefreshEvent {
+    let ticket = content.refresh(instance, RefreshMode::Normal).unwrap();
+    let sample = wait_finishing(progress);
+    assert_eq!(sample.terminal, ticket.terminal);
+    let settled = terminal.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(
+        settled.outcome,
+        RefreshOutcome::Completed(RemoteCoverage::Offline)
+    );
+    sample
+}

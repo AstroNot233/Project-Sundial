@@ -45,7 +45,32 @@ pub struct ContentEntry {
     pub icon: Option<std::path::PathBuf>,
 }
 
+/// The catalog fields displayed together for a content entry.
+#[non_exhaustive]
+pub struct CatalogDetails<'a> {
+    pub project_name: Option<&'a str>,
+    pub authors: &'a [String],
+    pub installed: Option<&'a str>,
+    pub latest: Option<&'a str>,
+    pub update: &'a UpdateState,
+    pub icon: Option<&'a std::path::Path>,
+}
+
 impl ContentEntry {
+    pub fn catalog_details(&self) -> CatalogDetails<'_> {
+        CatalogDetails {
+            project_name: self.project.as_ref().map(|project| project.name.as_str()),
+            authors: self
+                .project
+                .as_ref()
+                .map_or(&[], |project| &project.authors),
+            installed: self.version.as_ref().map(|version| version.label.as_str()),
+            latest: self.latest.as_ref().map(|version| version.label.as_str()),
+            update: &self.update,
+            icon: self.icon.as_deref(),
+        }
+    }
+
     pub(super) fn local(
         path: &str,
         size_bytes: u64,

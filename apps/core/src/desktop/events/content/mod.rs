@@ -29,7 +29,7 @@ mod targets;
 mod tasks;
 
 pub use axlauncher_content_index::{Platform, ProjectRef, Sha1, VersionRef};
-pub use listing::{ContentEntry, ContentList, ContentState, UpdateState};
+pub use listing::{CatalogDetails, ContentEntry, ContentList, ContentState, UpdateState};
 pub use observe::{
     ContentRefreshEvent, ContentRefreshTerminal, ContentStage, RefreshKind, RefreshOutcome,
     RemoteCoverage,

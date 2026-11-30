@@ -100,10 +100,17 @@ impl RootView {
             (!self.sidebar_collapsed).then_some(label),
         )
         .toggled(self.page == page)
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.page = page;
-            cx.notify();
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.navigate(page, window, cx);
         }))
+    }
+
+    fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.page = page;
+        if page == Page::Debug {
+            self.sync_content_index(window, cx);
+        }
+        cx.notify();
     }
 
     fn render_header(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
@@ -149,6 +156,7 @@ impl RootView {
                 self.render_service_sources(cx),
             ],
             Page::Debug => vec![
+                self.content_index.clone().into_any_element(),
                 self.content_debug.clone().into_any_element(),
                 self.render_launch(cx),
                 self.render_download_debug(cx),

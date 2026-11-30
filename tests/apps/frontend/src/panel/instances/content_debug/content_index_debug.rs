@@ -1,0 +1,108 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+#[test]
+fn newer_samples_schedule_a_reload_and_discard_older_results() {
+    let mut revision = Revision::default();
+    let first = revision.request(0).unwrap();
+    let second = revision.request(5).unwrap();
+    assert_eq!(revision.request(4), None);
+    assert_eq!(revision.request(5), None);
+    let mut list = ContentList {
+        entries: Vec::new(),
+        refresh: None,
+        revision: 4,
+    };
+    assert!(!revision.accepts(first, &list));
+    assert!(!revision.accepts(second, &list));
+    list.revision = 5;
+    assert!(revision.accepts(second, &list));
+    let terminal = revision.request(0).unwrap();
+    assert!(!revision.accepts(second, &list));
+    assert!(revision.accepts(terminal, &list));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn populated_table_leaves_room_for_the_toolbar_and_spans_the_header() {
+    use axlauncher_core::desktop::events::DesktopLifecycle;
+    use axlauncher_ui::{WindowOptions, kit, px, size};
+    use gpui::{TestAppContext, VisualTestContext};
+
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let app = TestAppContext::single();
+    let (handle, _) = app.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| populated(lifecycle.events(), window, cx))
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    for viewport in [size(px(1150.), px(850.)), size(px(680.), px(620.))] {
+        window.simulate_resize(viewport);
+        let _ = window.update(|window, cx| window.draw(cx));
+        let toolbar = window.debug_bounds("content-index-toolbar").unwrap();
+        let header = window.debug_bounds("content-index-header").unwrap();
+        let row = window
+            .debug_bounds("content-index-row:mods/example-0.jar")
+            .unwrap();
+        let path = window
+            .debug_bounds("content-index-cell:mods/example-0.jar")
+            .unwrap();
+        assert!(toolbar.bottom() < header.origin.y);
+        assert_eq!(header.origin.x, row.origin.x);
+        assert_eq!(header.size.width, row.size.width);
+        assert!(path.size.width >= px(70.));
+    }
+    app.quit();
+}
+
+#[cfg(debug_assertions)]
+fn populated(
+    events: DesktopEvents,
+    window: &mut Window,
+    cx: &mut Context<'_, ContentIndexDebug>,
+) -> ContentIndexDebug {
+    use axlauncher_core::state::profile::{self, Game};
+    use axlauncher_core::storage::DataPath;
+
+    let mut view = ContentIndexDebug::new(events, window, cx);
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles);
+    profile::create(profiles, "Fabulously Optimized", Game::new("1.21.11")).unwrap();
+    let choices = profile::discover(profiles)
+        .instances
+        .iter()
+        .map(Choice::from_entry)
+        .collect();
+    view.set_inventory(Some(data), choices, window, cx);
+    assert!(view.scope.is_some());
+    assert_eq!(view.subscriptions.len(), 1);
+    // The layout fixture owns its rows for the lifetime of the test window.
+    view.list_task = None;
+    view.entries = (0..49).map(fixture_row).collect::<Vec<_>>().into();
+    view
+}
+
+#[cfg(debug_assertions)]
+fn fixture_row(index: usize) -> ContentEntry {
+    use axlauncher_core::desktop::content::{ContentState, Platform, UpdateState};
+
+    ContentEntry {
+        relative_path: format!("mods/example-{index}.jar"),
+        enabled: true,
+        size_bytes: 3,
+        sha1: None,
+        state: ContentState::Identified(Platform::Modrinth),
+        update: UpdateState::Unchecked,
+        project: None,
+        version: None,
+        latest: None,
+        project_stale: false,
+        icon: None,
+    }
+}

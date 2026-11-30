@@ -56,6 +56,7 @@ pub(crate) struct RootView {
     modpack: Entity<ModpackImport>,
     download_debug: Entity<download_debug::DownloadDebug>,
     content_debug: Entity<ContentDebug>,
+    content_index: Entity<instances::ContentIndexDebug>,
     discover: Entity<Discover>,
     download_sources: service_sources::DownloadSources,
     inspection: instances::launch::Inspection,
@@ -82,7 +83,6 @@ impl RootView {
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(&loaded, window, cx);
-        cx.subscribe(&player_input, Self::player_changed).detach();
         let (theme, game_language) = loaded
             .settings
             .as_ref()
@@ -93,7 +93,8 @@ impl RootView {
         let modpack = Self::new_modpack_import(loaded.paths.is_some(), window, cx);
         let download_debug =
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
-        let content_debug = cx.new(|cx| ContentDebug::new(window, cx));
+        let content_index =
+            cx.new(|cx| instances::ContentIndexDebug::new(events.clone(), window, cx));
         let download_sources = Self::new_download_sources(loaded.settings.as_ref(), window, cx);
         let accounts =
             Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);
@@ -116,7 +117,8 @@ impl RootView {
             java,
             modpack,
             download_debug,
-            content_debug,
+            content_debug: cx.new(|cx| ContentDebug::new(window, cx)),
+            content_index,
             download_sources,
             inspection: instances::launch::Inspection::default(),
             memory_edits: memory_edits::MemoryEdits::default(),
@@ -136,10 +138,16 @@ impl RootView {
     }
 
     fn initialize_events(&mut self, cx: &mut Context<'_, Self>) {
+        let player_input = self.player_input.clone();
+        cx.subscribe(&player_input, Self::player_changed).detach();
         self.bind_account_events(cx);
         self.bind_instance_events(cx);
         self.record_loaded_selection(None);
         self.record_data_root();
+    }
+
+    fn debug_page_is_open(&self) -> bool {
+        self.page == shell::Page::Debug
     }
 
     fn data_root_text(paths: Option<&DataDir>) -> String {
@@ -412,6 +420,9 @@ impl RootView {
             .map(|paths| axlauncher_core::state::profile::discover(paths.path(DataPath::Profiles)))
             .unwrap_or_default();
         self.instances.replace(profiles, same_instances);
+        if self.page == shell::Page::Debug {
+            self.sync_content_index(window, cx);
+        }
         self.record_loaded_selection(previous_selection.as_deref());
         self.invalidate_inspection();
 

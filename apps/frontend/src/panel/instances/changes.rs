@@ -73,7 +73,10 @@ impl RootView {
             InstanceChange::JavaPreferenceChanged { .. } | InstanceChange::JavaCatalogChanged => {
                 self.project_java_commit(commit, service.data_root());
             }
-            _ => self.project_profile_commit(commit, selection),
+            _ => {
+                self.project_profile_commit(commit, selection);
+                self.defer_content_index(cx);
+            }
         }
         cx.notify();
     }
