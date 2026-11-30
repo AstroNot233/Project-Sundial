@@ -1,9 +1,11 @@
 //! Bounded transport for credential-free metadata requests.
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
+use axlauncher_observability::{Metrics, metric, redact_url};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER};
 use reqwest::{Client, Response, StatusCode};
+use tracing::Instrument;
 use url::Url;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
@@ -53,6 +55,30 @@ impl MetadataHttp {
 
     /// An exhausted rate window can accompany an unsuccessful or incomplete response.
     pub async fn send(
+        &self,
+        method: MetadataMethod,
+        url: Url,
+        accept: &'static str,
+    ) -> Result<(Option<u32>, Result<MetadataResponse, MetadataError>), MetadataError> {
+        let started = Instant::now();
+        let metrics = Metrics::global();
+        metrics.counter(metric::NETWORK_REQUESTS).inc();
+        let span = tracing::info_span!("network.metadata", host = %redact_url(url.as_str()));
+        let result = self.send_inner(method, url, accept).instrument(span).await;
+        metrics
+            .histogram(metric::NETWORK_DURATION)
+            .observe(started.elapsed());
+        let failed = match &result {
+            Err(_) => true,
+            Ok((_, response)) => response.is_err(),
+        };
+        if failed {
+            metrics.counter(metric::NETWORK_FAILURES).inc();
+        }
+        result
+    }
+
+    async fn send_inner(
         &self,
         method: MetadataMethod,
         url: Url,

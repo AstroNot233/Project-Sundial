@@ -9,7 +9,7 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 
 use crate::contract::{EventEnvelope, EventPayload};
-use crate::diagnostics::{CallbackStage, DispatchOutcome, FailureKind};
+use crate::diagnostics::{CallbackObserver, CallbackStage, DispatchOutcome, FailureKind};
 
 /// Error classification for dispatch diagnostics and retry policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +117,7 @@ pub struct Registration {
     event: TypeId,
     options: CallbackOptions,
     callback: Callback,
+    observer: Option<Arc<dyn CallbackObserver>>,
 }
 
 impl Registration {
@@ -140,7 +141,14 @@ impl Registration {
             event: TypeId::of::<EventEnvelope<E>>(),
             options,
             callback,
+            observer: None,
         }
+    }
+
+    /// Decorates this callback with per-attempt timing and outcome reporting.
+    pub fn with_observer(mut self, observer: Arc<dyn CallbackObserver>) -> Self {
+        self.observer = Some(observer);
+        self
     }
 
     pub(crate) fn key(&self) -> RegistrationKey {
@@ -153,6 +161,10 @@ impl Registration {
 
     pub(crate) const fn options(&self) -> CallbackOptions {
         self.options
+    }
+
+    pub(crate) fn observer(&self) -> Option<&Arc<dyn CallbackObserver>> {
+        self.observer.as_ref()
     }
 
     pub(crate) async fn run_pre(&self, event: &ErasedEnvelope) -> Result<PreOutcome, FailureKind> {

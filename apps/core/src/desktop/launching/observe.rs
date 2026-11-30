@@ -4,11 +4,13 @@
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use axlauncher_event::{
     Delivery, EventCategory, EventEnvelope, EventId, EventMetadata, EventOrigin, EventPayload,
     EventScope, LifecyclePhase, Reservation,
 };
+use axlauncher_observability::{TraceContext, metric};
 
 use super::DesktopEvents;
 use crate::desktop::events::publish_reserved;
@@ -84,6 +86,7 @@ pub(super) struct Observation {
     finished: Arc<AtomicBool>,
     delivered: Arc<Mutex<Option<Delivery>>>,
     last: LaunchState,
+    started: Instant,
 }
 
 impl Observation {
@@ -97,6 +100,7 @@ impl Observation {
         );
         let initial = *first.metadata();
         let delivery = events.publish(first);
+        events.metrics().counter(metric::LAUNCH_STARTED).inc();
         Self {
             events: events.clone(),
             initial,
@@ -104,7 +108,16 @@ impl Observation {
             finished: Arc::new(AtomicBool::new(false)),
             delivered: Arc::new(Mutex::new(delivery)),
             last: LaunchState::Requested,
+            started: Instant::now(),
         }
+    }
+
+    pub(super) fn trace(&self) -> TraceContext {
+        TraceContext::from_parts(
+            self.initial.trace.trace_id,
+            self.initial.trace.span_id,
+            self.initial.trace.parent_span_id,
+        )
     }
 
     pub(super) const fn scope(&self) -> EventScope {
@@ -159,6 +172,17 @@ impl Observation {
         let Some(terminal) = self.terminal.take() else {
             return;
         };
+        let metrics = self.events.metrics();
+        metrics
+            .counter(match outcome {
+                LaunchOutcome::Exited => metric::LAUNCH_EXITED,
+                LaunchOutcome::Failed(_) => metric::LAUNCH_FAILED,
+                LaunchOutcome::Canceled => metric::LAUNCH_CANCELLED,
+            })
+            .inc();
+        metrics
+            .histogram(metric::LAUNCH_DURATION)
+            .observe(self.started.elapsed());
         let event = terminal.envelope(
             EventOrigin::System,
             LaunchTerminal {

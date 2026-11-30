@@ -2,6 +2,8 @@ use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use axlauncher_observability::TraceContext;
+
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize, Serialize)]
@@ -9,6 +11,8 @@ pub(super) enum Input<Command> {
     Request {
         id: u64,
         command: Command,
+        #[serde(default)]
+        trace: Option<TraceContext>,
     },
     Callback {
         id: u64,
@@ -25,10 +29,29 @@ pub(super) enum Input<Command> {
 pub(super) enum Output<Reply> {
     Ready,
     StartupFailed(String),
-    Event { id: u64, reply: Reply },
-    Finished { id: u64, result: Result<(), String> },
+    Event {
+        id: u64,
+        reply: Reply,
+        #[serde(default)]
+        trace: Option<TraceContext>,
+    },
+    Finished {
+        id: u64,
+        result: Result<(), String>,
+        #[serde(default)]
+        trace: Option<TraceContext>,
+    },
     Retain(bool),
     Status(Reply),
+}
+
+impl<Reply> Output<Reply> {
+    pub(super) const fn trace(&self) -> Option<TraceContext> {
+        match self {
+            Self::Event { trace, .. } | Self::Finished { trace, .. } => *trace,
+            _ => None,
+        }
+    }
 }
 
 pub enum Event<Reply> {

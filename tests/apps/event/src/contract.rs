@@ -25,12 +25,18 @@ fn caused_events_preserve_correlation_across_scopes() {
     assert_eq!(root.schema_version, NonZeroU16::MIN);
     assert_eq!(root.correlation_id, root.id);
     assert_eq!(root.causation_id, None);
+    assert_eq!(root.trace.trace_id, root.id.as_uuid());
+    assert_eq!(root.trace.parent_span_id, None);
     assert_ne!(child.id, root.id);
     assert_eq!(child.scope, worker);
     assert_eq!(child.correlation_id, root.id);
     assert_eq!(child.causation_id, Some(root.id));
+    assert_eq!(child.trace.trace_id, root.trace.trace_id);
+    assert_eq!(child.trace.parent_span_id, Some(root.trace.span_id));
     assert_ne!(grandchild.id, child.id);
     assert_eq!(grandchild.correlation_id, root.id);
     assert_eq!(grandchild.causation_id, Some(child.id));
+    assert_eq!(grandchild.trace.trace_id, root.trace.trace_id);
+    assert_eq!(grandchild.trace.parent_span_id, Some(child.trace.span_id));
     assert_eq!(grandchild.origin, EventOrigin::Automation);
 }

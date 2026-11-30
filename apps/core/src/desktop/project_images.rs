@@ -6,11 +6,13 @@
 use std::{future::Future, sync::OnceLock, time::Duration};
 
 pub use axlauncher_network::project_images::ProjectImageError;
+use axlauncher_observability::{Metrics, metric, redact_url};
 use tokio::{
     runtime::Runtime,
     sync::{Semaphore, oneshot},
     time::Instant,
 };
+use tracing::Instrument;
 
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ACTIVE_REQUESTS: usize = 8;
@@ -19,12 +21,24 @@ static REQUESTS: Semaphore = Semaphore::const_new(MAX_ACTIVE_REQUESTS);
 
 /// Downloads a project description image on the shared network runtime.
 pub async fn project_image(url: String) -> Result<Vec<u8>, ProjectImageError> {
-    run_image_request(
+    let started = std::time::Instant::now();
+    let span = tracing::info_span!("project.image", host = %redact_url(&url));
+    let metrics = Metrics::global();
+    metrics.counter(metric::NETWORK_REQUESTS).inc();
+    let result = run_image_request(
         async move { axlauncher_network::project_images::project_image(&url).await },
         IMAGE_TIMEOUT,
         &REQUESTS,
     )
-    .await
+    .instrument(span)
+    .await;
+    metrics
+        .histogram(metric::NETWORK_DURATION)
+        .observe(started.elapsed());
+    if result.is_err() {
+        metrics.counter(metric::NETWORK_FAILURES).inc();
+    }
+    result
 }
 
 async fn run_image_request(

@@ -52,6 +52,8 @@ pub use memory::PhysicalMemory;
 /// platform this project targets, so a reader sees either the old document or
 /// the new one.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let started = std::time::Instant::now();
+    let _span = tracing::info_span!("storage.write_atomic", bytes = bytes.len()).entered();
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "path has no parent directory")
     })?;
@@ -64,8 +66,18 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::write(&temporary, bytes)?;
     if let Err(error) = fs::rename(&temporary, path) {
         let _ = fs::remove_file(&temporary);
+        tracing::warn!(
+            outcome = "failure",
+            duration_us = started.elapsed().as_micros() as u64,
+            "atomic write failed"
+        );
         return Err(error);
     }
+    tracing::info!(
+        outcome = "success",
+        duration_us = started.elapsed().as_micros() as u64,
+        "atomic write committed"
+    );
     Ok(())
 }
 

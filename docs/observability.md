@@ -1,0 +1,93 @@
+<!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
+# Observability coverage
+
+`axlauncher_observability` owns the shared vocabulary. The event bus keeps its
+typed, in-process delivery contract; it records spans and timing but never
+depends on the observability crate. Core bridges bus observations into metrics
+and hooks. Network and worker crates may record the same metrics and spans
+without taking ownership of another resource.
+
+## Logs
+
+`logs::init_from_environment()` installs one `tracing-subscriber` with an
+`EnvFilter`. Local defaults are `info,axlauncher=debug`; CI defaults are
+`warn,axlauncher=info`. `AXLAUNCHER_LOG` overrides the filter and
+`AXLAUNCHER_LOG_FORMAT=json` selects JSON. Worker mode initializes the same
+subscriber before dispatching the embedded library.
+
+Structured fields use stable names: `event_id`, `event_kind`, `event_phase`,
+`event_scope`, `trace_id`, `span_id`, `parent_span_id`, `operation`,
+`outcome`, `duration_ms`, `worker_kind`, `worker_id`, `worker_state`,
+`instance_revision`, `instance_change` and `error_kind`.
+
+`Secret`, `Redacted` and `UrlSummary` are the only approved wrappers for values
+that could carry credentials. `UrlSummary` retains scheme, host and port only;
+user info, path, query and fragment are omitted. Tests capture a formatted log
+line and prove that a secret and a signed URL never reach the output.
+
+## Tracing
+
+`TraceContext` carries an opaque `trace_id`, `span_id` and optional
+`parent_span_id`. Event envelopes create a root context and copy it to every
+caused event. `EventBus` creates `event.dispatch` and `event.callback` spans.
+Install, launch, storage, network, download and worker request paths use
+`axlauncher_observability::operation_span` or `OperationGuard`.
+
+Worker requests carry the same fields in `axlauncher_observability::TraceContext`. The worker server
+echoes them on every `Event` and `Finished` frame, so host-side logs can join a
+worker reply to the event that started it. Worker payloads and error strings
+never enter a trace field.
+
+## Metrics
+
+`Metrics::global()` is the desktop process registry. Tests create isolated
+registries with `Metrics::default()`. The event bus and UI subscriptions cache
+handles, so the hot path does not take a registry lock. Histograms use fixed
+duration buckets and an explicit overflow count.
+
+Metrics never carry labels with user data. Per-reason and per-stage values are
+separate metric names in `axlauncher_observability::metric`.
+
+## Hooks and decorators
+
+`HookRegistry` accepts `Hook` values. `Hook::event` observes dispatched events;
+`Hook::operation` observes bounded operations. A panicking hook is isolated,
+counted in `observability.hook.failures`, and reported once as a typed
+`InstrumentationEvent` in the system scope. A hook cannot change a dispatch
+decision or a business result.
+
+`Registration::with_observer` decorates one pre-hook, handler or post-hook with
+`CallbackObserver` timing. Core attaches the observer to every registration
+made through `DesktopEvents`, so panel subscriptions and domain handlers share
+the same timing and outcome metrics. The decorator is a compile-time type
+operation, not an inventory of callbacks.
+
+## Coverage matrix
+
+| Boundary | Typed events | Logs and spans | Metrics | Deliberate omission |
+| --- | --- | --- | --- | --- |
+| Desktop bootstrap and shutdown | `LifecycleEvent`, `InstrumentationEvent` | `desktop.lifecycle`, `desktop.shutdown` | `desktop.lifecycle.stage`, `desktop.shutdown` | Per-stage latency is not tracked; stage ordering is the useful signal. |
+| Event admission and dispatch | Existing typed payloads | `event.dispatch`, `event.callback` | admitted, rejected by reason, queued, active scopes, dispatch and callback duration, callback failure and retry | Payloads are never logged. Rejections are counted, not retried. |
+| Event handlers and hooks | `InstrumentationEvent` for hook panic | Callback spans and hook operation observations | callback duration/failure/retry, hook failures, sink failures | A hook panic is isolated; it does not publish one event per occurrence. |
+| Embedded worker lifecycle | `WorkerEvent` | `worker.lifecycle` log fields | spawn, ready, busy, idle, drain, clean/dirty reap, crash | Worker stderr is not treated as structured application output. |
+| Worker IPC | Existing request/reply types | `worker.request`, `worker.reply` trace fields | request duration in the settings client | Every worker method is not wrapped individually; the shared service owns the transport. |
+| Install | `InstallEvent`, `InstallTerminal` | `install` operation span | started, ready, failed, cancelled, duration | Progress stays sampled at 250 ms; only terminal outcomes are reliable. |
+| Launch | `LaunchEvent`, `LaunchTerminal` | `launch` operation span | started, exited, failed, cancelled, duration | Session and account credentials never enter a payload or span. |
+| Accounts | `AccountCommitted`, `AccountSessionApplied`, `AccountRequestSettled` | `account.change`, `account.sign_in`, `account.resolve` | requests, commits, failures | Snapshots remain request-private. |
+| Instances and settings | `InstanceCommitted`, `InstanceSessionApplied` | `instance committed`, `storage.write_atomic` | instance commits, storage commits/failures/duration | Pure validation and formatting helpers publish nothing. |
+| Storage | None | `storage.write_atomic`, atomic-file commit | storage commits/failures/duration at the instance boundary | File paths are omitted from logs. |
+| Metadata network clients | None | `network.fetch`, `network.metadata`, `network.auth`, `network.download` | requests, failures, duration | URLs are reduced to host and port; bodies and headers are not logged. |
+| Downloads | Existing transfer stats | `download.file` | files, failures, expected bytes, duration, active connections, connection limit, received bytes | Per-chunk events are omitted; `TransferStats` is the sampled view. |
+| Java discovery | Existing Java request events | `java.discovery` | runs, failures, candidates, duration, provisioned runtimes | Candidate paths are not logged. |
+| Frontend subscriptions | Existing committed events | Callback spans | delivered, coalesced, dropped | Rendering and pure UI state are not instrumented. |
+| Platform entry | None | Bootstrap log initialization | None | A logging initialization failure is reported to stderr and does not prevent startup. |
+
+## Failure isolation
+
+Event observer and callback observer panics are caught by the bus. Hook panics
+are caught by `HookRegistry`. Metric recording is infallible. A failed
+diagnostic publication does not change dispatch, install, launch or shutdown.
+`InstrumentationEvent` is published once per `(kind, subject)` so a repeated
+hook failure cannot create an event storm.

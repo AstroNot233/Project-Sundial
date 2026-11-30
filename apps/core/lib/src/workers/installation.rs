@@ -129,7 +129,7 @@ impl Command {
     }
 }
 
-pub use crate::installer_client::install;
+pub use crate::installer_client::{install, install_traced};
 
 #[derive(Deserialize, Serialize)]
 pub enum Reply {

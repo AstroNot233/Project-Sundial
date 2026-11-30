@@ -5,6 +5,7 @@ use serde::Serialize;
 use tokio::sync::{mpsc::UnboundedReceiver, watch};
 
 use crate::protocol::{self, Event, Input};
+use axlauncher_observability::TraceContext;
 
 /// Reply stream and cancellation handle for one in-flight request.
 pub struct Request<Reply> {
@@ -13,6 +14,7 @@ pub struct Request<Reply> {
     pub(super) exited: watch::Receiver<bool>,
     pub(super) id: u64,
     pub(super) finished: bool,
+    pub(super) trace: Option<TraceContext>,
 }
 
 impl<Reply> Request<Reply> {
@@ -41,6 +43,10 @@ impl<Reply> Request<Reply> {
         self.writer
             .send(WriteFrame::Data(frame))
             .map_err(|_| "The worker pipe is closed.".into())
+    }
+
+    pub const fn trace(&self) -> Option<TraceContext> {
+        self.trace
     }
 
     /// A lost pipe is not proof the worker stopped writing.
