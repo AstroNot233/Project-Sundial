@@ -87,6 +87,110 @@ fn read_request(stream: &TcpStream) -> String {
     request
 }
 
+#[tokio::test]
+async fn range_404_recovers_the_redirect_and_preserves_the_range() {
+    let edge = TcpListener::bind("127.0.0.1:0").unwrap();
+    let media = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/first", edge.local_addr().unwrap());
+    let target = format!("http://{}/file", media.local_addr().unwrap());
+    let worker = std::thread::spawn(move || {
+        let redirect = format!("302 Found\r\nLocation: {target}");
+        reply_to_edge_requests(edge, &redirect);
+        let (mut redirected, _) = media.accept().unwrap();
+        let headers = read_request(&redirected).to_ascii_lowercase();
+        assert!(headers.starts_with("get /file "));
+        assert_range_headers(&headers);
+        write!(redirected, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-4/8\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").unwrap();
+    });
+    let mut response = open_edge_range(&address).await.ok().expect("CDN range");
+    assert_eq!(
+        response.range.unwrap().interval,
+        ByteRange { start: 2, end: 5 }
+    );
+    assert_eq!(
+        response.body.next_chunk().await.unwrap().unwrap(),
+        b"abc"[..]
+    );
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn range_404_is_preserved_when_the_probe_returns_a_file_or_foreign_redirect() {
+    for probe in [
+        "200 OK",
+        "302 Found\r\nLocation: https://example.invalid/file",
+    ] {
+        let edge = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/first", edge.local_addr().unwrap());
+        let worker = std::thread::spawn(move || reply_to_edge_requests(edge, probe));
+        let error = open_edge_range(&address).await.err().unwrap();
+        assert!(matches!(
+            FetchError::from(error),
+            FetchError::Rejected { status: 404, .. }
+        ));
+        worker.join().unwrap();
+    }
+}
+
+async fn open_edge_range(address: &str) -> Result<DownloadResponse<ResponseBody>, TransferError> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(5))
+        .no_proxy()
+        .build()
+        .unwrap();
+    let probe = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let redirect = RangeRedirect::new("127.0.0.1", probe, |url| {
+        url.host_str() == Some("127.0.0.1")
+    });
+    let range = RangeRequest {
+        interval: ByteRange { start: 2, end: 5 },
+        if_range: Some(b"\"original\""),
+    };
+    open(
+        &client,
+        address,
+        Some(Version::HTTP_11),
+        Some(range),
+        Some(&redirect),
+        || {},
+    )
+    .await
+}
+
+fn reply_to_edge_requests(edge: TcpListener, probe: &str) {
+    let (mut initial, _) = edge.accept().unwrap();
+    let headers = read_request(&initial).to_ascii_lowercase();
+    assert!(headers.starts_with("get /first "));
+    assert_range_headers(&headers);
+    write!(
+        initial,
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let (mut plain, _) = edge.accept().unwrap();
+    let headers = read_request(&plain).to_ascii_lowercase();
+    assert!(headers.starts_with("get /first "));
+    assert!(!headers.contains("\r\nrange:"));
+    assert!(!headers.contains("\r\nif-range:"));
+    assert!(!headers.contains("\r\nx-api-key:"));
+    write!(
+        plain,
+        "HTTP/1.1 {probe}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+}
+
+fn assert_range_headers(headers: &str) {
+    assert!(headers.contains("\r\nrange: bytes=2-4\r\n"));
+    assert!(headers.contains("\r\nif-range: \"original\"\r\n"));
+    assert!(!headers.contains("\r\nx-api-key:"));
+}
+
 #[test]
 fn retry_after_accepts_seconds_and_dates_at_response_receipt() {
     let now = httpdate::parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT").unwrap();

@@ -15,4 +15,4 @@ mod picture;
 mod preview;
 
 pub use image_cache::ImageFetchError;
-pub use preview::{ContentDocument, ContentRenderer, ContentType};
+pub use preview::{ContentDocument, ContentImages, ContentRenderer, ContentType};

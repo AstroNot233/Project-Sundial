@@ -4,8 +4,10 @@ use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use axlauncher_content_catalog::curseforge::Catalog;
 use axlauncher_modpack::{ModpackPlugin, PlanOptions};
 use axlauncher_network_spi::auth::{AuthNetwork, Body, Request, Response, TransportError};
+use axlauncher_spi::curseforge::{File, Mod, ModpackCatalog};
 
 use crate::desktop::curseforge::{DesktopCurseForge, cached_catalog};
 
@@ -133,6 +135,18 @@ impl AuthNetwork for &MigrationHttp {
     }
 }
 
+struct ImportCatalog<'a>(&'a Catalog<&'a MigrationHttp>);
+
+impl ModpackCatalog for ImportCatalog<'_> {
+    async fn get_mods(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError> {
+        self.0.get_mods(ids).await
+    }
+
+    async fn get_files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError> {
+        self.0.get_files(ids).await
+    }
+}
+
 const MOD: &str = r#"{"id":24,"gameId":432,"name":"Test","slug":"test","summary":"Example",
     "classId":6,"links":{"websiteUrl":"https://www.curseforge.com/minecraft/mc-mods/test"}}"#;
 const FILE: &str = r#"{"id":17,"modId":24,"gameId":432,"displayName":"Test","fileName":"test.jar",
@@ -157,7 +171,11 @@ async fn public_lookup_and_import_plan_use_the_same_runtime_override() {
     write_pack(&archive, r#"[{"projectID":24,"fileID":17}]"#);
     let pack = ModpackPlugin::builtin().inspect(&archive).unwrap();
     let plan = pack
-        .plan(&BTreeSet::new(), PlanOptions::default(), client.as_ref())
+        .plan(
+            &BTreeSet::new(),
+            PlanOptions::default(),
+            &ImportCatalog(&client),
+        )
         .await
         .unwrap();
     assert_eq!(plan.downloads()[0].path(), "mods/test.jar");

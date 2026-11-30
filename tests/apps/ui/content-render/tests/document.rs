@@ -2,19 +2,70 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::io::Cursor;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::Duration;
 
-use axlauncher_content_render::{ContentDocument, ContentRenderer, ContentType, ImageFetchError};
+use axlauncher_content_render::{
+    ContentDocument, ContentImages, ContentRenderer, ContentType, ImageFetchError,
+};
 use axlauncher_ui::{
     AppContext as _, Bounds, Context, IntoElement, Render, Window, WindowBounds, WindowExt as _,
-    WindowOptions, kit, point, px, size,
+    WindowOptions, div, kit, point, px, size,
 };
 use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
 use url::Url;
 
 static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
 const SVG_BADGE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48" fill="#4c1"/></svg>"##;
+
+#[test]
+fn standalone_images_share_one_fetch_for_the_same_url() {
+    let cx = TestAppContext::single();
+    let fetches = Arc::new(AtomicUsize::new(0));
+    let requests = fetches.clone();
+    let renderer = ContentRenderer::new(move |url| {
+        assert_eq!(url, "https://example.com/icon.svg");
+        requests.fetch_add(1, Ordering::Relaxed);
+        async { Ok(SVG_BADGE.to_vec()) }
+    });
+    let (handle, view) = cx.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            let images = renderer.images(cx);
+            cx.new(|_| ImageList { images, loaded: 0 })
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &cx);
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|cx| assert_eq!(view.read(cx).loaded, 2));
+    assert_eq!(fetches.load(Ordering::Relaxed), 1);
+    cx.quit();
+}
+
+struct ImageList {
+    images: ContentImages,
+    loaded: usize,
+}
+
+impl Render for ImageList {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let urls = [
+            "https://example.com/icon.svg",
+            "https://example.com/icon.svg#preview",
+        ];
+        self.loaded = urls
+            .into_iter()
+            .filter(|url| self.images.load(url, window, cx).is_some())
+            .count();
+        assert!(self.images.load("file:///icon.svg", window, cx).is_none());
+        div()
+    }
+}
 
 #[test]
 fn retries_a_failed_relative_image_then_opens_the_preview() {

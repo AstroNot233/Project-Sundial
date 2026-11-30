@@ -1,0 +1,30 @@
+[package]
+name = "axlauncher_content_catalog"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Remote public content catalogs for Modrinth and CurseForge"
+repository.workspace = true
+license.workspace = true
+
+# cargo-shear does not find dependencies in the mirrored tests/ tree.
+[package.metadata.cargo-shear]
+ignored = ["futures", "reqwest", "tokio"]
+
+[dependencies]
+axlauncher_network = { workspace = true }
+axlauncher_network_spi = { workspace = true }
+axlauncher_spi = { workspace = true }
+quick-xml = { workspace = true, features = ["serialize"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+time = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+futures = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

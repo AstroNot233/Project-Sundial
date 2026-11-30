@@ -3,8 +3,7 @@
 
 //! The Debug page's editor and preview for Markdown and HTML.
 
-use axlauncher_content_render::{ContentDocument, ContentRenderer, ContentType, ImageFetchError};
-use axlauncher_core::desktop::project_images::project_image;
+use axlauncher_content_render::{ContentDocument, ContentRenderer, ContentType};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, Axis, Button, ButtonVariants, Context, DragMoveEvent, Entity, FocusHandle,
@@ -13,6 +12,8 @@ use axlauncher_ui::{
     h_flex, relative, rems, resize_handle, v_flex,
 };
 use url::Url;
+
+use crate::project_content;
 
 const PANE_BASIS_REMS: f32 = 16.;
 const DEFAULT_HEIGHT: f32 = 21.;
@@ -59,7 +60,7 @@ impl ContentDebug {
             base_url_invalid: false,
             content_type: ContentType::Markdown,
             preview: None,
-            renderer: ContentRenderer::new(fetch_image),
+            renderer: project_content::renderer(),
             height: DEFAULT_HEIGHT,
             resize_focus: cx.focus_handle().tab_stop(true),
             resize_start: None,
@@ -256,16 +257,6 @@ impl Render for ContentDebug {
             )
             .child(self.resize_handle(cx))
     }
-}
-
-async fn fetch_image(url: String) -> Result<Vec<u8>, ImageFetchError> {
-    project_image(url).await.map_err(|error| {
-        let detail = error.to_string();
-        match error.retry_delay() {
-            Some(delay) => ImageFetchError::retryable(detail, delay),
-            None => ImageFetchError::permanent(detail),
-        }
-    })
 }
 
 fn pane(header: impl IntoElement, body: impl IntoElement) -> impl IntoElement {

@@ -17,6 +17,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Task, Window};
 
 use crate::content_debug::ContentDebug;
+use crate::discover::Discover;
 use crate::event_subscriptions::PanelSubscriptions;
 use crate::i18n::tr;
 use crate::installations::Installation;
@@ -55,6 +56,7 @@ pub(crate) struct RootView {
     modpack: Entity<ModpackImport>,
     download_debug: Entity<download_debug::DownloadDebug>,
     content_debug: Entity<ContentDebug>,
+    discover: Entity<Discover>,
     download_sources: service_sources::DownloadSources,
     inspection: instances::launch::Inspection,
     memory_edits: memory_edits::MemoryEdits,
@@ -100,6 +102,7 @@ impl RootView {
             page: shell::Page::Home,
             sidebar_collapsed: false,
             events,
+            discover: cx.new(|cx| Discover::new(loaded.paths.clone(), window, cx)),
             paths: loaded.paths,
             notice: loaded.notice,
             settings: loaded.settings,
@@ -128,15 +131,15 @@ impl RootView {
             launch_watchers: HashMap::new(),
         };
 
-        view.bind_events(cx);
-        view.record_loaded_selection(None);
-        view.record_data_root();
+        view.initialize_events(cx);
         view
     }
 
-    fn bind_events(&mut self, cx: &mut Context<'_, Self>) {
+    fn initialize_events(&mut self, cx: &mut Context<'_, Self>) {
         self.bind_account_events(cx);
         self.bind_instance_events(cx);
+        self.record_loaded_selection(None);
+        self.record_data_root();
     }
 
     fn data_root_text(paths: Option<&DataDir>) -> String {
@@ -366,6 +369,8 @@ impl RootView {
             .then(|| self.selected_instance_id())
             .flatten();
         self.paths = loaded.paths;
+        self.discover
+            .update(cx, |view, cx| view.set_paths(self.paths.clone(), cx));
         if !same_data {
             self.bind_account_events(cx);
         }

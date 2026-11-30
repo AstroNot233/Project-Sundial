@@ -623,9 +623,22 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_network_spi",
  "axlauncher_spi",
+]
+
+[[package]]
+name = "axlauncher_content_catalog"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_network",
+ "axlauncher_network_spi",
+ "axlauncher_spi",
  "futures",
+ "quick-xml 0.42.0",
+ "reqwest",
  "serde",
  "serde_json",
+ "time",
+ "tokio",
  "url",
 ]
 
@@ -650,6 +663,7 @@ name = "axlauncher_core"
 version = "0.1.0"
 dependencies = [
  "axlauncher_content",
+ "axlauncher_content_catalog",
  "axlauncher_domain",
  "axlauncher_download_spi",
  "axlauncher_event",
@@ -669,6 +683,7 @@ dependencies = [
  "axlauncher_storage",
  "axlauncher_telemetry",
  "axlauncher_worker",
+ "hex",
  "tempfile",
  "tokio",
  "url",
@@ -856,6 +871,11 @@ dependencies = [
 [[package]]
 name = "axlauncher_mod_metadata"
 version = "0.1.0"
+dependencies = [
+ "hex",
+ "sha1_smol",
+ "sha2 0.11.2",
+]
 
 [[package]]
 name = "axlauncher_modpack"
@@ -879,15 +899,9 @@ dependencies = [
 name = "axlauncher_modrinth"
 version = "0.1.0"
 dependencies = [
- "axlauncher_network",
+ "axlauncher_content_catalog",
  "axlauncher_worker",
- "quick-xml 0.42.0",
- "reqwest",
- "serde",
- "serde_json",
- "time",
  "tokio",
- "url",
 ]
 
 [[package]]
@@ -988,6 +1002,7 @@ dependencies = [
  "axlauncher_network_spi",
  "serde",
  "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]
@@ -1070,8 +1085,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
- "time",
  "tokio",
  "url",
  "uuid",

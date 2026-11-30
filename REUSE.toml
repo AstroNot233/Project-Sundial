@@ -100,12 +100,14 @@ SPDX-License-Identifier = "GPL-3.0-only"
 [[annotations]]
 path = [
   ".env.example",
-  "apps/core/content/src/curseforge.rs",
-  "apps/core/content/src/curseforge/**",
+  "apps/content_catalog/**",
   "apps/core/spi/src/curseforge.rs",
+  "apps/core/spi/src/modrinth.rs",
+  "apps/core/spi/src/modrinth/**",
   "apps/core/src/desktop/curseforge.rs",
   "apps/core/src/secrets.rs",
-  "tests/apps/core/content/src/curseforge.rs",
+  "tests/apps/content_catalog/**",
+  "tests/apps/core/spi/src/modrinth.rs",
   "tests/apps/core/src/secrets.rs",
   "tests/tests/curseforge_secret_boundary.rs",
 ]

@@ -1,4 +1,3 @@
-//! Reads the Modrinth public catalog without credentials or persistent data.
+//! Hosts the public Modrinth catalog in an embedded worker.
 
-mod catalog;
 mod worker;
