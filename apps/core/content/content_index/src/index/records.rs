@@ -1,0 +1,60 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freshen {
+    Expired,
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionRecord {
+    pub reference: VersionRef,
+    pub project: ProjectRef,
+    pub label: String,
+    pub channel: Channel,
+    pub published_at: i64,
+    pub primary_sha1: Option<Sha1>,
+    pub file_name: Option<String>,
+    pub loaders: Vec<String>,
+    pub game_versions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRecord {
+    pub reference: ProjectRef,
+    pub slug: String,
+    pub name: String,
+    pub authors: Vec<String>,
+    pub icon_url: Option<String>,
+    pub latest: Option<VersionRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lookup {
+    pub sha1: Sha1,
+    pub platform: Platform,
+    pub version: Option<VersionRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateRecord {
+    pub project: ProjectRef,
+    pub target: Target,
+    pub latest: Option<VersionRef>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Description {
+    pub platform: Option<Platform>,
+    pub unmatched: bool,
+    pub installed: Option<VersionRecord>,
+    pub project: Option<ProjectRecord>,
+    pub project_stale: bool,
+    pub latest: Option<VersionRecord>,
+    pub update_checked: bool,
+    pub update_stale: bool,
+    pub update: Option<VersionRecord>,
+}

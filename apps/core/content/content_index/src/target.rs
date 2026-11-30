@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Platform {
+    Modrinth,
+    CurseForge,
+}
+
+impl Platform {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Modrinth => "modrinth",
+            Self::CurseForge => "curseforge",
+        }
+    }
+}
+
+macro_rules! reference {
+    ($name:ident) => {
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(platform: Platform, id: impl std::fmt::Display) -> Self {
+                Self(format!("{}:{id}", platform.as_str()))
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+
+            pub(crate) fn stored(value: String) -> Self {
+                Self(value)
+            }
+        }
+    };
+}
+
+reference!(ProjectRef);
+reference!(VersionRef);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Channel {
+    Release,
+    Beta,
+    Alpha,
+}
+
+impl Channel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Beta => "beta",
+            Self::Alpha => "alpha",
+        }
+    }
+
+    pub(crate) fn stored(value: &str) -> Option<Self> {
+        match value {
+            "release" => Some(Self::Release),
+            "beta" => Some(Self::Beta),
+            "alpha" => Some(Self::Alpha),
+            _ => None,
+        }
+    }
+}
+
+/// The game version, matching loaders and least stable allowed channel.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Target {
+    loaders: Vec<String>,
+    minecraft: String,
+    channel: Channel,
+}
+
+impl Target {
+    pub fn new(mut loaders: Vec<String>, minecraft: String, channel: Channel) -> Self {
+        loaders.sort_unstable();
+        loaders.dedup();
+        Self {
+            loaders,
+            minecraft,
+            channel,
+        }
+    }
+
+    pub fn for_installed(&self, installed: Channel) -> Self {
+        Self {
+            channel: self.channel.max(installed),
+            ..self.clone()
+        }
+    }
+
+    pub fn loaders(&self) -> &[String] {
+        &self.loaders
+    }
+    pub fn minecraft(&self) -> &str {
+        &self.minecraft
+    }
+    pub fn channel(&self) -> Channel {
+        self.channel
+    }
+
+    pub(crate) fn key(&self) -> String {
+        format!(
+            "{}|{}|{}",
+            self.loaders.join(","),
+            self.minecraft,
+            self.channel.as_str()
+        )
+    }
+}

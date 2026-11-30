@@ -6,11 +6,20 @@
 #![forbid(unsafe_code)]
 
 mod cache;
+mod clock;
 mod hashing;
+mod index;
 mod refs;
 mod sync;
+mod target;
 
 pub use cache::{Cache, CacheRow, FileStamp, unix_nanos};
+pub use clock::Clock;
 pub use hashing::{HashError, HashedFile, fingerprint_file, hash_file};
+pub use index::{
+    ContentIndex, Description, Freshen, IndexError, Lookup, ProjectRecord, UpdateRecord,
+    VersionRecord,
+};
 pub use refs::{ContentPath, InvalidContentPath, InvalidSha1, Sha1};
 pub use sync::{ScanFile, SyncPlan, plan};
+pub use target::{Channel, Platform, ProjectRef, Target, VersionRef};

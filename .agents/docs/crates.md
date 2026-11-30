@@ -132,7 +132,7 @@ queueing and transfer.
 | `axlauncher_network_spi` | [network SPI](../../apps/core/spi/network/src/lib.rs) | Buffered network requests, incremental HTTP transfers and authenticated HTTP exchanges. This crate has no workspace dependencies. |
 | `axlauncher_download_spi` | [download SPI](../../apps/core/spi/download/src/lib.rs) | Integrity-checked file and batch downloads. Uses network SPI for the transfer protocol. |
 | `axlauncher_content` | [content](../../apps/core/content/src/lib.rs) | The installable content model and `StaticProvider` implementation of `ContentProvider::list`. |
-| `axlauncher_content_index` | [content_index](../../apps/core/content/content_index/src/lib.rs) | Per-instance file cache, synchronization planning and streaming hashes. |
+| `axlauncher_content_index` | [content_index](../../apps/core/content/content_index/src/lib.rs) | Per-instance file cache, streaming hashes and the shared SQLite cache for remote content metadata. This crate alone links `rusqlite`. |
 | `axlauncher_content_catalog` | [content_catalog](../../apps/content_catalog/src/lib.rs) | Remote Modrinth and CurseForge lookups using Network transport and shared SPI types. Core wires the CurseForge client. The embedded Modrinth adapter wires the anonymous client. |
 | `axlauncher_resources` | [resources](../../apps/core/content/resources/src/lib.rs) | User-managed resource records, currently `Favorite`. Downloadable game assets belong to install. |
 | `axlauncher_loader` | [loader](../../apps/core/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Legacy Fabric, Quilt, Forge and NeoForge. |

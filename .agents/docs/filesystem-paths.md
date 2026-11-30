@@ -14,6 +14,7 @@ in `state` for Java preferences.
 | Location | Default | API |
 | --- | --- | --- |
 | Launcher application data | `AXLauncher` under the system user data directory | `DataDir::path(DataPath::Root)` |
+| Shared content metadata cache | `data/content.db` under the application data directory | `DataDir::path(DataPath::ContentIndex)` |
 | Launcher cache | `AXLauncher` under the system cache directory | `DataDir::path(DataPath::Cache)` |
 | Launcher user data (instances) | `profiles` under the application data directory | `DataDir::path(DataPath::Profiles)` |
 | Launcher temporary directory | A private `AXLauncher-*` directory per operation in the system temporary directory | `DataDir::scratch(ScratchSpace::Task)` (`DataPath::Temp` selects its parent) |

@@ -182,6 +182,7 @@ fn resource_owner(dependency: &str) -> Option<&'static str> {
         "libloading" => Some("axlauncher_worker"),
         "keyring" | "sysinfo" | "windows-registry" => Some("axlauncher_storage"),
         "gpui-kit" => Some("axlauncher_ui"),
+        "rusqlite" => Some("axlauncher_content_index"),
         _ => None,
     }
 }
