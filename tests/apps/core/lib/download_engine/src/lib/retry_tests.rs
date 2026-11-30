@@ -35,6 +35,24 @@ pub(super) fn paused<T>(test: impl Future<Output = T>) -> T {
         .block_on(test)
 }
 
+pub(super) async fn poll_until<T>(
+    mut future: impl Future<Output = T> + Unpin,
+    ready: impl Fn() -> bool,
+) {
+    let start = std::time::Instant::now();
+    loop {
+        assert!(poll!(&mut future).is_pending());
+        if ready() {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "transfer never reached the expected state"
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
 pub(super) fn job<'a>(destination: &'a Path, sources: &'a [&'a str], size: u64) -> DownloadJob<'a> {
     DownloadJob {
         sources,
@@ -241,8 +259,11 @@ fn queued_requests_recheck_the_origin_after_admission() {
         let mut second = engine
             .download(&network, job(&queued, &[SAME_ORIGIN], 2))
             .boxed_local();
-        assert!(poll!(&mut first).is_pending());
-        assert!(poll!(&mut second).is_pending());
+        poll_until(&mut first, || network.calls.borrow().len() == 1).await;
+        poll_until(&mut second, || {
+            fs::read_dir(root.path()).unwrap().count() == 2
+        })
+        .await;
         network.gate.notify_one();
         assert!(poll!(&mut first).is_pending());
         assert!(poll!(&mut second).is_pending());
@@ -272,13 +293,19 @@ fn cancelling_backoff_releases_the_destination_and_removes_staging() {
         let root = test_tempfile::tempdir().unwrap();
         let destination = root.path().join("file");
         fs::write(&destination, b"old").unwrap();
-        let network =
-            Script(|_: &str, _: Option<RangeRequest<'_>>| Ok(whole(b"x".as_slice(), true)));
+        let called = Cell::new(false);
+        let network = Script(|_: &str, _: Option<RangeRequest<'_>>| {
+            called.set(true);
+            Ok(whole(b"x".as_slice(), true))
+        });
         let engine = DownloadEngine::default();
         let mut pending = engine
             .download(&network, job(&destination, &[PRIMARY], 3))
             .boxed_local();
-        assert!(poll!(&mut pending).is_pending());
+        poll_until(&mut pending, || {
+            called.get() && engine.stats().active_connections == 0
+        })
+        .await;
         assert_eq!(engine.stats().active_connections, 0);
         drop(pending);
         assert_eq!(fs::read(&destination).unwrap(), b"old");
@@ -304,12 +331,19 @@ fn a_waiting_range_yields_the_only_connection() {
             connections_per_file: NonZeroUsize::MIN,
             ..DownloadPolicy::default()
         });
-        let network = Script(|_: &str, range: Option<RangeRequest<'_>>| Ok(waiting_range(range)));
+        let called = Cell::new(false);
+        let network = Script(|_: &str, range: Option<RangeRequest<'_>>| {
+            called.set(true);
+            Ok(waiting_range(range))
+        });
         let before = Instant::now();
         let mut waiting = engine
             .download(&network, job(&abandoned, &[PRIMARY], SIZE))
             .boxed_local();
-        assert!(poll!(&mut waiting).is_pending());
+        poll_until(&mut waiting, || {
+            called.get() && engine.stats().active_connections == 0
+        })
+        .await;
         assert_eq!(engine.stats().active_connections, 0);
 
         let independent = engine.download(&network, job(&ready, &[ALTERNATE], 2));

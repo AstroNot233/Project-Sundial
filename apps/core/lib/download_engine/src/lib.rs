@@ -6,10 +6,12 @@
 use axlauncher_download_spi::{ExtraDigest, FileDownloader};
 use axlauncher_network_spi::Network;
 
+mod blocking;
 mod engine;
 mod ranges;
 mod resources;
 mod retry;
+mod stage;
 mod transfer;
 mod verify;
 mod weighted;

@@ -456,7 +456,8 @@ fn disabling_a_speed_limit_wakes_pending_reads() {
                 batch: true,
             };
             let mut download = engine.download(&network, job).boxed_local();
-            assert!(poll!(&mut download).is_pending());
+            crate::retry_tests::poll_until(&mut download, || engine.stats().bytes_received == 4)
+                .await;
             engine.set_speed_limit(None);
             tokio::time::timeout(Duration::from_secs(1), download)
                 .await

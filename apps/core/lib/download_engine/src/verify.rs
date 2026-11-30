@@ -10,6 +10,7 @@ use axlauncher_network::verify_reader_any;
 use axlauncher_storage::AtomicFile;
 
 use crate::DownloadJob;
+use crate::blocking::blocking;
 use crate::transfer::TransferError;
 
 pub(crate) type Verification = Arc<dyn Fn(&mut File) -> io::Result<()> + Send + Sync>;
@@ -25,16 +26,22 @@ pub(crate) async fn already_verified(
     if !has_digest(job, check) {
         return Ok(false);
     }
-    let file = match axlauncher_storage::open_for_read(job.destination) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    match verify_file(file, job, check).await {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::InvalidData => Ok(false),
-        Err(error) => Err(error.into()),
-    }
+    let destination = job.destination.to_owned();
+    let check = file_check(job, check);
+    blocking(move || {
+        let file = match axlauncher_storage::open_for_read(&destination) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match check(file) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => Ok(false),
+            Err(error) => Err(error),
+        }
+    })
+    .await
+    .map_err(TransferError::from)
 }
 
 pub(crate) async fn verify(
@@ -44,7 +51,8 @@ pub(crate) async fn verify(
 ) -> Result<(), TransferError> {
     if has_digest(job, check) {
         let file = staging.rewind()?.try_clone()?;
-        return verify_file(file, job, check)
+        let check = file_check(job, check);
+        return blocking(move || check(file))
             .await
             .map_err(|error| verification_error(error, job.destination));
     }
@@ -65,21 +73,14 @@ fn verification_error(error: io::Error, destination: &Path) -> TransferError {
     TransferError::Disk(error)
 }
 
-async fn verify_file(
-    file: File,
+fn file_check(
     job: DownloadJob<'_>,
     check: Option<&Verification>,
-) -> io::Result<()> {
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        return check_file(file, job.sha1, job.sha1_alternatives, check);
-    };
+) -> impl FnOnce(File) -> io::Result<()> + Send + 'static {
     let sha1 = job.sha1.map(str::to_owned);
     let alternatives = job.sha1_alternatives.to_vec();
     let check = check.cloned();
-    runtime
-        .spawn_blocking(move || check_file(file, sha1.as_deref(), &alternatives, check.as_ref()))
-        .await
-        .map_err(io::Error::other)?
+    move |file| check_file(file, sha1.as_deref(), &alternatives, check.as_ref())
 }
 
 fn check_file(

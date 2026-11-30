@@ -14,9 +14,11 @@ use axlauncher_network_spi::{DownloadProtocol, FetchError, Network};
 use axlauncher_storage::AtomicFile;
 use url::{Origin, Url};
 
+use crate::blocking::blocking;
 use crate::ranges::{FileTransfer, TransferMode};
 use crate::resources::Quotas;
 use crate::retry::{Attempts, Delay, WaitBudget, cooldown_jitter};
+use crate::stage::Stage;
 use crate::transfer::{Transfer, TransferError, TransferResources};
 use crate::verify::{Verification, already_verified, has_digest, verify};
 use crate::weighted::WeightedConnections;
@@ -139,14 +141,21 @@ impl DownloadEngine {
     ) -> Result<(), String> {
         let path = std::path::absolute(job.destination).map_err(|error| error.to_string())?;
         let exclusive = self.destinations.for_key(path, NonZeroUsize::MIN);
-        let _lease = exclusive.acquire().await;
+        let lease = exclusive.acquire().await;
         if already_verified(job, verify)
             .await
             .map_err(|error| error.to_string())?
         {
             return Ok(());
         }
-        self.try_sources(network, job, verify).await
+        let staging = self.try_sources(network, job, verify).await?;
+        let destination = job.destination.to_owned();
+        blocking(move || {
+            let _lease = lease;
+            staging.commit(&destination)
+        })
+        .await
+        .map_err(|error| TransferError::Disk(error).to_string())
     }
 
     async fn try_sources(
@@ -154,7 +163,7 @@ impl DownloadEngine {
         network: &impl Network,
         job: DownloadJob<'_>,
         verify: Option<&Verification>,
-    ) -> Result<(), String> {
+    ) -> Result<AtomicFile, String> {
         let mut sources: Vec<_> = ordered_sources(network, job.sources, has_digest(job, verify))
             .into_iter()
             .map(Source::new)
@@ -162,7 +171,7 @@ impl DownloadEngine {
         let mut wait = WaitBudget::default();
         while let Some(source) = self.ready_source(&mut sources, &mut wait).await {
             let error = match source.attempt(self, network, job, verify, &mut wait).await {
-                Ok(()) => return Ok(()),
+                Ok(staging) => return Ok(staging),
                 Err(error @ TransferError::Disk(_)) => return Err(error.to_string()),
                 Err(error) => error,
             };
@@ -242,13 +251,12 @@ impl<'a> Source<'a> {
         job: DownloadJob<'_>,
         check: Option<&Verification>,
         wait: &mut WaitBudget,
-    ) -> Result<(), TransferError> {
+    ) -> Result<AtomicFile, TransferError> {
         let mut staging = self
             .receive(engine, network, job, has_digest(job, check), wait)
             .await?;
         self.verify_stage(&mut staging, job, check).await?;
-        staging.commit(job.destination)?;
-        Ok(())
+        Ok(staging)
     }
 
     async fn receive(
@@ -286,7 +294,7 @@ impl<'a> Source<'a> {
         };
         let mut staging = match self.staging.take() {
             Some(staging) => staging,
-            None => AtomicFile::new(job.destination)?,
+            None => Stage::create(job.destination).await?,
         };
         let result = FileTransfer {
             transfer: &transfer,

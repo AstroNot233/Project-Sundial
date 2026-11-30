@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axlauncher_network_spi::{ByteRange, DownloadBody, Network, ResponseRange};
@@ -11,6 +10,7 @@ use futures::{StreamExt, future::Either, stream::FuturesUnordered};
 use tokio::sync::watch;
 
 use crate::retry::WaitBudget;
+use crate::stage::Stage;
 use crate::transfer::{
     Connection, CopyResult, RangeValidator, SegmentActivity, Transfer, TransferError,
 };
@@ -50,23 +50,26 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
         mode: &mut TransferMode,
         wait: &mut WaitBudget,
     ) -> Result<(), TransferError> {
-        let stage = Mutex::new(staging);
+        let stage = Stage::new(staging)?;
         if matches!(mode, TransferMode::Whole) {
             return self.transfer.open_whole(&stage, self.is_recovery()).await;
         }
         let attempt = self.run_ranges(size, &stage, mode, wait).await;
+        stage.drain().await;
+        drop(stage);
         if !matches!(attempt, Err(TransferError::RangeUnavailable)) {
             return attempt;
         }
         *mode = TransferMode::Whole;
-        **stage.lock().expect("staged download lock") = AtomicFile::new(destination)?;
+        *staging = Stage::create(destination).await?;
+        let stage = Stage::new(staging)?;
         self.transfer.open_whole(&stage, false).await
     }
 
     async fn run_ranges(
         &self,
         size: Option<u64>,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         mode: &mut TransferMode,
         wait: &mut WaitBudget,
     ) -> Result<(), TransferError> {
@@ -95,7 +98,7 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
 
     async fn probe(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         mode: &mut TransferMode,
         wait: &mut WaitBudget,
     ) -> Result<(), TransferError> {
@@ -121,7 +124,7 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
 
     async fn ranged(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         total: u64,
         mode: &mut TransferMode,
         wait: &mut WaitBudget,
@@ -172,7 +175,7 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
 
     async fn continue_ranges(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         progress: &mut RangeProgress,
         wait: &mut WaitBudget,
     ) -> Result<(), TransferError> {
@@ -234,7 +237,7 @@ impl RangeProgress {
 
 async fn download<Net: Network, Body: DownloadBody>(
     transfer: &Transfer<'_, Net>,
-    stage: &Mutex<&mut AtomicFile>,
+    stage: &Stage,
     progress: &mut RangeProgress,
     initial: Option<(ByteRange, Connection<'_, Body>)>,
     wait: &mut WaitBudget,
@@ -319,7 +322,7 @@ async fn complete_or_wake<T>(
 
 async fn run<Net: Network>(
     transfer: &Transfer<'_, Net>,
-    stage: &Mutex<&mut AtomicFile>,
+    stage: &Stage,
     work: Work,
     source: &RangeSource,
     initial: Option<Connection<'_, impl DownloadBody>>,
@@ -339,12 +342,13 @@ async fn run<Net: Network>(
         &activity,
         initial,
     );
-    let result = tokio::select! {
+    let status = tokio::select! {
         biased;
-        status = pause.wait_for(Option::is_some) => activity.paused(status.expect("active range schedule").expect("cooldown status")),
-        result = copying => result,
+        status = pause.wait_for(Option::is_some) => status.expect("active range schedule").expect("cooldown status"),
+        result = copying => return (work, result, start.elapsed()),
     };
-    (work, result, start.elapsed())
+    stage.drain().await;
+    (work, activity.paused(status), start.elapsed())
 }
 
 fn restore_mode(

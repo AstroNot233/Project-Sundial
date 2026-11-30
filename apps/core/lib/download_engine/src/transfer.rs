@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::fmt;
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::sync::Mutex;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -12,12 +12,12 @@ use axlauncher_network_spi::{
     ByteRange, DownloadBody, DownloadEtag, DownloadProtocol, DownloadRepresentation,
     DownloadResponse, FetchError, Network, RangeRequest, ResponseRange,
 };
-use axlauncher_storage::AtomicFile;
 use bytes::Bytes;
 use url::Origin;
 
 use crate::resources::{BUFFER_BYTES, Bandwidth, Lease, Quota};
 use crate::retry::{Attempts, Cooldowns, origin_throttle};
+use crate::stage::Stage;
 use crate::weighted::{FileShare, ShareLease};
 
 pub(crate) struct TransferResources {
@@ -163,7 +163,7 @@ impl<Net: Network> Transfer<'_, Net> {
     pub(crate) async fn whole(
         &self,
         mut connection: Connection<'_, impl DownloadBody>,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
     ) -> Result<(), TransferError> {
         if connection.response.range.is_some() {
             return Err(TransferError::Invalid(
@@ -181,7 +181,7 @@ impl<Net: Network> Transfer<'_, Net> {
 
     pub(crate) async fn open_whole(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         recovery: bool,
     ) -> Result<(), TransferError> {
         if let Some(share) = self.share {
@@ -264,7 +264,7 @@ impl<Net: Network> Transfer<'_, Net> {
 
     pub(crate) async fn segment<Body: DownloadBody>(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         expected: ResponseRange,
         validator: Option<&RangeValidator>,
         recovery: bool,
@@ -296,7 +296,7 @@ impl<Net: Network> Transfer<'_, Net> {
 
     async fn copy_segment(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         expected: ResponseRange,
         validator: Option<&RangeValidator>,
         activity: &SegmentActivity,
@@ -326,7 +326,7 @@ impl<Net: Network> Transfer<'_, Net> {
     async fn copy(
         &self,
         body: &mut impl DownloadBody,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         start: u64,
         end: Option<u64>,
         activity: &SegmentActivity,
@@ -345,13 +345,13 @@ impl<Net: Network> Transfer<'_, Net> {
     async fn copy_body(
         &self,
         body: &mut impl DownloadBody,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         position: &mut u64,
         end: Option<u64>,
         activity: &SegmentActivity,
     ) -> Result<(), TransferError> {
-        while let Some((chunk, _buffer)) = self.read(body).await.map_err(TransferError::Body)? {
-            self.write_chunk(stage, position, end, &chunk, activity)
+        while let Some((chunk, buffer)) = self.read(body).await.map_err(TransferError::Body)? {
+            self.write_chunk(stage, position, end, chunk, activity, Arc::new(buffer))
                 .await?;
         }
         if end.is_some_and(|expected| expected != *position) {
@@ -373,11 +373,12 @@ impl<Net: Network> Transfer<'_, Net> {
 
     async fn write_chunk(
         &self,
-        stage: &Mutex<&mut AtomicFile>,
+        stage: &Stage,
         position: &mut u64,
         end: Option<u64>,
-        chunk: &[u8],
+        chunk: Bytes,
         activity: &SegmentActivity,
+        buffer: Arc<Lease>,
     ) -> Result<(), TransferError> {
         let length = chunk.len() as u64;
         self.resources
@@ -386,11 +387,14 @@ impl<Net: Network> Transfer<'_, Net> {
         if end.is_some_and(|expected| expected.saturating_sub(*position) < length) {
             return Err(TransferError::RangeUnavailable);
         }
-        for bytes in chunk.chunks(BUFFER_BYTES) {
-            self.resources.bandwidth.acquire(bytes.len()).await;
-            write(stage, *position, bytes)?;
-            *position += bytes.len() as u64;
-            activity.record_written(*position);
+        for start in (0..chunk.len()).step_by(BUFFER_BYTES) {
+            let bytes = chunk.slice(start..(start + BUFFER_BYTES).min(chunk.len()));
+            let length = bytes.len();
+            self.resources.bandwidth.acquire(length).await;
+            stage
+                .write(*position, bytes, buffer.clone(), activity.written.clone())
+                .await?;
+            *position += length as u64;
         }
         Ok(())
     }
@@ -432,13 +436,6 @@ impl RangeValidator {
     }
 }
 
-fn write(stage: &Mutex<&mut AtomicFile>, position: u64, bytes: &[u8]) -> io::Result<()> {
-    let mut stage = stage.lock().expect("staged download lock");
-    let file = stage.file();
-    file.seek(SeekFrom::Start(position))?;
-    file.write_all(bytes)
-}
-
 pub(crate) struct CopyResult {
     pub(crate) end: u64,
     pub(crate) dispatched: bool,
@@ -446,24 +443,20 @@ pub(crate) struct CopyResult {
 }
 
 pub(crate) struct SegmentActivity {
-    written: AtomicU64,
+    written: Arc<AtomicU64>,
     dispatched: AtomicBool,
 }
 
 impl SegmentActivity {
     pub(crate) fn new(start: u64, dispatched: bool) -> Self {
         Self {
-            written: AtomicU64::new(start),
+            written: Arc::new(AtomicU64::new(start)),
             dispatched: AtomicBool::new(dispatched),
         }
     }
 
     fn mark_dispatched(&self) {
         self.dispatched.store(true, Ordering::Relaxed);
-    }
-
-    fn record_written(&self, end: u64) {
-        self.written.store(end, Ordering::Relaxed);
     }
 
     fn dispatched(&self) -> bool {

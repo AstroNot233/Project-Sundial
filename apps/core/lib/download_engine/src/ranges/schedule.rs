@@ -162,6 +162,10 @@ impl Schedule {
             return Err(work.attempts_exceeded());
         }
         if error.origin_throttle() {
+            if end == interval.end {
+                cooldown.get_or_insert(error);
+                return Ok(end - interval.start);
+            }
             let start = unwritten_start(interval, end);
             self.pause(work, error, start, result.dispatched, cooldown);
             return Ok(start - interval.start);
