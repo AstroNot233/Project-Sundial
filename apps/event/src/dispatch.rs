@@ -1,13 +1,15 @@
 use std::any::TypeId;
 use std::num::NonZeroU8;
 use std::sync::Arc;
+use std::time::Instant;
 
 use tokio::sync::oneshot;
+use tracing::Instrument;
 
 use crate::contract::{EventEnvelope, EventMetadata, EventPayload};
 use crate::diagnostics::{
-    CallbackFailure, CallbackStage, DispatchOutcome, DispatchReport, EventDecision, FailureKind,
-    Trace, TraceOutcome,
+    CallbackCompletion, CallbackFailure, CallbackObservation, CallbackStage, DispatchOutcome,
+    DispatchReport, EventDecision, FailureKind, Trace, TraceOutcome,
 };
 use crate::registration::{
     DeliveryAttempt, ErasedEnvelope, HandlerOutcome, PreOutcome, Registration,
@@ -123,7 +125,22 @@ impl Dispatch<'_> {
     async fn advance(&self, registration: &Registration, outcome: &mut DispatchOutcome) -> bool {
         match registration.key().stage {
             CallbackStage::Pre => {
-                let result = registration.run_pre(self.event).await;
+                let started = Instant::now();
+                registration.notify_started(self.metadata);
+                let span = callback_span(self.metadata, registration, "pre", None);
+                let result = registration
+                    .run_pre(self.event)
+                    .instrument(span.clone())
+                    .await;
+                registration.notify_finished(
+                    self.metadata,
+                    CallbackObservation {
+                        completion: pre_completion(&result),
+                        elapsed: started.elapsed(),
+                        attempt: None,
+                        will_retry: false,
+                    },
+                );
                 self.apply_pre_result(registration, result, outcome);
             }
             CallbackStage::Handler => {
@@ -194,10 +211,33 @@ async fn deliver(dispatch: &Dispatch<'_>, registration: &Registration) -> Option
             number: NonZeroU8::new(number).expect("attempts start at one"),
             limit: dispatch.attempts,
         };
-        let kind = match registration.run_handler(dispatch.event, attempt).await {
+        let started = Instant::now();
+        registration.notify_started(dispatch.metadata);
+        let span = callback_span(
+            dispatch.metadata,
+            registration,
+            "handler",
+            Some(attempt.number),
+        );
+        let result = registration
+            .run_handler(dispatch.event, attempt)
+            .instrument(span.clone())
+            .await;
+        registration.notify_finished(
+            dispatch.metadata,
+            CallbackObservation {
+                completion: handler_completion(&result),
+                elapsed: started.elapsed(),
+                attempt: Some(attempt.number),
+                will_retry: matches!(&result, Err(FailureKind::Retryable | FailureKind::TimedOut))
+                    && attempt.number < attempt.limit,
+            },
+        );
+        let kind = match result {
             Ok(outcome) => return Some(outcome),
             Err(kind) => kind,
         };
+        span.in_scope(|| record_failure(kind, number < dispatch.attempts.get()));
         let retry = matches!(kind, FailureKind::Retryable | FailureKind::TimedOut)
             && attempt.number < attempt.limit;
         dispatch.record_failure(registration, attempt.number, kind, retry);
@@ -218,11 +258,83 @@ async fn observe(
         if registration.key().stage != CallbackStage::Post {
             continue;
         }
-        let result = registration.run_post(dispatch.event, outcome).await;
+        let started = Instant::now();
+        registration.notify_started(dispatch.metadata);
+        let span = callback_span(dispatch.metadata, registration, "post", None);
+        let result = registration
+            .run_post(dispatch.event, outcome)
+            .instrument(span)
+            .await;
+        registration.notify_finished(
+            dispatch.metadata,
+            CallbackObservation {
+                completion: post_completion(&result),
+                elapsed: started.elapsed(),
+                attempt: None,
+                will_retry: false,
+            },
+        );
         if let Err(kind) = result {
             failures += 1;
+            tracing::warn!(
+                stage = "post",
+                callback = registration.key().id,
+                failure = ?kind,
+                "event callback failed"
+            );
             dispatch.record_failure(registration, NonZeroU8::MIN, kind, false);
         }
     }
     failures
+}
+
+fn callback_span(
+    metadata: EventMetadata,
+    registration: &Registration,
+    stage: &'static str,
+    attempt: Option<NonZeroU8>,
+) -> tracing::Span {
+    let key = registration.key();
+    tracing::info_span!(
+        "event.callback",
+        stage = stage,
+        callback = key.id,
+        event_id = %metadata.id.as_uuid(),
+        trace_id = %metadata.trace.trace_id,
+        span_id = metadata.trace.span_id,
+        attempt = ?attempt,
+    )
+}
+
+fn pre_completion(result: &Result<PreOutcome, FailureKind>) -> CallbackCompletion {
+    match result {
+        Ok(PreOutcome::Continue) => CallbackCompletion::Completed,
+        Ok(PreOutcome::Veto) => CallbackCompletion::Vetoed,
+        Ok(PreOutcome::Cancel) => CallbackCompletion::Cancelled,
+        Err(kind) => CallbackCompletion::Failed(*kind),
+    }
+}
+
+fn handler_completion(result: &Result<HandlerOutcome, FailureKind>) -> CallbackCompletion {
+    match result {
+        Ok(HandlerOutcome::Continue) => CallbackCompletion::Completed,
+        Ok(HandlerOutcome::StopPropagation) => CallbackCompletion::Stopped,
+        Err(kind) => CallbackCompletion::Failed(*kind),
+    }
+}
+
+fn post_completion(result: &Result<(), FailureKind>) -> CallbackCompletion {
+    match result {
+        Ok(()) => CallbackCompletion::Completed,
+        Err(kind) => CallbackCompletion::Failed(*kind),
+    }
+}
+
+fn record_failure(kind: FailureKind, will_retry: bool) {
+    tracing::warn!(
+        stage = "callback",
+        failure = ?kind,
+        will_retry,
+        "event callback failed"
+    );
 }

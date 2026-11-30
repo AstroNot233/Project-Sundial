@@ -6,11 +6,14 @@
 use std::io::{self, Read};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Instant;
 
 use axlauncher_network_spi::{
     DownloadBody, DownloadMirror, DownloadProtocol, DownloadResponse, FetchError, FetchKind,
     Network, RangeRequest,
 };
+use axlauncher_observability::{Metrics, metric, redact_url};
+use tracing::Instrument;
 use url::Url;
 
 pub mod auth;
@@ -164,6 +167,21 @@ impl ReqwestNetwork {
     }
 
     async fn fetch_exact(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        let started = Instant::now();
+        let metrics = Metrics::global();
+        metrics.counter(metric::NETWORK_REQUESTS).inc();
+        let span = tracing::info_span!("network.fetch", host = %redact_url(url));
+        let result = self.fetch_exact_inner(url).instrument(span).await;
+        metrics
+            .histogram(metric::NETWORK_DURATION)
+            .observe(started.elapsed());
+        if result.is_err() {
+            metrics.counter(metric::NETWORK_FAILURES).inc();
+        }
+        result
+    }
+
+    async fn fetch_exact_inner(&self, url: &str) -> Result<Vec<u8>, FetchError> {
         self.check_target(url)?;
         let _permit = match self.mirrors.as_ref().and_then(|mirrors| {
             let parsed = Url::parse(url).ok()?;
@@ -249,23 +267,49 @@ impl Network for ReqwestNetwork {
         protocol: DownloadProtocol,
         range: Option<RangeRequest<'_>>,
     ) -> Result<DownloadResponse<impl DownloadBody>, FetchError> {
-        self.check_target(url)?;
-        let (client, version) = match protocol {
-            DownloadProtocol::Automatic => (&self.file_auto, None),
-            DownloadProtocol::Http1 => (&self.file_http1, Some(reqwest::Version::HTTP_11)),
-            DownloadProtocol::Http2 => (&self.file_http2, Some(reqwest::Version::HTTP_2)),
-        };
-        transfer::open(
-            client,
-            url,
-            version,
-            range,
-            self.range_redirect.as_ref(),
-            || self.connect_failed(url),
-        )
-        .await
-        .map_err(FetchError::from)
+        let started = Instant::now();
+        let metrics = Metrics::global();
+        metrics.counter(metric::NETWORK_REQUESTS).inc();
+        let span = tracing::info_span!(
+            "network.download",
+            host = %redact_url(url),
+            protocol = ?protocol
+        );
+        let result = open_download_inner(self, url, protocol, range)
+            .instrument(span)
+            .await;
+        metrics
+            .histogram(metric::NETWORK_DURATION)
+            .observe(started.elapsed());
+        if result.is_err() {
+            metrics.counter(metric::NETWORK_FAILURES).inc();
+        }
+        result
     }
+}
+
+async fn open_download_inner(
+    network: &ReqwestNetwork,
+    url: &str,
+    protocol: DownloadProtocol,
+    range: Option<RangeRequest<'_>>,
+) -> Result<DownloadResponse<impl DownloadBody>, FetchError> {
+    network.check_target(url)?;
+    let (client, version) = match protocol {
+        DownloadProtocol::Automatic => (&network.file_auto, None),
+        DownloadProtocol::Http1 => (&network.file_http1, Some(reqwest::Version::HTTP_11)),
+        DownloadProtocol::Http2 => (&network.file_http2, Some(reqwest::Version::HTTP_2)),
+    };
+    transfer::open(
+        client,
+        url,
+        version,
+        range,
+        network.range_redirect.as_ref(),
+        || network.connect_failed(url),
+    )
+    .await
+    .map_err(FetchError::from)
 }
 
 async fn fetch_alternate<T, E>(

@@ -72,6 +72,8 @@ rust-embed = { version = "8.14.0", features = ["debug-embed"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 syn = "3.0.10"
+tracing = { version = "0.1.44", features = ["std"] }
+tracing-subscriber = { version = "0.3.20", features = ["ansi", "env-filter", "fmt", "json"] }
 
 async-lock = "3.4.2"
 fastrand = "2.5.0"

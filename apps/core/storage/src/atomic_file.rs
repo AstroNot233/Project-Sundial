@@ -33,10 +33,25 @@ impl AtomicFile {
 
     /// Atomically replaces the destination with the completed file.
     pub fn commit(self, destination: &Path) -> io::Result<()> {
-        self.0
+        let started = std::time::Instant::now();
+        let result = self
+            .0
             .persist(destination)
             .map(|_| ())
-            .map_err(|error| error.error)
+            .map_err(|error| error.error);
+        match &result {
+            Ok(()) => tracing::info!(
+                outcome = "success",
+                duration_us = started.elapsed().as_micros() as u64,
+                "atomic file committed"
+            ),
+            Err(_) => tracing::warn!(
+                outcome = "failure",
+                duration_us = started.elapsed().as_micros() as u64,
+                "atomic file commit failed"
+            ),
+        }
+        result
     }
 
     pub(super) fn commit_new(self, destination: &Path) -> io::Result<()> {

@@ -7,6 +7,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
 use std::{fmt, io};
 
 use axlauncher_domain::memory::MaximumHeap;
@@ -14,6 +15,7 @@ use axlauncher_event::{
     EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope, LifecyclePhase,
     Reservation, ReserveError,
 };
+use axlauncher_observability::metric;
 use axlauncher_state::profile::{
     self, Game, Profile, ProfileFolderName, ProfileWriteError, StagedProfile,
 };
@@ -180,20 +182,25 @@ impl DesktopInstances {
         name: &str,
         game: Game,
     ) -> Result<PathBuf, InstanceWriteError<ProfileWriteError>> {
-        let slot = self.reserve_profile_change()?;
-        let mut commits = self.order_commits();
-        let directory = profile::create(self.data.path(DataPath::Profiles), name, game)
-            .map_err(InstanceWriteError::Write)?;
-        let id = directory
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("profile UUID");
-        commits.publish(
-            slot,
-            Some(profile_id(id)),
-            InstanceChange::Created(InstanceCreation::New),
-        );
-        Ok(directory)
+        let started = Instant::now();
+        let result = (|| {
+            let slot = self.reserve_profile_change()?;
+            let mut commits = self.order_commits();
+            let directory = profile::create(self.data.path(DataPath::Profiles), name, game)
+                .map_err(InstanceWriteError::Write)?;
+            let id = directory
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("profile UUID");
+            commits.publish(
+                slot,
+                Some(profile_id(id)),
+                InstanceChange::Created(InstanceCreation::New),
+            );
+            Ok(directory)
+        })();
+        record_storage_write(&self.events, started, result.is_ok());
+        result
     }
 
     /// Stages content in the same profile root as its eventual publication.
@@ -210,12 +217,17 @@ impl DesktopInstances {
         directory: &Path,
         id: &str,
     ) -> Result<FolderRemoval, InstanceWriteError<io::Error>> {
-        let slot = self.reserve_profile_change()?;
-        let mut commits = self.order_commits();
-        let outcome =
-            profile::delete_folder(&self.data, directory, id).map_err(InstanceWriteError::Write)?;
-        commits.publish(slot, Some(profile_id(id)), InstanceChange::Removed(outcome));
-        Ok(outcome)
+        let started = Instant::now();
+        let result = (|| {
+            let slot = self.reserve_profile_change()?;
+            let mut commits = self.order_commits();
+            let outcome = profile::delete_folder(&self.data, directory, id)
+                .map_err(InstanceWriteError::Write)?;
+            commits.publish(slot, Some(profile_id(id)), InstanceChange::Removed(outcome));
+            Ok(outcome)
+        })();
+        record_storage_write(&self.events, started, result.is_ok());
+        result
     }
 
     /// Observes a change the view already applied to its session selection.
@@ -333,19 +345,24 @@ impl StagedInstance {
         version_id: &str,
         folder: &ProfileFolderName,
     ) -> Result<PathBuf, InstanceWriteError<ProfileWriteError>> {
-        let instance = Uuid::try_parse(profile.id());
-        let slot = self.instances.reserve_profile_change()?;
-        let mut commits = self.instances.order_commits();
-        let directory = self
-            .staged
-            .publish_named(profile, version_id, folder)
-            .map_err(InstanceWriteError::Write)?;
-        commits.publish(
-            slot,
-            Some(instance.expect("validated profile UUID")),
-            InstanceChange::Created(InstanceCreation::Modpack),
-        );
-        Ok(directory)
+        let started = Instant::now();
+        let result = (|| {
+            let instance = Uuid::try_parse(profile.id());
+            let slot = self.instances.reserve_profile_change()?;
+            let mut commits = self.instances.order_commits();
+            let directory = self
+                .staged
+                .publish_named(profile, version_id, folder)
+                .map_err(InstanceWriteError::Write)?;
+            commits.publish(
+                slot,
+                Some(instance.expect("validated profile UUID")),
+                InstanceChange::Created(InstanceCreation::Modpack),
+            );
+            Ok(directory)
+        })();
+        record_storage_write(&self.instances.events, started, result.is_ok());
+        result
     }
 }
 
@@ -377,7 +394,42 @@ impl InstanceCommits<'_> {
             selection: Mutex::new(slots.selection),
         };
         let event = slots.commit.envelope(EventOrigin::User, committed, None);
+        self.instances
+            .events
+            .metrics()
+            .counter(metric::INSTANCE_COMMITS)
+            .inc();
+        tracing::info!(
+            instance_revision = commit.revision,
+            instance_change = change_kind(change),
+            "instance committed"
+        );
         publish_reserved(slots.commit, event);
+    }
+}
+
+fn record_storage_write(events: &DesktopEvents, started: Instant, success: bool) {
+    let metrics = events.metrics();
+    metrics
+        .counter(if success {
+            metric::STORAGE_COMMITS
+        } else {
+            metric::STORAGE_FAILURES
+        })
+        .inc();
+    metrics
+        .histogram(metric::STORAGE_DURATION)
+        .observe(started.elapsed());
+}
+
+const fn change_kind(change: InstanceChange) -> &'static str {
+    match change {
+        InstanceChange::Created(_) => "created",
+        InstanceChange::Renamed { .. } => "renamed",
+        InstanceChange::HeapChanged(_) => "heap",
+        InstanceChange::JavaPreferenceChanged { .. } => "java-preference",
+        InstanceChange::JavaCatalogChanged => "java-catalog",
+        InstanceChange::Removed(_) => "removed",
     }
 }
 

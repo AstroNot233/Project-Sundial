@@ -3,8 +3,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use axlauncher_observability::{Metrics, metric};
 use axlauncher_spi::modrinth::*;
 use axlauncher_storage::{DataDir, DataPath};
+use tracing::Instrument;
 
 use super::{Command, Reply};
 use crate::{Event, Image, Lease, Service, WorkerKind};
@@ -104,14 +106,26 @@ impl DesktopModrinth {
 
     async fn execute(&self, operation: Operation) -> Result<Payload, CatalogError> {
         operation.validate()?;
-        execute_with_cooldown(&COOLDOWN, async {
+        let started = Instant::now();
+        let metrics = Metrics::global();
+        metrics.counter(metric::NETWORK_REQUESTS).inc();
+        let span = tracing::info_span!("modrinth.request");
+        let result = execute_with_cooldown(&COOLDOWN, async {
             let mut request = self
                 .worker
                 .request(&self.data, Command::V1(operation))
                 .map_err(|_| CatalogError::WorkerUnavailable)?;
             receive(async || request.next().await).await
         })
-        .await
+        .instrument(span)
+        .await;
+        metrics
+            .histogram(metric::NETWORK_DURATION)
+            .observe(started.elapsed());
+        if result.is_err() {
+            metrics.counter(metric::NETWORK_FAILURES).inc();
+        }
+        result
     }
 }
 

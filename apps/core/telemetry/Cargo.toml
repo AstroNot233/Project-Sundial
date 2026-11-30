@@ -12,6 +12,7 @@ license.workspace = true
 
 [dependencies]
 axlauncher_spi = { workspace = true }
+tracing = { workspace = true }
 
 [lints]
 workspace = true

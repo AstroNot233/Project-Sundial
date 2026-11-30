@@ -3,11 +3,13 @@
 
 //! HTTP transport for authentication requests.
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_network_spi::auth::{AuthNetwork, Body, Request, Response, TransportError};
+use axlauncher_observability::{Metrics, metric, redact_url};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, RETRY_AFTER, USER_AGENT};
+use tracing::Instrument;
 use url::Url;
 
 mod callback;
@@ -85,6 +87,23 @@ impl AuthHttp {
 
 impl AuthNetwork for AuthHttp {
     async fn send(&self, request: Request<'_>) -> Result<Response, TransportError> {
+        let started = Instant::now();
+        let metrics = Metrics::global();
+        metrics.counter(metric::NETWORK_REQUESTS).inc();
+        let span = tracing::info_span!("network.auth", host = %redact_url(request.url));
+        let result = self.send_inner(request).instrument(span).await;
+        metrics
+            .histogram(metric::NETWORK_DURATION)
+            .observe(started.elapsed());
+        if result.is_err() {
+            metrics.counter(metric::NETWORK_FAILURES).inc();
+        }
+        result
+    }
+}
+
+impl AuthHttp {
+    async fn send_inner(&self, request: Request<'_>) -> Result<Response, TransportError> {
         if let Some(host) = &self.fallen_proxy
             && let Some(url) = fallen_service_url(&request, host)
         {

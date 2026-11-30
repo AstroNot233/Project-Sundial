@@ -13,10 +13,11 @@ use std::sync::{
 use std::time::Duration;
 
 use axlauncher_event::{
-    Delivery, EventBus, EventEnvelope, EventId, EventMetadata, EventOrigin, EventPayload,
-    EventScope, Registration, RegistrationError, Reservation, ReserveError, ScopedRegistration,
-    TraceRecord,
+    CallbackObserver, Delivery, EventBus, EventEnvelope, EventId, EventMetadata, EventOrigin,
+    EventPayload, EventScope, Registration, RegistrationError, Reservation, ReserveError,
+    ScopedRegistration, TraceRecord,
 };
+use axlauncher_observability::{HookRegistry, Metrics};
 use tokio::{
     runtime::Handle,
     sync::{Mutex as AsyncMutex, OwnedMutexGuard},
@@ -24,11 +25,14 @@ use tokio::{
 use uuid::Uuid;
 
 mod lifecycle;
+mod observability;
 mod workers;
 
 pub use lifecycle::{
     DesktopEventStartupError, DesktopLifecycle, LifecycleEvent, Stage, StageStatus,
 };
+use observability::Instrumentation;
+pub use observability::{DiagnosticKind, InstrumentationEvent};
 pub use workers::WorkerEvent;
 
 /// An application-owned event context shared by desktop services.
@@ -37,6 +41,7 @@ pub struct DesktopEvents {
     bus: EventBus,
     runtime: Handle,
     roots: Arc<Mutex<HashMap<PathBuf, Arc<RootEvents>>>>,
+    instrumentation: Arc<Instrumentation>,
 }
 
 /// Opaque identity of a managed root for the lifetime of a desktop session.
@@ -79,11 +84,26 @@ impl RootEvents {
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl DesktopEvents {
-    pub(super) fn with_bus(bus: EventBus, runtime: &Handle) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_bus(bus: EventBus, runtime: &Handle) -> Self {
+        let (signals, _receiver) = tokio::sync::mpsc::channel(1);
+        Self::with_instrumentation(
+            bus,
+            runtime,
+            Instrumentation::new(Metrics::default(), signals),
+        )
+    }
+
+    pub(in crate::desktop::events) fn with_instrumentation(
+        bus: EventBus,
+        runtime: &Handle,
+        instrumentation: Arc<Instrumentation>,
+    ) -> Self {
         Self {
             bus,
             runtime: runtime.clone(),
             roots: Arc::default(),
+            instrumentation,
         }
     }
 
@@ -105,7 +125,7 @@ impl DesktopEvents {
         scope: EventScope,
         registration: Registration,
     ) -> Result<ScopedRegistration, RegistrationError> {
-        self.bus.register(scope, registration)
+        self.bus.register(scope, self.instrument(registration))
     }
 
     /// A callback for one reserved event in the shared system scope.
@@ -115,7 +135,15 @@ impl DesktopEvents {
         registration: Registration,
     ) -> Result<ScopedRegistration, RegistrationError> {
         self.bus
-            .register_event(EventScope::System, event, registration)
+            .register_event(EventScope::System, event, self.instrument(registration))
+    }
+
+    pub fn metrics(&self) -> Metrics {
+        self.instrumentation.metrics()
+    }
+
+    pub fn hooks(&self) -> HookRegistry {
+        self.instrumentation.hooks()
     }
 
     /// A snapshot of the current bounded dispatch diagnostics.
@@ -137,6 +165,11 @@ impl DesktopEvents {
 
     pub(super) fn try_reserve(&self, scope: EventScope) -> Result<Reservation, ReserveError> {
         self.bus.reserve(scope, Duration::ZERO)
+    }
+
+    fn instrument(&self, registration: Registration) -> Registration {
+        let observer: Arc<dyn CallbackObserver> = self.instrumentation.clone();
+        registration.with_observer(observer)
     }
 
     pub(super) async fn order_account_commits(
@@ -198,9 +231,9 @@ fn interrupted(metadata: &EventMetadata) {
 
 /// A live view cannot continue when a committed state was missed.
 pub fn fatal_delivery(metadata: &EventMetadata, reason: &str) -> ! {
-    eprintln!(
+    axlauncher_observability::fatal(&format!(
         "Fatal desktop event delivery failure for {} ({:?}): {reason}",
         metadata.kind.payload_type, metadata.id
-    );
+    ));
     std::process::abort()
 }

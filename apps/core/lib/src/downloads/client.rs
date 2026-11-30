@@ -2,13 +2,16 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use axlauncher_download_spi::{
     DownloadFailure, DownloadJob, DownloadOutcome, ExtraDigest, FileDownloader, MissingFile,
     TransferStats, batch,
 };
+use axlauncher_observability::{Metrics, metric, redact_url};
 use axlauncher_storage::DataDir;
 use futures::Stream;
+use tracing::Instrument;
 
 use crate::{Cancellation, Event, Image, Lease, Request, Service, WorkerKind};
 
@@ -34,14 +37,25 @@ pub(crate) fn wait_closed() {
 
 /// Reads cached worker telemetry without starting or keeping it alive.
 pub fn stats() -> TransferStats {
-    match WORKER.get().and_then(Service::status) {
+    let stats = match WORKER.get().and_then(Service::status) {
         Some((true, Reply::Stats(stats))) => stats,
         Some((false, Reply::Stats(mut stats))) => {
             stats.active_connections = 0;
             stats
         }
         _ => TransferStats::default(),
-    }
+    };
+    let metrics = Metrics::global();
+    metrics
+        .gauge(metric::DOWNLOAD_ACTIVE_CONNECTIONS)
+        .set(stats.active_connections as i64);
+    metrics
+        .gauge(metric::DOWNLOAD_CONNECTION_LIMIT)
+        .set(stats.connection_limit as i64);
+    metrics
+        .gauge(metric::DOWNLOAD_BYTES_RECEIVED)
+        .set(stats.bytes_received as i64);
+    stats
 }
 
 #[derive(Clone)]
@@ -67,6 +81,7 @@ impl Downloads {
         file: File,
         writer_lock: Arc<std::fs::File>,
     ) -> Result<Request<Reply>, String> {
+        Metrics::global().counter(metric::DOWNLOAD_FILES).inc();
         let worker = WORKER
             .get()
             .ok_or("The embedded download worker is unavailable.")?;
@@ -134,14 +149,36 @@ impl FileDownloader for Downloads {
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
     ) -> Result<(), DownloadFailure> {
-        let worker = WORKER
-            .get()
-            .ok_or("The embedded download worker is unavailable.")?;
-        let transfer =
-            Transfer::new(self.route.clone(), job, digest).map_err(|error| error.to_string())?;
-        let mut response = worker.request(&self.data, transfer)?;
-        let reply = response.next().await;
-        drain_transfer(response, reply).await
+        let started = Instant::now();
+        let metrics = Metrics::global();
+        metrics.counter(metric::DOWNLOAD_FILES).inc();
+        if let Some(size) = job.size {
+            metrics.counter(metric::DOWNLOAD_BYTES).add(size);
+        }
+        let host = job
+            .sources
+            .first()
+            .map_or_else(|| "<unknown>".to_owned(), |url| redact_url(url).to_string());
+        let span = tracing::info_span!("download.file", host = %host);
+        let result = async {
+            let worker = WORKER
+                .get()
+                .ok_or("The embedded download worker is unavailable.")?;
+            let transfer = Transfer::new(self.route.clone(), job, digest)
+                .map_err(|error| error.to_string())?;
+            let mut response = worker.request(&self.data, transfer)?;
+            let reply = response.next().await;
+            drain_transfer(response, reply).await
+        }
+        .instrument(span)
+        .await;
+        metrics
+            .histogram(metric::DOWNLOAD_DURATION)
+            .observe(started.elapsed());
+        if result.is_err() {
+            metrics.counter(metric::DOWNLOAD_FAILURES).inc();
+        }
+        result
     }
 
     fn batch<'a>(

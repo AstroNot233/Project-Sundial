@@ -5,10 +5,12 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use std::{fmt, num::NonZeroU16};
 
 use axlauncher_event::{EventCategory, EventPayload, LifecyclePhase, ReserveError};
 use axlauncher_launch::{JavaRuntime, SystemJava};
+use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_state::javas::{self, Javas, JavasError};
 use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::installation::JavaPaths;
@@ -72,6 +74,9 @@ pub(super) fn register_provisioned(
         snapshot(saved)
     })
     .map_err(|error| error.to_string())
+    .inspect(|_| {
+        Metrics::global().counter(metric::JAVA_PROVISIONED).inc();
+    })
 }
 
 fn preferences(root: &Path) -> Javas {
@@ -230,7 +235,26 @@ fn discover_with(
     if only_if_empty && !saved.is_empty() {
         return Ok(catalog(data, saved));
     }
-    let candidates = scan().map_err(JavaCatalogError::Discovery)?;
+    let started = Instant::now();
+    let _span = operation_span("java.discovery", TraceContext::root()).entered();
+    let metrics = Metrics::global();
+    let candidates = match scan() {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            metrics.counter(metric::JAVA_DISCOVERY_FAILURES).inc();
+            metrics
+                .histogram(metric::JAVA_DISCOVERY_DURATION)
+                .observe(started.elapsed());
+            return Err(JavaCatalogError::Discovery(error));
+        }
+    };
+    metrics.counter(metric::JAVA_DISCOVERY_RUNS).inc();
+    metrics
+        .counter(metric::JAVA_DISCOVERY_CANDIDATES)
+        .add(candidates.len() as u64);
+    metrics
+        .histogram(metric::JAVA_DISCOVERY_DURATION)
+        .observe(started.elapsed());
     let found = inspect()
         .with_runtime_roots(vec![data.path(DataPath::JavaVersions).to_owned()])
         .discover_with_candidates(candidates);

@@ -1,15 +1,17 @@
 use std::any::{Any, TypeId};
 use std::future::Future;
 use std::num::NonZeroU8;
-use std::panic::AssertUnwindSafe;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
 
-use crate::contract::{EventEnvelope, EventPayload};
-use crate::diagnostics::{CallbackStage, DispatchOutcome, FailureKind};
+use crate::contract::{EventEnvelope, EventMetadata, EventPayload};
+use crate::diagnostics::{
+    CallbackObservation, CallbackObserver, CallbackStage, DispatchOutcome, FailureKind,
+};
 
 /// Error classification for dispatch diagnostics and retry policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +119,7 @@ pub struct Registration {
     event: TypeId,
     options: CallbackOptions,
     callback: Callback,
+    observer: Option<Arc<dyn CallbackObserver>>,
 }
 
 impl Registration {
@@ -140,7 +143,14 @@ impl Registration {
             event: TypeId::of::<EventEnvelope<E>>(),
             options,
             callback,
+            observer: None,
         }
+    }
+
+    /// Decorates this callback with per-attempt timing and outcome reporting.
+    pub fn with_observer(mut self, observer: Arc<dyn CallbackObserver>) -> Self {
+        self.observer = Some(observer);
+        self
     }
 
     pub(crate) fn key(&self) -> RegistrationKey {
@@ -153,6 +163,33 @@ impl Registration {
 
     pub(crate) const fn options(&self) -> CallbackOptions {
         self.options
+    }
+
+    /// Reports that this callback is about to run. A panicking observer is
+    /// isolated and cannot change the dispatch result.
+    pub(crate) fn notify_started(&self, metadata: EventMetadata) {
+        let Some(observer) = &self.observer else {
+            return;
+        };
+        let key = self.key();
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            observer.started(metadata, key.stage, key.id);
+        }));
+    }
+
+    /// Reports the bounded result of one attempt to this callback's observer.
+    pub(crate) fn notify_finished(
+        &self,
+        metadata: EventMetadata,
+        observation: CallbackObservation,
+    ) {
+        let Some(observer) = &self.observer else {
+            return;
+        };
+        let key = self.key();
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            observer.finished(metadata, key.stage, key.id, observation);
+        }));
     }
 
     pub(crate) async fn run_pre(&self, event: &ErasedEnvelope) -> Result<PreOutcome, FailureKind> {

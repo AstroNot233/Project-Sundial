@@ -10,5 +10,12 @@ description = "Command metrics and diagnostic capture: what the launcher did, an
 repository.workspace = true
 license.workspace = true
 
+[dependencies]
+serde = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
 [lints]
 workspace = true

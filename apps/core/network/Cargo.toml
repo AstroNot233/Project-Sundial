@@ -12,6 +12,7 @@ license.workspace = true
 
 [dependencies]
 axlauncher_network_spi = { workspace = true }
+axlauncher_observability = { workspace = true }
 bytes = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
@@ -24,6 +25,7 @@ reqwest = { workspace = true }
 serde = { workspace = true }
 sha1_smol = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net"] }
+tracing = { workspace = true }
 url = { workspace = true }
 
 [lints]

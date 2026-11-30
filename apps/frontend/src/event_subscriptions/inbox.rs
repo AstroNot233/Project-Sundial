@@ -13,6 +13,7 @@ use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventId, EventPayload,
     EventScope, PostHook, Registration, ScopedRegistration,
 };
+use axlauncher_core::observability::{Counter, Metrics, metric};
 use tokio::sync::{mpsc, watch};
 
 const MAX_WAITING: usize = 64;
@@ -151,6 +152,7 @@ pub(crate) fn subscribe_latest<E: EventPayload + Clone>(
                 Latest {
                     sender,
                     gate: Arc::clone(&gate),
+                    coalesced: Metrics::global().counter(metric::UI_EVENTS_COALESCED),
                     project: Box::new(|event: &EventEnvelope<E>| Some(event.clone())),
                 },
             ),
@@ -192,6 +194,8 @@ fn subscribe_event_mapped<E: EventPayload + Clone, Message: Send + 'static>(
                 Forward {
                     sender,
                     gate,
+                    delivered: Metrics::global().counter(metric::UI_EVENTS_DELIVERED),
+                    dropped: Metrics::global().counter(metric::UI_EVENTS_DROPPED),
                     project: Box::new(project),
                 },
             ),
@@ -216,6 +220,8 @@ pub(crate) fn subscribe_mapped<E: EventPayload, Message: Send + 'static>(
                 Forward {
                     sender,
                     gate: Arc::clone(&gate),
+                    delivered: Metrics::global().counter(metric::UI_EVENTS_DELIVERED),
+                    dropped: Metrics::global().counter(metric::UI_EVENTS_DROPPED),
                     project: Box::new(project),
                 },
             ),
@@ -231,6 +237,8 @@ pub(crate) fn subscribe_mapped<E: EventPayload, Message: Send + 'static>(
 struct Forward<E, Message> {
     sender: mpsc::Sender<Message>,
     gate: Arc<DeliveryGate>,
+    delivered: Counter,
+    dropped: Counter,
     project: Box<dyn Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync>,
 }
 
@@ -240,14 +248,16 @@ impl<E: EventPayload, Message: Send + 'static> Forward<E, Message> {
     }
 
     fn send(&self, event: &EventEnvelope<E>, projected: Message) {
-        if matches!(
-            self.sender.try_send(projected),
-            Err(mpsc::error::TrySendError::Full(_))
-        ) {
-            fatal_delivery(
-                event.metadata(),
-                "the desktop view could not keep up with committed changes",
-            );
+        match self.sender.try_send(projected) {
+            Ok(()) => self.delivered.inc(),
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                self.dropped.inc();
+                fatal_delivery(
+                    event.metadata(),
+                    "the desktop view could not keep up with committed changes",
+                );
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => self.dropped.inc(),
         }
     }
 }
@@ -269,6 +279,7 @@ impl<E: EventPayload, Message: Send + 'static> PostHook<E> for Forward<E, Messag
 struct Latest<E, Message> {
     sender: watch::Sender<Option<Message>>,
     gate: Arc<DeliveryGate>,
+    coalesced: Counter,
     project: Box<dyn Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync>,
 }
 
@@ -276,6 +287,7 @@ impl<E, Message> Latest<E, Message> {
     fn deliver(&self, projected: Message) {
         self.gate.deliver(|| {
             self.sender.send_replace(Some(projected));
+            self.coalesced.inc();
         });
     }
 }

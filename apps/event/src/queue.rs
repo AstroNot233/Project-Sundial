@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::contract::{EventId, EventMetadata, EventScope};
-use crate::diagnostics::PublishRejection;
+use crate::diagnostics::{PublishRejection, QueueStats};
 use crate::dispatch::Job;
 
 #[derive(Default)]
@@ -153,6 +153,13 @@ impl Queue {
 
     pub(crate) fn drained(&self) -> bool {
         self.closed && self.lanes.is_empty()
+    }
+
+    pub(crate) fn stats(&self) -> QueueStats {
+        QueueStats {
+            queued: self.pending.len(),
+            active_scopes: self.lanes.len(),
+        }
     }
 
     /// Keeps the lane reserved until its interrupted receipts are dropped.

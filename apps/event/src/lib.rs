@@ -16,11 +16,12 @@ pub use bus::{
 };
 pub use contract::{
     EventCategory, EventEnvelope, EventId, EventKind, EventMetadata, EventOrigin, EventPayload,
-    EventScope, LifecyclePhase, ScopeKind,
+    EventScope, LifecyclePhase, ScopeKind, TraceContext,
 };
 pub use diagnostics::{
-    CallbackFailure, CallbackStage, Diagnostics, DispatchOutcome, DispatchReport, EventDecision,
-    FailureKind, PublishRejection, TraceOutcome, TraceRecord,
+    BusObserver, CallbackCompletion, CallbackFailure, CallbackObservation, CallbackObserver,
+    CallbackStage, Diagnostics, DispatchOutcome, DispatchReport, EventDecision, FailureKind,
+    PublishRejection, QueueStats, TraceOutcome, TraceRecord,
 };
 pub use registration::{
     CallbackError, CallbackOptions, DeliveryAttempt, EventHandler, HandlerOutcome, PostHook,

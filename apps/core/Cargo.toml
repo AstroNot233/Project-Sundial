@@ -37,6 +37,7 @@ axlauncher_telemetry = { workspace = true }
 axlauncher_worker = { workspace = true }
 hex = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 

@@ -1,5 +1,6 @@
 use std::fmt;
 use std::num::{NonZeroU8, NonZeroUsize};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -10,13 +11,15 @@ use crate::contract::{
     EventEnvelope, EventId, EventMetadata, EventOrigin, EventPayload, EventScope,
 };
 use crate::diagnostics::{
-    DiagnosticSender, Diagnostics, DispatchReport, PublishRejection, Trace, TraceOutcome,
-    TraceRecord,
+    BusObserver, DiagnosticSender, Diagnostics, DispatchReport, PublishRejection, Trace,
+    TraceOutcome, TraceRecord,
 };
 use crate::dispatch::{Interruption, Job};
 use crate::queue::Queue;
 use crate::registration::Registration;
 use crate::registry::{RegistrationError, Registry, ScopedRegistration};
+
+mod observe;
 
 #[derive(Debug, Clone, Copy)]
 pub struct BusConfig {
@@ -168,9 +171,13 @@ impl Reservation {
         let (sender, receipt) = oneshot::channel();
         let reliable = Interruption::new(metadata, interrupted);
         let start = queue.push(Job::new(event, sender, reliable));
+        let stats = queue.stats();
         queue.release(scope);
         self.scope = None;
         drop(queue);
+        self.bus
+            .shared
+            .notify(|observer| observer.admitted(metadata, stats));
         self.bus.start_runner(scope, start);
         Ok(Delivery(receipt))
     }
@@ -195,17 +202,29 @@ pub struct EventBus {
 impl EventBus {
     /// Starts an empty registry; callbacks register at runtime.
     pub fn new(config: BusConfig) -> Result<Self, StartError> {
-        Self::start(config, None)
+        Self::start(config, None, None)
     }
 
     /// Provides live failure diagnostics while retaining the usual recent trace.
     pub fn with_diagnostics(config: BusConfig) -> Result<(Self, Diagnostics), StartError> {
+        Self::with_diagnostics_and_observer(config, None)
+    }
+
+    /// Provides diagnostics and a bus-level observer for metrics and hooks.
+    pub fn with_diagnostics_and_observer(
+        config: BusConfig,
+        observer: Option<Arc<dyn BusObserver>>,
+    ) -> Result<(Self, Diagnostics), StartError> {
         let (sender, diagnostics) = DiagnosticSender::new(config.trace_capacity.get());
-        let bus = Self::start(config, Some(sender))?;
+        let bus = Self::start(config, Some(sender), observer)?;
         Ok((bus, diagnostics))
     }
 
-    fn start(config: BusConfig, diagnostics: Option<DiagnosticSender>) -> Result<Self, StartError> {
+    fn start(
+        config: BusConfig,
+        diagnostics: Option<DiagnosticSender>,
+        observer: Option<Arc<dyn BusObserver>>,
+    ) -> Result<Self, StartError> {
         let runtime = Handle::try_current().map_err(|_| StartError::NoRuntime)?;
         let registry = Registry::default();
         Ok(Self {
@@ -221,6 +240,7 @@ impl EventBus {
                 attempts: config.handler_attempts,
                 capacity: Condvar::new(),
                 drained: Notify::new(),
+                observer,
             }),
         })
     }
@@ -326,10 +346,13 @@ impl EventBus {
         }
         let (sender, receipt) = oneshot::channel();
         let start_runner = queue.push(Job::new(event, sender, Interruption::default()));
+        let stats = queue.stats();
         if final_event {
             queue.close();
         }
         drop(queue);
+        self.shared
+            .notify(|observer| observer.admitted(metadata, stats));
         if final_event {
             self.shared.capacity.notify_all();
         }
@@ -345,6 +368,9 @@ impl EventBus {
         self.shared
             .trace
             .record(*event.metadata(), TraceOutcome::Rejected(reason));
+        let metadata = *event.metadata();
+        self.shared
+            .notify(|observer| observer.rejected(metadata, reason));
         PublishError {
             reason,
             event: Box::new(event),
@@ -391,6 +417,7 @@ struct Shared {
     attempts: NonZeroU8,
     capacity: Condvar,
     drained: Notify,
+    observer: Option<Arc<dyn BusObserver>>,
 }
 
 impl Shared {
@@ -403,18 +430,11 @@ impl Shared {
         self.drained.notify_waiters();
     }
 
-    async fn dispatch(&self, job: Job) {
-        let metadata = job.metadata();
-        let callbacks = self.registry.lock().expect("registry mutex").matching(
-            job.event_type(),
-            metadata.scope,
-            metadata.id,
-        );
-        let report = job.dispatch(&self.trace, self.attempts, &callbacks).await;
-        self.trace
-            .record(metadata, TraceOutcome::Dispatched(report));
-        self.queue().complete(metadata);
-        job.finish(report);
+    fn notify(&self, notify: impl FnOnce(&dyn BusObserver)) {
+        let Some(observer) = &self.observer else {
+            return;
+        };
+        let _ = catch_unwind(AssertUnwindSafe(|| notify(observer.as_ref())));
     }
 }
 
@@ -426,7 +446,7 @@ struct Runner {
 impl Runner {
     async fn run(mut self) {
         while let Some(job) = self.next() {
-            self.shared.dispatch(job).await;
+            self.shared.dispatch_observed(job).await;
             tokio::task::consume_budget().await;
         }
     }
@@ -450,6 +470,7 @@ impl Drop for Runner {
         let interrupted = self.shared.queue().interrupt(scope);
         for event in interrupted.events() {
             self.shared.trace.record(event, TraceOutcome::Interrupted);
+            self.shared.notify(|observer| observer.interrupted(event));
         }
         drop(interrupted);
         let retired = self.next();

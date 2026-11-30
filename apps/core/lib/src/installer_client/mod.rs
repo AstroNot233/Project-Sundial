@@ -9,6 +9,7 @@ use tokio::task::JoinSet;
 
 use crate::downloads::Downloads;
 use crate::{Cancellation, Event, Request};
+use axlauncher_observability::TraceContext;
 
 use crate::installation::{Command, JavaPaths, Reply, Update};
 
@@ -19,6 +20,19 @@ pub(crate) use workers::{InstallShutdown, close, configure};
 
 /// Runs one install in a new worker and keeps the game lock through both drains.
 pub async fn install(
+    data: &DataDir,
+    command: Command,
+    downloads: Downloads,
+    cancel: Cancellation,
+    register: impl FnMut(PathBuf, u32) -> Result<JavaPaths, String>,
+    report: impl FnMut(Update),
+) -> Result<String, String> {
+    install_traced(None, data, command, downloads, cancel, register, report).await
+}
+
+/// Runs one install with a caller-provided correlation identity.
+pub async fn install_traced(
+    trace: Option<TraceContext>,
     data: &DataDir,
     command: Command,
     downloads: Downloads,
@@ -43,7 +57,7 @@ pub async fn install(
         tasks: JoinSet::new(),
     };
     let mut relay = InstallReplies::new(register, report);
-    let result = match worker.request(data, &command) {
+    let result = match worker.request_traced(data, &command, trace) {
         Ok(mut request) => {
             relay
                 .receive(&mut request, &command, cancel, &mut relays)
