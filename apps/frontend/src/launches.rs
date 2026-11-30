@@ -12,15 +12,15 @@ use std::path::PathBuf;
 
 use axlauncher_core::desktop::{
     events::DesktopEvents,
-    launching::{LaunchEvent, LaunchFailure, LaunchJob, LaunchTerminal, Player},
+    launching::{LaunchEvent, LaunchJob, LaunchTerminal, Player},
     sources::DownloadOptions,
 };
 use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
 use axlauncher_core::state::LauncherLanguage;
-use axlauncher_ui::{AppContext, Task};
+use axlauncher_ui::AppContext;
 use tokio::sync::mpsc;
 
-use crate::event_subscriptions::{subscribe_event, subscribe_lossy};
+use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_latest};
 
 #[derive(Clone)]
 pub(crate) enum Launch {
@@ -60,17 +60,17 @@ pub(crate) fn start(
     let directory = attempt.instance_directory().to_path_buf();
     let version = attempt.version_id().to_owned();
     let updates =
-        subscribe_lossy::<LaunchEvent>(events, attempt.scope(), "instance-launch-progress");
+        subscribe_latest::<LaunchEvent>(events, attempt.scope(), "instance-launch-progress");
     let terminal =
         subscribe_event::<LaunchTerminal>(events, attempt.terminal_id(), "instance-launch-settled");
     let task = cx.background_spawn(async move { attempt.run(player, options) });
+    task.detach();
     Ok(LaunchTask {
         game_root,
         directory,
         version,
         updates,
         terminal,
-        task,
     })
 }
 
@@ -79,13 +79,9 @@ pub(crate) struct LaunchTask {
     pub(crate) game_root: PathBuf,
     pub(crate) directory: PathBuf,
     pub(crate) version: String,
-    pub(crate) updates: (
-        ScopedRegistration,
-        mpsc::Receiver<EventEnvelope<LaunchEvent>>,
-    ),
+    pub(crate) updates: LatestSubscription<EventEnvelope<LaunchEvent>>,
     pub(crate) terminal: (
         ScopedRegistration,
         mpsc::Receiver<EventEnvelope<LaunchTerminal>>,
     ),
-    pub(crate) task: Task<Result<(), LaunchFailure>>,
 }

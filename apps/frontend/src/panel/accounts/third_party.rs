@@ -397,13 +397,11 @@ impl AccountsPanel {
         let worker = Arc::clone(&service);
         let cancellation = SignInCancellation::default();
         let commit = cancellation.0.clone();
-        let cancel = commit.clone();
         let Some(task) =
             self.run_account_task(async move { run(request, &worker, &commit).await }, cx)
         else {
             return;
         };
-        self.observe_sign_in_commit(cancel, cx);
         self.error = None;
         let task = cx.spawn_in(window, async move |view, cx| {
             Self::show_result(view, cx, service, task).await;

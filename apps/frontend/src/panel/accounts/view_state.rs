@@ -6,12 +6,12 @@
 use axlauncher_core::desktop::accounts::{
     AccountRequestSettled, AccountSessionApplied, LaunchAccountSettled, root_scope,
 };
-use axlauncher_core::desktop::events::{DesktopEvents, RootScope};
+use axlauncher_core::desktop::events::RootScope;
 use axlauncher_core::event::{EventEnvelope, EventScope};
 use axlauncher_ui::{AppContext, Context, Task};
 
 use super::{AccountRootSession, AccountSnapshot, AccountSnapshotSlot, AccountsPanel};
-use crate::event_subscriptions::{EventSubscription, subscribe_event};
+use crate::event_subscriptions::subscribe_event;
 use crate::panel::RootView;
 
 impl AccountsPanel {
@@ -70,26 +70,18 @@ pub(super) fn accept_account_snapshot(
 }
 
 impl RootView {
-    pub(in crate::panel) fn subscribe_to_accounts(
-        events: &DesktopEvents,
-        cx: &mut Context<'_, Self>,
-    ) -> [EventSubscription; 2] {
-        [
-            EventSubscription::new(
-                events,
-                EventScope::System,
-                "account-view-applied",
-                Self::account_applied,
-                cx,
-            ),
-            EventSubscription::new(
-                events,
-                EventScope::System,
-                "launch-account-settled",
-                Self::launch_account_settled,
-                cx,
-            ),
-        ]
+    pub(in crate::panel) fn bind_account_events(&mut self, cx: &mut Context<'_, Self>) {
+        self.account_events.reset();
+        self.account_events.rebind(EventScope::System);
+        let events = self.events.clone();
+        self.account_events
+            .subscribe(&events, "account-view-applied", Self::account_applied, cx);
+        self.account_events.subscribe(
+            &events,
+            "launch-account-settled",
+            Self::launch_account_settled,
+            cx,
+        );
     }
 
     fn account_applied(

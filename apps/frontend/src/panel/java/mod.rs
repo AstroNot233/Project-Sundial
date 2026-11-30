@@ -22,7 +22,7 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-use crate::event_subscriptions::EventSubscription;
+use crate::event_subscriptions::PanelSubscriptions;
 use crate::file_picker::choose_file;
 
 mod instance;
@@ -39,7 +39,7 @@ pub(super) struct JavaPanel {
     in_flight: BTreeMap<PathBuf, (u64, Activity)>,
     scope: u64,
     refresh_queued: bool,
-    install_events: Option<EventSubscription>,
+    subscriptions: PanelSubscriptions,
 }
 
 pub(super) enum JavaEvent {
@@ -71,18 +71,18 @@ impl JavaPanel {
             in_flight: BTreeMap::new(),
             scope: 0,
             refresh_queued: false,
-            install_events: None,
+            subscriptions: PanelSubscriptions::new(EventScope::System),
         }
     }
 
     fn watch_installs(&mut self, cx: &mut Context<'_, Self>) {
-        self.install_events = Some(EventSubscription::new(
-            &self.events,
-            EventScope::System,
+        let events = self.events.clone();
+        self.subscriptions.subscribe_latest(
+            &events,
             "java-install-terminal",
             Self::install_finished,
             cx,
-        ));
+        );
     }
 
     fn install_finished(
@@ -94,19 +94,26 @@ impl JavaPanel {
     }
 
     pub(super) fn reload(&mut self, paths: Option<DataDir>, cx: &mut Context<'_, Self>) {
-        self.change_paths(paths);
+        if self.change_paths(paths) {
+            self.subscriptions.reset();
+            self.subscriptions.rebind(EventScope::System);
+            self.watch_installs(cx);
+        }
         self.refresh(cx);
         cx.notify();
     }
 
-    fn change_paths(&mut self, paths: Option<DataDir>) {
+    fn change_paths(&mut self, paths: Option<DataDir>) -> bool {
+        let mut changed = false;
         if self.root() != paths.as_ref().map(|paths| paths.path(DataPath::Root)) {
             self.scope += 1;
             self.catalog = None;
             self.error = None;
             self.refresh_queued = false;
+            changed = true;
         }
         self.paths = paths;
+        changed
     }
 
     fn root(&self) -> Option<&Path> {
