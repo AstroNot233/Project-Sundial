@@ -64,7 +64,7 @@ pub(crate) fn start(
         "profile-install-settled",
     );
     let task_directory = directory.clone();
-    let task = cx.background_spawn(async move { request.install(&task_directory, |_| {}) });
+    let task = cx.background_spawn(async move { request.install(&task_directory) });
     task.detach();
     Ok(InstallationJob {
         key,

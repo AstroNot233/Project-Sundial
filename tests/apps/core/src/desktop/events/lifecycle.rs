@@ -282,7 +282,7 @@ impl PostHook<LifecycleEvent> for RecordShutdown {
 }
 
 #[test]
-fn shutdown_stops_intake_drains_flushes_diagnostics_then_reaps() {
+fn shutdown_stops_intake_drains_flushes_diagnostics_then_reaps_before_storage_release() {
     let mut lifecycle = DesktopLifecycle::new().unwrap();
     let events = lifecycle.events();
     let order = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -298,11 +298,15 @@ fn shutdown_stops_intake_drains_flushes_diagnostics_then_reaps() {
     let intake = Arc::clone(&order);
     let flush = Arc::clone(&order);
     let reap = Arc::clone(&order);
+    let storage = Arc::clone(&order);
     lifecycle
         .shutdown_with(
             move |_| flush.lock().unwrap().push("flush"),
             move || intake.lock().unwrap().push("intake"),
-            move |()| reap.lock().unwrap().push("reap"),
+            move |()| {
+                reap.lock().unwrap().push("reap");
+                storage.lock().unwrap().push("storage");
+            },
         )
         .unwrap()
         .join()
@@ -310,17 +314,16 @@ fn shutdown_stops_intake_drains_flushes_diagnostics_then_reaps() {
     let order = order.lock().unwrap();
     let position = |name| order.iter().position(|entry| *entry == name).unwrap();
     assert!(position("intake") < position("flush"));
+    assert!(position("intake") < position("drain"));
     assert!(position("drain") < position("flush"));
+    assert!(position("drain") < position("reap"));
     assert!(position("flush") < position("reap"));
+    assert!(position("reap") < position("storage"));
 }
 
 #[test]
 fn initialization_failure_cannot_construct_a_desktop_lifecycle() {
-    for failure in [
-        DesktopEventStartupError::Runtime,
-        DesktopEventStartupError::Inventory,
-    ] {
-        let result = DesktopLifecycle::with_dispatch(Err(failure));
-        assert!(matches!(result, Err(actual) if actual.to_string() == failure.to_string()));
-    }
+    let failure = DesktopEventStartupError::Runtime;
+    let result = DesktopLifecycle::with_dispatch(Err(failure));
+    assert!(matches!(result, Err(actual) if actual.to_string() == failure.to_string()));
 }

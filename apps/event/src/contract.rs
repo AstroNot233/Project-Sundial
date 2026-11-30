@@ -95,30 +95,6 @@ pub enum ScopeKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScopeFilter {
-    Any,
-    Kind(ScopeKind),
-    Exact(EventScope),
-}
-
-impl ScopeFilter {
-    pub fn matches(self, scope: EventScope) -> bool {
-        self.overlaps(Self::Exact(scope))
-    }
-
-    pub(crate) fn overlaps(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::Any, _) | (_, Self::Any) => true,
-            (Self::Kind(left), Self::Kind(right)) => left == right,
-            (Self::Kind(kind), Self::Exact(scope)) | (Self::Exact(scope), Self::Kind(kind)) => {
-                kind == scope.kind()
-            }
-            (Self::Exact(left), Self::Exact(right)) => left == right,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventOrigin {
     User,
     Automation,

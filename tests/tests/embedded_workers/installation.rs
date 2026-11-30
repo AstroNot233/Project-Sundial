@@ -290,10 +290,7 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
     manifest(&fixture.data, &url);
     let successful = request();
     let (observer, terminal, mut observed) = observe_install(&events, &successful);
-    assert_eq!(
-        successful.install(fixture.root.path(), |_| {}).unwrap(),
-        None
-    );
+    assert_eq!(successful.install(fixture.root.path()).unwrap(), None);
     assert_install_outcome(&mut observed, InstallOutcome::Ready);
     drop((observer, terminal));
     fs::remove_file(

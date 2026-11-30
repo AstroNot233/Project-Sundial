@@ -138,15 +138,13 @@ impl InstallRequest {
 
     /// Installs shared vanilla files or writes the completed loader version to the profile.
     /// Call off the UI thread.
-    pub fn install(
-        self,
-        directory: &Path,
-        report: impl FnMut(Progress),
-    ) -> Result<Option<String>, String> {
+    pub fn install(self, directory: &Path) -> Result<Option<String>, String> {
         let is_loader = self.target.is_loader();
-        self.run(InstallPurpose::Profile, report, |installed| {
-            finish_profile(directory, is_loader, installed)
-        })
+        self.run(
+            InstallPurpose::Profile,
+            |_| {},
+            |installed| finish_profile(directory, is_loader, installed),
+        )
     }
 
     /// Prepares a shared game version for a staged modpack before it can publish.
