@@ -140,7 +140,7 @@
   "modpacks.manual.replace": "替换文件…",
   "modpacks.optional": "可选文件 · 已选 {selected}/{total} 项",
   "modpacks.progress.copying": "正在复制内置文件",
-  "modpacks.progress.downloading": "正在下载整合包（{done-size} / {total-size}，已处理 {processed}/{total} 个文件）",
+  "modpacks.progress.downloading": "正在下载整合包（已处理 {done-size} / {total-size}，{processed}/{total} 个文件）",
   "modpacks.progress.downloading-files": "正在下载整合包（已处理 {processed}/{total} 个文件）",
   "modpacks.progress.failed": "整合包文件出错",
   "modpacks.progress.game-failed": "Minecraft 准备失败",

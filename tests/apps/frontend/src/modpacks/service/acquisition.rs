@@ -235,3 +235,44 @@ fn downloads_largest_first_and_reports_processed_bytes() {
         }
     ));
 }
+
+#[test]
+fn processed_bytes_include_failed_downloads_with_known_sizes() {
+    let temp = tempfile::tempdir().unwrap();
+    let plan = fixture(temp.path(), &[("failed.jar", 10), ("success.jar", 3)]);
+    let data = DataDir::isolated(temp.path()).unwrap();
+    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let server = FileServer {
+        unreachable: Some("failed.jar"),
+        calls: RefCell::default(),
+    };
+    let states = RefCell::new(Vec::new());
+    let result = futures::executor::block_on(download_remaining(
+        &mut pack,
+        &axlauncher_download_engine::Direct(&server),
+        1,
+        &|state| states.borrow_mut().push(state),
+    ));
+    assert!(result.is_err());
+    let states = states.into_inner();
+    assert!(matches!(
+        states[1],
+        PackState::Downloading {
+            processed: 1,
+            total: 2,
+            done_bytes: 10,
+            total_bytes: 13
+        }
+    ));
+    assert!(matches!(
+        states[2],
+        PackState::Downloading {
+            processed: 2,
+            total: 2,
+            done_bytes: 13,
+            total_bytes: 13
+        }
+    ));
+    assert_eq!(pack.remaining.len(), 1);
+}

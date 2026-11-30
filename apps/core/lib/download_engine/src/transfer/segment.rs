@@ -92,6 +92,15 @@ impl SegmentActivity {
         len > self.request().end.saturating_sub(pos)
     }
 
+    #[cfg(test)]
+    pub(crate) fn record_written_for_test(&self, end: u64) {
+        assert!(
+            self.reserve(self.start, (end - self.start) as usize)
+                .is_some()
+        );
+        self.written.store(end, Relaxed);
+    }
+
     pub(crate) fn remaining(&self) -> ByteRange {
         ByteRange {
             start: self.reserved.load(Relaxed),

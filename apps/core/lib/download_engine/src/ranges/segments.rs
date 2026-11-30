@@ -38,10 +38,10 @@ impl Segments {
         self.running.iter().map(|segment| segment.unwritten()).sum()
     }
 
-    pub(super) fn can_split(&self) -> bool {
+    pub(super) fn can_split(&self, now: Instant) -> bool {
         self.running.iter().any(|segment| {
             let ByteRange { start, end } = segment.remaining();
-            (end - start) / 2 >= self.min_split
+            (end - start) / 2 >= split_minimum(self.min_split, segment.speed(now))
         })
     }
 
@@ -97,9 +97,13 @@ fn median(speeds: &[f64]) -> Option<f64> {
     })
 }
 
+fn split_minimum(minimum: u64, speed: Option<f64>) -> u64 {
+    minimum.max((speed.unwrap_or(0.0) * SEGMENT_TIME.as_secs_f64()) as u64)
+}
+
 fn cut(from: u64, end: u64, old: Option<f64>, new: Option<f64>, minimum: u64) -> Option<u64> {
     let remaining = end - from;
-    let minimum = minimum.max((old.unwrap_or(0.0) * SEGMENT_TIME.as_secs_f64()) as u64);
+    let minimum = split_minimum(minimum, old);
     if remaining / 2 < minimum {
         return None;
     }

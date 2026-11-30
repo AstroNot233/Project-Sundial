@@ -85,11 +85,12 @@ where
     let mut cooldown = None;
     let mut demand = parallelism;
     loop {
+        let now = Instant::now();
         let allowed = share.map_or(parallelism, |share| share.target().max(1));
         if cooldown.is_none() {
-            dispatch(work, &mut segments, &active, allowed, &start);
+            dispatch(work, &mut segments, &active, allowed, now, &start);
         }
-        let hungry = cooldown.is_none() && active.len() >= allowed && segments.can_split();
+        let hungry = cooldown.is_none() && active.len() >= allowed && segments.can_split(now);
         update_demand(
             share,
             &mut demand,
@@ -130,9 +131,9 @@ fn dispatch<F>(
     segments: &mut Segments,
     active: &FuturesUnordered<F>,
     allowed: usize,
+    now: Instant,
     start: impl Fn(Work, Arc<SegmentActivity>) -> F,
 ) {
-    let now = Instant::now();
     for _ in active.len()..allowed {
         let Some(item) = work.next().or_else(|| segments.split(now).map(Work::fresh)) else {
             break;
