@@ -9,14 +9,14 @@ use axlauncher_download_spi::{
 use axlauncher_storage::DataDir;
 use futures::Stream;
 
-use crate::{Cancellation, Event, Image, Lease, Request, Service};
+use crate::{Cancellation, Event, Image, Lease, Request, Service, WorkerKind};
 
 use super::{File, Reply, Route, Transfer};
 
 static WORKER: OnceLock<Service<Reply>> = OnceLock::new();
 
 pub(crate) fn configure(image: Image, executable: Result<PathBuf, String>) {
-    let _ = WORKER.set(Service::new(image, executable));
+    let _ = WORKER.set(Service::new(WorkerKind::Downloads, image, executable));
 }
 
 pub(crate) fn close() {

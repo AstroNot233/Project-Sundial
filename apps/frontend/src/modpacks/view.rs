@@ -3,9 +3,8 @@
 
 use std::collections::BTreeSet;
 use std::io;
-use std::path::PathBuf;
 
-use axlauncher_core::{state::profile::ProfileFolderName, storage::DataDir};
+use axlauncher_core::state::profile::ProfileFolderName;
 use std::sync::Arc;
 
 use axlauncher_modpack::{OptionId, Pack, PackSource, PlanOptions};
@@ -31,11 +30,6 @@ use progress::Progress;
 
 pub(crate) enum ImportEvent {
     InstallRequested,
-    Installed {
-        paths: DataDir,
-        directory: PathBuf,
-        name: String,
-    },
 }
 
 impl EventEmitter<ImportEvent> for ModpackImport {}

@@ -22,9 +22,12 @@ mod server;
 #[path = "workers/settings_client.rs"]
 mod settings_client;
 
-pub use account_client::{DesktopAccounts, Observation as AccountObservation};
-pub use bootstrap::Images;
-pub use client::{Cancellation, Lease, Request, Service};
+pub use account_client::{DesktopAccounts, ObserveCommit};
+pub use bootstrap::{Images, WorkerShutdown};
+pub use client::{
+    Cancellation, Lease, LifecycleObserver, LifecycleSubscription, Request, Service, WorkerKind,
+    WorkerLifecycle, WorkerState, subscribe_lifecycle,
+};
 pub use native::Image;
 pub use protocol::Event;
 pub use server::{Callbacks, Responder, Retention, serve, serve_with_callbacks};

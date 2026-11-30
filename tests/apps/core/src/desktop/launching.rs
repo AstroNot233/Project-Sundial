@@ -6,16 +6,49 @@ use axlauncher_state::profile::{self, Game, InstallStatus, Profile, StagedProfil
 use axlauncher_storage::{Directory, Document, VersionPath};
 
 use super::*;
+use crate::desktop::events::DesktopLifecycle;
 
 #[test]
 fn a_saved_offline_player_does_not_bypass_account_resolution() {
-    use crate::desktop::accounts::{AccountId, LauncherId};
+    use std::{sync::mpsc, time::Duration};
+
+    use axlauncher_event::{
+        CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
+        Registration,
+    };
+
+    use crate::desktop::accounts::{AccountId, LaunchAccountSettled, LauncherId};
+
+    struct Settled(mpsc::Sender<LaunchAccountSettled>);
+
+    impl PostHook<LaunchAccountSettled> for Settled {
+        async fn after(
+            &self,
+            event: &EventEnvelope<LaunchAccountSettled>,
+            _: DispatchOutcome,
+        ) -> Result<(), CallbackError> {
+            self.0.send(*event.payload()).unwrap();
+            Ok(())
+        }
+    }
 
     let root = tempfile::tempdir().unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let deadline = Duration::from_secs(5);
+    let (sent, received) = mpsc::channel();
+    let events = lifecycle.events();
+    let _observer = events
+        .register(
+            EventScope::System,
+            Registration::post_hook(
+                CallbackOptions::new("launch-account-test", 0, deadline),
+                Settled(sent),
+            ),
+        )
+        .unwrap();
     let service = crate::desktop::accounts::for_root(
         DataDir::isolated(root.path()).unwrap(),
-        &crate::desktop::events::DesktopEvents::default(),
-        crate::desktop::accounts::AccountScope::default(),
+        &lifecycle.events(),
     );
     let key = AccountKey::new(
         LauncherId::new("ac623055-ddf7-4b0c-bf84-add27126654f".parse().unwrap()),
@@ -29,15 +62,16 @@ fn a_saved_offline_player_does_not_bypass_account_resolution() {
     let session = on_worker(resolve_session(
         player,
         DownloadOptions::from_settings(None),
-        |finished| {
-            assert!(Arc::ptr_eq(&finished, &service));
-        },
     ))
     .unwrap();
-    assert_eq!(
-        session.err().unwrap(),
-        "The embedded account worker is unavailable."
+    assert!(
+        matches!(session, Err(LaunchFailure::Failed(error)) if error == "The embedded account worker is unavailable.")
     );
+    assert_eq!(
+        received.recv_timeout(deadline).unwrap().session(),
+        service.session()
+    );
+    assert!(received.try_recv().is_err());
 }
 
 #[test]
@@ -128,17 +162,71 @@ fn a_profile_without_game_files_needs_install_and_starts_nothing() {
     assert_eq!(job.version_id(), "1.21.11");
     assert!(job.instance_directory().starts_with(profiles));
 
+    let lifecycle = DesktopLifecycle::start().unwrap();
     let failure = job
+        .begin(&lifecycle.events())
+        .unwrap()
         .run(
             Player::Offline(Session::offline("Player")),
             DownloadOptions::from_settings(None),
-            |_| panic!("offline launch must not resolve an online account"),
-            || panic!("missing files must not start a process"),
         )
         .unwrap_err();
     assert!(
         matches!(failure, LaunchFailure::NeedsInstall(reason) if reason.starts_with("Install game files to continue."))
     );
+}
+
+#[test]
+fn cancelling_before_the_child_starts_keeps_one_canceled_terminal() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use axlauncher_event::{
+        CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
+    };
+
+    struct Terminal(mpsc::Sender<LaunchTerminal>);
+
+    impl PostHook<LaunchTerminal> for Terminal {
+        async fn after(
+            &self,
+            event: &EventEnvelope<LaunchTerminal>,
+            _: DispatchOutcome,
+        ) -> Result<(), CallbackError> {
+            self.0.send(event.payload().clone()).unwrap();
+            Ok(())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let job = java_profile_job(&data);
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let attempt = job.begin(&events).unwrap();
+    let (sent, received) = mpsc::channel();
+    let _terminal = events
+        .register(
+            EventScope::System,
+            Registration::post_hook(
+                CallbackOptions::new("launch-cancel-test", 0, Duration::from_secs(5)),
+                Terminal(sent),
+            ),
+        )
+        .unwrap();
+    let cancellation = LaunchCancellation::default();
+    cancellation.cancel();
+    let failure = attempt
+        .with_cancellation(cancellation)
+        .run(
+            Player::Offline(Session::offline("Player")),
+            DownloadOptions::from_settings(None),
+        )
+        .unwrap_err();
+    assert!(matches!(failure, LaunchFailure::Canceled));
+    let terminal = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(terminal.outcome(), LaunchOutcome::Canceled);
+    assert!(received.try_recv().is_err());
 }
 
 #[test]
@@ -151,10 +239,12 @@ fn a_profile_override_takes_precedence_even_with_a_different_java_major() {
     let automatic = java::test_runtime(&root.path().join("automatic"), 42);
     java::add(&data, &automatic).unwrap();
     java::add(&data, &selected).unwrap();
-    java::set_profile_preference(&data, id, Some(&selected)).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    java::set_profile_preference(&data, &events, id, Some(&selected)).unwrap();
     assert_selected_java(&job, &selected);
 
-    java::set_profile_preference(&data, id, None).unwrap();
+    java::set_profile_preference(&data, &events, id, None).unwrap();
     assert_selected_java(&job, &automatic);
 }
 
@@ -168,7 +258,9 @@ fn a_missing_profile_java_uses_automatic_selection_until_it_returns() {
     let fallback = java::test_runtime(&root.path().join("fallback"), 42);
     java::add(&data, &fallback).unwrap();
     java::add(&data, &chosen).unwrap();
-    java::set_profile_preference(&data, &job.profile_id, Some(&chosen)).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    java::set_profile_preference(&data, &lifecycle.events(), &job.profile_id, Some(&chosen))
+        .unwrap();
     std::fs::remove_file(&chosen).unwrap();
 
     assert_selected_java(&job, &fallback);

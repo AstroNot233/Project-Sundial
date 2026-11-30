@@ -47,6 +47,10 @@ pub enum PublishRejection {
     ActiveScopesFull,
     #[error("event id is already in flight or in the deduplication window")]
     Duplicate,
+    #[error("event scope differs from its reserved scope")]
+    ReservationScope,
+    #[error("event id differs from its reservation")]
+    ReservationIdentity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

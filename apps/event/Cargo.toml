@@ -8,17 +8,8 @@ repository.workspace = true
 license.workspace = true
 publish = false
 
-[[test]]
-name = "inventory"
-path = "../../tests/apps/event/tests/inventory.rs"
-
-[[test]]
-name = "inventory_conflict"
-path = "../../tests/apps/event/tests/inventory_conflict.rs"
-
 [dependencies]
 futures = { workspace = true }
-inventory = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }

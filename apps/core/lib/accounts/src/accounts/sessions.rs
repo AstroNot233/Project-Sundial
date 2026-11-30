@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use axlauncher_network_spi::auth::AuthNetwork;
 use axlauncher_spi::credentials::CredentialStore;
 use axlauncher_storage::{DataDir, DeviceUserId};
-use axlauncher_worker::accounts::{Account as ViewAccount, AccountSnapshot};
+use axlauncher_worker::accounts::{Account as ViewAccount, AccountSnapshot, SelectionChange};
 use serde_json::Map;
 use tokio::sync::Mutex;
 
@@ -134,8 +134,18 @@ impl<S: CredentialStore> AccountService<S> {
         self.file.update(|root| root.create_launcher(name))
     }
 
-    pub fn select_launcher(&self, launcher: LauncherId) -> Result<bool, AccountError> {
-        self.file.update(|root| root.select_launcher(launcher))
+    pub fn select_launcher(
+        &self,
+        launcher: LauncherId,
+    ) -> Result<Option<SelectionChange>, AccountError> {
+        self.file.update(|root| {
+            Ok(root
+                .select_launcher(launcher)?
+                .then(|| SelectionChange::Launcher {
+                    launcher,
+                    minecraft: root.active().selection(),
+                }))
+        })
     }
 
     pub fn add_offline(
@@ -159,12 +169,20 @@ impl<S: CredentialStore> AccountService<S> {
             .update(|root| root.launcher_mut(launcher)?.select(id))
     }
 
-    /// Removes an account and reports whether its stored credential was cleared.
-    pub async fn remove(&self, key: AccountKey) -> Result<bool, AccountError> {
+    /// Removes an account and reports credential cleanup and any deselection.
+    pub async fn remove(
+        &self,
+        key: AccountKey,
+    ) -> Result<(bool, Option<SelectionChange>), AccountError> {
         let mut sessions = self.sessions.lock().await;
-        let credential = self.file.update(|root| root.remove(key))?;
+        let (credential, deselected) = self.file.update(|root| root.remove(key))?;
         sessions.accounts.remove(&key);
-        Ok(credential.is_none() || self.cleanup_retired(credential).unwrap_or(false))
+        let cleared = credential.is_none() || self.cleanup_retired(credential).unwrap_or(false);
+        let selection = deselected.then_some(SelectionChange::Minecraft {
+            launcher: key.launcher(),
+            selected: None,
+        });
+        Ok((cleared, selection))
     }
 
     /// Saves a verified account or replaces the credentials for the expected identity.
@@ -186,7 +204,7 @@ impl<S: CredentialStore> AccountService<S> {
         verified: VerifiedAccount,
         expected: Option<AccountId>,
         commit: &SignInCommit,
-    ) -> Result<AccountKey, AccountError> {
+    ) -> Result<(AccountKey, Option<SelectionChange>), AccountError> {
         let id = AccountId::Microsoft(verified.profile.id);
         if expected.is_some_and(|expected| id != expected) {
             return Err(MicrosoftError::WrongAccount.into());
@@ -232,7 +250,7 @@ impl<S: CredentialStore> AccountService<S> {
         verified: yggdrasil::VerifiedAccount,
         expected: Option<AccountId>,
         commit: &SignInCommit,
-    ) -> Result<AccountKey, AccountError> {
+    ) -> Result<(AccountKey, Option<SelectionChange>), AccountError> {
         let id = yggdrasil::account_id(&verified.server, verified.profile.id());
         if expected.is_some_and(|expected| id != expected) {
             return Err(YggdrasilError::WrongProfile.into());
@@ -261,14 +279,19 @@ impl<S: CredentialStore> AccountService<S> {
         secret: &str,
         mut cached: Cached,
         commit: &SignInCommit,
-    ) -> Result<AccountKey, AccountError> {
+    ) -> Result<(AccountKey, Option<SelectionChange>), AccountError> {
         let mut sessions = self.sessions.lock().await;
         let key = AccountKey::new(launcher, account.id);
-        let (credential, persisted) = self.persist(launcher, account, expected, secret, commit)?;
+        let (credential, persisted, changed) =
+            self.persist(launcher, account, expected, secret, commit)?;
         cached.credential = credential;
         cached.session_only = !persisted;
         sessions.accounts.insert(key, cached);
-        Ok(key)
+        let selection = changed.then_some(SelectionChange::Minecraft {
+            launcher,
+            selected: Some(key.id()),
+        });
+        Ok((key, selection))
     }
 
     /// Resolves a saved offline player without opening an authentication client.

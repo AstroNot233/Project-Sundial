@@ -132,7 +132,7 @@ fn failed_reauthentication_keeps_the_saved_key_and_removal_retries_after_restart
             Some(old)
         );
         keyring.fail_remove.store(true, Ordering::Relaxed);
-        assert!(!restarted.remove(key).await.unwrap());
+        assert!(!restarted.remove(key).await.unwrap().0);
         assert!(restarted.file.read().unwrap().is_retired(old));
         keyring.fail_remove.store(false, Ordering::Relaxed);
         let restarted = AccountService::new(data, &keyring).unwrap();
@@ -368,7 +368,7 @@ fn saves_only_identity_in_json_and_coalesces_refresh_after_restart() {
                 .map(String::as_str),
             Some("rotated-refresh")
         );
-        assert!(reopened.remove(key).await.unwrap());
+        assert!(reopened.remove(key).await.unwrap().0);
         assert!(reopened.snapshot().await.unwrap().selected().is_none());
         assert!(keyring.values.lock().unwrap().is_empty());
     });

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use axlauncher_event::EventScope;
+use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
 use axlauncher_install::prepare::Progress;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
@@ -19,7 +19,9 @@ mod observe;
 
 pub use axlauncher_worker::Cancellation as InstallCancellation;
 use observe::Observation;
-pub use observe::{InstallEvent, InstallPurpose, InstallRetry, InstallState};
+pub use observe::{
+    InstallEvent, InstallOutcome, InstallPurpose, InstallRetry, InstallState, InstallTerminal,
+};
 
 /// What a profile asks to install, independent of the version ID produced by a loader.
 pub struct InstallTarget(worker::Target);
@@ -75,34 +77,37 @@ pub fn install_key(game: &Game) -> Option<String> {
 }
 
 /// A desktop install attempt with the current paths and download policy.
-pub struct InstallRequest<'a> {
-    data: &'a DataDir,
+pub struct InstallRequest {
+    data: DataDir,
     target: InstallTarget,
     options: DownloadOptions,
-    events: &'a DesktopEvents,
+    events: DesktopEvents,
+    terminal: Option<Reservation>,
     cancellation: InstallCancellation,
     scope: EventScope,
     profile: Option<Uuid>,
     retry: bool,
 }
 
-impl<'a> InstallRequest<'a> {
+impl InstallRequest {
     pub fn new(
-        data: &'a DataDir,
+        data: &DataDir,
         target: InstallTarget,
         options: DownloadOptions,
-        events: &'a DesktopEvents,
-    ) -> Self {
-        Self {
-            data,
+        events: &DesktopEvents,
+    ) -> Result<Self, ReserveError> {
+        let scope = EventScope::Installation(Uuid::new_v4());
+        Ok(Self {
+            data: data.clone(),
             target,
             options,
-            events,
+            events: events.clone(),
+            terminal: Some(events.try_reserve(EventScope::System)?),
             cancellation: InstallCancellation::default(),
-            scope: EventScope::Installation(Uuid::new_v4()),
+            scope,
             profile: None,
             retry: false,
-        }
+        })
     }
 
     pub fn with_retry(mut self, retry: bool) -> Self {
@@ -119,6 +124,13 @@ impl<'a> InstallRequest<'a> {
         self.scope
     }
 
+    pub fn terminal_id(&self) -> EventId {
+        self.terminal
+            .as_ref()
+            .expect("install terminal reservation")
+            .id()
+    }
+
     pub fn with_profile(mut self, id: Option<&str>) -> Self {
         self.profile = id.and_then(|id| Uuid::try_parse(id).ok());
         self
@@ -126,15 +138,13 @@ impl<'a> InstallRequest<'a> {
 
     /// Installs shared vanilla files or writes the completed loader version to the profile.
     /// Call off the UI thread.
-    pub fn install(
-        self,
-        directory: &Path,
-        report: impl FnMut(Progress),
-    ) -> Result<Option<String>, String> {
+    pub fn install(self, directory: &Path) -> Result<Option<String>, String> {
         let is_loader = self.target.is_loader();
-        self.run(InstallPurpose::Profile, report, |installed| {
-            finish_profile(directory, is_loader, installed)
-        })
+        self.run(
+            InstallPurpose::Profile,
+            |_| {},
+            |installed| finish_profile(directory, is_loader, installed),
+        )
     }
 
     /// Prepares a shared game version for a staged modpack before it can publish.
@@ -145,31 +155,49 @@ impl<'a> InstallRequest<'a> {
     }
 
     fn run<T>(
-        self,
+        mut self,
         purpose: InstallPurpose,
         mut report: impl FnMut(Progress),
         finish: impl FnOnce(Result<String, String>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut observation =
-            Observation::new(self.events, self.scope, purpose, self.profile, self.retry);
+        let terminal = self.terminal.take().expect("install terminal reservation");
+        let mut observation = Observation::new(
+            &self.events,
+            self.scope,
+            terminal,
+            purpose,
+            self.profile,
+            self.retry,
+        );
         let command = worker::Command::new(
-            self.data,
+            &self.data,
             self.target.0,
             self.options.mirrors(),
             self.options.concurrency(),
-            java::install_snapshot(self.data),
+            java::install_snapshot(&self.data),
         );
+        let cancellation = self.cancellation.clone();
         observation.started();
         let installed = on_worker(worker::install(
-            self.data,
+            &self.data,
             command,
-            self.options.downloader(self.data),
-            self.cancellation,
-            |path, major| java::register_provisioned(self.data, &path, major),
+            self.options.downloader(&self.data),
+            cancellation,
+            |path, major| java::register_provisioned(&self.data, &path, major),
             |update| observation.update(update, &mut report),
-        ));
-        let result = finish(installed.unwrap_or_else(|error| Err(error.to_string())));
-        observation.finish(result.is_ok());
+        ))
+        .unwrap_or_else(|error| Err(error.to_string()));
+        let resolved = installed.as_ref().ok().cloned();
+        let result = finish(installed);
+        let outcome = if result.is_ok() {
+            InstallOutcome::Ready
+        } else if !self.cancellation.is_pending() || observation.was_cancelled() {
+            InstallOutcome::Canceled
+        } else {
+            InstallOutcome::Failed
+        };
+        let reason = result.as_ref().err().cloned();
+        observation.finish(outcome, resolved, reason);
         result
     }
 }

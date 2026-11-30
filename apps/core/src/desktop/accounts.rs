@@ -3,79 +3,264 @@
 
 //! The desktop account service and its committed observations.
 
-use std::num::NonZeroU16;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::{fmt, num::NonZeroU16};
 
 use axlauncher_event::{
-    EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope, LifecyclePhase,
+    EventCategory, EventOrigin, EventPayload, EventScope, LifecyclePhase, Reservation, ReserveError,
 };
-use axlauncher_storage::DataDir;
-use axlauncher_worker::AccountObservation;
+use axlauncher_network_spi::ServiceHost;
+use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_worker::{DesktopAccounts as Worker, ObserveCommit};
 use uuid::Uuid;
 
-use super::events::DesktopEvents;
+use super::events::{DesktopEvents, RequestCompletion, RootEvents, RootScope, publish_reserved};
 
-pub use axlauncher_worker::DesktopAccounts;
 pub use axlauncher_worker::accounts::{
-    Account, AccountId, AccountKey, AccountSnapshot, Action, Change, ChoiceId, CommittedChange,
-    LauncherAccount, LauncherId, Method, Persistence, Profile, Reply, SignInCommit,
+    Account, AccountCommit, AccountId, AccountKey, AccountSnapshot, Action, Change, ChoiceId,
+    CommittedChange, Identity, LauncherAccount, LauncherId, Method, Persistence, Profile, Reply,
+    SelectionChange, SignInCommit,
 };
 
-/// An account root became available or committed a mutation.
+/// The account worker committed a mutation before reading its next snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccountEvent {
-    RootAvailable,
-    Changed(CommittedChange),
+pub struct AccountCommitted(AccountCommit);
+
+impl AccountCommitted {
+    pub const fn commit(self) -> AccountCommit {
+        self.0
+    }
 }
 
-impl EventPayload for AccountEvent {
+impl EventPayload for AccountCommitted {
     const CATEGORY: EventCategory = EventCategory::Account;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
     const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
 }
 
-/// Opens a handle for one data root. The worker resolves its own device user.
-pub fn for_root(
-    data: DataDir,
-    events: &DesktopEvents,
-    scope: AccountScope,
-) -> Arc<DesktopAccounts> {
-    let events = events.clone();
-    let scope = scope.event_scope();
-    let available = Mutex::new(false);
-    DesktopAccounts::new(data, move |observation| {
-        let mut available = available.lock().expect("account event scope");
-        if !*available {
-            *available = events
-                .publish(EventEnvelope::new(
-                    scope,
-                    EventOrigin::System,
-                    AccountEvent::RootAvailable,
-                ))
-                .is_some();
+#[derive(Debug)]
+pub enum AccountRequestError {
+    Admission(ReserveError),
+    Worker(String),
+}
+
+impl fmt::Display for AccountRequestError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Admission(error) => error.fmt(formatter),
+            Self::Worker(error) => formatter.write_str(error),
         }
-        if let AccountObservation::Committed(committed) = observation {
-            events.publish(EventEnvelope::new(
-                scope,
-                EventOrigin::User,
-                AccountEvent::Changed(committed),
-            ));
-        }
+    }
+}
+
+impl std::error::Error for AccountRequestError {}
+
+impl From<ReserveError> for AccountRequestError {
+    fn from(error: ReserveError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+/// One desktop handle to the account worker for the current OS user.
+pub struct DesktopAccounts {
+    worker: Worker,
+    events: DesktopEvents,
+    root: Arc<RootEvents>,
+    session: Uuid,
+}
+
+/// The account lane for a data root. The device-user digest stays in the worker.
+pub fn root_scope(data: &DataDir, events: &DesktopEvents) -> RootScope {
+    events.root_events(data.path(DataPath::Root)).scope()
+}
+
+/// A fresh handle keeps its session identity even across worker process reap and restart.
+pub fn for_root(data: DataDir, events: &DesktopEvents) -> Arc<DesktopAccounts> {
+    let root = events.root_events(data.path(DataPath::Root));
+    Arc::new(DesktopAccounts {
+        worker: Worker::new(data),
+        events: events.clone(),
+        root,
+        session: Uuid::new_v4(),
     })
 }
 
-/// The process-local routing identity of one desktop account handle.
-#[derive(Clone, Copy)]
-pub struct AccountScope(Uuid);
+impl DesktopAccounts {
+    pub fn data_dir(&self) -> DataDir {
+        self.worker.data_dir()
+    }
 
-impl Default for AccountScope {
-    fn default() -> Self {
-        Self(Uuid::new_v4())
+    pub fn update_paths(&self, data: &DataDir) {
+        self.worker.update_paths(data);
+    }
+
+    pub fn close(&self) {
+        self.worker.close();
+    }
+
+    pub fn discard_choice(&self, choice: ChoiceId) {
+        self.worker.discard_choice(choice);
+    }
+
+    pub async fn change(
+        &self,
+        change: Change,
+    ) -> Result<(AccountSnapshot, Option<String>), AccountRequestError> {
+        let receipt = if matches!(change, Change::Read) {
+            None
+        } else {
+            Some(self.commit_receipt().await?)
+        };
+        self.worker
+            .change(change, receipt)
+            .await
+            .map_err(AccountRequestError::Worker)
+    }
+
+    pub async fn sign_in(
+        &self,
+        action: Action,
+        commit: &SignInCommit,
+        stage: impl FnMut(Reply),
+    ) -> Result<Option<Reply>, AccountRequestError> {
+        if !commit.is_pending() {
+            return Ok(None);
+        }
+        let receipt = tokio::select! {
+            biased;
+            () = commit.cancelled() => {
+                if let Action::Choose { choice, .. } = action {
+                    self.discard_choice(choice);
+                }
+                return Ok(None);
+            }
+            receipt = self.commit_receipt() => receipt?,
+        };
+        self.worker
+            .sign_in(action, commit, receipt, stage)
+            .await
+            .map_err(AccountRequestError::Worker)
+    }
+
+    pub(super) async fn resolve(
+        &self,
+        key: AccountKey,
+        proxy: Option<ServiceHost>,
+    ) -> Result<Identity, String> {
+        self.worker.resolve(key, proxy).await
+    }
+
+    pub fn session(&self) -> Uuid {
+        self.session
+    }
+
+    pub fn root(&self) -> RootScope {
+        self.root.scope()
+    }
+
+    async fn commit_receipt(&self) -> Result<ObserveCommit, ReserveError> {
+        let scope = self.root().event_scope();
+        let slot = self.events.reserve(scope)?;
+        let order = self.events.order_account_commits(&self.root).await?;
+        Ok(Box::new(move |commit| {
+            let event = slot.envelope(EventOrigin::User, AccountCommitted(commit), None);
+            publish_reserved(slot, event);
+            drop(order);
+        }))
     }
 }
 
-impl AccountScope {
-    pub fn event_scope(self) -> EventScope {
-        EventScope::Root(self.0)
+/// An accepted account snapshot changed the view within the current desktop session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountSessionApplied {
+    RootChanged { root: RootScope },
+    Snapshot { root: RootScope },
+}
+
+impl EventPayload for AccountSessionApplied {
+    const CATEGORY: EventCategory = EventCategory::Account;
+    const PHASE: LifecyclePhase = LifecyclePhase::Observed;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+}
+
+/// Tracks the last account root accepted into the view across service replacements.
+#[derive(Default)]
+pub struct AccountRootSession(Option<RootScope>);
+
+impl AccountRootSession {
+    pub fn reserve_snapshot(events: &DesktopEvents) -> Result<AccountSnapshotSlot, ReserveError> {
+        Ok(AccountSnapshotSlot(events.try_reserve(EventScope::System)?))
     }
+}
+
+/// Capacity held while the view waits for a credential-free account snapshot.
+pub struct AccountSnapshotSlot(Reservation);
+
+impl AccountSnapshotSlot {
+    pub fn applied(
+        self,
+        session: &mut AccountRootSession,
+        root: RootScope,
+        root_loaded: bool,
+        changed: bool,
+    ) {
+        let change = if root_loaded && session.0 != Some(root) {
+            session.0 = Some(root);
+            AccountSessionApplied::RootChanged { root }
+        } else if changed {
+            AccountSessionApplied::Snapshot { root }
+        } else {
+            return;
+        };
+        let event = self.0.envelope(EventOrigin::System, change, None);
+        publish_reserved(self.0, event);
+    }
+}
+
+/// A desktop account request has finished and its caller can consume the result.
+#[derive(Clone, Copy)]
+pub struct AccountRequestSettled;
+
+impl EventPayload for AccountRequestSettled {
+    const CATEGORY: EventCategory = EventCategory::Account;
+    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+}
+
+impl AccountRequestSettled {
+    pub fn reserve(events: &DesktopEvents) -> Result<RequestCompletion<Self>, ReserveError> {
+        RequestCompletion::reserve(events, Self)
+    }
+}
+
+/// Account resolution finished and the matching account handle can load a fresh snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchAccountSettled(Uuid);
+
+impl LaunchAccountSettled {
+    pub const fn session(self) -> Uuid {
+        self.0
+    }
+}
+
+impl EventPayload for LaunchAccountSettled {
+    const CATEGORY: EventCategory = EventCategory::Account;
+    const PHASE: LifecyclePhase = LifecyclePhase::Observed;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+}
+
+pub(super) async fn resolve_for_launch(
+    service: &DesktopAccounts,
+    resolve: impl Future<Output = Result<axlauncher_launch::plan::Session, String>>,
+) -> Result<axlauncher_launch::plan::Session, AccountRequestError> {
+    let scope = EventScope::System;
+    let slot = service.events.reserve(scope)?;
+    let result = resolve.await.map_err(AccountRequestError::Worker);
+    let event = slot.envelope(
+        EventOrigin::System,
+        LaunchAccountSettled(service.session),
+        None,
+    );
+    publish_reserved(slot, event);
+    result
 }

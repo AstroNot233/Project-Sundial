@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::instance_settings::{self, EditCancellation, InstanceTarget};
 use axlauncher_core::state::profile::{DiscoveredProfile, ProfileFolderName};
 use axlauncher_core::storage::{DataDir, DataPath};
@@ -90,26 +91,25 @@ impl RootView {
             );
         }
         self.instances.renaming.insert(directory.to_owned());
-        let request_paths = paths.clone();
+        let events = self.events.clone();
         let request_target = target.clone();
         let task = cx.background_spawn(async move {
-            save_rename(&request_paths, &request_target, &name, folder)
+            save_rename(&paths, &events, &request_target, &name, folder)
         });
         cx.notify();
         Ok(cx.spawn(async move |view, cx| {
-            Self::apply_rename(view, &paths, target.directory(), task.await, cx)
+            Self::apply_rename(view, target.directory(), task.await, cx)
         }))
     }
 
     fn apply_rename(
         view: WeakEntity<Self>,
-        paths: &DataDir,
         original: &Path,
         result: Result<PathBuf, String>,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
         view.update(cx, |view, cx| {
-            view.finish_rename(paths, original, result.as_deref().ok(), cx)
+            view.finish_rename(original, result.as_deref().ok(), cx)
         })
         .map_err(|error| error.to_string())?;
         result.map(|_| ())
@@ -117,7 +117,6 @@ impl RootView {
 
     fn finish_rename(
         &mut self,
-        paths: &DataDir,
         original: &Path,
         destination: Option<&Path>,
         cx: &mut Context<'_, Self>,
@@ -128,20 +127,13 @@ impl RootView {
         {
             self.launches.insert(destination.to_owned(), launch);
         }
-        let was_selected = self.instances.selected.as_deref() == Some(original);
         cx.notify();
-        if !self.instances.refresh_for(self.paths.as_ref(), paths) {
-            return;
-        }
-        if let Some(destination) = destination.filter(|_| was_selected) {
-            self.instances.select(destination);
-        }
-        self.invalidate_inspection();
     }
 }
 
 fn save_rename(
     paths: &DataDir,
+    events: &DesktopEvents,
     target: &InstanceTarget,
     name: &str,
     folder: Option<ProfileFolderName>,
@@ -149,9 +141,9 @@ fn save_rename(
     let cancel = EditCancellation::default();
     let renamed = match folder {
         Some(folder) => {
-            instance_settings::rename_with_folder(paths, target, name, &folder, &cancel)
+            instance_settings::rename_with_folder(paths, events, target, name, &folder, &cancel)
         }
-        None => instance_settings::rename(paths, target, name, &cancel)
+        None => instance_settings::rename(paths, events, target, name, &cancel)
             .map(|_| target.directory().to_owned()),
     };
     renamed.map_err(|error| error.to_string())

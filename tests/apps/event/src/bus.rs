@@ -4,6 +4,8 @@ mod failures;
 mod ordering;
 #[path = "bus/queues.rs"]
 mod queues;
+#[path = "bus/reservations.rs"]
+mod reservations;
 
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,6 +20,14 @@ use crate::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(5);
+
+#[test]
+fn starting_a_bus_requires_a_runtime() {
+    assert!(matches!(
+        EventBus::new(BusConfig::default()),
+        Err(StartError::NoRuntime)
+    ));
+}
 
 #[derive(Clone)]
 struct Sample(usize);

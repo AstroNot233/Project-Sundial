@@ -7,7 +7,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::installation::InstallTerminal;
 use axlauncher_core::desktop::java::JavaCatalog;
+use axlauncher_core::event::{EventEnvelope, EventScope};
 use axlauncher_core::launch::JavaRuntime;
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
@@ -19,6 +22,7 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
+use crate::event_subscriptions::PanelSubscriptions;
 use crate::file_picker::choose_file;
 
 mod instance;
@@ -27,48 +31,89 @@ mod operation;
 pub(super) use instance::InstancePicker;
 use operation::{Activity, Operation, OperationError};
 
-#[derive(Default)]
 pub(super) struct JavaPanel {
     paths: Option<DataDir>,
+    events: DesktopEvents,
     catalog: Option<Arc<JavaCatalog>>,
     error: Option<(Option<String>, String)>,
     in_flight: BTreeMap<PathBuf, (u64, Activity)>,
     scope: u64,
     refresh_queued: bool,
+    subscriptions: PanelSubscriptions,
 }
 
 pub(super) enum JavaEvent {
     RefreshStarted,
     CatalogChanged,
-    SelectionChanged(Option<String>),
+    CatalogWritten,
 }
 
 impl EventEmitter<JavaEvent> for JavaPanel {}
 
 impl JavaPanel {
-    pub(super) fn new(paths: Option<DataDir>, cx: &mut Context<'_, Self>) -> Self {
-        let mut panel = Self {
-            paths,
-            ..Self::default()
-        };
+    pub(super) fn new(
+        paths: Option<DataDir>,
+        events: DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let mut panel = Self::idle(paths, events);
+        panel.watch_installs(cx);
         panel.run(Operation::Startup, cx);
         panel
     }
 
+    fn idle(paths: Option<DataDir>, events: DesktopEvents) -> Self {
+        Self {
+            paths,
+            events,
+            catalog: None,
+            error: None,
+            in_flight: BTreeMap::new(),
+            scope: 0,
+            refresh_queued: false,
+            subscriptions: PanelSubscriptions::new(EventScope::System),
+        }
+    }
+
+    fn watch_installs(&mut self, cx: &mut Context<'_, Self>) {
+        let events = self.events.clone();
+        self.subscriptions.subscribe_latest(
+            &events,
+            "java-install-terminal",
+            Self::install_finished,
+            cx,
+        );
+    }
+
+    fn install_finished(
+        &mut self,
+        _event: &EventEnvelope<InstallTerminal>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.refresh(cx);
+    }
+
     pub(super) fn reload(&mut self, paths: Option<DataDir>, cx: &mut Context<'_, Self>) {
-        self.change_paths(paths);
+        if self.change_paths(paths) {
+            self.subscriptions.reset();
+            self.subscriptions.rebind(EventScope::System);
+            self.watch_installs(cx);
+        }
         self.refresh(cx);
         cx.notify();
     }
 
-    fn change_paths(&mut self, paths: Option<DataDir>) {
+    fn change_paths(&mut self, paths: Option<DataDir>) -> bool {
+        let mut changed = false;
         if self.root() != paths.as_ref().map(|paths| paths.path(DataPath::Root)) {
             self.scope += 1;
             self.catalog = None;
             self.error = None;
             self.refresh_queued = false;
+            changed = true;
         }
         self.paths = paths;
+        changed
     }
 
     fn root(&self) -> Option<&Path> {
@@ -90,7 +135,12 @@ impl JavaPanel {
 
     pub(super) fn write_pending(&self, profile: &str) -> bool {
         match self.current().map(|(_, activity)| activity) {
-            Some(Activity::Starting | Activity::Discovering | Activity::SavingCatalog) => true,
+            Some(
+                Activity::Starting
+                | Activity::Discovering
+                | Activity::SavingCatalog
+                | Activity::Removing,
+            ) => true,
             Some(Activity::SavingProfile(current)) => profile == current,
             _ => false,
         }
@@ -137,24 +187,6 @@ impl JavaPanel {
         self.run(Operation::Refresh, cx);
     }
 
-    fn run(&mut self, operation: Operation, cx: &mut Context<'_, Self>) {
-        let refreshing = matches!(operation, Operation::Refresh);
-        let Some(paths) = self.begin(operation.activity()) else {
-            return;
-        };
-        if refreshing {
-            cx.emit(JavaEvent::RefreshStarted);
-        }
-        let root = paths.path(DataPath::Root).to_owned();
-        let task = cx.background_spawn(async move { operation.run(&paths) });
-        cx.spawn(async move |view, cx| {
-            let outcome = task.await;
-            let _ = view.update(cx, |view, cx| view.finish(&root, outcome, cx));
-        })
-        .detach();
-        cx.notify();
-    }
-
     fn finish(
         &mut self,
         root: &Path,
@@ -175,7 +207,7 @@ impl JavaPanel {
     ) {
         let profile = activity.profile().map(str::to_owned);
         if activity.writes() && !matches!(outcome, Err(OperationError::LoadOrSave(_))) {
-            cx.emit(JavaEvent::SelectionChanged(profile.clone()));
+            cx.emit(JavaEvent::CatalogWritten);
         }
         if matches!(activity, Activity::Loading)
             && let (Some(previous), Ok(next)) = (self.catalog.as_deref(), &outcome)

@@ -18,17 +18,24 @@ use crate::process::Process;
 use crate::protocol::{self, Event, Input, Output};
 
 mod cancellation;
+mod lifecycle;
 mod lifetime;
 mod pipe;
 pub use cancellation::Cancellation;
+pub use lifecycle::{
+    LifecycleObserver, LifecycleSubscription, WorkerKind, WorkerLifecycle, WorkerState,
+    subscribe_lifecycle,
+};
 pub use pipe::Request;
 use pipe::{WriteFrame, write_requests};
 
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 type Handshake = mpsc::Receiver<io::Result<()>>;
+pub(crate) type ReplyObserver<Reply> = Box<dyn FnMut(&Event<Reply>) + Send>;
 
 /// A single on-demand process slot for an embedded service.
 pub struct Service<Reply> {
+    worker_slot: lifecycle::WorkerSlot,
     image: Image,
     executable: Result<PathBuf, String>,
     slot: Mutex<Slot<Reply>>,
@@ -43,8 +50,12 @@ struct Slot<Reply> {
 }
 
 impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
-    pub(crate) fn new(image: Image, executable: Result<PathBuf, String>) -> Self {
+    pub(crate) fn new(kind: WorkerKind, image: Image, executable: Result<PathBuf, String>) -> Self {
         Self {
+            worker_slot: lifecycle::WorkerSlot {
+                kind,
+                worker: lifecycle::next_worker_id(),
+            },
             image,
             executable,
             slot: Mutex::new(Slot {
@@ -58,8 +69,8 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
     }
 
     /// Starts the same executable that supplies the embedded images.
-    pub fn for_executable(image: Image, executable: PathBuf) -> Self {
-        Self::new(image, Ok(executable))
+    pub fn for_executable(kind: WorkerKind, image: Image, executable: PathBuf) -> Self {
+        Self::new(kind, image, Ok(executable))
     }
 
     /// Starts the process if necessary. Call away from the UI thread.
@@ -82,6 +93,16 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         command: impl Serialize,
         lock: Option<Arc<File>>,
     ) -> Result<Request<Reply>, String> {
+        self.request_observed(data, command, lock, None)
+    }
+
+    pub(crate) fn request_observed(
+        &self,
+        data: &DataDir,
+        command: impl Serialize,
+        lock: Option<Arc<File>>,
+        mut observe: Option<ReplyObserver<Reply>>,
+    ) -> Result<Request<Reply>, String> {
         let mut slot = self.slot.lock().expect("worker slot");
         if self.closed.load(Ordering::Acquire) {
             return Err("The worker is closed.".into());
@@ -90,7 +111,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
             return Err(error.clone());
         }
         if let Some(running) = &slot.running
-            && let Some(request) = running.enqueue(&command, lock.clone())?
+            && let Some(request) = running.enqueue(&command, lock.clone(), &mut observe)?
         {
             return Ok(request);
         }
@@ -100,6 +121,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
                 .map_err(|error| error.to_string())?;
         }
         let (running, handshake) = Running::start(
+            self.worker_slot,
             self.image,
             data,
             self.executable.as_deref().map_err(Clone::clone)?,
@@ -118,7 +140,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
             running.stop();
             return Err("The worker is closed.".into());
         }
-        let request = running.enqueue(&command, lock);
+        let request = running.enqueue(&command, lock, &mut observe);
         if !matches!(&request, Ok(Some(_))) {
             running.stop();
         }
@@ -130,7 +152,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         if !self.closed.load(Ordering::Acquire)
             && let Ok(slot) = self.slot.try_lock()
             && let Some(running) = &slot.running
-            && let Ok(Some(mut request)) = running.enqueue(&command, None)
+            && let Ok(Some(mut request)) = running.enqueue(&command, None, &mut None)
         {
             request.finished = true;
         }
@@ -242,6 +264,7 @@ struct Running<Reply> {
     pid: u32,
     writer: mpsc::Sender<WriteFrame>,
     state: Mutex<State<Reply>>,
+    lifecycle: Mutex<lifecycle::LifecycleMachine>,
     reaped: Mutex<Option<Result<(), String>>>,
     exited: watch::Sender<bool>,
     finished: std::sync::Condvar,
@@ -260,10 +283,21 @@ struct State<Reply> {
 struct Pending<Reply> {
     sender: UnboundedSender<Event<Reply>>,
     lock: Option<Arc<File>>,
+    observe: Option<ReplyObserver<Reply>>,
+}
+
+impl<Reply> Pending<Reply> {
+    fn deliver(&mut self, event: Event<Reply>) {
+        if let Some(observe) = self.observe.as_mut() {
+            observe(&event);
+        }
+        let _ = self.sender.send(event);
+    }
 }
 
 impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
     fn start(
+        slot: lifecycle::WorkerSlot,
         image: Image,
         data: &DataDir,
         executable: &Path,
@@ -282,6 +316,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         let running = Arc::new(Self {
             pid: process.id(),
             writer,
+            lifecycle: Mutex::new(lifecycle::LifecycleMachine::new(slot.kind, slot.worker)),
             reaped: Mutex::new(None),
             exited: watch::Sender::new(false),
             finished: std::sync::Condvar::new(),
@@ -295,6 +330,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
                 stopping: None,
             }),
         });
+        running.observe(|machine| machine.spawned(process.id()));
         let (ready, handshake) = mpsc::sync_channel(1);
         let reader = Arc::clone(&running);
         std::thread::spawn(move || reader.read_process(output, ready, setup));
@@ -314,6 +350,11 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         let mut output = BufReader::new(output);
         let handshake = setup.and_then(|()| read_handshake::<Reply>(&mut output));
         let started = handshake.is_ok();
+        if started {
+            self.observe(lifecycle::LifecycleMachine::ready);
+        } else {
+            self.observe(lifecycle::LifecycleMachine::crash);
+        }
         if ready.send(handshake).is_ok() && started {
             self.read_replies(&mut output);
         }
@@ -322,6 +363,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
 
     fn write_process(&self, input: impl Write, outgoing: mpsc::Receiver<WriteFrame>) {
         if write_requests(input, outgoing).is_err() {
+            // The reader still owns any replies already written by the worker.
             self.failed();
         }
     }
@@ -330,8 +372,32 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         &self,
         command: &impl Serialize,
         lock: Option<Arc<File>>,
+        observe: &mut Option<ReplyObserver<Reply>>,
     ) -> Result<Option<Request<Reply>>, String> {
-        let mut state = self.state.lock().expect("worker state");
+        let prepared = {
+            let mut state = self.state.lock().expect("worker state");
+            self.prepare_request(&mut state, command, lock, observe)?
+        };
+        let Some((id, receiver)) = prepared else {
+            return Ok(None);
+        };
+        self.observe(lifecycle::LifecycleMachine::busy);
+        Ok(Some(Request {
+            receiver,
+            writer: self.writer.clone(),
+            exited: self.exited.subscribe(),
+            id,
+            finished: false,
+        }))
+    }
+
+    fn prepare_request(
+        &self,
+        state: &mut State<Reply>,
+        command: &impl Serialize,
+        lock: Option<Arc<File>>,
+        observe: &mut Option<ReplyObserver<Reply>>,
+    ) -> Result<Option<(u64, tokio::sync::mpsc::UnboundedReceiver<Event<Reply>>)>, String> {
         if state.stopping.is_some() {
             return Ok(None);
         }
@@ -340,18 +406,19 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         let frame =
             protocol::encode(&Input::Request { id, command }).map_err(|error| error.to_string())?;
         let (sender, receiver) = unbounded_channel();
-        state.requests.insert(id, Pending { sender, lock });
+        state.requests.insert(
+            id,
+            Pending {
+                sender,
+                lock,
+                observe: observe.take(),
+            },
+        );
         if self.writer.send(WriteFrame::Data(frame)).is_err() {
             state.requests.remove(&id);
             return Err("The worker pipe is closed.".into());
         }
-        Ok(Some(Request {
-            receiver,
-            writer: self.writer.clone(),
-            exited: self.exited.subscribe(),
-            id,
-            finished: false,
-        }))
+        Ok(Some((id, receiver)))
     }
 
     fn read_replies(&self, input: &mut impl io::Read) {
@@ -364,10 +431,35 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
     }
 
     fn deliver_reply(&self, output: Output<Reply>) -> Option<()> {
-        let mut state = self.state.lock().expect("worker state");
-        state.deliver(output)?;
-        self.stop_if_idle(&mut state);
+        let (idle, drained) = {
+            let mut state = self.state.lock().expect("worker state");
+            state.deliver(output)?;
+            let idle = state.requests.is_empty() && state.stopping.is_none();
+            (idle, self.stop_if_idle(&mut state))
+        };
+        if idle {
+            self.observe(lifecycle::LifecycleMachine::idle);
+        }
+        if drained {
+            self.observe(lifecycle::LifecycleMachine::drain);
+        }
         Some(())
+    }
+}
+
+impl<Reply> Running<Reply> {
+    fn observe(
+        &self,
+        transition: impl FnOnce(&mut lifecycle::LifecycleMachine) -> Option<WorkerState>,
+    ) {
+        let (kind, worker, state) = {
+            let mut machine = self.lifecycle.lock().expect("worker lifecycle");
+            let state = transition(&mut machine);
+            (machine.kind(), machine.worker(), state)
+        };
+        if let Some(state) = state {
+            lifecycle::publish_lifecycle(kind, worker, state);
+        }
     }
 }
 
@@ -378,14 +470,10 @@ impl<Reply> State<Reply> {
             Output::Retain(retain) => self.retained = retain,
             Output::Status(status) => self.status = Some(status),
             Output::Event { id, reply } => {
-                let _ = self.requests.get(&id)?.sender.send(Event::Reply(reply));
+                self.requests.get_mut(&id)?.deliver(Event::Reply(reply));
             }
             Output::Finished { id, result } => {
-                let _ = self
-                    .requests
-                    .remove(&id)?
-                    .sender
-                    .send(Event::Finished(result));
+                self.requests.remove(&id)?.deliver(Event::Finished(result));
             }
         }
         Some(())

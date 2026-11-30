@@ -17,6 +17,7 @@ pub enum EventCategory {
     Boot,
     Account,
     Instance,
+    Launch,
     Worker,
     Ui,
     System,
@@ -44,6 +45,12 @@ pub struct EventKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EventId(Uuid);
 
+impl EventId {
+    pub(crate) fn generate() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
 /// Exact routing keys with opaque identifiers for entities within a scope kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventScope {
@@ -52,6 +59,7 @@ pub enum EventScope {
     Launcher(Uuid),
     Instance(Uuid),
     Installation(Uuid),
+    Launch(Uuid),
     Worker(Uuid),
     Ui(Uuid),
     System,
@@ -65,6 +73,7 @@ impl EventScope {
             Self::Launcher(_) => ScopeKind::Launcher,
             Self::Instance(_) => ScopeKind::Instance,
             Self::Installation(_) => ScopeKind::Installation,
+            Self::Launch(_) => ScopeKind::Launch,
             Self::Worker(_) => ScopeKind::Worker,
             Self::Ui(_) => ScopeKind::Ui,
             Self::System => ScopeKind::System,
@@ -79,33 +88,10 @@ pub enum ScopeKind {
     Launcher,
     Instance,
     Installation,
+    Launch,
     Worker,
     Ui,
     System,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScopeFilter {
-    Any,
-    Kind(ScopeKind),
-    Exact(EventScope),
-}
-
-impl ScopeFilter {
-    pub fn matches(self, scope: EventScope) -> bool {
-        self.overlaps(Self::Exact(scope))
-    }
-
-    pub(crate) fn overlaps(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::Any, _) | (_, Self::Any) => true,
-            (Self::Kind(left), Self::Kind(right)) => left == right,
-            (Self::Kind(kind), Self::Exact(scope)) | (Self::Exact(scope), Self::Kind(kind)) => {
-                kind == scope.kind()
-            }
-            (Self::Exact(left), Self::Exact(right)) => left == right,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +142,16 @@ impl<E: EventPayload> EventEnvelope<E> {
         payload: E,
         cause: Option<&EventMetadata>,
     ) -> Self {
-        let id = EventId(Uuid::new_v4());
+        Self::with_id(EventId::generate(), scope, origin, payload, cause)
+    }
+
+    pub(crate) fn with_id(
+        id: EventId,
+        scope: EventScope,
+        origin: EventOrigin,
+        payload: E,
+        cause: Option<&EventMetadata>,
+    ) -> Self {
         Self {
             metadata: EventMetadata {
                 id,

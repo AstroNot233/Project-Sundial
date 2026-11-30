@@ -48,7 +48,6 @@ fn observe(
                 Observer(observed),
             ),
         )
-        .unwrap()
         .unwrap();
     (registration, receive)
 }
@@ -66,8 +65,8 @@ const STARTUP: [Stage; 8] = [
 
 #[test]
 fn lifecycle_is_ordered_idempotent_and_scoped_to_the_application() {
-    let mut first = DesktopLifecycle::new();
-    let mut second = DesktopLifecycle::new();
+    let mut first = DesktopLifecycle::new().unwrap();
+    let mut second = DesktopLifecycle::new().unwrap();
     let (_first_hook, seen) = observe(&first);
     let (_second_hook, other) = observe(&second);
     first.observe(Stage::Ready, StageStatus::Ready);
@@ -75,16 +74,24 @@ fn lifecycle_is_ordered_idempotent_and_scoped_to_the_application() {
         first.observe(stage, StageStatus::Ready);
         first.observe(stage, StageStatus::Ready);
     }
-    first.shutdown_with(|_| {}, || {}).unwrap().join().unwrap();
+    first
+        .shutdown_with(|_| {}, || (), |()| {})
+        .unwrap()
+        .join()
+        .unwrap();
     assert!(
         first
-            .shutdown_with(|_| {}, || panic!("duplicate shutdown"))
+            .shutdown_with(|_| {}, || (), |()| panic!("duplicate shutdown"))
             .is_none()
     );
     first.observe(Stage::Boot, StageStatus::Ready);
     second.observe(Stage::Boot, StageStatus::Ready);
     second.observe(Stage::Config, StageStatus::Failed);
-    second.shutdown_with(|_| {}, || {}).unwrap().join().unwrap();
+    second
+        .shutdown_with(|_| {}, || (), |()| {})
+        .unwrap()
+        .join()
+        .unwrap();
     assert_eq!(
         seen.try_iter().map(|(stage, ..)| stage).collect::<Vec<_>>(),
         [STARTUP.as_slice(), &[Stage::Shutdown]].concat()
@@ -132,7 +139,7 @@ impl PostHook<LifecycleEvent> for BrokenObserver {
 
 #[test]
 fn lifecycle_hooks_affect_delivery_and_observe_later_stages_after_a_veto() {
-    let mut lifecycle = DesktopLifecycle::new();
+    let mut lifecycle = DesktopLifecycle::new().unwrap();
     let (_observe, seen) = observe(&lifecycle);
     let events = lifecycle.events();
     let options = CallbackOptions::new("decide", 5, DEADLINE);
@@ -154,7 +161,8 @@ fn lifecycle_hooks_affect_delivery_and_observe_later_stages_after_a_veto() {
     lifecycle
         .shutdown_with(
             move |bus| flushed.send(bus.trace()).unwrap(),
-            move || terminated.send(()).unwrap(),
+            || (),
+            move |()| terminated.send(()).unwrap(),
         )
         .unwrap()
         .join()
@@ -206,7 +214,7 @@ impl EventHandler<LifecycleEvent> for PendingBoot {
 
 #[test]
 fn shutdown_closes_admission_drains_and_flushes_before_worker_termination() {
-    let mut lifecycle = DesktopLifecycle::new();
+    let mut lifecycle = DesktopLifecycle::new().unwrap();
     let events = lifecycle.events();
     let release = Arc::new(Notify::new());
     let (entered, running) = mpsc::channel();
@@ -240,7 +248,8 @@ fn shutdown_closes_admission_drains_and_flushes_before_worker_termination() {
                 );
                 flushed.send("flushed").unwrap();
             },
-            move || send.send("workers stopped").unwrap(),
+            || (),
+            move |()| send.send("workers stopped").unwrap(),
         )
         .unwrap();
     assert!(
@@ -257,20 +266,75 @@ fn shutdown_closes_admission_drains_and_flushes_before_worker_termination() {
     );
 }
 
+struct RecordShutdown(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl PostHook<LifecycleEvent> for RecordShutdown {
+    async fn after(
+        &self,
+        event: &EventEnvelope<LifecycleEvent>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        if event.payload().stage == Stage::Shutdown {
+            self.0.lock().unwrap().push("drain");
+        }
+        Ok(())
+    }
+}
+
+struct StorageHandle(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl Drop for StorageHandle {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().push("storage");
+    }
+}
+
 #[test]
-fn an_uninitialized_context_is_a_safe_no_op() {
-    let events = DesktopEvents::default();
-    assert!(
-        events
-            .publish(notification(Stage::Boot, StageStatus::Ready))
-            .is_none()
-    );
-    let options = CallbackOptions::new("uninitialized", 0, DEADLINE);
-    assert!(
-        events
-            .register(EventScope::System, Registration::pre_hook(options, Decide))
-            .unwrap()
-            .is_none()
-    );
-    assert!(events.trace().is_empty());
+fn shutdown_stops_intake_drains_flushes_diagnostics_then_reaps_before_storage_release() {
+    let mut lifecycle = DesktopLifecycle::new().unwrap();
+    let events = lifecycle.events();
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let _observer = events
+        .register(
+            EventScope::System,
+            Registration::post_hook(
+                CallbackOptions::new("shutdown-order", 0, DEADLINE),
+                RecordShutdown(Arc::clone(&order)),
+            ),
+        )
+        .unwrap();
+    let intake = Arc::clone(&order);
+    let flush = Arc::clone(&order);
+    let reap = Arc::clone(&order);
+    let storage = StorageHandle(Arc::clone(&order));
+    lifecycle
+        .shutdown_with(
+            move |_| flush.lock().unwrap().push("flush"),
+            move || {
+                intake.lock().unwrap().push("intake");
+                storage
+            },
+            move |storage: StorageHandle| {
+                reap.lock().unwrap().push("reap");
+                drop(storage);
+            },
+        )
+        .unwrap()
+        .join()
+        .unwrap();
+    let order = order.lock().unwrap();
+    let position = |name| order.iter().position(|entry| *entry == name).unwrap();
+    assert!(position("intake") < position("flush"));
+    assert!(position("intake") < position("drain"));
+    assert!(position("drain") < position("flush"));
+    assert!(position("drain") < position("reap"));
+    assert!(position("flush") < position("reap"));
+    assert!(position("reap") < position("storage"));
+}
+
+#[test]
+fn initialization_failure_cannot_construct_a_desktop_lifecycle() {
+    let failure = DesktopEventStartupError::Runtime;
+    let result = DesktopLifecycle::with_dispatch(Err(failure));
+    assert!(matches!(result, Err(actual) if actual.to_string() == failure.to_string()));
 }

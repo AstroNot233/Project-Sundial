@@ -11,7 +11,7 @@ use axlauncher_download_spi::DownloadJob;
 use axlauncher_storage::{DataDir, DataPath, Directory, Document};
 use axlauncher_worker::accounts::{Action, Change, Command, Identity, Method, Reply};
 use axlauncher_worker::downloads::{Route, Transfer};
-use axlauncher_worker::{Event, Images, Request, Service};
+use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
 
 #[path = "embedded_workers/accounts.rs"]
 mod accounts;
@@ -19,6 +19,8 @@ mod accounts;
 mod installation;
 #[path = "embedded_workers/java_discovery.rs"]
 mod java_discovery;
+#[path = "embedded_workers/lifecycle.rs"]
+mod lifecycle;
 #[path = "embedded_workers/modrinth.rs"]
 mod modrinth;
 #[path = "embedded_workers/settings.rs"]
@@ -69,11 +71,19 @@ impl Fixture {
     }
 
     fn accounts(&self) -> Service<Reply> {
-        Service::for_executable(self.images.accounts, self.executable.clone())
+        Service::for_executable(
+            WorkerKind::Accounts,
+            self.images.accounts,
+            self.executable.clone(),
+        )
     }
 
     fn downloads(&self) -> Service<axlauncher_worker::downloads::Reply> {
-        Service::for_executable(self.images.downloads, self.executable.clone())
+        Service::for_executable(
+            WorkerKind::Downloads,
+            self.images.downloads,
+            self.executable.clone(),
+        )
     }
 
     fn account(&self, worker: &Service<Reply>, action: Action) -> Request<Reply> {
@@ -234,7 +244,11 @@ fn account_worker_never_reuses_sessions_across_data_roots() {
 fn mismatched_worker_image_is_refused_and_removed() {
     let fixture = Fixture::new();
     let wrong = Images::new(b"", b"not the embedded library", b"", b"", b"", b"");
-    let worker = Service::<Reply>::for_executable(wrong.accounts, fixture.executable.clone());
+    let worker = Service::<Reply>::for_executable(
+        WorkerKind::Accounts,
+        wrong.accounts,
+        fixture.executable.clone(),
+    );
     let request = worker.request(
         &fixture.data,
         Command::new(

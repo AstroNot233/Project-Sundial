@@ -4,18 +4,21 @@
 //! The shared cancellation boundary for saving a verified account.
 
 use axlauncher_worker::Cancellation;
-use std::rc::Rc;
+use std::{io, rc::Rc};
 
 use super::AccountError;
 
 #[derive(Clone, Default)]
 pub struct SignInCommit {
     cancellation: Cancellation,
-    on_saving: Option<Rc<dyn Fn()>>,
+    on_saving: Option<Rc<dyn Fn() -> Result<(), String>>>,
 }
 
 impl SignInCommit {
-    pub(crate) fn reporting(cancellation: Cancellation, on_saving: impl Fn() + 'static) -> Self {
+    pub(crate) fn reporting(
+        cancellation: Cancellation,
+        on_saving: impl Fn() -> Result<(), String> + 'static,
+    ) -> Self {
         Self {
             cancellation,
             on_saving: Some(Rc::new(on_saving)),
@@ -40,7 +43,7 @@ impl SignInCommit {
             return Err(AccountError::Cancelled);
         }
         if let Some(on_saving) = &self.on_saving {
-            on_saving();
+            on_saving().map_err(|error| AccountError::Write(io::Error::other(error)))?;
         }
         Ok(())
     }

@@ -7,7 +7,7 @@ use axlauncher_spi::modrinth::*;
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::{Command, Reply};
-use crate::{Event, Image, Lease, Service};
+use crate::{Event, Image, Lease, Service, WorkerKind};
 
 type Worker = Arc<Service<Reply>>;
 type Slots = HashMap<[PathBuf; 3], Worker>;
@@ -36,9 +36,13 @@ impl Workers {
         slots.retain(|_, worker| Arc::strong_count(worker) > 1 || !worker.is_reaped());
         let scope = [DataPath::Root, DataPath::Cache, DataPath::Profiles]
             .map(|path| data.path(path).to_owned());
-        let worker = slots
-            .entry(scope)
-            .or_insert_with(|| Arc::new(Service::new(self.image, self.executable.clone())));
+        let worker = slots.entry(scope).or_insert_with(|| {
+            Arc::new(Service::new(
+                WorkerKind::Modrinth,
+                self.image,
+                self.executable.clone(),
+            ))
+        });
         Ok(Arc::clone(worker))
     }
 

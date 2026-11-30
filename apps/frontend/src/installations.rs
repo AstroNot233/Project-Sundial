@@ -10,20 +10,21 @@ use std::path::PathBuf;
 
 use axlauncher_core::desktop::{
     events::DesktopEvents,
-    installation::{InstallRequest, InstallTarget},
+    installation::{InstallEvent, InstallRequest, InstallState, InstallTarget, InstallTerminal},
     sources::DownloadOptions,
 };
-use axlauncher_core::install::prepare::Progress;
+use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
 use axlauncher_core::storage::DataDir;
-use axlauncher_ui::{AppContext, Task};
-use tokio::sync::watch;
+use axlauncher_ui::AppContext;
+use tokio::sync::mpsc;
 
 use crate::i18n::tr;
 
-use crate::installation_progress::{progress_message, should_report};
+use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_latest};
+use crate::installation_progress::state_message;
 
 pub(crate) enum Installation {
-    Running(Progress),
+    Running(InstallState),
     Complete,
     Failed(String),
 }
@@ -31,7 +32,7 @@ pub(crate) enum Installation {
 impl Installation {
     pub(crate) fn message(&self, cx: &axlauncher_ui::App) -> String {
         match self {
-            Self::Running(stage) => progress_message(*stage, cx),
+            Self::Running(state) => state_message(*state, cx),
             Self::Complete => tr(cx, "install.ready").into(),
             Self::Failed(message) => message.clone(),
         }
@@ -45,28 +46,35 @@ pub(crate) fn start(
     options: DownloadOptions,
     observation: InstallObservation,
     cx: &mut impl AppContext,
-) -> InstallationJob {
+) -> Result<InstallationJob, ReserveError> {
     let key = target.key();
     let is_loader = target.is_loader();
     let game_root = paths.game().root().to_path_buf();
-    let (progress, updates) = watch::channel(Progress::Version);
-    let task_paths = paths.clone();
+    let request = InstallRequest::new(&paths, target, options, &observation.events)?
+        .with_retry(observation.retry)
+        .with_profile(observation.profile.as_deref());
+    let updates = subscribe_latest::<InstallEvent>(
+        &observation.events,
+        request.scope(),
+        "profile-install-progress",
+    );
+    let terminal = subscribe_event::<InstallTerminal>(
+        &observation.events,
+        request.terminal_id(),
+        "profile-install-settled",
+    );
     let task_directory = directory.clone();
-    let task = cx.background_spawn(async move {
-        InstallRequest::new(&task_paths, target, options, &observation.events)
-            .with_retry(observation.retry)
-            .with_profile(observation.profile.as_deref())
-            .install(&task_directory, |stage| report_progress(&progress, stage))
-    });
-    InstallationJob {
+    let task = cx.background_spawn(async move { request.install(&task_directory) });
+    task.detach();
+    Ok(InstallationJob {
         key,
         directory,
         is_loader,
         paths,
         game_root,
         updates,
-        task,
-    }
+        terminal,
+    })
 }
 
 pub(crate) struct InstallObservation {
@@ -92,16 +100,9 @@ pub(crate) struct InstallationJob {
     pub(crate) is_loader: bool,
     pub(crate) paths: DataDir,
     pub(crate) game_root: PathBuf,
-    pub(crate) updates: watch::Receiver<Progress>,
-    pub(crate) task: Task<Result<Option<String>, String>>,
+    pub(crate) updates: LatestSubscription<EventEnvelope<InstallEvent>>,
+    pub(crate) terminal: (
+        ScopedRegistration,
+        mpsc::Receiver<EventEnvelope<InstallTerminal>>,
+    ),
 }
-
-fn report_progress(progress: &watch::Sender<Progress>, stage: Progress) {
-    if should_report(stage) {
-        progress.send_replace(stage);
-    }
-}
-
-#[cfg(test)]
-#[path = "../../../tests/apps/frontend/src/installations.rs"]
-mod tests;

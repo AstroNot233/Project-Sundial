@@ -1,6 +1,6 @@
 use axlauncher_spi::modrinth::CatalogError;
 use axlauncher_worker::modrinth::{Command, Reply};
-use axlauncher_worker::{Event, Request, Service};
+use axlauncher_worker::{Event, Request, Service, WorkerKind};
 use serde_json::json;
 
 use super::{Fixture, finish, kill, run};
@@ -9,8 +9,11 @@ use super::{Fixture, finish, kill, run};
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn catalog_image_starts_lazily_reuses_its_lease_and_recovers_after_a_crash() {
     let fixture = Fixture::new();
-    let worker =
-        Service::<Reply>::for_executable(fixture.images.modrinth, fixture.executable.clone());
+    let worker = Service::<Reply>::for_executable(
+        WorkerKind::Modrinth,
+        fixture.images.modrinth,
+        fixture.executable.clone(),
+    );
     assert!(worker.running_id().is_none());
     assert!(!fixture.has_extracted_libraries());
     let lease = worker.hold();

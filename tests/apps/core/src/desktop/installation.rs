@@ -30,18 +30,51 @@ fn installation_keys_follow_the_profile_not_its_resolved_version() {
 
 #[test]
 fn desktop_does_not_fall_back_to_in_process_installation() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use axlauncher_event::{
+        CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
+    };
+
+    struct Terminal(mpsc::Sender<InstallOutcome>);
+
+    impl PostHook<InstallTerminal> for Terminal {
+        async fn after(
+            &self,
+            event: &EventEnvelope<InstallTerminal>,
+            _: DispatchOutcome,
+        ) -> Result<(), CallbackError> {
+            self.0.send(event.payload().outcome()).unwrap();
+            Ok(())
+        }
+    }
+
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path()).unwrap();
     let target = InstallTarget::for_game(&Game::new("1.21.11")).unwrap();
-    let error = InstallRequest::new(
-        &data,
-        target,
-        DownloadOptions::from_settings(None),
-        &DesktopEvents::default(),
-    )
-    .prepare(|_| panic!("the host ran an installation without an image"))
-    .unwrap_err();
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let request =
+        InstallRequest::new(&data, target, DownloadOptions::from_settings(None), &events).unwrap();
+    let (sent, received) = mpsc::channel();
+    let _terminal = events
+        .register_event(
+            request.terminal_id(),
+            Registration::post_hook(
+                CallbackOptions::new("install-outcome-test", 0, Duration::from_secs(5)),
+                Terminal(sent),
+            ),
+        )
+        .unwrap();
+    let error = request
+        .prepare(|_| panic!("the host ran an installation without an image"))
+        .unwrap_err();
     assert!(error.contains("installation worker is unavailable"));
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(5)).unwrap(),
+        InstallOutcome::Failed
+    );
 }
 
 #[test]
