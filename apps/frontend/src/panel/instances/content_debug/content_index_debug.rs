@@ -14,7 +14,7 @@ use axlauncher_core::state::profile::DiscoveredProfile;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{
     AnyWindowHandle, AppContext, AsyncApp, Context, Entity, SelectEvent, SelectItem, SelectState,
-    SharedString, Task, WeakEntity, Window,
+    SharedString, Task, UniformListScrollHandle, WeakEntity, Window,
 };
 
 use crate::event_subscriptions::{PanelSubscriptions, subscribe_event};
@@ -74,6 +74,7 @@ pub(in crate::panel) struct ContentIndexDebug {
     progress: Option<ContentRefreshEvent>,
     terminal: Option<ContentRefreshTerminal>,
     entries: Arc<[ContentEntry]>,
+    table_scroll: UniformListScrollHandle,
     error: Option<PanelError>,
     revision: Revision,
 }
@@ -168,6 +169,7 @@ impl ContentIndexDebug {
             progress: None,
             terminal: None,
             entries: Arc::default(),
+            table_scroll: UniformListScrollHandle::default(),
             error: None,
             revision: Revision::default(),
         }
@@ -220,6 +222,7 @@ impl ContentIndexDebug {
         self.progress = None;
         self.terminal = None;
         self.entries = Arc::default();
+        self.table_scroll = UniformListScrollHandle::default();
         self.error = None;
         self.revision = Revision::default();
         self.scope = self

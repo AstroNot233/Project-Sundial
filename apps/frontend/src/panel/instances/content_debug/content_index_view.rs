@@ -10,9 +10,10 @@ use axlauncher_core::desktop::content::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, IntoElement,
-    Label, ListSizingBehavior, ObjectFit, Render, Select, SharedString, Sizable, Window, div,
-    h_flex, img, rems, uniform_list, v_flex,
+    ActiveTheme, AnyElement, App, Axis, Button, Context, Disableable, ElementId, GroupBox,
+    IntoElement, Label, ListSizingBehavior, ObjectFit, Render, ScrollableMask, Scrollbar,
+    ScrollbarMode, Select, SharedString, Sizable, Window, div, h_flex, img, rems, uniform_list,
+    v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -135,7 +136,8 @@ impl ContentIndexDebug {
             .h_7()
             .flex_shrink_0()
             .gap_2()
-            .px_2()
+            .pl_2()
+            .pr_4()
             .bg(cx.theme().muted)
             .children(
                 COLUMNS
@@ -146,12 +148,33 @@ impl ContentIndexDebug {
             entries[range].iter().map(|entry| row(entry, cx)).collect()
         })
         .with_sizing_behavior(ListSizingBehavior::Auto)
+        .track_scroll(&self.table_scroll)
         .w_full()
         .flex_shrink_0()
         .h(rems((self.entries.len().min(8) as f32) * 2.0));
+        let viewport = div()
+            .relative()
+            .flex_shrink_0()
+            .child(rows)
+            .child(ScrollableMask::new(Axis::Vertical, &self.table_scroll))
+            .child(
+                div()
+                    .debug_selector(|| "content-index-scrollbar".into())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(Scrollbar::width())
+                    .child(
+                        Scrollbar::vertical(&self.table_scroll)
+                            .viewport_from_layout()
+                            .mode(ScrollbarMode::Always),
+                    ),
+            );
         Some(
             v_flex()
                 .id("content-index-table")
+                .debug_selector(|| "content-index-table".into())
                 .w_full()
                 .flex_shrink_0()
                 .border_1()
@@ -159,7 +182,7 @@ impl ContentIndexDebug {
                 .rounded_md()
                 .overflow_hidden()
                 .child(header)
-                .child(rows)
+                .child(viewport)
                 .into_any_element(),
         )
     }
@@ -207,7 +230,8 @@ fn row(entry: &ContentEntry, cx: &App) -> impl IntoElement + use<> {
         .w_full()
         .h_8()
         .gap_2()
-        .px_2()
+        .pl_2()
+        .pr_4()
         .border_b_1()
         .border_color(cx.theme().border)
         .children(columns.into_iter().zip(COLUMNS).enumerate().map(

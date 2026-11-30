@@ -60,6 +60,96 @@ fn populated_table_leaves_room_for_the_toolbar_and_spans_the_header() {
     app.quit();
 }
 
+#[test]
+#[cfg(debug_assertions)]
+fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
+    use axlauncher_core::desktop::events::DesktopLifecycle;
+    use axlauncher_core::state::profile::{self, Game};
+    use axlauncher_core::storage::DataPath;
+    use axlauncher_ui::{Palette, WindowOptions, kit, px, size};
+    use gpui::{TestAppContext, VisualTestContext};
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles);
+    profile::create(profiles, "Fabulously Optimized", Game::new("1.21.11")).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let startup = crate::Startup {
+        palette: Palette::Dark,
+        profiles: profile::discover(profiles),
+        loaded: crate::load_at(data),
+        events: lifecycle.events(),
+    };
+    let app = TestAppContext::single();
+    let (handle, _) = app.update(|cx| {
+        kit::init(cx);
+        Palette::Dark.install(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| debug_with_rows(startup, window, cx))
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.simulate_resize(size(px(1150.), px(800.)));
+    let _ = window.update(|window, cx| window.draw(cx));
+    verify_table_scrolling(&mut window);
+    app.quit();
+}
+
+#[cfg(debug_assertions)]
+fn verify_table_scrolling(window: &mut gpui::VisualTestContext) {
+    use axlauncher_ui::{point, px};
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent};
+
+    let table = window.debug_bounds("content-index-table").unwrap();
+    let rail = window.debug_bounds("content-index-scrollbar").unwrap();
+    let first = window
+        .debug_bounds("content-index-row:mods/example-0.jar")
+        .unwrap();
+    let header = window.debug_bounds("content-index-header").unwrap();
+    assert!(
+        window
+            .debug_bounds("content-index-row:mods/example-48.jar")
+            .is_none()
+    );
+    window.simulate_event(ScrollEvent {
+        position: first.center(),
+        delta: ScrollDelta::Lines(point(0., -500.)),
+        ..Default::default()
+    });
+    let _ = window.update(|window, cx| window.draw(cx));
+    let last = window
+        .debug_bounds("content-index-row:mods/example-48.jar")
+        .unwrap();
+    assert!(last.bottom() <= table.bottom());
+    assert_eq!(window.debug_bounds("content-index-header"), Some(header));
+    window.simulate_click(
+        point(rail.center().x, rail.top() + px(4.)),
+        Modifiers::default(),
+    );
+    let _ = window.update(|window, cx| window.draw(cx));
+    assert_eq!(
+        window.debug_bounds("content-index-row:mods/example-0.jar"),
+        Some(first)
+    );
+}
+
+#[cfg(debug_assertions)]
+fn debug_with_rows(
+    startup: crate::Startup,
+    window: &mut Window,
+    cx: &mut Context<'_, RootView>,
+) -> RootView {
+    let mut root = RootView::new(startup, window, cx);
+    root.page = crate::panel::shell::Page::Debug;
+    root.sync_content_index(window, cx);
+    root.content_index.update(cx, |panel, _| {
+        panel.list_task = None;
+        panel.entries = (0..49).map(fixture_row).collect::<Vec<_>>().into();
+    });
+    root
+}
+
 #[cfg(debug_assertions)]
 fn populated(
     events: DesktopEvents,
