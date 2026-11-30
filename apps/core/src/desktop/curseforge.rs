@@ -8,8 +8,8 @@ use axlauncher_network_spi::auth::{ApiKey, AuthNetwork, TransportError};
 
 pub use axlauncher_content_catalog::curseforge::{
     Author, CatalogError, Category, File, FileDependency, FileFilters, FileGameVersion, FileHash,
-    FileReleaseType, FingerprintMatches, GameVersionType, GameVersions, Links, Logo, Mod,
-    ModLoaderType, Page, PageRequest, Screenshot, Search, SearchSort, SortOrder,
+    FileIndex, FileReleaseType, FingerprintMatches, GameVersionType, GameVersions, Links, Logo,
+    Mod, ModLoaderType, Page, PageRequest, Screenshot, Search, SearchSort, SortOrder,
 };
 pub use axlauncher_spi::curseforge::ModpackCatalog;
 
@@ -39,6 +39,10 @@ fn catalog() -> Result<Arc<Catalog<AuthHttp>>, CatalogError> {
 pub struct DesktopCurseForge;
 
 impl DesktopCurseForge {
+    pub fn is_configured(&self) -> bool {
+        crate::secrets::curseforge().is_ok()
+    }
+
     pub async fn search(&self, search: Search) -> Result<Page<Mod>, CatalogError> {
         catalog()?.search(search).await
     }

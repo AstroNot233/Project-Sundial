@@ -1018,6 +1018,7 @@ dependencies = [
  "axlauncher_domain",
  "axlauncher_network_spi",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "time",
 ]

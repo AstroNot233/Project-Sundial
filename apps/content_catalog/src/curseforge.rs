@@ -12,7 +12,7 @@ use url::Url;
 mod fingerprints;
 mod query;
 pub use axlauncher_spi::curseforge::{
-    Author, CatalogError, Category, File, FileDependency, FileGameVersion, FileHash,
+    Author, CatalogError, Category, File, FileDependency, FileGameVersion, FileHash, FileIndex,
     FileReleaseType, Links, Logo, Mod, Screenshot,
 };
 pub use fingerprints::FingerprintMatches;
