@@ -24,6 +24,9 @@ mod round;
 mod tasks;
 
 pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};
+pub use axlauncher_instance_content::operations::{
+    CandidateScope, DownloadSource, VersionCandidate,
+};
 pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
     VersionSummary,
@@ -98,6 +101,8 @@ pub enum ContentError {
     InstanceChanged,
     #[error("the content runtime is unavailable")]
     Runtime,
+    #[error("content version lookup failed: {0}")]
+    Catalog(String),
     #[error(transparent)]
     Profile(#[from] DiscoveryError),
     #[error(transparent)]
@@ -116,9 +121,10 @@ impl From<ContentError> for ContentFailure {
     fn from(error: ContentError) -> Self {
         match error {
             ContentError::InstanceChanged => Self::InstanceChanged,
-            ContentError::Runtime | ContentError::Profile(_) | ContentError::Io(_) => {
-                Self::InventoryUnavailable
-            }
+            ContentError::Runtime
+            | ContentError::Catalog(_)
+            | ContentError::Profile(_)
+            | ContentError::Io(_) => Self::InventoryUnavailable,
         }
     }
 }

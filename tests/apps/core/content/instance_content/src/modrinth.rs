@@ -3,7 +3,9 @@
 
 use std::sync::Mutex;
 
-use axlauncher_spi::modrinth::{Organization, UserHit, VersionFile, VersionHashes};
+use axlauncher_spi::modrinth::{
+    Organization, UserHit, VersionFile, VersionFilters, VersionHashes, VersionId,
+};
 use axlauncher_storage::DataDir;
 
 use super::*;
@@ -29,6 +31,17 @@ struct Fake {
 }
 
 impl ModrinthCatalog for Fake {
+    async fn project_versions(
+        &self,
+        _: &ProjectKey,
+        _: &VersionFilters,
+    ) -> Result<Vec<Version>, CatalogError> {
+        unreachable!("no project version listing requested")
+    }
+    async fn versions_by_id(&self, _: &[VersionId]) -> Result<Vec<Version>, CatalogError> {
+        unreachable!("no version lookup requested")
+    }
+
     async fn versions(&self, hashes: &[String]) -> Result<ByHash<Version>, CatalogError> {
         self.requested.lock().unwrap().push(hashes.to_vec());
         if let Some(error) = self.lookup_error.lock().unwrap().take() {
@@ -235,6 +248,15 @@ async fn run(
 struct UnusedCurseForge;
 
 impl CurseForgeCatalog for UnusedCurseForge {
+    async fn project_files(
+        &self,
+        _: u32,
+        _: &cf::FileFilters,
+        _: cf::PageRequest,
+    ) -> Result<cf::Page<cf::File>, cf::CatalogError> {
+        unreachable!("no project file listing requested")
+    }
+
     fn configured(&self) -> bool {
         false
     }

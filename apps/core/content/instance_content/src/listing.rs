@@ -100,6 +100,7 @@ pub struct CatalogDetails<'a> {
     pub project_name: Option<&'a str>,
     pub authors: &'a [String],
     pub installed: Option<&'a str>,
+    pub installed_ref: Option<&'a VersionRef>,
     pub latest: Option<&'a str>,
     pub update: &'a UpdateState,
     pub icon: Option<&'a std::path::Path>,
@@ -115,6 +116,7 @@ impl ContentEntry {
                 .as_ref()
                 .map_or(&[], |project| &project.authors),
             installed: self.version.as_ref().map(|version| version.label.as_str()),
+            installed_ref: self.version.as_ref().map(|version| &version.reference),
             latest: self.latest.as_ref().map(|version| version.label.as_str()),
             update: &self.update,
             icon: self.icon.as_deref(),

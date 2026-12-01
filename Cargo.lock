@@ -700,7 +700,6 @@ dependencies = [
  "axlauncher_storage",
  "axlauncher_telemetry",
  "axlauncher_worker",
- "hex",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -822,14 +821,17 @@ name = "axlauncher_instance_content"
 version = "0.1.0"
 dependencies = [
  "axlauncher_content_index",
+ "axlauncher_download_spi",
  "axlauncher_spi",
  "axlauncher_storage",
+ "hex",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
  "tokio-util",
+ "url",
 ]
 
 [[package]]

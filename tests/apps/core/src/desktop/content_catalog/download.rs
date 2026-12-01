@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_download_spi::{DownloadJob, ExtraDigest, PackOrigins};
+use url::Url;
+
 use super::super::super::{curseforge, modrinth};
 use super::*;
 
@@ -30,10 +33,13 @@ async fn modrinth_download_passes_provider_digests_and_the_selected_destination(
     let source = file.source.unwrap();
     assert!(source.origins == PackOrigins::Modrinth);
     assert!(matches!(source.digest, Some(ExtraDigest::Sha512(..))));
-    source
-        .download(&CheckTransfer(MODRINTH_URL), Path::new("chosen.jar"))
-        .await
-        .unwrap();
+    download(
+        &source,
+        &CheckTransfer(MODRINTH_URL),
+        Path::new("chosen.jar"),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -43,10 +49,13 @@ async fn curseforge_uses_only_available_provider_downloads() {
     let source = file.source.unwrap();
     assert!(source.origins == PackOrigins::CurseForge);
     assert!(matches!(source.digest, Some(ExtraDigest::Md5(_))));
-    source
-        .download(&CheckTransfer(CURSEFORGE_URL), Path::new("chosen.jar"))
-        .await
-        .unwrap();
+    download(
+        &source,
+        &CheckTransfer(CURSEFORGE_URL),
+        Path::new("chosen.jar"),
+    )
+    .await
+    .unwrap();
 
     published.is_available = false;
     assert!(!VersionFile::curseforge(&published).download_available());

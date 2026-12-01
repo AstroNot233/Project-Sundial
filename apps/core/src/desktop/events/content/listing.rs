@@ -1,18 +1,81 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Cache, ContentIndex};
+use axlauncher_content_index::{Cache, ContentIndex, Platform};
+use axlauncher_instance_content::operations::{CandidateScope, VersionCandidate, candidates};
 use axlauncher_instance_content::targets::{self, GameTarget};
 use axlauncher_state::profile::{self, Game, Profile, ResourceKind};
 use axlauncher_storage::DataDir;
+use axlauncher_worker::modrinth::DesktopModrinth;
 
-use super::{ContentEntry, ContentError, ContentInstance, RefreshTicket, UpdateState};
+use crate::desktop::curseforge::DesktopCurseForge;
+
+use super::{
+    ContentEntry, ContentError, ContentInstance, DesktopContent, RefreshTicket, UpdateState,
+    adapters::{ModrinthPort, on_remote},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentList {
     pub entries: Vec<ContentEntry>,
     pub refresh: Option<RefreshTicket>,
     pub revision: u64,
+}
+
+impl DesktopContent {
+    /// Provider versions for the selected indexed file and instance target.
+    pub async fn versions(
+        &self,
+        instance: &ContentInstance,
+        relative_path: &str,
+        scope: CandidateScope,
+    ) -> Result<Vec<VersionCandidate>, ContentError> {
+        let list = self.list(instance).await?;
+        let instance = instance.clone();
+        let data = self.data.clone();
+        let relative_path = relative_path.to_owned();
+        on_remote(move || list_versions(data, instance, list, relative_path, scope)).await
+    }
+}
+
+async fn list_versions(
+    data: DataDir,
+    instance: ContentInstance,
+    list: ContentList,
+    relative_path: String,
+    scope: CandidateScope,
+) -> Result<Vec<VersionCandidate>, ContentError> {
+    let profile = read_profile(&instance)?;
+    let target = profile
+        .game()
+        .and_then(|game| targets::target(&game_target(game)));
+    let entry = list
+        .entries
+        .iter()
+        .find(|entry| entry.relative_path == relative_path)
+        .ok_or_else(|| ContentError::Catalog("the content entry is missing".into()))?;
+    let platform = entry
+        .catalog_details()
+        .project
+        .and_then(|project| project.platform());
+    let modrinth = match platform {
+        Some(Platform::Modrinth) => Some(
+            DesktopModrinth::new(data).map_err(|error| ContentError::Catalog(error.to_string()))?,
+        ),
+        _ => None,
+    };
+    let _lease = modrinth.as_ref().map(DesktopModrinth::hold);
+    let port = modrinth.as_ref().map(ModrinthPort);
+    candidates(
+        port.as_ref(),
+        &DesktopCurseForge,
+        entry,
+        &list.entries,
+        target.as_ref(),
+        scope,
+    )
+    .await
+    .map_err(|error| ContentError::Catalog(error.to_string()))
 }
 
 pub(super) fn with_metadata(

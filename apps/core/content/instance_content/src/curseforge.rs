@@ -10,7 +10,9 @@ use axlauncher_content_index::{
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;
 
-use axlauncher_spi::curseforge::{CatalogError, File, FileHash, FileReleaseType, Mod};
+use axlauncher_spi::curseforge::{
+    CatalogError, File, FileHash, FileReleaseType, Mod, ModLoaderType,
+};
 
 use super::{RemoteCoverage, file_reads::LocalHash, ports::CurseForgeCatalog};
 
@@ -348,7 +350,7 @@ fn sha1(file: &File) -> Option<&str> {
         .map(|hash| hash.value.as_str())
 }
 
-fn version(file: &File) -> Result<VersionRecord, CatalogError> {
+pub(crate) fn version(file: &File) -> Result<VersionRecord, CatalogError> {
     let date = file
         .file_date
         .as_deref()
@@ -411,7 +413,7 @@ async fn compatible(
     .map_err(Into::into)
 }
 
-fn compatible_ids(project: &Mod, target: &Target, loaders: &[u8]) -> Vec<u32> {
+fn compatible_ids(project: &Mod, target: &Target, loaders: &[ModLoaderType]) -> Vec<u32> {
     project
         .latest_files_indexes
         .iter()
@@ -419,7 +421,7 @@ fn compatible_ids(project: &Mod, target: &Target, loaders: &[u8]) -> Vec<u32> {
             entry.game_version == target.minecraft()
                 && entry
                     .mod_loader
-                    .is_some_and(|loader| loaders.contains(&loader))
+                    .is_some_and(|loader| loaders.iter().any(|kind| *kind as u8 == loader))
                 && channel(Some(entry.release_type))
                     .is_some_and(|channel| channel <= target.channel())
         })

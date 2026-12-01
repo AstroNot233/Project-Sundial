@@ -8,6 +8,7 @@ use axlauncher_storage::DataDir;
 
 use super::*;
 use crate::ports::FingerprintMatches;
+use axlauncher_spi::curseforge::{FileFilters, Page, PageRequest};
 
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const FINGERPRINT: u32 = 1_621_425_345;
@@ -20,6 +21,15 @@ struct Fake {
 }
 
 impl CurseForgeCatalog for Fake {
+    async fn project_files(
+        &self,
+        _: u32,
+        _: &FileFilters,
+        _: PageRequest,
+    ) -> Result<Page<File>, CatalogError> {
+        unreachable!("no project file listing requested")
+    }
+
     fn configured(&self) -> bool {
         true
     }
@@ -192,7 +202,14 @@ fn compatible_indexes_match_the_exact_game_loader_and_channel() {
         "1.20.1".into(),
         Channel::Beta,
     );
-    assert_eq!(compatible_ids(&project, &target, &[6, 1]), [1, 2]);
+    assert_eq!(
+        compatible_ids(
+            &project,
+            &target,
+            &[ModLoaderType::NeoForge, ModLoaderType::Forge]
+        ),
+        [1, 2]
+    );
     let older = file(Some(HASH), 1, 3, "2026-01-01T00:00:00Z");
     let later = file(Some(OTHER_HASH), 2, 3, "2026-01-02T00:00:00Z");
     assert_eq!(

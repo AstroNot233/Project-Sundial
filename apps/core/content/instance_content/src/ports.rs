@@ -4,9 +4,10 @@
 use std::{collections::BTreeMap, future::Future};
 
 use axlauncher_spi::{
-    curseforge::{self as cf, File, Mod},
+    curseforge::{self as cf, File, FileFilters, Mod, Page, PageRequest},
     modrinth::{
         CatalogError, Member, Organization, Project, ProjectKey, TeamId, UpdateFilters, Version,
+        VersionFilters, VersionId,
     },
 };
 
@@ -14,6 +15,15 @@ pub type ByHash<T> = BTreeMap<String, T>;
 pub type FingerprintMatches = BTreeMap<u32, Vec<File>>;
 
 pub trait ModrinthCatalog: Sync {
+    fn project_versions(
+        &self,
+        project: &ProjectKey,
+        filters: &VersionFilters,
+    ) -> impl Future<Output = Result<Vec<Version>, CatalogError>>;
+    fn versions_by_id(
+        &self,
+        ids: &[VersionId],
+    ) -> impl Future<Output = Result<Vec<Version>, CatalogError>>;
     fn versions(
         &self,
         hashes: &[String],
@@ -36,6 +46,12 @@ pub trait ModrinthCatalog: Sync {
 }
 
 pub trait CurseForgeCatalog {
+    fn project_files(
+        &self,
+        mod_id: u32,
+        filters: &FileFilters,
+        page: PageRequest,
+    ) -> impl Future<Output = Result<Page<File>, cf::CatalogError>>;
     fn configured(&self) -> bool;
     fn fingerprints(
         &self,

@@ -16,11 +16,14 @@ ignored = ["axlauncher_storage", "serde_json", "tempfile"]
 
 [dependencies]
 axlauncher_content_index = { workspace = true }
+axlauncher_download_spi = { workspace = true }
 axlauncher_spi = { workspace = true }
+hex = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 tokio-util = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
 axlauncher_storage = { workspace = true }

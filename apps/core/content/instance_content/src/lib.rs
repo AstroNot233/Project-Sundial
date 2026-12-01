@@ -12,6 +12,7 @@ pub mod file_reads;
 mod icons;
 mod listing;
 mod modrinth;
+pub mod operations;
 pub mod ports;
 mod project;
 pub mod targets;

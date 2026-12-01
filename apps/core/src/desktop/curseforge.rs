@@ -7,11 +7,13 @@ use axlauncher_network::auth::AuthHttp;
 use axlauncher_network_spi::auth::{ApiKey, AuthNetwork, TransportError};
 
 pub use axlauncher_content_catalog::curseforge::{
-    Author, CatalogError, Category, File, FileDependency, FileFilters, FileGameVersion, FileHash,
-    FileIndex, FileReleaseType, FingerprintMatches, GameVersionType, GameVersions, Links, Logo,
-    Mod, ModLoaderType, Page, PageRequest, Screenshot, Search, SearchSort, SortOrder,
+    Author, CatalogError, Category, File, FileDependency, FileGameVersion, FileHash, FileIndex,
+    FileReleaseType, FingerprintMatches, GameVersionType, GameVersions, Links, Logo, Mod,
+    Screenshot, Search, SearchSort, SortOrder,
 };
-pub use axlauncher_spi::curseforge::ModpackCatalog;
+pub use axlauncher_spi::curseforge::{
+    FileFilters, ModLoaderType, ModpackCatalog, Page, PageRequest,
+};
 
 static CATALOG: Mutex<Option<Arc<Catalog<AuthHttp>>>> = Mutex::new(None);
 

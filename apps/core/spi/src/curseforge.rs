@@ -2,6 +2,9 @@
 
 use serde::Deserialize;
 
+mod files;
+pub use files::{FileFilters, ModLoaderType, Page, PageRequest, validate_game_version};
+
 pub const MINECRAFT_GAME_ID: u32 = 432;
 
 /// Resolves pinned manifest entries without giving the importer credentials or HTTP access.

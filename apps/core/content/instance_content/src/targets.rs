@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::{Channel, Target};
+use axlauncher_spi::curseforge::ModLoaderType;
 use axlauncher_spi::modrinth::{UpdateFilters, VersionType};
 
 pub struct GameTarget {
@@ -40,15 +41,15 @@ pub fn modrinth(target: &Target) -> UpdateFilters {
     }
 }
 
-pub fn curseforge(target: &Target) -> Vec<u8> {
+pub fn curseforge(target: &Target) -> Vec<ModLoaderType> {
     target
         .loaders()
         .iter()
         .filter_map(|loader| match loader.as_str() {
-            "forge" => Some(1),
-            "fabric" => Some(4),
-            "quilt" => Some(5),
-            "neoforge" => Some(6),
+            "forge" => Some(ModLoaderType::Forge),
+            "fabric" => Some(ModLoaderType::Fabric),
+            "quilt" => Some(ModLoaderType::Quilt),
+            "neoforge" => Some(ModLoaderType::NeoForge),
             _ => None,
         })
         .collect()

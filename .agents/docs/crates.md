@@ -199,7 +199,7 @@ queueing and transfer.
    or atomic write operation in its owning crate.
 3. Core systems normally depend only on domain and the SPI crates they use.
    Launcher SPI uses domain and network SPI; download SPI uses network SPI.
-   Instance content uses launcher SPI and the content index, with Core supplying the desktop adapters.
+   Instance content uses launcher SPI, download SPI and the content index, with Core supplying the desktop adapters.
    App-facing code accesses the contracts through `core`, without an edge to
    another provider implementation.
    Only Core links to `axlauncher_event` in production and only Core composes

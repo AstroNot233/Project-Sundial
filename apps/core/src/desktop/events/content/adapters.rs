@@ -11,10 +11,10 @@ use axlauncher_instance_content::{
     resolve,
 };
 use axlauncher_spi::{
-    curseforge::{self as cf, File, Mod},
+    curseforge::{self as cf, File, FileFilters, Mod, Page, PageRequest},
     modrinth::{
-        CatalogError, HashAlgorithm, Member, Organization, Project, ProjectKey, TeamId,
-        UpdateFilters, Version,
+        CatalogError, HashAlgorithm, Member, Organization, Project, ProjectKey, ProjectVersions,
+        TeamId, UpdateFilters, Version, VersionFilters, VersionId,
     },
 };
 use axlauncher_storage::DataDir;
@@ -30,11 +30,28 @@ use crate::desktop::{
     project_images::{ProjectImageError, project_image},
 };
 
-use super::{RefreshMode, RemoteCoverage};
+use super::{ContentError, RefreshMode, RemoteCoverage};
 
 pub(super) struct ModrinthPort<'a>(pub &'a DesktopModrinth);
 
 impl ModrinthCatalog for ModrinthPort<'_> {
+    async fn project_versions(
+        &self,
+        project: &ProjectKey,
+        filters: &VersionFilters,
+    ) -> Result<Vec<Version>, CatalogError> {
+        self.0
+            .list_versions(ProjectVersions {
+                project: project.clone(),
+                filters: filters.clone(),
+            })
+            .await
+    }
+
+    async fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Version>, CatalogError> {
+        self.0.get_versions_batched(ids).await
+    }
+
     async fn versions(&self, hashes: &[String]) -> Result<ByHash<Version>, CatalogError> {
         self.0
             .versions_by_hash_batched(HashAlgorithm::Sha1, hashes)
@@ -65,6 +82,15 @@ impl ModrinthCatalog for ModrinthPort<'_> {
 }
 
 impl CurseForgeCatalog for DesktopCurseForge {
+    async fn project_files(
+        &self,
+        mod_id: u32,
+        filters: &FileFilters,
+        page: PageRequest,
+    ) -> Result<Page<File>, cf::CatalogError> {
+        self.list_files_filtered(mod_id, page, filters).await
+    }
+
     fn configured(&self) -> bool {
         self.is_configured()
     }
@@ -107,19 +133,34 @@ pub(super) fn start_desktop(
     target: Option<Target>,
     stop: CancellationToken,
 ) -> oneshot::Receiver<RemoteCoverage> {
+    spawn_remote(RemoteCoverage::Offline, move || {
+        resolve_desktop(data, hashes, progress, mode, target, stop)
+    })
+}
+
+pub(super) async fn on_remote<R: Send + 'static, F: Future<Output = Result<R, ContentError>>>(
+    work: impl FnOnce() -> F + Send + 'static,
+) -> Result<R, ContentError> {
+    spawn_remote(Err(ContentError::Runtime), work)
+        .await
+        .map_err(|_| ContentError::Runtime)?
+}
+
+fn spawn_remote<R: Send + 'static, F: Future<Output = R>>(
+    unavailable: R,
+    work: impl FnOnce() -> F + Send + 'static,
+) -> oneshot::Receiver<R> {
     let (finish, outcome) = oneshot::channel();
     // Worker adapter futures borrow the worker pipe and are confined to this thread.
     let _ = std::thread::Builder::new()
         .name("axlauncher-content-remote".into())
         .spawn(move || {
-            let coverage = Builder::new_current_thread()
+            let result = Builder::new_current_thread()
                 .enable_all()
                 .max_blocking_threads(1)
                 .build()
-                .map_or(RemoteCoverage::Offline, |runtime| {
-                    runtime.block_on(resolve_desktop(data, hashes, progress, mode, target, stop))
-                });
-            let _ = finish.send(coverage);
+                .map_or(unavailable, |runtime| runtime.block_on(work()));
+            let _ = finish.send(result);
         });
     outcome
 }

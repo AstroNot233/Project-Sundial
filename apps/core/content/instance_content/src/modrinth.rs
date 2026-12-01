@@ -340,7 +340,7 @@ pub(super) fn newest(
         })
 }
 
-fn version(version: Version) -> Result<VersionRecord, CatalogError> {
+pub(crate) fn version(version: Version) -> Result<VersionRecord, CatalogError> {
     let file = version.files.iter().find(|file| file.primary);
     let published_at = OffsetDateTime::parse(&version.date_published, &Rfc3339)
         .map_err(|_| CatalogError::InvalidResponse)?

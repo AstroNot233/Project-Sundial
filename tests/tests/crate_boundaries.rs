@@ -96,7 +96,10 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         }
         "axlauncher_instance_content" => matches!(
             dependency,
-            "axlauncher_content_index" | "axlauncher_spi" | "axlauncher_domain"
+            "axlauncher_content_index"
+                | "axlauncher_download_spi"
+                | "axlauncher_spi"
+                | "axlauncher_domain"
         ),
         "axlauncher_spi" => matches!(dependency, "axlauncher_domain" | "axlauncher_network_spi"),
         "axlauncher_java_discovery" => matches!(
