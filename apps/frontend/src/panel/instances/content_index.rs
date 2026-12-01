@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::{Instant, SystemTime};
 
 use axlauncher_core::desktop::content::{
     ContentEntry, ContentInstance, ContentList, ContentRefreshEvent, ContentRefreshTerminal,
@@ -389,10 +390,36 @@ impl ContentIndexDebug {
         let Some(generation) = self.revision.request(revision) else {
             return;
         };
+        let request = (generation, revision, Instant::now());
         self.list_task = Some(cx.spawn(async move |panel, cx| {
             let result = service.list(&instance).await;
-            let _ = panel.update(cx, |panel, cx| panel.apply_list(generation, result, cx));
+            let _ = panel.update(cx, |panel, cx| panel.apply_timed_list(request, result, cx));
         }));
+    }
+
+    fn apply_timed_list(
+        &mut self,
+        request: (u64, u64, Instant),
+        result: Result<ContentList, axlauncher_core::desktop::content::ContentError>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let (generation, requested, started) = request;
+        if content_timing_enabled() {
+            let list = result.as_ref().ok();
+            let returned = list.map(|list| list.revision);
+            let refresh = list
+                .and_then(|list| list.refresh)
+                .map(|ticket| ticket.terminal);
+            let accepted = list.is_some_and(|list| self.revision.accepts(generation, list));
+            self.apply_list(generation, result, cx);
+            let disabled = self.entries.iter().filter(|entry| !entry.enabled).count();
+            eprintln!(
+                "[content-timing] phase=ui.list elapsed_ms={} requested_revision={requested} returned_revision={returned:?} refresh={refresh:?} accepted={accepted} disabled={disabled}",
+                started.elapsed().as_millis()
+            );
+        } else {
+            self.apply_list(generation, result, cx);
+        }
     }
 
     fn apply_list(
@@ -440,8 +467,24 @@ fn apply_terminal(
     event: Option<EventEnvelope<ContentRefreshTerminal>>,
 ) {
     if let Some(event) = event {
+        if content_timing_enabled() {
+            let elapsed = SystemTime::now().duration_since(event.metadata().occurred_at);
+            eprintln!(
+                "[content-timing] phase=ui.refresh_terminal ticket={:?} elapsed_ms={:?} revision={}",
+                ticket.terminal,
+                elapsed.ok().map(|delay| delay.as_millis()),
+                event.payload().revision,
+            );
+        }
         let _ = panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx));
     }
+}
+
+fn content_timing_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var_os("AXLAUNCHER_CONTENT_TIMING").is_some_and(|value| value == "1")
+    })
 }
 
 #[cfg(test)]

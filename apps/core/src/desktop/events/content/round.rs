@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use axlauncher_content_index::{
     Cache, CacheRow, ContentPath, FileStamp, HashedFile, ScanFile, Sha1, Target, plan, unix_nanos,
 };
+use axlauncher_event::EventId;
 use axlauncher_instance_content::{
     file_reads::{HASH_CONCURRENCY, LocalHash, hash},
     targets,
@@ -22,6 +23,7 @@ use super::{
     ContentEntry, ContentError, ContentInstance, ContentStage, RefreshMode, RefreshOutcome,
     RemoteCoverage, UpdateState, adapters,
     listing::{game_target, local_update_state, read_profile},
+    timing,
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
@@ -50,10 +52,11 @@ pub(super) async fn run(
     instance: &ContentInstance,
     stop: &CancellationToken,
     mode: RefreshMode,
+    ticket: EventId,
     mut publish: impl FnMut(ContentStage, Sample) + Send,
 ) -> RefreshOutcome {
     publish(ContentStage::Scanning, None);
-    match refresh(data, instance, stop, mode, &mut publish).await {
+    match refresh(data, instance, stop, mode, ticket, &mut publish).await {
         Ok(_) if stop.is_cancelled() => RefreshOutcome::Canceled,
         Ok(coverage) => RefreshOutcome::Completed(coverage),
         Err(error) => RefreshOutcome::Failed(error.into()),
@@ -65,12 +68,10 @@ async fn refresh(
     instance: &ContentInstance,
     stop: &CancellationToken,
     mode: RefreshMode,
+    ticket: EventId,
     publish: &mut (impl FnMut(ContentStage, Sample) + Send),
 ) -> Result<RemoteCoverage, ContentError> {
-    let target = instance.clone();
-    let (mut inventory, queue) = tokio::task::spawn_blocking(move || Inventory::scan(&target))
-        .await
-        .map_err(|_| ContentError::Runtime)??;
+    let (mut inventory, queue) = Inventory::scan_timed(instance.clone(), ticket).await?;
     publish(ContentStage::Hashing, inventory.sample());
     let (send_hash, hashes) = mpsc::unbounded_channel();
     let (send_progress, mut progress) = mpsc::unbounded_channel();
@@ -82,25 +83,48 @@ async fn refresh(
         mode,
         inventory.target(),
         stop.clone(),
+        ticket,
     );
     let mut work = HashWork {
         stop,
         send: send_hash,
         progress: &mut progress,
     };
+    let hash_started = Instant::now();
     inventory
         .hash(instance.directory(), queue, &mut work, publish)
         .await?;
+    timing::record(
+        ticket,
+        "inventory.hash",
+        hash_started,
+        format_args!("hashed={}", inventory.hashed),
+    );
     drop(work);
     let cache = inventory.stage_cache();
     let target = instance.clone();
-    let save = tokio::task::spawn_blocking(move || cache.save(&target));
+    let save = tokio::task::spawn_blocking(move || cache.save_timed(&target, ticket));
+    let drain_started = Instant::now();
     while let Some(count) = progress.recv().await {
         inventory.publish_resolved(count, publish);
     }
+    timing::record(
+        ticket,
+        "refresh.await_index_worker",
+        drain_started,
+        format_args!("resolved={}", inventory.resolved),
+    );
+    let finishing_started = Instant::now();
     publish(ContentStage::Finishing, inventory.sample());
     save.await.map_err(|_| ContentError::Runtime)??;
-    Ok(remote.await.unwrap_or(RemoteCoverage::Offline))
+    let coverage = remote.await.unwrap_or(RemoteCoverage::Offline);
+    timing::record(
+        ticket,
+        "refresh.finishing",
+        finishing_started,
+        format_args!("coverage={coverage:?}"),
+    );
+    Ok(coverage)
 }
 
 struct HashWork<'a> {
@@ -116,6 +140,27 @@ struct CacheWrite {
 }
 
 impl Inventory {
+    async fn scan_timed(
+        instance: ContentInstance,
+        ticket: EventId,
+    ) -> Result<(Self, Vec<ContentPath>), ContentError> {
+        let started = Instant::now();
+        let (inventory, queue) = tokio::task::spawn_blocking(move || Self::scan(&instance))
+            .await
+            .map_err(|_| ContentError::Runtime)??;
+        timing::record(
+            ticket,
+            "inventory.scan",
+            started,
+            format_args!(
+                "files={} hash_queued={}",
+                inventory.files.len(),
+                queue.len()
+            ),
+        );
+        Ok((inventory, queue))
+    }
+
     fn scan(instance: &ContentInstance) -> Result<(Self, Vec<ContentPath>), ContentError> {
         let profile = read_profile(instance)?;
         let resources = profile::scan_kind(instance.directory(), ResourceKind::Mod)?;
@@ -309,6 +354,18 @@ impl Inventory {
 }
 
 impl CacheWrite {
+    fn save_timed(self, instance: &ContentInstance, ticket: EventId) -> Result<(), ContentError> {
+        let started = Instant::now();
+        let result = self.save(instance);
+        timing::record(
+            ticket,
+            "inventory.cache_save",
+            started,
+            format_args!("ok={}", result.is_ok()),
+        );
+        result
+    }
+
     fn save(self, instance: &ContentInstance) -> Result<(), ContentError> {
         let directory = instance.directory();
         let _lock = Document::try_lock_profile(directory).map_err(cache_lock_error)?;

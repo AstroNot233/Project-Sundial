@@ -8,7 +8,7 @@ use std::sync::{
     Arc, Condvar, Mutex,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axlauncher_event::{EventBus, EventScope, ReserveError};
 use axlauncher_storage::DataDir;
@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::{
     ContentError, ContentInstance, ContentList, ProjectRef, RefreshError, RefreshMode,
     RefreshOutcome, RefreshTicket, listing::cached_entries, observe::ContentObservation, round,
-    runtime,
+    runtime, timing,
 };
 
 mod operations;
@@ -217,7 +217,7 @@ impl ContentTasks {
             slot,
             observe: ContentObservation::new(bus.clone(), scope, terminal),
         };
-        runtime.spawn(job.run(mode));
+        runtime.spawn(job.run(mode, Instant::now()));
         Ok(ticket)
     }
 
@@ -366,7 +366,7 @@ struct Job {
 }
 
 impl Job {
-    async fn run(mut self, mode: RefreshMode) {
+    async fn run(mut self, mode: RefreshMode, queued: Instant) {
         self.observe.progress(
             super::ContentStage::Queued,
             self.tasks.next_revision(),
@@ -380,6 +380,12 @@ impl Job {
             () = self.slot.stop().cancelled() => None,
             permit = tasks.active.acquire() => permit.ok(),
         };
+        timing::record(
+            self.slot.ticket().terminal,
+            "refresh.queue",
+            queued,
+            format_args!("acquired={}", permit.is_some()),
+        );
         let Some(_permit) = permit else {
             self.observe.finish(RefreshOutcome::Canceled);
             return;
@@ -395,19 +401,35 @@ impl Job {
         let tasks = &self.tasks;
         let slot = &self.slot;
         let observe = &mut self.observe;
+        let started = Instant::now();
         let outcome = round::run(
             &self.data,
             &self.instance,
             slot.stop(),
             mode,
+            slot.ticket().terminal,
             |stage, update| {
                 let revision = tasks.next_revision();
                 let (files, hashed, resolved) = slot.apply_sample(update, revision);
+                timing::record(slot.ticket().terminal, "refresh.sample", started, format_args!("stage={stage:?} revision={revision} files={files} hashed={hashed} resolved={resolved}"));
                 observe.progress(stage, revision, files, hashed, resolved);
             },
         )
         .await;
+        let dispatch_started = Instant::now();
         observe.settle_progress().await;
+        timing::record(
+            slot.ticket().terminal,
+            "refresh.progress_dispatch",
+            dispatch_started,
+            format_args!(""),
+        );
+        timing::record(
+            slot.ticket().terminal,
+            "refresh.round",
+            started,
+            format_args!("mode={mode:?} outcome={outcome:?}"),
+        );
         outcome
     }
 
