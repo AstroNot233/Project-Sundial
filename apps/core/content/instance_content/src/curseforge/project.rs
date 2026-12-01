@@ -4,9 +4,9 @@
 use axlauncher_content_index::{ProjectRef, Target};
 
 use super::{Batch, CurseForgeCatalog, project_id};
-use crate::desktop::content::ProjectReplacement;
+use crate::ProjectReplacement;
 
-pub(in crate::desktop::events::content) async fn fetch_project(
+pub(crate) async fn fetch_project(
     catalog: &impl CurseForgeCatalog,
     reference: ProjectRef,
     targets: Vec<Target>,

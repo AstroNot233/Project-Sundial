@@ -9,14 +9,14 @@ const FIRST_BATCH: usize = 16;
 const MAX_BATCH: usize = 100;
 const FLUSH_DELAY: Duration = Duration::from_secs(1);
 
-pub(super) struct Batcher<T> {
+pub(crate) struct Batcher<T> {
     pending: Vec<T>,
     limit: usize,
     deadline: Option<Instant>,
 }
 
 impl<T> Batcher<T> {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             pending: Vec::new(),
             limit: FIRST_BATCH,
@@ -39,7 +39,7 @@ impl<T> Batcher<T> {
         std::mem::take(&mut self.pending)
     }
 
-    pub(super) async fn receive(&mut self, inbox: &mut mpsc::UnboundedReceiver<T>) -> Vec<T> {
+    pub(crate) async fn receive(&mut self, inbox: &mut mpsc::UnboundedReceiver<T>) -> Vec<T> {
         while !self.ready(Instant::now())
             && let Some(item) = self.next(inbox).await
         {
@@ -60,5 +60,5 @@ impl<T> Batcher<T> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/src/desktop/events/content/batches.rs"]
+#[path = "../../../../../tests/apps/core/content/instance_content/src/batches.rs"]
 mod tests;

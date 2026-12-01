@@ -9,10 +9,10 @@ use axlauncher_content_index::{
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-pub(super) const HASH_CONCURRENCY: usize = 2;
+pub const HASH_CONCURRENCY: usize = 2;
 static HASH_READS: Semaphore = Semaphore::const_new(HASH_CONCURRENCY);
 
-pub(super) struct LocalHash {
+pub struct LocalHash {
     sha1: Sha1,
     path: Option<PathBuf>,
     stamp: Option<FileStamp>,
@@ -20,7 +20,7 @@ pub(super) struct LocalHash {
 }
 
 impl LocalHash {
-    pub(super) fn new(
+    pub fn new(
         sha1: Sha1,
         path: PathBuf,
         stamp: Option<FileStamp>,
@@ -100,7 +100,7 @@ fn same_stamp(path: &Path, stamp: FileStamp) -> bool {
         && metadata.modified().ok().and_then(unix_nanos) == Some(stamp.mtime_ns)
 }
 
-pub(super) async fn hash(path: PathBuf, stop: &CancellationToken) -> Option<HashedFile> {
+pub async fn hash(path: PathBuf, stop: &CancellationToken) -> Option<HashedFile> {
     read(stop, move |stop| {
         hash_file(&path, || stop.is_cancelled()).ok()
     })

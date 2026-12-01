@@ -9,6 +9,10 @@ use std::time::{Duration, Instant, SystemTime};
 use axlauncher_content_index::{
     Cache, CacheRow, ContentPath, FileStamp, HashedFile, ScanFile, Sha1, Target, plan, unix_nanos,
 };
+use axlauncher_instance_content::{
+    file_reads::{HASH_CONCURRENCY, LocalHash, hash},
+    targets,
+};
 use axlauncher_state::profile::{self, Resource, ResourceKind};
 use axlauncher_storage::{DataDir, Document};
 use tokio::{sync::mpsc, task::JoinSet};
@@ -16,10 +20,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ContentEntry, ContentError, ContentInstance, ContentStage, RefreshMode, RefreshOutcome,
-    RemoteCoverage, UpdateState,
-    file_reads::{HASH_CONCURRENCY, LocalHash, hash},
+    RemoteCoverage, UpdateState, adapters,
     listing::{game_target, local_update_state, read_profile},
-    modrinth, targets,
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
@@ -73,7 +75,7 @@ async fn refresh(
     let (send_hash, hashes) = mpsc::unbounded_channel();
     let (send_progress, mut progress) = mpsc::unbounded_channel();
     inventory.send_cached(instance.directory(), &send_hash);
-    let remote = modrinth::start_desktop(
+    let remote = adapters::start_desktop(
         data.clone(),
         hashes,
         send_progress,

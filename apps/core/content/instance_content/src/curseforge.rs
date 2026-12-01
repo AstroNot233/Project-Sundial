@@ -17,7 +17,7 @@ use super::{RemoteCoverage, file_reads::LocalHash, ports::CurseForgeCatalog};
 const PLATFORM: Platform = Platform::CurseForge;
 
 mod project;
-pub(super) use project::fetch_project;
+pub(crate) use project::fetch_project;
 
 pub(super) struct Fallback<'a, C> {
     catalog: Option<&'a C>,
@@ -425,5 +425,5 @@ fn compatible_ids(project: &Mod, target: &Target, loaders: &[u8]) -> Vec<u32> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/src/desktop/events/content/curseforge.rs"]
+#[path = "../../../../../tests/apps/core/content/instance_content/src/curseforge.rs"]
 mod tests;

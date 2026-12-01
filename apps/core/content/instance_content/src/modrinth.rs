@@ -10,30 +10,23 @@ use axlauncher_content_index::{
 use axlauncher_spi::modrinth::{
     CatalogError, Member, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionType,
 };
-use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-use tokio::{
-    runtime::Builder,
-    sync::{mpsc, oneshot},
-};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::desktop::curseforge::DesktopCurseForge;
-
 use super::{
-    RefreshMode, RemoteCoverage,
+    RemoteCoverage,
     batches::Batcher,
     curseforge,
     file_reads::LocalHash,
-    ports::{CurseForgeCatalog, IconSource, ModrinthCatalog, ModrinthPort, ProjectImages},
+    ports::{CurseForgeCatalog, IconSource, ModrinthCatalog},
 };
 
 const MODRINTH: Platform = Platform::Modrinth;
 const UPDATE_BATCH: usize = 25;
 mod project;
 mod updates;
-pub(super) use project::fetch_project;
+pub(crate) use project::fetch_project;
 
 #[derive(Debug, thiserror::Error)]
 enum ResolveError {
@@ -59,61 +52,7 @@ impl From<ResolveError> for RemoteCoverage {
     }
 }
 
-pub(super) fn start_desktop(
-    data: DataDir,
-    hashes: mpsc::UnboundedReceiver<LocalHash>,
-    progress: mpsc::UnboundedSender<usize>,
-    mode: RefreshMode,
-    target: Option<Target>,
-    stop: CancellationToken,
-) -> oneshot::Receiver<RemoteCoverage> {
-    let (finish, outcome) = oneshot::channel();
-    // Worker adapter futures borrow the worker pipe and are confined to this thread.
-    let _ = std::thread::Builder::new()
-        .name("axlauncher-content-remote".into())
-        .spawn(move || {
-            let coverage = Builder::new_current_thread()
-                .enable_all()
-                .max_blocking_threads(1)
-                .build()
-                .map_or(RemoteCoverage::Offline, |runtime| {
-                    runtime.block_on(resolve_desktop(data, hashes, progress, mode, target, stop))
-                });
-            let _ = finish.send(coverage);
-        });
-    outcome
-}
-
-async fn resolve_desktop(
-    data: DataDir,
-    hashes: mpsc::UnboundedReceiver<LocalHash>,
-    progress: mpsc::UnboundedSender<usize>,
-    mode: RefreshMode,
-    target: Option<Target>,
-    stop: CancellationToken,
-) -> RemoteCoverage {
-    let index = ContentIndex::new(&data);
-    let Ok(catalog) = DesktopModrinth::new(data) else {
-        return RemoteCoverage::Offline;
-    };
-    let _lease = catalog.hold();
-    let mode = match mode {
-        RefreshMode::Normal => Freshen::Expired,
-        RefreshMode::Revalidate => Freshen::All,
-    };
-    let context = ResolveContext {
-        catalog: &ModrinthPort(&catalog),
-        forge: Some(&DesktopCurseForge),
-        icons: &ProjectImages,
-        progress: &progress,
-        mode,
-        target: target.as_ref(),
-        stop: &stop,
-    };
-    resolve(index, hashes, context).await
-}
-
-async fn resolve(
+pub async fn resolve(
     index: ContentIndex,
     mut hashes: mpsc::UnboundedReceiver<LocalHash>,
     context: ResolveContext<'_, impl ModrinthCatalog, impl CurseForgeCatalog, impl IconSource>,
@@ -127,14 +66,14 @@ async fn resolve(
     }
 }
 
-struct ResolveContext<'a, M, C, I> {
-    catalog: &'a M,
-    forge: Option<&'a C>,
-    icons: &'a I,
-    progress: &'a mpsc::UnboundedSender<usize>,
-    mode: Freshen,
-    target: Option<&'a Target>,
-    stop: &'a CancellationToken,
+pub struct ResolveContext<'a, M, C, I> {
+    pub catalog: &'a M,
+    pub forge: Option<&'a C>,
+    pub icons: &'a I,
+    pub progress: &'a mpsc::UnboundedSender<usize>,
+    pub mode: Freshen,
+    pub target: Option<&'a Target>,
+    pub stop: &'a CancellationToken,
 }
 
 async fn resolve_batches(
@@ -496,5 +435,5 @@ fn team_authors(mut members: Vec<Member>) -> Option<(String, Vec<String>)> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/src/desktop/events/content/modrinth.rs"]
+#[path = "../../../../../tests/apps/core/content/instance_content/src/modrinth.rs"]
 mod tests;

@@ -7,9 +7,10 @@ use axlauncher_content_index::{FileStamp, unix_nanos};
 use axlauncher_storage::DataDir;
 
 use super::*;
-use crate::desktop::content::ports::FingerprintMatches;
+use crate::ports::FingerprintMatches;
 
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+const FINGERPRINT: u32 = 1_621_425_345;
 const OTHER_HASH: &str = "a000000000000000000000000000000000000000";
 
 #[derive(Default)]
@@ -71,10 +72,7 @@ async fn fingerprinting_requires_a_definite_modrinth_miss_and_reuses_the_stored_
         .resolve(&index, vec![local()], None, Freshen::Expired, &stop)
         .await
         .unwrap();
-    assert_eq!(
-        index.fingerprint(&sha1).unwrap(),
-        Some(axlauncher_mod_metadata::murmurhash2(b"abc"))
-    );
+    assert_eq!(index.fingerprint(&sha1).unwrap(), Some(FINGERPRINT));
     std::fs::remove_file(&path).unwrap();
     fallback
         .resolve(&index, vec![local()], None, Freshen::All, &stop)

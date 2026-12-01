@@ -4,12 +4,12 @@
 use axlauncher_content_index::{Channel, Target};
 use axlauncher_spi::modrinth::{UpdateFilters, VersionType};
 
-pub(super) struct GameTarget {
+pub struct GameTarget {
     pub minecraft: String,
     pub loader: Option<String>,
 }
 
-pub(super) fn target(game: &GameTarget) -> Option<Target> {
+pub fn target(game: &GameTarget) -> Option<Target> {
     let kind = game.loader.as_deref()?.trim().to_ascii_lowercase();
     let loaders: &[&str] = match kind.as_str() {
         "fabric" => &["fabric"],
@@ -27,7 +27,7 @@ pub(super) fn target(game: &GameTarget) -> Option<Target> {
     ))
 }
 
-pub(super) fn modrinth(target: &Target) -> UpdateFilters {
+pub fn modrinth(target: &Target) -> UpdateFilters {
     let channels = match target.channel() {
         Channel::Release => vec![VersionType::Release],
         Channel::Beta => vec![VersionType::Release, VersionType::Beta],
@@ -40,7 +40,7 @@ pub(super) fn modrinth(target: &Target) -> UpdateFilters {
     }
 }
 
-pub(super) fn curseforge(target: &Target) -> Vec<u8> {
+pub fn curseforge(target: &Target) -> Vec<u8> {
     target
         .loaders()
         .iter()
@@ -55,5 +55,5 @@ pub(super) fn curseforge(target: &Target) -> Vec<u8> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/src/desktop/events/content/targets.rs"]
+#[path = "../../../../../tests/apps/core/content/instance_content/src/targets.rs"]
 mod tests;

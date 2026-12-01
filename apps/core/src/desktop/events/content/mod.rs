@@ -15,34 +15,24 @@ use tokio::runtime::{Builder, Runtime};
 
 use super::DesktopEvents;
 
-mod batches;
-mod curseforge;
-mod file_reads;
-mod icons;
+mod adapters;
 mod listing;
-mod modrinth;
 mod observe;
-mod ports;
 mod project;
 mod round;
-mod targets;
 mod tasks;
 
 pub use axlauncher_content_index::{Platform, ProjectRef, Sha1, VersionRef};
-pub use listing::{CatalogDetails, ContentEntry, ContentList, ContentState, UpdateState};
+pub use axlauncher_instance_content::{
+    CatalogDetails, ContentEntry, ContentState, RemoteCoverage, UpdateState,
+};
+pub use listing::ContentList;
 pub use observe::{
     ContentRefreshEvent, ContentRefreshTerminal, ContentStage, RefreshKind, RefreshOutcome,
-    RemoteCoverage,
 };
 pub(super) use tasks::ContentTasks;
 pub(in crate::desktop) use tasks::FolderRelease;
 pub(super) const FOLDER_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
-
-type ProjectReplacement = (
-    axlauncher_content_index::ProjectRecord,
-    Vec<axlauncher_content_index::VersionRecord>,
-    Vec<axlauncher_content_index::UpdateRecord>,
-);
 
 /// A discovered instance directory and the portable identity observed there.
 #[derive(Debug, Clone, PartialEq, Eq)]

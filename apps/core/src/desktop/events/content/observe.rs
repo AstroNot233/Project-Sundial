@@ -8,7 +8,7 @@ use axlauncher_event::{
     EventScope, LifecyclePhase, Reservation,
 };
 
-use super::ContentFailure;
+use super::{ContentFailure, RemoteCoverage};
 use crate::desktop::events::publish_reserved;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,16 +29,6 @@ pub struct ContentRefreshEvent {
     pub hashed: usize,
     pub resolved: usize,
     pub revision: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RemoteCoverage {
-    Modrinth,
-    Complete,
-    CurseForgeSkipped,
-    Offline,
-    RateLimited { retry_after_seconds: u32 },
-    IndexUnavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

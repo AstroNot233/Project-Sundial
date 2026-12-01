@@ -8,7 +8,7 @@ use axlauncher_content_index::{
 };
 
 use super::{MODRINTH, ModrinthCatalog, ResolveError, UPDATE_BATCH, database, newest};
-use crate::desktop::content::targets;
+use crate::targets;
 
 type Candidates = BTreeMap<ProjectRef, Sha1>;
 

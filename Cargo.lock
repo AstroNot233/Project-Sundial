@@ -684,6 +684,7 @@ dependencies = [
  "axlauncher_download_spi",
  "axlauncher_event",
  "axlauncher_install",
+ "axlauncher_instance_content",
  "axlauncher_launch",
  "axlauncher_loader",
  "axlauncher_mc_version",
@@ -700,10 +701,8 @@ dependencies = [
  "axlauncher_telemetry",
  "axlauncher_worker",
  "hex",
- "serde_json",
  "tempfile",
  "thiserror 2.0.21",
- "time",
  "tokio",
  "tokio-util",
  "url",
@@ -816,6 +815,21 @@ dependencies = [
  "tokio",
  "xz2",
  "zip",
+]
+
+[[package]]
+name = "axlauncher_instance_content"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_content_index",
+ "axlauncher_spi",
+ "axlauncher_storage",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

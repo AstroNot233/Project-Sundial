@@ -83,5 +83,5 @@ async fn cache_icon(
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/src/desktop/events/content/icons.rs"]
+#[path = "../../../../../tests/apps/core/content/instance_content/src/icons.rs"]
 mod tests;

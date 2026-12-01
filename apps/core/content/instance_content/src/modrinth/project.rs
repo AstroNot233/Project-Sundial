@@ -4,9 +4,9 @@
 use axlauncher_content_index::{ProjectRef, Sha1, Target};
 
 use super::{CatalogError, ModrinthCatalog, project_records, updates};
-use crate::desktop::content::ProjectReplacement;
+use crate::ProjectReplacement;
 
-pub(in crate::desktop::events::content) async fn fetch_project(
+pub(crate) async fn fetch_project(
     catalog: &impl ModrinthCatalog,
     project: ProjectRef,
     sha1: Sha1,

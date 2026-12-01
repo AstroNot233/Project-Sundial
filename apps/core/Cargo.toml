@@ -12,7 +12,7 @@ license.workspace = true
 
 # cargo-shear does not find these dependencies in the mirrored tests/ tree.
 [package.metadata.cargo-shear]
-ignored = ["axlauncher_modpack", "serde_json", "tempfile", "zip"]
+ignored = ["axlauncher_modpack", "tempfile", "zip"]
 
 [dependencies]
 axlauncher_content = { workspace = true }
@@ -22,6 +22,7 @@ axlauncher_domain = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_event = { workspace = true }
 axlauncher_install = { workspace = true }
+axlauncher_instance_content = { workspace = true }
 axlauncher_launch = { workspace = true }
 axlauncher_loader = { workspace = true }
 axlauncher_mc_version = { workspace = true }
@@ -38,7 +39,6 @@ axlauncher_telemetry = { workspace = true }
 axlauncher_worker = { workspace = true }
 hex = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tokio-util = { workspace = true }
 url = { workspace = true }
@@ -46,7 +46,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 axlauncher_modpack = { workspace = true }
-serde_json = { workspace = true }
 tempfile = { workspace = true }
 zip = { workspace = true }
 
