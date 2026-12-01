@@ -3,11 +3,11 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use axlauncher_core::desktop::content::{
-    ContentEntry, ContentInstance, ContentList, ContentRefreshEvent, ContentRefreshTerminal,
-    DesktopContent, Platform, ProjectRef, RefreshError, RefreshMode, RefreshTicket,
+    ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal, DesktopContent,
+    Platform, ProjectRef, RefreshError, RefreshMode, RefreshOutcome, RefreshTicket,
 };
 use axlauncher_core::desktop::content_catalog::Provider;
 use axlauncher_core::desktop::events::DesktopEvents;
@@ -24,10 +24,13 @@ use crate::event_subscriptions::{PanelSubscriptions, subscribe_event};
 use super::RootView;
 
 mod actions;
+mod reload;
 mod selection;
 mod toggle;
 mod versions;
 mod view;
+
+use reload::Revision;
 
 type Picker = Entity<SelectState<Vec<Choice>>>;
 
@@ -104,27 +107,6 @@ pub(in crate::panel) struct ContentIndexDebug {
     table_scroll: UniformListScrollHandle,
     error: Option<PanelError>,
     revision: Revision,
-}
-
-#[derive(Default)]
-struct Revision {
-    generation: u64,
-    requested: u64,
-}
-
-impl Revision {
-    fn request(&mut self, requested: u64) -> Option<u64> {
-        if requested != 0 && requested <= self.requested {
-            return None;
-        }
-        self.requested = self.requested.max(requested);
-        self.generation += 1;
-        Some(self.generation)
-    }
-
-    fn accepts(&self, generation: u64, list: &ContentList) -> bool {
-        generation == self.generation && list.revision >= self.requested
-    }
 }
 
 impl RootView {
@@ -265,7 +247,7 @@ impl ContentIndexDebug {
         self.selected.clear();
         self.table_scroll = UniformListScrollHandle::default();
         self.error = None;
-        self.revision = Revision::default();
+        self.revision.reset();
         self.scope = self
             .service
             .as_ref()
@@ -349,7 +331,8 @@ impl ContentIndexDebug {
 
     fn sample(&mut self, event: &EventEnvelope<ContentRefreshEvent>, cx: &mut Context<'_, Self>) {
         let sample = *event.payload();
-        if self.scope != Some(event.metadata().scope) || sample.revision <= self.revision.requested
+        if self.scope != Some(event.metadata().scope)
+            || sample.revision <= self.revision.requested()
         {
             return;
         }
@@ -378,66 +361,9 @@ impl ContentIndexDebug {
         self.active = None;
         self.progress = None;
         self.terminal = Some(terminal);
-        self.reload(0, cx);
-        cx.notify();
-    }
-
-    fn reload(&mut self, revision: u64, cx: &mut Context<'_, Self>) {
-        let Some((service, instance)) = self.selection() else {
-            return;
-        };
-        let (service, instance) = (service.clone(), instance.clone());
-        let Some(generation) = self.revision.request(revision) else {
-            return;
-        };
-        let request = (generation, revision, Instant::now());
-        self.list_task = Some(cx.spawn(async move |panel, cx| {
-            let result = service.list(&instance).await;
-            let _ = panel.update(cx, |panel, cx| panel.apply_timed_list(request, result, cx));
-        }));
-    }
-
-    fn apply_timed_list(
-        &mut self,
-        request: (u64, u64, Instant),
-        result: Result<ContentList, axlauncher_core::desktop::content::ContentError>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let (generation, requested, started) = request;
-        if content_timing_enabled() {
-            let list = result.as_ref().ok();
-            let returned = list.map(|list| list.revision);
-            let refresh = list
-                .and_then(|list| list.refresh)
-                .map(|ticket| ticket.terminal);
-            let accepted = list.is_some_and(|list| self.revision.accepts(generation, list));
-            self.apply_list(generation, result, cx);
-            let disabled = self.entries.iter().filter(|entry| !entry.enabled).count();
-            eprintln!(
-                "[content-timing] phase=ui.list elapsed_ms={} requested_revision={requested} returned_revision={returned:?} refresh={refresh:?} accepted={accepted} disabled={disabled}",
-                started.elapsed().as_millis()
-            );
-        } else {
-            self.apply_list(generation, result, cx);
-        }
-    }
-
-    fn apply_list(
-        &mut self,
-        generation: u64,
-        result: Result<ContentList, axlauncher_core::desktop::content::ContentError>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if generation != self.revision.generation {
-            return;
-        }
-        match result {
-            Ok(list) if self.revision.accepts(generation, &list) => {
-                self.selected.prune(&list.entries);
-                self.entries = list.entries.into();
-            }
-            Err(_) => self.error = Some(PanelError::List),
-            _ => return,
+        match terminal.outcome {
+            RefreshOutcome::Completed(_) => self.reload_terminal(terminal.revision, cx),
+            _ => self.reload(0, cx),
         }
         cx.notify();
     }

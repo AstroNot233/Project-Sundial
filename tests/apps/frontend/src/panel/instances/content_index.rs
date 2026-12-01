@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use axlauncher_core::desktop::content::ContentList;
 
 #[test]
 fn project_references_open_their_provider_with_the_id() {
@@ -56,24 +57,58 @@ fn the_content_project_event_navigates_to_discover() {
 }
 
 #[test]
-fn newer_samples_schedule_a_reload_and_discard_older_results() {
+fn a_burst_queues_one_list_at_the_newest_revision() {
     let mut revision = Revision::default();
-    let first = revision.request(0).unwrap();
-    let second = revision.request(5).unwrap();
-    assert_eq!(revision.request(4), None);
-    assert_eq!(revision.request(5), None);
+    let first = revision.request(0, false).unwrap();
+    for sample in [3, 5, 4, 7, 6, 7] {
+        assert_eq!(revision.request(sample, true), None);
+    }
     let mut list = ContentList {
         entries: Vec::new(),
         refresh: None,
-        revision: 4,
+        revision: 6,
     };
     assert!(!revision.accepts(first, &list));
-    assert!(!revision.accepts(second, &list));
-    list.revision = 5;
-    assert!(revision.accepts(second, &list));
-    let terminal = revision.request(0).unwrap();
-    assert!(!revision.accepts(second, &list));
-    assert!(revision.accepts(terminal, &list));
+    assert_eq!(revision.next(), Some(7));
+    let next = revision.request(7, false).unwrap();
+    assert_eq!(revision.next(), None);
+    list.revision = 7;
+    assert!(!revision.accepts(first, &list));
+    assert!(revision.accepts(next, &list));
+}
+
+#[test]
+fn a_terminal_already_covered_by_the_list_needs_no_reload() {
+    let mut revision = Revision::default();
+    let reading = revision.request(3, false).unwrap();
+    assert!(revision.needs(5));
+    assert_eq!(revision.request(5, true), None);
+    let list = ContentList {
+        entries: Vec::new(),
+        refresh: None,
+        revision: 5,
+    };
+    assert!(revision.apply(reading, &list));
+    assert_eq!(revision.next(), None);
+    assert!(!revision.needs(5));
+    assert!(revision.needs(6));
+}
+
+#[test]
+fn resetting_the_selection_invalidates_in_flight_and_pending_reads() {
+    let mut revision = Revision::default();
+    let previous = revision.request(5, false).unwrap();
+    assert_eq!(revision.request(6, true), None);
+    revision.reset();
+    assert_eq!(revision.next(), None);
+    let current = revision.request(1, false).unwrap();
+    let list = ContentList {
+        entries: Vec::new(),
+        refresh: None,
+        revision: 1,
+    };
+    assert!(!revision.accepts(previous, &list));
+    assert!(revision.accepts(current, &list));
 }
 
 #[test]
@@ -106,7 +141,7 @@ fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentI
         refresh: None,
         revision: 1,
     };
-    let generation = panel.revision.request(1).unwrap();
+    let generation = panel.revision.request(1, false).unwrap();
     panel.apply_list(generation, Ok(list), cx);
     assert_eq!(panel.selected.len(), 1);
     assert!(panel.selected.contains("mods/example-1.jar"));
