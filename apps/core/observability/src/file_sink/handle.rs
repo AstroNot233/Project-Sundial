@@ -165,12 +165,10 @@ impl SinkShared {
                 .shutdown_complete
                 .wait_timeout_while(state, timeout, |state| state.report.is_none())
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            return state.report.clone().unwrap_or(ShutdownReport {
-                stats: stats(&self.counters),
-                timed_out: true,
-                writer_joined: false,
-                cleaner_joined: false,
-            });
+            return state
+                .report
+                .clone()
+                .unwrap_or_else(|| self.timed_out_shutdown_report());
         }
         state.running = true;
         drop(state);
@@ -210,6 +208,16 @@ impl SinkShared {
             self.metrics.record_shutdown_timeout();
         }
         report
+    }
+
+    fn timed_out_shutdown_report(&self) -> ShutdownReport {
+        self.metrics.record_shutdown_timeout();
+        ShutdownReport {
+            stats: stats(&self.counters),
+            timed_out: true,
+            writer_joined: false,
+            cleaner_joined: false,
+        }
     }
 
     fn flush_after_panic(&self, timeout: Duration) -> bool {
