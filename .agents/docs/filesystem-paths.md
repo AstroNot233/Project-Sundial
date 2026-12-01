@@ -15,6 +15,7 @@ in `state` for Java preferences.
 | --- | --- | --- |
 | Launcher application data | `AXLauncher` under the system user data directory | `DataDir::path(DataPath::Root)` |
 | Launcher cache | `AXLauncher` under the system cache directory | `DataDir::path(DataPath::Cache)` |
+| Launcher logs | `logs` under the application data directory | `DataDir::path(DataPath::Logs)` |
 | Launcher user data (instances) | `profiles` under the application data directory | `DataDir::path(DataPath::Profiles)` |
 | Launcher temporary directory | A private `AXLauncher-*` directory per operation in the system temporary directory | `DataDir::scratch(ScratchSpace::Task)` (`DataPath::Temp` selects its parent) |
 | Worker library temporary directory | A private `AXLauncher-*` directory per worker under the launcher cache's `workers` directory | `DataDir::scratch(ScratchSpace::Worker)` |
@@ -89,6 +90,11 @@ native ID cannot claim an already-bound installation namespace.
   retain responsibility for validation. Fixed paths in a JDK, Minecraft
   save, or external archive remain part of that format; they are not
   independently configurable launcher directories.
+- File logging keeps flat daily files inside one-level functional module
+  directories below `DataPath::Logs`, for example
+  `logs/network/main-2026-12-01.log`. The observability crate receives that
+  root as a path and opens it through retained capability handles; it does not
+  resolve launcher directories itself.
 
 ## Enforcement
 
