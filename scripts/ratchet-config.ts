@@ -33,7 +33,7 @@ const WORKSPACE_LINTS = "workspace.lints";
 const EXCEPTION_KEYS = new Set(["ignore", "deny", "skip", "exceptions"]);
 const DENY_KEY_PATTERN = /^\s*(ignore|deny|skip|exceptions)\s*=/gm;
 const ALLOW_ENTRY_PATTERN =
-  /^[A-Za-z0-9_-]+\s*=\s*(?:["']allow["']|\{[^}]*\blevel\s*=\s*["']allow["'][^}]*\})\s*$/;
+  /^[A-Za-z0-9_-]+\s*=\s*(?:["']allow["']|\{[^}]*\blevel\s*=\s*["']allow["'][^}]*\})\s*(?:#.*)?$/;
 const SECTION_HEADER = /^\[([^\]]+)\]$/;
 const NATIVE_PATTERN = /const\s+NATIVE\s*:\s*&(?:'static\s+)?str\s*=\s*"[^"]*"/g;
 const SOME_PATTERN = /Some\s*\(([^)]*)\)/g;
@@ -286,6 +286,7 @@ export function denyExceptions(snapshot: RepositorySnapshot): MetricValue {
       open,
       OPENING_BRACKET,
       CLOSING_BRACKET,
+      true,
     );
     if (close === NOT_FOUND) {
       continue;

@@ -21,6 +21,8 @@ const OPENING_PAREN = "(";
 const CLOSING_PAREN = ")";
 const NOT_FOUND = -1;
 const ESCAPE_LENGTH = 2;
+const SLASH = "/";
+const STAR = "*";
 
 export function skipQuoted(text: string, index: number): number {
   const quote = text.charAt(index);
@@ -47,6 +49,7 @@ export function matchingDelimiter(
   openIndex: number,
   openChar: string,
   closeChar: string,
+  hashComments = false,
 ): number {
   let depth = 0;
   let cursor = openIndex;
@@ -54,6 +57,21 @@ export function matchingDelimiter(
     const char = text.charAt(cursor);
     if (char === QUOTE || char === APOSTROPHE) {
       cursor = skipQuoted(text, cursor);
+      continue;
+    }
+    if (hashComments && char === HASH) {
+      const newline = text.indexOf(NEWLINE, cursor);
+      cursor = newline === NOT_FOUND ? text.length : newline;
+      continue;
+    }
+    if (char === SLASH && text.charAt(cursor + 1) === SLASH) {
+      const newline = text.indexOf(NEWLINE, cursor);
+      cursor = newline === NOT_FOUND ? text.length : newline;
+      continue;
+    }
+    if (char === SLASH && text.charAt(cursor + 1) === STAR) {
+      const close = text.indexOf(STAR + SLASH, cursor + ESCAPE_LENGTH);
+      cursor = close === NOT_FOUND ? text.length : close + ESCAPE_LENGTH;
       continue;
     }
     if (char === openChar) {

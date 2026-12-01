@@ -28,7 +28,6 @@ import {
   PANIC_CALL,
   TEST_ATTRIBUTE,
   TODO_CALL,
-  TS_ANY,
   TS_EXPECT_ERROR,
   TS_IGNORE,
   UNIMPLEMENTED_CALL,
@@ -47,9 +46,9 @@ import {
   productMetric,
   rustMetric,
   rustTestsUnder,
-  scan,
   testRust,
   todoMarkers,
+  tsAny,
   tsFiles,
 } from "./ratchet-counters.ts";
 import { productionRustFiles } from "./ratchet-snapshot.ts";
@@ -272,13 +271,7 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
     "ts_any",
     "ceiling",
     "Explicit any type annotations in tracked TypeScript.",
-    (snapshot) =>
-      scan(
-        snapshot,
-        snapshot.files.filter((file) => file.endsWith(".ts") || file.endsWith(".tsx")),
-        TS_ANY,
-        false,
-      ),
+    tsAny,
   ),
   metric(
     "rust_test_count",

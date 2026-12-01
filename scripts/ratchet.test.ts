@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -56,6 +57,10 @@ const NODE_TEST_PAIR = 2;
 const LITERAL_QUOTE_END = 4;
 const TWO_POLICY_ENTRIES = 2;
 const DELIMITER_OFFSET = 1;
+const DELIMITER_TUPLE_ENTRIES = 1;
+const UNSAFE_EXPORT_AND_NATIVE = 2;
+const COMMENTED_ALLOW_ENTRIES = 4;
+const TS_ANY_ANNOTATIONS = 1;
 
 void test("blanks comments and strings while preserving real code lines", () => {
   const stripped = stripRust(RUST_SOURCE);
@@ -236,6 +241,119 @@ void test("single-quoted policy entries are counted", () => {
       TWO_POLICY_ENTRIES,
     );
     assert.equal(metrics.get("deny_exceptions")?.actual, TWO_POLICY_ENTRIES);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("delimiter matching ignores comments with closing brackets", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "deny.toml": "[licenses]\nexceptions = [\n  # ]\n  'a',\n]\n",
+    "tests/tests/filesystem_paths/rules.rs":
+      "const EXCEPTIONS: &[(&str, &str, &[&str])] = &[\n    // ]\n    (\"a\", \"b\", &[]),\n];\n",
+    "tests/tests/unsafe_boundaries.rs":
+      "const EXPORTS: &[(&str, &str)] = &[\n    // ]\n    (\"a\", \"b\"),\n];\nconst NATIVE: &str = \"native.rs\";\n",
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(
+      metrics.get("deny_exceptions")?.actual,
+      DELIMITER_TUPLE_ENTRIES,
+    );
+    assert.equal(
+      metrics.get("path_policy_exceptions")?.actual,
+      DELIMITER_TUPLE_ENTRIES,
+    );
+    assert.equal(
+      metrics.get("unsafe_allowlist_entries")?.actual,
+      UNSAFE_EXPORT_AND_NATIVE,
+    );
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("workspace lint allows accept trailing comments", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "Cargo.toml":
+      "[workspace]\n\n[workspace.lints.clippy]\nplain = \"allow\" # reason\nliteral = 'allow' # reason\ntable = { level = \"allow\" } # reason\nliteral_table = { level = 'allow' } # reason\n",
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(
+      metrics.get("workspace_lint_allows")?.actual,
+      COMMENTED_ALLOW_ENTRIES,
+    );
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("node test counts include calls split after the name", () => {
+  const sample = [
+    "test",
+    '("split", () => {});',
+    "void it",
+    '("split it", () => {});',
+  ].join("\n");
+  const root = createRepository({
+    ...baseFiles(),
+    "scripts/sample.test.ts": sample,
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("node_test_count")?.actual, NODE_TEST_PAIR);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("tracked symlinks are excluded and refused", (context) => {
+  const root = createRepository({
+    ...baseFiles(),
+    "linked.txt": "placeholder\n",
+  });
+  const outside = mkdtempSync(join(tmpdir(), "ratchet-outside-"));
+  try {
+    writeFileSync(join(outside, "target.txt"), "outside\n");
+    rmSync(join(root, "linked.txt"));
+    try {
+      symlinkSync(join(outside, "target.txt"), join(root, "linked.txt"), "file");
+    } catch (error) {
+      context.skip(`symlinks unavailable: ${String(error)}`);
+      return;
+    }
+    const snapshot = new RepositorySnapshot(root);
+    assert.equal(snapshot.files.includes("linked.txt"), false);
+    assert.throws(
+      () => snapshot.readText("linked.txt"),
+      /refusing to read non-regular file/,
+    );
+  } finally {
+    removeRepository(root);
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+void test("a baseline table header is rejected", () => {
+  const malformed = baselineTemplate().replace(
+    "prod_unwrap = 0",
+    "[metrics]\nprod_unwrap = 0",
+  );
+  assert.throws(() => parseBaseline(malformed), /unsupported line \[metrics\]/);
+});
+
+void test("ts_any ignores comments and strings", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "scripts/sample.ts":
+      '// note: any value\nconst fake = ": any";\nconst real: any = 1;\n',
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("ts_any")?.actual, TS_ANY_ANNOTATIONS);
   } finally {
     removeRepository(root);
   }

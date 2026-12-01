@@ -8,7 +8,7 @@
 // tree, so counters share exactly the same inputs on every platform.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { countLines, isCodeFile } from "./check-file-length.ts";
@@ -56,6 +56,10 @@ function isExcluded(file: string): boolean {
   return EXCLUDED_SEGMENTS.some((excluded) => segments.includes(excluded));
 }
 
+function isRegularFile(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
 function trackedFiles(root: string): readonly string[] {
   const output = execFileSync("git", ["ls-files", "-z"], {
     cwd: root,
@@ -67,7 +71,7 @@ function trackedFiles(root: string): readonly string[] {
     .filter((file) => file.length > 0)
     .map(normalizePath)
     .filter((file) => !isExcluded(file))
-    .filter((file) => existsSync(join(root, file)));
+    .filter((file) => isRegularFile(join(root, file)));
   return [...new Set(files)].sort(compareUtf16);
 }
 
@@ -95,7 +99,11 @@ export class RepositorySnapshot {
     if (cached !== undefined) {
       return cached;
     }
-    const bytes = readFileSync(join(this.root, file));
+    const path = join(this.root, file);
+    if (!isRegularFile(path)) {
+      throw new Error(`ratchet: refusing to read non-regular file ${file}`);
+    }
+    const bytes = readFileSync(path);
     this.byteCache.set(file, bytes);
     return bytes;
   }

@@ -91,7 +91,9 @@ function entries(text: string): LineEntry[] {
     }
     const match = LINE_PATTERN.exec(line);
     if (match === null) {
-      continue;
+      throw new Error(
+        `tests/ci-ratchet.toml:${String(index + 1)}: unsupported line ${trimmed}`,
+      );
     }
     parsed.push({
       key: match[2] ?? EMPTY,
