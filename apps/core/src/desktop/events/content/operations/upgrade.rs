@@ -17,8 +17,8 @@ use crate::desktop::downloads::for_pack;
 
 use super::{
     ContentInstance, ContentOperation, ContentOperationKind, ContentSelection, DesktopContent,
-    OperationError, OperationOutcome,
-    switch::{Installed, StagedSwitch, fetch_versions, operation_error, stage_download},
+    OperationError, OperationOutcome, operation_error,
+    replacement::{Installed, StagedReplacement, fetch_versions, stage_download},
 };
 
 const DOWNLOAD_CONCURRENCY: usize = 4;
@@ -81,14 +81,13 @@ impl DesktopContent {
     fn commit_upgrade_item(
         &self,
         instance: &ContentInstance,
-        item: Result<StagedSwitch, SwitchOutcome>,
-        required: &mut BTreeSet<super::super::ProjectRef>,
+        item: Result<StagedReplacement, SwitchOutcome>,
+        required: &mut BTreeSet<ProjectRef>,
     ) -> SwitchOutcome {
-        match item {
-            Ok(staged) => {
-                let report = self.commit_switch(instance, staged);
-                required.extend(report.missing_required);
-                report.outcome
+        match item.and_then(|staged| staged.commit(&self.data, &self.tasks, instance)) {
+            Ok((replaced, missing_required)) => {
+                required.extend(missing_required);
+                SwitchOutcome::Replaced(replaced.backup)
             }
             Err(outcome) => outcome,
         }
@@ -102,7 +101,7 @@ struct SelectedItem {
 
 struct StagedItem {
     path: String,
-    result: Result<StagedSwitch, SwitchOutcome>,
+    result: Result<StagedReplacement, SwitchOutcome>,
 }
 
 async fn prepare(
@@ -118,7 +117,7 @@ async fn prepare(
         .iter()
         .filter_map(|item| Some(item.plan.as_ref().ok()?.1.clone()))
         .collect();
-    let versions = fetch_versions(&data, &references).await?;
+    let versions = fetch_versions(&data, &references).await;
     let enabled = enabled_projects(&entries);
     let modern = for_pack(data.clone(), PackOrigins::Modrinth);
     let forge = for_pack(data.clone(), PackOrigins::CurseForge);
@@ -204,7 +203,7 @@ async fn stage_one(
     plan: Result<(Installed, VersionRef), SwitchOutcome>,
     versions: &BTreeMap<VersionRef, Result<PublishedVersion, String>>,
     [modern, forge]: [&impl FileDownloader; 2],
-) -> Result<StagedSwitch, SwitchOutcome> {
+) -> Result<StagedReplacement, SwitchOutcome> {
     let (installed, reference) = plan?;
     let published = versions
         .get(&reference)

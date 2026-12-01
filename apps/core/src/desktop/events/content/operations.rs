@@ -12,12 +12,13 @@ use tokio::sync::oneshot;
 use crate::desktop::events::publish_reserved;
 
 use super::{
-    ContentEntry, ContentFailure, ContentInstance, ContentOperationKind, ContentOperationTerminal,
-    DesktopContent, OperationError, OperationOutcome, RefreshMode, Sha1, runtime,
-    tasks::DirectoryHold,
+    ContentEntry, ContentError, ContentFailure, ContentInstance, ContentOperationKind,
+    ContentOperationTerminal, DesktopContent, OperationError, OperationOutcome, RefreshMode, Sha1,
+    runtime, tasks::DirectoryHold,
 };
 
 mod remove;
+mod replacement;
 mod set_enabled;
 mod switch;
 mod upgrade;
@@ -75,6 +76,13 @@ impl OperationError {
             Self::InstanceChanged => OperationOutcome::Failed(ContentFailure::InstanceChanged),
             _ => OperationOutcome::Failed(ContentFailure::InventoryUnavailable),
         }
+    }
+}
+
+fn operation_error(error: ContentError) -> OperationError {
+    match error {
+        ContentError::InstanceChanged => OperationError::InstanceChanged,
+        _ => OperationError::Runtime,
     }
 }
 

@@ -12,7 +12,7 @@ use axlauncher_storage::ManagedFile;
 
 use super::*;
 use crate::desktop::{
-    content::{runtime, tests::fixture},
+    content::{DesktopContent, runtime, tests::fixture},
     events::DesktopLifecycle,
 };
 
@@ -192,11 +192,12 @@ fn switch_preserves_disabled_state_and_seeds_the_downloaded_version() {
         ))
         .unwrap_or_else(|outcome| panic!("{outcome:?}"));
     let _operation = content.tasks.admit_operation(instance.directory()).unwrap();
-    let report = content.commit_switch(&instance, staged);
-    assert_eq!(report.relative_path.as_deref(), Some(NEW));
-    assert!(matches!(report.outcome, SwitchOutcome::Replaced(_)));
+    let (replaced, missing_required) = staged
+        .commit(&content.data, &content.tasks, &instance)
+        .unwrap();
+    assert_eq!(replaced.relative_path, NEW);
     assert_eq!(
-        report.missing_required,
+        missing_required,
         [ProjectRef::new(Platform::CurseForge, 33)]
     );
     assert_eq!(fs::read(instance.directory().join(NEW)).unwrap(), b"def");
@@ -262,8 +263,8 @@ fn a_collision_preserves_both_existing_files() {
         .unwrap_or_else(|outcome| panic!("{outcome:?}"));
     let _operation = content.tasks.admit_operation(instance.directory()).unwrap();
     assert_eq!(
-        content.commit_switch(&instance, staged).outcome,
-        SwitchOutcome::TargetExists
+        staged.commit(&content.data, &content.tasks, &instance),
+        Err(SwitchOutcome::TargetExists)
     );
     assert_eq!(
         fs::read(instance.directory().join(NEW)).unwrap(),
