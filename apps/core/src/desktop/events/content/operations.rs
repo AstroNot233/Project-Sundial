@@ -18,7 +18,8 @@ use super::{
 };
 
 mod remove;
-pub use axlauncher_state::profile::{ContentRemoval, RemovedContent};
+mod switch;
+pub use axlauncher_state::profile::{BackupOutcome, ContentRemoval, RemovedContent};
 pub use remove::{RemovalItem, RemovalOutcome, RemovalReport};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

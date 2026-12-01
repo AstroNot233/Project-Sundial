@@ -137,16 +137,15 @@ fn describe(
     let mut description = Description::default();
     let installed = match modrinth {
         Some((Some(reference), _)) => (Platform::Modrinth, reference),
-        Some((None, modrinth_expires)) => match lookup(connection, sha1, Platform::CurseForge)? {
+        other => match lookup(connection, sha1, Platform::CurseForge)? {
             Some((Some(reference), _)) => (Platform::CurseForge, reference),
             Some((None, curseforge_expires)) => {
-                description.unmatched = modrinth_expires.is_some_and(|value| value > now)
+                description.unmatched = other.as_ref().is_some_and(|row| lookup_missed(row, now))
                     && curseforge_expires.is_some_and(|value| value > now);
                 return Ok(description);
             }
             None => return Ok(description),
         },
-        None => return Ok(description),
     };
     let Some(version) = version(connection, Some(&installed.1))? else {
         return Ok(description);

@@ -81,6 +81,10 @@ impl DownloadSource {
         })
     }
 
+    pub fn verified_sha1(&self) -> Option<axlauncher_content_index::Sha1> {
+        self.sha1.as_deref()?.parse().ok()
+    }
+
     pub fn job<'a>(&'a self, destination: &'a Path, urls: &'a [&'a str]) -> DownloadJob<'a> {
         DownloadJob {
             sources: urls,

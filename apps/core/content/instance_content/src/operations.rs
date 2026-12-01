@@ -3,6 +3,10 @@
 
 mod candidates;
 mod downloads;
+mod naming;
+mod published;
 
 pub use candidates::{CandidateError, CandidateScope, VersionCandidate, candidates};
 pub use downloads::{DownloadSource, primary_file};
+pub use naming::replacement_name;
+pub use published::{PublishedVersion, published_versions};

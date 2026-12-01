@@ -50,6 +50,33 @@ pub struct ReplacedContent {
     pub backup: BackupOutcome,
 }
 
+/// A same-filesystem work directory for one replacement download.
+pub struct ContentStage(tempfile::TempDir);
+
+impl ContentStage {
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+/// Reserves an operation directory under the current instance's staging root.
+pub fn stage_content(
+    paths: &DataDir,
+    directory: &Path,
+    id: &str,
+) -> Result<ContentStage, ContentFileError> {
+    let (directory, _lock) = lock_profile(paths, directory, id)?;
+    let root = ManagedFile::InstanceContentStaging.path(&directory);
+    match fs::create_dir(&root) {
+        Ok(()) => (),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            require_directory(&root).map_err(staging_error)?
+        }
+        Err(error) => return Err(file_error(error)),
+    }
+    Ok(ContentStage(tempfile::tempdir_in(root)?))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ContentFileError {
     #[error("the selected instance has changed")]
@@ -228,7 +255,8 @@ fn staged_file(
     staged: &Path,
 ) -> Result<PathBuf, ContentFileError> {
     let relative = staged
-        .strip_prefix(ManagedFile::InstanceContentStaging.path(original))
+        .strip_prefix(ManagedFile::InstanceContentStaging.path(directory))
+        .or_else(|_| staged.strip_prefix(ManagedFile::InstanceContentStaging.path(original)))
         .map_err(|_| ContentFileError::InvalidPath)?;
     let mut components = relative.components();
     let (Some(Component::Normal(job)), Some(Component::Normal(name)), None) =

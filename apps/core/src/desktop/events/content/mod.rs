@@ -37,8 +37,8 @@ pub use observe::{
     ContentStage, OperationOutcome, RefreshKind, RefreshOutcome,
 };
 pub use operations::{
-    ContentOperation, ContentRemoval, ContentSelection, RemovalItem, RemovalOutcome, RemovalReport,
-    RemovedContent,
+    BackupOutcome, ContentOperation, ContentRemoval, ContentSelection, RemovalItem, RemovalOutcome,
+    RemovalReport, RemovedContent,
 };
 pub(in crate::desktop) use tasks::FolderRelease;
 pub(in crate::desktop) use tasks::{ContentTasks, RunningHold};
@@ -141,6 +141,24 @@ pub enum OperationError {
     InstanceChanged,
     #[error("the content operation could not finish")]
     Runtime,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SwitchReport {
+    pub relative_path: Option<String>,
+    pub outcome: SwitchOutcome,
+    pub missing_required: Vec<ProjectRef>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SwitchOutcome {
+    Replaced(BackupOutcome),
+    ManualOnly,
+    Changed,
+    InUse,
+    TargetExists,
+    DownloadFailed(String),
+    Failed(String),
 }
 
 /// Instance content operations bound to the active profile root.
