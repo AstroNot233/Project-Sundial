@@ -27,7 +27,7 @@ const CONTENT_TASKS: &str = include_str!("../../apps/core/src/desktop/events/con
 const CONTENT_OBSERVE: &str = include_str!("../../apps/core/src/desktop/events/content/observe.rs");
 const DESKTOP_LIFECYCLE: &str = include_str!("../../apps/core/src/desktop/events/lifecycle.rs");
 const CONTENT_DEBUG: &str =
-    include_str!("../../apps/frontend/src/panel/instances/content_debug/content_index_debug.rs");
+    include_str!("../../apps/frontend/src/panel/instances/content_index.rs");
 
 #[test]
 fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {

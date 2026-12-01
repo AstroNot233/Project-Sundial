@@ -7,10 +7,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[path = "instances/content_debug/content_index_debug.rs"]
-mod content_index_debug;
-pub(super) use content_index_debug::ContentIndexDebug;
-
 use axlauncher_core::desktop::{
     instance_settings::{self, EditCancellation, InstanceHeap, InstanceTarget},
     instances::DesktopInstances,
@@ -40,6 +36,8 @@ use super::{
 
 mod actions;
 mod changes;
+mod content_index;
+pub(super) use content_index::ContentIndexDebug;
 mod folders;
 mod instance_row;
 pub(super) mod launch;

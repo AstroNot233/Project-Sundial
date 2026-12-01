@@ -21,7 +21,6 @@ use crate::event_subscriptions::{PanelSubscriptions, subscribe_event};
 
 use super::RootView;
 
-#[path = "content_index_view.rs"]
 mod view;
 
 type Picker = Entity<SelectState<Vec<Choice>>>;
@@ -394,5 +393,5 @@ fn apply_terminal(
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/frontend/src/panel/instances/content_debug/content_index_debug.rs"]
+#[path = "../../../../../tests/apps/frontend/src/panel/instances/content_index.rs"]
 mod tests;
