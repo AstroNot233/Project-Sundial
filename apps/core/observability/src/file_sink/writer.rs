@@ -248,6 +248,7 @@ impl Drop for WriterTask {
 }
 
 pub(super) fn run(receiver: Receiver<WriterCommand>, mut task: WriterTask) {
+    super::mark_writer_thread();
     loop {
         let Ok(command) = receiver.recv() else {
             task.flush_records();

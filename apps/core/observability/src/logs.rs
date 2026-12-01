@@ -413,6 +413,9 @@ pub fn shutdown() -> Option<ShutdownReport> {
 
 /// Best-effort flush called from the panic hook before unwinding starts.
 pub(crate) fn flush_after_panic() -> bool {
+    if crate::file_sink::on_writer_thread() {
+        return false;
+    }
     let Some(logging) = installed() else {
         return false;
     };

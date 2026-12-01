@@ -10,6 +10,7 @@ const READ_BUFFER_BYTES: usize = 1024;
 pub(super) struct Drain {
     done: Mutex<bool>,
     finished: Condvar,
+    kind: WorkerKind,
 }
 
 impl Drain {
@@ -21,23 +22,34 @@ impl Drain {
         let drain = Arc::new(Self {
             done: Mutex::new(false),
             finished: Condvar::new(),
+            kind,
         });
         let finished = Arc::clone(&drain);
         std::thread::spawn(move || {
             forward(stderr, kind, pid);
-            *finished.done.lock().expect("worker diagnostics") = true;
+            *finished
+                .done
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
             finished.finished.notify_all();
         });
         drain
     }
 
     pub(super) fn wait(&self, timeout: Duration) -> bool {
-        let done = self.done.lock().expect("worker diagnostics");
+        let done = self
+            .done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (done, _) = self
             .finished
             .wait_timeout_while(done, timeout, |done| !*done)
-            .expect("wait for worker diagnostics");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *done
+    }
+
+    pub(super) fn kind(&self) -> WorkerKind {
+        self.kind
     }
 }
 

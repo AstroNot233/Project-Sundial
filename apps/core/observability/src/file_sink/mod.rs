@@ -18,6 +18,7 @@ mod record;
 mod throttle;
 mod writer;
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex};
@@ -41,6 +42,18 @@ pub use layer::FileSinkLayer;
 
 /// The default bounded queue between tracing callbacks and the writer thread.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 4_096;
+
+thread_local! {
+    static WRITER_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn on_writer_thread() -> bool {
+    WRITER_THREAD.with(|flag| flag.get())
+}
+
+pub(super) fn mark_writer_thread() {
+    WRITER_THREAD.with(|flag| flag.set(true));
+}
 
 /// How a sink decides which module directory receives a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

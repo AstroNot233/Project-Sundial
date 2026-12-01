@@ -13,6 +13,19 @@ use crate::{
 };
 
 #[test]
+fn writer_thread_marker_is_thread_local() {
+    assert!(!on_writer_thread());
+    std::thread::spawn(|| {
+        assert!(!on_writer_thread());
+        mark_writer_thread();
+        assert!(on_writer_thread());
+    })
+    .join()
+    .unwrap();
+    assert!(!on_writer_thread());
+}
+
+#[test]
 fn routing_covers_every_known_module_and_falls_back_to_app() {
     assert!(KNOWN_LOG_MODULES.contains(&"app"));
     assert_eq!(route_module("axlauncher_core::boot"), "app");
