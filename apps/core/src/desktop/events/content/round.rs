@@ -102,6 +102,12 @@ struct CacheWrite {
     reverified: bool,
 }
 
+/// Publishes current paths and stamps after a mutation, before remote resolution.
+pub(super) fn sync_inventory(instance: &ContentInstance) -> Result<(), ContentError> {
+    let (mut round, _) = Round::scan(instance)?;
+    round.stage_cache().save(instance)
+}
+
 impl Round {
     fn scan(instance: &ContentInstance) -> Result<(Self, Vec<ContentPath>), ContentError> {
         let profile = read_profile(instance)?;

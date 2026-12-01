@@ -14,7 +14,7 @@ use crate::desktop::events::publish_reserved;
 use super::{
     ContentEntry, ContentError, ContentFailure, ContentInstance, ContentOperationKind,
     ContentOperationTerminal, DesktopContent, OperationError, OperationOutcome, RefreshMode, Sha1,
-    runtime, tasks::DirectoryHold,
+    round, runtime, tasks::DirectoryHold,
 };
 
 mod remove;
@@ -151,6 +151,9 @@ impl DesktopContent {
             Ok((report, outcome)) => (Ok(report), outcome),
             Err(error) => (Err(error), error.outcome()),
         };
+        if matches!(outcome, OperationOutcome::Completed { succeeded, .. } if succeeded > 0) {
+            sync_inventory(&instance).await;
+        }
         observe.terminal.outcome = outcome;
         observe.terminal.revision = self.tasks.next_revision();
         if let Some(delivery) = observe.publish() {
@@ -158,7 +161,17 @@ impl DesktopContent {
         }
         drop(hold);
         let _ = reply.send(result);
-        let _ = self.refresh(&instance, RefreshMode::Normal);
+        if let Err(error) = self.refresh(&instance, RefreshMode::Normal) {
+            tracing::debug!(?error, "content metadata follow-up was not admitted");
+        }
+    }
+}
+
+async fn sync_inventory(instance: &ContentInstance) {
+    let instance = instance.clone();
+    let result = tokio::task::spawn_blocking(move || round::sync_inventory(&instance)).await;
+    if !matches!(result, Ok(Ok(()))) {
+        tracing::warn!("content was changed but the local inventory could not be saved");
     }
 }
 

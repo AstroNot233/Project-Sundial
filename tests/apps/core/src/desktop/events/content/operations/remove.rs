@@ -154,6 +154,12 @@ fn two_files_are_removed_before_the_terminal_and_private_result() {
     for path in [FIRST, SECOND] {
         assert!(!instance.directory().join(path).exists());
     }
+    let list = runtime()
+        .unwrap()
+        .block_on(content.list(&instance))
+        .unwrap();
+    assert_eq!(list.revision, completed.revision);
+    assert!(list.entries.is_empty());
     assert!(matches!(
         content.remove(&instance, vec![], ContentRemoval::Permanent),
         Err(OperationError::Busy)
