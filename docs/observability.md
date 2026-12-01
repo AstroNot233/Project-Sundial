@@ -172,10 +172,12 @@ Worker modules and filename kinds are:
 the subscriber.
 
 The file sink installs a panic hook in the process or cdylib that initialized
-it. Before delegating to the previous hook, it performs a one-second,
-try-locked flush so the last queued record reaches disk without deadlocking on
-a logging lock already held by the panicking thread. A panic hook double-panic
-is caught and reported on stderr; it never replaces the original panic hook.
+it. The hook first emits an `axlauncher::panic` error with the payload and
+location, then performs a one-second, try-locked flush so both the panic record
+and the last queued record reach disk without deadlocking on a logging lock
+already held by the panicking thread. The hook skips both steps on the log
+writer thread, which cannot service its own flush. A panic hook double-panic is
+caught and reported on stderr; it never replaces the original panic hook.
 Because worker libraries are separate cdylibs, each library installs its own
 hook and flushes its own sink before a panic reaches the C ABI boundary.
 

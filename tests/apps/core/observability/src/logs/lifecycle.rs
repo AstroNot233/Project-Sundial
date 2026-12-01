@@ -111,7 +111,9 @@ fn panic_hook_flushes_the_last_record_before_delegating() {
     let output = run_probe("panic", root.path(), &[]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("panic flush probe"));
-    assert!(read_logs(root.path()).contains("before panic"));
+    let logs = read_logs(root.path());
+    assert!(logs.contains("before panic"));
+    assert!(logs.contains("panic: panic flush probe"));
 }
 
 #[test]

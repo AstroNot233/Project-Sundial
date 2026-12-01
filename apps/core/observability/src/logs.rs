@@ -439,10 +439,41 @@ fn install_panic_hook() {
     PANIC_HOOK.call_once(|| {
         let previous = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
+            record_panic(info);
             flush_before_panic();
             previous(info);
         }));
     });
+}
+
+fn record_panic(info: &panic::PanicHookInfo<'_>) {
+    if crate::file_sink::on_writer_thread() {
+        return;
+    }
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        let location = info
+            .location()
+            .map_or_else(|| "unknown".to_owned(), ToString::to_string);
+        tracing::error!(
+            target: "axlauncher::panic",
+            location = %location,
+            "panic: {}",
+            panic_payload(info.payload())
+        );
+    }));
+    if result.is_err() {
+        eprintln!("axlauncher file logging: panic record failed");
+    }
+}
+
+fn panic_payload(payload: &(dyn std::any::Any + Send)) -> &str {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        return message;
+    }
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return message.as_str();
+    }
+    "non-string panic payload"
 }
 
 fn flush_before_panic() {
