@@ -22,9 +22,10 @@ mod project;
 mod round;
 mod tasks;
 
-pub use axlauncher_content_index::{Platform, ProjectRef, Sha1, VersionRef};
+pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};
 pub use axlauncher_instance_content::{
-    CatalogDetails, ContentEntry, ContentState, RemoteCoverage, UpdateState,
+    CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
+    VersionSummary,
 };
 pub use listing::ContentList;
 pub use observe::{

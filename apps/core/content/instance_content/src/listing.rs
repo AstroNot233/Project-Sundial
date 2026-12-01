@@ -2,8 +2,55 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::{
-    ContentIndex, Description, Platform, ProjectRecord, Sha1, Target, VersionRecord,
+    Channel, ContentIndex, Description, Platform, ProjectRecord, ProjectRef, Sha1, Target,
+    VersionRecord, VersionRef,
 };
+
+/// Project identity and presentation fields for instance content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ProjectSummary {
+    pub reference: ProjectRef,
+    pub slug: String,
+    pub name: String,
+    pub authors: Vec<String>,
+}
+
+impl From<&ProjectRecord> for ProjectSummary {
+    fn from(record: &ProjectRecord) -> Self {
+        Self {
+            reference: record.reference.clone(),
+            slug: record.slug.clone(),
+            name: record.name.clone(),
+            authors: record.authors.clone(),
+        }
+    }
+}
+
+/// Version identity and compatibility fields for instance content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VersionSummary {
+    pub reference: VersionRef,
+    pub label: String,
+    pub channel: Channel,
+    pub published_at: i64,
+    pub loaders: Vec<String>,
+    pub game_versions: Vec<String>,
+}
+
+impl From<&VersionRecord> for VersionSummary {
+    fn from(record: &VersionRecord) -> Self {
+        Self {
+            reference: record.reference.clone(),
+            label: record.label.clone(),
+            channel: record.channel,
+            published_at: record.published_at,
+            loaders: record.loaders.clone(),
+            game_versions: record.game_versions.clone(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentState {
@@ -21,7 +68,7 @@ pub enum UpdateState {
         stale: bool,
     },
     Available {
-        version: Box<VersionRecord>,
+        version: Box<VersionSummary>,
         stale: bool,
     },
 }
@@ -34,9 +81,9 @@ pub struct ContentEntry {
     pub sha1: Option<Sha1>,
     pub state: ContentState,
     pub update: UpdateState,
-    pub project: Option<ProjectRecord>,
-    pub version: Option<VersionRecord>,
-    pub latest: Option<VersionRecord>,
+    pub project: Option<ProjectSummary>,
+    pub version: Option<VersionSummary>,
+    pub latest: Option<VersionSummary>,
     pub project_stale: bool,
     pub icon: Option<std::path::PathBuf>,
 }
@@ -44,6 +91,7 @@ pub struct ContentEntry {
 /// The catalog fields displayed together for a content entry.
 #[non_exhaustive]
 pub struct CatalogDetails<'a> {
+    pub project: Option<&'a ProjectRef>,
     pub project_name: Option<&'a str>,
     pub authors: &'a [String],
     pub installed: Option<&'a str>,
@@ -55,6 +103,7 @@ pub struct CatalogDetails<'a> {
 impl ContentEntry {
     pub fn catalog_details(&self) -> CatalogDetails<'_> {
         CatalogDetails {
+            project: self.project.as_ref().map(|project| &project.reference),
             project_name: self.project.as_ref().map(|project| project.name.as_str()),
             authors: self
                 .project
@@ -100,15 +149,15 @@ impl ContentEntry {
         } else if description.unmatched {
             self.state = ContentState::Unmatched;
         }
-        self.version = description.installed;
-        self.project = description.project;
-        self.latest = description.latest;
+        self.version = description.installed.as_ref().map(VersionSummary::from);
+        self.project = description.project.as_ref().map(ProjectSummary::from);
+        self.latest = description.latest.as_ref().map(VersionSummary::from);
         self.project_stale = description.project_stale;
         if description.update_checked {
             let stale = description.update_stale;
             self.update = match description.update {
                 Some(version) => UpdateState::Available {
-                    version: Box::new(version),
+                    version: Box::new(VersionSummary::from(&version)),
                     stale,
                 },
                 None => UpdateState::UpToDate { stale },
@@ -140,3 +189,7 @@ impl ContentEntry {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/content/instance_content/src/listing.rs"]
+mod tests;

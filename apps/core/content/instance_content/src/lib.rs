@@ -15,7 +15,9 @@ pub mod ports;
 mod project;
 pub mod targets;
 
-pub use listing::{CatalogDetails, ContentEntry, ContentState, UpdateState};
+pub use listing::{
+    CatalogDetails, ContentEntry, ContentState, ProjectSummary, UpdateState, VersionSummary,
+};
 pub use modrinth::{ResolveContext, resolve};
 pub use project::refresh_with_ports;
 
