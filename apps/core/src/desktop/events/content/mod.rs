@@ -31,8 +31,8 @@ pub use listing::ContentList;
 pub use observe::{
     ContentRefreshEvent, ContentRefreshTerminal, ContentStage, RefreshKind, RefreshOutcome,
 };
-pub(super) use tasks::ContentTasks;
 pub(in crate::desktop) use tasks::FolderRelease;
+pub(in crate::desktop) use tasks::{ContentTasks, RunningHold};
 pub(super) const FOLDER_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A discovered instance directory and the portable identity observed there.

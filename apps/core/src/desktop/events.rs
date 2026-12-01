@@ -23,7 +23,9 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use self::content::{ContentTasks, DesktopContent, FOLDER_RELEASE_TIMEOUT, FolderRelease};
+use self::content::{
+    ContentTasks, DesktopContent, FOLDER_RELEASE_TIMEOUT, FolderRelease, RunningHold,
+};
 use axlauncher_storage::DataDir;
 
 pub mod content;
@@ -103,6 +105,19 @@ impl DesktopEvents {
 
     pub(super) fn release_content(&self, directory: &Path) -> std::io::Result<FolderRelease<'_>> {
         self.content.release(directory, FOLDER_RELEASE_TIMEOUT)
+    }
+
+    pub(super) fn reserve_launch(
+        &self,
+        directory: &Path,
+    ) -> Result<(Reservation, RunningHold), ReserveError> {
+        let terminal = self.try_reserve(EventScope::System)?;
+        Ok((terminal, self.content.hold_running(directory)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn content_tasks(&self) -> &Arc<ContentTasks> {
+        &self.content
     }
 
     pub(super) fn root_events(&self, path: &Path) -> Arc<RootEvents> {

@@ -18,6 +18,22 @@ use crate::desktop::events::DesktopLifecycle;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
+#[test]
+fn an_instance_remains_running_until_its_last_hold_drops() {
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let tasks = events.content_tasks();
+    let directory = Path::new("instance");
+    let first = tasks.hold_running(directory);
+    let second = tasks.hold_running(directory);
+    assert!(tasks.is_running(directory));
+    assert!(!tasks.is_running(Path::new("other")));
+    drop(first);
+    assert!(tasks.is_running(directory));
+    drop(second);
+    assert!(!tasks.is_running(directory));
+}
+
 fn fixture(data: &DataDir) -> ContentInstance {
     let root = data.path(DataPath::Profiles);
     let directory = profile::create(root, "Mods", Game::new("1.21.11")).unwrap();

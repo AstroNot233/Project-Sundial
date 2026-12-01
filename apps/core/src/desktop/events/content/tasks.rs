@@ -40,6 +40,7 @@ struct State {
     refreshes: HashMap<PathBuf, Active>,
     projects: HashMap<ProjectRef, RefreshTicket>,
     moving: HashMap<PathBuf, usize>,
+    running: HashMap<PathBuf, usize>,
 }
 
 struct Active {
@@ -245,6 +246,24 @@ impl ContentTasks {
         self.shutdown.cancel();
     }
 
+    pub(in crate::desktop) fn hold_running(self: &Arc<Self>, directory: &Path) -> RunningHold {
+        let mut state = self.state.lock().expect("content tasks");
+        *state.running.entry(directory.to_owned()).or_default() += 1;
+        RunningHold {
+            tasks: Arc::clone(self),
+            path: directory.to_owned(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::desktop) fn is_running(&self, directory: &Path) -> bool {
+        self.state
+            .lock()
+            .expect("content tasks")
+            .running
+            .contains_key(directory)
+    }
+
     pub(in crate::desktop) fn release(
         &self,
         path: &Path,
@@ -272,6 +291,25 @@ impl ContentTasks {
             ));
         }
         Ok(release)
+    }
+}
+
+pub(in crate::desktop) struct RunningHold {
+    tasks: Arc<ContentTasks>,
+    path: PathBuf,
+}
+
+impl Drop for RunningHold {
+    fn drop(&mut self) {
+        let mut state = self.tasks.state.lock().expect("content tasks");
+        let count = state
+            .running
+            .get_mut(&self.path)
+            .expect("running instance hold");
+        *count -= 1;
+        if *count == 0 {
+            state.running.remove(&self.path);
+        }
     }
 }
 
