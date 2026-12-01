@@ -33,7 +33,7 @@ const MAX_ADMITTED_REFRESHES: usize = 8;
 
 pub(in crate::desktop) struct ContentTasks {
     state: Arc<Mutex<State>>,
-    idle: Condvar,
+    idle: Arc<Condvar>,
     active: Semaphore,
     shutdown: CancellationToken,
     revision: AtomicU64,
@@ -45,11 +45,16 @@ struct State {
     closed: bool,
     scopes: HashMap<PathBuf, Uuid>,
     refreshes: HashMap<PathBuf, Active>,
-    projects: HashMap<ProjectRef, RefreshTicket>,
+    projects: HashMap<PathBuf, HashMap<ProjectRef, ActiveProject>>,
     moving: HashMap<PathBuf, usize>,
     running: HashMap<PathBuf, usize>,
     operations: HashSet<PathBuf>,
     mutating: HashSet<PathBuf>,
+}
+
+struct ActiveProject {
+    ticket: RefreshTicket,
+    stop: CancellationToken,
 }
 
 struct Active {
@@ -99,7 +104,7 @@ impl ContentTasks {
     pub(in crate::desktop) fn new() -> Self {
         Self {
             state: Arc::default(),
-            idle: Condvar::new(),
+            idle: Arc::default(),
             active: Semaphore::new(MAX_ACTIVE_REFRESHES),
             shutdown: CancellationToken::new(),
             revision: AtomicU64::new(0),
@@ -275,15 +280,21 @@ impl ContentTasks {
         if let Some(active) = state.refreshes.get(path) {
             active.slot.stop().cancel();
         }
+        state
+            .projects
+            .get(path)
+            .into_iter()
+            .flat_map(HashMap::values)
+            .for_each(|active| active.stop.cancel());
         let release = FolderRelease {
             state: Arc::clone(&self.state),
             path: path.to_owned(),
         };
         let (state, _) = self
             .idle
-            .wait_timeout_while(state, timeout, |state| state.refreshes.contains_key(path))
+            .wait_timeout_while(state, timeout, |state| state.refreshing(path))
             .expect("wait for content tasks");
-        let busy = state.refreshes.contains_key(path);
+        let busy = state.refreshing(path);
         drop(state);
         if busy {
             return Err(io::Error::new(
@@ -316,7 +327,12 @@ impl Drop for RunningHold {
 
 impl State {
     fn full(&self) -> bool {
-        self.refreshes.len() + self.projects.len() + self.operations.len() >= MAX_ADMITTED_REFRESHES
+        let projects = self.projects.values().map(HashMap::len).sum::<usize>();
+        self.refreshes.len() + projects + self.operations.len() >= MAX_ADMITTED_REFRESHES
+    }
+
+    fn refreshing(&self, path: &Path) -> bool {
+        self.refreshes.contains_key(path) || self.projects.contains_key(path)
     }
 }
 
