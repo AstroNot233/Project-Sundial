@@ -1,0 +1,226 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use axlauncher_event::ReserveError;
+
+use super::{ContentTasks, State};
+use crate::desktop::content::{FOLDER_RELEASE_TIMEOUT, OperationError};
+
+#[derive(Default)]
+pub(super) struct DirectoryAccess {
+    launches: usize,
+    relocations: usize,
+    operation: Option<OperationPhase>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OperationPhase {
+    Preparing,
+    Writing,
+}
+
+#[derive(Clone, Copy)]
+enum Holder {
+    Launch,
+    Relocation,
+    Operation,
+    Write,
+}
+
+impl DirectoryAccess {
+    pub(super) fn allows_refresh(&self) -> bool {
+        self.relocations == 0 && !self.has_operation()
+    }
+
+    pub(super) fn has_operation(&self) -> bool {
+        self.operation.is_some()
+    }
+
+    fn allows_launch(&self) -> bool {
+        self.operation != Some(OperationPhase::Writing)
+    }
+
+    fn running(&self) -> bool {
+        self.launches != 0
+    }
+
+    fn idle(&self) -> bool {
+        self.allows_refresh() && !self.running()
+    }
+
+    fn acquire(&mut self, holder: Holder) {
+        match holder {
+            Holder::Launch => self.launches += 1,
+            Holder::Relocation => self.relocations += 1,
+            Holder::Operation => self.operation = Some(OperationPhase::Preparing),
+            Holder::Write => self.operation = Some(OperationPhase::Writing),
+        }
+    }
+
+    fn release(&mut self, holder: Holder) {
+        match holder {
+            Holder::Launch => self.launches -= 1,
+            Holder::Relocation => self.relocations -= 1,
+            Holder::Operation => self.operation = None,
+            Holder::Write => self.operation = self.operation.map(|_| OperationPhase::Preparing),
+        }
+    }
+}
+
+pub(in crate::desktop) struct DirectoryHold {
+    state: Arc<Mutex<State>>,
+    directory: PathBuf,
+    holder: Holder,
+}
+
+impl Drop for DirectoryHold {
+    fn drop(&mut self) {
+        let mut state = self.state.lock().expect("content tasks");
+        let access = state
+            .directories
+            .get_mut(&self.directory)
+            .expect("active directory hold");
+        access.release(self.holder);
+        if access.idle() {
+            state.directories.remove(&self.directory);
+        }
+    }
+}
+
+impl ContentTasks {
+    pub(in crate::desktop) fn hold_running(
+        &self,
+        directory: &Path,
+    ) -> Result<DirectoryHold, ReserveError> {
+        let mut state = self.state.lock().expect("content tasks");
+        if !state
+            .directories
+            .get(directory)
+            .is_none_or(DirectoryAccess::allows_launch)
+        {
+            return Err(ReserveError::TimedOut);
+        }
+        Ok(self.hold(&mut state, directory, Holder::Launch))
+    }
+
+    pub(in crate::desktop) fn release(
+        &self,
+        directory: &Path,
+        timeout: Duration,
+    ) -> io::Result<DirectoryHold> {
+        let mut state = self.state.lock().expect("content tasks");
+        if state
+            .directories
+            .get(directory)
+            .is_some_and(DirectoryAccess::has_operation)
+        {
+            return Err(io::ErrorKind::ResourceBusy.into());
+        }
+        let hold = self.hold(&mut state, directory, Holder::Relocation);
+        self.wait_for_refreshes(state, directory, timeout)?;
+        Ok(hold)
+    }
+
+    pub(in crate::desktop::events::content) fn admit_operation(
+        &self,
+        directory: &Path,
+    ) -> Result<DirectoryHold, OperationError> {
+        let mut state = self.state.lock().expect("content tasks");
+        if state.closed {
+            return Err(OperationError::Closed);
+        }
+        if state
+            .directories
+            .get(directory)
+            .is_some_and(DirectoryAccess::running)
+        {
+            return Err(OperationError::Running);
+        }
+        if state.full() || !state.allows_refresh(directory) {
+            return Err(OperationError::Busy);
+        }
+        Ok(self.hold(&mut state, directory, Holder::Operation))
+    }
+
+    pub(in crate::desktop::events::content) fn quiesce_for_operation(
+        &self,
+        directory: &Path,
+    ) -> Result<(), OperationError> {
+        let state = self.state.lock().expect("content tasks");
+        self.wait_for_refreshes(state, directory, FOLDER_RELEASE_TIMEOUT)
+            .map_err(|_| OperationError::Busy)
+    }
+
+    pub(in crate::desktop::events::content) fn hold_mutation(
+        &self,
+        directory: &Path,
+    ) -> Result<DirectoryHold, OperationError> {
+        let mut state = self.state.lock().expect("content tasks");
+        if state.closed {
+            return Err(OperationError::Closed);
+        }
+        let access = state
+            .directories
+            .get(directory)
+            .ok_or(OperationError::Runtime)?;
+        if access.running() {
+            return Err(OperationError::Running);
+        }
+        if access.operation != Some(OperationPhase::Preparing) {
+            return Err(OperationError::Busy);
+        }
+        Ok(self.hold(&mut state, directory, Holder::Write))
+    }
+
+    fn hold(&self, state: &mut State, directory: &Path, holder: Holder) -> DirectoryHold {
+        state
+            .directories
+            .entry(directory.to_owned())
+            .or_default()
+            .acquire(holder);
+        DirectoryHold {
+            state: Arc::clone(&self.state),
+            directory: directory.to_owned(),
+            holder,
+        }
+    }
+
+    fn wait_for_refreshes(
+        &self,
+        state: MutexGuard<'_, State>,
+        directory: &Path,
+        timeout: Duration,
+    ) -> io::Result<()> {
+        state.cancel_refreshes(directory);
+        let (state, _) = self
+            .idle
+            .wait_timeout_while(state, timeout, |state| state.refreshing(directory))
+            .expect("wait for content tasks");
+        if state.refreshing(directory) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "instance content refresh is still active",
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(in crate::desktop) fn is_running(&self, directory: &Path) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .directories
+            .get(directory)
+            .is_some_and(DirectoryAccess::running)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../../../../tests/apps/core/src/desktop/events/content/tasks/access.rs"]
+mod tests;

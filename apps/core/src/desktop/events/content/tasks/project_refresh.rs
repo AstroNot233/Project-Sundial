@@ -32,7 +32,7 @@ impl ContentTasks {
             return Err(RefreshError::Closed);
         }
         let directory = instance.directory();
-        if state.moving.contains_key(directory) || state.operations.contains(directory) {
+        if !state.allows_refresh(directory) {
             return Err(RefreshError::Busy);
         }
         if let Some(active) = state

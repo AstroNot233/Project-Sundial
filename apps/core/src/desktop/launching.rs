@@ -31,7 +31,7 @@ use crate::launch_accounts;
 
 use super::{
     accounts::{self, AccountKey, AccountRequestError, DesktopAccounts},
-    content::RunningHold,
+    content::DirectoryHold,
     events::DesktopEvents,
     java, on_worker,
     sources::DownloadOptions,
@@ -196,7 +196,7 @@ pub struct LaunchAttempt {
     job: LaunchJob,
     observation: Option<observe::Observation>,
     cancellation: LaunchCancellation,
-    _running: RunningHold,
+    _running: DirectoryHold,
 }
 
 impl LaunchAttempt {

@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::{HashMap, HashSet};
-use std::io;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Condvar, Mutex,
@@ -22,11 +21,12 @@ use super::{
     runtime,
 };
 
+mod access;
 mod list_reads;
-mod operations;
 mod project_refresh;
 
-pub(super) use operations::OperationHold;
+use access::DirectoryAccess;
+pub(in crate::desktop) use access::DirectoryHold;
 
 const MAX_ACTIVE_REFRESHES: usize = 2;
 const MAX_ADMITTED_REFRESHES: usize = 8;
@@ -46,10 +46,7 @@ struct State {
     scopes: HashMap<PathBuf, Uuid>,
     refreshes: HashMap<PathBuf, Active>,
     projects: HashMap<PathBuf, HashMap<ProjectRef, ActiveProject>>,
-    moving: HashMap<PathBuf, usize>,
-    running: HashMap<PathBuf, usize>,
-    operations: HashSet<PathBuf>,
-    mutating: HashSet<PathBuf>,
+    directories: HashMap<PathBuf, DirectoryAccess>,
 }
 
 struct ActiveProject {
@@ -188,9 +185,7 @@ impl ContentTasks {
         if state.closed {
             return Err(RefreshError::Closed);
         }
-        if state.moving.contains_key(instance.directory())
-            || state.operations.contains(instance.directory())
-        {
+        if !state.allows_refresh(instance.directory()) {
             return Err(RefreshError::Busy);
         }
         if let Some(active) = state.refreshes.get_mut(instance.directory()) {
@@ -233,102 +228,34 @@ impl ContentTasks {
         self.state.lock().expect("content tasks").closed = true;
         self.shutdown.cancel();
     }
-
-    pub(in crate::desktop) fn hold_running(
-        self: &Arc<Self>,
-        directory: &Path,
-    ) -> Result<RunningHold, ReserveError> {
-        let mut state = self.state.lock().expect("content tasks");
-        if state.mutating.contains(directory) {
-            return Err(ReserveError::TimedOut);
-        }
-        *state.running.entry(directory.to_owned()).or_default() += 1;
-        Ok(RunningHold {
-            state: Arc::clone(&self.state),
-            path: directory.to_owned(),
-        })
-    }
-
-    #[cfg(test)]
-    pub(in crate::desktop) fn is_running(&self, directory: &Path) -> bool {
-        self.state
-            .lock()
-            .expect("content tasks")
-            .running
-            .contains_key(directory)
-    }
-
-    pub(in crate::desktop) fn release(
-        self: &Arc<Self>,
-        path: &Path,
-        timeout: Duration,
-    ) -> io::Result<FolderRelease> {
-        self.release_folder(path, timeout, false)
-    }
-
-    fn release_folder(
-        self: &Arc<Self>,
-        path: &Path,
-        timeout: Duration,
-        operation: bool,
-    ) -> io::Result<FolderRelease> {
-        let mut state = self.state.lock().expect("content tasks");
-        if !operation && state.operations.contains(path) {
-            return Err(io::ErrorKind::ResourceBusy.into());
-        }
-        *state.moving.entry(path.to_owned()).or_default() += 1;
-        if let Some(active) = state.refreshes.get(path) {
-            active.slot.stop().cancel();
-        }
-        state
-            .projects
-            .get(path)
-            .into_iter()
-            .flat_map(HashMap::values)
-            .for_each(|active| active.stop.cancel());
-        let release = FolderRelease {
-            state: Arc::clone(&self.state),
-            path: path.to_owned(),
-        };
-        let (state, _) = self
-            .idle
-            .wait_timeout_while(state, timeout, |state| state.refreshing(path))
-            .expect("wait for content tasks");
-        let busy = state.refreshing(path);
-        drop(state);
-        if busy {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "instance content refresh is still active",
-            ));
-        }
-        Ok(release)
-    }
-}
-
-pub(in crate::desktop) struct RunningHold {
-    state: Arc<Mutex<State>>,
-    path: PathBuf,
-}
-
-impl Drop for RunningHold {
-    fn drop(&mut self) {
-        let mut state = self.state.lock().expect("content tasks");
-        let count = state
-            .running
-            .get_mut(&self.path)
-            .expect("running instance hold");
-        *count -= 1;
-        if *count == 0 {
-            state.running.remove(&self.path);
-        }
-    }
 }
 
 impl State {
     fn full(&self) -> bool {
         let projects = self.projects.values().map(HashMap::len).sum::<usize>();
-        self.refreshes.len() + projects + self.operations.len() >= MAX_ADMITTED_REFRESHES
+        let operations = self
+            .directories
+            .values()
+            .filter(|access| access.has_operation())
+            .count();
+        self.refreshes.len() + projects + operations >= MAX_ADMITTED_REFRESHES
+    }
+
+    fn allows_refresh(&self, path: &Path) -> bool {
+        self.directories
+            .get(path)
+            .is_none_or(DirectoryAccess::allows_refresh)
+    }
+
+    fn cancel_refreshes(&self, path: &Path) {
+        if let Some(active) = self.refreshes.get(path) {
+            active.slot.stop().cancel();
+        }
+        self.projects
+            .get(path)
+            .into_iter()
+            .flat_map(HashMap::values)
+            .for_each(|active| active.stop.cancel());
     }
 
     fn refreshing(&self, path: &Path) -> bool {
@@ -354,25 +281,6 @@ fn admission_error(error: ReserveError) -> RefreshError {
     match error {
         ReserveError::Closed => RefreshError::Closed,
         ReserveError::TimedOut => RefreshError::Busy,
-    }
-}
-
-pub(in crate::desktop) struct FolderRelease {
-    state: Arc<Mutex<State>>,
-    path: PathBuf,
-}
-
-impl Drop for FolderRelease {
-    fn drop(&mut self) {
-        let mut state = self.state.lock().expect("content tasks");
-        let count = state
-            .moving
-            .get_mut(&self.path)
-            .expect("active folder release");
-        *count -= 1;
-        if *count == 0 {
-            state.moving.remove(&self.path);
-        }
     }
 }
 

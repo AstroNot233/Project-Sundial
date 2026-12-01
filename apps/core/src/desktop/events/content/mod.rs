@@ -40,8 +40,7 @@ pub use operations::{
     BackupOutcome, ContentOperation, ContentRemoval, ContentSelection, RemovalItem, RemovalOutcome,
     RemovalReport, RemovedContent,
 };
-pub(in crate::desktop) use tasks::FolderRelease;
-pub(in crate::desktop) use tasks::{ContentTasks, RunningHold};
+pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
 pub(super) const FOLDER_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A discovered instance directory and the portable identity observed there.

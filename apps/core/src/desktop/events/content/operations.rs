@@ -14,7 +14,7 @@ use crate::desktop::events::publish_reserved;
 use super::{
     ContentEntry, ContentFailure, ContentInstance, ContentOperationKind, ContentOperationTerminal,
     DesktopContent, OperationError, OperationOutcome, RefreshMode, Sha1, runtime,
-    tasks::OperationHold,
+    tasks::DirectoryHold,
 };
 
 mod remove;
@@ -123,19 +123,22 @@ impl DesktopContent {
     async fn run_operation<R>(
         self,
         instance: ContentInstance,
-        hold: OperationHold,
+        hold: DirectoryHold,
         mut observe: OperationObservation,
         work: impl Future<Output = Result<(R, OperationOutcome), OperationError>>,
         reply: oneshot::Sender<Result<R, OperationError>>,
     ) {
         let tasks = Arc::clone(&self.tasks);
         let directory = instance.directory().to_owned();
-        let result =
-            match tokio::task::spawn_blocking(move || tasks.release_operation(&directory)).await {
-                Ok(Ok(_folder)) => work.await,
-                Ok(Err(_)) => Err(OperationError::InstanceChanged),
-                Err(_) => Err(OperationError::Runtime),
-            };
+        let result = match tokio::task::spawn_blocking(move || {
+            tasks.quiesce_for_operation(&directory)
+        })
+        .await
+        {
+            Ok(Ok(())) => work.await,
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(OperationError::Runtime),
+        };
         let (result, outcome) = match result {
             Ok((report, outcome)) => (Ok(report), outcome),
             Err(error) => (Err(error), error.outcome()),
