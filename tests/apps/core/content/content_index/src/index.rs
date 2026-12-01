@@ -41,6 +41,7 @@ fn version(id: &str, published_at: i64, sha1: Sha1) -> VersionRecord {
         file_name: Some("example.jar".into()),
         loaders: vec!["fabric".into()],
         game_versions: vec!["1.21.11".into()],
+        dependencies: Vec::new(),
     }
 }
 
@@ -96,7 +97,7 @@ fn cache_creates_wal_schema_and_recreates_unknown_versions() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     let remaining: i64 = connection
         .query_row(
             "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'extra%'",
@@ -105,6 +106,83 @@ fn cache_creates_wal_schema_and_recreates_unknown_versions() {
         )
         .unwrap();
     assert_eq!(remaining, 0);
+}
+
+#[test]
+fn version_one_is_recreated_without_old_rows() {
+    let (_root, index, _) = fixture();
+    let connection = index.connection().unwrap();
+    connection.execute_batch("DROP TABLE version_dependency; INSERT INTO meta VALUES ('old', 1); PRAGMA user_version = 1;").unwrap();
+    drop(connection);
+
+    let connection = index.connection().unwrap();
+    for table in ["meta", "version_dependency"] {
+        let count: i64 = connection
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+}
+
+#[test]
+fn version_dependencies_are_replaced_and_collected_with_their_version() {
+    let (_root, index, _) = fixture();
+    let hash = hash('a');
+    let mut record = version("installed", 10, hash.clone());
+    record.dependencies = vec![
+        Dependency {
+            project: Some(ProjectRef::new(PLATFORM, "required")),
+            kind: DependencyKind::Required,
+        },
+        Dependency {
+            project: None,
+            kind: DependencyKind::Optional,
+        },
+        Dependency {
+            project: Some(ProjectRef::new(PLATFORM, "embedded")),
+            kind: DependencyKind::Embedded,
+        },
+    ];
+    let lookup = Lookup {
+        sha1: hash.clone(),
+        platform: PLATFORM,
+        version: Some(record.reference.clone()),
+    };
+    let expected = || {
+        index
+            .describe(std::slice::from_ref(&hash), None)
+            .unwrap()
+            .remove(0)
+            .installed
+            .unwrap()
+            .dependencies
+    };
+    index
+        .store(std::slice::from_ref(&record), &[], &[lookup], &[])
+        .unwrap();
+    assert_eq!(expected(), record.dependencies);
+
+    record.dependencies.drain(..2);
+    let orphan = VersionRecord {
+        reference: VersionRef::new(PLATFORM, "orphan"),
+        ..record.clone()
+    };
+    index.store(&[record, orphan], &[], &[], &[]).unwrap();
+    assert_eq!(expected().len(), 1);
+    index.collect().unwrap();
+    let connection = index.connection().unwrap();
+    let count: i64 = connection
+        .query_row("SELECT count(*) FROM version_dependency", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 1);
 }
 
 #[test]

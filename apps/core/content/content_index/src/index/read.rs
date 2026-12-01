@@ -5,7 +5,10 @@ use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 
 use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
 
-use super::{ContentIndex, Description, Freshen, IndexError, ProjectRecord, VersionRecord};
+use super::{
+    ContentIndex, Dependency, DependencyKind, Description, Freshen, IndexError, ProjectRecord,
+    VersionRecord,
+};
 
 impl ContentIndex {
     pub fn cached_projects(&self, hashes: &[Sha1]) -> Result<Vec<ProjectRecord>, IndexError> {
@@ -247,8 +250,28 @@ fn version(
     let Some(reference) = reference else {
         return Ok(None);
     };
-    connection.prepare_cached("SELECT project_ref, label, channel, published_at, primary_sha1, file_name, loaders, game_versions FROM version WHERE version_ref = ?1")?
-        .query_row([reference.as_str()], |row| read_version(row, reference)).optional()
+    let mut version = connection.prepare_cached("SELECT project_ref, label, channel, published_at, primary_sha1, file_name, loaders, game_versions FROM version WHERE version_ref = ?1")?
+        .query_row([reference.as_str()], |row| read_version(row, reference)).optional()?;
+    if let Some(version) = &mut version {
+        version.dependencies = dependencies(connection, reference)?;
+    }
+    Ok(version)
+}
+
+fn dependencies(
+    connection: &Connection,
+    version: &VersionRef,
+) -> rusqlite::Result<Vec<Dependency>> {
+    let mut query = connection.prepare_cached(
+        "SELECT project_ref, kind FROM version_dependency WHERE version_ref = ?1 ORDER BY rowid",
+    )?;
+    query
+        .query_map([version.as_str()], |row| {
+            let project = row.get::<_, Option<String>>(0)?.map(ProjectRef::stored);
+            let kind = DependencyKind::stored(row.get(1)?).ok_or(rusqlite::Error::InvalidQuery)?;
+            Ok(Dependency { project, kind })
+        })?
+        .collect()
 }
 
 fn read_version(row: &Row<'_>, reference: &VersionRef) -> rusqlite::Result<VersionRecord> {
@@ -271,6 +294,7 @@ fn read_version(row: &Row<'_>, reference: &VersionRef) -> rusqlite::Result<Versi
         file_name: row.get(5)?,
         loaders: strings(row, 6)?,
         game_versions: strings(row, 7)?,
+        dependencies: Vec::new(),
     })
 }
 

@@ -194,5 +194,6 @@ fn fixture_row(index: usize) -> ContentEntry {
         latest: None,
         project_stale: false,
         icon: None,
+        required_by: Vec::new(),
     }
 }

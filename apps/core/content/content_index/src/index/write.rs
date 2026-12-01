@@ -4,7 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::PreparedIcon;
-use crate::{Sha1, VersionRef, clock::DAY};
+use crate::{ProjectRef, Sha1, VersionRef, clock::DAY};
 
 use super::{ContentIndex, IndexError, Lookup, ProjectRecord, UpdateRecord, VersionRecord, icons};
 
@@ -162,6 +162,18 @@ fn store_version(
             version.published_at, version.primary_sha1.as_ref().map(Sha1::as_str), version.file_name,
             serde_json::to_string(&version.loaders)?, serde_json::to_string(&version.game_versions)?, now,
         ])?;
+    connection
+        .prepare_cached("DELETE FROM version_dependency WHERE version_ref = ?1")?
+        .execute([version.reference.as_str()])?;
+    let mut insert =
+        connection.prepare_cached("INSERT INTO version_dependency VALUES (?1, ?2, ?3)")?;
+    for dependency in &version.dependencies {
+        insert.execute(params![
+            version.reference.as_str(),
+            dependency.project.as_ref().map(ProjectRef::as_str),
+            dependency.kind as u8,
+        ])?;
+    }
     Ok(())
 }
 

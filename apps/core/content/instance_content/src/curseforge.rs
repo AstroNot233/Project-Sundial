@@ -368,6 +368,11 @@ fn version(file: &File) -> Result<VersionRecord, CatalogError> {
         file_name: Some(file.file_name.clone()),
         loaders: Vec::new(),
         game_versions: file.game_versions.clone(),
+        dependencies: file
+            .dependencies
+            .iter()
+            .filter_map(crate::dependencies::curseforge)
+            .collect(),
     })
 }
 

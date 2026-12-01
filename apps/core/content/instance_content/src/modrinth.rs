@@ -363,6 +363,11 @@ fn version(version: Version) -> Result<VersionRecord, CatalogError> {
         file_name: file.map(|file| file.filename.clone()),
         loaders: version.loaders,
         game_versions: version.game_versions,
+        dependencies: version
+            .dependencies
+            .iter()
+            .filter_map(crate::dependencies::modrinth)
+            .collect(),
     })
 }
 

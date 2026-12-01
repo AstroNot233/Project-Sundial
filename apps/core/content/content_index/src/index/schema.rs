@@ -3,7 +3,7 @@
 
 use rusqlite::{Connection, TransactionBehavior};
 
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 pub(super) fn ensure(connection: &mut Connection) -> rusqlite::Result<()> {
     if version(connection)? == VERSION {
@@ -54,6 +54,9 @@ CREATE TABLE version (
     loaders TEXT NOT NULL, game_versions TEXT NOT NULL, fetched_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX version_project ON version(project_ref);
+CREATE TABLE version_dependency (version_ref TEXT NOT NULL, project_ref TEXT, kind INTEGER NOT NULL);
+CREATE INDEX version_dependency_version ON version_dependency(version_ref);
+CREATE INDEX version_dependency_project ON version_dependency(project_ref);
 CREATE TABLE project (
     project_ref TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, authors TEXT NOT NULL,
     icon_url TEXT, latest_version_ref TEXT, fetched_at INTEGER NOT NULL, expires_at INTEGER NOT NULL

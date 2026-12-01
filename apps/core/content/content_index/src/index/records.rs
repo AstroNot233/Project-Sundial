@@ -20,6 +20,34 @@ pub struct VersionRecord {
     pub file_name: Option<String>,
     pub loaders: Vec<String>,
     pub game_versions: Vec<String>,
+    pub dependencies: Vec<Dependency>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependency {
+    pub project: Option<ProjectRef>,
+    pub kind: DependencyKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DependencyKind {
+    Required = 1,
+    Optional = 2,
+    Incompatible = 3,
+    Embedded = 4,
+}
+
+impl DependencyKind {
+    pub(super) fn stored(value: u8) -> Option<Self> {
+        match value {
+            1 => Some(Self::Required),
+            2 => Some(Self::Optional),
+            3 => Some(Self::Incompatible),
+            4 => Some(Self::Embedded),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

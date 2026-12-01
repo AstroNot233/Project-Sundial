@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use axlauncher_content_index::{
-    Channel, ContentIndex, Description, Platform, ProjectRecord, ProjectRef, Sha1, Target,
-    VersionRecord, VersionRef,
+    Channel, ContentIndex, Dependency, DependencyKind, Description, Platform, ProjectRecord,
+    ProjectRef, Sha1, Target, VersionRecord, VersionRef,
 };
 
 /// Project identity and presentation fields for instance content.
@@ -37,6 +39,7 @@ pub struct VersionSummary {
     pub published_at: i64,
     pub loaders: Vec<String>,
     pub game_versions: Vec<String>,
+    pub dependencies: Vec<Dependency>,
 }
 
 impl From<&VersionRecord> for VersionSummary {
@@ -48,6 +51,7 @@ impl From<&VersionRecord> for VersionSummary {
             published_at: record.published_at,
             loaders: record.loaders.clone(),
             game_versions: record.game_versions.clone(),
+            dependencies: record.dependencies.clone(),
         }
     }
 }
@@ -86,6 +90,7 @@ pub struct ContentEntry {
     pub latest: Option<VersionSummary>,
     pub project_stale: bool,
     pub icon: Option<std::path::PathBuf>,
+    pub required_by: Vec<String>,
 }
 
 /// The catalog fields displayed together for a content entry.
@@ -140,6 +145,7 @@ impl ContentEntry {
             latest: None,
             project_stale: false,
             icon: None,
+            required_by: Vec::new(),
         }
     }
 
@@ -187,6 +193,65 @@ impl ContentEntry {
                 .as_ref()
                 .and_then(|project| index.project_icon(&project.reference).ok().flatten());
         }
+        apply_dependents(entries);
+    }
+}
+
+fn required_projects(version: &VersionSummary) -> impl Iterator<Item = &ProjectRef> {
+    version
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.kind == DependencyKind::Required)
+        .filter_map(|dependency| dependency.project.as_ref())
+}
+
+fn enabled_versions(
+    entries: &[ContentEntry],
+) -> impl Iterator<Item = (&ContentEntry, &VersionSummary)> {
+    entries
+        .iter()
+        .filter(|entry| entry.enabled)
+        .filter_map(|entry| Some((entry, entry.version.as_ref()?)))
+}
+
+/// Relative paths of enabled content whose installed version requires a project.
+pub fn required_by(entries: &[ContentEntry], project: &ProjectRef) -> Vec<String> {
+    enabled_versions(entries)
+        .filter(|(_, version)| required_projects(version).any(|reference| reference == project))
+        .map(|(entry, _)| entry.relative_path.clone())
+        .collect()
+}
+
+/// Required projects that have no enabled installed entry in this instance.
+pub fn missing_required(entries: &[ContentEntry], version: &VersionSummary) -> Vec<ProjectRef> {
+    let installed: BTreeSet<_> = enabled_versions(entries)
+        .filter_map(|(entry, _)| entry.catalog_details().project)
+        .collect();
+    required_projects(version)
+        .filter(|reference| !installed.contains(reference))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn apply_dependents(entries: &mut [ContentEntry]) {
+    let mut dependents = BTreeMap::<ProjectRef, Vec<String>>::new();
+    for (entry, version) in enabled_versions(entries) {
+        for dependency in required_projects(version).collect::<BTreeSet<_>>() {
+            dependents
+                .entry(dependency.clone())
+                .or_default()
+                .push(entry.relative_path.clone());
+        }
+    }
+    for entry in entries {
+        entry.required_by = entry
+            .catalog_details()
+            .project
+            .and_then(|project| dependents.get(project))
+            .cloned()
+            .unwrap_or_default();
     }
 }
 

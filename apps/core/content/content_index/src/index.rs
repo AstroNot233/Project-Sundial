@@ -19,7 +19,10 @@ mod schema;
 mod write;
 
 pub use icons::{IconFormat, PreparedIcon};
-pub use records::{Description, Freshen, Lookup, ProjectRecord, UpdateRecord, VersionRecord};
+pub use records::{
+    Dependency, DependencyKind, Description, Freshen, Lookup, ProjectRecord, UpdateRecord,
+    VersionRecord,
+};
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 static OPEN: Mutex<()> = Mutex::new(());

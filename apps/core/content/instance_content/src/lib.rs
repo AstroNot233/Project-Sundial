@@ -7,6 +7,7 @@
 
 mod batches;
 mod curseforge;
+mod dependencies;
 pub mod file_reads;
 mod icons;
 mod listing;
@@ -17,6 +18,7 @@ pub mod targets;
 
 pub use listing::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, UpdateState, VersionSummary,
+    missing_required, required_by,
 };
 pub use modrinth::{ResolveContext, resolve};
 pub use project::refresh_with_ports;

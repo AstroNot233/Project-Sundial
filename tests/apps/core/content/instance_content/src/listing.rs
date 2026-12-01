@@ -25,7 +25,44 @@ fn version(id: &str, label: &str) -> VersionRecord {
         file_name: Some(format!("example-{label}.jar")),
         loaders: vec!["fabric".into()],
         game_versions: vec!["1.21.11".into()],
+        dependencies: Vec::new(),
     }
+}
+
+#[test]
+fn only_enabled_installed_versions_count_as_dependents() {
+    let project = project();
+    let mut dependent_version = version("installed", "1.0");
+    dependent_version.dependencies = vec![Dependency {
+        project: Some(project.reference.clone()),
+        kind: DependencyKind::Required,
+    }];
+    let mut enabled =
+        ContentEntry::local("mods/enabled.jar", 1, None, true, UpdateState::Unchecked);
+    enabled.version = Some(VersionSummary::from(&dependent_version));
+    let mut disabled = ContentEntry::local(
+        "mods/disabled.jar.disabled",
+        1,
+        None,
+        false,
+        UpdateState::Unchecked,
+    );
+    disabled.version = enabled.version.clone();
+    let mut target = ContentEntry::local("mods/example.jar", 1, None, true, UpdateState::Unchecked);
+    target.project = Some(ProjectSummary::from(&project));
+    target.version = Some(VersionSummary::from(&version("target", "1.2")));
+    let mut entries = [enabled, disabled, target];
+    assert_eq!(
+        required_by(&entries, &project.reference),
+        ["mods/enabled.jar"]
+    );
+    apply_dependents(&mut entries);
+    assert_eq!(entries[2].required_by, ["mods/enabled.jar"]);
+
+    let version = VersionSummary::from(&dependent_version);
+    assert!(missing_required(&entries, &version).is_empty());
+    entries[2].enabled = false;
+    assert_eq!(missing_required(&entries, &version), [project.reference]);
 }
 
 #[test]
