@@ -94,9 +94,10 @@ native ID cannot claim an already-bound installation namespace.
   directories below `DataPath::Logs`, for example
   `logs/network/main-2026-12-01.log`. The observability crate receives that
   root as a path and opens it through retained capability handles; it does not
-  resolve launcher directories itself. The desktop passes its resolved root to
-  a spawned worker as `AXLAUNCHER_LOG_DIR`; the worker uses that handoff instead
-  of resolving `DataPath::Logs` independently.
+  resolve launcher directories itself. The desktop passes its resolved root and
+  worker kind to a spawned worker as `AXLAUNCHER_LOG_ROOT` and
+  `AXLAUNCHER_LOG_KIND`; the worker library uses that handoff instead of
+  resolving `DataPath::Logs` independently.
 
 ## Enforcement
 

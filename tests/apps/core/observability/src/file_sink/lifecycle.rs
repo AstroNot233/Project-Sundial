@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::sync::Arc;
+use std::time::Duration;
 
 #[cfg(target_os = "linux")]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::test_support::{files_under, utc_plus_eight, with_sink, with_sink_and_metrics, zoned};
 use super::*;
-use crate::{Secret, metric, redact_url};
+use crate::{Metrics, Secret, metric, redact_url};
+use tracing_subscriber::layer::SubscriberExt as _;
 
 #[test]
 fn file_sink_publishes_record_and_cleanup_metrics() {
@@ -37,6 +39,50 @@ fn file_sink_publishes_record_and_cleanup_metrics() {
             .counters
             .get(metric::LOG_CLEANUP_SWEEPS)
             .is_some_and(|sweeps| *sweeps >= 1)
+    );
+}
+
+#[test]
+fn panic_and_shutdown_flush_failures_increment_metrics() {
+    let root = tempfile::tempdir().unwrap();
+    let metrics = Metrics::default();
+    let clock = Arc::new(ManualClock::new(zoned(
+        "2026-12-01T08:00:00Z",
+        utc_plus_eight(),
+    )));
+    let (_, handle) =
+        layer_with_metrics(FileSinkConfig::main(root.path()), clock, metrics.clone()).unwrap();
+    let report = handle.shutdown(Duration::from_secs(5));
+    assert!(!report.timed_out);
+    assert!(!handle.flush_after_panic(Duration::ZERO));
+    assert_eq!(
+        metrics.snapshot().counters.get(metric::LOG_FLUSH_FAILURES),
+        Some(&1)
+    );
+
+    let blocked = root.path().join("blocked");
+    std::fs::write(&blocked, b"not a directory").unwrap();
+    let metrics = Metrics::default();
+    let clock = Arc::new(ManualClock::new(zoned(
+        "2026-12-01T08:00:00Z",
+        utc_plus_eight(),
+    )));
+    let mut config = FileSinkConfig::main(&blocked);
+    config.retention.max_age = None;
+    let (layer, handle) = layer_with_metrics(config, clock, metrics.clone()).unwrap();
+    let subscriber = tracing_subscriber::registry().with(layer);
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!(target: "axlauncher_core::flush_metric", "cannot be written");
+    });
+    let report = handle.shutdown(Duration::from_secs(5));
+    assert!(!report.timed_out);
+    assert_eq!(report.stats.dropped_io, 1);
+    assert!(
+        metrics
+            .snapshot()
+            .counters
+            .get(metric::LOG_FLUSH_FAILURES)
+            .is_some_and(|failures| *failures >= 1)
     );
 }
 

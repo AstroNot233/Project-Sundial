@@ -8,7 +8,7 @@ use crate::account_client;
 use crate::accounts::Reply;
 use crate::client::Service;
 use crate::java_discovery;
-use crate::native::{self, Image, LOG_DIRECTORY_VARIABLE, WORKER_ARGUMENT};
+use crate::native::{self, Image, WORKER_ARGUMENT};
 use crate::{instance_settings, modrinth, settings_client};
 
 #[derive(Clone, Copy)]
@@ -117,49 +117,7 @@ impl Images {
         .find(|image| image.matches(&kind)) else {
             return crate::server::startup_failed("unknown embedded worker");
         };
-        if let Err(error) = start_worker_logging(image) {
-            return crate::server::startup_failed(error);
-        }
-        tracing::info!(
-            target: "axlauncher_worker::logging",
-            worker_kind = image.log_kind(),
-            "embedded worker started"
-        );
-        let status = native::run(image, Path::new(&path)).unwrap_or_else(|error| {
-            tracing::error!(
-                target: "axlauncher_worker::logging",
-                error = %error,
-                "embedded worker failed"
-            );
-            crate::server::startup_failed(error)
-        });
-        tracing::info!(
-            target: "axlauncher_worker::logging",
-            worker_kind = image.log_kind(),
-            "embedded worker stopped"
-        );
-        shutdown_worker_logging();
-        status
-    }
-}
-
-fn start_worker_logging(image: Image) -> Result<(), String> {
-    let directory = std::env::var_os(LOG_DIRECTORY_VARIABLE)
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("The embedded worker did not receive {LOG_DIRECTORY_VARIABLE}."))?;
-    axlauncher_observability::init_worker_from_environment(
-        directory,
-        image.log_module(),
-        image.log_kind(),
-    )
-    .map_err(|error| format!("Could not initialize worker file logging: {error}"))
-}
-
-fn shutdown_worker_logging() {
-    if let Some(report) = axlauncher_observability::shutdown()
-        && report.timed_out
-    {
-        eprintln!("axlauncher file logging: worker shutdown timed out");
+        native::run(image, Path::new(&path)).unwrap_or_else(crate::server::startup_failed)
     }
 }
 
@@ -207,7 +165,4 @@ fn worker_executable() -> io::Result<PathBuf> {
 #[path = "../../../../tests/apps/core/lib/src/bootstrap.rs"]
 mod tests;
 
-#[cfg(test)]
-#[path = "../../../../tests/apps/core/lib/src/bootstrap/logging.rs"]
-mod logging_tests;
 use std::io;

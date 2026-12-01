@@ -207,6 +207,14 @@ impl SinkShared {
     }
 
     fn flush_after_panic(&self, timeout: Duration) -> bool {
+        let success = self.try_flush_after_panic(timeout);
+        if !success {
+            self.metrics.record_flush_failure();
+        }
+        success
+    }
+
+    fn try_flush_after_panic(&self, timeout: Duration) -> bool {
         let Ok(shutdown) = self.shutdown.try_lock() else {
             return false;
         };

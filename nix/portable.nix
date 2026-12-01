@@ -108,7 +108,8 @@ pkgs.runCommand "axlauncher-portable-${version}"
     cp ${newest.workerProbe}/java-discovery-image "$scratch/libjava-discovery.so"
     status=0
     printf '\012\000\000\000"Shutdown"' |
-      AXLAUNCHER_LOG_FILE=off AXLAUNCHER_LOG_DIR="$scratch/logs" \
+      AXLAUNCHER_LOG_FILE=off AXLAUNCHER_LOG_ROOT="$scratch/logs" \
+        AXLAUNCHER_LOG_KIND=java-discovery \
         "$out/bin/axlauncher" --axlauncher-worker java-discovery \
         "$scratch/libjava-discovery.so" > "$scratch/java-discovery.frame" || status=$?
     if [ "$status" -ne 0 ]; then

@@ -6,7 +6,8 @@ use std::process::{Child, Command, Stdio};
 use axlauncher_storage::{DataDir, ScratchSpace, WorkerLibrary, sanitize_child_environment};
 
 pub(crate) const WORKER_ARGUMENT: &str = "--axlauncher-worker";
-pub(crate) const LOG_DIRECTORY_VARIABLE: &str = "AXLAUNCHER_LOG_DIR";
+pub(crate) const LOG_ROOT_VARIABLE: &str = "AXLAUNCHER_LOG_ROOT";
+pub(crate) const LOG_KIND_VARIABLE: &str = "AXLAUNCHER_LOG_KIND";
 
 #[derive(Clone, Copy)]
 pub struct Image {
@@ -40,17 +41,6 @@ impl Image {
         matches!(self.kind, WorkerLibrary::Install)
     }
 
-    pub(crate) const fn log_module(self) -> &'static str {
-        match self.kind {
-            WorkerLibrary::Downloads => "downloads",
-            WorkerLibrary::Accounts => "accounts",
-            WorkerLibrary::JavaDiscovery => "java",
-            WorkerLibrary::InstanceSettings => "settings",
-            WorkerLibrary::Install => "install",
-            WorkerLibrary::Modrinth => "content",
-        }
-    }
-
     pub(crate) fn log_kind(self) -> &'static str {
         self.kind.name()
     }
@@ -81,7 +71,9 @@ impl Image {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        sanitize_child_environment(&mut command).env(LOG_DIRECTORY_VARIABLE, logs);
+        sanitize_child_environment(&mut command)
+            .env(LOG_ROOT_VARIABLE, logs)
+            .env(LOG_KIND_VARIABLE, self.log_kind());
         command
     }
 

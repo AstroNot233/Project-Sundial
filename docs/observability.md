@@ -141,10 +141,13 @@ degrades to stderr without preventing the window from opening. If the data
 root itself cannot be resolved, the desktop keeps stderr logging and reports
 the path error through the normal startup notice.
 
-The host passes the resolved `DataPath::Logs` root to every embedded worker as
-`AXLAUNCHER_LOG_DIR` while spawning it, after credential sanitization. Each
-worker initializes a `Fixed` sink before loading its library and flushes it
-before exiting. Worker modules and filename kinds are:
+The host passes the resolved `DataPath::Logs` root as `AXLAUNCHER_LOG_ROOT` and
+the worker kind as `AXLAUNCHER_LOG_KIND` while spawning it, after credential
+sanitization. The worker library's `serve` entry initializes a `Fixed` sink in
+the library's own tracing registry before sending `Ready`, so records from
+network, storage, request dispatch and other linked library code reach the
+worker file. The host executable does not install a second sink for the same
+process. Worker modules and filename kinds are:
 
 | Worker library | Module directory | File prefix |
 | --- | --- | --- |
@@ -160,18 +163,22 @@ before exiting. Worker modules and filename kinds are:
 `logs::set_file_level()` update the file-only `AtomicU8` without rebuilding
 the subscriber.
 
-The file sink installs a process panic hook after successful initialization.
-Before delegating to the previous hook, it performs a one-second, try-locked
-flush so the last queued record reaches disk without deadlocking on a logging
-lock already held by the panicking thread. A panic hook double-panic is caught
-and reported on stderr; it never replaces the original panic hook.
+The file sink installs a panic hook in the process or cdylib that initialized
+it. Before delegating to the previous hook, it performs a one-second,
+try-locked flush so the last queued record reaches disk without deadlocking on
+a logging lock already held by the panicking thread. A panic hook double-panic
+is caught and reported on stderr; it never replaces the original panic hook.
+Because worker libraries are separate cdylibs, each library installs its own
+hook and flushes its own sink before a panic reaches the C ABI boundary.
 
 Desktop shutdown is ordered: close event admission, drain admitted callbacks,
 reap every worker, emit the final lifecycle record, then call
 `logs::shutdown()`. A worker normal exit runs the same bounded sink shutdown;
-a worker panic is covered by the panic-hook flush. Shutdown flushes pending
-throttled summaries, closes files, and joins both logging threads. Repeated
-calls and the macOS native-quit path are idempotent.
+a worker panic is covered by the library's panic-hook flush. Shutdown flushes
+pending throttled summaries, closes files, and joins both logging threads.
+Repeated calls and the macOS native-quit path are idempotent. A missing log
+root, unknown worker kind or subscriber initialization failure is reported on
+stderr and does not prevent the worker service from starting.
 
 `FileSinkHandle::flush(timeout)` drains previously queued records and reports
 whether they were written. It returns false on timeout or I/O failure since

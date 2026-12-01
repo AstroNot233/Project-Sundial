@@ -84,7 +84,7 @@ impl WriterTask {
                 self.dropped_since_flush = reply.send(clean).is_err() && !clean;
             }
             WriterCommand::Shutdown(reply) => {
-                self.flush_records();
+                self.flush_on_shutdown();
                 self.close_all();
                 let _ = reply.send(());
                 return false;
@@ -199,6 +199,12 @@ impl WriterTask {
         }
         let flushed = self.flush_files();
         flushed && !self.dropped_since_flush
+    }
+
+    fn flush_on_shutdown(&mut self) {
+        if !self.flush_records() {
+            self.metrics.record_flush_failure();
+        }
     }
 
     fn flush_files(&mut self) -> bool {

@@ -7,7 +7,6 @@ use std::path::Path;
 use axlauncher_storage::{CURSEFORGE_API_KEY, WorkerLibrary};
 
 use super::*;
-
 #[test]
 fn worker_command_carries_the_log_root_and_sanitizes_credentials() {
     let image = Image::new(WorkerLibrary::Accounts, b"");
@@ -27,7 +26,10 @@ fn worker_command_carries_the_log_root_and_sanitizes_credentials() {
     );
     let environment: Vec<_> = command.get_envs().collect();
     assert!(environment.iter().any(|(key, value)| {
-        *key == OsStr::new(LOG_DIRECTORY_VARIABLE) && *value == Some(OsStr::new("/data/logs"))
+        *key == OsStr::new(LOG_ROOT_VARIABLE) && *value == Some(OsStr::new("/data/logs"))
+    }));
+    assert!(environment.iter().any(|(key, value)| {
+        *key == OsStr::new(LOG_KIND_VARIABLE) && *value == Some(OsStr::new("accounts"))
     }));
     assert!(
         environment

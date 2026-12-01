@@ -76,6 +76,7 @@ fn packaged_worker_writes_an_isolated_worker_log_and_flushes() {
     assert!(file.starts_with("accounts/worker-accounts-"), "{file}");
     let text = std::fs::read_to_string(logs.join(file)).unwrap();
     assert!(text.contains("embedded worker started"));
+    assert!(text.contains("worker request started"));
     assert!(text.contains("embedded worker stopped"));
     assert!(!files.iter().any(|file| file.contains("/main-")));
 }

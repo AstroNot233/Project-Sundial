@@ -27,7 +27,8 @@ let
   smokeWorker = ''
     smoke_worker() {
       if printf '\012\000\000\000"Shutdown"' |
-          AXLAUNCHER_LOG_FILE=off AXLAUNCHER_LOG_DIR="$PWD/worker-logs" \
+          AXLAUNCHER_LOG_FILE=off AXLAUNCHER_LOG_ROOT="$PWD/worker-logs" \
+            AXLAUNCHER_LOG_KIND="$2" \
             "$1" --axlauncher-worker "$2" "$3" > worker-ready.frame &&
           printf '\007\000\000\000"Ready"' | cmp - worker-ready.frame; then
         return 0
