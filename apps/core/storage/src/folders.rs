@@ -59,6 +59,11 @@ pub fn remove_file_permanently(path: &Path) -> io::Result<()> {
     fs::remove_file(path).map_err(classify_file_removal)
 }
 
+/// Renames a file within its filesystem, preserving any occupied destination.
+pub fn move_file(source: &Path, destination: &Path) -> io::Result<()> {
+    super::instance_folders::rename_noreplace(source, destination).map_err(classify_file_removal)
+}
+
 fn classify_file_removal(error: io::Error) -> io::Error {
     if cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)) {
         return io::Error::new(io::ErrorKind::ResourceBusy, error);

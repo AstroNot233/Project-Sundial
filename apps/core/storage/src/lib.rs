@@ -18,7 +18,7 @@ mod device_user;
 pub use device_user::DeviceUserId;
 mod folders;
 pub use folders::{
-    FolderRemoval, open_folder, recycle_file, remove_file_permanently, remove_folder,
+    FolderRemoval, move_file, open_folder, recycle_file, remove_file_permanently, remove_folder,
 };
 mod instance_folders;
 pub use instance_folders::{

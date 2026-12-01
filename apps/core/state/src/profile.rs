@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::document::Schema;
 
+mod content_files;
 mod create;
 mod discovery;
 mod folders;
@@ -24,6 +25,10 @@ mod installation;
 mod resources;
 mod staged;
 mod update;
+pub use content_files::{
+    BackupOutcome, ContentFileError, ContentFileStamp, ContentRemoval, ContentReplacement,
+    RemovedContent, ReplacedContent, remove_content, replace_content,
+};
 pub use create::create;
 pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover};
 pub use folders::{ProfileFolderName, delete_folder, open_folder};
