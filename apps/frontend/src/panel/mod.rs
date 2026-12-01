@@ -48,6 +48,7 @@ pub(crate) struct RootView {
     origin: Option<SettingsOrigin>,
     theme: ThemeChoice,
     root_input: Entity<InputState>,
+    workspace_input: Entity<InputState>,
     player_input: Entity<InputState>,
     accounts: Entity<accounts::AccountsPanel>,
     profile_creation: Entity<profile_creation::ProfileCreation>,
@@ -81,6 +82,7 @@ impl RootView {
             events,
         } = startup;
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
+        let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(&loaded, window, cx);
         let (theme, game_language) = loaded
@@ -109,6 +111,7 @@ impl RootView {
             origin: loaded.origin,
             theme,
             root_input,
+            workspace_input,
             player_input,
             accounts,
             profile_creation,
@@ -428,6 +431,7 @@ impl RootView {
         let root_text = Self::data_root_text(self.paths.as_ref());
         self.root_input
             .update(cx, |state, cx| state.set_value(root_text, window, cx));
+        self.refresh_workspace_input(window, cx);
         palette_for(self.theme).apply(cx);
     }
 

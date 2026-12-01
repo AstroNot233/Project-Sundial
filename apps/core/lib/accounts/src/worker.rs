@@ -6,7 +6,7 @@ use axlauncher_network::auth::AuthHttp;
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_network_spi::auth::AuthNetwork;
 use axlauncher_spi::credentials::CredentialStore;
-use axlauncher_storage::{DataDir, SystemCredentials};
+use axlauncher_storage::{DataDir, DataPath, SystemCredentials};
 use axlauncher_worker::accounts::{
     AccountCommit, AccountKey, Action, Change, Command, CommittedChange, Identity, Reply,
     SelectionChange,
@@ -30,15 +30,21 @@ pub extern "C" fn axlauncher_accounts_v1() -> i32 {
 fn run() -> i32 {
     let account_worker = RefCell::new(None);
     serve(move |command: Command, reply, cancel| {
-        let (root, action) = command.into_parts();
-        let worker = for_root(&account_worker, root);
-        async move { worker?.handle(action, reply, cancel).await }
+        let request = command.into_parts().map_err(|error| error.to_string());
+        let worker = request.and_then(|(data, action)| {
+            for_root(&account_worker, data).map(|worker| (worker, action))
+        });
+        async move {
+            let (worker, action) = worker?;
+            worker.handle(action, reply, cancel).await
+        }
     })
 }
 
 type WorkerSlot = RefCell<Option<(PathBuf, Rc<Accounts<SystemCredentials>>)>>;
 
-fn for_root(slot: &WorkerSlot, root: PathBuf) -> Result<Rc<Accounts<SystemCredentials>>, String> {
+fn for_root(slot: &WorkerSlot, data: DataDir) -> Result<Rc<Accounts<SystemCredentials>>, String> {
+    let root = data.path(DataPath::Root).to_path_buf();
     let mut slot = slot.borrow_mut();
     if let Some((existing, worker)) = &*slot {
         if *existing != root {
@@ -46,10 +52,6 @@ fn for_root(slot: &WorkerSlot, root: PathBuf) -> Result<Rc<Accounts<SystemCreden
         }
         return Ok(Rc::clone(worker));
     }
-    if !root.is_absolute() {
-        return Err("The account data directory is not absolute.".into());
-    }
-    let data = DataDir::isolated(&root).map_err(|error| error.to_string())?;
     let worker =
         Rc::new(Accounts::new(data, SystemCredentials).map_err(|error| error.to_string())?);
     *slot = Some((root, Rc::clone(&worker)));

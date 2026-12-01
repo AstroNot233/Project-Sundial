@@ -351,5 +351,7 @@
   "settings.sources.official": "Official only",
   "settings.sources.title": "Service sources",
   "settings.theme.light": "Light theme",
-  "settings.title": "Environment & settings"
+  "settings.title": "Environment & settings",
+  "settings.workspace.default": "Use Default",
+  "settings.workspace.label": "Workspace"
 }

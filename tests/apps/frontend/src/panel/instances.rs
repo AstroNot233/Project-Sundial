@@ -33,7 +33,7 @@ fn completion_leaves_another_instance_directory_untouched() {
     let worker = DataDir::isolated(fixture.path()).unwrap();
     let mut current = worker.clone();
     current
-        .set_directory(Directory::UserData, Some(&fixture.path().join("other")))
+        .set_directory(Directory::Workspace, Some(&fixture.path().join("other")))
         .unwrap();
     let profiles = current.path(DataPath::Profiles);
     let selected = profile::create(profiles, "Current", Game::new("1.21.11")).unwrap();

@@ -92,9 +92,9 @@ fn launcher_language_does_not_change_minecraft_language() {
 fn a_launch_job_retains_the_directory_snapshot_used_for_installation() {
     let root = tempfile::tempdir().unwrap();
     let mut paths = DataDir::isolated(root.path()).unwrap();
-    let install_cache = root.path().join("first-cache");
+    let installed_workspace = root.path().join("first-workspace");
     paths
-        .set_directory(Directory::AppCache, Some(&install_cache))
+        .set_directory(Directory::Workspace, Some(&installed_workspace))
         .unwrap();
     let profiles = paths.path(DataPath::Profiles);
     profile::create(profiles, "Fixture", Game::new("1.21.11")).unwrap();
@@ -102,12 +102,15 @@ fn a_launch_job_retains_the_directory_snapshot_used_for_installation() {
     let entry = &discovered.instances[0];
     let job = LaunchJob::for_profile(&paths, entry, "Player".into(), None).unwrap();
     let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
-    let expected = install_cache
-        .join("minecraft-natives")
+    let expected = installed_workspace
+        .join("cache/minecraft-natives")
         .join(format!("{hash}.jar"));
 
     paths
-        .set_directory(Directory::AppCache, Some(&root.path().join("second-cache")))
+        .set_directory(
+            Directory::Workspace,
+            Some(&root.path().join("second-workspace")),
+        )
         .unwrap();
 
     assert_eq!(

@@ -88,10 +88,7 @@ impl Fixture {
 
     fn account(&self, worker: &Service<Reply>, action: Action) -> Request<Reply> {
         worker
-            .request(
-                &self.data,
-                Command::new(self.data.path(DataPath::Root).to_path_buf(), action),
-            )
+            .request(&self.data, Command::new(&self.data, action))
             .unwrap()
     }
 
@@ -211,12 +208,7 @@ fn account_worker_never_reuses_sessions_across_data_roots() {
     run(assert_added(&mut add, launcher));
 
     let other = DataDir::isolated(fixture.root.path().join("other profile")).unwrap();
-    let action = || {
-        Command::new(
-            other.path(DataPath::Root).to_path_buf(),
-            Action::Change(Change::Read),
-        )
-    };
+    let action = || Command::new(&other, Action::Change(Change::Read));
     let mut wrong_root = worker.request(&other, action()).unwrap();
     assert!(
         run(finish(&mut wrong_root))
@@ -251,10 +243,7 @@ fn mismatched_worker_image_is_refused_and_removed() {
     );
     let request = worker.request(
         &fixture.data,
-        Command::new(
-            fixture.data.path(DataPath::Root).to_path_buf(),
-            Action::Change(Change::Read),
-        ),
+        Command::new(&fixture.data, Action::Change(Change::Read)),
     );
     let error = request.err().unwrap();
     assert!(error.contains("worker library does not match the embedded image"));

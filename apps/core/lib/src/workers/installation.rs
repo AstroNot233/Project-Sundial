@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use axlauncher_install::prepare::Progress;
 use axlauncher_network::MirrorSettings;
 use axlauncher_spi::LoaderKind;
-use axlauncher_storage::{DataDir, DataPath, Directory};
+use axlauncher_storage::DataDir;
 use serde::{Deserialize, Serialize};
 
 use crate::downloads::File;
+use crate::path::DataRoots;
 
 #[derive(Deserialize, Serialize)]
 pub struct Target {
@@ -86,8 +87,7 @@ impl JavaPaths {
 
 #[derive(Deserialize, Serialize)]
 pub struct Command {
-    data_root: NativePath,
-    cache: NativePath,
+    roots: DataRoots,
     target: Target,
     mirrors: MirrorSettings,
     concurrency: usize,
@@ -103,8 +103,7 @@ impl Command {
         java: JavaPaths,
     ) -> Self {
         Self {
-            data_root: data.path(DataPath::Root).to_owned().into(),
-            cache: data.path(DataPath::Cache).to_owned().into(),
+            roots: DataRoots::capture(data),
             target,
             mirrors,
             concurrency,
@@ -115,13 +114,12 @@ impl Command {
     pub fn into_install(
         self,
     ) -> std::io::Result<(DataDir, Target, MirrorSettings, usize, JavaPaths)> {
-        let mut data = DataDir::isolated(&self.data_root.0)?;
-        data.set_directory(Directory::AppCache, Some(&self.cache.0))?;
+        let data = self.roots.rebuild()?;
         Ok((data, self.target, self.mirrors, self.concurrency, self.java))
     }
 
     pub(crate) fn uses_data(&self, data: &DataDir) -> bool {
-        self.data_root.0 == data.path(DataPath::Root) && self.cache.0 == data.path(DataPath::Cache)
+        self.roots.matches(data)
     }
 
     pub(crate) fn accepts(&self, version: &str) -> bool {

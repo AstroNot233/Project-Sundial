@@ -23,6 +23,7 @@ use super::RootView;
 
 mod language;
 mod state;
+mod workspace;
 pub(super) use language::LanguagePicker;
 pub(super) use state::{EnvironmentFeedback, GameLanguageField};
 
@@ -103,6 +104,7 @@ impl RootView {
                     .gap_3()
                     .child(language_picker)
                     .child(self.root_controls(cx))
+                    .child(self.workspace_controls(read_only, cx))
                     .children(paths)
                     .child(self.settings_controls(cx, read_only, save_disabled))
                     .child(
@@ -150,6 +152,10 @@ impl RootView {
         let game = data.game();
         [
             (tr(cx, "settings.paths.root"), data.path(DataPath::Root)),
+            (
+                tr(cx, "settings.workspace.label"),
+                data.path(DataPath::Workspace),
+            ),
             (
                 tr(cx, "settings.paths.profiles"),
                 data.path(DataPath::Profiles),

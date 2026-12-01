@@ -19,7 +19,11 @@ in `state` for Java preferences.
 | Content project icons | An index-specific directory under `content-icon` in the launcher cache | `DataDir::path(DataPath::ContentIcons)`, `ManagedFile::ContentIconIndex` and `ManagedFile::ContentIcon` |
 | Launcher cache | `AXLauncher` under the system cache directory | `DataDir::path(DataPath::Cache)` |
 | Launcher logs | `logs` under the application data directory | `DataDir::path(DataPath::Logs)` |
-| Launcher user data (instances) | `profiles` under the application data directory | `DataDir::path(DataPath::Profiles)` |
+| Axolotl workspace | `.axolotl` under the application data directory | `DataDir::path(DataPath::Workspace)` |
+| Axolotl instances | `profiles` under the workspace | `DataDir::path(DataPath::Profiles)` |
+| Shared game tree | `meta` under the workspace | `DataDir::game()` |
+| Historical native archive cache | `cache/minecraft-natives` under the workspace | `GameDir::native_classifier_archive()` |
+| Third-party authentication agent | `authlib-injector/authlib-injector-1.2.8.jar` under the launcher cache | `DataDir::path(DataPath::AuthAgent)` |
 | Launcher temporary directory | A private `AXLauncher-*` directory per operation in the system temporary directory | `DataDir::scratch(ScratchSpace::Task)` (`DataPath::Temp` selects its parent) |
 | Worker library temporary directory | A private `AXLauncher-*` directory per worker under the launcher cache's `workers` directory | `DataDir::scratch(ScratchSpace::Worker)` |
 
@@ -39,9 +43,11 @@ data, or persist across restarts. Work that has already started keeps the
 snapshot it received. Callers must not rebuild one from the app data path:
 that would discard other overrides.
 
-Changing app data also changes paths derived from it, including the default
-instance directory. Cache and scratch defaults follow app data only in
-isolated mode; otherwise they keep their platform defaults.
+Changing app data also changes the default workspace. The desktop app reads
+the workspace preference from settings at startup and whenever it changes the
+app data root. Changing the workspace selects another location for instances
+and the shared game tree. Cache and scratch defaults follow app data only in
+isolated mode. Otherwise they keep their platform defaults.
 
 The account document uses the active app data root, including in portable
 packaging. The account worker scopes records to the current device and OS

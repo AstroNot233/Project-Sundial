@@ -29,7 +29,7 @@ shared/asset-virtual assets/virtual/sample
 shared/client versions/26.3/26.3.jar
 shared/document versions/26.3/26.3.json
 shared/logging log_configs/client.xml
-shared/native-archive-cached ../caches/minecraft-natives/a9993e364706816aba3e25717850c26c9cd0d89d.jar
+shared/native-archive-cached ../cache/minecraft-natives/a9993e364706816aba3e25717850c26c9cd0d89d.jar
 shared/native-archive-invalid libraries/net/example/native/1/native-1.jar
 shared/native-archive-maven libraries/net/example/native/1/native-1.jar
 shared/natives natives/26.3

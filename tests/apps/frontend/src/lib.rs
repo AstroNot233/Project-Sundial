@@ -29,6 +29,7 @@ impl PostHook<LifecycleEvent> for Stages {
 fn startup_reports_path_failure_and_partial_discovery_without_changing_loaded_state() {
     let temporary = tempfile::tempdir().unwrap();
     let paths = DataDir::isolated(temporary.path()).unwrap();
+    std::fs::create_dir_all(paths.path(DataPath::Workspace)).unwrap();
     std::fs::write(paths.path(DataPath::Profiles), b"not a directory").unwrap();
     let (partial, events) = load(Ok(paths));
     assert!(partial.loaded.settings.is_some());
@@ -48,6 +49,38 @@ fn startup_reports_path_failure_and_partial_discovery_without_changing_loaded_st
     assert_eq!(events[2].status, StageStatus::Failed);
     assert_eq!(events[3].status, StageStatus::Unavailable);
     assert_eq!(events[4].status, StageStatus::Unavailable);
+}
+
+#[test]
+fn startup_applies_the_saved_workspace_and_reports_an_invalid_path() {
+    use axlauncher_core::state::{SettingsChange, update_settings};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = DataDir::isolated(temporary.path()).unwrap();
+    let workspace = temporary.path().join("workspace");
+    let persist = |workspace| {
+        update_settings(temporary.path(), |data| {
+            data.apply_change(SettingsChange::Workspace(workspace));
+        })
+        .unwrap();
+    };
+    persist(Some(workspace.clone()));
+    let loaded = load_at(paths.clone());
+    assert_eq!(loaded.paths.unwrap().path(DataPath::Workspace), workspace);
+
+    let file = tempfile::NamedTempFile::new_in(temporary.path()).unwrap();
+    persist(Some(file.path().to_path_buf()));
+    let loaded = load_at(paths);
+    assert!(
+        loaded
+            .notice
+            .unwrap()
+            .contains(&*file.path().to_string_lossy())
+    );
+    assert_eq!(
+        loaded.paths.unwrap().path(DataPath::Workspace),
+        temporary.path().join(".axolotl")
+    );
 }
 
 fn load(paths: std::io::Result<DataDir>) -> (Startup, Vec<LifecycleEvent>) {

@@ -14,7 +14,6 @@
 //! about what the file means.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,6 +24,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::document::{self, Existing, Schema};
+
+mod error;
+pub use error::SettingsError;
 
 /// The only settings schema this build writes.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
@@ -64,6 +66,7 @@ pub enum DownloadSource {
 pub enum SettingsChange {
     Theme(ThemeChoice),
     DefaultGameLanguage(String),
+    Workspace(Option<PathBuf>),
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
 }
@@ -80,6 +83,8 @@ pub struct SettingsData {
     /// The initial Minecraft language, with an empty value following the launcher.
     #[serde(default)]
     default_game_language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<PathBuf>,
     /// How many files may be requested at once.
     #[serde(default = "default_download_concurrency")]
     pub max_concurrent_downloads: u32,
@@ -170,6 +175,10 @@ impl SettingsData {
         &self.default_game_language
     }
 
+    pub fn workspace(&self) -> Option<&Path> {
+        self.workspace.as_deref()
+    }
+
     pub const fn download_source(&self, source: DownloadSource) -> SourcePreference {
         match source {
             DownloadSource::MinecraftMetadata => self.minecraft_metadata_source,
@@ -187,6 +196,7 @@ impl SettingsData {
         match change {
             SettingsChange::Theme(theme) => self.theme = theme,
             SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
+            SettingsChange::Workspace(workspace) => self.workspace = workspace,
             SettingsChange::DownloadSource(source, preference) => {
                 self.set_download_source(source, preference);
             }
@@ -219,6 +229,7 @@ impl Default for SettingsData {
             theme: ThemeChoice::default(),
             launcher_language: LauncherLanguagePreference::default(),
             default_game_language: String::new(),
+            workspace: None,
             max_concurrent_downloads: default_download_concurrency(),
             max_concurrent_writes: default_concurrency(),
             default_page: "home".into(),
@@ -255,61 +266,6 @@ pub enum SettingsOrigin {
 pub struct LoadedSettings {
     pub data: SettingsData,
     pub origin: SettingsOrigin,
-}
-
-#[derive(Debug)]
-pub enum SettingsError {
-    Read { path: PathBuf, source: io::Error },
-    Write { path: PathBuf, source: io::Error },
-    Quarantine { path: PathBuf, source: io::Error },
-    RefusedSchema { path: PathBuf, found: u32 },
-    RefusedUnreadable { path: PathBuf },
-    ChangedMemory,
-    Cancelled,
-}
-
-impl fmt::Display for SettingsError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Read { path, source } => {
-                write!(formatter, "cannot read {}: {source}", path.display())
-            }
-            Self::Write { path, source } => {
-                write!(formatter, "cannot write {}: {source}", path.display())
-            }
-            Self::Quarantine { path, source } => {
-                write!(formatter, "cannot move {} aside: {source}", path.display())
-            }
-            Self::RefusedSchema { path, found } => write!(
-                formatter,
-                "{} uses schema {found}; this build writes schema {SETTINGS_SCHEMA_VERSION}",
-                path.display()
-            ),
-            Self::RefusedUnreadable { path } => {
-                write!(
-                    formatter,
-                    "{} is unreadable; refusing to replace it",
-                    path.display()
-                )
-            }
-            Self::ChangedMemory => write!(
-                formatter,
-                "The global memory setting changed. Reopen the editor to continue."
-            ),
-            Self::Cancelled => write!(formatter, "The settings edit was cancelled."),
-        }
-    }
-}
-
-impl std::error::Error for SettingsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Read { source, .. }
-            | Self::Write { source, .. }
-            | Self::Quarantine { source, .. } => Some(source),
-            _ => None,
-        }
-    }
 }
 
 /// Reads the settings under `root`, creating the file with defaults when none

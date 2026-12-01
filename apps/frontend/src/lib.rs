@@ -17,7 +17,7 @@ use axlauncher_core::desktop::events::{
 };
 use axlauncher_core::state::profile::{ProfileDiscovery, discover};
 use axlauncher_core::state::{SettingsData, SettingsOrigin, ThemeChoice, load_settings};
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::storage::{DataDir, DataPath, Directory};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOptions, kit, px, size};
 
@@ -222,16 +222,27 @@ pub(crate) fn load_at(paths: DataDir) -> Loaded {
     load_paths(paths, |_| ())
 }
 
-fn load_paths(paths: DataDir, configured: impl FnOnce(StageStatus)) -> Loaded {
-    let (settings, origin, notice) = match load_settings(paths.path(DataPath::Root)) {
+fn load_paths(mut paths: DataDir, configured: impl FnOnce(StageStatus)) -> Loaded {
+    let (settings, origin, mut notice) = match load_settings(paths.path(DataPath::Root)) {
         Ok(loaded) => (Some(loaded.data), Some(loaded.origin), None),
         Err(error) => (None, None, Some(error.to_string())),
     };
+    let workspace = settings.as_ref().and_then(SettingsData::workspace);
+    if let Err(error) = paths.set_directory(Directory::Workspace, workspace) {
+        notice = Some(match paths.set_directory(Directory::Workspace, None) {
+            Ok(()) => {
+                let name = workspace.map_or_else(String::new, |path| path.display().to_string());
+                format!("Cannot use workspace {name}: {error}")
+            }
+            Err(reset) => reset.to_string(),
+        });
+    }
     configured(match &origin {
         None => StageStatus::Failed,
         Some(SettingsOrigin::Quarantined { .. } | SettingsOrigin::ReadOnlyOtherSchema { .. }) => {
             StageStatus::Partial
         }
+        Some(_) if notice.is_some() => StageStatus::Partial,
         Some(SettingsOrigin::Created | SettingsOrigin::Stored) => StageStatus::Ready,
     });
 

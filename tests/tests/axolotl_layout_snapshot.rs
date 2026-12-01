@@ -38,8 +38,24 @@ async fn axolotl_paths_and_placement_stay_stable() {
     }
     record_placement(&mut rows, &standalone).await;
     rows.sort();
-    let expected = include_str!("axolotl_layout_snapshot/expected.txt");
-    assert_eq!(rows, expected.lines().collect::<Vec<_>>());
+    assert_eq!(rows, expected_rows());
+}
+
+fn expected_rows() -> Vec<&'static str> {
+    // GPUI already enables serde_json's insertion order in desktop builds.
+    let preserves_order = serde_json::json!({"z": 0, "a": 0})
+        .as_object()
+        .is_some_and(|object| object.keys().next().is_some_and(|key| key == "z"));
+    let desktop = include_str!("axolotl_layout_snapshot/forge-desktop.txt").trim_end();
+    include_str!("axolotl_layout_snapshot/expected.txt")
+        .lines()
+        .map(|row| {
+            if preserves_order && row.starts_with("forge-provider/document ") {
+                return desktop;
+            }
+            row
+        })
+        .collect()
 }
 
 fn tree_paths(rows: &mut Vec<String>, name: &str, game: &GameDir) {
