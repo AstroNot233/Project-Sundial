@@ -176,3 +176,40 @@ fn an_incomplete_project_replacement_leaves_its_previous_icon() {
         PNG
     );
 }
+
+#[test]
+fn project_replacement_without_icon_bytes_preserves_the_cached_icon() {
+    let directory = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(directory.path()).unwrap();
+    let index = ContentIndex::new(&data);
+    let session = index.session().unwrap();
+    let mut project = ProjectRecord {
+        reference: ProjectRef::new(Platform::Modrinth, "example"),
+        slug: "example".into(),
+        name: "Example".into(),
+        authors: vec![],
+        icon_url: Some(URL.into()),
+        latest: None,
+    };
+    let projects = [project.reference.clone()];
+    session
+        .replace_project(
+            &project,
+            &[],
+            &[],
+            Some(PreparedIcon::from_bytes(PNG.to_vec())),
+        )
+        .unwrap();
+    let cached = session.project_icons(&projects).unwrap();
+    project.icon_url = Some("https://example.invalid/new.png".into());
+    session.replace_project(&project, &[], &[], None).unwrap();
+    assert_eq!(session.project_icons(&projects).unwrap(), cached);
+    let needed = session
+        .icon_needs(&[(project.reference.clone(), project.icon_url.clone().unwrap())])
+        .unwrap();
+    assert!(needed.contains(&project.reference));
+    project.icon_url = None;
+    session.replace_project(&project, &[], &[], None).unwrap();
+    assert!(session.project_icons(&projects).unwrap().is_empty());
+    assert!(!cached[&project.reference].exists());
+}

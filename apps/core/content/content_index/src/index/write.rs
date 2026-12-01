@@ -20,6 +20,7 @@ struct Records<'a> {
 }
 
 impl IndexSession<'_> {
+    /// Project metadata can advance while its icon source is temporarily unavailable.
     pub fn replace_project(
         &self,
         project: &ProjectRecord,
@@ -51,6 +52,9 @@ impl IndexSession<'_> {
     ) -> Result<(), IndexError> {
         if let Some((url, icon)) = project.icon_url.as_deref().zip(icon) {
             return icons::commit(connection, self.icons(), &project.reference, url, icon, now);
+        }
+        if project.icon_url.is_some() {
+            return Ok(());
         }
         connection
             .prepare_cached("DELETE FROM project_icon WHERE project_ref = ?1")?

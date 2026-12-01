@@ -48,7 +48,7 @@ pub async fn refresh_with_ports(
         result = fetched => result?,
     };
     let icon = match record.icon_url.as_deref() {
-        Some(url) => Some(icons::fetch(icons, url, stop).await.ok()?),
+        Some(url) => icons::fetch(icons, url, stop).await.ok(),
         None => None,
     };
     if stop.is_cancelled() {
