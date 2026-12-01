@@ -1,9 +1,45 @@
 use std::io::{self, Read};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use super::WorkerKind;
 
 const MAX_LINE_BYTES: usize = 8 * 1024;
 const READ_BUFFER_BYTES: usize = 1024;
+
+pub(super) struct Drain {
+    done: Mutex<bool>,
+    finished: Condvar,
+}
+
+impl Drain {
+    pub(super) fn spawn(
+        stderr: impl Read + Send + 'static,
+        kind: WorkerKind,
+        pid: u32,
+    ) -> Arc<Self> {
+        let drain = Arc::new(Self {
+            done: Mutex::new(false),
+            finished: Condvar::new(),
+        });
+        let finished = Arc::clone(&drain);
+        std::thread::spawn(move || {
+            forward(stderr, kind, pid);
+            *finished.done.lock().expect("worker diagnostics") = true;
+            finished.finished.notify_all();
+        });
+        drain
+    }
+
+    pub(super) fn wait(&self, timeout: Duration) -> bool {
+        let done = self.done.lock().expect("worker diagnostics");
+        let (done, _) = self
+            .finished
+            .wait_timeout_while(done, timeout, |done| !*done)
+            .expect("wait for worker diagnostics");
+        *done
+    }
+}
 
 pub(super) fn forward(mut stderr: impl Read, kind: WorkerKind, pid: u32) {
     if let Err(error) = read_lines(&mut stderr, |line, truncated| {

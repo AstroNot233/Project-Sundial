@@ -150,6 +150,10 @@ network, storage, request dispatch and other linked library code reach the
 worker file. The host executable does not install a second sink for the same
 process. Worker output is file-only when file logging is enabled; stderr is
 reserved for bounded diagnostics that the host forwards into its own log.
+When worker file logging is disabled, its handoff variables are missing, or
+the file sink cannot start, the worker installs a WARN-and-above, plain-text,
+ANSI-free stderr subscriber. Ordinary worker info and debug records therefore
+never become host warnings. A worker logging setup failure remains non-fatal.
 Worker modules and filename kinds are:
 
 | Worker library | Module directory | File prefix |
@@ -187,6 +191,9 @@ The host reads each worker's stderr through a bounded line parser. Non-empty
 diagnostics are emitted as `axlauncher_worker::stderr` warnings with
 `worker_kind` and `worker_pid`, so an unavailable sink or later file failure is
 visible in the desktop log even though worker stdout remains protocol-only.
+After a worker process exits, the host waits up to one second for that reader
+to drain before marking the worker reaped. A reader blocked by an inherited
+pipe cannot hold desktop shutdown open indefinitely.
 
 `FileSinkHandle::flush(timeout)` drains previously queued records and reports
 whether they were written. It returns false on timeout or I/O failure since

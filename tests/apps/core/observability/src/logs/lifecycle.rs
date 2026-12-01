@@ -35,6 +35,45 @@ fn file_logging_disable_switch_creates_no_files() {
 }
 
 #[test]
+fn disabled_worker_logging_keeps_stderr_to_warn_and_error() {
+    let root = tempfile::tempdir().unwrap();
+    let output = run_probe(
+        "worker_disabled",
+        root.path(),
+        &[("AXLAUNCHER_LOG_FILE", "off")],
+    );
+    assert_success(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("worker warn probe"));
+    assert!(!stderr.contains("worker info probe"));
+    assert!(!stderr.contains("\u{1b}["));
+    assert!(log_files(root.path()).is_empty());
+}
+
+#[test]
+fn worker_handoff_fallback_uses_bounded_stderr_diagnostics() {
+    let root = tempfile::tempdir().unwrap();
+    let output = run_probe("worker_diagnostics", root.path(), &[]);
+    assert_success(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("worker warn probe"));
+    assert!(!stderr.contains("worker info probe"));
+    assert!(log_files(root.path()).is_empty());
+}
+
+#[test]
+fn worker_file_failure_degrades_to_bounded_stderr_diagnostics() {
+    let root = tempfile::tempdir().unwrap();
+    let output = run_probe("worker_file_failure", root.path(), &[]);
+    assert_success(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("file logging unavailable: invalid worker kind"));
+    assert!(stderr.contains("worker warn probe"));
+    assert!(!stderr.contains("worker info probe"));
+    assert!(log_files(root.path()).is_empty());
+}
+
+#[test]
 fn file_level_override_narrows_the_sink_without_changing_the_filter() {
     let root = tempfile::tempdir().unwrap();
     let output = run_probe(
@@ -86,6 +125,9 @@ fn file_logging_probe_child() {
         "level" => level_probe(&root),
         "json" => json_probe(&root),
         "panic" => panic_probe(&root),
+        "worker_disabled" => worker_disabled_probe(&root),
+        "worker_diagnostics" => worker_diagnostics_probe(),
+        "worker_file_failure" => worker_file_failure_probe(&root),
         other => panic!("unknown probe mode {other}"),
     }
 }
@@ -116,6 +158,29 @@ fn panic_probe(root: &Path) {
     init_main_from_environment(root).unwrap();
     tracing::info!(target: "axlauncher_core::logging_probe", "before panic");
     panic!("panic flush probe");
+}
+
+fn worker_disabled_probe(root: &Path) {
+    init_worker_from_environment(root, "app", "downloads").unwrap();
+    worker_diagnostic_records();
+    assert!(shutdown().is_none());
+}
+
+fn worker_diagnostics_probe() {
+    init_worker_diagnostics_from_environment().unwrap();
+    worker_diagnostic_records();
+    assert!(shutdown().is_none());
+}
+
+fn worker_file_failure_probe(root: &Path) {
+    init_worker_from_environment(root, "app", "Bad Kind").unwrap();
+    worker_diagnostic_records();
+    assert!(shutdown().is_none());
+}
+
+fn worker_diagnostic_records() {
+    tracing::info!(target: "axlauncher_worker::logging_probe", "worker info probe");
+    tracing::warn!(target: "axlauncher_worker::logging_probe", "worker warn probe");
 }
 
 fn run_probe(mode: &str, root: &Path, environment: &[(&str, &str)]) -> Output {

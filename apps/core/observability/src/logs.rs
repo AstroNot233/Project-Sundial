@@ -30,6 +30,8 @@ const DEFAULT_PANIC_FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
 pub enum LogOutput {
     #[default]
     Stderr,
+    /// Worker diagnostics reserved for the host's bounded stderr forwarder.
+    WorkerDiagnostics,
     File(FileSinkConfig),
     StderrAndFile(FileSinkConfig),
 }
@@ -86,6 +88,8 @@ impl LogConfig {
         sink.level = file_level_from_environment();
         if file_logging_enabled() {
             self.output = file_output(sink, file_only);
+        } else if file_only {
+            use_worker_diagnostics(&mut self);
         }
         self
     }
@@ -97,6 +101,12 @@ fn file_output(sink: FileSinkConfig, file_only: bool) -> LogOutput {
     } else {
         LogOutput::StderrAndFile(sink)
     }
+}
+
+fn use_worker_diagnostics(config: &mut LogConfig) {
+    config.output = LogOutput::WorkerDiagnostics;
+    config.format = LogFormat::Text;
+    config.ansi = false;
 }
 
 fn format_from_environment() -> LogFormat {
@@ -151,6 +161,13 @@ pub fn init(config: LogConfig) -> Result<(), LogInitError> {
 
 pub fn init_from_environment() -> Result<(), LogInitError> {
     init(LogConfig::from_environment())
+}
+
+/// Installs the bounded stderr subscriber used when worker handoff is unavailable.
+pub fn init_worker_diagnostics_from_environment() -> Result<(), LogInitError> {
+    let mut config = LogConfig::from_environment();
+    use_worker_diagnostics(&mut config);
+    init(config)
 }
 
 /// Starts the desktop sink under an already-resolved launcher logs root.
@@ -218,17 +235,23 @@ fn parse_file_level(value: &str) -> Option<LevelFilter> {
     }
 }
 
-fn install(config: LogConfig) -> Result<InstalledLogging, String> {
+fn install(mut config: LogConfig) -> Result<InstalledLogging, String> {
     let filter = EnvFilter::try_new(&config.filter).unwrap_or_else(|_| EnvFilter::new("warn"));
     let (reload_layer, reload_handle) = reload::Layer::<EnvFilter, Registry>::new(filter);
-    let (file_layer, file_handle) = build_file_layer_or_degrade(&config.output)?;
+    let (file_layer, file_handle) = build_file_layer_or_degrade(&mut config)?;
     let uses_stderr = !matches!(config.output, LogOutput::File(_));
+    let console_filter = if matches!(config.output, LogOutput::WorkerDiagnostics) {
+        LevelFilter::WARN
+    } else {
+        LevelFilter::TRACE
+    };
     let result = match config.format {
         LogFormat::Text => {
             let console = uses_stderr.then(|| {
                 tracing_fmt::layer()
                     .with_ansi(config.ansi)
                     .with_writer(std::io::stderr)
+                    .with_filter(console_filter)
             });
             tracing_subscriber::registry()
                 .with(reload_layer)
@@ -242,6 +265,7 @@ fn install(config: LogConfig) -> Result<InstalledLogging, String> {
                     .with_ansi(config.ansi)
                     .with_writer(std::io::stderr)
                     .json()
+                    .with_filter(console_filter)
             });
             tracing_subscriber::registry()
                 .with(reload_layer)
@@ -271,7 +295,7 @@ fn build_file_layer(
     output: &LogOutput,
 ) -> Result<(Option<FileSinkLayer>, Option<FileSinkHandle>), String> {
     let sink = match output {
-        LogOutput::Stderr => return Ok((None, None)),
+        LogOutput::Stderr | LogOutput::WorkerDiagnostics => return Ok((None, None)),
         LogOutput::File(sink) | LogOutput::StderrAndFile(sink) => sink,
     };
     let (layer, handle) =
@@ -280,17 +304,20 @@ fn build_file_layer(
 }
 
 fn build_file_layer_or_degrade(
-    output: &LogOutput,
+    config: &mut LogConfig,
 ) -> Result<(Option<FileSinkLayer>, Option<FileSinkHandle>), String> {
-    match build_file_layer(output) {
+    match build_file_layer(&config.output) {
         Ok(parts) => Ok(parts),
-        Err(error) => match output {
-            LogOutput::StderrAndFile(_) => {
-                eprintln!("axlauncher file logging unavailable: {error}");
-                Ok((None, None))
-            }
-            _ => Err(error),
-        },
+        Err(error) if matches!(config.output, LogOutput::StderrAndFile(_)) => {
+            eprintln!("axlauncher file logging unavailable: {error}");
+            Ok((None, None))
+        }
+        Err(error) if matches!(config.output, LogOutput::File(_)) => {
+            eprintln!("axlauncher file logging unavailable: {error}");
+            use_worker_diagnostics(config);
+            Ok((None, None))
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -307,7 +334,10 @@ fn existing_subscriber_result(
     config: &LogConfig,
     reload: reload::Handle<EnvFilter, Registry>,
 ) -> Result<InstalledLogging, String> {
-    if matches!(config.output, LogOutput::Stderr) {
+    if matches!(
+        config.output,
+        LogOutput::Stderr | LogOutput::WorkerDiagnostics
+    ) {
         return Ok(InstalledLogging {
             reload,
             file: Mutex::new(None),

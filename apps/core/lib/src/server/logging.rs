@@ -13,18 +13,18 @@ pub(crate) struct WorkerLogging {
 impl WorkerLogging {
     pub(crate) fn start() -> Self {
         let Some(directory) = std::env::var_os(LOG_ROOT_VARIABLE).map(PathBuf::from) else {
-            return unavailable(&format!("{LOG_ROOT_VARIABLE} is not set"));
+            return unavailable_with_diagnostics(&format!("{LOG_ROOT_VARIABLE} is not set"));
         };
         let Some(kind) = std::env::var(LOG_KIND_VARIABLE).ok() else {
-            return unavailable(&format!("{LOG_KIND_VARIABLE} is not set"));
+            return unavailable_with_diagnostics(&format!("{LOG_KIND_VARIABLE} is not set"));
         };
         let Some(module) = module_for_kind(&kind) else {
-            return unavailable(&format!("unknown worker log kind {kind:?}"));
+            return unavailable_with_diagnostics(&format!("unknown worker log kind {kind:?}"));
         };
         if let Err(error) =
             axlauncher_observability::init_worker_from_environment(directory, module, &kind)
         {
-            return unavailable(&error.to_string());
+            return unavailable_with_diagnostics(&error.to_string());
         }
         tracing::info!(
             target: "axlauncher_worker::logging",
@@ -54,7 +54,10 @@ impl Drop for WorkerLogging {
     }
 }
 
-fn unavailable(reason: &str) -> WorkerLogging {
+fn unavailable_with_diagnostics(reason: &str) -> WorkerLogging {
+    if let Err(error) = axlauncher_observability::init_worker_diagnostics_from_environment() {
+        eprintln!("axlauncher worker diagnostics unavailable: {error}");
+    }
     eprintln!("axlauncher file logging unavailable for this worker: {reason}");
     WorkerLogging {
         active: false,

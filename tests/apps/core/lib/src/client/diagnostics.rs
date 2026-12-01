@@ -1,4 +1,7 @@
 use std::io::Cursor;
+use std::io::{self, Read};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use super::*;
 
@@ -32,4 +35,24 @@ fn bounded_reader_truncates_one_long_line_and_resumes_at_the_next_newline() {
     .unwrap();
 
     assert_eq!(lines, vec![(MAX_LINE_BYTES, true), (4, false)]);
+}
+
+#[test]
+fn drain_wait_is_bounded_and_observes_late_completion() {
+    struct BlockingReader(mpsc::Receiver<()>);
+
+    impl Read for BlockingReader {
+        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+            self.0
+                .recv()
+                .map_err(|error| io::Error::other(format!("blocked reader released: {error}")))?;
+            Ok(0)
+        }
+    }
+
+    let (release, blocked) = mpsc::channel();
+    let drain = Drain::spawn(BlockingReader(blocked), WorkerKind::Downloads, 7);
+    assert!(!drain.wait(Duration::from_millis(20)));
+    release.send(()).unwrap();
+    assert!(drain.wait(Duration::from_secs(1)));
 }

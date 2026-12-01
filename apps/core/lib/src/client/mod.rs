@@ -292,6 +292,7 @@ struct Running<Reply> {
     reaped: Mutex<Option<Result<(), String>>>,
     exited: watch::Sender<bool>,
     finished: std::sync::Condvar,
+    diagnostics: Arc<diagnostics::Drain>,
 }
 
 struct State<Reply> {
@@ -331,6 +332,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
             reaped: Mutex::new(None),
             exited: watch::Sender::new(false),
             finished: std::sync::Condvar::new(),
+            diagnostics: diagnostics::Drain::spawn(diagnostics, slot.kind, pid),
             state: Mutex::new(State {
                 requests: HashMap::new(),
                 abandoned: Vec::new(),
@@ -342,7 +344,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
             }),
         });
         running.observe(|machine| machine.spawned(pid));
-        std::thread::spawn(move || diagnostics::forward(diagnostics, slot.kind, pid));
         let (ready, handshake) = mpsc::sync_channel(1);
         let reader = Arc::clone(&running);
         std::thread::spawn(move || reader.read_process(output, ready, setup));
