@@ -53,6 +53,10 @@ impl Document {
 pub enum ManagedFile<'name> {
     SettingsQuarantine,
     InstanceContentCache,
+    InstanceContentStaging,
+    ReplacedContent {
+        file_name: &'name str,
+    },
     ContentIcon {
         digest: &'name str,
         extension: &'name str,
@@ -68,6 +72,8 @@ impl ManagedFile<'_> {
         match self {
             Self::SettingsQuarantine => directory.join("settings.json.invalid"),
             Self::InstanceContentCache => directory.join(".axlcache"),
+            Self::InstanceContentStaging => directory.join(".axl-staging"),
+            Self::ReplacedContent { file_name } => directory.join(format!("{file_name}.axl-old")),
             Self::ContentIcon { digest, extension } => {
                 directory.join(format!("{digest}.{extension}"))
             }
@@ -78,3 +84,7 @@ impl ManagedFile<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/storage/layout/src/documents.rs"]
+mod tests;

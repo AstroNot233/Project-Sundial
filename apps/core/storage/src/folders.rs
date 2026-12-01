@@ -3,8 +3,8 @@
 
 //! Desktop file manager and recycle bin integration.
 
-use std::io;
 use std::path::Path;
+use std::{fs, io};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -23,7 +23,47 @@ pub fn open_folder(directory: &Path) -> io::Result<()> {
 
 /// Moves a directory to the recycle bin, or removes it if recycling is unsupported.
 pub fn remove_folder(directory: &Path) -> io::Result<FolderRemoval> {
-    finish_removal(directory, recycle(directory))
+    finish_removal(directory, recycle(directory, true))
+}
+
+/// Moves a regular file to the recycle bin if the platform supports it.
+pub fn recycle_file(path: &Path) -> io::Result<()> {
+    recycle_regular_file(path, |path| recycle(path, false))
+}
+
+fn recycle_regular_file(
+    path: &Path,
+    recycle: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_file() || is_reparse_point(&metadata) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    recycle(path)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_: &fs::Metadata) -> bool {
+    false
+}
+
+/// Permanently unlinks a single file.
+pub fn remove_file_permanently(path: &Path) -> io::Result<()> {
+    fs::remove_file(path).map_err(classify_file_removal)
+}
+
+fn classify_file_removal(error: io::Error) -> io::Error {
+    if cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)) {
+        return io::Error::new(io::ErrorKind::ResourceBusy, error);
+    }
+    error
 }
 
 fn finish_removal(directory: &Path, recycling: io::Result<()>) -> io::Result<FolderRemoval> {
@@ -38,14 +78,37 @@ fn finish_removal(directory: &Path, recycling: io::Result<()>) -> io::Result<Fol
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn recycle(directory: &Path) -> io::Result<()> {
-    trash::delete(directory).map_err(|error| {
-        if recycle_unavailable(&error, directory) {
-            io::Error::new(io::ErrorKind::Unsupported, error)
-        } else {
-            io::Error::other(error)
+fn recycle(path: &Path, _: bool) -> io::Result<()> {
+    trash::delete(path).map_err(|error| recycle_error(error, path))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn recycle_error(error: trash::Error, path: &Path) -> io::Error {
+    let kind = if recycle_unavailable(&error, path) {
+        io::ErrorKind::Unsupported
+    } else if recycle_busy(&error) {
+        io::ErrorKind::ResourceBusy
+    } else {
+        io::ErrorKind::Other
+    };
+    io::Error::new(kind, error)
+}
+
+#[cfg(windows)]
+fn recycle_busy(error: &trash::Error) -> bool {
+    use windows_sys::Win32::UI::Shell::COPYENGINE_E_SHARING_VIOLATION_SRC;
+    matches!(
+        error,
+        trash::Error::Os {
+            code: COPYENGINE_E_SHARING_VIOLATION_SRC,
+            ..
         }
-    })
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn recycle_busy(_: &trash::Error) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -87,7 +150,7 @@ fn recycle_unavailable(error: &trash::Error, directory: &Path) -> bool {
 use macos::recycle;
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn recycle(_: &Path) -> io::Result<()> {
+fn recycle(_: &Path, _: bool) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 

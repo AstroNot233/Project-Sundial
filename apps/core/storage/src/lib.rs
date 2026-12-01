@@ -17,7 +17,9 @@ pub use credentials::{CURSEFORGE_API_KEY, SystemCredentials, sanitize_child_envi
 mod device_user;
 pub use device_user::DeviceUserId;
 mod folders;
-pub use folders::{FolderRemoval, open_folder, remove_folder};
+pub use folders::{
+    FolderRemoval, open_folder, recycle_file, remove_file_permanently, remove_folder,
+};
 mod instance_folders;
 pub use instance_folders::{
     instance_move_is_active, is_reserved_instance_directory, move_instance_folder,
