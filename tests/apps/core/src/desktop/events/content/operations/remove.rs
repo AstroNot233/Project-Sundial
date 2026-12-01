@@ -25,6 +25,30 @@ use crate::desktop::events::{DesktopEvents, DesktopLifecycle};
 const FIRST: &str = "mods/example.jar";
 const SECOND: &str = "mods/another.jar";
 
+#[test]
+fn revealing_requires_a_current_indexed_regular_mod() {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let instance = fixture(&data);
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let content = DesktopContent::new(data, &lifecycle.events());
+    assert!(content.entry_path(&instance, FIRST).is_err());
+    selections(&instance);
+    let file = content.entry_path(&instance, FIRST).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"abc");
+    assert_eq!(
+        file.parent(),
+        Some(content.mods_path(&instance).unwrap().as_path())
+    );
+    assert!(
+        content
+            .entry_path(&instance, "mods/../example.jar")
+            .is_err()
+    );
+    fs::remove_file(file).unwrap();
+    assert!(content.entry_path(&instance, FIRST).is_err());
+}
+
 fn selections(instance: &ContentInstance) -> Vec<ContentSelection> {
     let mods = ManagedFile::InstanceMods.path(instance.directory());
     fs::write(mods.join("another.jar"), b"def").unwrap();

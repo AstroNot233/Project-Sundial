@@ -74,6 +74,14 @@ impl RootView {
         let panel = cx.new(|cx| super::instances::ContentIndexDebug::new(events, window, cx));
         cx.subscribe_in(&panel, window, Self::open_content_project)
             .detach();
+        cx.subscribe(
+            &panel,
+            |view, _, feedback: &super::instances::ContentFeedback, cx| {
+                view.activity.success(feedback.0.clone());
+                cx.notify();
+            },
+        )
+        .detach();
         panel
     }
 

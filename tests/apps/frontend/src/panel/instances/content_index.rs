@@ -78,6 +78,50 @@ fn newer_samples_schedule_a_reload_and_discard_older_results() {
 
 #[test]
 #[cfg(debug_assertions)]
+fn binding_prunes_selection_and_busy_states_disable_mutations() {
+    use axlauncher_core::desktop::events::DesktopLifecycle;
+    use axlauncher_ui::{WindowOptions, kit};
+    use gpui::TestAppContext;
+
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let app = TestAppContext::single();
+    let (_, panel) = app.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| populated(lifecycle.events(), window, cx))
+        })
+        .unwrap()
+    });
+    app.update(|cx| panel.update(cx, verify_selection));
+    app.quit();
+}
+
+#[cfg(debug_assertions)]
+fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentIndexDebug>) {
+    assert!(!panel.mutation_disabled());
+    panel.select_all(true, cx);
+    assert_eq!(panel.selected.len(), 49);
+    let list = ContentList {
+        entries: vec![fixture_row(1)],
+        refresh: None,
+        revision: 1,
+    };
+    let generation = panel.revision.request(1).unwrap();
+    panel.apply_list(generation, Ok(list), cx);
+    assert_eq!(panel.selected.len(), 1);
+    assert!(panel.selected.contains("mods/example-1.jar"));
+    panel.files_busy = true;
+    assert!(panel.mutation_disabled());
+    panel.files_busy = false;
+    panel.working = true;
+    assert!(panel.mutation_disabled());
+    panel.working = false;
+    panel.select_all(false, cx);
+    assert!(panel.selected.is_empty());
+}
+
+#[test]
+#[cfg(debug_assertions)]
 fn populated_table_leaves_room_for_the_toolbar_and_spans_the_header() {
     use axlauncher_core::desktop::events::DesktopLifecycle;
     use axlauncher_ui::{WindowOptions, kit, px, size};
@@ -219,7 +263,7 @@ fn populated(
     let choices = profile::discover(profiles)
         .instances
         .iter()
-        .map(Choice::from_entry)
+        .map(|entry| Choice::from_entry(entry, false))
         .collect();
     view.set_inventory(Some(data), choices, window, cx);
     assert!(view.scope.is_some());

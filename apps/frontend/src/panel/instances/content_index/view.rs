@@ -1,34 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::Arc;
-use std::{path::Path, rc::Rc};
+use std::{rc::Rc, sync::Arc};
 
 use axlauncher_core::desktop::content::{
-    ContentEntry, ContentStage, ContentState, Platform, ProjectRef, RefreshError, RefreshMode,
-    RefreshOutcome, RemoteCoverage, UpdateState,
+    ContentStage, RefreshError, RefreshMode, RefreshOutcome, RemoteCoverage,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Axis, Button, ButtonVariants, Context, Disableable, ElementId,
-    GroupBox, IntoElement, Label, ListSizingBehavior, ObjectFit, Render, ScrollableMask, Scrollbar,
-    ScrollbarMode, Select, SharedString, Sizable, Window, div, h_flex, img, rems, uniform_list,
-    v_flex,
+    ActiveTheme, AnyElement, App, Axis, Button, ButtonVariants, Checkbox, Context, Disableable,
+    GroupBox, IntoElement, Label, ListSizingBehavior, Render, ScrollableMask, Scrollbar,
+    ScrollbarMode, Select, Sizable, Window, div, h_flex, rems, uniform_list, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
 
 use super::{ContentIndexDebug, OpenContentProject, PanelError};
 
-const COLUMNS: [(&str, f32); 7] = [
-    ("content-index.path", 2.0),
-    ("content-index.state", 1.15),
-    ("content-index.project", 1.4),
-    ("content-index.authors", 1.2),
-    ("content-index.installed", 0.95),
-    ("content-index.latest", 0.95),
-    ("content-index.update", 1.15),
-];
+mod rows;
+use rows::{COLUMNS, RowAction, RowHandler, cell, checkbox_slot, row};
 
 impl Render for ContentIndexDebug {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
@@ -43,6 +33,7 @@ impl Render for ContentIndexDebug {
                 v_flex()
                     .gap_3()
                     .child(self.toolbar(cx))
+                    .child(self.management_toolbar(cx))
                     .child(div().flex_shrink_0().child(self.status(cx)))
                     .children(self.table(cx)),
             )
@@ -56,6 +47,7 @@ impl ContentIndexDebug {
             .debug_selector(|| "content-index-toolbar".into())
             .flex_shrink_0()
             .gap_2()
+            .flex_wrap()
             .child(Label::new(label).text_sm())
             .child(
                 Select::new(&self.picker)
@@ -69,7 +61,7 @@ impl ContentIndexDebug {
                 Button::new("content-index-refresh")
                     .label(tr(cx, "content-index.refresh"))
                     .small()
-                    .disabled(self.disabled() || self.active.is_some())
+                    .disabled(self.disabled() || self.active.is_some() || self.working)
                     .on_click(
                         cx.listener(|panel, _, _, cx| panel.refresh(RefreshMode::Normal, cx)),
                     ),
@@ -79,9 +71,59 @@ impl ContentIndexDebug {
                     .label(tr(cx, "content-index.revalidate"))
                     .outline()
                     .small()
-                    .disabled(self.disabled() || self.active.is_some())
+                    .disabled(self.disabled() || self.active.is_some() || self.working)
                     .on_click(
                         cx.listener(|panel, _, _, cx| panel.refresh(RefreshMode::Revalidate, cx)),
+                    ),
+            )
+    }
+
+    fn management_toolbar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+        let blocked = self.mutation_disabled();
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .flex_shrink_0()
+            .child(
+                Button::new("content-index-delete-selected")
+                    .small()
+                    .outline()
+                    .label(tr(cx, "content-index.delete-selected"))
+                    .disabled(blocked || self.selected.is_empty())
+                    .on_click(
+                        cx.listener(|panel, _, window, cx| panel.confirm_removal(window, cx)),
+                    ),
+            )
+            .child(
+                Button::new("content-index-upgrade-selected")
+                    .small()
+                    .outline()
+                    .label(tr(cx, "content-index.upgrade-selected"))
+                    .disabled(blocked || !self.has_upgrades(true))
+                    .on_click(
+                        cx.listener(|panel, _, window, cx| panel.confirm_upgrade(true, window, cx)),
+                    ),
+            )
+            .child(
+                Button::new("content-index-upgrade-all")
+                    .small()
+                    .outline()
+                    .label(tr(cx, "content-index.upgrade-all"))
+                    .disabled(blocked || !self.has_upgrades(false))
+                    .on_click(
+                        cx.listener(|panel, _, window, cx| {
+                            panel.confirm_upgrade(false, window, cx)
+                        }),
+                    ),
+            )
+            .child(
+                Button::new("content-index-reveal-selected")
+                    .small()
+                    .ghost()
+                    .label(tr(cx, "content-index.reveal"))
+                    .disabled(self.selected.is_empty())
+                    .on_click(
+                        cx.listener(|panel, _, window, cx| panel.reveal_selection(window, cx)),
                     ),
             )
     }
@@ -96,6 +138,12 @@ impl ContentIndexDebug {
     }
 
     fn status_text(&self, cx: &App) -> String {
+        if self.working {
+            return tr(cx, "content-index.working").into();
+        }
+        if self.files_busy {
+            return tr(cx, "content-index.files-busy").into();
+        }
         if let Some(progress) = self.progress {
             return interpolate(
                 tr(cx, "content-index.progress"),
@@ -125,26 +173,11 @@ impl ContentIndexDebug {
         )
     }
 
-    fn table(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
+    fn table(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
         if self.entries.is_empty() {
             return None;
         }
-        let entries = Arc::clone(&self.entries);
-        let panel = cx.weak_entity();
-        let open: Rc<OpenProject> = Rc::new(move |project, cx| {
-            let _ = panel.update(cx, |_, cx| cx.emit(OpenContentProject(project)));
-        });
-        let rows = uniform_list("content-index-rows", entries.len(), move |range, _, cx| {
-            entries[range]
-                .iter()
-                .map(|entry| row(entry, &open, cx))
-                .collect()
-        })
-        .with_sizing_behavior(ListSizingBehavior::Auto)
-        .track_scroll(&self.table_scroll)
-        .w_full()
-        .flex_shrink_0()
-        .h(rems((self.entries.len().min(8) as f32) * 2.0));
+        let rows = self.rows(cx);
         let viewport = div()
             .relative()
             .flex_shrink_0()
@@ -174,28 +207,68 @@ impl ContentIndexDebug {
                 .border_color(cx.theme().border)
                 .rounded_md()
                 .overflow_hidden()
-                .child(table_header(cx))
+                .child(self.table_header(cx))
                 .child(viewport)
                 .into_any_element(),
         )
     }
-}
 
-fn table_header(cx: &App) -> impl IntoElement + use<> {
-    h_flex()
-        .debug_selector(|| "content-index-header".into())
-        .w_full()
-        .h_7()
-        .flex_shrink_0()
-        .gap_2()
-        .pl_2()
-        .pr_4()
-        .bg(cx.theme().muted)
-        .children(
-            COLUMNS
+    fn rows(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let entries = Arc::clone(&self.entries);
+        let selected = self.selected.clone();
+        let panel = cx.weak_entity();
+        let action: Rc<RowHandler> = Rc::new(move |action, window, cx| {
+            let _ = panel.update(cx, |panel, cx| panel.row_action(action, window, cx));
+        });
+        let disabled = self.mutation_disabled();
+        uniform_list("content-index-rows", entries.len(), move |range, _, cx| {
+            entries[range]
                 .iter()
-                .map(|(key, weight)| cell(tr(cx, key), *weight)),
-        )
+                .map(|entry| row(entry, &selected, disabled, &action, cx))
+                .collect()
+        })
+        .with_sizing_behavior(ListSizingBehavior::Auto)
+        .track_scroll(&self.table_scroll)
+        .w_full()
+        .flex_shrink_0()
+        .h(rems((self.entries.len().min(8) as f32) * 2.0))
+    }
+
+    fn table_header(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+        let all = self.selected.len() == self.entries.len();
+        let checkbox = Checkbox::new("content-index-select-all")
+            .small()
+            .accessibility_label(tr(cx, "content-index.select-all"))
+            .tooltip(tr(cx, "content-index.select-all"))
+            .checked(all)
+            .indeterminate(!all && !self.selected.is_empty())
+            .on_click(cx.listener(|panel, checked, _, cx| panel.select_all(*checked, cx)));
+        h_flex()
+            .debug_selector(|| "content-index-header".into())
+            .w_full()
+            .h_7()
+            .flex_shrink_0()
+            .gap_2()
+            .pl_2()
+            .pr_4()
+            .bg(cx.theme().muted)
+            .child(checkbox_slot(checkbox))
+            .children(
+                COLUMNS
+                    .iter()
+                    .map(|(key, weight)| cell(tr(cx, key), *weight)),
+            )
+            .child(div().w_7().flex_shrink_0())
+    }
+
+    fn row_action(&mut self, action: RowAction, window: &mut Window, cx: &mut Context<'_, Self>) {
+        match action {
+            RowAction::Open(project) => cx.emit(OpenContentProject(project)),
+            RowAction::Select(path, checked) => self.select_row(&path, checked, cx),
+            RowAction::Reveal(path) => self.reveal(Some(path), window, cx),
+            RowAction::Versions(path) => self.versions(&path, window, cx),
+        }
+    }
 }
 
 fn error_message(error: &PanelError) -> &'static str {
@@ -206,143 +279,6 @@ fn error_message(error: &PanelError) -> &'static str {
             "content-index.failed"
         }
         PanelError::List => "content-index.list-failed",
-    }
-}
-
-fn cell(text: impl Into<SharedString>, weight: f32) -> impl IntoElement {
-    let text = text.into();
-    div()
-        .debug_selector(|| format!("content-index-cell:{text}"))
-        .flex_basis(rems(0.0))
-        .flex_grow(weight)
-        .min_w_0()
-        .truncate()
-        .text_xs()
-        .child(text)
-}
-
-type OpenProject = dyn Fn(ProjectRef, &mut App);
-
-fn row(entry: &ContentEntry, open: &Rc<OpenProject>, cx: &App) -> impl IntoElement + use<> {
-    let details = entry.catalog_details();
-    let columns = [
-        entry.relative_path.clone(),
-        entry_state(entry, cx),
-        details.project_name.unwrap_or("—").to_owned(),
-        authors(details.authors, cx),
-        details.installed.unwrap_or("—").to_owned(),
-        details.latest.unwrap_or("—").to_owned(),
-        update(details.update, cx),
-    ];
-    h_flex()
-        .debug_selector(|| format!("content-index-row:{}", entry.relative_path))
-        .id(ElementId::Name(
-            format!("content-index-row:{}", entry.relative_path).into(),
-        ))
-        .w_full()
-        .h_8()
-        .gap_2()
-        .pl_2()
-        .pr_4()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .children(columns.into_iter().zip(COLUMNS).enumerate().map(
-            |(index, (value, (_, width)))| {
-                if index == 2 {
-                    return project_cell(details.icon, details.project, value, width, open)
-                        .into_any_element();
-                }
-                cell(value, width).into_any_element()
-            },
-        ))
-}
-
-fn authors(names: &[String], cx: &App) -> String {
-    if names.is_empty() {
-        return "—".into();
-    }
-    names.join(tr(cx, "discover.list-separator"))
-}
-
-fn project_cell(
-    path: Option<&Path>,
-    project: Option<&ProjectRef>,
-    name: String,
-    width: f32,
-    open: &Rc<OpenProject>,
-) -> impl IntoElement + use<> {
-    let icon = div()
-        .size_4()
-        .flex_shrink_0()
-        .rounded_sm()
-        .overflow_hidden()
-        .children(path.map(|path| {
-            img(path.to_owned())
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-        }));
-    let label = match project {
-        Some(project) => {
-            open_project_button(project.clone(), name, open.clone()).into_any_element()
-        }
-        None => cell(name, 1.0).into_any_element(),
-    };
-    h_flex()
-        .gap_1()
-        .flex_basis(rems(0.0))
-        .flex_grow(width)
-        .min_w_0()
-        .child(icon)
-        .child(label)
-}
-
-fn open_project_button(project: ProjectRef, name: String, open: Rc<OpenProject>) -> Button {
-    Button::new(ElementId::Name(
-        format!("content-index-project:{}", project.as_str()).into(),
-    ))
-    .ghost()
-    .small()
-    .min_w_0()
-    .max_w_full()
-    .overflow_hidden()
-    .child(cell(name, 1.0))
-    .on_click(move |_, _, cx| {
-        open(project.clone(), cx);
-    })
-}
-
-fn entry_state(entry: &ContentEntry, cx: &App) -> String {
-    let state = match entry.state {
-        ContentState::Unhashed => tr(cx, "content-index.unhashed"),
-        ContentState::Unresolved => tr(cx, "content-index.unresolved"),
-        ContentState::Unmatched => tr(cx, "content-index.unmatched"),
-        ContentState::Identified(Platform::Modrinth) => "Modrinth",
-        ContentState::Identified(Platform::CurseForge) => "CurseForge",
-    };
-    if entry.enabled {
-        state.into()
-    } else {
-        interpolate(tr(cx, "content-index.disabled"), &[("state", state)])
-    }
-}
-
-fn update(state: &UpdateState, cx: &App) -> String {
-    match state {
-        UpdateState::NotApplicable => "—".into(),
-        UpdateState::Unchecked => tr(cx, "content-index.unchecked").into(),
-        UpdateState::UpToDate { stale: false } => tr(cx, "content-index.up-to-date").into(),
-        UpdateState::UpToDate { stale: true } => tr(cx, "content-index.stale").into(),
-        UpdateState::Available {
-            version,
-            stale: true,
-        } => interpolate(
-            tr(cx, "content-index.stale-version"),
-            &[("version", &version.label)],
-        ),
-        UpdateState::Available {
-            version,
-            stale: false,
-        } => version.label.clone(),
     }
 }
 

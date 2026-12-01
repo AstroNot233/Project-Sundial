@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Cache, ContentIndex, Platform};
+use std::{io, path::PathBuf};
+
+use axlauncher_content_index::{Cache, ContentIndex, ContentPath, Platform};
 use axlauncher_instance_content::operations::{CandidateScope, VersionCandidate, candidates};
 use axlauncher_instance_content::targets::{self, GameTarget};
 use axlauncher_state::profile::{self, Game, Profile, ResourceKind};
@@ -23,6 +25,41 @@ pub struct ContentList {
 }
 
 impl DesktopContent {
+    /// The current location of an indexed mod, validated without catalog access.
+    pub fn entry_path(
+        &self,
+        instance: &ContentInstance,
+        relative_path: &str,
+    ) -> Result<PathBuf, ContentError> {
+        if !instance.belongs_to(&self.data) {
+            return Err(ContentError::InstanceChanged);
+        }
+        read_profile(instance)?;
+        let path = ContentPath::new(relative_path.to_owned()).map_err(io::Error::other)?;
+        if Cache::read(instance.directory())?.get(&path).is_none() {
+            return Err(io::Error::from(io::ErrorKind::NotFound).into());
+        }
+        self.content_location(instance, Some(relative_path))
+    }
+
+    /// The existing mods directory of the selected instance.
+    pub fn mods_path(&self, instance: &ContentInstance) -> Result<PathBuf, ContentError> {
+        self.content_location(instance, None)
+    }
+
+    fn content_location(
+        &self,
+        instance: &ContentInstance,
+        relative: Option<&str>,
+    ) -> Result<PathBuf, ContentError> {
+        profile::content_location(&self.data, instance.directory(), &instance.id, relative).map_err(
+            |error| match error {
+                profile::ContentFileError::InstanceChanged => ContentError::InstanceChanged,
+                error => ContentError::Io(io::Error::other(error)),
+            },
+        )
+    }
+
     /// Provider versions for the selected indexed file and instance target.
     pub async fn versions(
         &self,

@@ -98,6 +98,7 @@ impl RootView {
             }
         };
         self.instances.installing.insert(directory.to_owned());
+        self.sync_content_busy(cx);
         self.activity
             .info(format!("Installing {version} in {}", game_root.display()));
         self.set_installation(
@@ -222,6 +223,7 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         self.instances.installing.remove(directory);
+        self.sync_content_busy(cx);
         let installation = match terminal.outcome() {
             InstallOutcome::Ready => {
                 let version = terminal
@@ -439,6 +441,7 @@ impl RootView {
         self.activity.record_launch(directory, version, &launch);
         self.launches
             .insert(directory.to_path_buf(), (version.to_owned(), launch));
+        self.sync_content_busy(cx);
         cx.notify();
     }
 

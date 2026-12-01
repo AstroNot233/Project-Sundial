@@ -22,6 +22,9 @@ use crate::event_subscriptions::{PanelSubscriptions, subscribe_event};
 
 use super::RootView;
 
+mod actions;
+mod selection;
+mod versions;
 mod view;
 
 type Picker = Entity<SelectState<Vec<Choice>>>;
@@ -31,6 +34,8 @@ struct Choice {
     label: SharedString,
     directory: PathBuf,
     instance: ContentInstance,
+    files_busy: bool,
+    modpack: bool,
 }
 
 enum PanelError {
@@ -39,8 +44,10 @@ enum PanelError {
 }
 
 pub(in crate::panel) struct OpenContentProject(pub ProjectRef);
+pub(in crate::panel) struct ContentFeedback(pub String);
 
 impl EventEmitter<OpenContentProject> for ContentIndexDebug {}
+impl EventEmitter<ContentFeedback> for ContentIndexDebug {}
 
 pub(in crate::panel) fn discover_project(project: &ProjectRef) -> Option<(Provider, String)> {
     let provider = match project.platform()? {
@@ -51,11 +58,13 @@ pub(in crate::panel) fn discover_project(project: &ProjectRef) -> Option<(Provid
 }
 
 impl Choice {
-    fn from_entry(entry: &DiscoveredProfile) -> Self {
+    fn from_entry(entry: &DiscoveredProfile, files_busy: bool) -> Self {
         Self {
             label: entry.profile.instance.name.clone().into(),
             directory: entry.directory.clone(),
             instance: ContentInstance::new(entry),
+            files_busy,
+            modpack: entry.profile.source.is_some(),
         }
     }
 }
@@ -86,6 +95,10 @@ pub(in crate::panel) struct ContentIndexDebug {
     progress: Option<ContentRefreshEvent>,
     terminal: Option<ContentRefreshTerminal>,
     entries: Arc<[ContentEntry]>,
+    selected: selection::Selection,
+    working: bool,
+    files_busy: bool,
+    modpack: bool,
     table_scroll: UniformListScrollHandle,
     error: Option<PanelError>,
     revision: Revision,
@@ -141,8 +154,14 @@ impl RootView {
             .discovered
             .instances
             .iter()
-            .map(Choice::from_entry)
+            .map(|entry| Choice::from_entry(entry, self.instance_files_busy(&entry.directory)))
             .collect()
+    }
+
+    pub(in crate::panel) fn sync_content_busy(&self, cx: &mut Context<'_, Self>) {
+        let choices = self.content_index_choices();
+        self.content_index
+            .update(cx, |panel, cx| panel.update_busy(choices, cx));
     }
 }
 
@@ -181,6 +200,10 @@ impl ContentIndexDebug {
             progress: None,
             terminal: None,
             entries: Arc::default(),
+            selected: selection::Selection::default(),
+            working: false,
+            files_busy: false,
+            modpack: false,
             table_scroll: UniformListScrollHandle::default(),
             error: None,
             revision: Revision::default(),
@@ -205,7 +228,7 @@ impl ContentIndexDebug {
             sync_picker(picker, choices.clone(), selected.as_ref(), window, cx)
         });
         self.choices = choices;
-        self.bind(selected.map(|choice| choice.instance), cx);
+        self.bind(selected, cx);
     }
 
     fn selected(
@@ -222,11 +245,14 @@ impl ContentIndexDebug {
             .choices
             .iter()
             .find(|choice| &choice.directory == directory)
-            .map(|choice| choice.instance.clone());
+            .cloned();
         self.bind(instance, cx);
     }
 
-    fn bind(&mut self, instance: Option<ContentInstance>, cx: &mut Context<'_, Self>) {
+    fn bind(&mut self, choice: Option<Choice>, cx: &mut Context<'_, Self>) {
+        self.files_busy = choice.as_ref().is_some_and(|choice| choice.files_busy);
+        self.modpack = choice.as_ref().is_some_and(|choice| choice.modpack);
+        let instance = choice.map(|choice| choice.instance);
         self.subscriptions.reset();
         self.terminal_watch = None;
         self.list_task = None;
@@ -234,6 +260,7 @@ impl ContentIndexDebug {
         self.progress = None;
         self.terminal = None;
         self.entries = Arc::default();
+        self.selected.clear();
         self.table_scroll = UniformListScrollHandle::default();
         self.error = None;
         self.revision = Revision::default();
@@ -254,6 +281,16 @@ impl ContentIndexDebug {
         }
         self.follow_running(cx);
         self.reload(0, cx);
+        cx.notify();
+    }
+
+    fn update_busy(&mut self, choices: Vec<Choice>, cx: &mut Context<'_, Self>) {
+        self.files_busy = self.instance.as_ref().is_some_and(|instance| {
+            choices
+                .iter()
+                .any(|choice| choice.instance == *instance && choice.files_busy)
+        });
+        self.choices = choices;
         cx.notify();
     }
 
@@ -368,7 +405,8 @@ impl ContentIndexDebug {
         }
         match result {
             Ok(list) if self.revision.accepts(generation, &list) => {
-                self.entries = list.entries.into()
+                self.selected.prune(&list.entries);
+                self.entries = list.entries.into();
             }
             Err(_) => self.error = Some(PanelError::List),
             _ => return,

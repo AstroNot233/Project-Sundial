@@ -95,6 +95,28 @@ pub enum ContentFileError {
     Io(#[from] io::Error),
 }
 
+/// An existing mod file or its containing mods directory in the selected instance.
+pub fn content_location(
+    paths: &DataDir,
+    directory: &Path,
+    id: &str,
+    relative: Option<&str>,
+) -> Result<PathBuf, ContentFileError> {
+    let directory = folders::current_directory(paths, directory, id)
+        .map_err(|_| ContentFileError::InstanceChanged)?;
+    let mods = ModsDirectory::new(&directory)?;
+    let Some(relative) = relative else {
+        return Ok(mods.path);
+    };
+    let (name, _) = mods.mod_file(relative)?;
+    let path = mods.path.join(name);
+    let metadata = fs::symlink_metadata(&path)?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(ContentFileError::InvalidPath);
+    }
+    Ok(path)
+}
+
 /// Removes one unchanged mod under the selected profile's writer lock.
 pub fn remove_content(
     paths: &DataDir,
