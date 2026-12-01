@@ -13,6 +13,7 @@ import {
   rustFilesUnder,
 } from "./ratchet-snapshot.ts";
 import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
+import { stripTypeScript } from "./ratchet-typescript.ts";
 import type { MetricValue, Offender } from "./ratchet-types.ts";
 
 const EMPTY: MetricValue = { actual: 0, offenders: [] };
@@ -173,11 +174,13 @@ export function rustTestsUnder(
 }
 
 export function nodeTests(snapshot: RepositorySnapshot): MetricValue {
-  return scan(
-    snapshot,
-    snapshot.files.filter((file) => NODE_TEST_FILE.test(file)),
-    NODE_TEST_CALL,
-    false,
-    "gm",
-  );
+  const offenders: Offender[] = [];
+  let actual = 0;
+  for (const file of snapshot.files.filter((name) => NODE_TEST_FILE.test(name))) {
+    const text = stripTypeScript(snapshot.readText(file));
+    const lines = findLines(text, NODE_TEST_CALL, "gm");
+    actual += lines.length;
+    offenders.push(...lines.map((line) => ({ path: file, line })));
+  }
+  return { actual, offenders };
 }

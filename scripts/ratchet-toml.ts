@@ -30,12 +30,12 @@ export function skipQuoted(text: string, index: number): number {
   let cursor = index + 1;
   while (cursor < text.length) {
     const char = text.charAt(cursor);
-    if (char === ESCAPE) {
-      cursor += ESCAPE_LENGTH;
-      continue;
-    }
     if (char === quote) {
       return cursor + 1;
+    }
+    if (quote === QUOTE && char === ESCAPE) {
+      cursor += ESCAPE_LENGTH;
+      continue;
     }
     cursor += 1;
   }
@@ -88,10 +88,10 @@ function consumeTomlEntry(state: TomlEntryState, char: string): void {
     return;
   }
   if (state.quote !== "") {
-    if (char === ESCAPE) {
-      state.escaped = true;
-    } else if (char === state.quote) {
+    if (char === state.quote) {
       state.quote = "";
+    } else if (state.quote === QUOTE && char === ESCAPE) {
+      state.escaped = true;
     }
     return;
   }

@@ -21,6 +21,11 @@ import {
   normalizePath,
   normalizeText,
 } from "./ratchet-snapshot.ts";
+import {
+  countTopLevelEntries,
+  matchingDelimiter,
+  skipQuoted,
+} from "./ratchet-toml.ts";
 
 const RUST_SOURCE = [
   "pub fn comments() {",
@@ -47,6 +52,10 @@ const UPDATED_UNWRAPS = 3;
 const UPDATED_NODE_TESTS = 4;
 const SHEAR_IGNORED_ENTRIES = 2;
 const UNSAFE_ALLOWLIST_ENTRIES = 3;
+const NODE_TEST_PAIR = 2;
+const LITERAL_QUOTE_END = 4;
+const TWO_POLICY_ENTRIES = 2;
+const DELIMITER_OFFSET = 1;
 
 void test("blanks comments and strings while preserving real code lines", () => {
   const stripped = stripRust(RUST_SOURCE);
@@ -162,6 +171,71 @@ void test("code-only counters ignore comments and strings", () => {
     assert.equal(metrics.get("path_policy_exceptions")?.actual, 1);
     assert.equal(metrics.get("files_at_or_above_400")?.actual, 0);
     assert.equal(metrics.get("todo_markers")?.actual, 0);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("node test counts ignore block comments and template strings", () => {
+  const sample = [
+    '// test("line comment", () => {});',
+    '/* it("block comment", () => {});',
+    'test("multi-line block test", () => {});',
+    'it("multi-line block it", () => {});',
+    "*/",
+    "const first = `",
+    'test("template test", () => {});',
+    'it("template it", () => {});',
+    "`;",
+    "void test(`template ${first} title`, () => {});",
+    'void it("real it", () => {});',
+    '// test("trailing comment", () => {});',
+  ].join("\n");
+  const root = createRepository({
+    ...baseFiles(),
+    "scripts/sample.test.ts": sample,
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("node_test_count")?.actual, NODE_TEST_PAIR);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("literal TOML strings treat backslashes literally", () => {
+  const trailingBackslash = "'a\\', 'b'";
+  assert.equal(skipQuoted(trailingBackslash, 0), LITERAL_QUOTE_END);
+  assert.equal(countTopLevelEntries(trailingBackslash), TWO_POLICY_ENTRIES);
+
+  const windowsPath = "'C:\\path\\', 'next'";
+  assert.equal(skipQuoted(windowsPath, 0), windowsPath.indexOf(","));
+  assert.equal(countTopLevelEntries(windowsPath), TWO_POLICY_ENTRIES);
+  assert.equal(
+    matchingDelimiter(`[${windowsPath}]`, 0, "[", "]"),
+    windowsPath.length + DELIMITER_OFFSET,
+  );
+
+  assert.equal(
+    countTopLevelEntries("'foo\\nbar', \"baz\""),
+    TWO_POLICY_ENTRIES,
+  );
+});
+
+void test("single-quoted policy entries are counted", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "Cargo.toml":
+      "[workspace]\n\n[package.metadata.cargo-shear]\nignored = ['left\\', 'right']\n",
+    "deny.toml": "[licenses]\nexceptions = ['a\\', 'b']\n",
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(
+      metrics.get("cargo_shear_ignored_deps")?.actual,
+      TWO_POLICY_ENTRIES,
+    );
+    assert.equal(metrics.get("deny_exceptions")?.actual, TWO_POLICY_ENTRIES);
   } finally {
     removeRepository(root);
   }
