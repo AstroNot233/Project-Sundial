@@ -1,11 +1,13 @@
 //! File plans, progress and local readiness shared by installation and launch.
 
+use std::path::Path;
+
 use axlauncher_download_spi::{DownloadOutcome, MissingFile};
-use axlauncher_launch::Target;
 use axlauncher_launch::version::{AssetIndex, Version};
+use axlauncher_launch::{Target, classpath};
 use axlauncher_network::verify;
 use axlauncher_network_spi::FetchError;
-use axlauncher_storage::{AssetPath, GameDir};
+use axlauncher_storage::{AssetPath, GameDir, GameLayout, VersionPath};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::{self, AssetIndexDocument};
@@ -134,9 +136,13 @@ fn missing_files(
 /// reject a version whose processor pass did not finish.
 pub fn check_local_files(
     game_root: &GameDir,
+    game_directory: &Path,
     version: &Version,
     target: &Target,
 ) -> Result<(), String> {
+    if matches!(game_root.layout(), GameLayout::Minecraft { .. }) {
+        check_minecraft_classpath(game_root, version, target)?;
+    }
     let index = local_index(game_root, version.asset_index.as_ref())?;
     let missing = missing_files(game_root, version, &index, target, true);
     if let Some(file) = missing.first() {
@@ -148,12 +154,29 @@ pub fn check_local_files(
     }
     if let Some(asset_index) = &version.asset_index
         && let Some((path, _)) =
-            assets::missing_flat_copies(game_root, game_root.root(), &asset_index.id, &index).next()
+            assets::missing_flat_copies(game_root, game_directory, &asset_index.id, &index).next()
     {
         return Err(format!(
             "A required game asset is missing or incomplete: {}",
             path.display()
         ));
+    }
+    Ok(())
+}
+
+fn check_minecraft_classpath(
+    game: &GameDir,
+    version: &Version,
+    target: &Target,
+) -> Result<(), String> {
+    let client = game.version_path(version.jar_id(), VersionPath::ClientJar);
+    if !client.is_file() {
+        return Err(format!("No client jar at {}.", client.display()));
+    }
+    if let Some(path) =
+        classpath::first_missing_library(game.libraries(), &version.libraries, target)
+    {
+        return Err(format!("No required library at {}.", path.display()));
     }
     Ok(())
 }

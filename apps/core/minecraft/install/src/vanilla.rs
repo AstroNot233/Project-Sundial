@@ -21,7 +21,7 @@ pub fn check_files(game_root: &GameDir, id: &str, target: &Target) -> Result<(),
     }
     let version = version::load(game_root, id).map_err(|error| error.to_string())?;
     let version = vanilla_client(version, id)?;
-    crate::prepare::check_local_files(game_root, &version, target)
+    crate::prepare::check_local_files(game_root, game_root.root(), &version, target)
 }
 
 pub fn check_id(id: &str) -> Result<(), String> {

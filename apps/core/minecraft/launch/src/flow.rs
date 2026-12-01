@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_spi::{Java, JavaMode, LaunchCommand, LaunchError, Launcher};
-use axlauncher_storage::{GameDir, ManagedFile};
+use axlauncher_storage::{GameDir, GameLayout, ManagedFile};
 
 use crate::HeapPolicy;
 use crate::chain::{self, ChainError};
@@ -225,7 +225,12 @@ fn prepare_game_language(request: &LaunchRequest) -> Result<(), FlowError> {
     let Some(language) = &request.game_language else {
         return Ok(());
     };
-    let time = version::release_time(&request.game_root, language.minecraft())
+    let source = if matches!(request.game_root.layout(), GameLayout::Minecraft { .. }) {
+        &request.version_id
+    } else {
+        language.minecraft()
+    };
+    let time = version::release_time(&request.game_root, source)
         .map_err(|source| FlowError::VersionDocument { source })?;
     let path = ManagedFile::InstanceOptions.path(&request.instance_directory);
     language
@@ -279,10 +284,11 @@ fn load_version(request: &LaunchRequest) -> Result<(Version, Option<String>), Fl
     let document = version::load(&request.game_root, &request.version_id)
         .map_err(|source| FlowError::VersionDocument { source })?;
     let parent = document.inherits_from.clone();
-    let version = chain::resolve(&request.game_root, document).map_err(|source| match source {
-        ChainError::Document { source } => FlowError::VersionDocument { source },
-        other => FlowError::Chain { source: other },
-    })?;
+    let (version, _) = chain::resolve_for_folder(&request.game_root, &request.version_id, document)
+        .map_err(|source| match source {
+            ChainError::Document { source } => FlowError::VersionDocument { source },
+            other => FlowError::Chain { source: other },
+        })?;
     Ok((version, parent))
 }
 
@@ -356,6 +362,8 @@ fn assemble(
         natives_directory: natives_directory(request)?,
         launcher_name: LAUNCHER_NAME.to_owned(),
         launcher_version: LAUNCHER_VERSION.to_owned(),
+        version_name: matches!(request.game_root.layout(), GameLayout::Minecraft { .. })
+            .then(|| request.version_id.clone()),
     };
     let heap = request
         .heap

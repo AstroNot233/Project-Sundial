@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use axlauncher_launch::{Layout, Session, Target, natives, plan, rules, version};
 use axlauncher_storage::{GameDir, VersionPath};
 
+#[path = "installed_minecraft.rs"]
+mod installed_minecraft;
+
 /// Directories a launcher's game root may live in, most specific first.
 fn candidate_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
@@ -135,6 +138,7 @@ fn build_command(
         natives_directory: instance.join("natives"),
         launcher_name: "Axolotl Launcher".into(),
         launcher_version: "0.1.0".into(),
+        version_name: None,
     };
 
     plan::build(

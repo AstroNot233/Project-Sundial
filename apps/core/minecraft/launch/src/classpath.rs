@@ -75,25 +75,35 @@ pub fn build(
     client_jar: &Path,
     target: &Target,
 ) -> String {
-    let mut seen = std::collections::HashSet::new();
-    let mut jars: Vec<String> = libraries
-        .iter()
-        .rev()
-        .filter_map(|library| {
-            // Resolve the jar first: a library that does not contribute one
-            // must not claim the coordinate, or it would suppress the game
-            // library an installer profile also lists as its own tool.
-            let jar = library_jar(libraries_root, library, target)?;
-            if !seen.insert(coordinate_key(library)) {
-                return None;
-            }
-            Some(jar.display().to_string())
-        })
+    let mut jars: Vec<String> = selected_libraries(libraries_root, libraries, target)
+        .map(|jar| jar.display().to_string())
         .collect();
     jars.reverse();
     jars.push(client_jar.display().to_string());
-
     jars.join(&separator(&target.os).to_string())
+}
+
+/// The first unavailable JAR from the effective runtime classpath.
+pub fn first_missing_library(
+    libraries_root: &Path,
+    libraries: &[Library],
+    target: &Target,
+) -> Option<PathBuf> {
+    selected_libraries(libraries_root, libraries, target).find(|path| !path.is_file())
+}
+
+fn selected_libraries<'a>(
+    libraries_root: &'a Path,
+    libraries: &'a [Library],
+    target: &'a Target,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    let mut seen = std::collections::HashSet::new();
+    libraries.iter().rev().filter_map(move |library| {
+        // Resolve the jar before claiming its coordinate. Installer-only
+        // tools must leave a matching runtime dependency eligible.
+        let jar = library_jar(libraries_root, library, target)?;
+        seen.insert(coordinate_key(library)).then_some(jar)
+    })
 }
 
 /// What makes two library entries the same artifact for classpath purposes.

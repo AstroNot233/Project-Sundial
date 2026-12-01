@@ -163,6 +163,7 @@ fn layout(root: &Path) -> Layout {
         natives_directory: root.join("natives"),
         launcher_name: "Axolotl Launcher".into(),
         launcher_version: "0.1.0".into(),
+        version_name: None,
     }
 }
 

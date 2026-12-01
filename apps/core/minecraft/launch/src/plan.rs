@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_spi::LaunchCommand;
-use axlauncher_storage::{AssetPath, GameDir, VersionPath};
+use axlauncher_storage::{AssetPath, GameDir, GameLayout, VersionPath};
 
 use crate::arguments::{self, Values};
 use crate::classpath;
@@ -27,6 +27,8 @@ pub struct Layout {
     pub natives_directory: PathBuf,
     pub launcher_name: String,
     pub launcher_version: String,
+    /// The requested folder name when the layout uses it as a launch argument.
+    pub version_name: Option<String>,
 }
 
 /// Who the game will think is playing.
@@ -199,6 +201,7 @@ impl Session {
 #[derive(Debug)]
 pub enum PlanError {
     NoClientJar { path: PathBuf },
+    NoLibrary { path: PathBuf },
 }
 
 impl std::fmt::Display for PlanError {
@@ -206,6 +209,9 @@ impl std::fmt::Display for PlanError {
         match self {
             Self::NoClientJar { path } => {
                 write!(formatter, "no client jar at {}", path.display())
+            }
+            Self::NoLibrary { path } => {
+                write!(formatter, "no required library at {}", path.display())
             }
         }
     }
@@ -234,12 +240,13 @@ pub fn build(
         return Err(PlanError::NoClientJar { path: client_jar });
     }
 
-    let classpath = classpath::build(
-        layout.game_root.libraries(),
-        &version.libraries,
-        &client_jar,
-        target,
-    );
+    let libraries = layout.game_root.libraries();
+    if matches!(layout.game_root.layout(), GameLayout::Minecraft { .. })
+        && let Some(path) = classpath::first_missing_library(libraries, &version.libraries, target)
+    {
+        return Err(PlanError::NoLibrary { path });
+    }
+    let classpath = classpath::build(libraries, &version.libraries, &client_jar, target);
     let values = version_values(version, layout, &classpath, target);
     let values = account_values(values, session);
     let arguments = version.arguments.clone().unwrap_or_default();
@@ -317,6 +324,7 @@ fn version_values(version: &Version, layout: &Layout, classpath: &str, target: &
         .unwrap_or_else(|| version.id.clone());
     let assets_root = layout.game_root.assets();
     let game_assets = flat_assets(layout, &assets_index).unwrap_or_else(|| assets_root.to_owned());
+    let libraries = layout.game_root.libraries().display().to_string();
 
     Values::new()
         .with("classpath", classpath)
@@ -328,10 +336,8 @@ fn version_values(version: &Version, layout: &Layout, classpath: &str, target: &
             "natives_directory",
             layout.natives_directory.display().to_string(),
         )
-        .with(
-            "library_directory",
-            layout.game_root.libraries().display().to_string(),
-        )
+        .with("library_directory", libraries.clone())
+        .with("libraries_directory", libraries)
         .with("launcher_name", layout.launcher_name.clone())
         .with("launcher_version", layout.launcher_version.clone())
         .with(
@@ -341,7 +347,10 @@ fn version_values(version: &Version, layout: &Layout, classpath: &str, target: &
         .with("assets_root", assets_root.display().to_string())
         .with("game_assets", game_assets.display().to_string())
         .with("assets_index_name", assets_index)
-        .with("version_name", version.id.clone())
+        .with(
+            "version_name",
+            layout.version_name.as_deref().unwrap_or(&version.id),
+        )
         .with("version_type", version.kind.clone())
 }
 

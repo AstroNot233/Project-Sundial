@@ -440,8 +440,13 @@ where
         )
         .await
         .map_err(LoaderInstallError::Processors)?;
-        axlauncher_install::prepare::check_local_files(self.game_root, version, self.target)
-            .map_err(|failure| LoaderInstallError::Incomplete { failure })?;
+        axlauncher_install::prepare::check_local_files(
+            self.game_root,
+            self.game_root.root(),
+            version,
+            self.target,
+        )
+        .map_err(|failure| LoaderInstallError::Incomplete { failure })?;
         flag.complete().map_err(marker)
     }
 }

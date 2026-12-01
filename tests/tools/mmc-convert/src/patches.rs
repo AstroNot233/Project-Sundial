@@ -165,6 +165,7 @@ fn assert_launch_layout(directory: &Path, root: &Path, version: &Version) {
         natives_directory: root.join("natives"),
         launcher_name: "Axolotl".into(),
         launcher_version: "test".into(),
+        version_name: None,
     };
     let command = plan::build(
         Path::new("java"),
