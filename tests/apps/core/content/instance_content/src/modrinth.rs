@@ -347,7 +347,10 @@ async fn compatible_updates_use_primary_files_and_cache_absence() {
         .describe(&hashes, Some(&target))
         .unwrap()
         .remove(0);
-    assert_eq!(updated.update.unwrap().label, "primary");
+    let update = updated.update.unwrap();
+    assert_eq!(update.label, "primary");
+    assert_eq!(update.file_name.as_deref(), Some("test.jar"));
+    assert_eq!(update.primary_sha1, Some(WRONG_HASH.parse().unwrap()));
     let catalog = Fake {
         omit_compatible: true,
         ..Fake::default()

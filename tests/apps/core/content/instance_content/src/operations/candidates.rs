@@ -20,6 +20,7 @@ struct Catalog {
     curseforge: Mutex<Vec<cf::FileFilters>>,
     offsets: Mutex<Vec<u32>>,
     paged: bool,
+    modrinth_paged: bool,
 }
 
 impl ModrinthCatalog for Catalog {
@@ -30,10 +31,16 @@ impl ModrinthCatalog for Catalog {
     ) -> Result<Vec<mr::Version>, mr::CatalogError> {
         assert_eq!(key.as_str(), "example");
         self.modrinth.lock().unwrap().push(filters.clone());
+        if self.modrinth_paged {
+            return Ok(modrinth_page(filters));
+        }
+        let mut beta = version("beta", "2026-01-01T00:00:00Z", "1.20.1", true);
+        beta.version_type = mr::VersionType::Beta;
         Ok(vec![
             version("old", "2026-01-01T00:00:00Z", "1.20.1", true),
             version("other", "2026-01-03T00:00:00Z", "1.21.11", true),
             version("new", "2026-01-02T00:00:00Z", "1.20.1", false),
+            beta,
         ])
     }
     async fn versions_by_id(
@@ -80,11 +87,15 @@ impl CurseForgeCatalog for Catalog {
             return fake_page(request, filters.game_version.as_deref().unwrap());
         }
         assert_eq!(request, cf::PageRequest::new(0, 50).unwrap());
-        let data = vec![
-            json!({"id": 9, "modId": 5, "gameId": 432, "displayName": "New", "fileName": "new.jar", "fileLength": 3, "isAvailable": true, "gameVersions": ["1.20.1"], "fileDate": "2026-01-02T00:00:00Z", "releaseType": 1}),
-            json!({"id": 8, "modId": 5, "gameId": 432, "displayName": "Old", "fileName": "old.jar", "fileLength": 3, "isAvailable": true, "gameVersions": ["1.21.11"], "fileDate": "2026-01-01T00:00:00Z", "releaseType": 1, "hashes": [{"algo": 1, "value": SHA1}]}),
+        let mut data = vec![
+            json!({"id": 9, "modId": 5, "gameId": 432, "displayName": "New", "fileName": "new.jar", "fileLength": 3, "isAvailable": true, "gameVersions": ["1.20.1", "Forge", "NeoForge"], "fileDate": "2026-01-02T00:00:00Z", "releaseType": 1}),
+            json!({"id": 8, "modId": 5, "gameId": 432, "displayName": "Old", "fileName": "old.jar", "fileLength": 3, "isAvailable": true, "gameVersions": ["1.21.11", "Forge"], "fileDate": "2026-01-01T00:00:00Z", "releaseType": 1, "hashes": [{"algo": 1, "value": SHA1}]}),
+            json!({"id": 7, "modId": 5, "gameId": 432, "displayName": "Beta", "fileName": "beta.jar", "fileLength": 3, "isAvailable": true, "gameVersions": ["1.20.1", "Forge"], "fileDate": "2025-12-31T00:00:00Z", "releaseType": 2}),
         ];
-        Ok(serde_json::from_value(json!({"data": data, "pagination": {"index": 0, "pageSize": 50, "resultCount": 2, "totalCount": 2}})).unwrap())
+        if filters.loader.is_none() {
+            data.push(json!({"id": 6, "modId": 5, "gameId": 432, "displayName": "Fabric", "fileName": "fabric.jar", "fileLength": 3, "isAvailable": true, "gameVersions": ["1.20.1", "Fabric"], "fileDate": "2025-12-30T00:00:00Z", "releaseType": 1}));
+        }
+        Ok(serde_json::from_value(json!({"data": data, "pagination": {"index": 0, "pageSize": 50, "resultCount": data.len(), "totalCount": data.len()}})).unwrap())
     }
     fn configured(&self) -> bool {
         true
@@ -109,6 +120,20 @@ fn version(id: &str, published: &str, game: &str, digest: bool) -> mr::Version {
             "hashes": {"sha1": digest.then_some(SHA1)}}]
     }))
     .unwrap()
+}
+
+fn modrinth_page(filters: &mr::VersionFilters) -> Vec<mr::Version> {
+    (filters.offset.unwrap()..113)
+        .take(usize::from(filters.limit.unwrap()))
+        .map(|id| {
+            version(
+                &format!("version{id}"),
+                "2026-01-01T00:00:00Z",
+                "1.20.1",
+                true,
+            )
+        })
+        .collect()
 }
 
 fn selection(platform: Platform, project: &str, installed: &str) -> VersionSelection {
@@ -221,9 +246,17 @@ async fn modrinth_filters_sorts_and_marks_installed_and_manual_versions() {
     .items;
     assert_eq!(all[0].version.label, "other");
     assert!(!all[0].compatible);
+    assert!(
+        all.iter()
+            .any(|item| item.version.label == "beta" && !item.compatible)
+    );
     let filters = catalog.modrinth.into_inner().unwrap();
     assert_eq!(filters[0].loaders, ["fabric"]);
     assert_eq!(filters[0].game_versions, ["1.20.1"]);
+    assert!(matches!(
+        filters[0].version_type,
+        Some(mr::VersionType::Release)
+    ));
     assert!(filters[1].loaders.is_empty() && filters[1].game_versions.is_empty());
 }
 
@@ -246,9 +279,11 @@ async fn curseforge_merges_loader_results_and_checks_the_target_game() {
     .await
     .unwrap()
     .items;
-    assert_eq!(all.len(), 2);
+    assert_eq!(all.len(), 4);
     assert!(all[0].compatible && all[0].download.is_none());
     assert!(!all[1].compatible && all[1].download.is_some());
+    assert!(!all[2].compatible && !all[3].compatible);
+    assert_eq!(all[3].version.label, "Fabric");
     let compatible = candidates(
         None::<&Catalog>,
         &catalog,
@@ -261,10 +296,51 @@ async fn curseforge_merges_loader_results_and_checks_the_target_game() {
     .items;
     assert_eq!(compatible.len(), 1);
     let filters = catalog.curseforge.into_inner().unwrap();
-    assert_eq!(filters[0].loader, Some(cf::ModLoaderType::Forge));
-    assert_eq!(filters[1].loader, Some(cf::ModLoaderType::NeoForge));
-    assert!(filters[0].game_version.is_none());
+    assert!(filters[0].loader.is_none() && filters[0].game_version.is_none());
+    assert_eq!(filters[1].loader, Some(cf::ModLoaderType::Forge));
+    assert_eq!(filters[2].loader, Some(cf::ModLoaderType::NeoForge));
     assert_eq!(filters[2].game_version.as_deref(), Some("1.20.1"));
+}
+
+#[tokio::test]
+async fn modrinth_requests_one_page_and_rejects_a_cursor_from_another_scope() {
+    let catalog = Catalog {
+        modrinth_paged: true,
+        ..Catalog::default()
+    };
+    let project = ProjectRef::new(Platform::Modrinth, "example");
+    let (first_page, next) =
+        modrinth_versions(&catalog, &project, None, first(CandidateScope::All))
+            .await
+            .unwrap();
+    assert_eq!(first_page.len(), 100);
+    assert_eq!(catalog.modrinth.lock().unwrap().len(), 1);
+    let wrong = VersionQuery {
+        next: next.clone(),
+        ..first(CandidateScope::Compatible)
+    };
+    assert!(matches!(
+        modrinth_versions(&catalog, &project, None, wrong).await,
+        Err(mr::CatalogError::InvalidRequest)
+    ));
+    let query = VersionQuery {
+        next,
+        ..first(CandidateScope::All)
+    };
+    let (second_page, next) = modrinth_versions(&catalog, &project, None, query)
+        .await
+        .unwrap();
+    assert_eq!(second_page.len(), 13);
+    assert_eq!(second_page[0].record.reference.id(), "version100");
+    assert!(next.is_none());
+    let requests = catalog.modrinth.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|filters| filters.offset)
+            .collect::<Vec<_>>(),
+        [Some(0), Some(100)]
+    );
 }
 
 #[test]
