@@ -80,8 +80,8 @@ native ID cannot claim an already-bound installation namespace.
   and classifiers without a usable hash use the manifest's Maven path.
   Do not look for a copy in another location.
 - Use `Document` for writer coordination and paths of transactional documents,
-  and `ManagedFile` for other fixed file locations. Use `MinecraftFile` for
-  launcher-private paths in a Minecraft tree. Acquire game-tree and
+  and `ManagedFile` for other fixed file locations. Its Minecraft variants name
+  launcher-private paths in native Minecraft trees. Acquire game-tree and
   native extraction locks through `GameDir::lock`, never by opening a lock
   file at the call site. `Document::Profile` stores a separate lock for each
   instance directory in a `.profile-lock-*` file beside the instance. Keep

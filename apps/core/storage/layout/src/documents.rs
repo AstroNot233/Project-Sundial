@@ -4,6 +4,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use crate::file_lock::{self, LockError, Mode};
+use crate::minecraft;
 
 /// A launcher document with a separately locked read-modify-write operation.
 #[derive(Clone, Copy)]
@@ -55,6 +56,13 @@ pub enum ManagedFile<'name> {
     InstanceContentCache,
     InstanceContentStaging,
     InstanceRuntime,
+    MinecraftInstallLock,
+    MinecraftLocks,
+    MinecraftStaging,
+    MinecraftInstanceSettings,
+    MinecraftProcessorIncomplete,
+    MinecraftContentCache,
+    MinecraftContentStaging,
     ReplacedContent {
         file_name: &'name str,
     },
@@ -78,6 +86,15 @@ impl ManagedFile<'_> {
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
             Self::InstanceRuntime => directory.join(".axl-runtime"),
+            Self::MinecraftInstallLock => minecraft::private_path(directory, "install.lock"),
+            Self::MinecraftLocks => minecraft::locks(directory),
+            Self::MinecraftStaging => minecraft::private_path(directory, "staging"),
+            Self::MinecraftInstanceSettings => minecraft::private_path(directory, "instance.json"),
+            Self::MinecraftProcessorIncomplete => {
+                minecraft::private_path(directory, "processors-incomplete")
+            }
+            Self::MinecraftContentCache => minecraft::private_path(directory, "content-cache"),
+            Self::MinecraftContentStaging => minecraft::private_path(directory, "content-staging"),
             Self::ReplacedContent { file_name } => directory.join(format!("{file_name}.axl-old")),
             Self::ContentIconIndex { digest } => directory.join(digest),
             Self::ContentIcon { digest, extension } => {

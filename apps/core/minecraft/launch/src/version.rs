@@ -8,10 +8,10 @@
 //! an older launcher fail to parse it.
 
 use std::collections::BTreeMap;
-use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 
-use axlauncher_storage::{GameDir, VersionPath};
+use axlauncher_storage::{GameDir, GameLayout, VersionPath};
 
 use axlauncher_domain::is_version_id;
 use serde::{Deserialize, Serialize};
@@ -438,19 +438,61 @@ pub(crate) fn release_time(game: &GameDir, id: &str) -> Result<Option<String>, V
     read_document::<Publication>(game, id).map(|publication| publication.release_time)
 }
 
-fn read_document<T: serde::de::DeserializeOwned>(
+pub fn read_document<T: serde::de::DeserializeOwned>(
     game: &GameDir,
     id: &str,
 ) -> Result<T, VersionError> {
-    if !is_version_id(id) {
-        return Err(VersionError::InvalidId { id: id.to_string() });
-    }
-    let path = game.version_path(id, VersionPath::Document);
-    let bytes = std::fs::read(&path).map_err(|source| VersionError::Read {
+    let path = document_path(game, id)?;
+    let bytes = fs::read(&path).map_err(|source| VersionError::Read {
         path: path.clone(),
         source,
     })?;
     serde_json::from_slice(&bytes).map_err(|source| VersionError::Parse { path, source })
+}
+
+/// The canonical document or the single JSON file in a renamed Minecraft folder.
+pub fn document_path(game: &GameDir, id: &str) -> Result<PathBuf, VersionError> {
+    if !is_version_id(id) {
+        return Err(VersionError::InvalidId { id: id.to_string() });
+    }
+    let path = game.version_path(id, VersionPath::Document);
+    if !matches!(game.layout(), GameLayout::Minecraft { .. }) {
+        return Ok(path);
+    }
+    minecraft_document(&path).map_err(|source| VersionError::Read { path, source })
+}
+
+fn minecraft_document(expected: &Path) -> io::Result<PathBuf> {
+    let folder = expected.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if !axlauncher_storage::is_real_directory(&folder.symlink_metadata()?) {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    match expected.symlink_metadata() {
+        Ok(metadata) if metadata.is_file() => return Ok(expected.to_path_buf()),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Expected a regular JSON file.",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    let mut document = None;
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        let json = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+        if json && entry.file_type()?.is_file() && document.replace(path).is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Several JSON files match a renamed version.",
+            ));
+        }
+    }
+    document.ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
 #[cfg(test)]

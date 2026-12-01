@@ -4,8 +4,9 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::ManagedFile;
 use crate::file_lock::{self, LockError, Mode};
-use crate::minecraft::{self, MinecraftFile, NATIVE_ARCHIVE_CACHE};
+use crate::minecraft::{self, NATIVE_ARCHIVE_CACHE};
 
 const SHA1_HEX_LENGTH: usize = 40;
 
@@ -45,7 +46,7 @@ pub struct GameDir {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum GameLayout {
+pub enum GameLayout {
     Axolotl { archive_cache: Option<PathBuf> },
     Minecraft { natives_fallback: PathBuf },
 }
@@ -94,6 +95,10 @@ impl GameDir {
         matches!(self.layout, GameLayout::Minecraft { .. })
     }
 
+    pub fn layout(&self) -> &GameLayout {
+        &self.layout
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -111,7 +116,7 @@ impl GameDir {
             }
             VersionPath::LogConfig => self.root.join("log_configs").join(id),
             VersionPath::ProcessorIncomplete if self.is_minecraft() => {
-                MinecraftFile::ProcessorIncomplete.path(&self.versions.join(id))
+                ManagedFile::MinecraftProcessorIncomplete.path(&self.versions.join(id))
             }
             VersionPath::ProcessorIncomplete => {
                 self.versions.join(id).join(".processors-incomplete")
@@ -164,12 +169,12 @@ impl GameDir {
     fn lock_path(&self, access: GameAccess<'_>) -> PathBuf {
         match access {
             GameAccess::Install | GameAccess::Launch if self.is_minecraft() => {
-                MinecraftFile::InstallLock.path(self.root())
+                ManagedFile::MinecraftInstallLock.path(self.root())
             }
             GameAccess::Install | GameAccess::Launch => self.root.join(".install.lock"),
             GameAccess::ExtractNatives(id) if self.is_minecraft() => {
                 let digest = minecraft::path_digest(&self.versions.join(id));
-                MinecraftFile::Locks
+                ManagedFile::MinecraftLocks
                     .path(self.root())
                     .join(format!("natives-{digest}.lock"))
             }

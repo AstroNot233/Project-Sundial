@@ -6,30 +6,12 @@ use sha2::{Digest, Sha256};
 pub(crate) const AXOLOTL_DIRECTORY: &str = ".axolotl";
 pub(crate) const NATIVE_ARCHIVE_CACHE: &str = "minecraft-natives";
 
-/// Axolotl's private locations relative to a Minecraft root, version folder or game directory.
-#[derive(Clone, Copy)]
-pub enum MinecraftFile {
-    InstallLock,
-    Locks,
-    Staging,
-    InstanceSettings,
-    ProcessorIncomplete,
-    ContentCache,
-    ContentStaging,
+pub(super) fn private_path(directory: &Path, name: &str) -> PathBuf {
+    directory.join(AXOLOTL_DIRECTORY).join(name)
 }
 
-impl MinecraftFile {
-    pub fn path(self, directory: &Path) -> PathBuf {
-        directory.join(AXOLOTL_DIRECTORY).join(match self {
-            Self::InstallLock => "install.lock",
-            Self::Locks => "locks",
-            Self::Staging => "staging",
-            Self::InstanceSettings => "instance.json",
-            Self::ProcessorIncomplete => "processors-incomplete",
-            Self::ContentCache => "content-cache",
-            Self::ContentStaging => "content-staging",
-        })
-    }
+pub(super) fn locks(directory: &Path) -> PathBuf {
+    private_path(directory, "locks")
 }
 
 pub(super) fn path_digest(path: &Path) -> String {

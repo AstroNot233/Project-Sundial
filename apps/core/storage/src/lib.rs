@@ -18,7 +18,8 @@ mod device_user;
 pub use device_user::DeviceUserId;
 mod folders;
 pub use folders::{
-    FolderRemoval, move_file, open_folder, recycle_file, remove_file_permanently, remove_folder,
+    FolderRemoval, is_real_directory, move_file, open_folder, recycle_file,
+    remove_file_permanently, remove_folder,
 };
 mod instance_folders;
 pub use instance_folders::{
@@ -50,8 +51,7 @@ pub use console_log::open_instance_console_log;
 
 pub use axlauncher_storage_layout::{
     AssetPath, ContentWriterLock, DataDir, DataPath, Directory, Document, GameAccess, GameDir,
-    LockError, ManagedFile, MinecraftFile, ScratchSpace, VersionPath, WorkerLibrary,
-    stage_instance,
+    GameLayout, LockError, ManagedFile, ScratchSpace, VersionPath, WorkerLibrary, stage_instance,
 };
 mod java_paths;
 #[cfg(windows)]

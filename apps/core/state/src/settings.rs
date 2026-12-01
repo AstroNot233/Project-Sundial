@@ -22,6 +22,7 @@ use axlauncher_domain::memory::MemoryAllocation;
 use axlauncher_storage::{Document, ManagedFile, write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::document::{self, Existing, Schema};
 
@@ -67,6 +68,8 @@ pub enum SettingsChange {
     Theme(ThemeChoice),
     DefaultGameLanguage(String),
     Workspace(Option<PathBuf>),
+    AddMinecraftRoot(MinecraftRoot),
+    RemoveMinecraftRoot(Uuid),
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
 }
@@ -85,6 +88,8 @@ pub struct SettingsData {
     default_game_language: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    minecraft_roots: Vec<MinecraftRoot>,
     /// How many files may be requested at once.
     #[serde(default = "default_download_concurrency")]
     pub max_concurrent_downloads: u32,
@@ -112,6 +117,30 @@ pub struct SettingsData {
     /// Fields a newer build wrote; saving keeps them for that build.
     #[serde(flatten, default)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// The stable registration of a native Minecraft installation root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MinecraftRoot {
+    id: Uuid,
+    path: PathBuf,
+}
+
+impl MinecraftRoot {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            path,
+        }
+    }
+
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 /// A language supported by the launcher interface.
@@ -179,6 +208,10 @@ impl SettingsData {
         self.workspace.as_deref()
     }
 
+    pub fn minecraft_roots(&self) -> &[MinecraftRoot] {
+        &self.minecraft_roots
+    }
+
     pub const fn download_source(&self, source: DownloadSource) -> SourcePreference {
         match source {
             DownloadSource::MinecraftMetadata => self.minecraft_metadata_source,
@@ -197,6 +230,10 @@ impl SettingsData {
             SettingsChange::Theme(theme) => self.theme = theme,
             SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
             SettingsChange::Workspace(workspace) => self.workspace = workspace,
+            SettingsChange::AddMinecraftRoot(root) => self.minecraft_roots.push(root),
+            SettingsChange::RemoveMinecraftRoot(id) => {
+                self.minecraft_roots.retain(|root| root.id != id)
+            }
             SettingsChange::DownloadSource(source, preference) => {
                 self.set_download_source(source, preference);
             }
@@ -230,6 +267,7 @@ impl Default for SettingsData {
             launcher_language: LauncherLanguagePreference::default(),
             default_game_language: String::new(),
             workspace: None,
+            minecraft_roots: Vec::new(),
             max_concurrent_downloads: default_download_concurrency(),
             max_concurrent_writes: default_concurrency(),
             default_page: "home".into(),

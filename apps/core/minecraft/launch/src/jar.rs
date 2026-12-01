@@ -18,6 +18,29 @@ use crate::natives::{NativeError, NativeReader};
 #[derive(Debug, Default, Clone, Copy)]
 pub struct JarReader;
 
+impl JarReader {
+    /// The game ID embedded in a modern client JAR, if present.
+    pub fn game_id(&self, path: &Path) -> Option<String> {
+        #[derive(serde::Deserialize)]
+        struct GameVersion {
+            id: String,
+        }
+        const MAX_DESCRIPTOR_BYTES: u64 = 64 * 1024;
+        let mut archive = zip::ZipArchive::new(File::open(path).ok()?).ok()?;
+        let entry = archive.by_name("version.json").ok()?;
+        let mut bytes = Vec::new();
+        entry
+            .take(MAX_DESCRIPTOR_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > MAX_DESCRIPTOR_BYTES {
+            return None;
+        }
+        let game: GameVersion = serde_json::from_slice(&bytes).ok()?;
+        axlauncher_domain::is_version_id(&game.id).then_some(game.id)
+    }
+}
+
 impl NativeReader for JarReader {
     fn read_jar(&self, path: &Path) -> Result<Vec<(String, Vec<u8>)>, NativeError> {
         let file = File::open(path).map_err(|source| NativeError::Io {

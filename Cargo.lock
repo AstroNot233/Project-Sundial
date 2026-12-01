@@ -899,6 +899,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "axlauncher_minecraft_instances"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_domain",
+ "axlauncher_launch",
+ "axlauncher_mc_version",
+ "axlauncher_storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "axlauncher_mmc_convert"
 version = "0.1.0"
 dependencies = [

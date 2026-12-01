@@ -1,0 +1,54 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The physical registration path when it is separate from every other root.
+pub fn validate_root<'root>(
+    candidate: &Path,
+    workspace: &'root Path,
+    registered: impl IntoIterator<Item = &'root Path>,
+) -> io::Result<PathBuf> {
+    let candidate = fs::canonicalize(candidate)?;
+    if !candidate.is_dir() {
+        return Err(root_error(&candidate, "Expected a directory"));
+    }
+    for existing in std::iter::once(workspace).chain(registered) {
+        let existing = resolve_ancestors(existing)?;
+        if candidate.starts_with(&existing) || existing.starts_with(&candidate) {
+            return Err(root_error(
+                &candidate,
+                &format!("Overlaps {}", existing.display()),
+            ));
+        }
+    }
+    Ok(candidate)
+}
+
+fn resolve_ancestors(path: &Path) -> io::Result<PathBuf> {
+    let mut path = std::path::absolute(path)?;
+    let mut missing = Vec::new();
+    loop {
+        match fs::canonicalize(&path) {
+            Ok(mut canonical) => {
+                canonical.extend(missing.into_iter().rev());
+                return Ok(canonical);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let name = path.file_name().ok_or(error)?;
+                missing.push(name.to_os_string());
+                path.pop();
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn root_error(path: &Path, reason: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("{reason}: {}", path.display()),
+    )
+}

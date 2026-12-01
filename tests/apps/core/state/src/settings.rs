@@ -48,6 +48,27 @@ fn a_missing_file_is_created_with_defaults() {
 }
 
 #[test]
+fn minecraft_root_registration_keeps_its_id_when_settings_reopen() {
+    let temp = TempRoot::new();
+    let path = std::path::absolute(temp.path().join("minecraft")).unwrap();
+    let registration = MinecraftRoot::new(path.clone());
+    let id = registration.id();
+    update_settings(temp.path(), |settings| {
+        settings.apply_change(SettingsChange::AddMinecraftRoot(registration));
+    })
+    .unwrap();
+    let reloaded = load_settings(temp.path()).unwrap().data;
+    let stored = &reloaded.minecraft_roots()[0];
+    assert_eq!(stored.id(), id);
+    assert_eq!(stored.path(), path);
+    let removed = update_settings(temp.path(), |settings| {
+        settings.apply_change(SettingsChange::RemoveMinecraftRoot(id));
+    })
+    .unwrap();
+    assert!(removed.minecraft_roots().is_empty());
+}
+
+#[test]
 fn a_saved_theme_roundtrips() {
     let temp = TempRoot::new();
     let data = SettingsData {

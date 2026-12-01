@@ -12,6 +12,24 @@ pub enum MavenArtifact {
     NeoForge1201,
 }
 
+/// The game release and build encoded by a Forge Maven artifact version.
+pub fn forge_identity(coordinate: &str) -> Option<(&str, &str)> {
+    let (game, _) = coordinate.split_once('-')?;
+    if !is_path_safe_version(coordinate) || !game.split('.').all(crate::java::is_number) {
+        return None;
+    }
+    let build = forge::Target::new(game).parse(coordinate)?.version;
+    Some((game, build))
+}
+
+/// The Minecraft release or development version encoded by a NeoForge Maven build.
+pub fn neoforge_game(build: &str) -> Option<String> {
+    if !is_path_safe_version(build) {
+        return None;
+    }
+    neoforge::game_for_build(build)
+}
+
 /// The build convention selected before inspecting a loader's Maven listing.
 #[derive(Debug)]
 pub struct MavenTarget<'game> {

@@ -19,7 +19,7 @@
 
 use std::collections::HashSet;
 
-use axlauncher_storage::GameDir;
+use axlauncher_storage::{GameDir, GameLayout};
 
 use crate::version::{self, Version};
 
@@ -116,8 +116,17 @@ pub fn merge(parent: Version, child: Version) -> Version {
 
 /// The document `version` describes once everything it inherits is beneath it.
 pub fn resolve(game: &GameDir, version: Version) -> Result<Version, ChainError> {
-    let mut visited = HashSet::new();
-    resolve_below(game, version, &mut visited)
+    let id = version.id.clone();
+    resolve_for_folder(game, &id, version).map(|(version, _)| version)
+}
+
+/// The resolved profile and, for an inherited version, the final ancestor's ID.
+pub fn resolve_for_folder(
+    game: &GameDir,
+    folder: &str,
+    version: Version,
+) -> Result<(Version, Option<String>), ChainError> {
+    resolve_below(game, folder, version, &mut HashSet::new())
 }
 
 /// Reads the version in a game tree and everything it inherits from.
@@ -128,27 +137,34 @@ pub fn resolve(game: &GameDir, version: Version) -> Result<Version, ChainError> 
 /// values, which is the order the game's format defines.
 pub fn load_resolved(game: &GameDir, id: &str) -> Result<Version, ChainError> {
     let version = version::load(game, id).map_err(|source| ChainError::Document { source })?;
-    resolve(game, version)
+    resolve_for_folder(game, id, version).map(|(version, _)| version)
 }
 
 fn resolve_below(
     game: &GameDir,
+    folder: &str,
     mut version: Version,
     visited: &mut HashSet<String>,
-) -> Result<Version, ChainError> {
-    if !visited.insert(version.id.clone()) {
+) -> Result<(Version, Option<String>), ChainError> {
+    let minecraft = matches!(game.layout(), GameLayout::Minecraft { .. });
+    let key = if minecraft { folder } else { &version.id };
+    if !visited.insert(key.to_owned()) {
         return Err(ChainError::Cycle { id: version.id });
     }
     if visited.len() > MAX_DEPTH {
         return Err(ChainError::TooDeep { id: version.id });
     }
 
-    if let Some(parent_id) = version.inherits_from.clone() {
+    let inherited = if let Some(parent_id) = version.inherits_from.clone() {
         let parent =
             version::load(game, &parent_id).map_err(|source| ChainError::Document { source })?;
-        let parent = resolve_below(game, parent, visited)?;
+        let (parent, ancestor) = resolve_below(game, &parent_id, parent, visited)?;
+        let base = ancestor.unwrap_or_else(|| parent.id.clone());
         version = merge(parent, version);
-    }
+        Some(base)
+    } else {
+        None
+    };
 
     // A document that names no jar runs from its own folder. Doing this after
     // the merge is what makes a loader profile run the vanilla jar: its parent
@@ -156,11 +172,14 @@ fn resolve_below(
     // no jar of its own, and only a profile nobody inherits from falls back to
     // its own id.
     if version.jar.is_none() {
-        version.jar = Some(version.id.clone());
+        version.jar = Some(if minecraft {
+            folder.to_owned()
+        } else {
+            version.id.clone()
+        });
     }
 
-    visited.remove(&version.id);
-    Ok(version)
+    Ok((version, inherited))
 }
 
 #[cfg(test)]

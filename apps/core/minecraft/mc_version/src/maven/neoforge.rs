@@ -142,3 +142,42 @@ fn is_weekly_id(id: &str) -> bool {
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
+
+pub(super) fn game_for_build(build: &str) -> Option<String> {
+    if forge_build(build).is_some() {
+        return Some(FORGE_GAME.to_owned());
+    }
+    let (number, selector) = build.split_once('+').unwrap_or((build, ""));
+    let number = number.split_once('-').map_or(number, |(number, _)| number);
+    let (series, _) = number.rsplit_once('.')?;
+    let game = if let Some(weekly) = series.strip_prefix("0.").filter(|id| is_weekly_id(id)) {
+        weekly.to_owned()
+    } else {
+        numbered_game(series)?
+    };
+    let game = match selector.split_once('-') {
+        Some(("snapshot", index)) => format!("{game}-snapshot-{index}"),
+        Some(("pre", index)) => format!("{game}-pre{index}"),
+        Some(("rc", index)) => format!("{game}-rc{index}"),
+        _ => game,
+    };
+    Target::classify(&game)?.parse(build)?;
+    Some(game)
+}
+
+fn numbered_game(series: &str) -> Option<String> {
+    let (base, patch) = series.rsplit_once('.')?;
+    if !series.split('.').all(is_number) {
+        return None;
+    }
+    let base = if base.contains('.') {
+        base.to_owned()
+    } else {
+        format!("1.{base}")
+    };
+    Some(if patch == "0" {
+        base
+    } else {
+        format!("{base}.{patch}")
+    })
+}

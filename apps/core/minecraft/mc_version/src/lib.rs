@@ -7,4 +7,7 @@ mod maven;
 
 pub use axlauncher_spi::mc_version::{JavaVersion, JavaVersionKind};
 pub use java::{BuiltinJavaVersionParser, classify_java};
-pub use maven::{MavenArtifact, MavenBuild, MavenBuilds, MavenTarget, is_path_safe_version};
+pub use maven::{
+    MavenArtifact, MavenBuild, MavenBuilds, MavenTarget, forge_identity, is_path_safe_version,
+    neoforge_game,
+};

@@ -20,6 +20,7 @@ members = [
   "apps/core/lib/java_discovery",
   "apps/core/lib/modrinth",
   "apps/core/minecraft/install",
+  "apps/core/minecraft/instances",
   "apps/core/minecraft/launch",
   "apps/core/minecraft/loader",
   "apps/core/minecraft/mc_version",

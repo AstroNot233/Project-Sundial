@@ -136,6 +136,13 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
                 | "axlauncher_modpack"
         ),
         "axlauncher_modpack" => provider_contract(dependency),
+        "axlauncher_minecraft_instances" => matches!(
+            dependency,
+            "axlauncher_domain"
+                | "axlauncher_launch"
+                | "axlauncher_mc_version"
+                | "axlauncher_storage"
+        ),
         "axlauncher_mmc_convert" => matches!(
             dependency,
             "axlauncher_core"

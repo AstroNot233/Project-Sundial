@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ContentWriterLock, MinecraftFile};
+use crate::{ContentWriterLock, ManagedFile};
 
 #[test]
 fn a_minecraft_tree_uses_the_games_locations() {
@@ -55,19 +55,19 @@ fn a_minecraft_tree_uses_the_games_locations() {
         root.join("libraries").join(maven)
     );
     assert_eq!(
-        MinecraftFile::InstanceSettings.path(&folder),
+        ManagedFile::MinecraftInstanceSettings.path(&folder),
         folder.join(".axolotl/instance.json")
     );
     assert_eq!(
-        MinecraftFile::Staging.path(root),
+        ManagedFile::MinecraftStaging.path(root),
         root.join(".axolotl/staging")
     );
     assert_eq!(
-        MinecraftFile::ContentCache.path(&folder),
+        ManagedFile::MinecraftContentCache.path(&folder),
         folder.join(".axolotl/content-cache")
     );
     assert_eq!(
-        MinecraftFile::ContentStaging.path(root),
+        ManagedFile::MinecraftContentStaging.path(root),
         root.join(".axolotl/content-staging")
     );
 }

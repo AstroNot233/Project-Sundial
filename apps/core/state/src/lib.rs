@@ -18,9 +18,9 @@ mod settings;
 mod test_support;
 
 pub use settings::{
-    DownloadSource, LauncherLanguage, LoadedSettings, SETTINGS_SCHEMA_VERSION, SettingsChange,
-    SettingsData, SettingsError, SettingsOrigin, SourcePreference, ThemeChoice, load_settings,
-    save_settings, set_memory_if_current, update_settings,
+    DownloadSource, LauncherLanguage, LoadedSettings, MinecraftRoot, SETTINGS_SCHEMA_VERSION,
+    SettingsChange, SettingsData, SettingsError, SettingsOrigin, SourcePreference, ThemeChoice,
+    load_settings, save_settings, set_memory_if_current, update_settings,
 };
 
 use axlauncher_spi::{Id, InstanceRecord, StateStore, StorageError};
