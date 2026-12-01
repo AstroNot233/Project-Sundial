@@ -122,6 +122,7 @@ fn row_menu(
     let label = tr(cx, "content-index.row-actions");
     h_flex().w_7().flex_shrink_0().justify_end().child(
         Button::new(ElementId::Name(format!("content-actions:{path}").into()))
+            .debug_selector(|| format!("content-index-row-menu:{path}"))
             .small()
             .ghost()
             .icon(IconName::Ellipsis)
@@ -180,6 +181,7 @@ fn project_cell(
         .overflow_hidden()
         .children(path.map(|path| {
             img(path.to_owned())
+                .debug_selector(|| format!("content-index-project-icon:{row_path}"))
                 .size_full()
                 .object_fit(ObjectFit::Contain)
         }));
@@ -209,12 +211,18 @@ fn open_project_button(
     ))
     .ghost()
     .small()
+    .flex_shrink_1()
     .min_w_0()
     .max_w_full()
-    .overflow_hidden()
-    .child(cell(name, 1.0))
+    .tooltip(name.clone())
+    .label(name)
+    .debug_selector(|| format!("content-index-project-name:{path}"))
     .on_click(move |_, window, cx| action(RowAction::Open(project.clone()), window, cx))
 }
+
+#[cfg(test)]
+#[path = "../../../../../../../tests/apps/frontend/src/panel/instances/content_index/view/rows.rs"]
+mod tests;
 
 fn entry_state(entry: &ContentEntry, cx: &App) -> String {
     let state = match entry.state {

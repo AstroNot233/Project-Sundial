@@ -189,6 +189,17 @@ impl Render for Versions {
 }
 
 fn card(candidate: &VersionCandidate, choose: Rc<Choose>, cx: &App) -> impl IntoElement + use<> {
+    version_row(
+        &candidate.version.reference,
+        &candidate.version.label,
+        version_details(candidate, cx),
+        candidate.download.is_some() && !candidate.installed,
+        choose,
+        cx,
+    )
+}
+
+fn version_details(candidate: &VersionCandidate, cx: &App) -> (Vec<String>, Option<String>) {
     let mut details = Vec::new();
     if candidate.installed {
         details.push(tr(cx, "content-index.installed").to_owned());
@@ -207,16 +218,30 @@ fn card(candidate: &VersionCandidate, choose: Rc<Choose>, cx: &App) -> impl Into
             .iter()
             .map(|project| project.as_str()),
     );
-    let reference = candidate.version.reference.clone();
+    (details, missing)
+}
+
+fn version_row(
+    reference: &VersionRef,
+    name: &str,
+    (details, missing): (Vec<String>, Option<String>),
+    can_switch: bool,
+    choose: Rc<Choose>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let reference = reference.clone();
+    let row_id = format!("content-index-version:{}", reference.as_str());
     let switch = Button::new(ElementId::Name(
         format!("choose-version:{}", reference.as_str()).into(),
     ))
     .label(tr(cx, "content-index.switch"))
     .small()
     .outline()
-    .disabled(candidate.download.is_none() || candidate.installed)
+    .disabled(!can_switch)
     .on_click(move |_, window, cx| choose(reference.clone(), window, cx));
     v_flex()
+        .debug_selector(|| row_id.clone())
+        .id(ElementId::Name(row_id.into()))
         .gap_1()
         .border_b_1()
         .border_color(cx.theme().border)
@@ -225,7 +250,7 @@ fn card(candidate: &VersionCandidate, choose: Rc<Choose>, cx: &App) -> impl Into
             h_flex()
                 .gap_2()
                 .justify_between()
-                .child(Label::new(candidate.version.label.clone()).text_sm())
+                .child(Label::new(name.to_owned()).text_sm())
                 .child(switch),
         )
         .children((!details.is_empty()).then(|| {
@@ -235,3 +260,7 @@ fn card(candidate: &VersionCandidate, choose: Rc<Choose>, cx: &App) -> impl Into
         }))
         .children(missing.map(|text| Label::new(text).text_xs().text_color(cx.theme().warning)))
 }
+
+#[cfg(test)]
+#[path = "../../../../../../tests/apps/frontend/src/panel/instances/content_index/versions.rs"]
+mod tests;

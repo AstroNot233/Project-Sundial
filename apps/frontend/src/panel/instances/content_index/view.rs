@@ -34,7 +34,12 @@ impl Render for ContentIndexDebug {
                     .gap_3()
                     .child(self.toolbar(cx))
                     .child(self.management_toolbar(cx))
-                    .child(div().flex_shrink_0().child(self.status(cx)))
+                    .child(
+                        div()
+                            .debug_selector(|| "content-index-status".into())
+                            .flex_shrink_0()
+                            .child(self.status(cx)),
+                    )
                     .children(self.table(cx)),
             )
     }
@@ -45,9 +50,10 @@ impl ContentIndexDebug {
         let label = tr(cx, "content-index.instance");
         h_flex()
             .debug_selector(|| "content-index-toolbar".into())
+            .w_full()
+            .min_w_0()
             .flex_shrink_0()
             .gap_2()
-            .flex_wrap()
             .child(Label::new(label).text_sm())
             .child(
                 Select::new(&self.picker)
@@ -59,6 +65,7 @@ impl ContentIndexDebug {
             )
             .child(
                 Button::new("content-index-refresh")
+                    .debug_selector(|| "content-index-refresh-button".into())
                     .label(tr(cx, "content-index.refresh"))
                     .small()
                     .disabled(self.disabled() || self.active.is_some() || self.working)
@@ -68,6 +75,7 @@ impl ContentIndexDebug {
             )
             .child(
                 Button::new("content-index-revalidate")
+                    .debug_selector(|| "content-index-revalidate-button".into())
                     .label(tr(cx, "content-index.revalidate"))
                     .outline()
                     .small()
@@ -81,50 +89,50 @@ impl ContentIndexDebug {
     fn management_toolbar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let blocked = self.mutation_disabled();
         h_flex()
+            .debug_selector(|| "content-index-management-toolbar".into())
+            .w_full()
+            .min_w_0()
             .gap_2()
-            .flex_wrap()
             .flex_shrink_0()
             .child(
-                Button::new("content-index-delete-selected")
-                    .small()
-                    .outline()
-                    .label(tr(cx, "content-index.delete-selected"))
-                    .disabled(blocked || self.selected.is_empty())
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.confirm_removal(window, cx)),
-                    ),
+                management_button(
+                    "content-index-delete-selected",
+                    tr(cx, "content-index.delete-selected"),
+                )
+                .outline()
+                .disabled(blocked || self.selected.is_empty())
+                .on_click(cx.listener(|panel, _, window, cx| panel.confirm_removal(window, cx))),
             )
             .child(
-                Button::new("content-index-upgrade-selected")
-                    .small()
-                    .outline()
-                    .label(tr(cx, "content-index.upgrade-selected"))
-                    .disabled(blocked || !self.has_upgrades(true))
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.confirm_upgrade(true, window, cx)),
-                    ),
+                management_button(
+                    "content-index-upgrade-selected",
+                    tr(cx, "content-index.upgrade-selected"),
+                )
+                .outline()
+                .disabled(blocked || !self.has_upgrades(true))
+                .on_click(
+                    cx.listener(|panel, _, window, cx| panel.confirm_upgrade(true, window, cx)),
+                ),
             )
             .child(
-                Button::new("content-index-upgrade-all")
-                    .small()
-                    .outline()
-                    .label(tr(cx, "content-index.upgrade-all"))
-                    .disabled(blocked || !self.has_upgrades(false))
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| {
-                            panel.confirm_upgrade(false, window, cx)
-                        }),
-                    ),
+                management_button(
+                    "content-index-upgrade-all",
+                    tr(cx, "content-index.upgrade-all"),
+                )
+                .outline()
+                .disabled(blocked || !self.has_upgrades(false))
+                .on_click(
+                    cx.listener(|panel, _, window, cx| panel.confirm_upgrade(false, window, cx)),
+                ),
             )
             .child(
-                Button::new("content-index-reveal-selected")
-                    .small()
-                    .ghost()
-                    .label(tr(cx, "content-index.reveal"))
-                    .disabled(self.selected.is_empty())
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.reveal_selection(window, cx)),
-                    ),
+                management_button(
+                    "content-index-reveal-selected",
+                    tr(cx, "content-index.reveal"),
+                )
+                .ghost()
+                .disabled(self.selected.is_empty())
+                .on_click(cx.listener(|panel, _, window, cx| panel.reveal_selection(window, cx))),
             )
     }
 
@@ -269,6 +277,16 @@ impl ContentIndexDebug {
             RowAction::Versions(path) => self.versions(&path, window, cx),
         }
     }
+}
+
+fn management_button(id: &'static str, label: &'static str) -> Button {
+    Button::new(id)
+        .debug_selector(|| id.into())
+        .flex_shrink_1()
+        .min_w_0()
+        .small()
+        .label(label)
+        .tooltip(label)
 }
 
 fn error_message(error: &PanelError) -> &'static str {

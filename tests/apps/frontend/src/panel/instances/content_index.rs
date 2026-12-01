@@ -189,7 +189,68 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
     window.simulate_resize(size(px(1150.), px(800.)));
     let _ = window.update(|window, cx| window.draw(cx));
     verify_table_scrolling(&mut window);
+    verify_row_actions(&mut window);
+    use axlauncher_core::state::LauncherLanguage;
+    for (width, language) in [
+        (1150., LauncherLanguage::SimplifiedChinese),
+        (720., LauncherLanguage::SimplifiedChinese),
+        (720., LauncherLanguage::English),
+    ] {
+        window.simulate_resize(size(px(width), px(700.)));
+        window.update(|window, cx| {
+            crate::i18n::set_language(language, cx);
+            let _ = window.draw(cx);
+        });
+        verify_toolbar_layout(&mut window);
+    }
     app.quit();
+}
+
+#[cfg(debug_assertions)]
+fn verify_row_actions(window: &mut gpui::VisualTestContext) {
+    let trigger = window
+        .debug_bounds("content-index-row-menu:mods/example-0.jar")
+        .unwrap();
+    window.simulate_click(trigger.center(), gpui::Modifiers::default());
+    let _ = window.update(|window, cx| window.draw(cx));
+    window.simulate_keystrokes("escape");
+    let _ = window.update(|window, cx| window.draw(cx));
+}
+
+#[cfg(debug_assertions)]
+fn verify_toolbar_layout(window: &mut gpui::VisualTestContext) {
+    let toolbar = window.debug_bounds("content-index-toolbar").unwrap();
+    let management = window
+        .debug_bounds("content-index-management-toolbar")
+        .unwrap();
+    let status = window.debug_bounds("content-index-status").unwrap();
+    let header = window.debug_bounds("content-index-header").unwrap();
+    assert!(
+        toolbar.bottom() < management.top(),
+        "{toolbar:?} {management:?}"
+    );
+    assert!(
+        management.bottom() < status.top(),
+        "{management:?} {status:?}"
+    );
+    assert!(status.bottom() < header.top());
+    for (name, region) in [
+        ("content-index-refresh-button", toolbar),
+        ("content-index-revalidate-button", toolbar),
+        ("content-index-delete-selected", management),
+        ("content-index-upgrade-selected", management),
+        ("content-index-upgrade-all", management),
+        ("content-index-reveal-selected", management),
+    ] {
+        let button = window.debug_bounds(name).unwrap();
+        assert!(
+            button.top() >= region.top()
+                && button.bottom() <= region.bottom()
+                && button.left() >= region.left()
+                && button.right() <= region.right(),
+            "{name}: {button:?} outside {region:?}"
+        );
+    }
 }
 
 #[cfg(debug_assertions)]
