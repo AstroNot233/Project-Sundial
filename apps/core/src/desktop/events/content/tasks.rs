@@ -22,6 +22,7 @@ use super::{
     runtime, timing,
 };
 
+mod list_reads;
 mod operations;
 mod project_refresh;
 
@@ -36,6 +37,7 @@ pub(in crate::desktop) struct ContentTasks {
     active: Semaphore,
     shutdown: CancellationToken,
     revision: AtomicU64,
+    reads: list_reads::ListReads,
 }
 
 #[derive(Default)]
@@ -101,6 +103,7 @@ impl ContentTasks {
             active: Semaphore::new(MAX_ACTIVE_REFRESHES),
             shutdown: CancellationToken::new(),
             revision: AtomicU64::new(0),
+            reads: list_reads::ListReads::default(),
         }
     }
 

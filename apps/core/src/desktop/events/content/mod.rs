@@ -96,7 +96,7 @@ pub enum RefreshError {
     Runtime,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum ContentError {
     #[error("the instance has changed")]
     InstanceChanged,
@@ -105,9 +105,21 @@ pub enum ContentError {
     #[error("content version lookup failed: {0}")]
     Catalog(String),
     #[error(transparent)]
-    Profile(#[from] DiscoveryError),
+    Profile(Arc<DiscoveryError>),
     #[error(transparent)]
-    Io(#[from] io::Error),
+    Io(Arc<io::Error>),
+}
+
+impl From<DiscoveryError> for ContentError {
+    fn from(error: DiscoveryError) -> Self {
+        Self::Profile(Arc::new(error))
+    }
+}
+
+impl From<io::Error> for ContentError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(Arc::new(error))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,18 +249,13 @@ impl DesktopContent {
         if !instance.belongs_to(&self.data) {
             return Err(ContentError::InstanceChanged);
         }
-        let tasks = Arc::clone(&self.tasks);
-        let data = self.data.clone();
-        let instance = instance.clone();
-        runtime()
-            .ok_or(ContentError::Runtime)?
-            .spawn_blocking(move || {
-                tasks
-                    .list(&instance)
-                    .map(|list| listing::with_metadata(list, &data, &instance))
-            })
+        self.tasks
+            .read_list(
+                runtime().ok_or(ContentError::Runtime)?,
+                &self.data,
+                instance,
+            )
             .await
-            .map_err(|_| ContentError::Runtime)?
     }
 }
 

@@ -382,7 +382,7 @@ fn cache_lock_error(error: axlauncher_storage::LockError) -> ContentError {
     let error = io::Error::from(error);
     match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ContentError::InstanceChanged,
-        _ => ContentError::Io(error),
+        _ => error.into(),
     }
 }
 

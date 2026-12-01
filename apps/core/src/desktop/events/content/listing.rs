@@ -55,7 +55,7 @@ impl DesktopContent {
         profile::content_location(&self.data, instance.directory(), &instance.id, relative).map_err(
             |error| match error {
                 profile::ContentFileError::InstanceChanged => ContentError::InstanceChanged,
-                error => ContentError::Io(io::Error::other(error)),
+                error => io::Error::other(error).into(),
             },
         )
     }
