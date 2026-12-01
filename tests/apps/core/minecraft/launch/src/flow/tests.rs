@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use axlauncher_storage::GameLayout;
 use axlauncher_storage::VersionPath;
 
 #[path = "language_tests.rs"]
@@ -173,7 +174,8 @@ impl Fixture {
     }
 
     fn client_jar(&self) -> PathBuf {
-        GameDir::standalone(self.game_root()).version_path(VERSION_ID, VersionPath::ClientJar)
+        GameDir::new(self.game_root(), GameLayout::Axolotl)
+            .version_path(VERSION_ID, VersionPath::ClientJar)
     }
 
     fn request(&self) -> LaunchRequest {
@@ -182,7 +184,7 @@ impl Fixture {
 
     fn request_with_java(&self, java_preference: Option<PathBuf>) -> LaunchRequest {
         LaunchRequest {
-            game_root: GameDir::standalone(self.game_root()),
+            game_root: GameDir::new(self.game_root(), GameLayout::Axolotl),
             instance_directory: self.instance_directory(),
             version_id: VERSION_ID.to_owned(),
             java_preference,

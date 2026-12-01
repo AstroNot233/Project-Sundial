@@ -10,6 +10,8 @@ use url::Url;
 
 use super::on_worker;
 
+pub mod project_images;
+
 mod curseforge;
 mod download;
 mod kind;

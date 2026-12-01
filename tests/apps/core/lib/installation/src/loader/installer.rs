@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_storage::GameLayout;
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -106,7 +107,7 @@ fn setup(path: &str) -> LoaderInstaller {
 #[test]
 fn downloads_verifies_and_reuses_the_installer_bytes() {
     let root = tempfile::tempdir().unwrap();
-    let game_root = GameDir::standalone(root.path());
+    let game_root = GameDir::new(root.path(), GameLayout::Axolotl);
     let network = TestNetwork {
         calls: RefCell::default(),
         installer: Ok(b"abc".to_vec()),
@@ -115,7 +116,9 @@ fn downloads_verifies_and_reuses_the_installer_bytes() {
     let downloader = Direct(&network);
     let target = Target::host();
     let request = install_request(&network, &downloader, &loader, &game_root, &target, GAME);
-    let destination = GameDir::standalone(root.path()).libraries().join(PATH);
+    let destination = GameDir::new(root.path(), GameLayout::Axolotl)
+        .libraries()
+        .join(PATH);
     std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
     std::fs::write(&destination, b"old").unwrap();
     for _ in 0..2 {
@@ -137,7 +140,7 @@ fn an_unsafe_path_is_refused_before_a_download() {
         calls: RefCell::default(),
         installer: Ok(Vec::new()),
     };
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     let error = run(download(
         &Direct(&network),
         &game,
@@ -159,13 +162,13 @@ fn a_failed_download_is_reported_as_an_installer_error() {
         calls: RefCell::default(),
         installer: Err(FetchError::Fatal("no installer".into())),
     };
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     let error = run(download(&Direct(&network), &game, &setup(PATH), None)).unwrap_err();
     assert!(
         matches!(error, LoaderInstallError::Installer(reason) if reason.contains("no installer"))
     );
     assert!(
-        !GameDir::standalone(root.path())
+        !GameDir::new(root.path(), GameLayout::Axolotl)
             .libraries()
             .join(PATH)
             .exists()
@@ -184,7 +187,7 @@ fn invalid_game_versions_do_not_reach_the_provider() {
 
 fn assert_vanilla_failure(id: &str, calls: usize, expected: &[Progress]) {
     let root = tempfile::tempdir().unwrap();
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     let loader = InstallerLoader::default();
     let network = TestNetwork {
         calls: RefCell::default(),
@@ -255,7 +258,7 @@ impl Network for HistoricalNetwork {
 #[test]
 fn a_historical_installer_uses_its_own_path_when_the_primary_returns_404() {
     let root = tempfile::tempdir().unwrap();
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     let network = missing_primary(None);
     let mut primary = setup(PATH);
     primary.sha1 = None;
@@ -280,7 +283,7 @@ fn a_historical_installer_uses_its_own_path_when_the_primary_returns_404() {
 #[test]
 fn a_mirror_timeout_preserves_the_primary_404_and_reaches_the_historical_installer() {
     let root = tempfile::tempdir().unwrap();
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     let network = missing_primary(Some(Err(FetchError::Retryable("timeout".into()))));
     let mut primary = setup(PATH);
     primary.sha1 = None;
@@ -312,7 +315,7 @@ fn a_mirror_timeout_preserves_the_primary_404_and_reaches_the_historical_install
 #[test]
 fn a_mirror_checksum_mismatch_takes_precedence_over_the_primary_404() {
     let root = tempfile::tempdir().unwrap();
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     let network = missing_primary(Some(Ok(b"bad".to_vec())));
     let alternate = LoaderInstaller {
         url: ALTERNATE_URL.into(),
@@ -352,7 +355,7 @@ fn missing_primary(mirror: Option<Result<Vec<u8>, FetchError>>) -> HistoricalNet
 #[test]
 fn a_bad_primary_checksum_does_not_try_the_historical_installer() {
     let root = tempfile::tempdir().unwrap();
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     let network = HistoricalNetwork {
         primary: Ok(b"bad".to_vec()),
         mirror: None,

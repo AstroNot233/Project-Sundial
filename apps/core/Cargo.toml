@@ -26,6 +26,7 @@ axlauncher_instance_content = { workspace = true }
 axlauncher_launch = { workspace = true }
 axlauncher_loader = { workspace = true }
 axlauncher_mc_version = { workspace = true }
+axlauncher_minecraft_instances = { workspace = true }
 axlauncher_mod_metadata = { workspace = true }
 axlauncher_network = { workspace = true }
 axlauncher_network_spi = { workspace = true }

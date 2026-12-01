@@ -145,6 +145,7 @@ axlauncher_instance_content = { path = "apps/core/content/instance_content" }
 axlauncher_launch = { path = "apps/core/minecraft/launch" }
 axlauncher_loader = { path = "apps/core/minecraft/loader" }
 axlauncher_mc_version = { path = "apps/core/minecraft/mc_version" }
+axlauncher_minecraft_instances = { path = "apps/core/minecraft/instances" }
 axlauncher_mod_metadata = { path = "apps/core/content/mod_metadata" }
 axlauncher_modpack = { path = "apps/plugins/modpack" }
 axlauncher_network = { path = "apps/core/network" }

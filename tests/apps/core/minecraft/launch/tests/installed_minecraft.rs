@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_storage::GameLayout;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -110,7 +111,12 @@ fn missing_name_only_libraries_block_minecraft_readiness() {
 }
 
 fn fixture(temp: &tempfile::TempDir, root: &str, coordinate: &str, inherited: bool) -> GameDir {
-    let game = GameDir::minecraft(temp.path().join(root), temp.path());
+    let game = GameDir::new(
+        temp.path().join(root),
+        GameLayout::Minecraft {
+            launcher_cache: (temp.path()).to_path_buf(),
+        },
+    );
     let mut document = json!({
         "id":"renamed-document",
         "clientVersion":BASE,

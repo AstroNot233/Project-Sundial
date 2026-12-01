@@ -12,6 +12,7 @@
 //! Resolution fills every name from one place, which keeps a processor from
 //! needing to know whether a value came from its profile or from the launcher.
 
+use axlauncher_storage::GameLayout;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -42,7 +43,7 @@ pub(super) fn launcher_data(
     game_version: &str,
     libraries: &Path,
 ) -> Vec<(&'static str, OsString)> {
-    let jar = axlauncher_storage::GameDir::standalone(game_root)
+    let jar = axlauncher_storage::GameDir::new(game_root, GameLayout::Axolotl)
         .version_path(version.jar_id(), axlauncher_storage::VersionPath::ClientJar);
     vec![
         (SIDE, CLIENT.into()),

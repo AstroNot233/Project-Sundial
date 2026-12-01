@@ -9,7 +9,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use axlauncher_domain::{memory::MemoryAllocation, normalize_game_language};
+use axlauncher_domain::{
+    memory::{MaximumHeap, MemoryAllocation},
+    normalize_game_language,
+};
 use axlauncher_event::{EventId, EventScope, ReserveError};
 use axlauncher_install::{loader, vanilla};
 use axlauncher_launch::{
@@ -25,7 +28,7 @@ use axlauncher_state::{
     SettingsData, javas,
     profile::{DiscoveredProfile, count_enabled_mods},
 };
-use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir, ManagedFile};
+use axlauncher_storage::{DataDir, DataPath, GameAccess};
 
 use crate::launch_accounts;
 
@@ -33,6 +36,7 @@ use super::{
     accounts::{self, AccountKey, AccountRequestError, DesktopAccounts},
     content::DirectoryHold,
     events::DesktopEvents,
+    instances::{Instance, LoaderDescriptor},
     java, on_worker,
     sources::DownloadOptions,
 };
@@ -78,9 +82,14 @@ impl LaunchCancellation {
 /// The same profile and version selection for preview, inspection and launch.
 pub struct LaunchJob {
     request: LaunchRequest,
-    profile_id: String,
+    preference: JavaPreference,
     data: DataDir,
     vanilla: bool,
+}
+
+enum JavaPreference {
+    Profile(String),
+    Minecraft(uuid::Uuid),
 }
 
 fn preferred_game_language(settings: Option<&SettingsData>) -> String {
@@ -97,26 +106,40 @@ impl LaunchJob {
         player_name: String,
         settings: Option<&SettingsData>,
     ) -> Option<Self> {
-        let game = profile.profile.game()?;
-        let version = game.effective_version()?;
+        let instance = Instance::workspace(data, profile.clone())?;
+        Self::for_instance(data, &instance, player_name, settings)
+    }
+
+    pub fn for_instance(
+        data: &DataDir,
+        instance: &Instance,
+        player_name: String,
+        settings: Option<&SettingsData>,
+    ) -> Option<Self> {
+        let game = instance.game()?;
+        let version = game.version()?;
         let language = preferred_game_language(settings);
+        let preference = match instance.minecraft_root_id() {
+            None => JavaPreference::Profile(instance.profile()?.id().to_owned()),
+            Some(root) => JavaPreference::Minecraft(root),
+        };
+        let vanilla = instance
+            .profile()
+            .and_then(|profile| profile.game())
+            .is_some_and(|profile| profile.is_vanilla() && version == profile.minecraft);
         Some(Self {
             request: LaunchRequest {
-                game_root: if game.is_runtime_isolated() {
-                    GameDir::standalone(ManagedFile::InstanceRuntime.path(&profile.directory))
-                } else {
-                    data.game().clone()
-                },
-                instance_directory: profile.directory.clone(),
+                game_root: instance.tree().clone(),
+                instance_directory: instance.working_directory().to_path_buf(),
                 version_id: version.to_owned(),
                 java_preference: None,
                 player_name,
-                game_language: Some(GameLanguage::new(&game.minecraft, &language)),
-                heap: Some(heap_policy(profile, settings)),
+                game_language: Some(GameLanguage::new(game.base().unwrap_or(version), &language)),
+                heap: Some(heap_policy(instance.memory(), game.loader(), settings)),
             },
-            profile_id: profile.profile.id().to_owned(),
+            preference,
             data: data.clone(),
-            vanilla: game.is_vanilla() && version == game.minecraft,
+            vanilla,
         })
     }
 
@@ -160,8 +183,11 @@ impl LaunchJob {
             }
         })?;
         let mut request = self.request.clone();
-        request.java_preference = saved
-            .profile_preference(&self.profile_id)
+        let path = match &self.preference {
+            JavaPreference::Profile(id) => saved.profile_preference(id),
+            JavaPreference::Minecraft(root) => saved.minecraft_preference(*root, self.version_id()),
+        };
+        request.java_preference = path
             .filter(|path| saved.contains(path))
             .map(Path::to_path_buf);
         Ok((java::provider(&self.data, &saved), request))
@@ -180,12 +206,15 @@ impl LaunchJob {
     }
 
     fn check_files(&self) -> Result<(), LaunchFailure> {
-        let check = if self.vanilla {
-            vanilla::check_files
+        let game = &self.request.game_root;
+        let version = self.version_id();
+        let target = Target::host();
+        let checked = if self.vanilla {
+            vanilla::check_files(game, version, &target)
         } else {
-            loader::check_files
+            loader::check_instance_files(game, self.instance_directory(), version, &target)
         };
-        check(&self.request.game_root, self.version_id(), &Target::host()).map_err(|error| {
+        checked.map_err(|error| {
             LaunchFailure::NeedsInstall(format!("Install game files to continue. {error}"))
         })
     }
@@ -334,14 +363,17 @@ impl LaunchAttempt {
     }
 }
 
-fn heap_policy(profile: &DiscoveredProfile, settings: Option<&SettingsData>) -> HeapPolicy {
-    let preference = profile.profile.memory().map_or_else(
+fn heap_policy(
+    heap: Option<MaximumHeap>,
+    loader: Option<&LoaderDescriptor<'_>>,
+    settings: Option<&SettingsData>,
+) -> HeapPolicy {
+    let preference = heap.map_or_else(
         || settings.map(SettingsData::memory).unwrap_or_default(),
         MemoryAllocation::Manual,
     );
-    let loader = profile.profile.game().and_then(|game| game.loader.as_ref());
     let supports_mods = loader
-        .and_then(|loader| LoaderKind::parse(&loader.kind))
+        .and_then(|loader| LoaderKind::parse(loader.kind()))
         .is_some_and(|kind| kind != LoaderKind::OptiFine);
     match preference {
         MemoryAllocation::Automatic => HeapPolicy::Automatic {

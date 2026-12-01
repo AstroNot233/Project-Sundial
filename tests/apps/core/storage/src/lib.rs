@@ -60,7 +60,7 @@ fn write_atomic_creates_missing_parents() {
 
 #[test]
 fn an_asset_object_lives_under_its_two_character_prefix() {
-    let layout = GameDir::standalone("root/meta");
+    let layout = GameDir::new("root/meta", GameLayout::Axolotl);
 
     assert_eq!(
         layout.asset_object("ab12").expect("hash with a prefix"),
@@ -71,7 +71,7 @@ fn an_asset_object_lives_under_its_two_character_prefix() {
 
 #[test]
 fn each_version_keeps_its_own_natives_and_game_files() {
-    let layout = GameDir::standalone("root/meta");
+    let layout = GameDir::new("root/meta", GameLayout::Axolotl);
 
     assert_eq!(
         layout.version_path("1.20.1", VersionPath::Document),
@@ -89,7 +89,7 @@ fn each_version_keeps_its_own_natives_and_game_files() {
 
 #[test]
 fn a_virtual_asset_tree_is_named_after_its_index() {
-    let layout = GameDir::standalone("root/meta");
+    let layout = GameDir::new("root/meta", GameLayout::Axolotl);
 
     assert_eq!(
         layout.asset_path(AssetPath::Virtual("legacy")),
@@ -132,8 +132,10 @@ fn classifier_archives_use_the_shared_cache_only_with_a_usable_hash() {
         maven_path
     );
     assert_eq!(game.native_classifier_archive(relative, None), maven_path);
-    let isolated =
-        GameDir::standalone(ManagedFile::InstanceRuntime.path(layout.path(DataPath::Profiles)));
+    let isolated = GameDir::new(
+        ManagedFile::InstanceRuntime.path(layout.path(DataPath::Profiles)),
+        GameLayout::Axolotl,
+    );
     assert_eq!(
         isolated.native_classifier_archive(relative, Some(hash)),
         isolated.libraries().join(relative)
@@ -143,7 +145,7 @@ fn classifier_archives_use_the_shared_cache_only_with_a_usable_hash() {
 #[test]
 fn simultaneous_launches_share_the_game_lock_and_exclude_installation() {
     let root = TempDir::new();
-    let game = GameDir::standalone(root.0.join("game"));
+    let game = GameDir::new(root.0.join("game"), GameLayout::Axolotl);
     let first = game.lock(GameAccess::Launch).unwrap();
     let second = game.lock(GameAccess::Launch).unwrap();
     let busy = game.lock(GameAccess::Install).unwrap_err();

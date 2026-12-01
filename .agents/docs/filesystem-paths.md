@@ -67,9 +67,9 @@ native ID cannot claim an already-bound installation namespace.
 - Use `DataDir::game()` for the shared Minecraft tree, including the cache
   location used by both installation and native extraction. Use
   `ManagedFile::InstanceRuntime` for a portable instance tree. Pass that path
-  to `GameDir::standalone()`, which keeps archives in its Maven tree. Build a
-  registered Minecraft tree with `GameDir::minecraft()` and the launcher
-  cache. Use `GameDir::natives()` to resolve each layout's extraction directory.
+  to `GameDir::new()` with `GameLayout::Axolotl`, which keeps archives in its
+  Maven tree. Use `GameLayout::Minecraft` and the launcher cache for a
+  registered Minecraft tree. Use `GameDir::natives()` for extraction paths.
 - Use `GameDir::version_path` and `GameDir::asset_path` for version and index
   locations. Pass a `GameDir` to the version reader so it resolves both the
   requested document and its ancestors in the same tree. Use

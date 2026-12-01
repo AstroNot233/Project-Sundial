@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_storage::GameLayout;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -24,8 +25,11 @@ async fn axolotl_paths_and_placement_stay_stable() {
     let temp = tempfile::tempdir().expect("snapshot directory");
     let paths = temp.path();
     let data = DataDir::isolated(paths.join("data")).expect("launcher paths");
-    let standalone = GameDir::standalone(paths.join("standalone"));
-    let isolated = GameDir::standalone(ManagedFile::InstanceRuntime.path(&paths.join("profile")));
+    let standalone = GameDir::new(paths.join("standalone"), GameLayout::Axolotl);
+    let isolated = GameDir::new(
+        ManagedFile::InstanceRuntime.path(&paths.join("profile")),
+        GameLayout::Axolotl,
+    );
     let trees = [
         ("shared", data.game()),
         ("standalone", &standalone),

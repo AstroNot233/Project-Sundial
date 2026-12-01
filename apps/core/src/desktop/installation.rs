@@ -14,7 +14,9 @@ use axlauncher_storage::DataDir;
 use axlauncher_worker::installation as worker;
 use uuid::Uuid;
 
-use super::{events::DesktopEvents, java, on_worker, sources::DownloadOptions};
+use super::{
+    events::DesktopEvents, instances::Instance, java, on_worker, sources::DownloadOptions,
+};
 
 mod observe;
 
@@ -28,6 +30,10 @@ pub use observe::{
 pub struct InstallTarget(worker::Target);
 
 impl InstallTarget {
+    pub fn for_instance(instance: &Instance) -> Option<Self> {
+        Self::for_game(instance.profile()?.game()?)
+    }
+
     /// Shared installations exclude isolated runtimes and unsupported loaders.
     pub fn for_game(game: &Game) -> Option<Self> {
         if game.is_runtime_isolated() {

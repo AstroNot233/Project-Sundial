@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use axlauncher_storage::{Document, write_atomic};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use uuid::Uuid;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -30,6 +31,8 @@ pub struct Javas {
     #[serde(alias = "manual", deserialize_with = "read_installations")]
     installations: BTreeMap<PathBuf, Option<u32>>,
     profiles: BTreeMap<String, PathBuf>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    minecraft: BTreeMap<Uuid, BTreeMap<String, PathBuf>>,
 }
 
 impl Javas {
@@ -80,6 +83,10 @@ impl Javas {
         }
         self.preferred.retain(|entry| entry.path != path);
         self.profiles.retain(|_, selected| selected != path);
+        self.minecraft.retain(|_, folders| {
+            folders.retain(|_, selected| selected != path);
+            !folders.is_empty()
+        });
         true
     }
 
@@ -93,6 +100,24 @@ impl Javas {
             self.profiles.insert(id.to_owned(), path);
         } else {
             self.profiles.remove(id);
+        }
+    }
+
+    pub fn minecraft_preference(&self, root: Uuid, folder: &str) -> Option<&Path> {
+        self.minecraft.get(&root)?.get(folder).map(PathBuf::as_path)
+    }
+
+    pub fn set_minecraft_preference(&mut self, root: Uuid, folder: &str, path: Option<PathBuf>) {
+        if let Some(path) = path {
+            self.minecraft
+                .entry(root)
+                .or_default()
+                .insert(folder.to_owned(), path);
+        } else if let Some(folders) = self.minecraft.get_mut(&root) {
+            folders.remove(folder);
+            if folders.is_empty() {
+                self.minecraft.remove(&root);
+            }
         }
     }
 }

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::version::{Argument, Arguments, AssetIndex, ValueOrValues};
+use axlauncher_storage::GameLayout;
 use std::fs;
 
 static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -46,7 +47,8 @@ fn sample_library() -> crate::version::Library {
 }
 
 fn fixture(root: &Path, version_id: &str) -> (Version, Layout) {
-    let jar = GameDir::standalone(root).version_path(version_id, VersionPath::ClientJar);
+    let jar =
+        GameDir::new(root, GameLayout::Axolotl).version_path(version_id, VersionPath::ClientJar);
     fs::create_dir_all(jar.parent().expect("parent")).expect("versions");
     fs::write(&jar, b"jar").expect("client jar");
     fs::create_dir_all(root.join("libraries")).expect("libraries");
@@ -158,7 +160,7 @@ fn old_clients_receive_the_flat_asset_directory_selected_by_the_index() {
 
 fn layout(root: &Path) -> Layout {
     Layout {
-        game_root: GameDir::standalone(root),
+        game_root: GameDir::new(root, GameLayout::Axolotl),
         game_directory: root.join("instances").join("one"),
         natives_directory: root.join("natives"),
         launcher_name: "Axolotl Launcher".into(),
@@ -294,8 +296,10 @@ fn a_platform_specific_argument_is_included_only_on_its_platform() {
 fn a_missing_client_jar_is_an_error_naming_the_path() {
     let temp = TempDir::new();
     let (version, layout) = fixture(temp.0.as_path(), "1.21");
-    fs::remove_file(GameDir::standalone(&temp.0).version_path("1.21", VersionPath::ClientJar))
-        .expect("remove jar");
+    fs::remove_file(
+        GameDir::new(&temp.0, GameLayout::Axolotl).version_path("1.21", VersionPath::ClientJar),
+    )
+    .expect("remove jar");
 
     let error = build(
         Path::new("java"),
@@ -353,7 +357,7 @@ fn a_version_with_a_flat_argument_string_still_gets_game_arguments() {
 fn a_loader_profile_runs_the_jar_it_inherits() {
     let temp = TempDir::new();
     let (mut version, layout) = fixture(temp.0.as_path(), "1.20.1-forge");
-    let game = GameDir::standalone(&temp.0);
+    let game = GameDir::new(&temp.0, GameLayout::Axolotl);
     let vanilla = game.version_path("1.20.1", VersionPath::ClientJar);
     fs::create_dir_all(vanilla.parent().expect("parent")).expect("versions");
     fs::write(&vanilla, b"vanilla").expect("vanilla jar");

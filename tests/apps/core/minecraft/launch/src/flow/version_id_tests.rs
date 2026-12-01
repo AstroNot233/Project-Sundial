@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use axlauncher_storage::GameLayout;
 
 #[test]
 fn a_historical_id_with_spaces_previews_and_reaches_the_launcher() {
@@ -16,7 +17,7 @@ fn a_historical_id_with_spaces_previews_and_reaches_the_launcher() {
         .join(id)
         .join(format!("{id}.json"));
     write_file(&document, VERSION_JSON.replace(VERSION_ID, id).as_bytes());
-    let jar = axlauncher_storage::GameDir::standalone(fixture.game_root())
+    let jar = axlauncher_storage::GameDir::new(fixture.game_root(), GameLayout::Axolotl)
         .version_path(id, axlauncher_storage::VersionPath::ClientJar);
     write_file(&jar, b"client jar");
 

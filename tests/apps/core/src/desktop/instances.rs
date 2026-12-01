@@ -314,15 +314,16 @@ async fn a_rename_commit_exposes_only_opaque_folder_identity() {
     assert!(moved.moved_from(&source));
     assert!(moved.moved_to(&destination));
     assert!(!moved.moved_from(&destination));
-    let slot = instances.reserve_profile_change().unwrap();
-    instances.order_commits().publish(
-        slot,
-        Some(Uuid::new_v4()),
-        InstanceChange::Renamed {
-            display_name_changed: true,
-            folder: Some(moved),
-        },
-    );
+    instances
+        .begin_change(CommitSelection::MayChange)
+        .unwrap()
+        .publish(
+            Some(Uuid::new_v4()),
+            InstanceChange::Renamed {
+                display_name_changed: true,
+                folder: Some(moved),
+            },
+        );
     let commit = commits.recv_timeout(DEADLINE).unwrap();
     assert!(matches!(
         commit.change(),

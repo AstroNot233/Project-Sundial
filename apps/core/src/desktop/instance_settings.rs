@@ -1,5 +1,6 @@
 //! Cold edits validated by the embedded settings worker and committed by state.
 
+use super::instances::CommitSelection;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -148,10 +149,9 @@ fn commit_heap(
     memory: Option<MaximumHeap>,
     cancel: &EditCancellation,
 ) -> Result<Option<MaximumHeap>, EditError> {
-    let slot = instances
-        .reserve_profile_change()
+    let commits = instances
+        .begin_change(CommitSelection::MayChange)
         .map_err(EditError::Admission)?;
-    let mut commits = instances.order_commits();
     let saved = profile::set_memory_if_current(
         instance.directory(),
         instance.id(),
@@ -162,11 +162,7 @@ fn commit_heap(
     .map_err(EditError::Instance)?;
     let saved = saved.memory();
     if saved != instance.heap {
-        commits.publish(
-            slot,
-            Some(instance.uuid()),
-            InstanceChange::HeapChanged(saved),
-        );
+        commits.publish(Some(instance.uuid()), InstanceChange::HeapChanged(saved));
     }
     Ok(saved)
 }
@@ -190,10 +186,9 @@ fn commit_name(
     name: &str,
     cancel: &EditCancellation,
 ) -> Result<Profile, EditError> {
-    let slot = instances
-        .reserve_profile_change()
+    let commits = instances
+        .begin_change(CommitSelection::MayChange)
         .map_err(EditError::Admission)?;
-    let mut commits = instances.order_commits();
     let saved = profile::rename_if_current(
         instance.directory(),
         instance.id(),
@@ -204,7 +199,6 @@ fn commit_name(
     .map_err(EditError::Instance)?;
     if saved.instance.name != instance.name {
         commits.publish(
-            slot,
             Some(instance.uuid()),
             InstanceChange::Renamed {
                 display_name_changed: true,
@@ -229,10 +223,9 @@ pub fn rename_with_folder(
         .release_content(instance.directory())
         .map_err(EditError::ContentBusy)?;
     let instances = DesktopInstances::new(data.clone(), events);
-    let slot = instances
-        .reserve_profile_change()
+    let commits = instances
+        .begin_change(CommitSelection::MayChange)
         .map_err(EditError::Admission)?;
-    let mut commits = instances.order_commits();
     let destination = profile::rename_with_folder_if_current(
         data,
         instance.directory(),
@@ -248,7 +241,6 @@ pub fn rename_with_folder(
         .then(|| InstanceFolderMove::new(instance.directory(), &destination));
     if display_name_changed || folder.is_some() {
         commits.publish(
-            slot,
             Some(instance.uuid()),
             InstanceChange::Renamed {
                 display_name_changed,

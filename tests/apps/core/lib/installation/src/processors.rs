@@ -4,6 +4,7 @@
 use super::*;
 use crate::processors::ProcessorError;
 use crate::test_tempfile as tempfile;
+use axlauncher_storage::GameLayout;
 use std::collections::BTreeMap;
 use std::io::Write;
 
@@ -13,7 +14,7 @@ fn outputs_are_current(
     version: &Version,
     values: &[(&str, OsString)],
 ) -> bool {
-    let game = GameDir::standalone(libraries.parent().unwrap());
+    let game = GameDir::new(libraries.parent().unwrap(), GameLayout::Axolotl);
     let outputs = output_paths(processor, &game, version, values).unwrap();
     !outputs.is_empty() && outputs.iter().all(|output| output.current(false))
 }

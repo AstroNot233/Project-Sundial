@@ -79,6 +79,7 @@ fn core_system(package: &str, directory: &Path) -> bool {
                 | "axlauncher_launch"
                 | "axlauncher_loader"
                 | "axlauncher_mc_version"
+                | "axlauncher_minecraft_instances"
         ) && directory.parent() == Some(Path::new("apps/core/minecraft")))
         || (matches!(
             package,

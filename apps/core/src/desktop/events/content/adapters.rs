@@ -26,8 +26,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::desktop::{
+    content_catalog::project_images::{ProjectImageError, project_image},
     curseforge::DesktopCurseForge,
-    project_images::{ProjectImageError, project_image},
 };
 
 use super::{ContentError, RefreshMode, RemoteCoverage};

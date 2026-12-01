@@ -1,3 +1,4 @@
+use axlauncher_storage::GameLayout;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::process::Command;
@@ -33,7 +34,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let scratch = tempfile::tempdir().unwrap();
-        let game = GameDir::standalone(scratch.path().join("game root 雪"));
+        let game = GameDir::new(scratch.path().join("game root 雪"), GameLayout::Axolotl);
         let path = game.version_path(VANILLA, VersionPath::Document);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use axlauncher_storage::GameLayout;
 use std::collections::BTreeMap;
 
 use axlauncher_launch::version::{Artifact, LibraryDownloads, OsRule, Rule};
@@ -38,10 +39,17 @@ fn a_local_only_jar_is_required_for_launch_but_is_not_downloaded() {
     }))
     .unwrap();
     let libraries = [library];
-    assert!(missing_libraries(&GameDir::standalone(root.path()), &libraries, &target()).is_empty());
+    assert!(
+        missing_libraries(
+            &GameDir::new(root.path(), GameLayout::Axolotl),
+            &libraries,
+            &target()
+        )
+        .is_empty()
+    );
     assert_eq!(
         missing_library_files(
-            &GameDir::standalone(root.path()),
+            &GameDir::new(root.path(), GameLayout::Axolotl),
             &libraries,
             &target(),
             true
@@ -52,7 +60,7 @@ fn a_local_only_jar_is_required_for_launch_but_is_not_downloaded() {
     write_file(root.path(), "libraries/example/embedded.jar", b"a");
     assert_eq!(
         missing_library_files(
-            &GameDir::standalone(root.path()),
+            &GameDir::new(root.path(), GameLayout::Axolotl),
             &libraries,
             &target(),
             true
@@ -63,7 +71,7 @@ fn a_local_only_jar_is_required_for_launch_but_is_not_downloaded() {
     write_file(root.path(), "libraries/example/embedded.jar", ABC);
     assert!(
         missing_library_files(
-            &GameDir::standalone(root.path()),
+            &GameDir::new(root.path(), GameLayout::Axolotl),
             &libraries,
             &target(),
             true
@@ -97,7 +105,11 @@ fn missing_libraries_reports_an_absent_artifact() {
     let root = tempfile::tempdir().unwrap();
     let library = library(artifact("org/example/a.jar"), None);
 
-    let missing = missing_libraries(&GameDir::standalone(root.path()), &[library], &target());
+    let missing = missing_libraries(
+        &GameDir::new(root.path(), GameLayout::Axolotl),
+        &[library],
+        &target(),
+    );
 
     assert_eq!(missing.len(), 1);
     assert_eq!(
@@ -148,7 +160,11 @@ fn missing_libraries_reports_an_unverified_artifact() {
     unverified.sha1 = None;
     let library = library(unverified, None);
 
-    let missing = missing_libraries(&GameDir::standalone(root.path()), &[library], &target());
+    let missing = missing_libraries(
+        &GameDir::new(root.path(), GameLayout::Axolotl),
+        &[library],
+        &target(),
+    );
 
     assert_eq!(missing.len(), 1);
     assert_eq!(missing[0].sha1, None);
@@ -160,7 +176,14 @@ fn missing_libraries_skips_a_correct_file() {
     write_file(root.path(), "libraries/org/example/a.jar", ABC);
     let library = library(artifact("org/example/a.jar"), None);
 
-    assert!(missing_libraries(&GameDir::standalone(root.path()), &[library], &target()).is_empty());
+    assert!(
+        missing_libraries(
+            &GameDir::new(root.path(), GameLayout::Axolotl),
+            &[library],
+            &target()
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -169,7 +192,11 @@ fn missing_libraries_reports_a_wrong_size() {
     write_file(root.path(), "libraries/org/example/a.jar", b"four");
     let library = library(artifact("org/example/a.jar"), None);
 
-    let missing = missing_libraries(&GameDir::standalone(root.path()), &[library], &target());
+    let missing = missing_libraries(
+        &GameDir::new(root.path(), GameLayout::Axolotl),
+        &[library],
+        &target(),
+    );
 
     assert_eq!(missing.len(), 1);
     assert_eq!(
@@ -187,7 +214,14 @@ fn a_library_the_processors_produce_is_not_scheduled_for_download() {
     produced.url = Some(String::new());
     let library = library(produced, None);
 
-    assert!(missing_libraries(&GameDir::standalone(root.path()), &[library], &target()).is_empty());
+    assert!(
+        missing_libraries(
+            &GameDir::new(root.path(), GameLayout::Axolotl),
+            &[library],
+            &target()
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -195,7 +229,14 @@ fn a_library_path_that_leaves_the_game_root_is_dropped() {
     let root = tempfile::tempdir().unwrap();
     let library = library(artifact("../../escaped.jar"), None);
 
-    assert!(missing_libraries(&GameDir::standalone(root.path()), &[library], &target()).is_empty());
+    assert!(
+        missing_libraries(
+            &GameDir::new(root.path(), GameLayout::Axolotl),
+            &[library],
+            &target()
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -211,7 +252,14 @@ fn missing_libraries_ignores_a_library_excluded_for_the_target() {
     }];
     let library = library(artifact("org/example/a.jar"), Some(only_macos));
 
-    assert!(missing_libraries(&GameDir::standalone(root.path()), &[library], &target()).is_empty());
+    assert!(
+        missing_libraries(
+            &GameDir::new(root.path(), GameLayout::Axolotl),
+            &[library],
+            &target()
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -240,7 +288,7 @@ fn missing_assets_uses_the_two_character_fan_out() {
         ..AssetIndexDocument::default()
     };
 
-    let missing = missing_assets(&GameDir::standalone(root.path()), &index);
+    let missing = missing_assets(&GameDir::new(root.path(), GameLayout::Axolotl), &index);
 
     assert_eq!(missing.len(), 1);
     assert_eq!(
@@ -271,7 +319,7 @@ fn missing_assets_skips_a_correct_object() {
         ..AssetIndexDocument::default()
     };
 
-    assert!(missing_assets(&GameDir::standalone(root.path()), &index).is_empty());
+    assert!(missing_assets(&GameDir::new(root.path(), GameLayout::Axolotl), &index).is_empty());
 }
 
 #[test]
@@ -294,7 +342,7 @@ fn a_virtual_index_plans_copies_into_its_flat_tree() {
     let flat = root
         .path()
         .join("assets/virtual/legacy/minecraft/sounds/a.ogg");
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     assert_eq!(
         missing_flat_copies(&game, root.path(), "legacy", &index).collect::<Vec<_>>(),
         [(flat, hash)]
@@ -319,7 +367,7 @@ fn a_map_to_resources_index_plans_copies_into_resources() {
     };
 
     let flat = root.path().join("resources").join("sound").join("a.ogg");
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     assert_eq!(
         missing_flat_copies(&game, root.path(), "pre-1.6", &index).collect::<Vec<_>>(),
         [(flat, hash)]
@@ -332,9 +380,14 @@ fn a_modern_index_asks_for_no_flat_tree() {
     let index = AssetIndexDocument::default();
 
     assert!(
-        missing_flat_copies(&GameDir::standalone(root.path()), root.path(), "34", &index)
-            .next()
-            .is_none()
+        missing_flat_copies(
+            &GameDir::new(root.path(), GameLayout::Axolotl),
+            root.path(),
+            "34",
+            &index
+        )
+        .next()
+        .is_none()
     );
     assert!(!root.path().join("assets/virtual").exists());
     assert!(!root.path().join("resources").exists());
@@ -360,7 +413,7 @@ fn a_flat_tree_is_not_rebuilt_when_it_is_current() {
 
     assert!(
         missing_flat_copies(
-            &GameDir::standalone(root.path()),
+            &GameDir::new(root.path(), GameLayout::Axolotl),
             root.path(),
             "legacy",
             &index

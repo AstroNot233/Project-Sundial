@@ -47,21 +47,24 @@ pub struct GameDir {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameLayout {
-    Axolotl { archive_cache: Option<PathBuf> },
-    Minecraft { natives_fallback: PathBuf },
+    Axolotl,
+    AxolotlShared { archive_cache: PathBuf },
+    Minecraft { launcher_cache: PathBuf },
 }
 
 impl GameDir {
     pub(super) fn shared(root: PathBuf, native_cache: PathBuf) -> Self {
         Self::new(
             root,
-            GameLayout::Axolotl {
-                archive_cache: Some(native_cache),
+            GameLayout::AxolotlShared {
+                archive_cache: native_cache,
             },
         )
     }
 
-    fn new(root: PathBuf, layout: GameLayout) -> Self {
+    /// A caller-supplied game root with an explicit filesystem layout.
+    pub fn new(root: impl Into<PathBuf>, layout: GameLayout) -> Self {
+        let root = root.into();
         Self {
             versions: root.join("versions"),
             libraries: root.join("libraries"),
@@ -69,26 +72,6 @@ impl GameDir {
             root,
             layout,
         }
-    }
-
-    /// A caller-supplied game tree that must not use the shared archive cache.
-    pub fn standalone(root: impl Into<PathBuf>) -> Self {
-        Self::new(
-            root.into(),
-            GameLayout::Axolotl {
-                archive_cache: None,
-            },
-        )
-    }
-
-    /// A native Minecraft tree with disposable extraction fallback in the launcher cache.
-    pub fn minecraft(root: impl Into<PathBuf>, launcher_cache: &Path) -> Self {
-        Self::new(
-            root.into(),
-            GameLayout::Minecraft {
-                natives_fallback: launcher_cache.join(NATIVE_ARCHIVE_CACHE),
-            },
-        )
     }
 
     fn is_minecraft(&self) -> bool {
@@ -187,10 +170,14 @@ impl GameDir {
     }
     pub fn natives(&self, id: &str) -> io::Result<PathBuf> {
         match &self.layout {
-            GameLayout::Axolotl { .. } => Ok(self.root.join("natives").join(id)),
-            GameLayout::Minecraft { natives_fallback } => {
-                minecraft::native_directory(&self.versions.join(id), id, natives_fallback)
+            GameLayout::Axolotl | GameLayout::AxolotlShared { .. } => {
+                Ok(self.root.join("natives").join(id))
             }
+            GameLayout::Minecraft { launcher_cache } => minecraft::native_directory(
+                &self.versions.join(id),
+                id,
+                &launcher_cache.join(NATIVE_ARCHIVE_CACHE),
+            ),
         }
     }
 
@@ -200,8 +187,8 @@ impl GameDir {
     /// and classifiers without a usable hash use the manifest's Maven layout.
     pub fn native_classifier_archive(&self, maven_relative: &Path, sha1: Option<&str>) -> PathBuf {
         if let (
-            GameLayout::Axolotl {
-                archive_cache: Some(cache),
+            GameLayout::AxolotlShared {
+                archive_cache: cache,
             },
             Some(sha1),
         ) = (&self.layout, sha1)

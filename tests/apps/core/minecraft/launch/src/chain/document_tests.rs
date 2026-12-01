@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use axlauncher_storage::GameLayout;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -63,8 +64,11 @@ fn a_profile_resolves_against_the_version_it_inherits() {
         }"#,
     );
 
-    let resolved =
-        load_resolved(&GameDir::standalone(root.path()), "1.20.1-forge").expect("resolved");
+    let resolved = load_resolved(
+        &GameDir::new(root.path(), GameLayout::Axolotl),
+        "1.20.1-forge",
+    )
+    .expect("resolved");
 
     assert_eq!(resolved.assets.as_deref(), Some("5"), "inherited");
     assert_eq!(
@@ -89,7 +93,8 @@ fn a_cycle_is_an_error_rather_than_a_hang() {
         r#"{"id": "b", "inheritsFrom": "a", "mainClass": "B"}"#,
     );
 
-    let error = load_resolved(&GameDir::standalone(root.path()), "a").expect_err("cycle");
+    let error =
+        load_resolved(&GameDir::new(root.path(), GameLayout::Axolotl), "a").expect_err("cycle");
     assert!(matches!(error, ChainError::Cycle { .. }), "{error}");
 }
 
@@ -102,8 +107,8 @@ fn a_parent_that_is_absent_names_the_document_that_could_not_be_read() {
         r#"{"id": "orphan", "inheritsFrom": "missing", "mainClass": "O"}"#,
     );
 
-    let error =
-        load_resolved(&GameDir::standalone(root.path()), "orphan").expect_err("missing parent");
+    let error = load_resolved(&GameDir::new(root.path(), GameLayout::Axolotl), "orphan")
+        .expect_err("missing parent");
     let text = error.to_string();
     assert!(text.contains("missing"), "{text}");
 }
@@ -117,7 +122,8 @@ fn a_document_with_nothing_to_inherit_resolves_to_itself() {
         r#"{"id": "1.21", "type": "release", "mainClass": "Main", "assets": "34"}"#,
     );
 
-    let resolved = load_resolved(&GameDir::standalone(root.path()), "1.21").expect("resolved");
+    let resolved =
+        load_resolved(&GameDir::new(root.path(), GameLayout::Axolotl), "1.21").expect("resolved");
     assert_eq!(resolved.id, "1.21");
     assert_eq!(resolved.main_class, "Main");
 }
@@ -137,7 +143,7 @@ fn a_profile_runs_the_jar_of_the_version_it_inherits() {
     );
 
     let resolved = load_resolved(
-        &GameDir::standalone(root.path()),
+        &GameDir::new(root.path(), GameLayout::Axolotl),
         "fabric-loader-0.20.1-1.21.11",
     )
     .expect("resolved");
@@ -154,7 +160,8 @@ fn a_version_with_nothing_beneath_it_runs_from_its_own_folder() {
         r#"{"id":"1.21.11","type":"release","mainClass":"Main","assets":"34"}"#,
     );
 
-    let resolved = load_resolved(&GameDir::standalone(root.path()), "1.21.11").expect("resolved");
+    let resolved = load_resolved(&GameDir::new(root.path(), GameLayout::Axolotl), "1.21.11")
+        .expect("resolved");
 
     assert_eq!(resolved.jar_id(), "1.21.11");
 }

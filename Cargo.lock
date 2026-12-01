@@ -694,6 +694,7 @@ dependencies = [
  "axlauncher_launch",
  "axlauncher_loader",
  "axlauncher_mc_version",
+ "axlauncher_minecraft_instances",
  "axlauncher_mod_metadata",
  "axlauncher_modpack",
  "axlauncher_network",

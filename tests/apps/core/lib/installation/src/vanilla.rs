@@ -4,6 +4,7 @@
 use super::*;
 use axlauncher_install::vanilla::{check_files, versions};
 use axlauncher_network_spi::FetchError;
+use axlauncher_storage::GameLayout;
 
 use futures::executor::block_on;
 use std::fs;
@@ -67,7 +68,7 @@ fn installation_retries_a_stale_catalog_and_corrupt_manifest_at_the_official_sou
     let root = crate::test_tempfile::tempdir().unwrap();
     block_on(ensure_version(
         &MirrorFixture,
-        &GameDir::standalone(root.path()),
+        &GameDir::new(root.path(), GameLayout::Axolotl),
         "26.3",
     ))
     .unwrap();
@@ -99,7 +100,7 @@ fn a_missing_version_downloads_its_manifest_and_client_and_can_be_retried_offlin
 
     let root = tempfile::tempdir().unwrap();
     let mut phases = Vec::new();
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     assert!(check_files(&game, "26.3", &Target::host()).is_err());
     let installed = block_on(install(
         &NetworkFixture(MANIFEST_SHA1),
@@ -166,7 +167,7 @@ impl Network for PreReleaseCatalog {
 #[test]
 fn a_catalog_pre_release_with_spaces_installs_and_passes_the_offline_check() {
     let root = crate::test_tempfile::tempdir().unwrap();
-    let game = GameDir::standalone(root.path());
+    let game = GameDir::new(root.path(), GameLayout::Axolotl);
     let target = Target::host();
     let prepared = block_on(install(
         &PreReleaseCatalog,
@@ -200,7 +201,7 @@ fn a_manifest_with_the_wrong_hash_is_not_saved() {
     let result = block_on(install(
         &NetworkFixture("bad"),
         &axlauncher_download_engine::Direct(&NetworkFixture("bad")),
-        &GameDir::standalone(root.path()),
+        &GameDir::new(root.path(), GameLayout::Axolotl),
         "26.3",
         &Target::host(),
         1,
@@ -237,7 +238,7 @@ fn offline_check_detects_a_missing_pre_1_6_resource_copy() {
     }
 
     let target = Target::host();
-    let game = GameDir::standalone(root);
+    let game = GameDir::new(root, GameLayout::Axolotl);
     assert!(
         check_files(&game, "b1.7.3", &target)
             .unwrap_err()

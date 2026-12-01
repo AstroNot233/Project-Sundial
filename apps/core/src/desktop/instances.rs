@@ -24,6 +24,12 @@ use uuid::Uuid;
 
 use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
 
+mod model;
+pub use model::{
+    GameDescriptor, Instance, InstanceDiscovery, InstanceId, InstanceKey, InstanceRoot,
+    LoaderDescriptor, discover_root,
+};
+
 /// The fields or operation affected by an instance commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceChange {
@@ -184,8 +190,7 @@ impl DesktopInstances {
     ) -> Result<PathBuf, InstanceWriteError<ProfileWriteError>> {
         let started = Instant::now();
         let result = (|| {
-            let slot = self.reserve_profile_change()?;
-            let mut commits = self.order_commits();
+            let commits = self.begin_change(CommitSelection::MayChange)?;
             let directory = profile::create(self.data.path(DataPath::Profiles), name, game)
                 .map_err(InstanceWriteError::Write)?;
             let id = directory
@@ -193,7 +198,6 @@ impl DesktopInstances {
                 .and_then(|name| name.to_str())
                 .expect("profile UUID");
             commits.publish(
-                slot,
                 Some(profile_id(id)),
                 InstanceChange::Created(InstanceCreation::New),
             );
@@ -223,11 +227,10 @@ impl DesktopInstances {
                 .events
                 .release_content(directory)
                 .map_err(InstanceWriteError::Write)?;
-            let slot = self.reserve_profile_change()?;
-            let mut commits = self.order_commits();
+            let commits = self.begin_change(CommitSelection::MayChange)?;
             let outcome = profile::delete_folder(&self.data, directory, id)
                 .map_err(InstanceWriteError::Write)?;
-            commits.publish(slot, Some(profile_id(id)), InstanceChange::Removed(outcome));
+            commits.publish(Some(profile_id(id)), InstanceChange::Removed(outcome));
             Ok(outcome)
         })();
         record_storage_write(&self.events, started, result.is_ok());
@@ -251,26 +254,23 @@ impl DesktopInstances {
         Ok(None)
     }
 
-    pub(super) fn reserve_change(&self) -> Result<InstanceChangeSlots, ReserveError> {
-        Ok(InstanceChangeSlots {
-            commit: self.events.reserve(self.scope())?,
-            selection: None,
-        })
-    }
-
-    pub(super) fn reserve_profile_change(&self) -> Result<InstanceChangeSlots, ReserveError> {
-        let [commit, selection] = self.events.reserve_pair(self.scope())?;
-        Ok(InstanceChangeSlots {
-            commit,
-            selection: Some(InstanceSelectionSlot(selection)),
-        })
-    }
-
-    pub(super) fn order_commits(&self) -> InstanceCommits<'_> {
-        InstanceCommits {
+    pub(super) fn begin_change(
+        &self,
+        selection: CommitSelection,
+    ) -> Result<InstanceCommits<'_>, ReserveError> {
+        let (commit, selection) = match selection {
+            CommitSelection::Preserve => (self.events.reserve(self.scope())?, None),
+            CommitSelection::MayChange => {
+                let [commit, selection] = self.events.reserve_pair(self.scope())?;
+                (commit, Some(InstanceSelectionSlot(selection)))
+            }
+        };
+        Ok(InstanceCommits {
             instances: self,
             _order: self.root.order_instance_commits(),
-        }
+            commit,
+            selection,
+        })
     }
 }
 
@@ -352,14 +352,12 @@ impl StagedInstance {
         let started = Instant::now();
         let result = (|| {
             let instance = Uuid::try_parse(profile.id());
-            let slot = self.instances.reserve_profile_change()?;
-            let mut commits = self.instances.order_commits();
+            let commits = self.instances.begin_change(CommitSelection::MayChange)?;
             let directory = self
                 .staged
                 .publish_named(profile, version_id, folder)
                 .map_err(InstanceWriteError::Write)?;
             commits.publish(
-                slot,
                 Some(instance.expect("validated profile UUID")),
                 InstanceChange::Created(InstanceCreation::Modpack),
             );
@@ -373,20 +371,17 @@ impl StagedInstance {
 pub(super) struct InstanceCommits<'root> {
     instances: &'root DesktopInstances,
     _order: MutexGuard<'root, ()>,
-}
-
-pub(super) struct InstanceChangeSlots {
     commit: Reservation,
     selection: Option<InstanceSelectionSlot>,
 }
 
+pub(super) enum CommitSelection {
+    MayChange,
+    Preserve,
+}
+
 impl InstanceCommits<'_> {
-    pub(super) fn publish(
-        &mut self,
-        slots: InstanceChangeSlots,
-        instance: Option<Uuid>,
-        change: InstanceChange,
-    ) {
+    pub(super) fn publish(self, instance: Option<Uuid>, change: InstanceChange) {
         let commit = InstanceCommit {
             data_root: self.instances.data_root,
             instance,
@@ -395,9 +390,9 @@ impl InstanceCommits<'_> {
         };
         let committed = InstanceCommitted {
             commit,
-            selection: Mutex::new(slots.selection),
+            selection: Mutex::new(self.selection),
         };
-        let event = slots.commit.envelope(EventOrigin::User, committed, None);
+        let event = self.commit.envelope(EventOrigin::User, committed, None);
         self.instances
             .events
             .metrics()
@@ -408,7 +403,7 @@ impl InstanceCommits<'_> {
             instance_change = change_kind(change),
             "instance committed"
         );
-        publish_reserved(slots.commit, event);
+        publish_reserved(self.commit, event);
     }
 }
 

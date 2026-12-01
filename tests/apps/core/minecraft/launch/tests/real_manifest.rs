@@ -10,6 +10,7 @@
 //! asserts against it, and skips (without failing) when there is none, so the
 //! suite still runs on a machine that never installed the game.
 
+use axlauncher_storage::GameLayout;
 use std::path::{Path, PathBuf};
 
 use axlauncher_launch::{Layout, Session, Target, natives, plan, rules, version};
@@ -59,7 +60,7 @@ fn a_real_manifest_yields_a_complete_command() {
         return;
     };
     let target = Target::host();
-    let game = GameDir::standalone(&root);
+    let game = GameDir::new(&root, GameLayout::Axolotl);
     let mut checked = 0;
 
     for id in version_ids(&root) {
@@ -99,7 +100,7 @@ fn a_real_manifest_yields_a_complete_command() {
 /// native classifier jar is never a classpath entry, yet its absence still
 /// means the install is incomplete.
 fn is_complete(root: &Path, document: &version::Version, target: &Target) -> bool {
-    if !GameDir::standalone(root)
+    if !GameDir::new(root, GameLayout::Axolotl)
         .version_path(document.jar_id(), VersionPath::ClientJar)
         .is_file()
     {
@@ -133,7 +134,7 @@ fn build_command(
         .join("axlauncher-real-manifest")
         .join(id);
     let layout = Layout {
-        game_root: GameDir::standalone(root),
+        game_root: GameDir::new(root, GameLayout::Axolotl),
         game_directory: instance.clone(),
         natives_directory: instance.join("natives"),
         launcher_name: "Axolotl Launcher".into(),

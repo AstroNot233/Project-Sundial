@@ -4,7 +4,12 @@ use crate::{ContentWriterLock, ManagedFile};
 #[test]
 fn a_minecraft_tree_uses_the_games_locations() {
     let root = Path::new("minecraft");
-    let game = GameDir::minecraft(root, Path::new("launcher-cache"));
+    let game = GameDir::new(
+        root,
+        GameLayout::Minecraft {
+            launcher_cache: (Path::new("launcher-cache")).to_path_buf(),
+        },
+    );
     let folder = root.join("versions/custom");
     let maven = Path::new("org/example/native/1/native-1.jar");
     assert_eq!(game.versions(), root.join("versions"));
@@ -75,9 +80,21 @@ fn a_minecraft_tree_uses_the_games_locations() {
 #[test]
 fn unicode_natives_fall_back_to_a_distinct_ascii_directory_per_version_path() {
     let cache = Path::new("launcher-cache");
-    let game = GameDir::minecraft("minecraft", cache);
+    let game = GameDir::new(
+        "minecraft",
+        GameLayout::Minecraft {
+            launcher_cache: (cache).to_path_buf(),
+        },
+    );
     let first = game.natives("雪").unwrap();
-    let second = GameDir::minecraft("other", cache).natives("雪").unwrap();
+    let second = GameDir::new(
+        "other",
+        GameLayout::Minecraft {
+            launcher_cache: (cache).to_path_buf(),
+        },
+    )
+    .natives("雪")
+    .unwrap();
     assert_eq!(first.parent().unwrap(), cache.join("minecraft-natives"));
     let digest = first.file_name().unwrap().to_str().unwrap();
     assert_eq!(digest.len(), 64);
@@ -89,7 +106,12 @@ fn unicode_natives_fall_back_to_a_distinct_ascii_directory_per_version_path() {
 #[test]
 fn unusable_minecraft_fallback_names_the_launcher_cache() {
     let cache = Path::new("雪");
-    let game = GameDir::minecraft("minecraft", cache);
+    let game = GameDir::new(
+        "minecraft",
+        GameLayout::Minecraft {
+            launcher_cache: (cache).to_path_buf(),
+        },
+    );
     assert!(game.natives("ascii").is_ok());
     assert!(game.natives("雪").unwrap_err().to_string().contains("雪"));
 }
@@ -98,7 +120,12 @@ fn unusable_minecraft_fallback_names_the_launcher_cache() {
 fn minecraft_locks_live_outside_version_folders() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let game = GameDir::minecraft(root, root);
+    let game = GameDir::new(
+        root,
+        GameLayout::Minecraft {
+            launcher_cache: (root).to_path_buf(),
+        },
+    );
     let version = game.version_path("fixture", VersionPath::Document);
     let directory = version.parent().unwrap();
     std::fs::create_dir_all(directory).unwrap();

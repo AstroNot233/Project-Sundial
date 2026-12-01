@@ -4,6 +4,7 @@
 use super::*;
 use axlauncher_launch::version::AssetIndex;
 use axlauncher_network_spi::{FetchError, Network};
+use axlauncher_storage::GameLayout;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -88,7 +89,7 @@ fn an_absent_index_is_fetched_and_written() {
 
     let index = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect("index");
@@ -125,7 +126,7 @@ fn a_virtual_index_does_not_overwrite_a_pre_1_6_resource() {
     let result = block_on(prepare(
         &network,
         &axlauncher_download_engine::Direct(&network),
-        &GameDir::standalone(&game_root),
+        &GameDir::new(&game_root, GameLayout::Axolotl),
         &version,
         &Target::host(),
         1,
@@ -158,7 +159,7 @@ fn an_index_already_on_disk_is_not_fetched_again() {
     };
     let index = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect("index");
@@ -179,7 +180,7 @@ fn a_failed_fetch_names_the_index() {
 
     let error = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect_err("must fail");
@@ -201,7 +202,7 @@ fn an_unparsable_index_reports_the_index_id() {
 
     let error = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect_err("must fail");
@@ -220,7 +221,7 @@ fn a_version_without_an_index_prepares_nothing_from_assets() {
 
     let index = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect("index");

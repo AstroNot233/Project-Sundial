@@ -10,7 +10,7 @@ use axlauncher_storage::{GameDir, GameLayout, is_real_directory};
 use crate::{Game, Settings, identification, sidecar};
 
 /// An entry in a Minecraft root, including local issues that affect its use.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Instance {
     folder: String,
     directory: PathBuf,

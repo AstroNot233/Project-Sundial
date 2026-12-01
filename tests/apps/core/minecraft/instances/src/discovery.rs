@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_storage::GameLayout;
 use std::io::Write;
 
 use axlauncher_storage::{ManagedFile, VersionPath};
@@ -20,7 +21,12 @@ fn document(game: &GameDir, folder: &str, json: &str) {
 fn tree(temp: &tempfile::TempDir, name: &str) -> GameDir {
     let path = temp.path().join(name);
     fs::create_dir(&path).unwrap();
-    GameDir::minecraft(path, temp.path())
+    GameDir::new(
+        path,
+        GameLayout::Minecraft {
+            launcher_cache: (temp.path()).to_path_buf(),
+        },
+    )
 }
 
 #[test]
@@ -124,7 +130,12 @@ fn two_roots_can_have_the_same_folder_and_report_unavailable_roots() {
     let second_entries = discover(&second).unwrap();
     assert_ne!(first_entries[0].directory(), second_entries[0].directory());
     assert_eq!(second_entries[0].game().minecraft(), Some("1.21.1"));
-    let unavailable = GameDir::minecraft(temp.path().join("missing"), temp.path());
+    let unavailable = GameDir::new(
+        temp.path().join("missing"),
+        GameLayout::Minecraft {
+            launcher_cache: (temp.path()).to_path_buf(),
+        },
+    );
     assert_eq!(
         discover(&unavailable).unwrap_err().kind(),
         io::ErrorKind::NotFound

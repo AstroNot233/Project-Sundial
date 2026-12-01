@@ -3,6 +3,7 @@
 
 //! Desktop policy for choosing and registering Java.
 
+use super::instances::CommitSelection;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -310,10 +311,9 @@ pub fn remove(
     path: &Path,
 ) -> Result<bool, JavaCatalogError> {
     let instances = DesktopInstances::new(data.clone(), events);
-    let slot = instances
-        .reserve_change()
+    let commits = instances
+        .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let mut commits = instances.order_commits();
     let removed = javas::update(data.path(DataPath::Root), |saved| {
         let affected = saved
             .preferred()
@@ -329,7 +329,7 @@ pub fn remove(
         true
     })?;
     if removed {
-        commits.publish(slot, None, InstanceChange::JavaCatalogChanged);
+        commits.publish(None, InstanceChange::JavaCatalogChanged);
     }
     Ok(removed)
 }
@@ -354,10 +354,9 @@ pub fn set_profile_preference(
     let path = validated_path(data, path, None)?;
     let automatic = path.is_none();
     let instances = DesktopInstances::new(data.clone(), events);
-    let slot = instances
-        .reserve_change()
+    let commits = instances
+        .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let mut commits = instances.order_commits();
     let changed = javas::update(data.path(DataPath::Root), |saved| {
         require_registered(saved, path.as_deref())?;
         let changed = path.as_deref() != saved.profile_preference(profile_id);
@@ -366,7 +365,6 @@ pub fn set_profile_preference(
     })??;
     if changed && let Ok(instance) = Uuid::try_parse(profile_id) {
         commits.publish(
-            slot,
             Some(instance),
             InstanceChange::JavaPreferenceChanged { automatic },
         );
