@@ -58,6 +58,7 @@ pub enum ContentOperationKind {
     Remove,
     Switch,
     Upgrade,
+    SetEnabled,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

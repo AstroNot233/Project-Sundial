@@ -6,6 +6,71 @@ use super::*;
 
 #[cfg(debug_assertions)]
 #[test]
+fn row_actions_request_the_opposite_enabled_state() {
+    use std::cell::RefCell;
+
+    use axlauncher_ui::{WindowOptions, kit};
+    use gpui::{Context, Modifiers, Render, TestAppContext, VisualTestContext};
+
+    struct ToggleRows(Rc<RowHandler>);
+
+    impl Render for ToggleRows {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+            let on = ContentEntry::local("mods/on.jar", 3, None, true, UpdateState::Unchecked);
+            let off = ContentEntry::local(
+                "mods/off.jar.disabled",
+                3,
+                None,
+                false,
+                UpdateState::Unchecked,
+            );
+            h_flex()
+                .gap_6()
+                .child(row_menu(&on, false, self.0.clone(), cx))
+                .child(row_menu(&off, false, self.0.clone(), cx))
+        }
+    }
+
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let captured = requests.clone();
+    let action: Rc<RowHandler> = Rc::new(move |action, _, _| {
+        if let RowAction::SetEnabled(path, enabled) = action {
+            captured.borrow_mut().push((path, enabled));
+        }
+    });
+    let app = TestAppContext::single();
+    let (handle, _) = app.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|_| ToggleRows(action))
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    let _ = window.update(|window, cx| window.draw(cx));
+    for (selector, path, enabled) in [
+        ("content-index-row-menu:mods/on.jar", "mods/on.jar", false),
+        (
+            "content-index-row-menu:mods/off.jar.disabled",
+            "mods/off.jar.disabled",
+            true,
+        ),
+    ] {
+        let trigger = window.debug_bounds(selector).unwrap();
+        window.simulate_click(trigger.center(), Modifiers::default());
+        let _ = window.update(|window, cx| window.draw(cx));
+        window.simulate_keystrokes("down enter");
+        let _ = window.update(|window, cx| window.draw(cx));
+        assert_eq!(
+            requests.borrow_mut().pop(),
+            Some((path.to_owned(), enabled))
+        );
+    }
+    app.quit();
+}
+
+#[cfg(debug_assertions)]
+#[test]
 fn the_project_name_has_visible_space_beside_the_icon_and_opens_discover() {
     use std::cell::RefCell;
 

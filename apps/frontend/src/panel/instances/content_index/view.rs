@@ -273,6 +273,9 @@ impl ContentIndexDebug {
         match action {
             RowAction::Open(project) => cx.emit(OpenContentProject(project)),
             RowAction::Select(path, checked) => self.select_row(&path, checked, cx),
+            RowAction::SetEnabled(path, enabled) => {
+                self.set_entry_enabled(&path, enabled, window, cx)
+            }
             RowAction::Reveal(path) => self.reveal(Some(path), window, cx),
             RowAction::Versions(path) => self.versions(&path, window, cx),
         }

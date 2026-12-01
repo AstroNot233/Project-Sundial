@@ -40,6 +40,7 @@ pub(super) fn cell(text: impl Into<SharedString>, weight: f32) -> impl IntoEleme
 pub(super) enum RowAction {
     Open(ProjectRef),
     Select(String, bool),
+    SetEnabled(String, bool),
     Reveal(String),
     Versions(String),
 }
@@ -84,12 +85,7 @@ pub(super) fn row(
                 cell(value, width).into_any_element()
             },
         ))
-        .child(row_menu(
-            path.clone(),
-            details.project.is_some() && !busy,
-            action.clone(),
-            cx,
-        ))
+        .child(row_menu(entry, busy, action.clone(), cx))
 }
 
 pub(super) fn checkbox_slot(checkbox: Checkbox) -> impl IntoElement {
@@ -114,11 +110,14 @@ fn row_checkbox(path: &str, checked: bool, action: Rc<RowHandler>) -> impl IntoE
 }
 
 fn row_menu(
-    path: String,
-    versions: bool,
+    entry: &ContentEntry,
+    busy: bool,
     action: Rc<RowHandler>,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let path = entry.relative_path.clone();
+    let enabled = !entry.enabled;
+    let versions = entry.catalog_details().project.is_some() && !busy;
     let label = tr(cx, "content-index.row-actions");
     h_flex().w_7().flex_shrink_0().justify_end().child(
         Button::new(ElementId::Name(format!("content-actions:{path}").into()))
@@ -129,23 +128,36 @@ fn row_menu(
             .accessibility_label(label)
             .tooltip(label)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                menu.item(row_menu_item(
-                    &path,
-                    &action,
-                    RowAction::Reveal,
-                    tr(cx, "content-index.reveal"),
-                ))
-                .item(
-                    row_menu_item(
+                menu.item(toggle_item(&path, &action, enabled, cx).disabled(busy))
+                    .item(row_menu_item(
                         &path,
                         &action,
-                        RowAction::Versions,
-                        tr(cx, "content-index.versions"),
+                        RowAction::Reveal,
+                        tr(cx, "content-index.reveal"),
+                    ))
+                    .item(
+                        row_menu_item(
+                            &path,
+                            &action,
+                            RowAction::Versions,
+                            tr(cx, "content-index.versions"),
+                        )
+                        .disabled(!versions),
                     )
-                    .disabled(!versions),
-                )
             }),
     )
+}
+
+fn toggle_item(path: &str, action: &Rc<RowHandler>, enabled: bool, cx: &App) -> PopupMenuItem {
+    let (path, action) = (path.to_owned(), action.clone());
+    let key = if enabled {
+        "content-index.enable"
+    } else {
+        "content-index.disable"
+    };
+    PopupMenuItem::new(tr(cx, key)).on_click(move |_, window, cx| {
+        action(RowAction::SetEnabled(path.clone(), enabled), window, cx);
+    })
 }
 
 fn row_menu_item(

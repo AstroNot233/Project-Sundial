@@ -24,6 +24,7 @@ use super::RootView;
 
 mod actions;
 mod selection;
+mod toggle;
 mod versions;
 mod view;
 

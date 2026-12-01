@@ -164,7 +164,7 @@ impl ContentIndexDebug {
         self.watch_operation(work, window, cx, Self::switched);
     }
 
-    fn explain_block(&self, window: &mut Window, cx: &mut App) {
+    pub(super) fn explain_block(&self, window: &mut Window, cx: &mut App) {
         let key = if self.files_busy {
             "content-index.files-busy"
         } else {
@@ -173,7 +173,7 @@ impl ContentIndexDebug {
         notify_error(tr(cx, key), window, cx);
     }
 
-    fn watch_operation<R: 'static>(
+    pub(super) fn watch_operation<R: 'static>(
         &mut self,
         operation: Result<ContentOperation<R>, OperationError>,
         window: &mut Window,

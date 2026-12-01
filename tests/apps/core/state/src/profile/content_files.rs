@@ -94,6 +94,55 @@ impl Fixture {
         }
         .path(&self.mods)
     }
+
+    fn set_enabled(&self, path: &str, enabled: bool) -> Result<(), ContentFileError> {
+        set_content_enabled(
+            &self.data,
+            &self.directory,
+            &self.id,
+            path,
+            self.stamp,
+            enabled,
+        )
+    }
+}
+
+#[test]
+fn enabling_and_disabling_renames_the_same_file() {
+    let fixture = Fixture::new();
+    let enabled = fixture.mods.join("old.jar");
+    fixture.set_enabled(OLD_PATH, true).unwrap();
+    assert!(!fixture.old.exists());
+    assert_eq!(fs::read(&enabled).unwrap(), b"installed");
+    fixture.set_enabled("mods/old.jar", true).unwrap();
+    fixture.set_enabled("mods/old.jar", false).unwrap();
+    assert!(!enabled.exists());
+    assert_eq!(fs::read(&fixture.old).unwrap(), b"installed");
+    assert_eq!(
+        fixture.old.metadata().unwrap().modified().unwrap(),
+        fixture.stamp.modified
+    );
+}
+
+#[test]
+fn toggle_refuses_a_counterpart_collision_or_a_changed_source() {
+    let fixture = Fixture::new();
+    let occupied = fixture.mods.join("OLD.jar");
+    fs::write(&occupied, b"other file").unwrap();
+    assert!(matches!(
+        fixture.set_enabled(OLD_PATH, true),
+        Err(ContentFileError::TargetExists)
+    ));
+    assert_eq!(fs::read(&occupied).unwrap(), b"other file");
+    assert_eq!(fs::read(&fixture.old).unwrap(), b"installed");
+    fs::remove_file(occupied).unwrap();
+    fs::write(&fixture.old, b"changed").unwrap();
+    assert!(matches!(
+        fixture.set_enabled(OLD_PATH, true),
+        Err(ContentFileError::Changed)
+    ));
+    assert!(!fixture.mods.join("old.jar").exists());
+    assert_eq!(fs::read(&fixture.old).unwrap(), b"changed");
 }
 
 #[test]

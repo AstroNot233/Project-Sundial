@@ -28,7 +28,7 @@ mod update;
 pub use content_files::{
     BackupOutcome, ContentFileError, ContentFileStamp, ContentRemoval, ContentReplacement,
     ContentStage, RemovedContent, ReplacedContent, content_location, remove_content,
-    replace_content, stage_content,
+    replace_content, set_content_enabled, stage_content,
 };
 pub use create::create;
 pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover};

@@ -348,6 +348,73 @@ fn local_refresh_reuses_a_disabled_rename_and_rehashes_only_edited_bytes() {
     assert_eq!(after[0].state, ContentState::Unresolved);
 }
 
+#[test]
+fn desktop_toggle_round_trips_an_already_disabled_mod_and_reuses_its_digest() {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let instance = fixture(&data);
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let content = DesktopContent::new(data, &events);
+    let mods = ManagedFile::InstanceMods.path(instance.directory());
+    let original = mods.join("example.jar");
+    let disabled = mods.join("example.jar.disabled");
+    fs::rename(&original, &disabled).unwrap();
+    age_file(&disabled);
+
+    let (_terminal, terminal) = terminals(&events);
+    let (_progress, progress, finish) = pause_finishing(&events, content.scope(&instance));
+    finish.add_permits(3);
+    let read = || {
+        runtime()
+            .unwrap()
+            .block_on(content.list(&instance))
+            .unwrap()
+            .entries
+            .remove(0)
+    };
+    assert_eq!(
+        refresh_local(&content, &instance, &progress, &terminal).hashed,
+        1
+    );
+    let initial = read();
+    assert!(!initial.enabled);
+
+    let running = events
+        .content_tasks()
+        .hold_running(instance.directory())
+        .unwrap();
+    let selection = ContentSelection::from(&initial);
+    assert!(matches!(
+        content.set_enabled(&instance, selection, true),
+        Err(OperationError::Running)
+    ));
+    drop(running);
+
+    let mut entry = initial.clone();
+    for (enabled, path) in [
+        (true, "mods/example.jar"),
+        (false, "mods/example.jar.disabled"),
+    ] {
+        let operation = content
+            .set_enabled(&instance, ContentSelection::from(&entry), enabled)
+            .unwrap();
+        assert_eq!(
+            runtime().unwrap().block_on(operation.result()).unwrap(),
+            SetEnabledOutcome::Applied
+        );
+        assert_eq!(wait_finishing(&progress).hashed, 0);
+        assert!(matches!(
+            terminal.recv_timeout(DEADLINE).unwrap().outcome,
+            RefreshOutcome::Completed(_)
+        ));
+        entry = read();
+        assert_eq!(entry.enabled, enabled);
+        assert_eq!(entry.relative_path, path);
+        assert_eq!(entry.sha1, initial.sha1);
+    }
+}
+
 fn age_file(path: &Path) {
     let modified = std::time::SystemTime::now() - Duration::from_secs(30);
     fs::File::options()

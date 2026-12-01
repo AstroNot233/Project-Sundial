@@ -141,6 +141,28 @@ pub fn remove_content(
     }
 }
 
+/// Applies the requested enabled state by renaming an unchanged mod in place.
+pub fn set_content_enabled(
+    paths: &DataDir,
+    directory: &Path,
+    id: &str,
+    relative_path: &str,
+    expected: ContentFileStamp,
+    enabled: bool,
+) -> Result<(), ContentFileError> {
+    let (directory, _lock) = lock_profile(paths, directory, id)?;
+    let mods = ModsDirectory::new(&directory)?;
+    let (name, state) = mods.mod_file(relative_path)?;
+    let source = mods.path.join(name);
+    check_stamp(&source, expected)?;
+    if state.enabled == enabled {
+        return Ok(());
+    }
+    let (target, _) = mods.mod_file(&state.counterpart)?;
+    mods.check_collision(name, target)?;
+    move_file(&source, &mods.path.join(target)).map_err(file_error)
+}
+
 /// Publishes a verified staged file and recycles the previous version.
 pub fn replace_content(
     paths: &DataDir,

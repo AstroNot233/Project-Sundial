@@ -173,6 +173,15 @@ pub struct UpgradeReport {
     pub missing_required: Vec<ProjectRef>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetEnabledOutcome {
+    Applied,
+    Changed,
+    InUse,
+    TargetExists,
+    Failed(String),
+}
+
 /// Instance content operations bound to the active profile root.
 #[derive(Clone)]
 pub struct DesktopContent {
