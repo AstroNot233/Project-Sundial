@@ -3,10 +3,14 @@
 
 use axlauncher_content_index::{Channel, Target};
 use axlauncher_spi::modrinth::{UpdateFilters, VersionType};
-use axlauncher_state::profile::Game;
 
-pub(super) fn from_game(game: &Game) -> Option<Target> {
-    let kind = game.loader.as_ref()?.kind.trim().to_ascii_lowercase();
+pub(super) struct GameTarget {
+    pub minecraft: String,
+    pub loader: Option<String>,
+}
+
+pub(super) fn target(game: &GameTarget) -> Option<Target> {
+    let kind = game.loader.as_deref()?.trim().to_ascii_lowercase();
     let loaders: &[&str] = match kind.as_str() {
         "fabric" => &["fabric"],
         "quilt" => &["quilt", "fabric"],

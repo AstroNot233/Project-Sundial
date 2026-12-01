@@ -6,7 +6,9 @@ use std::sync::Mutex;
 use axlauncher_spi::modrinth::{Organization, UserHit, VersionFile, VersionHashes};
 
 use super::*;
-use crate::desktop::content::remote::ByHash;
+use axlauncher_spi::curseforge as cf;
+
+use crate::desktop::content::ports::{ByHash, FingerprintMatches, IconError};
 
 const PROJECT: &str = "AABBCCDD";
 const TEAM: &str = "AABBCCEE";
@@ -25,7 +27,7 @@ struct Fake {
     omit_compatible: bool,
 }
 
-impl RemoteCatalog for Fake {
+impl ModrinthCatalog for Fake {
     async fn versions(&self, hashes: &[String]) -> Result<ByHash<Version>, CatalogError> {
         self.requested.lock().unwrap().push(hashes.to_vec());
         if let Some(error) = self.lookup_error.lock().unwrap().take() {
@@ -229,6 +231,34 @@ async fn run(
     run_target(index, catalog, hashes, mode, None).await
 }
 
+struct UnusedCurseForge;
+
+impl CurseForgeCatalog for UnusedCurseForge {
+    fn configured(&self) -> bool {
+        false
+    }
+
+    async fn fingerprints(&self, _: &[u32]) -> Result<FingerprintMatches, cf::CatalogError> {
+        unreachable!("no CurseForge lookups requested")
+    }
+
+    async fn projects(&self, _: &[u32]) -> Result<Vec<cf::Mod>, cf::CatalogError> {
+        unreachable!("no CurseForge projects requested")
+    }
+
+    async fn files(&self, _: &[u32]) -> Result<Vec<cf::File>, cf::CatalogError> {
+        unreachable!("no CurseForge files requested")
+    }
+}
+
+struct UnusedIcons;
+
+impl IconSource for UnusedIcons {
+    async fn icon(&self, _: &str) -> Result<Vec<u8>, IconError> {
+        Err(IconError::Unavailable)
+    }
+}
+
 async fn run_target(
     index: &ContentIndex,
     catalog: &Fake,
@@ -245,7 +275,8 @@ async fn run_target(
     let stop = CancellationToken::new();
     let context = ResolveContext {
         catalog,
-        forge: None::<&crate::desktop::curseforge::DesktopCurseForge>,
+        forge: None::<&UnusedCurseForge>,
+        icons: &UnusedIcons,
         progress: &progress,
         mode,
         target,

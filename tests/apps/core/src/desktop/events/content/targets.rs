@@ -3,6 +3,13 @@
 
 use super::*;
 
+fn game(minecraft: &str, loader: Option<&str>) -> GameTarget {
+    GameTarget {
+        minecraft: minecraft.into(),
+        loader: loader.map(str::to_owned),
+    }
+}
+
 #[test]
 fn loader_targets_use_the_instances_compatibility_rules() {
     for (kind, minecraft, expected) in [
@@ -11,19 +18,18 @@ fn loader_targets_use_the_instances_compatibility_rules() {
         ("neoforge", "1.21.11", &["neoforge"][..]),
         ("legacy-fabric", "1.4.7", &["legacy-fabric"][..]),
     ] {
-        let game = Game::new(minecraft).with_loader(kind, None);
-        let target = from_game(&game).unwrap();
+        let target = target(&game(minecraft, Some(kind))).unwrap();
         assert_eq!(target.loaders(), expected);
         assert_eq!(target.minecraft(), minecraft);
     }
-    assert!(from_game(&Game::new("1.21.11")).is_none());
-    assert!(from_game(&Game::new("1.21.11").with_loader("vanilla", None)).is_none());
-    assert!(from_game(&Game::new("1.21.11").with_loader("OptiFine", None)).is_none());
+    assert!(target(&game("1.21.11", None)).is_none());
+    assert!(target(&game("1.21.11", Some("vanilla"))).is_none());
+    assert!(target(&game("1.21.11", Some("OptiFine"))).is_none());
 }
 
 #[test]
 fn installed_beta_allows_release_and_beta_candidates() {
-    let target = from_game(&Game::new("1.21.11").with_loader("fabric", None)).unwrap();
+    let target = target(&game("1.21.11", Some("fabric"))).unwrap();
     let target = target.for_installed(Channel::Beta);
     let filters = modrinth(&target);
     assert!(matches!(

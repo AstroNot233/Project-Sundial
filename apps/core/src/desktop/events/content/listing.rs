@@ -4,10 +4,13 @@
 use axlauncher_content_index::{
     Cache, ContentIndex, Description, ProjectRecord, Target, VersionRecord,
 };
-use axlauncher_state::profile::{self, Profile, ResourceKind};
+use axlauncher_state::profile::{self, Game, Profile, ResourceKind};
 use axlauncher_storage::DataDir;
 
-use super::{ContentError, ContentInstance, Platform, RefreshTicket, Sha1, targets};
+use super::{
+    ContentError, ContentInstance, Platform, RefreshTicket, Sha1,
+    targets::{self, GameTarget},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentState {
@@ -75,10 +78,9 @@ impl ContentEntry {
         path: &str,
         size_bytes: u64,
         sha1: Option<Sha1>,
+        enabled: bool,
         update: UpdateState,
     ) -> Self {
-        let enabled =
-            profile::toggle_state(ResourceKind::Mod, path).is_some_and(|state| state.enabled);
         let state = if sha1.is_some() {
             ContentState::Unresolved
         } else {
@@ -158,9 +160,11 @@ pub(super) fn with_metadata(
     data: &DataDir,
     instance: &ContentInstance,
 ) -> ContentList {
-    let target = read_profile(instance)
-        .ok()
-        .and_then(|profile| profile.game().and_then(targets::from_game));
+    let target = read_profile(instance).ok().and_then(|profile| {
+        profile
+            .game()
+            .and_then(|game| targets::target(&game_target(game)))
+    });
     ContentEntry::read_metadata(&mut list.entries, &ContentIndex::new(data), target.as_ref());
     list
 }
@@ -174,11 +178,12 @@ pub(super) fn cached_entries(
     Ok(cache
         .entries()
         .filter_map(|(path, row)| {
-            profile::toggle_state(ResourceKind::Mod, path.as_str())?;
+            let state = profile::toggle_state(ResourceKind::Mod, path.as_str())?;
             Some(ContentEntry::local(
                 path.as_str(),
                 row.stamp.size,
                 row.sha1.clone(),
+                state.enabled,
                 update.clone(),
             ))
         })
@@ -198,8 +203,19 @@ pub(super) fn read_profile(instance: &ContentInstance) -> Result<Profile, Conten
         .ok_or(ContentError::InstanceChanged)
 }
 
+pub(super) fn game_target(game: &Game) -> GameTarget {
+    GameTarget {
+        minecraft: game.minecraft.clone(),
+        loader: game.loader.as_ref().map(|loader| loader.kind.clone()),
+    }
+}
+
 pub(super) fn local_update_state(profile: &Profile) -> UpdateState {
-    if profile.game().and_then(targets::from_game).is_some() {
+    if profile
+        .game()
+        .and_then(|game| targets::target(&game_target(game)))
+        .is_some()
+    {
         UpdateState::Unchecked
     } else {
         UpdateState::NotApplicable

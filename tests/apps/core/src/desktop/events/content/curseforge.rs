@@ -7,6 +7,7 @@ use axlauncher_content_index::{FileStamp, unix_nanos};
 use axlauncher_storage::DataDir;
 
 use super::*;
+use crate::desktop::content::ports::FingerprintMatches;
 
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const OTHER_HASH: &str = "a000000000000000000000000000000000000000";
@@ -17,7 +18,7 @@ struct Fake {
     calls: AtomicUsize,
 }
 
-impl Catalog for Fake {
+impl CurseForgeCatalog for Fake {
     fn configured(&self) -> bool {
         true
     }

@@ -7,9 +7,14 @@ use axlauncher_worker::modrinth::DesktopModrinth;
 use tokio::runtime::Builder;
 use tokio_util::sync::CancellationToken;
 
+use crate::desktop::curseforge::DesktopCurseForge;
+
 use super::{
     ContentFailure, ContentInstance, RefreshOutcome, RemoteCoverage, curseforge, icons,
-    listing::read_profile, modrinth, targets,
+    listing::{game_target, read_profile},
+    modrinth,
+    ports::{CurseForgeCatalog, ModrinthCatalog, ModrinthPort, ProjectImages},
+    targets,
 };
 
 pub(super) fn refresh(
@@ -45,18 +50,33 @@ async fn refresh_on_worker(
     add_instance_target(
         &index,
         &sha1,
-        profile.game().and_then(targets::from_game),
+        profile
+            .game()
+            .and_then(|game| targets::target(&game_target(game))),
         &mut targets,
     );
     let platform = project.platform()?;
-    let fetched = fetch(data, project, sha1, targets, platform);
+    let catalog = match platform {
+        Platform::Modrinth => Some(DesktopModrinth::new(data).ok()?),
+        Platform::CurseForge => None,
+    };
+    let _lease = catalog.as_ref().map(DesktopModrinth::hold);
+    let modrinth = catalog.as_ref().map(ModrinthPort);
+    let fetched = fetch(
+        modrinth.as_ref(),
+        &DesktopCurseForge,
+        project,
+        sha1,
+        targets,
+        platform,
+    );
     let (record, versions, checks) = tokio::select! {
         biased;
         () = stop.cancelled() => return None,
         result = fetched => result?,
     };
     let icon = match record.icon_url.as_deref() {
-        Some(url) => Some(icons::fetch(url, stop).await.ok()?),
+        Some(url) => Some(icons::fetch(&ProjectImages, url, stop).await.ok()?),
         None => None,
     };
     if stop.is_cancelled() {
@@ -93,20 +113,17 @@ fn add_instance_target(
 }
 
 async fn fetch(
-    data: DataDir,
+    modrinth: Option<&impl ModrinthCatalog>,
+    curseforge: &impl CurseForgeCatalog,
     project: ProjectRef,
     sha1: Sha1,
     targets: Vec<Target>,
     platform: Platform,
 ) -> Option<super::ProjectReplacement> {
     match platform {
-        Platform::Modrinth => {
-            let catalog = DesktopModrinth::new(data).ok()?;
-            let _lease = catalog.hold();
-            modrinth::fetch_project(&catalog, project, sha1, targets)
-                .await
-                .ok()
-        }
-        Platform::CurseForge => curseforge::fetch_project(project, targets).await,
+        Platform::Modrinth => modrinth::fetch_project(modrinth?, project, sha1, targets)
+            .await
+            .ok(),
+        Platform::CurseForge => curseforge::fetch_project(curseforge, project, targets).await,
     }
 }

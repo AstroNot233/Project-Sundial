@@ -7,14 +7,14 @@ use axlauncher_content_index::{
     ContentIndex, Freshen, IndexError, ProjectRef, Sha1, Target, UpdateRecord,
 };
 
-use super::{MODRINTH, RemoteCatalog, ResolveError, UPDATE_BATCH, database, newest};
+use super::{MODRINTH, ModrinthCatalog, ResolveError, UPDATE_BATCH, database, newest};
 use crate::desktop::content::targets;
 
 type Candidates = BTreeMap<ProjectRef, Sha1>;
 
 pub(super) async fn check(
     index: &ContentIndex,
-    catalog: &impl RemoteCatalog,
+    catalog: &impl ModrinthCatalog,
     hashes: Vec<Sha1>,
     target: Target,
     mode: Freshen,
@@ -34,7 +34,7 @@ pub(super) async fn check(
 
 async fn check_batch(
     index: &ContentIndex,
-    catalog: &impl RemoteCatalog,
+    catalog: &impl ModrinthCatalog,
     target: &Target,
     batch: &[(ProjectRef, Sha1)],
 ) -> Result<(), ResolveError> {
@@ -46,7 +46,7 @@ async fn check_batch(
 }
 
 pub(super) async fn fetch_batch(
-    catalog: &impl RemoteCatalog,
+    catalog: &impl ModrinthCatalog,
     target: &Target,
     batch: &[(ProjectRef, Sha1)],
 ) -> Result<

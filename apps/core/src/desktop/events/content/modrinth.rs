@@ -19,9 +19,14 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::desktop::curseforge::DesktopCurseForge;
+
 use super::{
-    RefreshMode, RemoteCoverage, batches::Batcher, curseforge, file_reads::LocalHash,
-    remote::RemoteCatalog,
+    RefreshMode, RemoteCoverage,
+    batches::Batcher,
+    curseforge,
+    file_reads::LocalHash,
+    ports::{CurseForgeCatalog, IconSource, ModrinthCatalog, ModrinthPort, ProjectImages},
 };
 
 const MODRINTH: Platform = Platform::Modrinth;
@@ -97,8 +102,9 @@ async fn resolve_desktop(
         RefreshMode::Revalidate => Freshen::All,
     };
     let context = ResolveContext {
-        catalog: &catalog,
-        forge: Some(&crate::desktop::curseforge::DesktopCurseForge),
+        catalog: &ModrinthPort(&catalog),
+        forge: Some(&DesktopCurseForge),
+        icons: &ProjectImages,
         progress: &progress,
         mode,
         target: target.as_ref(),
@@ -110,7 +116,7 @@ async fn resolve_desktop(
 async fn resolve(
     index: ContentIndex,
     mut hashes: mpsc::UnboundedReceiver<LocalHash>,
-    context: ResolveContext<'_, impl RemoteCatalog, impl curseforge::Catalog>,
+    context: ResolveContext<'_, impl ModrinthCatalog, impl CurseForgeCatalog, impl IconSource>,
 ) -> RemoteCoverage {
     let stop = context.stop;
     let work = resolve_batches(index, &mut hashes, context);
@@ -121,9 +127,10 @@ async fn resolve(
     }
 }
 
-struct ResolveContext<'a, M, C> {
+struct ResolveContext<'a, M, C, I> {
     catalog: &'a M,
     forge: Option<&'a C>,
+    icons: &'a I,
     progress: &'a mpsc::UnboundedSender<usize>,
     mode: Freshen,
     target: Option<&'a Target>,
@@ -133,7 +140,7 @@ struct ResolveContext<'a, M, C> {
 async fn resolve_batches(
     index: ContentIndex,
     hashes: &mut mpsc::UnboundedReceiver<LocalHash>,
-    context: ResolveContext<'_, impl RemoteCatalog, impl curseforge::Catalog>,
+    context: ResolveContext<'_, impl ModrinthCatalog, impl CurseForgeCatalog, impl IconSource>,
 ) -> Result<RemoteCoverage, ResolveError> {
     let mut batcher = Batcher::new();
     let mut seen = BTreeSet::new();
@@ -150,7 +157,7 @@ async fn resolve_batches(
     Ok(forge.coverage())
 }
 
-impl<'a, M: RemoteCatalog, C: curseforge::Catalog> ResolveContext<'a, M, C> {
+impl<'a, M: ModrinthCatalog, C: CurseForgeCatalog, I: IconSource> ResolveContext<'a, M, C, I> {
     async fn resolve_batch(
         &self,
         index: &ContentIndex,
@@ -174,7 +181,7 @@ impl<'a, M: RemoteCatalog, C: curseforge::Catalog> ResolveContext<'a, M, C> {
             .await?;
             let _ = self.progress.send(0);
         }
-        super::icons::refresh_for_hashes(index, hashes, self.stop).await;
+        super::icons::refresh_for_hashes(index, self.icons, hashes, self.stop).await;
         let _ = self.progress.send(0);
         Ok(())
     }
@@ -182,7 +189,7 @@ impl<'a, M: RemoteCatalog, C: curseforge::Catalog> ResolveContext<'a, M, C> {
 
 async fn resolve_batch(
     index: &ContentIndex,
-    catalog: &impl RemoteCatalog,
+    catalog: &impl ModrinthCatalog,
     hashes: Vec<Sha1>,
     mode: Freshen,
 ) -> Result<(), ResolveError> {
@@ -257,7 +264,7 @@ struct Identified {
 }
 
 async fn identify(
-    catalog: &impl RemoteCatalog,
+    catalog: &impl ModrinthCatalog,
     needed: Vec<Sha1>,
     projects: Representatives,
 ) -> Result<Identified, CatalogError> {
@@ -311,7 +318,7 @@ impl Identified {
 }
 
 async fn project_records(
-    catalog: &impl RemoteCatalog,
+    catalog: &impl ModrinthCatalog,
     stale: Representatives,
     versions: &mut Vec<VersionRecord>,
 ) -> Result<Vec<ProjectRecord>, CatalogError> {
@@ -352,7 +359,7 @@ async fn project_records(
 }
 
 async fn latest_versions(
-    catalog: &impl RemoteCatalog,
+    catalog: &impl ModrinthCatalog,
     projects: &Representatives,
 ) -> Result<BTreeMap<ProjectRef, VersionRecord>, CatalogError> {
     let projects: Vec<_> = projects.iter().collect();
@@ -360,19 +367,13 @@ async fn latest_versions(
     for batch in projects.chunks(UPDATE_BATCH) {
         let hashes: Vec<_> = batch.iter().map(|(_, hash)| hash.to_string()).collect();
         let mut results = catalog.updates(&hashes, &UpdateFilters::default()).await?;
-        latest.extend(
-            batch
-                .iter()
-                .map(|(project, hash)| {
-                    let versions = results
-                        .remove(hash.as_str())
-                        .ok_or(CatalogError::InvalidResponse)?;
-                    let latest =
-                        newest(versions, project, false)?.ok_or(CatalogError::InvalidResponse)?;
-                    Ok(((*project).clone(), latest))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        );
+        for &(project, hash) in batch {
+            let versions = results
+                .remove(hash.as_str())
+                .ok_or(CatalogError::InvalidResponse)?;
+            let version = newest(versions, project, false)?.ok_or(CatalogError::InvalidResponse)?;
+            latest.insert(project.clone(), version);
+        }
     }
     Ok(latest)
 }
@@ -427,7 +428,7 @@ fn version(version: Version) -> Result<VersionRecord, CatalogError> {
 }
 
 async fn authors(
-    catalog: &impl RemoteCatalog,
+    catalog: &impl ModrinthCatalog,
     projects: &[Project],
 ) -> Result<Vec<Vec<String>>, CatalogError> {
     let teams = projects

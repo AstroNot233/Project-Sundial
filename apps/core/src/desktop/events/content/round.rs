@@ -18,7 +18,7 @@ use super::{
     ContentEntry, ContentError, ContentInstance, ContentStage, RefreshMode, RefreshOutcome,
     RemoteCoverage, UpdateState,
     file_reads::{HASH_CONCURRENCY, LocalHash, hash},
-    listing::{local_update_state, read_profile},
+    listing::{game_target, local_update_state, read_profile},
     modrinth, targets,
 };
 
@@ -155,7 +155,9 @@ impl Inventory {
                 cache,
                 files,
                 update: local_update_state(&profile),
-                target: profile.game().and_then(targets::from_game),
+                target: profile
+                    .game()
+                    .and_then(|game| targets::target(&game_target(game))),
                 hashed: 0,
                 resolved: 0,
                 reverified: false,
@@ -272,10 +274,13 @@ impl Inventory {
             .files
             .iter()
             .map(|(path, file)| {
+                let enabled = profile::toggle_state(ResourceKind::Mod, path.as_str())
+                    .is_some_and(|state| state.enabled);
                 ContentEntry::local(
                     path.as_str(),
                     file.size,
                     file.sha1.clone(),
+                    enabled,
                     self.update.clone(),
                 )
             })

@@ -3,14 +3,14 @@
 
 use axlauncher_content_index::{ProjectRef, Target};
 
-use super::{Batch, Catalog, DesktopCurseForge, project_id};
+use super::{Batch, CurseForgeCatalog, project_id};
 use crate::desktop::content::ProjectReplacement;
 
 pub(in crate::desktop::events::content) async fn fetch_project(
+    catalog: &impl CurseForgeCatalog,
     reference: ProjectRef,
     targets: Vec<Target>,
 ) -> Option<ProjectReplacement> {
-    let catalog = DesktopCurseForge;
     let id = project_id(&reference).ok()?;
     let project = catalog
         .projects(&[id])
@@ -20,7 +20,7 @@ pub(in crate::desktop::events::content) async fn fetch_project(
         .find(|project| project.id == id)?;
     let mut batch = Batch::default();
     batch
-        .add_project(&catalog, project, reference, targets)
+        .add_project(catalog, project, reference, targets)
         .await
         .ok()?;
     batch.into_replacement()

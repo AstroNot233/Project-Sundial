@@ -10,45 +10,21 @@ use axlauncher_content_index::{
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;
 
-use crate::desktop::curseforge::{
-    CatalogError, DesktopCurseForge, File, FileHash, FileReleaseType, FingerprintMatches, Mod,
-};
+use axlauncher_spi::curseforge::{CatalogError, File, FileHash, FileReleaseType, Mod};
 
-use super::{RemoteCoverage, file_reads::LocalHash};
+use super::{RemoteCoverage, file_reads::LocalHash, ports::CurseForgeCatalog};
 
 const PLATFORM: Platform = Platform::CurseForge;
 
 mod project;
 pub(super) use project::fetch_project;
 
-pub(super) trait Catalog {
-    fn configured(&self) -> bool;
-    async fn fingerprints(&self, fingerprints: &[u32]) -> Result<FingerprintMatches, CatalogError>;
-    async fn projects(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError>;
-    async fn files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError>;
-}
-
-impl Catalog for DesktopCurseForge {
-    fn configured(&self) -> bool {
-        self.is_configured()
-    }
-    async fn fingerprints(&self, fingerprints: &[u32]) -> Result<FingerprintMatches, CatalogError> {
-        self.match_fingerprints(fingerprints).await
-    }
-    async fn projects(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError> {
-        self.get_mods(ids).await
-    }
-    async fn files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError> {
-        self.get_files(ids).await
-    }
-}
-
 pub(super) struct Fallback<'a, C> {
     catalog: Option<&'a C>,
     coverage: RemoteCoverage,
 }
 
-impl<'a, C: Catalog> Fallback<'a, C> {
+impl<'a, C: CurseForgeCatalog> Fallback<'a, C> {
     pub(super) fn new(catalog: Option<&'a C>) -> Self {
         Self {
             catalog,
@@ -126,7 +102,7 @@ struct Batch {
 
 async fn resolve(
     index: &ContentIndex,
-    catalog: &impl Catalog,
+    catalog: &impl CurseForgeCatalog,
     locals: &[LocalHash],
     target: Option<&Target>,
     mode: Freshen,
@@ -186,7 +162,7 @@ impl Batch {
     async fn identify(
         &mut self,
         index: &ContentIndex,
-        catalog: &impl Catalog,
+        catalog: &impl CurseForgeCatalog,
         locals: &[LocalHash],
         needed: &BTreeSet<Sha1>,
         stop: &CancellationToken,
@@ -264,7 +240,7 @@ impl Batch {
     async fn add_projects(
         &mut self,
         index: &ContentIndex,
-        catalog: &impl Catalog,
+        catalog: &impl CurseForgeCatalog,
         requested: &[u32],
         projects: Vec<Mod>,
         target: Option<&Target>,
@@ -286,7 +262,7 @@ impl Batch {
 
     async fn add_project(
         &mut self,
-        catalog: &impl Catalog,
+        catalog: &impl CurseForgeCatalog,
         project: Mod,
         reference: ProjectRef,
         targets: Vec<Target>,
@@ -414,7 +390,7 @@ fn channel(release_type: Option<FileReleaseType>) -> Option<Channel> {
 }
 
 async fn compatible(
-    catalog: &impl Catalog,
+    catalog: &impl CurseForgeCatalog,
     project: &Mod,
     target: &Target,
 ) -> Result<Option<VersionRecord>, Error> {

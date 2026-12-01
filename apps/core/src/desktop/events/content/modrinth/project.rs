@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::{ProjectRef, Sha1, Target};
-use axlauncher_worker::modrinth::DesktopModrinth;
 
-use super::{CatalogError, project_records, updates};
+use super::{CatalogError, ModrinthCatalog, project_records, updates};
 use crate::desktop::content::ProjectReplacement;
 
 pub(in crate::desktop::events::content) async fn fetch_project(
-    catalog: &DesktopModrinth,
+    catalog: &impl ModrinthCatalog,
     project: ProjectRef,
     sha1: Sha1,
     targets: Vec<Target>,
