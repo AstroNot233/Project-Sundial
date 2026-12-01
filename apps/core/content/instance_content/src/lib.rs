@@ -5,7 +5,6 @@
 
 #![forbid(unsafe_code)]
 
-mod batches;
 mod curseforge;
 mod dependencies;
 pub mod file_reads;
@@ -15,6 +14,7 @@ mod modrinth;
 pub mod operations;
 pub mod ports;
 mod project;
+mod resolve;
 pub mod targets;
 
 use axlauncher_content_index::{ContentIndex, IndexError, IndexSession};
@@ -23,8 +23,8 @@ pub use listing::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, UpdateState, VersionSummary,
     missing_required, required_by,
 };
-pub use modrinth::{ResolveContext, resolve};
 pub use project::{ProjectRefresh, refresh_with_ports};
+pub use resolve::{ResolveContext, ResolveProgress, resolve};
 
 type ProjectReplacement = (
     axlauncher_content_index::ProjectRecord,

@@ -3,6 +3,7 @@
 
 use std::sync::Mutex;
 
+use axlauncher_content_index::Target;
 use axlauncher_spi::modrinth::{
     Organization, UserHit, VersionFile, VersionFilters, VersionHashes, VersionId,
 };
@@ -11,7 +12,14 @@ use axlauncher_storage::DataDir;
 use super::*;
 use axlauncher_spi::curseforge as cf;
 
-use crate::ports::{ByHash, FingerprintMatches, IconError};
+use crate::{
+    RemoteCoverage, ResolveContext,
+    file_reads::LocalHash,
+    ports::{ByHash, CurseForgeCatalog, FingerprintMatches, IconError, IconSource},
+    resolve,
+};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 const PROJECT: &str = "AABBCCDD";
 const TEAM: &str = "AABBCCEE";

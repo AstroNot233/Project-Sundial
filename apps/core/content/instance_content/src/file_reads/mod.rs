@@ -4,12 +4,19 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_content_index::{
-    FileStamp, HashedFile, Sha1, fingerprint_file, hash_file, unix_nanos,
+    ContentPath, FileStamp, HashedFile, Sha1, fingerprint_file, hash_file, unix_nanos,
 };
-use tokio::sync::Semaphore;
+use tokio::{
+    sync::Semaphore,
+    task::{JoinError, JoinSet},
+};
 use tokio_util::sync::CancellationToken;
 
-pub const HASH_CONCURRENCY: usize = 2;
+mod inventory;
+
+pub use inventory::Inventory;
+
+const HASH_CONCURRENCY: usize = 2;
 static HASH_READS: Semaphore = Semaphore::const_new(HASH_CONCURRENCY);
 
 pub struct LocalHash {
@@ -100,7 +107,7 @@ fn same_stamp(path: &Path, stamp: FileStamp) -> bool {
         && metadata.modified().ok().and_then(unix_nanos) == Some(stamp.mtime_ns)
 }
 
-pub async fn hash(path: PathBuf, stop: &CancellationToken) -> Option<HashedFile> {
+async fn hash(path: PathBuf, stop: &CancellationToken) -> Option<HashedFile> {
     read(stop, move |stop| {
         hash_file(&path, || stop.is_cancelled()).ok()
     })
@@ -120,4 +127,50 @@ async fn read<T: Send + 'static>(
     let result = tokio::task::spawn_blocking(move || operation(stop)).await;
     drop(permit);
     result.ok().flatten()
+}
+
+type HashResult = (ContentPath, Option<HashedFile>);
+
+/// The bounded hash work for one instance inventory.
+pub struct HashQueue<'a> {
+    waiting: std::vec::IntoIter<ContentPath>,
+    pending: JoinSet<HashResult>,
+    directory: &'a Path,
+    stop: &'a CancellationToken,
+}
+
+impl<'a> HashQueue<'a> {
+    pub fn new(directory: &'a Path, paths: Vec<ContentPath>, stop: &'a CancellationToken) -> Self {
+        let mut queue = Self {
+            waiting: paths.into_iter(),
+            pending: JoinSet::new(),
+            directory,
+            stop,
+        };
+        for _ in 0..HASH_CONCURRENCY {
+            queue.start_next();
+        }
+        queue
+    }
+
+    pub async fn next(&mut self) -> Option<Result<HashResult, JoinError>> {
+        let result = self.pending.join_next().await?;
+        if result.is_ok() {
+            self.start_next();
+        }
+        Some(result)
+    }
+
+    fn start_next(&mut self) {
+        if self.stop.is_cancelled() {
+            return;
+        }
+        let Some(content_path) = self.waiting.next() else {
+            return;
+        };
+        let path = self.directory.join(content_path.as_str());
+        let stop = self.stop.clone();
+        self.pending
+            .spawn(async move { (content_path, hash(path, &stop).await) });
+    }
 }

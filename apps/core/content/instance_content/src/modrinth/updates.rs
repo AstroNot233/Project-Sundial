@@ -13,7 +13,7 @@ use crate::{database, targets};
 
 type Candidates = Vec<(ProjectRef, Sha1)>;
 
-pub(super) async fn check(
+pub(crate) async fn check(
     index: &ContentIndex,
     catalog: &impl ModrinthCatalog,
     hashes: Vec<Sha1>,

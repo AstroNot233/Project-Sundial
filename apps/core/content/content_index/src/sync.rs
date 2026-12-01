@@ -29,7 +29,8 @@ impl ScanFile {
         }
     }
 
-    fn path(&self) -> &ContentPath {
+    /// The instance-relative path reported by the scan.
+    pub fn path(&self) -> &ContentPath {
         &self.path
     }
 

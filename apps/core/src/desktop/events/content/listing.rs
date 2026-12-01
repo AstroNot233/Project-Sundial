@@ -3,7 +3,7 @@
 
 use std::{io, path::PathBuf};
 
-use axlauncher_content_index::{Cache, ContentIndex, ContentPath, Platform};
+use axlauncher_content_index::{Cache, ContentIndex, ContentPath, Platform, Target};
 use axlauncher_instance_content::operations::{VersionPage, VersionQuery, candidates};
 use axlauncher_instance_content::targets::{self, GameTarget};
 use axlauncher_state::profile::{self, Game, Profile, ResourceKind};
@@ -134,7 +134,10 @@ pub(super) fn cached_entries(
 ) -> Result<Vec<ContentEntry>, ContentError> {
     let profile = read_profile(instance)?;
     let cache = Cache::read(instance.directory())?;
-    let update = local_update_state(&profile);
+    let target = profile
+        .game()
+        .and_then(|game| targets::target(&game_target(game)));
+    let update = local_update_state(target.as_ref());
     Ok(cache
         .entries()
         .filter_map(|(path, row)| {
@@ -170,12 +173,8 @@ pub(super) fn game_target(game: &Game) -> GameTarget {
     }
 }
 
-pub(super) fn local_update_state(profile: &Profile) -> UpdateState {
-    if profile
-        .game()
-        .and_then(|game| targets::target(&game_target(game)))
-        .is_some()
-    {
+pub(super) fn local_update_state(target: Option<&Target>) -> UpdateState {
+    if target.is_some() {
         UpdateState::Unchecked
     } else {
         UpdateState::NotApplicable

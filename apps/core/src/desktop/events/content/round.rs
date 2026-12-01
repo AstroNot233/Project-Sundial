@@ -6,16 +6,15 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
-use axlauncher_content_index::{
-    Cache, CacheRow, ContentPath, FileStamp, HashedFile, ScanFile, Sha1, Target, plan, unix_nanos,
-};
+use axlauncher_content_index::{Cache, CacheRow, ContentPath, ScanFile, Target, unix_nanos};
 use axlauncher_instance_content::{
-    file_reads::{HASH_CONCURRENCY, LocalHash, hash},
+    ResolveProgress,
+    file_reads::{HashQueue, Inventory, LocalHash},
     targets,
 };
 use axlauncher_state::profile::{self, Resource, ResourceKind};
 use axlauncher_storage::{DataDir, Document};
-use tokio::{sync::mpsc, task::JoinSet};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -28,21 +27,12 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 
 type Sample = Option<(Vec<ContentEntry>, usize, usize)>;
 
-struct Inventory {
+struct Round {
     cache: Cache,
-    files: BTreeMap<ContentPath, InventoryFile>,
+    inventory: Inventory,
     update: UpdateState,
     target: Option<Target>,
-    hashed: usize,
     resolved: usize,
-    reverified: bool,
-}
-
-struct InventoryFile {
-    size: u64,
-    stamp: Option<FileStamp>,
-    sha1: Option<Sha1>,
-    verify: bool,
 }
 
 pub(super) async fn run(
@@ -68,19 +58,19 @@ async fn refresh(
     publish: &mut (impl FnMut(ContentStage, Sample) + Send),
 ) -> Result<RemoteCoverage, ContentError> {
     let target = instance.clone();
-    let (mut inventory, queue) = tokio::task::spawn_blocking(move || Inventory::scan(&target))
+    let (mut round, queue) = tokio::task::spawn_blocking(move || Round::scan(&target))
         .await
         .map_err(|_| ContentError::Runtime)??;
-    publish(ContentStage::Hashing, inventory.sample());
+    publish(ContentStage::Hashing, round.sample());
     let (send_hash, hashes) = mpsc::unbounded_channel();
     let (send_progress, mut progress) = mpsc::unbounded_channel();
-    inventory.send_cached(instance.directory(), &send_hash);
+    round.send_cached(instance.directory(), &send_hash);
     let remote = adapters::start_desktop(
         data.clone(),
         hashes,
         send_progress,
         mode,
-        inventory.target(),
+        round.target(),
         stop.clone(),
     );
     let mut work = HashWork {
@@ -88,17 +78,17 @@ async fn refresh(
         send: send_hash,
         progress: &mut progress,
     };
-    inventory
+    round
         .hash(instance.directory(), queue, &mut work, publish)
         .await?;
     drop(work);
-    let cache = inventory.stage_cache();
+    let cache = round.stage_cache();
     let target = instance.clone();
     let save = tokio::task::spawn_blocking(move || cache.save(&target));
-    while let Some(count) = progress.recv().await {
-        inventory.publish_resolved(count, publish);
+    while let Some(sample) = progress.recv().await {
+        round.publish_resolved(sample, publish);
     }
-    publish(ContentStage::Finishing, inventory.sample());
+    publish(ContentStage::Finishing, round.sample());
     save.await.map_err(|_| ContentError::Runtime)??;
     Ok(remote.await.unwrap_or(RemoteCoverage::Offline))
 }
@@ -106,7 +96,7 @@ async fn refresh(
 struct HashWork<'a> {
     stop: &'a CancellationToken,
     send: mpsc::UnboundedSender<LocalHash>,
-    progress: &'a mut mpsc::UnboundedReceiver<usize>,
+    progress: &'a mut mpsc::UnboundedReceiver<ResolveProgress>,
 }
 
 struct CacheWrite {
@@ -115,54 +105,24 @@ struct CacheWrite {
     reverified: bool,
 }
 
-impl Inventory {
+impl Round {
     fn scan(instance: &ContentInstance) -> Result<(Self, Vec<ContentPath>), ContentError> {
         let profile = read_profile(instance)?;
         let resources = profile::scan_kind(instance.directory(), ResourceKind::Mod)?;
         let cache = Cache::read(instance.directory())?;
-        let plan = plan(&cache, resources.into_iter().filter_map(scan_file));
-        let mut files: BTreeMap<_, _> = plan
-            .reused
-            .into_iter()
-            .map(|(path, row)| {
-                (
-                    path,
-                    InventoryFile {
-                        size: row.stamp.size,
-                        stamp: Some(row.stamp),
-                        sha1: row.sha1,
-                        verify: false,
-                    },
-                )
-            })
-            .collect();
-        let mut queue = Vec::with_capacity(plan.needs_hash.len());
-        for file in plan.needs_hash {
-            let (path, size, stamp) = file.into_parts();
-            let previous = cache.get(&path).filter(|row| Some(row.stamp) == stamp);
-            let sha1 = previous.and_then(|row| row.sha1.clone());
-            files.insert(
-                path.clone(),
-                InventoryFile {
-                    size,
-                    stamp,
-                    verify: sha1.is_some(),
-                    sha1,
-                },
-            );
-            queue.push(path);
-        }
+        let (inventory, queue) =
+            Inventory::from_scan(&cache, resources.into_iter().filter_map(scan_file));
+        let target = profile
+            .game()
+            .and_then(|game| targets::target(&game_target(game)));
+        let update = local_update_state(target.as_ref());
         Ok((
             Self {
                 cache,
-                files,
-                update: local_update_state(&profile),
-                target: profile
-                    .game()
-                    .and_then(|game| targets::target(&game_target(game))),
-                hashed: 0,
+                inventory,
+                update,
+                target,
                 resolved: 0,
-                reverified: false,
             },
             queue,
         ))
@@ -172,6 +132,12 @@ impl Inventory {
         self.target.clone()
     }
 
+    fn send_cached(&self, directory: &Path, send: &mpsc::UnboundedSender<LocalHash>) {
+        for hash in self.inventory.cached_hashes(directory) {
+            let _ = send.send(hash);
+        }
+    }
+
     async fn hash(
         &mut self,
         directory: &Path,
@@ -179,56 +145,31 @@ impl Inventory {
         work: &mut HashWork<'_>,
         publish: &mut (impl FnMut(ContentStage, Sample) + Send),
     ) -> Result<(), ContentError> {
-        let mut queue = queue.into_iter();
-        let mut pending = JoinSet::new();
-        for _ in 0..HASH_CONCURRENCY {
-            spawn_hash(&mut pending, &mut queue, directory, work.stop);
-        }
+        let mut hashes = HashQueue::new(directory, queue, work.stop);
         let mut last_sample = Instant::now();
-        while let Some(result) = self.next_hash(&mut pending, work.progress, publish).await {
-            let (path, result) = result.map_err(|_| ContentError::Runtime)?;
-            self.record(&path, result, directory, &work.send);
-            self.sample_if_due(&mut last_sample, publish);
-            spawn_hash(&mut pending, &mut queue, directory, work.stop);
+        loop {
+            tokio::select! {
+                Some(sample) = work.progress.recv() => self.publish_resolved(sample, publish),
+                result = hashes.next() => {
+                    let Some(result) = result else { break };
+                    let (path, result) = result.map_err(|_| ContentError::Runtime)?;
+                    self.record(directory, &path, result, &work.send);
+                    self.sample_if_due(&mut last_sample, publish);
+                }
+            }
         }
         Ok(())
     }
 
-    async fn next_hash(
+    fn publish_resolved(
         &mut self,
-        pending: &mut JoinSet<HashResult>,
-        progress: &mut mpsc::UnboundedReceiver<usize>,
-        publish: &mut (impl FnMut(ContentStage, Sample) + Send),
-    ) -> Option<Result<HashResult, tokio::task::JoinError>> {
-        loop {
-            tokio::select! {
-                Some(count) = progress.recv() => {
-                    self.publish_resolved(count, publish);
-                }
-                result = pending.join_next() => return result,
-            }
+        progress: ResolveProgress,
+        publish: &mut impl FnMut(ContentStage, Sample),
+    ) {
+        if let ResolveProgress::LookupsProcessed(count) = progress {
+            self.resolved += count;
         }
-    }
-
-    fn publish_resolved(&mut self, count: usize, publish: &mut impl FnMut(ContentStage, Sample)) {
-        self.resolved += count;
         publish(ContentStage::Resolving, self.sample());
-    }
-
-    fn send_cached(&self, directory: &Path, send: &mpsc::UnboundedSender<LocalHash>) {
-        for (path, file) in self
-            .files
-            .iter()
-            .filter(|(_, file)| !file.verify && file.sha1.is_some())
-        {
-            let sha1 = file.sha1.clone().expect("cached digest");
-            let _ = send.send(LocalHash::new(
-                sha1,
-                directory.join(path.as_str()),
-                file.stamp,
-                None,
-            ));
-        }
     }
 
     fn sample_if_due(&self, last: &mut Instant, publish: &mut impl FnMut(ContentStage, Sample)) {
@@ -240,70 +181,27 @@ impl Inventory {
 
     fn record(
         &mut self,
-        path: &ContentPath,
-        hashed: Option<HashedFile>,
         directory: &Path,
+        path: &ContentPath,
+        hashed: Option<axlauncher_content_index::HashedFile>,
         send: &mpsc::UnboundedSender<LocalHash>,
     ) {
-        let Some(hashed) = hashed else {
-            return;
-        };
-        let file = self
-            .files
-            .get_mut(path)
-            .expect("planned file remains in inventory");
-        file.size = hashed.size;
-        file.stamp = hashed
-            .modified
-            .and_then(unix_nanos)
-            .map(|mtime_ns| FileStamp {
-                size: hashed.size,
-                mtime_ns,
-            });
-        let _ = send.send(LocalHash::new(
-            hashed.sha1.clone(),
-            directory.join(path.as_str()),
-            file.stamp,
-            Some(hashed.filtered_length),
-        ));
-        file.sha1 = Some(hashed.sha1);
-        self.reverified |= std::mem::take(&mut file.verify);
-        self.hashed += 1;
+        if let Some(hashed) = hashed {
+            let _ = send.send(self.inventory.record_hash(directory, path, hashed));
+        }
     }
 
     fn sample(&self) -> Sample {
-        let entries = self
-            .files
-            .iter()
-            .map(|(path, file)| {
-                let enabled = profile::toggle_state(ResourceKind::Mod, path.as_str())
-                    .is_some_and(|state| state.enabled);
-                ContentEntry::local(
-                    path.as_str(),
-                    file.size,
-                    file.sha1.clone(),
-                    enabled,
-                    self.update.clone(),
-                )
-            })
-            .collect();
-        Some((entries, self.hashed, self.resolved))
+        let (entries, hashed) = self.inventory.sample(&self.update);
+        Some((entries, hashed, self.resolved))
     }
 
     fn stage_cache(&mut self) -> CacheWrite {
-        let rows = self
-            .files
-            .iter()
-            .filter_map(|(path, file)| {
-                let stamp = file.stamp?;
-                let sha1 = file.sha1.clone().filter(|_| !file.verify);
-                Some((path.clone(), CacheRow { stamp, sha1 }))
-            })
-            .collect();
+        let (rows, reverified) = self.inventory.cache_rows();
         CacheWrite {
             cache: std::mem::take(&mut self.cache),
             rows,
-            reverified: self.reverified,
+            reverified,
         }
     }
 }
@@ -329,35 +227,14 @@ fn cache_lock_error(error: axlauncher_storage::LockError) -> ContentError {
     }
 }
 
-fn scan_file(resource: Resource) -> Option<ScanFile> {
+fn scan_file(resource: Resource) -> Option<(ScanFile, bool)> {
     let toggle = profile::toggle_state(ResourceKind::Mod, &resource.relative_path)?;
     let counterpart = ContentPath::new(toggle.counterpart).ok();
-    Some(ScanFile::new(
+    let scan = ScanFile::new(
         ContentPath::new(resource.relative_path).ok()?,
         resource.size_bytes?,
         resource.modified.and_then(unix_nanos),
         counterpart,
-    ))
-}
-
-type HashResult = (ContentPath, Option<HashedFile>);
-
-fn spawn_hash(
-    pending: &mut JoinSet<HashResult>,
-    queue: &mut impl Iterator<Item = ContentPath>,
-    directory: &Path,
-    stop: &CancellationToken,
-) {
-    if stop.is_cancelled() {
-        return;
-    }
-    let Some(content_path) = queue.next() else {
-        return;
-    };
-    let path = directory.join(content_path.as_str());
-    let stop = stop.clone();
-    pending.spawn(async move {
-        let result = hash(path, &stop).await;
-        (content_path, result)
-    });
+    );
+    Some((scan, toggle.enabled))
 }

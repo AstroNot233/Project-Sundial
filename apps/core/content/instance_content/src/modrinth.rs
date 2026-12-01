@@ -5,126 +5,31 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
     Channel, ContentIndex, Freshen, IndexError, IndexSession, Lookup, Platform, ProjectRecord,
-    ProjectRef, Sha1, Target, VersionRecord, VersionRef,
+    ProjectRef, Sha1, VersionRecord, VersionRef,
 };
 use axlauncher_spi::modrinth::{
     CatalogError, Member, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionType,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
 
-use super::{
-    RemoteCoverage,
-    batches::Batcher,
-    curseforge, database,
-    file_reads::LocalHash,
-    ports::{CurseForgeCatalog, IconSource, ModrinthCatalog},
-};
+use super::{database, ports::ModrinthCatalog};
 
 const MODRINTH: Platform = Platform::Modrinth;
 const UPDATE_BATCH: usize = 25;
 mod project;
 mod updates;
 pub(crate) use project::fetch_project;
+pub(super) use updates::check as check_updates;
 
 #[derive(Debug, thiserror::Error)]
-enum ResolveError {
+pub(super) enum ResolveError {
     #[error(transparent)]
     Remote(#[from] CatalogError),
     #[error(transparent)]
     Index(#[from] IndexError),
 }
 
-impl From<ResolveError> for RemoteCoverage {
-    fn from(error: ResolveError) -> Self {
-        match error {
-            ResolveError::Remote(CatalogError::RateLimited {
-                retry_after_seconds,
-            }) => Self::RateLimited {
-                retry_after_seconds,
-            },
-            ResolveError::Remote(_) => Self::Offline,
-            ResolveError::Index(_) => Self::IndexUnavailable,
-        }
-    }
-}
-
-pub async fn resolve(
-    index: ContentIndex,
-    mut hashes: mpsc::UnboundedReceiver<LocalHash>,
-    context: ResolveContext<'_, impl ModrinthCatalog, impl CurseForgeCatalog, impl IconSource>,
-) -> RemoteCoverage {
-    let stop = context.stop;
-    let work = resolve_batches(index, &mut hashes, context);
-    tokio::select! {
-        biased;
-        () = stop.cancelled() => RemoteCoverage::Offline,
-        result = work => result.unwrap_or_else(RemoteCoverage::from),
-    }
-}
-
-pub struct ResolveContext<'a, M, C, I> {
-    pub catalog: &'a M,
-    pub forge: Option<&'a C>,
-    pub icons: &'a I,
-    pub progress: &'a mpsc::UnboundedSender<usize>,
-    pub mode: Freshen,
-    pub target: Option<&'a Target>,
-    pub stop: &'a CancellationToken,
-}
-
-async fn resolve_batches(
-    index: ContentIndex,
-    hashes: &mut mpsc::UnboundedReceiver<LocalHash>,
-    context: ResolveContext<'_, impl ModrinthCatalog, impl CurseForgeCatalog, impl IconSource>,
-) -> Result<RemoteCoverage, ResolveError> {
-    let mut batcher = Batcher::new();
-    let mut seen = BTreeSet::new();
-    let mut forge = curseforge::Fallback::new(context.forge);
-    loop {
-        let mut batch = batcher.receive(hashes).await;
-        if batch.is_empty() {
-            break;
-        }
-        batch.retain(|hash| seen.insert(hash.sha1().clone()));
-        context.resolve_batch(&index, &mut forge, batch).await?;
-    }
-    database(index, |index| index.collect()).await?;
-    Ok(forge.coverage())
-}
-
-impl<'a, M: ModrinthCatalog, C: CurseForgeCatalog, I: IconSource> ResolveContext<'a, M, C, I> {
-    async fn resolve_batch(
-        &self,
-        index: &ContentIndex,
-        forge: &mut curseforge::Fallback<'a, C>,
-        locals: Vec<LocalHash>,
-    ) -> Result<(), ResolveError> {
-        let hashes: Vec<_> = locals.iter().map(|file| file.sha1().clone()).collect();
-        resolve_batch(index, self.catalog, hashes.clone(), self.mode).await?;
-        forge
-            .resolve(index, locals, self.target, self.mode, self.stop)
-            .await?;
-        let _ = self.progress.send(hashes.len());
-        if let Some(target) = self.target {
-            updates::check(
-                index,
-                self.catalog,
-                hashes.clone(),
-                target.clone(),
-                self.mode,
-            )
-            .await?;
-            let _ = self.progress.send(0);
-        }
-        super::icons::refresh_for_hashes(index, self.icons, hashes, self.stop).await;
-        let _ = self.progress.send(0);
-        Ok(())
-    }
-}
-
-async fn resolve_batch(
+pub(super) async fn refresh_matches(
     index: &ContentIndex,
     catalog: &impl ModrinthCatalog,
     hashes: Vec<Sha1>,

@@ -3,7 +3,7 @@
 
 use axlauncher_content_index::{ContentIndex, Freshen, Target};
 use axlauncher_instance_content::{
-    ResolveContext,
+    ResolveContext, ResolveProgress,
     file_reads::LocalHash,
     ports::{
         ByHash, CurseForgeCatalog, FingerprintMatches, IconError, IconSource, ModrinthCatalog,
@@ -128,7 +128,7 @@ impl IconSource for ProjectImages {
 pub(super) fn start_desktop(
     data: DataDir,
     hashes: mpsc::UnboundedReceiver<LocalHash>,
-    progress: mpsc::UnboundedSender<usize>,
+    progress: mpsc::UnboundedSender<ResolveProgress>,
     mode: RefreshMode,
     target: Option<Target>,
     stop: CancellationToken,
@@ -186,7 +186,7 @@ fn run_remote<R, F: Future<Output = R>>(
 async fn resolve_desktop(
     data: DataDir,
     hashes: mpsc::UnboundedReceiver<LocalHash>,
-    progress: mpsc::UnboundedSender<usize>,
+    progress: mpsc::UnboundedSender<ResolveProgress>,
     mode: RefreshMode,
     target: Option<Target>,
     stop: CancellationToken,
