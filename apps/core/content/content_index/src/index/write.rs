@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::PreparedIcon;
 use crate::{ProjectRef, Sha1, VersionRef, clock::DAY};
 
-use super::{ContentIndex, IndexError, Lookup, ProjectRecord, UpdateRecord, VersionRecord, icons};
+use super::{IndexError, IndexSession, Lookup, ProjectRecord, UpdateRecord, VersionRecord, icons};
 
 const PROJECT_TTL: i64 = 7 * DAY;
 const CHECK_TTL: i64 = 2 * DAY;
@@ -19,7 +19,7 @@ struct Records<'a> {
     fingerprints: &'a [(Sha1, u32)],
 }
 
-impl ContentIndex {
+impl IndexSession<'_> {
     pub fn replace_project(
         &self,
         project: &ProjectRecord,

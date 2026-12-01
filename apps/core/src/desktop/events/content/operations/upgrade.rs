@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axlauncher_content_index::{Cache, ContentIndex};
+use axlauncher_content_index::{Cache, ContentIndex, IndexError, IndexSession};
 use axlauncher_download_spi::{FileDownloader, PackOrigins};
 use axlauncher_instance_content::operations::PublishedVersion;
 use axlauncher_storage::DataDir;
@@ -113,18 +113,7 @@ async fn prepare(
 ) -> Result<Vec<StagedItem>, ContentError> {
     super::super::listing::read_profile(&instance)?;
     let cache = Cache::read(instance.directory())?;
-    let index = ContentIndex::new(&data);
-    let entries_by_path: BTreeMap<_, _> = entries
-        .iter()
-        .map(|entry| (entry.relative_path.as_str(), entry))
-        .collect();
-    let selected: Vec<_> = items
-        .into_iter()
-        .map(|selection| SelectedItem {
-            path: selection.relative_path.clone(),
-            plan: select_upgrade(&index, &cache, &entries_by_path, selection),
-        })
-        .collect();
+    let selected = select_upgrades(&data, &cache, items, &entries);
     let references: Vec<_> = selected
         .iter()
         .filter_map(|item| Some(item.plan.as_ref().ok()?.1.clone()))
@@ -144,8 +133,29 @@ async fn prepare(
     .await)
 }
 
+fn select_upgrades(
+    data: &DataDir,
+    cache: &Cache,
+    items: Vec<ContentSelection>,
+    entries: &[ContentEntry],
+) -> Vec<SelectedItem> {
+    let index = ContentIndex::new(data);
+    let session = index.session();
+    let entries_by_path: BTreeMap<_, _> = entries
+        .iter()
+        .map(|entry| (entry.relative_path.as_str(), entry))
+        .collect();
+    items
+        .into_iter()
+        .map(|selection| SelectedItem {
+            path: selection.relative_path.clone(),
+            plan: select_upgrade(session.as_ref(), cache, &entries_by_path, selection),
+        })
+        .collect()
+}
+
 fn select_upgrade(
-    index: &ContentIndex,
+    session: Result<&IndexSession<'_>, &IndexError>,
     cache: &Cache,
     entries: &BTreeMap<&str, &ContentEntry>,
     selection: ContentSelection,
@@ -156,7 +166,7 @@ fn select_upgrade(
     let UpdateState::Available { version, .. } = entry.catalog_details().update else {
         return Err(SwitchOutcome::Changed);
     };
-    let installed = Installed::from_cache(index, cache, selection)?;
+    let installed = Installed::from_cache(session, cache, selection)?;
     Ok((installed, version.reference.clone()))
 }
 

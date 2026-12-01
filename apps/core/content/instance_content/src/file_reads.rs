@@ -58,9 +58,9 @@ impl LocalHash {
 
     pub(super) fn cached_fingerprint(
         &self,
-        index: &axlauncher_content_index::ContentIndex,
-    ) -> Result<Option<u32>, axlauncher_content_index::IndexError> {
-        index.fingerprint(&self.sha1)
+        cached: &std::collections::BTreeMap<Sha1, u32>,
+    ) -> Option<u32> {
+        cached.get(&self.sha1).copied()
     }
 
     pub(super) fn size(&self) -> Option<u64> {

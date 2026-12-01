@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Freshen, IndexError, Lookup, Platform, ProjectRecord, ProjectRef, Sha1,
-    Target, VersionRecord, VersionRef,
+    Channel, ContentIndex, Freshen, IndexError, IndexSession, Lookup, Platform, ProjectRecord,
+    ProjectRef, Sha1, Target, VersionRecord, VersionRef,
 };
 use axlauncher_spi::modrinth::{
     CatalogError, Member, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionType,
@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     RemoteCoverage,
     batches::Batcher,
-    curseforge,
+    curseforge, database,
     file_reads::LocalHash,
     ports::{CurseForgeCatalog, IconSource, ModrinthCatalog},
 };
@@ -34,8 +34,6 @@ enum ResolveError {
     Remote(#[from] CatalogError),
     #[error(transparent)]
     Index(#[from] IndexError),
-    #[error("metadata cache task ended unexpectedly")]
-    Task,
 }
 
 impl From<ResolveError> for RemoteCoverage {
@@ -47,7 +45,7 @@ impl From<ResolveError> for RemoteCoverage {
                 retry_after_seconds,
             },
             ResolveError::Remote(_) => Self::Offline,
-            ResolveError::Index(_) | ResolveError::Task => Self::IndexUnavailable,
+            ResolveError::Index(_) => Self::IndexUnavailable,
         }
     }
 }
@@ -136,35 +134,29 @@ async fn resolve_batch(
         return Ok(());
     }
     let (needed, projects) = database(index.clone(), move |index| {
-        prior_matches(index, hashes, mode)
+        prior_matches(&index, hashes, mode)
     })
     .await?;
     let mut batch = identify(catalog, needed, projects).await?;
     let stale = database(index.clone(), move |index| {
-        stale_projects(index, &batch.projects, mode)
+        stale_projects(&index, &batch.projects, mode)
     })
     .await?;
     let projects = project_records(catalog, stale, &mut batch.versions).await?;
+    if batch.versions.is_empty() && projects.is_empty() && batch.lookups.is_empty() {
+        return Ok(());
+    }
     database(index.clone(), move |index| {
         index.store(&batch.versions, &projects, &batch.lookups, &[])
     })
-    .await
+    .await?;
+    Ok(())
 }
 
 type Representatives = BTreeMap<ProjectRef, Sha1>;
 
-async fn database<T: Send + 'static>(
-    index: ContentIndex,
-    operation: impl FnOnce(ContentIndex) -> Result<T, IndexError> + Send + 'static,
-) -> Result<T, ResolveError> {
-    tokio::task::spawn_blocking(move || operation(index))
-        .await
-        .map_err(|_| ResolveError::Task)?
-        .map_err(Into::into)
-}
-
 fn prior_matches(
-    index: ContentIndex,
+    index: &IndexSession<'_>,
     hashes: Vec<Sha1>,
     mode: Freshen,
 ) -> Result<(Vec<Sha1>, Representatives), IndexError> {
@@ -183,17 +175,19 @@ fn prior_matches(
 }
 
 fn stale_projects(
-    index: ContentIndex,
+    index: &IndexSession<'_>,
     projects: &Representatives,
     mode: Freshen,
 ) -> Result<Representatives, IndexError> {
-    let mut stale = BTreeMap::new();
-    for (project, hash) in projects {
-        if index.project_needs(project, mode)? {
-            stale.insert(project.clone(), hash.clone());
-        }
-    }
-    Ok(stale)
+    let keys = projects.keys().cloned().collect::<Vec<_>>();
+    Ok(index
+        .stale_projects(&keys, mode)?
+        .into_iter()
+        .map(|project| {
+            let hash = projects[&project].clone();
+            (project, hash)
+        })
+        .collect())
 }
 
 struct Identified {

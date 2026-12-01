@@ -101,7 +101,8 @@ fn selections(
         platform: Platform::Modrinth,
         version: Some(installed.reference.clone()),
     };
-    index.store(&[installed], &[], &[lookup], &[]).unwrap();
+    let session = index.session().unwrap();
+    session.store(&[installed], &[], &[lookup], &[]).unwrap();
     let mods = ManagedFile::InstanceMods.path(instance.directory());
     let mut rows = BTreeMap::new();
     let mut paths = Vec::new();
@@ -140,7 +141,7 @@ fn selections(
                 relative_path: path.clone(),
                 sha1: Some(sha1.clone()),
             };
-            let installed = Installed::from_cache(index, &cache, selection)
+            let installed = Installed::from_cache(Ok(&session), &cache, selection)
                 .unwrap_or_else(|outcome| panic!("{outcome:?}"));
             SelectedItem {
                 path,

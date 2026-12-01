@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,7 @@ use axlauncher_storage::{AtomicFile, ManagedFile};
 use md5::{Digest, Md5};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{ContentIndex, IndexError, ProjectRef};
+use crate::{IndexError, IndexSession, ProjectRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconFormat {
@@ -63,24 +64,35 @@ impl PreparedIcon {
     }
 }
 
-impl ContentIndex {
-    pub fn icon_needs(&self, project: &ProjectRef, url: &str) -> Result<bool, IndexError> {
-        let connection = self.connection()?;
-        Ok(
-            icon(&connection, project)?.is_none_or(|(source, extension)| {
-                source != url
-                    || extension
-                        .is_some_and(|format| !icon_path(self.icons(), project, format).is_file())
-            }),
-        )
+impl IndexSession<'_> {
+    pub fn icon_needs(
+        &self,
+        projects: &[(ProjectRef, String)],
+    ) -> Result<BTreeSet<ProjectRef>, IndexError> {
+        let mut query = self.connection.prepare_cached(ICON_QUERY)?;
+        let mut needed = BTreeSet::new();
+        for (project, url) in projects {
+            let cached = icon(&mut query, project)?;
+            let missing = icon_needs(self.icons(), project, url, cached);
+            needed.extend(missing.then(|| project.clone()));
+        }
+        Ok(needed)
     }
 
-    pub fn project_icon(&self, project: &ProjectRef) -> Result<Option<PathBuf>, IndexError> {
-        let connection = self.connection()?;
-        Ok(icon(&connection, project)?
-            .and_then(|(_, format)| format)
-            .map(|format| icon_path(self.icons(), project, format))
-            .filter(|path| path.is_file()))
+    pub fn project_icons(
+        &self,
+        projects: &[ProjectRef],
+    ) -> Result<BTreeMap<ProjectRef, PathBuf>, IndexError> {
+        let mut query = self.connection.prepare_cached(ICON_QUERY)?;
+        let mut paths = BTreeMap::new();
+        for project in projects {
+            let path = icon(&mut query, project)?
+                .and_then(|(_, format)| format)
+                .map(|format| icon_path(self.icons(), project, format))
+                .filter(|path| path.is_file());
+            paths.extend(path.map(|path| (project.clone(), path)));
+        }
+        Ok(paths)
     }
 
     pub fn store_icon(
@@ -119,12 +131,24 @@ pub(crate) fn commit(
     Ok(())
 }
 
+fn icon_needs(
+    root: &Path,
+    project: &ProjectRef,
+    url: &str,
+    cached: Option<(String, Option<IconFormat>)>,
+) -> bool {
+    cached.is_none_or(|(source, extension)| {
+        source != url || extension.is_some_and(|format| !icon_path(root, project, format).is_file())
+    })
+}
+
+const ICON_QUERY: &str = "SELECT source_url, extension FROM project_icon WHERE project_ref = ?1";
+
 fn icon(
-    connection: &Connection,
+    query: &mut rusqlite::Statement<'_>,
     project: &ProjectRef,
 ) -> rusqlite::Result<Option<(String, Option<IconFormat>)>> {
-    connection
-        .prepare_cached("SELECT source_url, extension FROM project_icon WHERE project_ref = ?1")?
+    query
         .query_row([project.as_str()], |row| {
             let extension = row.get::<_, Option<String>>(1)?;
             Ok((

@@ -32,29 +32,28 @@ async fn borrowed_icon_requests_cache_images_and_permanent_refusals() {
     let index = ContentIndex::new(&DataDir::isolated(root.path()).unwrap());
     let projects: Vec<_> = ["found", "refused", "unavailable", "four", "five"]
         .into_iter()
-        .map(|id| ProjectRecord {
-            reference: ProjectRef::new(Platform::Modrinth, id),
-            slug: id.into(),
-            name: id.into(),
-            authors: vec![],
-            icon_url: Some(format!("https://example.invalid/{id}")),
-            latest: None,
+        .map(|id| {
+            (
+                ProjectRef::new(Platform::Modrinth, id),
+                format!("https://example.invalid/{id}"),
+            )
         })
         .collect();
     let requests = AtomicUsize::new(0);
     let stop = CancellationToken::new();
     refresh(&index, &Icons(&requests), &projects, &stop).await;
     assert_eq!(requests.into_inner(), projects.len());
-    for (project, retry) in projects.iter().zip([false, false, true, false, false]) {
-        let url = project.icon_url.as_deref().unwrap();
-        assert_eq!(index.icon_needs(&project.reference, url).unwrap(), retry);
-    }
-    let image = index.project_icon(&projects[0].reference).unwrap().unwrap();
-    assert_eq!(std::fs::read(image).unwrap(), PNG);
-    assert!(
-        index
-            .project_icon(&projects[1].reference)
-            .unwrap()
-            .is_none()
+    let session = index.session().unwrap();
+    assert_eq!(
+        session.icon_needs(&projects).unwrap(),
+        [projects[2].0.clone()].into()
     );
+    let keys: Vec<_> = projects
+        .iter()
+        .map(|(project, _)| project.clone())
+        .collect();
+    let paths = session.project_icons(&keys).unwrap();
+    assert_eq!(std::fs::read(&paths[&keys[0]]).unwrap(), PNG);
+    assert!(!paths.contains_key(&keys[1]));
+    assert_eq!(paths.len(), 3);
 }

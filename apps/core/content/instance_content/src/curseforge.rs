@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Freshen, IndexError, Lookup, Platform, ProjectRecord, ProjectRef, Sha1,
-    Target, UpdateRecord, VersionRecord, VersionRef,
+    Channel, ContentIndex, Description, Freshen, IndexError, IndexSession, Lookup, Platform,
+    ProjectRecord, ProjectRef, Sha1, Target, UpdateRecord, VersionRecord, VersionRef,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;
@@ -14,7 +14,7 @@ use axlauncher_spi::curseforge::{
     CatalogError, File, FileHash, FileReleaseType, Mod, ModLoaderType,
 };
 
-use super::{RemoteCoverage, file_reads::LocalHash, ports::CurseForgeCatalog};
+use super::{RemoteCoverage, database, file_reads::LocalHash, ports::CurseForgeCatalog};
 
 const PLATFORM: Platform = Platform::CurseForge;
 
@@ -50,10 +50,13 @@ impl<'a, C: CurseForgeCatalog> Fallback<'a, C> {
             return Ok(());
         };
         let hashes: Vec<_> = locals.iter().map(|local| local.sha1().clone()).collect();
-        let missed: BTreeSet<_> = index
-            .lookup_misses(&hashes, Platform::Modrinth)?
-            .into_iter()
-            .collect();
+        let missed: BTreeSet<_> = database(index.clone(), move |session| {
+            Ok(session
+                .lookup_misses(&hashes, Platform::Modrinth)?
+                .into_iter()
+                .collect())
+        })
+        .await?;
         if missed.is_empty() {
             return Ok(());
         }
@@ -111,23 +114,35 @@ async fn resolve(
     stop: &CancellationToken,
 ) -> Result<(), Error> {
     let hashes: Vec<_> = locals.iter().map(|local| local.sha1().clone()).collect();
-    let necessary: BTreeSet<_> = index
-        .lookup_needs(&hashes, PLATFORM, mode)?
-        .into_iter()
-        .collect();
+    let (needed, fingerprints, cached) = database(index.clone(), move |session| {
+        let needed = session.lookup_needs(&hashes, PLATFORM, mode)?;
+        let mut fingerprints = BTreeMap::new();
+        for hash in &needed {
+            let cached = session.fingerprint(hash)?;
+            fingerprints.extend(cached.map(|value| (hash.clone(), value)));
+        }
+        Ok((
+            needed.into_iter().collect::<BTreeSet<_>>(),
+            fingerprints,
+            session.describe(&hashes, None)?,
+        ))
+    })
+    .await?;
     let mut batch = Batch::default();
-    batch.add_cached(index, &hashes)?;
+    batch.add_cached(cached)?;
     batch
-        .identify(index, catalog, locals, &necessary, stop)
+        .identify(catalog, locals, &needed, &fingerprints, stop)
         .await?;
-    let projects = batch.project_requests(index, target, mode)?;
-    if !projects.is_empty() {
-        let result = catalog.projects(&projects).await?;
-        batch
-            .add_projects(index, catalog, &projects, result, target, mode)
+    let requested = batch.requests(index, target, mode).await?;
+    if !requested.is_empty() {
+        let projects = catalog
+            .projects(&requested.keys().copied().collect::<Vec<_>>())
             .await?;
+        batch.add_projects(catalog, requested, projects).await?;
     }
-    batch.store(index)?;
+    if batch.has_changes() {
+        database(index.clone(), move |session| batch.store(&session)).await?;
+    }
     Ok(())
 }
 
@@ -136,7 +151,29 @@ impl Batch {
         Some((self.projects.pop()?, self.versions, self.updates))
     }
 
-    fn store(&self, index: &ContentIndex) -> Result<(), IndexError> {
+    async fn requests(
+        &mut self,
+        index: &ContentIndex,
+        target: Option<&Target>,
+        mode: Freshen,
+    ) -> Result<BTreeMap<u32, Vec<Target>>, IndexError> {
+        let installed = std::mem::take(&mut self.installed);
+        let target = target.cloned();
+        database(index.clone(), move |session| {
+            project_requests(&session, installed, target.as_ref(), mode)
+        })
+        .await
+    }
+
+    fn has_changes(&self) -> bool {
+        !self.versions.is_empty()
+            || !self.projects.is_empty()
+            || !self.lookups.is_empty()
+            || !self.updates.is_empty()
+            || !self.fingerprints.is_empty()
+    }
+
+    fn store(&self, index: &IndexSession<'_>) -> Result<(), IndexError> {
         index.store_with_fingerprints(
             &self.versions,
             &self.projects,
@@ -146,9 +183,8 @@ impl Batch {
         )
     }
 
-    fn add_cached(&mut self, index: &ContentIndex, hashes: &[Sha1]) -> Result<(), Error> {
-        for version in index
-            .describe(hashes, None)?
+    fn add_cached(&mut self, cached: Vec<Description>) -> Result<(), Error> {
+        for version in cached
             .into_iter()
             .filter(|entry| entry.platform == Some(PLATFORM))
             .filter_map(|entry| entry.installed)
@@ -163,15 +199,16 @@ impl Batch {
 
     async fn identify(
         &mut self,
-        index: &ContentIndex,
         catalog: &impl CurseForgeCatalog,
         locals: &[LocalHash],
         needed: &BTreeSet<Sha1>,
+        cached: &BTreeMap<Sha1, u32>,
         stop: &CancellationToken,
     ) -> Result<(), Error> {
         let mut inputs = Vec::new();
         for file in locals.iter().filter(|file| file.is_in(needed)) {
-            self.add_fingerprint(index, file, stop, &mut inputs).await?;
+            self.add_fingerprint(file, file.cached_fingerprint(cached), stop, &mut inputs)
+                .await;
         }
         if inputs.is_empty() {
             return Ok(());
@@ -189,21 +226,19 @@ impl Batch {
 
     async fn add_fingerprint<'a>(
         &mut self,
-        index: &ContentIndex,
         file: &'a LocalHash,
+        cached: Option<u32>,
         stop: &CancellationToken,
         inputs: &mut Vec<(&'a LocalHash, u32)>,
-    ) -> Result<(), Error> {
-        let fingerprint = if let Some(cached) = file.cached_fingerprint(index)? {
-            Some(cached)
-        } else {
-            file.fingerprint(stop).await
+    ) {
+        let fingerprint = match cached {
+            Some(value) => Some(value),
+            None => file.fingerprint(stop).await,
         };
         if let Some(fingerprint) = fingerprint {
             self.fingerprints.push((file.sha1().clone(), fingerprint));
             inputs.push((file, fingerprint));
         }
-        Ok(())
     }
 
     fn accept(&mut self, local: &LocalHash, matches: &[File]) -> Result<(), Error> {
@@ -223,39 +258,19 @@ impl Batch {
         Ok(())
     }
 
-    fn project_requests(
-        &self,
-        index: &ContentIndex,
-        target: Option<&Target>,
-        mode: Freshen,
-    ) -> Result<Vec<u32>, IndexError> {
-        let mut requested = Vec::new();
-        for (&id, channels) in &self.installed {
-            let project = ProjectRef::new(PLATFORM, id);
-            let stale = index.project_needs(&project, mode)?
-                || !needed_targets(index, &project, target, mode, channels)?.is_empty();
-            requested.extend(stale.then_some(id));
-        }
-        Ok(requested)
-    }
-
     async fn add_projects(
         &mut self,
-        index: &ContentIndex,
         catalog: &impl CurseForgeCatalog,
-        requested: &[u32],
+        requested: BTreeMap<u32, Vec<Target>>,
         projects: Vec<Mod>,
-        target: Option<&Target>,
-        mode: Freshen,
     ) -> Result<(), Error> {
         let mut projects: BTreeMap<_, _> = projects
             .into_iter()
             .map(|project| (project.id, project))
             .collect();
-        for id in requested {
-            let project = projects.remove(id).ok_or(CatalogError::InvalidResponse)?;
+        for (id, targets) in requested {
+            let project = projects.remove(&id).ok_or(CatalogError::InvalidResponse)?;
             let reference = ProjectRef::new(PLATFORM, id);
-            let targets = needed_targets(index, &reference, target, mode, &self.installed[id])?;
             self.add_project(catalog, project, reference, targets)
                 .await?;
         }
@@ -303,24 +318,39 @@ impl Batch {
     }
 }
 
-fn needed_targets(
-    index: &ContentIndex,
-    project: &ProjectRef,
+fn project_requests(
+    index: &IndexSession<'_>,
+    installed: BTreeMap<u32, BTreeSet<Channel>>,
     target: Option<&Target>,
     mode: Freshen,
-    channels: &BTreeSet<Channel>,
-) -> Result<Vec<Target>, IndexError> {
-    let Some(target) = target else {
-        return Ok(Vec::new());
-    };
-    let mut needed = Vec::new();
-    for channel in channels {
-        let target = target.for_installed(*channel);
-        if index.update_needs(project, &target, mode)? {
-            needed.push(target);
+) -> Result<BTreeMap<u32, Vec<Target>>, IndexError> {
+    let projects: BTreeMap<_, _> = installed
+        .into_iter()
+        .map(|(id, channels)| (ProjectRef::new(PLATFORM, id), (id, channels)))
+        .collect();
+    let keys = projects.keys().cloned().collect::<Vec<_>>();
+    let stale = index.stale_projects(&keys, mode)?;
+    let mut requested: BTreeMap<_, _> = stale
+        .into_iter()
+        .map(|project| (projects[&project].0, Vec::new()))
+        .collect();
+    if let Some(target) = target {
+        let pairs: Vec<_> = projects
+            .iter()
+            .flat_map(|(project, (_, channels))| {
+                channels
+                    .iter()
+                    .map(move |&channel| (project.clone(), target.for_installed(channel)))
+            })
+            .collect();
+        for (project, target) in index.stale_updates(&pairs, mode)? {
+            requested
+                .entry(projects[&project].0)
+                .or_default()
+                .push(target);
         }
     }
-    Ok(needed)
+    Ok(requested)
 }
 
 fn project_id(project: &ProjectRef) -> Result<u32, CatalogError> {

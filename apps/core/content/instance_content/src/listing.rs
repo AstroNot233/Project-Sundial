@@ -181,9 +181,24 @@ impl ContentEntry {
         if hashes.is_empty() {
             return;
         }
-        let Ok(metadata) = index.describe(&hashes, target) else {
+        let Ok(session) = index.session() else {
             return;
         };
+        let Ok(metadata) = session.describe(&hashes, target) else {
+            return;
+        };
+        let projects: Vec<_> = metadata
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .project
+                    .as_ref()
+                    .map(|project| project.reference.clone())
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let icons = session.project_icons(&projects).unwrap_or_default();
         for (entry, description) in entries
             .iter_mut()
             .filter(|entry| entry.sha1.is_some())
@@ -193,7 +208,7 @@ impl ContentEntry {
             entry.icon = entry
                 .project
                 .as_ref()
-                .and_then(|project| index.project_icon(&project.reference).ok().flatten());
+                .and_then(|project| icons.get(&project.reference).cloned());
         }
         apply_dependents(entries);
     }

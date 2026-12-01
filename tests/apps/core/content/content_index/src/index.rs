@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
 
 use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef, clock::DAY};
 
@@ -45,7 +46,7 @@ fn version(id: &str, published_at: i64, sha1: Sha1) -> VersionRecord {
     }
 }
 
-fn add_content(index: &ContentIndex) -> (Sha1, Sha1, ProjectRef, Target) {
+fn add_content(index: &IndexSession<'_>) -> (Sha1, Sha1, ProjectRef, Target) {
     let old = hash('a');
     let new = hash('b');
     let installed = version("installed", 10, old.clone());
@@ -85,15 +86,17 @@ fn add_content(index: &ContentIndex) -> (Sha1, Sha1, ProjectRef, Target) {
 
 #[test]
 fn cache_creates_wal_schema_and_recreates_unknown_versions() {
-    let (_root, index, _) = fixture();
-    let connection = index.connection().unwrap();
+    let (root, index, _) = fixture();
+    let path = DataDir::isolated(root.path()).unwrap();
+    std::fs::create_dir_all(path.path(DataPath::ContentIndex).parent().unwrap()).unwrap();
+    let connection = Connection::open(path.path(DataPath::ContentIndex)).unwrap();
+    connection.execute_batch("CREATE TABLE extra(x); CREATE VIEW extra_view AS SELECT * FROM extra; PRAGMA user_version = 12;").unwrap();
+    drop(connection);
+    let connection = index.session().unwrap().connection;
     let mode: String = connection
         .pragma_query_value(None, "journal_mode", |row| row.get(0))
         .unwrap();
     assert_eq!(mode, "wal");
-    connection.execute_batch("CREATE TABLE extra(x); CREATE VIEW extra_view AS SELECT * FROM extra; PRAGMA user_version = 12;").unwrap();
-    drop(connection);
-    let connection = index.connection().unwrap();
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
@@ -110,12 +113,15 @@ fn cache_creates_wal_schema_and_recreates_unknown_versions() {
 
 #[test]
 fn version_one_is_recreated_without_old_rows() {
-    let (_root, index, _) = fixture();
-    let connection = index.connection().unwrap();
-    connection.execute_batch("DROP TABLE version_dependency; INSERT INTO meta VALUES ('old', 1); PRAGMA user_version = 1;").unwrap();
+    let (root, index, _) = fixture();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let path = data.path(DataPath::ContentIndex);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let connection = Connection::open(path).unwrap();
+    connection.execute_batch("CREATE TABLE meta(key TEXT, value INTEGER); INSERT INTO meta VALUES ('old', 1); PRAGMA user_version = 1;").unwrap();
     drop(connection);
 
-    let connection = index.connection().unwrap();
+    let connection = index.session().unwrap().connection;
     for table in ["meta", "version_dependency"] {
         let count: i64 = connection
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
@@ -133,6 +139,7 @@ fn version_one_is_recreated_without_old_rows() {
 #[test]
 fn version_dependencies_are_replaced_and_collected_with_their_version() {
     let (_root, index, _) = fixture();
+    let index = index.session().unwrap();
     let hash = hash('a');
     let mut record = version("installed", 10, hash.clone());
     record.dependencies = vec![
@@ -176,7 +183,7 @@ fn version_dependencies_are_replaced_and_collected_with_their_version() {
     index.store(&[record, orphan], &[], &[], &[]).unwrap();
     assert_eq!(expected().len(), 1);
     index.collect().unwrap();
-    let connection = index.connection().unwrap();
+    let connection = &index.connection;
     let count: i64 = connection
         .query_row("SELECT count(*) FROM version_dependency", [], |row| {
             row.get(0)
@@ -187,9 +194,12 @@ fn version_dependencies_are_replaced_and_collected_with_their_version() {
 
 #[test]
 fn malformed_database_reopens_and_accepts_writes() {
-    let (_root, index, _) = fixture();
-    std::fs::create_dir_all(index.path.parent().unwrap()).unwrap();
-    std::fs::write(&index.path, b"not sqlite").unwrap();
+    let (root, index, _) = fixture();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let path = data.path(DataPath::ContentIndex);
+    drop(index.session().unwrap());
+    std::fs::write(path, b"not sqlite").unwrap();
+    let index = index.session().unwrap();
     let sha1 = hash('c');
     index.store_fingerprint(&sha1, 42).unwrap();
     assert_eq!(index.fingerprint(&sha1).unwrap(), Some(42));
@@ -198,7 +208,7 @@ fn malformed_database_reopens_and_accepts_writes() {
 #[test]
 fn concurrent_writers_wait_for_the_same_database() {
     let (_root, index, _) = fixture();
-    let mut connection = index.connection().unwrap();
+    let mut connection = index.session().unwrap().connection;
     let write = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .unwrap();
@@ -206,18 +216,26 @@ fn concurrent_writers_wait_for_the_same_database() {
     let other = index.clone();
     let writer = std::thread::spawn(move || {
         started.send(()).unwrap();
-        other.store_fingerprint(&hash('d'), 5).unwrap();
+        other
+            .session()
+            .unwrap()
+            .store_fingerprint(&hash('d'), 5)
+            .unwrap();
     });
     receive.recv_timeout(Duration::from_secs(1)).unwrap();
     assert!(!writer.is_finished());
     write.commit().unwrap();
     writer.join().unwrap();
-    assert_eq!(index.fingerprint(&hash('d')).unwrap(), Some(5));
+    assert_eq!(
+        index.session().unwrap().fingerprint(&hash('d')).unwrap(),
+        Some(5)
+    );
 }
 
 #[test]
 fn candidate_is_computed_from_the_installed_hash_and_channel() {
     let (_root, index, clock) = fixture();
+    let index = index.session().unwrap();
     let (old, new, project, target) = add_content(&index);
     let entries = index.describe(&[old.clone(), new], Some(&target)).unwrap();
     assert!(entries[0].update_checked);
@@ -225,8 +243,15 @@ fn candidate_is_computed_from_the_installed_hash_and_channel() {
     assert!(entries[1].update_checked);
     assert!(entries[1].update.is_none());
     assert!(!entries[0].project_stale);
-    assert!(!index.project_needs(&project, Freshen::Expired).unwrap());
-    assert!(index.project_needs(&project, Freshen::All).unwrap());
+    let keys = [project, ProjectRef::new(PLATFORM, "missing")];
+    assert_eq!(
+        index.stale_projects(&keys, Freshen::Expired).unwrap(),
+        [keys[1].clone()].into()
+    );
+    assert_eq!(
+        index.stale_projects(&keys, Freshen::All).unwrap(),
+        keys.into()
+    );
     clock.0.store(NOW + 7 * DAY, Ordering::Relaxed);
     let stale = &index.describe(&[old], Some(&target)).unwrap()[0];
     assert!(stale.project_stale && stale.update_stale && stale.update.is_some());
@@ -235,6 +260,7 @@ fn candidate_is_computed_from_the_installed_hash_and_channel() {
 #[test]
 fn negative_lookups_expire_with_seeded_jitter() {
     let (_root, index, clock) = fixture();
+    let index = index.session().unwrap();
     let hash = hash('d');
     index
         .store(
@@ -260,8 +286,7 @@ fn negative_lookups_expire_with_seeded_jitter() {
         hashes
     );
     let expires: i64 = index
-        .connection()
-        .unwrap()
+        .connection
         .query_row("SELECT expires_at FROM file_lookup", [], |row| row.get(0))
         .unwrap();
     assert!((NOW + 2 * DAY * 9 / 10..=NOW + 2 * DAY).contains(&expires));
@@ -277,6 +302,7 @@ fn negative_lookups_expire_with_seeded_jitter() {
 #[test]
 fn an_incomplete_transaction_preserves_the_stored_project() {
     let (_root, index, _) = fixture();
+    let index = index.session().unwrap();
     let (old, _, _, _) = add_content(&index);
     let mut project = index
         .describe(std::slice::from_ref(&old), None)
@@ -299,10 +325,10 @@ fn an_incomplete_transaction_preserves_the_stored_project() {
 #[test]
 fn daily_collection_prunes_unreachable_rows() {
     let (_root, index, clock) = fixture();
+    let index = index.session().unwrap();
     let (old, new, project, _) = add_content(&index);
     index
-        .connection()
-        .unwrap()
+        .connection
         .execute(
             "INSERT INTO project_icon VALUES (?1, 'https://example.invalid/icon', 'png', ?2)",
             rusqlite::params![project.as_str(), NOW],
@@ -312,7 +338,7 @@ fn daily_collection_prunes_unreachable_rows() {
     assert!(!index.collect().unwrap());
     clock.0.store(NOW + 90 * DAY, Ordering::Relaxed);
     assert!(index.collect().unwrap());
-    let connection = index.connection().unwrap();
+    let connection = &index.connection;
     for table in [
         "file",
         "file_lookup",
@@ -337,6 +363,7 @@ fn daily_collection_prunes_unreachable_rows() {
 #[test]
 fn candidates_with_the_same_bytes_or_an_older_date_are_up_to_date() {
     let (_root, index, _) = fixture();
+    let index = index.session().unwrap();
     let (old, new, project, target) = add_content(&index);
     let same_bytes = version("same-bytes", 12, old.clone());
     let older = version("older", 9, new);
@@ -353,14 +380,65 @@ fn candidates_with_the_same_bytes_or_an_older_date_are_up_to_date() {
         assert!(result.update_checked);
         assert!(result.update.is_none());
     }
-    assert!(
-        !index
-            .update_needs(&project, &target_with_beta, Freshen::Expired)
-            .unwrap()
-    );
+    let keys = [(project, target_with_beta)];
     assert!(
         index
-            .update_needs(&project, &target_with_beta, Freshen::All)
+            .stale_updates(&keys, Freshen::Expired)
             .unwrap()
+            .is_empty()
     );
+    assert_eq!(
+        index.stale_updates(&keys, Freshen::All).unwrap(),
+        keys.into()
+    );
+}
+
+#[test]
+fn a_session_reuses_connection_local_state_for_queries_and_writes() {
+    let (_root, index, _) = fixture();
+    let session = index.session().unwrap();
+    session
+        .connection
+        .execute_batch(
+            "CREATE TEMP TABLE audit(sha1 TEXT);
+         CREATE TEMP TRIGGER audit_insert AFTER INSERT ON main.file
+         BEGIN INSERT INTO audit VALUES (NEW.sha1); END;",
+        )
+        .unwrap();
+    for (fingerprint, digit) in ('a'..='f').enumerate() {
+        let sha1 = hash(digit);
+        session
+            .store_fingerprint(&sha1, fingerprint as u32)
+            .unwrap();
+        assert_eq!(
+            session.fingerprint(&sha1).unwrap(),
+            Some(fingerprint as u32)
+        );
+    }
+    let count: i64 = session
+        .connection
+        .query_row("SELECT count(*) FROM audit", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 6);
+}
+
+#[test]
+fn independent_sessions_read_concurrently() {
+    let (_root, index, _) = fixture();
+    let (old, _, _, target) = add_content(&index.session().unwrap());
+    let barrier = std::sync::Barrier::new(2);
+    let read = || {
+        let session = index.session().unwrap();
+        barrier.wait();
+        for _ in 0..32 {
+            let rows = session
+                .describe(std::slice::from_ref(&old), Some(&target))
+                .unwrap();
+            assert_eq!(rows[0].platform, Some(PLATFORM));
+        }
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(read);
+        read();
+    });
 }

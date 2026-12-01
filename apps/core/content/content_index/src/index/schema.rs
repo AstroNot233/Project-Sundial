@@ -5,7 +5,16 @@ use rusqlite::{Connection, TransactionBehavior};
 
 const VERSION: i64 = 2;
 
-pub(super) fn ensure(connection: &mut Connection) -> rusqlite::Result<()> {
+pub(super) fn ensure(mut connection: Connection) -> rusqlite::Result<Connection> {
+    let mode: String = connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    if mode != "wal" {
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+    }
+    ensure_version(&mut connection)?;
+    Ok(connection)
+}
+
+fn ensure_version(connection: &mut Connection) -> rusqlite::Result<()> {
     if version(connection)? == VERSION {
         return Ok(());
     }

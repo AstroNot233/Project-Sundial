@@ -6,9 +6,9 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::ProjectRef;
 use crate::clock::DAY;
 
-use super::{ContentIndex, IndexError, icons};
+use super::{IndexError, IndexSession, icons};
 
-impl ContentIndex {
+impl IndexSession<'_> {
     /// A daily cleanup of files absent for 90 days and unreachable metadata.
     pub fn collect(&self) -> Result<bool, IndexError> {
         self.write(|transaction, now| collect(transaction, now, self.icons()))

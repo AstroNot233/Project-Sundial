@@ -82,14 +82,22 @@ async fn fingerprinting_requires_a_definite_modrinth_miss_and_reuses_the_stored_
         .resolve(&index, vec![local()], None, Freshen::Expired, &stop)
         .await
         .unwrap();
-    assert_eq!(index.fingerprint(&sha1).unwrap(), Some(FINGERPRINT));
+    assert_eq!(
+        index.session().unwrap().fingerprint(&sha1).unwrap(),
+        Some(FINGERPRINT)
+    );
     std::fs::remove_file(&path).unwrap();
     fallback
         .resolve(&index, vec![local()], None, Freshen::All, &stop)
         .await
         .unwrap();
     assert_eq!(fake.calls.load(Ordering::Relaxed), 2);
-    let entry = index.describe(&[sha1], None).unwrap().remove(0);
+    let entry = index
+        .session()
+        .unwrap()
+        .describe(&[sha1], None)
+        .unwrap()
+        .remove(0);
     assert!(entry.unmatched);
 }
 
@@ -135,9 +143,11 @@ async fn assert_skipped(
         fallback.coverage(),
         RemoteCoverage::CurseForgeSkipped | RemoteCoverage::RateLimited { .. }
     ));
-    assert_eq!(index.fingerprint(sha1).unwrap(), None);
+    assert_eq!(index.session().unwrap().fingerprint(sha1).unwrap(), None);
     assert_eq!(
         index
+            .session()
+            .unwrap()
             .lookup_needs(std::slice::from_ref(sha1), PLATFORM, Freshen::Expired)
             .unwrap(),
         std::slice::from_ref(sha1)
@@ -147,6 +157,8 @@ async fn assert_skipped(
 
 fn miss(index: &ContentIndex, sha1: &Sha1) {
     index
+        .session()
+        .unwrap()
         .store(
             &[],
             &[],

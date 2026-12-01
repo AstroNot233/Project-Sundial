@@ -1,18 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::BTreeSet;
+
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 
 use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
 
 use super::{
-    ContentIndex, Dependency, DependencyKind, Description, Freshen, IndexError, ProjectRecord,
+    Dependency, DependencyKind, Description, Freshen, IndexError, IndexSession, ProjectRecord,
     VersionRecord,
 };
 
-impl ContentIndex {
+impl IndexSession<'_> {
     pub fn cached_projects(&self, hashes: &[Sha1]) -> Result<Vec<ProjectRecord>, IndexError> {
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         Ok(self
             .describe(hashes, None)?
             .into_iter()
@@ -22,7 +24,7 @@ impl ContentIndex {
     }
 
     pub fn project_targets(&self, project: &ProjectRef) -> Result<Vec<Target>, IndexError> {
-        let connection = self.connection()?;
+        let connection = &self.connection;
         let mut query =
             connection.prepare_cached("SELECT target FROM update_check WHERE project_ref = ?1")?;
         let keys = query
@@ -32,7 +34,7 @@ impl ContentIndex {
     }
 
     pub fn project_match(&self, project: &ProjectRef) -> Result<Option<Sha1>, IndexError> {
-        let connection = self.connection()?;
+        let connection = &self.connection;
         let hash: Option<String> = connection
             .prepare_cached(
                 "SELECT lookup.sha1 FROM file_lookup lookup
@@ -49,11 +51,11 @@ impl ContentIndex {
         hashes: &[Sha1],
         platform: Platform,
     ) -> Result<Vec<Sha1>, IndexError> {
-        let connection = self.connection()?;
+        let connection = &self.connection;
         let now = self.now();
         let mut misses = Vec::new();
         for hash in hashes {
-            let row = lookup(&connection, hash, platform)?;
+            let row = lookup(connection, hash, platform)?;
             misses.extend(
                 row.filter(|row| lookup_missed(row, now))
                     .map(|_| hash.clone()),
@@ -68,12 +70,12 @@ impl ContentIndex {
         platform: Platform,
         mode: Freshen,
     ) -> Result<Vec<Sha1>, IndexError> {
-        let connection = self.connection()?;
+        let connection = &self.connection;
         let now = self.now();
         hashes
             .iter()
             .filter_map(|hash| {
-                let found = lookup(&connection, hash, platform);
+                let found = lookup(connection, hash, platform);
                 match found {
                     Ok(row) if lookup_fresh(row.as_ref(), mode, now) => None,
                     Ok(_) => Some(Ok(hash.clone())),
@@ -83,26 +85,60 @@ impl ContentIndex {
             .collect()
     }
 
-    pub fn project_needs(&self, reference: &ProjectRef, mode: Freshen) -> Result<bool, IndexError> {
-        let connection = self.connection()?;
-        Ok(mode == Freshen::All
-            || project(&connection, reference)?.is_none_or(|(_, expires)| expires <= self.now()))
+    pub fn stale_projects(
+        &self,
+        projects: &[ProjectRef],
+        mode: Freshen,
+    ) -> Result<BTreeSet<ProjectRef>, IndexError> {
+        if mode == Freshen::All {
+            return Ok(projects.iter().cloned().collect());
+        }
+        let mut query = self
+            .connection
+            .prepare_cached("SELECT expires_at FROM project WHERE project_ref = ?1")?;
+        let now = self.now();
+        let mut stale = BTreeSet::new();
+        for key in projects {
+            let expires: Option<i64> = query
+                .query_row([key.as_str()], |row| row.get(0))
+                .optional()?;
+            stale.extend(
+                expires
+                    .is_none_or(|expiry| expiry <= now)
+                    .then(|| key.clone()),
+            );
+        }
+        Ok(stale)
     }
 
-    pub fn update_needs(
+    pub fn stale_updates(
         &self,
-        reference: &ProjectRef,
-        target: &Target,
+        pairs: &[(ProjectRef, Target)],
         mode: Freshen,
-    ) -> Result<bool, IndexError> {
-        let connection = self.connection()?;
-        Ok(mode == Freshen::All
-            || update(&connection, reference, target)?
-                .is_none_or(|(_, expires)| expires <= self.now()))
+    ) -> Result<BTreeSet<(ProjectRef, Target)>, IndexError> {
+        if mode == Freshen::All {
+            return Ok(pairs.iter().cloned().collect());
+        }
+        let mut query = self.connection.prepare_cached(
+            "SELECT expires_at FROM update_check WHERE project_ref = ?1 AND target = ?2",
+        )?;
+        let now = self.now();
+        let mut stale = BTreeSet::new();
+        for (project, target) in pairs {
+            let expires: Option<i64> = query
+                .query_row(params![project.as_str(), target.key()], |row| row.get(0))
+                .optional()?;
+            stale.extend(
+                expires
+                    .is_none_or(|expiry| expiry <= now)
+                    .then(|| (project.clone(), target.clone())),
+            );
+        }
+        Ok(stale)
     }
 
     pub fn fingerprint(&self, sha1: &Sha1) -> Result<Option<u32>, IndexError> {
-        let connection = self.connection()?;
+        let connection = &self.connection;
         let value = connection
             .prepare_cached("SELECT fingerprint FROM file WHERE sha1 = ?1")?
             .query_row([sha1.as_str()], |row| row.get(0))
@@ -115,8 +151,7 @@ impl ContentIndex {
         hashes: &[Sha1],
         target: Option<&Target>,
     ) -> Result<Vec<Description>, IndexError> {
-        let mut connection = self.connection()?;
-        let snapshot = connection.transaction()?;
+        let snapshot = self.connection.unchecked_transaction()?;
         let now = self.now();
         let descriptions = hashes
             .iter()

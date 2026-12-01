@@ -17,6 +17,8 @@ pub mod ports;
 mod project;
 pub mod targets;
 
+use axlauncher_content_index::{ContentIndex, IndexError, IndexSession};
+
 pub use listing::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, UpdateState, VersionSummary,
     missing_required, required_by,
@@ -38,4 +40,13 @@ pub enum RemoteCoverage {
     Offline,
     RateLimited { retry_after_seconds: u32 },
     IndexUnavailable,
+}
+
+async fn database<T: Send + 'static>(
+    index: ContentIndex,
+    operation: impl FnOnce(IndexSession<'_>) -> Result<T, IndexError> + Send + 'static,
+) -> Result<T, IndexError> {
+    tokio::task::spawn_blocking(move || operation(index.session()?))
+        .await
+        .map_err(std::io::Error::other)?
 }

@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use axlauncher_content_index::{Cache, ContentIndex, Lookup, Platform, VersionRecord};
+use axlauncher_content_index::{
+    Cache, ContentIndex, IndexError, IndexSession, Lookup, Platform, VersionRecord,
+};
 use axlauncher_domain::is_portable_directory_name;
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_instance_content::{
@@ -142,13 +144,14 @@ pub(super) struct Installed {
 
 impl Installed {
     pub(super) fn from_cache(
-        index: &ContentIndex,
+        session: Result<&IndexSession<'_>, &IndexError>,
         cache: &Cache,
         selection: ContentSelection,
     ) -> Result<Self, SwitchOutcome> {
         let stamp = selection.stamp(cache).ok_or(SwitchOutcome::Changed)?;
         let sha1 = selection.sha1.as_ref().ok_or(SwitchOutcome::Changed)?;
-        let record = index
+        let record = session
+            .map_err(|error| SwitchOutcome::Failed(error.to_string()))?
             .describe(std::slice::from_ref(sha1), None)
             .map_err(|error| SwitchOutcome::Failed(error.to_string()))?
             .pop()
@@ -183,7 +186,7 @@ async fn stage_switch(
 ) -> Result<Result<StagedSwitch, SwitchOutcome>, ContentError> {
     listing::read_profile(&instance)?;
     let cache = Cache::read(instance.directory())?;
-    let installed = match Installed::from_cache(&ContentIndex::new(&data), &cache, selection) {
+    let installed = match installed_for_switch(&data, &cache, selection) {
         Ok(installed) => installed,
         Err(outcome) => return Ok(Err(outcome)),
     };
@@ -289,6 +292,14 @@ pub(super) async fn stage_download(
     })
 }
 
+fn installed_for_switch(
+    data: &DataDir,
+    cache: &Cache,
+    selection: ContentSelection,
+) -> Result<Installed, SwitchOutcome> {
+    Installed::from_cache(ContentIndex::new(data).session().as_ref(), cache, selection)
+}
+
 fn seed_version(data: &DataDir, record: VersionRecord, source: DownloadSource) {
     let lookup = source.verified_sha1().and_then(|sha1| {
         Some(Lookup {
@@ -297,7 +308,9 @@ fn seed_version(data: &DataDir, record: VersionRecord, source: DownloadSource) {
             version: Some(record.reference.clone()),
         })
     });
-    let _ = ContentIndex::new(data).store(&[record], &[], lookup.as_slice(), &[]);
+    let _ = ContentIndex::new(data)
+        .session()
+        .and_then(|session| session.store(&[record], &[], lookup.as_slice(), &[]));
 }
 
 #[cfg(test)]

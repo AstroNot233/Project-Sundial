@@ -3,11 +3,16 @@
 
 use std::cell::RefCell;
 
-use axlauncher_content_index::{ContentIndex, PreparedIcon, ProjectRecord, Sha1};
+use axlauncher_content_index::{
+    ContentIndex, IndexError, IndexSession, PreparedIcon, ProjectRef, Sha1,
+};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-use super::ports::{IconError, IconSource};
+use super::{
+    database,
+    ports::{IconError, IconSource},
+};
 
 static DOWNLOADS: Semaphore = Semaphore::const_new(4);
 
@@ -39,19 +44,34 @@ pub(super) async fn refresh_for_hashes(
     hashes: Vec<Sha1>,
     stop: &CancellationToken,
 ) {
-    let lookup = index.clone();
-    let Ok(Ok(projects)) =
-        tokio::task::spawn_blocking(move || lookup.cached_projects(&hashes)).await
+    let Ok(projects) = database(index.clone(), move |session| {
+        pending_icons(&session, &hashes)
+    })
+    .await
     else {
         return;
     };
     refresh(index, source, &projects, stop).await;
 }
 
+fn pending_icons(
+    session: &IndexSession<'_>,
+    hashes: &[Sha1],
+) -> Result<Vec<(ProjectRef, String)>, IndexError> {
+    let mut projects: Vec<_> = session
+        .cached_projects(hashes)?
+        .into_iter()
+        .filter_map(|project| Some((project.reference, project.icon_url?)))
+        .collect();
+    let needed = session.icon_needs(&projects)?;
+    projects.retain(|(project, _)| needed.contains(project));
+    Ok(projects)
+}
+
 async fn refresh(
     index: &ContentIndex,
     source: &impl IconSource,
-    projects: &[ProjectRecord],
+    projects: &[(ProjectRef, String)],
     stop: &CancellationToken,
 ) {
     let pending = RefCell::new(projects.iter());
@@ -68,17 +88,16 @@ async fn refresh(
 async fn cache_icon(
     index: &ContentIndex,
     source: &impl IconSource,
-    project: &ProjectRecord,
+    project: &(ProjectRef, String),
     stop: &CancellationToken,
 ) {
-    let Some(url) = &project.icon_url else {
-        return;
-    };
-    if !index.icon_needs(&project.reference, url).unwrap_or(false) {
-        return;
-    }
+    let (project, url) = project;
     if let Ok(icon) = fetch(source, url, stop).await {
-        let _ = index.store_icon(&project.reference, url, icon);
+        let (project, url) = (project.clone(), url.clone());
+        let _ = database(index.clone(), move |session| {
+            session.store_icon(&project, &url, icon)
+        })
+        .await;
     }
 }
 

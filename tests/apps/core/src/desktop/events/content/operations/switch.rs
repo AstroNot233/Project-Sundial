@@ -67,9 +67,13 @@ impl Fixture {
             platform: Platform::CurseForge,
             version: Some(record.reference.clone()),
         };
-        index.store(&[record], &[], &[lookup], &[]).unwrap();
+        index
+            .session()
+            .unwrap()
+            .store(&[record], &[], &[lookup], &[])
+            .unwrap();
         let installed = Installed::from_cache(
-            &index,
+            index.session().as_ref(),
             &cache,
             ContentSelection {
                 relative_path: OLD.into(),
@@ -197,6 +201,8 @@ fn switch_preserves_disabled_state_and_seeds_the_downloaded_version() {
     assert_eq!(fs::read(instance.directory().join(NEW)).unwrap(), b"def");
     assert!(!instance.directory().join(OLD).exists());
     let record = ContentIndex::new(&content.data)
+        .session()
+        .unwrap()
         .describe(&[digest], None)
         .unwrap()
         .remove(0)

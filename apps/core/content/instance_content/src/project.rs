@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{ContentIndex, Platform, ProjectRef, Sha1, Target};
+use axlauncher_content_index::{ContentIndex, IndexSession, Platform, ProjectRef, Sha1, Target};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    RemoteCoverage, curseforge, icons, modrinth,
+    RemoteCoverage, curseforge, database, icons, modrinth,
     ports::{CurseForgeCatalog, IconSource, ModrinthCatalog},
 };
 
@@ -18,9 +18,17 @@ pub async fn refresh_with_ports(
     icons: &impl IconSource,
     stop: &CancellationToken,
 ) -> Option<RemoteCoverage> {
-    let sha1 = index.project_match(&project).ok()??;
-    let mut targets = index.project_targets(&project).ok()?;
-    add_instance_target(index, &sha1, target, &mut targets);
+    let key = project.clone();
+    let (sha1, targets) = database(index.clone(), move |session| {
+        let Some(sha1) = session.project_match(&key)? else {
+            return Ok(None);
+        };
+        let mut targets = session.project_targets(&key)?;
+        add_instance_target(&session, &sha1, target, &mut targets);
+        Ok(Some((sha1, targets)))
+    })
+    .await
+    .ok()??;
     let platform = project.platform()?;
     let fetched = fetch(modrinth, curseforge, project, sha1, targets, platform);
     let (record, versions, checks) = tokio::select! {
@@ -35,9 +43,11 @@ pub async fn refresh_with_ports(
     if stop.is_cancelled() {
         return None;
     }
-    index
-        .replace_project(&record, &versions, &checks, icon)
-        .ok()?;
+    database(index.clone(), move |session| {
+        session.replace_project(&record, &versions, &checks, icon)
+    })
+    .await
+    .ok()?;
     Some(match platform {
         Platform::Modrinth => RemoteCoverage::Modrinth,
         Platform::CurseForge => RemoteCoverage::Complete,
@@ -45,7 +55,7 @@ pub async fn refresh_with_ports(
 }
 
 fn add_instance_target(
-    index: &ContentIndex,
+    index: &IndexSession<'_>,
     sha1: &Sha1,
     target: Option<Target>,
     existing: &mut Vec<Target>,
