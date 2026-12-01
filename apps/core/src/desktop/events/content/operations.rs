@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use axlauncher_content_index::{Cache, ContentPath};
 use axlauncher_event::{Delivery, EventId, EventOrigin, EventScope, Reservation, ReserveError};
@@ -14,7 +14,7 @@ use crate::desktop::events::publish_reserved;
 use super::{
     ContentEntry, ContentFailure, ContentInstance, ContentOperationKind, ContentOperationTerminal,
     DesktopContent, OperationError, OperationOutcome, RefreshMode, Sha1, runtime,
-    tasks::OperationHold, timing,
+    tasks::OperationHold,
 };
 
 mod remove;
@@ -128,55 +128,26 @@ impl DesktopContent {
         work: impl Future<Output = Result<(R, OperationOutcome), OperationError>>,
         reply: oneshot::Sender<Result<R, OperationError>>,
     ) {
-        let started = Instant::now();
-        let ticket = observe.slot.as_ref().expect("active operation").id();
         let tasks = Arc::clone(&self.tasks);
         let directory = instance.directory().to_owned();
-        let release =
-            tokio::task::spawn_blocking(move || tasks.release_operation(&directory)).await;
-        timing::record(
-            ticket,
-            "operation.release",
-            started,
-            format_args!("kind={:?}", observe.terminal.kind),
-        );
-        let work_started = Instant::now();
-        let result = match release {
-            Ok(Ok(_folder)) => work.await,
-            Ok(Err(_)) => Err(OperationError::InstanceChanged),
-            Err(_) => Err(OperationError::Runtime),
-        };
+        let result =
+            match tokio::task::spawn_blocking(move || tasks.release_operation(&directory)).await {
+                Ok(Ok(_folder)) => work.await,
+                Ok(Err(_)) => Err(OperationError::InstanceChanged),
+                Err(_) => Err(OperationError::Runtime),
+            };
         let (result, outcome) = match result {
             Ok((report, outcome)) => (Ok(report), outcome),
             Err(error) => (Err(error), error.outcome()),
         };
-        timing::record(
-            ticket,
-            "operation.work",
-            work_started,
-            format_args!("kind={:?} outcome={outcome:?}", observe.terminal.kind),
-        );
         observe.terminal.outcome = outcome;
         observe.terminal.revision = self.tasks.next_revision();
-        let dispatch_started = Instant::now();
         if let Some(delivery) = observe.publish() {
             let _ = delivery.wait().await;
         }
-        timing::record(
-            ticket,
-            "operation.terminal_dispatch",
-            dispatch_started,
-            format_args!("revision={}", observe.terminal.revision),
-        );
         drop(hold);
         let _ = reply.send(result);
-        let refresh = self.refresh(&instance, RefreshMode::Normal);
-        timing::record(
-            ticket,
-            "operation.followup",
-            started,
-            format_args!("refresh={refresh:?}"),
-        );
+        let _ = self.refresh(&instance, RefreshMode::Normal);
     }
 }
 

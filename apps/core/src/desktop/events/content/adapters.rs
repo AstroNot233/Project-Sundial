@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::{ContentIndex, Freshen, Target};
-use axlauncher_event::EventId;
 use axlauncher_instance_content::{
     ResolveContext,
     file_reads::LocalHash,
@@ -31,7 +30,7 @@ use crate::desktop::{
     project_images::{ProjectImageError, project_image},
 };
 
-use super::{ContentError, RefreshMode, RemoteCoverage, timing};
+use super::{ContentError, RefreshMode, RemoteCoverage};
 
 pub(super) struct ModrinthPort<'a>(pub &'a DesktopModrinth);
 
@@ -54,34 +53,21 @@ impl ModrinthCatalog for ModrinthPort<'_> {
     }
 
     async fn versions(&self, hashes: &[String]) -> Result<ByHash<Version>, CatalogError> {
-        timing::provider(
-            "modrinth.identify",
-            hashes.len(),
-            self.0.versions_by_hash_batched(HashAlgorithm::Sha1, hashes),
-        )
-        .await
+        self.0
+            .versions_by_hash_batched(HashAlgorithm::Sha1, hashes)
+            .await
     }
 
     async fn projects(&self, keys: &[ProjectKey]) -> Result<Vec<Project>, CatalogError> {
-        timing::provider(
-            "modrinth.projects",
-            keys.len(),
-            self.0.get_projects_batched(keys),
-        )
-        .await
+        self.0.get_projects_batched(keys).await
     }
 
     async fn teams(&self, ids: &[TeamId]) -> Result<Vec<Vec<Member>>, CatalogError> {
-        timing::provider("modrinth.teams", ids.len(), self.0.teams_batched(ids)).await
+        self.0.teams_batched(ids).await
     }
 
     async fn organizations(&self, keys: &[ProjectKey]) -> Result<Vec<Organization>, CatalogError> {
-        timing::provider(
-            "modrinth.organizations",
-            keys.len(),
-            self.0.get_organizations_batched(keys),
-        )
-        .await
+        self.0.get_organizations_batched(keys).await
     }
 
     async fn updates(
@@ -89,13 +75,9 @@ impl ModrinthCatalog for ModrinthPort<'_> {
         hashes: &[String],
         filters: &UpdateFilters,
     ) -> Result<ByHash<Vec<Version>>, CatalogError> {
-        timing::provider(
-            "modrinth.updates",
-            hashes.len(),
-            self.0
-                .all_matching_updates_batched(HashAlgorithm::Sha1, hashes, filters),
-        )
-        .await
+        self.0
+            .all_matching_updates_batched(HashAlgorithm::Sha1, hashes, filters)
+            .await
     }
 }
 
@@ -116,18 +98,13 @@ impl CurseForgeCatalog for DesktopCurseForge {
         &self,
         fingerprints: &[u32],
     ) -> Result<FingerprintMatches, cf::CatalogError> {
-        timing::provider(
-            "curseforge.identify",
-            fingerprints.len(),
-            self.match_fingerprints(fingerprints),
-        )
-        .await
+        self.match_fingerprints(fingerprints).await
     }
     async fn projects(&self, ids: &[u32]) -> Result<Vec<Mod>, cf::CatalogError> {
-        timing::provider("curseforge.projects", ids.len(), self.get_mods(ids)).await
+        self.get_mods(ids).await
     }
     async fn files(&self, ids: &[u32]) -> Result<Vec<File>, cf::CatalogError> {
-        timing::provider("curseforge.files", ids.len(), self.get_files(ids)).await
+        self.get_files(ids).await
     }
 }
 
@@ -135,7 +112,7 @@ pub(super) struct ProjectImages;
 
 impl IconSource for ProjectImages {
     async fn icon(&self, url: &str) -> Result<Vec<u8>, IconError> {
-        match timing::provider("project.icon", 1, project_image(url.to_owned())).await {
+        match project_image(url.to_owned()).await {
             Ok(bytes) => Ok(bytes),
             Err(error)
                 if error.retry_delay().is_none()
@@ -155,24 +132,9 @@ pub(super) fn start_desktop(
     mode: RefreshMode,
     target: Option<Target>,
     stop: CancellationToken,
-    ticket: EventId,
 ) -> oneshot::Receiver<RemoteCoverage> {
-    let started = std::time::Instant::now();
-    spawn_remote(RemoteCoverage::Offline, move || async move {
-        timing::record(
-            ticket,
-            "index.worker_start",
-            started,
-            format_args!("thread={:?}", std::thread::current().id()),
-        );
-        let outcome = resolve_desktop(data, hashes, progress, mode, target, stop).await;
-        timing::record(
-            ticket,
-            "index.worker_total",
-            started,
-            format_args!("outcome={outcome:?}"),
-        );
-        outcome
+    spawn_remote(RemoteCoverage::Offline, move || {
+        resolve_desktop(data, hashes, progress, mode, target, stop)
     })
 }
 

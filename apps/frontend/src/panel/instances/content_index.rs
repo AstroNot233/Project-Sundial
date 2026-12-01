@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
+use std::sync::Arc;
 
 use axlauncher_core::desktop::content::{
     ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal, DesktopContent,
@@ -393,24 +392,8 @@ fn apply_terminal(
     event: Option<EventEnvelope<ContentRefreshTerminal>>,
 ) {
     if let Some(event) = event {
-        if content_timing_enabled() {
-            let elapsed = SystemTime::now().duration_since(event.metadata().occurred_at);
-            eprintln!(
-                "[content-timing] phase=ui.refresh_terminal ticket={:?} elapsed_ms={:?} revision={}",
-                ticket.terminal,
-                elapsed.ok().map(|delay| delay.as_millis()),
-                event.payload().revision,
-            );
-        }
         let _ = panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx));
     }
-}
-
-fn content_timing_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var_os("AXLAUNCHER_CONTENT_TIMING").is_some_and(|value| value == "1")
-    })
 }
 
 #[cfg(test)]
