@@ -12,8 +12,6 @@ members = [
   "apps/core/content/mod_metadata",
   "apps/core/content/resources",
   "apps/core/domain",
-  "apps/core/install",
-  "apps/core/launch",
   "apps/core/lib",
   "apps/core/lib/accounts",
   "apps/core/lib/download_engine",
@@ -21,8 +19,10 @@ members = [
   "apps/core/lib/instance_settings",
   "apps/core/lib/java_discovery",
   "apps/core/lib/modrinth",
-  "apps/core/loader",
-  "apps/core/mc_version",
+  "apps/core/minecraft/install",
+  "apps/core/minecraft/launch",
+  "apps/core/minecraft/loader",
+  "apps/core/minecraft/mc_version",
   "apps/core/network",
   "apps/core/observability",
   "apps/core/scheduler",
@@ -138,12 +138,12 @@ axlauncher_download_engine = { path = "apps/core/lib/download_engine" }
 axlauncher_download_spi = { path = "apps/core/spi/download" }
 axlauncher_event = { path = "apps/event" }
 axlauncher_frontend = { path = "apps/frontend" }
-axlauncher_install = { path = "apps/core/install" }
+axlauncher_install = { path = "apps/core/minecraft/install" }
 axlauncher_install_runtime = { path = "apps/core/lib/installation" }
 axlauncher_instance_content = { path = "apps/core/content/instance_content" }
-axlauncher_launch = { path = "apps/core/launch" }
-axlauncher_loader = { path = "apps/core/loader" }
-axlauncher_mc_version = { path = "apps/core/mc_version" }
+axlauncher_launch = { path = "apps/core/minecraft/launch" }
+axlauncher_loader = { path = "apps/core/minecraft/loader" }
+axlauncher_mc_version = { path = "apps/core/minecraft/mc_version" }
 axlauncher_mod_metadata = { path = "apps/core/content/mod_metadata" }
 axlauncher_modpack = { path = "apps/plugins/modpack" }
 axlauncher_network = { path = "apps/core/network" }

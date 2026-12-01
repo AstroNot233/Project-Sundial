@@ -141,8 +141,8 @@ queueing and transfer.
 | `axlauncher_instance_content` | [instance_content](../../apps/core/content/instance_content/src/lib.rs) | Instance content identification, update checks and read models over the content index and injected catalogs. |
 | `axlauncher_content_catalog` | [content_catalog](../../apps/content_catalog/src/lib.rs) | Remote Modrinth and CurseForge lookups using Network transport and shared SPI types. Core wires the CurseForge client. The embedded Modrinth adapter wires the anonymous client. |
 | `axlauncher_resources` | [resources](../../apps/core/content/resources/src/lib.rs) | User-managed resource records, currently `Favorite`. Downloadable game assets belong to install. |
-| `axlauncher_loader` | [loader](../../apps/core/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Legacy Fabric, Quilt, Forge and NeoForge. |
-| `axlauncher_mc_version` | [mc_version](../../apps/core/mc_version/src/lib.rs) | Pure version classification, build matching and ordering. It does not read foreign launcher data or decide how to install or launch a version. |
+| `axlauncher_loader` | [loader](../../apps/core/minecraft/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Legacy Fabric, Quilt, Forge and NeoForge. |
+| `axlauncher_mc_version` | [mc_version](../../apps/core/minecraft/mc_version/src/lib.rs) | Pure version classification, build matching and ordering. It does not read foreign launcher data or decide how to install or launch a version. |
 | `axlauncher_mod_metadata` | [mod_metadata](../../apps/core/content/mod_metadata/src/lib.rs) | Mod loader types and pure processing of local mod bytes, including file digests and fingerprints. Game launch rules belong to launch. |
 | `axlauncher_scheduler` | [scheduler](../../apps/core/scheduler/src/lib.rs) | Background work scheduling policy, currently priority `Band`. The originating system owns the work itself. |
 | `axlauncher_observability` | [observability](../../apps/core/observability/src/lib.rs) | Structured logs, trace context and spans, counters/gauges/histograms, secret redaction, lifecycle hooks and the process-local file sink plus retention cleaner for caller-supplied log roots. Low-level systems may use it without taking ownership of another resource. Telemetry remains the event sink. |
@@ -157,9 +157,9 @@ queueing and transfer.
 | `axlauncher_instance_settings` | [instance_settings](../../apps/core/lib/instance_settings/src/lib.rs) | Validation of heap and display name edits only; no document, path, or installer access. |
 | `axlauncher_modrinth` | [Modrinth worker adapter](../../apps/core/lib/modrinth/src/lib.rs) | Hosts the Modrinth catalog client, handles cancellation and relays results over the worker protocol. |
 | `axlauncher_worker` | [worker](../../apps/core/lib/src/lib.rs) | Verified native loading, request framing, and shared process lifetime. |
-| `axlauncher_install` | [install](../../apps/core/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
+| `axlauncher_install` | [install](../../apps/core/minecraft/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
 | `axlauncher_install_runtime` | [installation](../../apps/core/lib/installation/src/lib.rs) | Game file preparation, loader installer download and placement, Java provisioning and processor execution. It relays file writes to the shared desktop download service; it does not link the download engine. |
-| `axlauncher_launch` | [launch](../../apps/core/launch/src/lib.rs) | Building and executing a command from prepared files. JAR extraction uses the crate-local `NativeReader` interface. |
+| `axlauncher_launch` | [launch](../../apps/core/minecraft/launch/src/lib.rs) | Building and executing a command from prepared files. JAR extraction uses the crate-local `NativeReader` interface. |
 | `axlauncher_telemetry` | [telemetry](../../apps/core/telemetry/src/lib.rs) | Event sink implementation, currently `LoggingTelemetry`, which forwards to the structured tracing subscriber. |
 | `axlauncher_core` | [core](../../apps/core/src/lib.rs) | Application-facing system re-exports and desktop request orchestration. Delegates each operation to its owning system or SPI provider. |
 | `axlauncher_ui` | [ui](../../apps/ui/src/lib.rs) | Palette, theme installation and component re-exports. |

@@ -98,8 +98,8 @@ void test("a dependent group explains why it is listed", () => {
   const dependent: TestGroup = {
     module: "install",
     mirrored: false,
-    directory: "tests/apps/core/install/",
-    tests: ["tests/apps/core/install/src/runtime.rs"],
+    directory: "tests/apps/core/minecraft/install/",
+    tests: ["tests/apps/core/minecraft/install/src/runtime.rs"],
   };
   const markdown = renderComment(report({ testGroups: [dependent], affectedTestCount: 1 }));
   assert.match(markdown, /#### Dependent tests/);
