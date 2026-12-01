@@ -88,6 +88,42 @@ fn add_content(index: &IndexSession<'_>) -> (Sha1, Sha1, ProjectRef, Target) {
 }
 
 #[test]
+fn installed_matches_keep_input_order_and_share_provider_precedence_with_listing() {
+    let (_root, index, _) = fixture();
+    let session = index.session().unwrap();
+    let (matched, _, project, _) = add_content(&session);
+    let forge = Platform::CurseForge;
+    let other = hash('c');
+    let record = VersionRecord {
+        reference: VersionRef::new(forge, 9),
+        project: ProjectRef::new(forge, 8),
+        ..version("fallback", 12, other.clone())
+    };
+    let lookups = [matched.clone(), other.clone()].map(|sha1| Lookup {
+        sha1,
+        platform: forge,
+        version: Some(record.reference.clone()),
+    });
+    session.store(&[record], &[], &lookups, &[]).unwrap();
+    let inputs = [other, hash('d'), matched];
+    let matches = session.installed_matches(&inputs).unwrap();
+    assert_eq!(matches[0].as_ref().unwrap().platform, forge);
+    assert!(matches[1].is_none());
+    assert_eq!(matches[2].as_ref().unwrap().project, project);
+    let described = session.describe(&inputs, None).unwrap();
+    assert_eq!(
+        matches
+            .iter()
+            .map(|entry| entry.as_ref().map(|entry| entry.platform))
+            .collect::<Vec<_>>(),
+        described
+            .iter()
+            .map(|entry| entry.platform)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn cache_creates_wal_schema_and_recreates_unknown_versions() {
     let (root, index, _) = fixture();
     let path = DataDir::isolated(root.path()).unwrap();

@@ -81,13 +81,12 @@ fn groups(
     target: &Target,
     mode: Freshen,
 ) -> Result<BTreeMap<Target, Candidates>, IndexError> {
-    let entries = index.describe(hashes, None)?;
+    let entries = index.installed_matches(hashes)?;
     let keys: Vec<_> = hashes
         .iter()
         .zip(entries)
-        .filter(|(_, entry)| entry.platform == Some(MODRINTH))
-        .filter_map(|(sha1, entry)| {
-            let installed = entry.installed?;
+        .filter_map(|(sha1, installed)| {
+            let installed = installed.filter(|installed| installed.platform == MODRINTH)?;
             Some(UpdateKey::new(
                 installed.project,
                 target.for_installed(installed.channel),

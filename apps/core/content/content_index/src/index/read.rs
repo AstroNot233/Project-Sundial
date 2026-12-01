@@ -8,19 +8,28 @@ use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
 
 use super::{
-    Dependency, DependencyKind, Description, Freshen, IndexError, IndexSession, ProjectRecord,
-    UpdateKey, VersionRecord,
+    Dependency, DependencyKind, Description, Freshen, IndexError, IndexSession, InstalledMatch,
+    ProjectRecord, UpdateKey, VersionRecord,
 };
 
 impl IndexSession<'_> {
-    pub fn cached_projects(&self, hashes: &[Sha1]) -> Result<Vec<ProjectRecord>, IndexError> {
-        let mut seen = BTreeSet::new();
-        Ok(self
-            .describe(hashes, None)?
-            .into_iter()
-            .filter_map(|entry| entry.project)
-            .filter(|project| seen.insert(project.reference.clone()))
-            .collect())
+    /// The preferred cached version for each input hash, in input order.
+    pub fn installed_matches(
+        &self,
+        hashes: &[Sha1],
+    ) -> Result<Vec<Option<InstalledMatch>>, IndexError> {
+        let snapshot = self.connection.unchecked_transaction()?;
+        let matches = installed_matches(&snapshot, hashes)?;
+        snapshot.commit()?;
+        Ok(matches)
+    }
+
+    /// The distinct cached projects with an icon URL for the supplied hashes.
+    pub fn icon_sources(&self, hashes: &[Sha1]) -> Result<Vec<(ProjectRef, String)>, IndexError> {
+        let snapshot = self.connection.unchecked_transaction()?;
+        let sources = icon_sources(&snapshot, hashes)?;
+        snapshot.commit()?;
+        Ok(sources)
     }
 
     pub fn project_updates(&self, project: &ProjectRef) -> Result<Vec<UpdateKey>, IndexError> {
@@ -170,30 +179,75 @@ impl IndexSession<'_> {
     }
 }
 
+fn installed_matches(
+    connection: &Connection,
+    hashes: &[Sha1],
+) -> rusqlite::Result<Vec<Option<InstalledMatch>>> {
+    let mut query = connection.prepare_cached(
+        "SELECT project_ref, channel, file_name FROM version WHERE version_ref = ?1",
+    )?;
+    hashes
+        .iter()
+        .map(|hash| {
+            let identities = provider_lookups(connection, hash)?;
+            let Some((platform, reference)) = identities.preferred() else {
+                return Ok(None);
+            };
+            query
+                .query_row([reference.as_str()], |row| {
+                    let channel: String = row.get(1)?;
+                    Ok(InstalledMatch {
+                        platform,
+                        project: ProjectRef::stored(row.get(0)?),
+                        channel: Channel::stored(&channel).ok_or(rusqlite::Error::InvalidQuery)?,
+                        file_name: row.get(2)?,
+                    })
+                })
+                .optional()
+        })
+        .collect()
+}
+
+fn icon_sources(
+    connection: &Connection,
+    hashes: &[Sha1],
+) -> rusqlite::Result<Vec<(ProjectRef, String)>> {
+    let projects: BTreeSet<_> = installed_matches(connection, hashes)?
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.project)
+        .collect();
+    let mut query = connection.prepare_cached(
+        "SELECT icon_url FROM project WHERE project_ref = ?1 AND icon_url IS NOT NULL",
+    )?;
+    let mut sources = Vec::new();
+    for project in projects {
+        sources.extend(
+            query
+                .query_row([project.as_str()], |row| row.get(0))
+                .optional()?
+                .map(|url| (project, url)),
+        );
+    }
+    Ok(sources)
+}
+
 fn describe(
     connection: &Connection,
     sha1: &Sha1,
     target: Option<&Target>,
     now: i64,
 ) -> Result<Description, IndexError> {
-    let modrinth = lookup(connection, sha1, Platform::Modrinth)?;
+    let lookups = provider_lookups(connection, sha1)?;
     let mut description = Description::default();
-    let installed = match modrinth {
-        Some((Some(reference), _)) => (Platform::Modrinth, reference),
-        other => match lookup(connection, sha1, Platform::CurseForge)? {
-            Some((Some(reference), _)) => (Platform::CurseForge, reference),
-            Some((None, curseforge_expires)) => {
-                description.unmatched = other.as_ref().is_some_and(|row| lookup_missed(row, now))
-                    && curseforge_expires.is_some_and(|value| value > now);
-                return Ok(description);
-            }
-            None => return Ok(description),
-        },
-    };
-    let Some(version) = version(connection, Some(&installed.1))? else {
+    let Some((platform, reference)) = lookups.preferred() else {
+        description.unmatched = lookups.unmatched(now);
         return Ok(description);
     };
-    description.platform = Some(installed.0);
+    let Some(version) = version(connection, Some(reference))? else {
+        return Ok(description);
+    };
+    description.platform = Some(platform);
     if let Some((project, expires)) = project(connection, &version.project)? {
         description.latest = self::version(connection, project.latest.as_ref())?;
         description.project_stale = expires <= now;
@@ -234,6 +288,47 @@ fn describe_update(
 }
 
 type LookupRow = (Option<VersionRef>, Option<i64>);
+
+struct ProviderLookups {
+    modrinth: Option<LookupRow>,
+    curseforge: Option<LookupRow>,
+}
+
+impl ProviderLookups {
+    fn preferred(&self) -> Option<(Platform, &VersionRef)> {
+        // The first provider with a recorded match wins.
+        if let Some(reference) = self.modrinth.as_ref().and_then(|row| row.0.as_ref()) {
+            return Some((Platform::Modrinth, reference));
+        }
+        self.curseforge
+            .as_ref()
+            .and_then(|row| row.0.as_ref())
+            .map(|reference| (Platform::CurseForge, reference))
+    }
+
+    fn unmatched(&self, now: i64) -> bool {
+        self.modrinth
+            .as_ref()
+            .is_some_and(|row| lookup_missed(row, now))
+            && self
+                .curseforge
+                .as_ref()
+                .is_some_and(|row| lookup_missed(row, now))
+    }
+}
+
+fn provider_lookups(connection: &Connection, hash: &Sha1) -> rusqlite::Result<ProviderLookups> {
+    let modrinth = lookup(connection, hash, Platform::Modrinth)?;
+    let curseforge = if matches!(&modrinth, Some((Some(_), _))) {
+        None
+    } else {
+        lookup(connection, hash, Platform::CurseForge)?
+    };
+    Ok(ProviderLookups {
+        modrinth,
+        curseforge,
+    })
+}
 
 fn lookup_missed(row: &LookupRow, now: i64) -> bool {
     matches!(row, (None, Some(expires)) if *expires > now)

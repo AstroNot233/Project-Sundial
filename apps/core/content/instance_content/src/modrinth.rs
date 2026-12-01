@@ -163,12 +163,12 @@ fn prior_matches(
     index.touch(&hashes)?;
     let needed = index.lookup_needs(&hashes, MODRINTH, mode)?;
     let projects = index
-        .describe(&hashes, None)?
+        .installed_matches(&hashes)?
         .into_iter()
         .zip(hashes)
-        .filter_map(|(description, hash)| {
-            let version = description.installed?;
-            (description.platform == Some(MODRINTH)).then_some((version.project, hash))
+        .filter_map(|(installed, hash)| {
+            let installed = installed?;
+            (installed.platform == MODRINTH).then_some((installed.project, hash))
         })
         .collect();
     Ok((needed, projects))

@@ -152,10 +152,10 @@ impl Installed {
         let sha1 = selection.sha1.as_ref().ok_or(SwitchOutcome::Changed)?;
         let record = session
             .map_err(|error| SwitchOutcome::Failed(error.to_string()))?
-            .describe(std::slice::from_ref(sha1), None)
+            .installed_matches(std::slice::from_ref(sha1))
             .map_err(|error| SwitchOutcome::Failed(error.to_string()))?
             .pop()
-            .and_then(|entry| entry.installed)
+            .flatten()
             .ok_or(SwitchOutcome::Changed)?;
         Ok(Self {
             project: record.project,

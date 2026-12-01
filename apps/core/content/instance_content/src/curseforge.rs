@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Description, Freshen, IndexError, IndexSession, Lookup, Platform,
+    Channel, ContentIndex, Freshen, IndexError, IndexSession, InstalledMatch, Lookup, Platform,
     ProjectRecord, ProjectRef, Sha1, Target, UpdateKey, UpdateRecord, VersionRecord, VersionRef,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -124,7 +124,7 @@ async fn resolve(
         Ok((
             needed.into_iter().collect::<BTreeSet<_>>(),
             fingerprints,
-            session.describe(&hashes, None)?,
+            session.installed_matches(&hashes)?,
         ))
     })
     .await?;
@@ -183,11 +183,11 @@ impl Batch {
         )
     }
 
-    fn add_cached(&mut self, cached: Vec<Description>) -> Result<(), Error> {
+    fn add_cached(&mut self, cached: Vec<Option<InstalledMatch>>) -> Result<(), Error> {
         for version in cached
             .into_iter()
-            .filter(|entry| entry.platform == Some(PLATFORM))
-            .filter_map(|entry| entry.installed)
+            .flatten()
+            .filter(|entry| entry.platform == PLATFORM)
         {
             self.installed
                 .entry(project_id(&version.project)?)

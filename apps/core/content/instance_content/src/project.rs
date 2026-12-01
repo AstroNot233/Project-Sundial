@@ -76,13 +76,13 @@ fn project_checks(
     let Some(target) = target else {
         return Ok(keys.into_iter().collect());
     };
-    let descriptions = index.describe(hashes, None)?;
+    let installed_matches = index.installed_matches(hashes)?;
     keys.extend(
         hashes
             .iter()
-            .zip(descriptions)
-            .filter_map(|(sha1, description)| {
-                let installed = description.installed?;
+            .zip(installed_matches)
+            .filter_map(|(sha1, installed)| {
+                let installed = installed?;
                 (installed.project == *project).then(|| {
                     UpdateKey::new(
                         installed.project,

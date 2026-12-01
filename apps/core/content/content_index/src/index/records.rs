@@ -67,6 +67,15 @@ pub struct Lookup {
     pub version: Option<VersionRef>,
 }
 
+/// The cached identity needed to plan an update or replace an installed file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledMatch {
+    pub platform: Platform,
+    pub project: ProjectRef,
+    pub channel: Channel,
+    pub file_name: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UpdateKey {
     pub project: ProjectRef,

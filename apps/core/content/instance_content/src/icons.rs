@@ -58,11 +58,7 @@ fn pending_icons(
     session: &IndexSession<'_>,
     hashes: &[Sha1],
 ) -> Result<Vec<(ProjectRef, String)>, IndexError> {
-    let mut projects: Vec<_> = session
-        .cached_projects(hashes)?
-        .into_iter()
-        .filter_map(|project| Some((project.reference, project.icon_url?)))
-        .collect();
+    let mut projects = session.icon_sources(hashes)?;
     let needed = session.icon_needs(&projects)?;
     projects.retain(|(project, _)| needed.contains(project));
     Ok(projects)

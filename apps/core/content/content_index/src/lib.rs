@@ -18,7 +18,8 @@ pub use clock::Clock;
 pub use hashing::{HashError, HashedFile, fingerprint_file, hash_file};
 pub use index::{
     ContentIndex, Dependency, DependencyKind, Description, Freshen, IconFormat, IndexError,
-    IndexSession, Lookup, PreparedIcon, ProjectRecord, UpdateKey, UpdateRecord, VersionRecord,
+    IndexSession, InstalledMatch, Lookup, PreparedIcon, ProjectRecord, UpdateKey, UpdateRecord,
+    VersionRecord,
 };
 pub use refs::{ContentPath, InvalidContentPath, InvalidSha1, Sha1};
 pub use sync::{ScanFile, SyncPlan, plan};
