@@ -10,7 +10,6 @@ const READ_BUFFER_BYTES: usize = 1024;
 pub(super) struct Drain {
     done: Mutex<bool>,
     finished: Condvar,
-    kind: WorkerKind,
 }
 
 impl Drain {
@@ -22,7 +21,6 @@ impl Drain {
         let drain = Arc::new(Self {
             done: Mutex::new(false),
             finished: Condvar::new(),
-            kind,
         });
         let finished = Arc::clone(&drain);
         std::thread::spawn(move || {
@@ -46,10 +44,6 @@ impl Drain {
             .wait_timeout_while(done, timeout, |done| !*done)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *done
-    }
-
-    pub(super) fn kind(&self) -> WorkerKind {
-        self.kind
     }
 }
 

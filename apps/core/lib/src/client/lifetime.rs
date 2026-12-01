@@ -26,7 +26,7 @@ impl<Reply> Running<Reply> {
         if !self.diagnostics.wait(DIAGNOSTICS_TIMEOUT) {
             tracing::warn!(
                 target: "axlauncher_worker::stderr",
-                worker_kind = ?self.diagnostics.kind(),
+                worker_kind = ?self.kind,
                 worker_pid = self.pid,
                 "embedded worker diagnostics did not close before the drain timeout"
             );

@@ -286,6 +286,7 @@ impl<Reply> Drop for Service<Reply> {
 
 struct Running<Reply> {
     pid: u32,
+    kind: lifecycle::WorkerKind,
     writer: mpsc::Sender<WriteFrame>,
     state: Mutex<State<Reply>>,
     lifecycle: Mutex<lifecycle::LifecycleMachine>,
@@ -327,6 +328,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         let (writer, outgoing) = mpsc::channel();
         let running = Arc::new(Self {
             pid,
+            kind: slot.kind,
             writer,
             lifecycle: Mutex::new(lifecycle::LifecycleMachine::new(slot.kind, slot.worker)),
             reaped: Mutex::new(None),
