@@ -25,7 +25,8 @@ use std::thread;
 
 use tracing::level_filters::LevelFilter;
 
-use crate::cleanup::{ActiveFiles, CleanerHandle, MIN_SWEEP_INTERVAL, RetentionPolicy};
+use crate::Metrics;
+use crate::cleanup::{ActiveFiles, CleanerHandle, LogMetrics, MIN_SWEEP_INTERVAL, RetentionPolicy};
 use crate::log_format::LogFormat;
 use crate::log_name::{MAIN_PREFIX, WORKER_PREFIX, valid_worker_kind};
 use counters::SinkCounters;
@@ -132,7 +133,7 @@ impl std::error::Error for FileSinkError {}
 
 /// Starts a file sink with the production system clock.
 pub fn layer(config: FileSinkConfig) -> Result<(FileSinkLayer, FileSinkHandle), FileSinkError> {
-    layer_with_clock(config, Arc::new(SystemClock::new()))
+    layer_with_metrics(config, Arc::new(SystemClock::new()), Metrics::global())
 }
 
 /// Starts a file sink with an injected clock.
@@ -140,13 +141,23 @@ pub fn layer_with_clock(
     config: FileSinkConfig,
     clock: Arc<dyn Clock>,
 ) -> Result<(FileSinkLayer, FileSinkHandle), FileSinkError> {
+    layer_with_metrics(config, clock, Metrics::global())
+}
+
+fn layer_with_metrics(
+    config: FileSinkConfig,
+    clock: Arc<dyn Clock>,
+    metrics: Metrics,
+) -> Result<(FileSinkLayer, FileSinkHandle), FileSinkError> {
     validate(&config)?;
     let active = Arc::new(ActiveFiles::new());
     let counters = Arc::new(SinkCounters::default());
+    let log_metrics = LogMetrics::new(&metrics);
     let cleaner = CleanerHandle::start(
         config.directory.clone(),
         config.retention.clone(),
         Arc::clone(&active),
+        log_metrics.clone(),
     )
     .map_err(|error| FileSinkError::new(format!("could not start log cleaner: {error}")))?;
     let trigger = cleaner.trigger();
@@ -157,6 +168,7 @@ pub fn layer_with_clock(
         Arc::clone(&active),
         Arc::clone(&counters),
         trigger,
+        log_metrics.clone(),
     );
     let writer = thread::Builder::new()
         .name("axlauncher-log-writer".to_owned())
@@ -171,6 +183,7 @@ pub fn layer_with_clock(
         sender: Arc::clone(&sender),
         level: Arc::clone(&level),
         counters: Arc::clone(&counters),
+        metrics: log_metrics.clone(),
         clock,
         routing: config.routing,
         process: config.process,
@@ -181,6 +194,7 @@ pub fn layer_with_clock(
         cleaner,
         counters,
         level,
+        metrics: log_metrics,
     });
     Ok((sink_layer, handle))
 }
@@ -224,3 +238,7 @@ mod test_support;
 #[cfg(test)]
 #[path = "../../../../../tests/apps/core/observability/src/file_sink.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/observability/src/file_sink/lifecycle.rs"]
+mod lifecycle_tests;

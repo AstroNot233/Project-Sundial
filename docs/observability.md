@@ -11,11 +11,12 @@ without taking ownership of another resource.
 
 ## Logs
 
-`logs::init_from_environment()` installs one `tracing-subscriber` with an
-`EnvFilter`. Local defaults are `info,axlauncher=debug`; CI defaults are
-`warn,axlauncher=info`. `AXLAUNCHER_LOG` overrides the filter and
-`AXLAUNCHER_LOG_FORMAT=json` selects JSON. Worker mode initializes the same
-subscriber before dispatching the embedded library.
+`frontend::run` installs one `tracing-subscriber` with an `EnvFilter` before
+desktop lifecycle startup. Local defaults are `info,axlauncher=debug`; CI
+defaults are `warn,axlauncher=info`. `AXLAUNCHER_LOG` overrides the filter and
+`AXLAUNCHER_LOG_FORMAT=json` selects JSON for both console and file output.
+Worker mode installs the same subscriber after the platform entry rule out GUI
+startup and before the embedded library is loaded.
 
 Structured fields use stable names: `event_id`, `event_kind`, `event_phase`,
 `event_scope`, `trace_id`, `span_id`, `parent_span_id`, `operation`,
@@ -125,16 +126,52 @@ Every sweep enforces these invariants:
 `FileSinkConfig` carries the logs root, routing mode, process identity,
 format, file level, queue capacity and retention policy. `AXLAUNCHER_LOG`
 still sets the global `EnvFilter` ceiling; the file level can only narrow it.
-Phase 1 does not read `AXLAUNCHER_LOG_FILE` or `AXLAUNCHER_LOG_FILE_LEVEL`:
-those entry-point options and their `FileSinkConfig` constructors are added in
-Phase 2 when `platforms/entry.rs` starts the sink.
+
+File logging is enabled by default in the desktop and worker processes.
+`AXLAUNCHER_LOG_FILE=off` disables it; `false`, `0`, `no` and `disabled` are
+equivalent, while `on`, `true`, `1`, `yes` and `enabled` explicitly enable it.
+`AXLAUNCHER_LOG_FILE_LEVEL` accepts `off`, `error`, `warn`, `info` (default),
+`debug` or `trace`. Invalid values are reported on stderr and leave the
+documented default in place. File logging has no UI setting in v1.
+
+The desktop resolves one `DataDir::from_environment()` snapshot, so
+`AXLAUNCHER_DATA_DIR` and the storage layout determine `DataPath::Logs` before
+startup stages are observed. The sink uses `StderrAndFile`; a file failure
+degrades to stderr without preventing the window from opening. If the data
+root itself cannot be resolved, the desktop keeps stderr logging and reports
+the path error through the normal startup notice.
+
+The host passes the resolved `DataPath::Logs` root to every embedded worker as
+`AXLAUNCHER_LOG_DIR` while spawning it, after credential sanitization. Each
+worker initializes a `Fixed` sink before loading its library and flushes it
+before exiting. Worker modules and filename kinds are:
+
+| Worker library | Module directory | File prefix |
+| --- | --- | --- |
+| downloads | `downloads` | `worker-downloads` |
+| accounts | `accounts` | `worker-accounts` |
+| java-discovery | `java` | `worker-java-discovery` |
+| instance-settings | `settings` | `worker-instance-settings` |
+| install | `install` | `worker-install` |
+| modrinth | `content` | `worker-modrinth` |
 
 `logs::set_level()` replaces the console `EnvFilter` through
 `tracing_subscriber::reload`. `FileSinkHandle::set_file_level()` and
 `logs::set_file_level()` update the file-only `AtomicU8` without rebuilding
-the subscriber. Phase 1 keeps `LogOutput::Stderr` as the default, so
-`init_from_environment()` and the existing platform entry points are
-unchanged; file logging is wired in Phase 2.
+the subscriber.
+
+The file sink installs a process panic hook after successful initialization.
+Before delegating to the previous hook, it performs a one-second, try-locked
+flush so the last queued record reaches disk without deadlocking on a logging
+lock already held by the panicking thread. A panic hook double-panic is caught
+and reported on stderr; it never replaces the original panic hook.
+
+Desktop shutdown is ordered: close event admission, drain admitted callbacks,
+reap every worker, emit the final lifecycle record, then call
+`logs::shutdown()`. A worker normal exit runs the same bounded sink shutdown;
+a worker panic is covered by the panic-hook flush. Shutdown flushes pending
+throttled summaries, closes files, and joins both logging threads. Repeated
+calls and the macOS native-quit path are idempotent.
 
 `FileSinkHandle::flush(timeout)` drains previously queued records and reports
 whether they were written. It returns false on timeout or I/O failure since
@@ -170,6 +207,24 @@ duration buckets and an explicit overflow count.
 Metrics never carry labels with user data. Per-reason and per-stage values are
 separate metric names in `axlauncher_observability::metric`.
 
+Each file sink caches its metric handles at construction, so record admission
+does not take the global registry lock. The names are:
+
+- `log.records.written`, `log.records.dropped.queue_full`,
+  `log.records.dropped.io`, `log.records.throttled` and
+  `log.records.rejected_after_shutdown`
+- `log.flush.failures` and `log.shutdown.timeouts`
+- `log.cleanup.sweeps`, `log.cleanup.scanned`, `log.cleanup.deleted`,
+  `log.cleanup.bytes_deleted`, `log.cleanup.errors`,
+  `log.cleanup.skipped_active`, `log.cleanup.skipped_locked`,
+  `log.cleanup.skipped_symlink`, `log.cleanup.skipped_nested`,
+  `log.cleanup.skipped_unknown`, `log.cleanup.skipped_recent`,
+  `log.cleanup.skipped_future`, `log.cleanup.skipped_changed` and
+  `log.cleanup.root_rejected`
+
+Worker metrics remain process-local, like every other worker metric. They do
+not cross the IPC boundary.
+
 ## Hooks and decorators
 
 `HookRegistry` accepts `Hook` values. `Hook::event` observes dispatched events;
@@ -191,7 +246,7 @@ operation, not an inventory of callbacks.
 | Desktop bootstrap and shutdown | `LifecycleEvent`, `InstrumentationEvent` | `desktop.lifecycle`, `desktop.shutdown` | `desktop.lifecycle.stage`, `desktop.shutdown` | Per-stage latency is not tracked; stage ordering is the useful signal. |
 | Event admission and dispatch | Existing typed payloads | `event.dispatch`, `event.callback` | admitted, rejected by reason, queued, active scopes, dispatch and callback duration, callback failure and retry | Payloads are never logged. Rejections are counted, not retried. |
 | Event handlers and hooks | `InstrumentationEvent` for hook panic | Callback spans and hook operation observations | callback duration/failure/retry, hook failures, sink failures | A hook panic is isolated; it does not publish one event per occurrence. |
-| Embedded worker lifecycle | `WorkerEvent` | `worker.lifecycle` log fields | spawn, ready, busy, idle, drain, clean/dirty reap, crash | Worker stderr is not treated as structured application output. |
+| Embedded worker lifecycle | `WorkerEvent` | `worker.lifecycle` log fields and the worker's fixed-module daily file | spawn, ready, busy, idle, drain, clean/dirty reap, crash | Worker stderr is not treated as structured application output. |
 | Worker IPC | Existing request/reply types | `worker.request`, `worker.reply` trace fields | request duration in the settings client | Every worker method is not wrapped individually; the shared service owns the transport. |
 | Install | `InstallEvent`, `InstallTerminal` | `install` operation span | started, ready, failed, cancelled, duration | Progress stays sampled at 250 ms; only terminal outcomes are reliable. |
 | Launch | `LaunchEvent`, `LaunchTerminal` | `launch` operation span | started, exited, failed, cancelled, duration | Session and account credentials never enter a payload or span. |
@@ -202,7 +257,8 @@ operation, not an inventory of callbacks.
 | Downloads | Existing transfer stats | `download.file` | files, failures, expected bytes, duration, active connections, connection limit, received bytes | Per-chunk events are omitted; `TransferStats` is the sampled view. |
 | Java discovery | Existing Java request events | `java.discovery` | runs, failures, candidates, duration, provisioned runtimes | Candidate paths are not logged. |
 | Frontend subscriptions | Existing committed events | Callback spans | delivered, coalesced, dropped | Rendering and pure UI state are not instrumented. |
-| Platform entry | None | Bootstrap log initialization | None | A logging initialization failure is reported to stderr and does not prevent startup. |
+| File logging | None | Flat daily files under `DataPath::Logs` | written, dropped, throttled, flush timeout, shutdown timeout and cleaner counters | No UI controls, compression, size cap or recursive scan. |
+| Platform entry | None | Main/worker initialization, worker reap ordering and panic-hook flush | logging metrics above | A logging initialization failure is reported to stderr and does not prevent startup. |
 
 ## Failure isolation
 

@@ -23,12 +23,13 @@ impl Process {
         image: Image,
         executable: &Path,
         path: &Path,
+        logs: &Path,
     ) -> io::Result<(Self, io::Result<()>)> {
         let mut tree = image
             .contains_writers()
             .then(containment::Tree::new)
             .transpose()?;
-        let child = image.spawn(executable, path)?;
+        let child = image.spawn(executable, path, logs)?;
         let setup = tree.as_mut().map_or(Ok(()), |tree| tree.attach(&child));
         Ok((Self { child, tree }, setup))
     }

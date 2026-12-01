@@ -15,7 +15,7 @@ use super::FileSinkConfig;
 use super::counters::SinkCounters;
 use super::record::{LogRecord, render};
 use super::throttle::Throttle;
-use crate::cleanup::{ActiveFiles, CleanerTrigger};
+use crate::cleanup::{ActiveFiles, CleanerTrigger, LogMetrics};
 use crate::log_fs::{FileIdentity, LogRoot, open_log_file};
 use crate::log_name::daily_file_name;
 
@@ -40,6 +40,7 @@ pub(super) struct WriterTask {
     pid: u32,
     active: Arc<ActiveFiles>,
     counters: Arc<SinkCounters>,
+    metrics: LogMetrics,
     trigger: CleanerTrigger,
     root: Option<LogRoot>,
     files: HashMap<&'static str, OpenFile>,
@@ -56,12 +57,14 @@ impl WriterTask {
         active: Arc<ActiveFiles>,
         counters: Arc<SinkCounters>,
         trigger: CleanerTrigger,
+        metrics: LogMetrics,
     ) -> Self {
         Self {
             config,
             pid,
             active,
             counters,
+            metrics,
             trigger,
             root: None,
             files: HashMap::new(),
@@ -101,6 +104,7 @@ impl WriterTask {
         }
         let Some(record) = admission.record else {
             self.counters.throttled.fetch_add(1, Ordering::Relaxed);
+            self.metrics.record_throttled();
             return;
         };
         self.write(record);
@@ -135,6 +139,7 @@ impl WriterTask {
         match open.file.write_all(line.as_bytes()) {
             Ok(()) => {
                 self.counters.written.fetch_add(1, Ordering::Relaxed);
+                self.metrics.record_written();
             }
             Err(error) => {
                 self.report_error(&error);
@@ -214,6 +219,7 @@ impl WriterTask {
     fn record_io_drop(&mut self) {
         self.dropped_since_flush = true;
         self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
+        self.metrics.record_io_drop();
     }
 
     fn report_error(&mut self, error: &io::Error) {

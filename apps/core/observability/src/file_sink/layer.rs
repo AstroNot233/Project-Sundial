@@ -18,6 +18,7 @@ use super::counters::SinkCounters;
 use super::record::{LogRecord, SpanDetails, collect_event, collect_span_update};
 use super::writer::{WriterCommand, WriterSender};
 use super::{ModuleRouting, ProcessKind};
+use crate::cleanup::LogMetrics;
 use crate::log_modules::route_module;
 
 /// A non-blocking tracing layer that routes records to the file writer.
@@ -25,6 +26,7 @@ pub struct FileSinkLayer {
     pub(super) sender: WriterSender,
     pub(super) level: Arc<AtomicU8>,
     pub(super) counters: Arc<SinkCounters>,
+    pub(super) metrics: LogMetrics,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) routing: ModuleRouting,
     pub(super) process: ProcessKind,
@@ -96,14 +98,16 @@ impl FileSinkLayer {
             self.counters
                 .rejected_after_shutdown
                 .fetch_add(1, Ordering::Relaxed);
+            self.metrics.record_rejected_after_shutdown();
             return;
         };
         if self.counters.dead.load(Ordering::Relaxed) {
             self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
+            self.metrics.record_io_drop();
             return;
         }
         if let Err(error) = sender.try_send(WriterCommand::Record(record)) {
-            record_drop(&self.counters, error);
+            record_drop(&self.counters, &self.metrics, error);
         }
     }
 
@@ -170,14 +174,16 @@ where
     innermost
 }
 
-fn record_drop(counters: &SinkCounters, error: TrySendError<WriterCommand>) {
+fn record_drop(counters: &SinkCounters, metrics: &LogMetrics, error: TrySendError<WriterCommand>) {
     match error {
         TrySendError::Full(_) => {
             counters.dropped_queue_full.fetch_add(1, Ordering::Relaxed);
+            metrics.record_queue_full();
         }
         TrySendError::Disconnected(_) => {
             counters.dead.store(true, Ordering::Relaxed);
             counters.dropped_io.fetch_add(1, Ordering::Relaxed);
+            metrics.record_io_drop();
         }
     }
 }

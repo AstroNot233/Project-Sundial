@@ -189,7 +189,7 @@ fn terminal_reliability_and_progress_coalescing_are_documented() {
         "Repeating progress and snapshot notifications use a latest-value mailbox",
         "Ordered committed state keeps its bounded channel",
         "one terminal `Exited`, `Failed` or `Canceled` outcome",
-        "dispatch diagnostics, reap worker processes, then release storage",
+        "dispatch diagnostics, reap worker processes, flush and join the file sink, then release storage",
         "Workers never publish desktop events",
     ] {
         assert!(

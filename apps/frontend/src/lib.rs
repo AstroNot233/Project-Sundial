@@ -31,6 +31,7 @@ mod i18n;
 mod installation_progress;
 mod installations;
 mod launches;
+mod logging;
 mod modpacks;
 mod panel;
 mod project_content;
@@ -66,10 +67,6 @@ pub use axlauncher_core::WorkerImages;
 pub use axlauncher_core::observability;
 
 impl Startup {
-    fn load(lifecycle: &mut DesktopLifecycle) -> Self {
-        Self::load_from(DataDir::from_environment(), lifecycle)
-    }
-
     fn load_from(paths: std::io::Result<DataDir>, lifecycle: &mut DesktopLifecycle) -> Self {
         let loaded = match paths {
             Ok(paths) => load_paths(paths, |configured| observe_config(lifecycle, configured)),
@@ -121,12 +118,42 @@ fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {
 ///
 /// A platform shell calls this after ruling out worker mode.
 pub fn run(images: WorkerImages) -> Result<(), DesktopEventStartupError> {
-    if let Err(error) = observability::init_from_environment() {
-        eprintln!("Could not initialize logging: {error}");
+    let paths = DataDir::from_environment();
+    logging::initialize(&paths);
+    let result = run_with_paths(images, paths);
+    if let Err(error) = &result {
+        tracing::error!(error = %error, "launcher startup failed");
     }
+    logging::shutdown();
+    result
+}
+
+/// Runs the packaged main-process logging path without opening a window.
+#[cfg(feature = "logging-smoke")]
+pub fn run_logging_smoke() -> std::process::ExitCode {
+    let paths = DataDir::from_environment();
+    logging::initialize(&paths);
+    tracing::info!(target: "axlauncher_core::smoke", "main file logging smoke started");
+    tracing::info!(
+        target: "axlauncher_frontend::smoke",
+        "desktop module split is active"
+    );
+    tracing::info!(target: "axlauncher_core::smoke", "main file logging smoke stopped");
+    let report = observability::shutdown();
+    if report.is_some_and(|report| !report.timed_out) {
+        std::process::ExitCode::SUCCESS
+    } else {
+        std::process::ExitCode::FAILURE
+    }
+}
+
+fn run_with_paths(
+    images: WorkerImages,
+    paths: std::io::Result<DataDir>,
+) -> Result<(), DesktopEventStartupError> {
     images.configure();
     let mut desktop = DesktopLifecycle::start()?;
-    let startup = Startup::load(&mut desktop);
+    let startup = Startup::load_from(paths, &mut desktop);
     let lifecycle = Rc::new(RefCell::new(desktop));
     let running = Rc::clone(&lifecycle);
     let shutdown = Rc::new(Cell::new(None));
@@ -150,12 +177,10 @@ pub fn run(images: WorkerImages) -> Result<(), DesktopEventStartupError> {
             );
             open_main_window(cx, startup, &running);
         });
-    if let Some(reaper) = shutdown
+    let reaper = shutdown
         .take()
-        .or_else(|| lifecycle.borrow_mut().begin_shutdown())
-    {
-        wait_for_workers(reaper);
-    }
+        .or_else(|| lifecycle.borrow_mut().begin_shutdown());
+    finish_app_exit(reaper, logging::shutdown);
     Ok(())
 }
 
@@ -177,13 +202,21 @@ fn stop_workers(
     };
     async move {
         if let Some(reaper) = native_quit {
-            wait_for_workers(reaper);
+            finish_app_exit(Some(reaper), logging::shutdown);
         }
     }
 }
 
 fn wait_for_workers(reaper: JoinHandle<()>) {
     reaper.join().expect("finish desktop shutdown");
+}
+
+fn finish_app_exit(reaper: Option<JoinHandle<()>>, shutdown_logs: impl FnOnce()) {
+    if let Some(reaper) = reaper {
+        wait_for_workers(reaper);
+    }
+    tracing::info!("desktop workers stopped");
+    shutdown_logs();
 }
 
 fn open_main_window(cx: &mut kit::App, startup: Startup, lifecycle: &RefCell<DesktopLifecycle>) {
@@ -211,7 +244,8 @@ fn open_main_window(cx: &mut kit::App, startup: Startup, lifecycle: &RefCell<Des
     } else {
         lifecycle.observe(Stage::Ready, StageStatus::Failed);
         if let Some(reaper) = lifecycle.begin_shutdown() {
-            wait_for_workers(reaper);
+            tracing::error!("failed to open the Axolotl Launcher window");
+            finish_app_exit(Some(reaper), logging::shutdown);
         }
     }
     window.expect("failed to open the Axolotl Launcher window");

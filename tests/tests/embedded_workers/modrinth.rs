@@ -3,7 +3,8 @@ use axlauncher_worker::modrinth::{Command, Reply};
 use axlauncher_worker::{Event, Request, Service, WorkerKind};
 use serde_json::json;
 
-use super::{Fixture, finish, kill, run};
+use super::process_control::kill;
+use super::{Fixture, finish, run};
 
 #[test]
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]

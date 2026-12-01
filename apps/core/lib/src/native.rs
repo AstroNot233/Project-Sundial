@@ -6,6 +6,7 @@ use std::process::{Child, Command, Stdio};
 use axlauncher_storage::{DataDir, ScratchSpace, WorkerLibrary, sanitize_child_environment};
 
 pub(crate) const WORKER_ARGUMENT: &str = "--axlauncher-worker";
+pub(crate) const LOG_DIRECTORY_VARIABLE: &str = "AXLAUNCHER_LOG_DIR";
 
 #[derive(Clone, Copy)]
 pub struct Image {
@@ -39,6 +40,21 @@ impl Image {
         matches!(self.kind, WorkerLibrary::Install)
     }
 
+    pub(crate) const fn log_module(self) -> &'static str {
+        match self.kind {
+            WorkerLibrary::Downloads => "downloads",
+            WorkerLibrary::Accounts => "accounts",
+            WorkerLibrary::JavaDiscovery => "java",
+            WorkerLibrary::InstanceSettings => "settings",
+            WorkerLibrary::Install => "install",
+            WorkerLibrary::Modrinth => "content",
+        }
+    }
+
+    pub(crate) fn log_kind(self) -> &'static str {
+        self.kind.name()
+    }
+
     pub(super) fn extract(self, data: &DataDir) -> io::Result<(tempfile::TempDir, PathBuf)> {
         let scratch = data.scratch(ScratchSpace::Worker)?;
         let path = self.kind.path(scratch.path());
@@ -47,7 +63,7 @@ impl Image {
         Ok((scratch, path))
     }
 
-    pub(super) fn spawn(self, executable: &Path, path: &Path) -> io::Result<Child> {
+    pub(super) fn command(self, executable: &Path, path: &Path, logs: &Path) -> Command {
         let mut command = Command::new(executable);
         command.args([
             OsStr::new(WORKER_ARGUMENT),
@@ -65,7 +81,12 @@ impl Image {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        sanitize_child_environment(&mut command)
+        sanitize_child_environment(&mut command).env(LOG_DIRECTORY_VARIABLE, logs);
+        command
+    }
+
+    pub(super) fn spawn(self, executable: &Path, path: &Path, logs: &Path) -> io::Result<Child> {
+        self.command(executable, path, logs)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -133,6 +154,10 @@ fn invalid_worker_image() -> io::Error {
         "worker library does not match the embedded image; restart the launcher",
     )
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/core/lib/src/native.rs"]
+mod tests;
 
 #[allow(
     unsafe_code,

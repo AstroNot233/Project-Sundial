@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use axlauncher_storage::DataDir;
+use axlauncher_storage::{DataDir, DataPath};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::{mpsc::unbounded_channel, watch};
 
@@ -318,7 +318,8 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
                 "could not extract the bundled library to the launcher cache: {error}"
             ))
         })?;
-        let (mut process, setup) = Process::start(image, executable, &path)?;
+        let (mut process, setup) =
+            Process::start(image, executable, &path, data.path(DataPath::Logs))?;
         let (input, output) = process.open_pipes();
         let (writer, outgoing) = mpsc::channel();
         let running = Arc::new(Self {

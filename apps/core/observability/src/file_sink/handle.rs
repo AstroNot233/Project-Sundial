@@ -12,7 +12,7 @@ use tracing::level_filters::LevelFilter;
 use super::counters::SinkCounters;
 use super::layer::encode_level;
 use super::writer::{WriterCommand, WriterSender};
-use crate::cleanup::CleanerHandle;
+use crate::cleanup::{CleanerHandle, LogMetrics};
 
 /// The default wait for a file flush.
 pub const DEFAULT_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
@@ -45,6 +45,7 @@ pub(super) struct HandleParts {
     pub cleaner: CleanerHandle,
     pub counters: Arc<SinkCounters>,
     pub level: Arc<AtomicU8>,
+    pub metrics: LogMetrics,
 }
 
 struct SinkShared {
@@ -53,6 +54,7 @@ struct SinkShared {
     cleaner: Mutex<Option<CleanerHandle>>,
     counters: Arc<SinkCounters>,
     level: Arc<AtomicU8>,
+    metrics: LogMetrics,
     shutdown: Mutex<ShutdownState>,
     shutdown_complete: Condvar,
 }
@@ -78,6 +80,7 @@ impl FileSinkHandle {
                 cleaner: Mutex::new(Some(parts.cleaner)),
                 counters: parts.counters,
                 level: parts.level,
+                metrics: parts.metrics,
                 shutdown: Mutex::new(ShutdownState::default()),
                 shutdown_complete: Condvar::new(),
             }),
@@ -98,7 +101,16 @@ impl FileSinkHandle {
     ///
     /// A timeout or an I/O failure since the preceding completed flush yields `false`.
     pub fn flush(&self, timeout: Duration) -> bool {
-        self.shared.flush(timeout)
+        let success = self.shared.flush(timeout);
+        if !success {
+            self.shared.metrics.record_flush_failure();
+        }
+        success
+    }
+
+    /// Best-effort flush for a panic hook. It never waits for a held lock.
+    pub(crate) fn flush_after_panic(&self, timeout: Duration) -> bool {
+        self.shared.flush_after_panic(timeout)
     }
 
     /// Stops both threads. Repeated calls return the first report unchanged.
@@ -182,12 +194,39 @@ impl SinkShared {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         let cleaner_joined = stop_cleaner(cleaner, deadline, &mut timed_out);
-        ShutdownReport {
+        let report = ShutdownReport {
             stats: stats(&self.counters),
             timed_out,
             writer_joined,
             cleaner_joined,
+        };
+        if report.timed_out {
+            self.metrics.record_shutdown_timeout();
         }
+        report
+    }
+
+    fn flush_after_panic(&self, timeout: Duration) -> bool {
+        let Ok(shutdown) = self.shutdown.try_lock() else {
+            return false;
+        };
+        if shutdown.report.is_some() {
+            return false;
+        }
+        drop(shutdown);
+        let Ok(sender_guard) = self.sender.try_lock() else {
+            return false;
+        };
+        let Some(sender) = sender_guard.clone() else {
+            return false;
+        };
+        drop(sender_guard);
+        let deadline = Instant::now() + timeout;
+        let (reply, reply_rx) = mpsc::sync_channel(1);
+        if !send_until(&sender, WriterCommand::Flush(reply), deadline) {
+            return false;
+        }
+        reply_rx.recv_timeout(remaining(deadline)).unwrap_or(false)
     }
 
     fn join_writer(&self, acknowledged: bool) -> bool {

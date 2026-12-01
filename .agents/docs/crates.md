@@ -278,6 +278,13 @@ window. There is no optional or no-bus startup path and no fallback lifecycle:
 `DesktopLifecycle::start` is a prerequisite, and an initialization failure is
 propagated instead of opening a window without dispatch. Embedded worker mode
 bypasses frontend startup because it never composes a desktop bus.
+Before lifecycle startup, frontend resolves one `DataDir::from_environment`
+snapshot and starts the main sink under `DataPath::Logs`. A worker receives
+that resolved logs root from the host, starts its fixed-module sink before
+loading the library, and flushes it after the service exits. The host spawn
+passes only the log directory in addition to the existing sanitized
+environment; credential removal remains unchanged. Startup installs a panic
+hook that performs a bounded, try-locked flush before delegating.
 
 The system scope observes `Boot → Config → Secrets → Storage → Identity →
 Accounts → ContentProviders → Ready`. Boot follows worker image configuration.
@@ -301,12 +308,12 @@ the current desktop shell. The bus streams failure diagnostics to Telemetry
 while the app runs, independently of its recent trace. Shutdown is one ordered
 sequence: stop worker intake and close event admission atomically with the
 `Shutdown` event, drain admitted callbacks and outstanding reservations, flush
-dispatch diagnostics, reap worker processes, then release storage. Workers
-release their storage handles and scratch directories during reaping, and the
-shell drops its `DataDir` snapshots when it exits. A worker lifecycle event is
-never published after intake closes. The diagnostic stream is bounded and
-reports any overflow count at shutdown. Later shutdown requests do not start a
-second reaper or emit a second lifecycle event.
+dispatch diagnostics, reap worker processes, flush and join the file sink, then release storage.
+Workers release their storage handles and scratch directories during reaping,
+and the shell drops its `DataDir` snapshots when it exits. A worker lifecycle
+event is never published after intake closes. The diagnostic stream is bounded
+and reports any overflow count at shutdown. Later shutdown requests do not
+start a second reaper or emit a second lifecycle event.
 
 Account and instance writes reserve an event slot and identity before the
 owner mutates durable data. The reservation counts toward the existing queue

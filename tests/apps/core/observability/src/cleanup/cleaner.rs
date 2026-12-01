@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use super::super::test_support::{minutes_ago, plant};
 use super::*;
+use crate::Metrics;
 
 fn policy(sweep_interval: Duration) -> RetentionPolicy {
     RetentionPolicy {
@@ -42,6 +43,7 @@ fn startup_performs_one_sweep_before_the_thread_waits() {
         root.path().to_path_buf(),
         policy(Duration::from_secs(60)),
         Arc::clone(&active),
+        LogMetrics::new(&Metrics::default()),
     )
     .unwrap();
 
@@ -60,6 +62,7 @@ fn an_explicit_trigger_runs_a_sweep_immediately() {
         root.path().to_path_buf(),
         policy(Duration::from_secs(60)),
         Arc::clone(&active),
+        LogMetrics::new(&Metrics::default()),
     )
     .unwrap();
     assert!(cleaner.wait_for_initial_sweep(Duration::from_secs(2)));
@@ -104,9 +107,12 @@ fn pending_triggers_coalesce_and_shutdown_skips_the_pending_sweep() {
         root.path(),
         &policy(Duration::from_secs(60)),
         &ActiveFiles::new(),
-        &report,
-        &(Mutex::new(false), Condvar::new()),
-        &AtomicBool::new(true),
+        CleanerLoopContext {
+            last_report: &report,
+            initial: &(Mutex::new(false), Condvar::new()),
+            stopping: &AtomicBool::new(true),
+            metrics: &LogMetrics::new(&Metrics::default()),
+        },
     );
     assert_eq!(report.into_inner().unwrap().deleted, 1);
 }
@@ -119,6 +125,7 @@ fn shutdown_is_deterministic_and_idempotent() {
         root.path().to_path_buf(),
         policy(Duration::from_secs(60)),
         Arc::clone(&active),
+        LogMetrics::new(&Metrics::default()),
     )
     .unwrap();
 
