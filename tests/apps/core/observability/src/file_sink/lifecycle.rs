@@ -54,10 +54,10 @@ fn panic_and_shutdown_flush_failures_increment_metrics() {
         layer_with_metrics(FileSinkConfig::main(root.path()), clock, metrics.clone()).unwrap();
     let report = handle.shutdown(Duration::from_secs(5));
     assert!(!report.timed_out);
-    assert!(!handle.flush_after_panic(Duration::ZERO));
+    assert!(handle.flush_after_panic(Duration::ZERO));
     assert_eq!(
         metrics.snapshot().counters.get(metric::LOG_FLUSH_FAILURES),
-        Some(&1)
+        Some(&0)
     );
 
     let blocked = root.path().join("blocked");
@@ -74,15 +74,30 @@ fn panic_and_shutdown_flush_failures_increment_metrics() {
     tracing::subscriber::with_default(subscriber, || {
         tracing::info!(target: "axlauncher_core::flush_metric", "cannot be written");
     });
+    assert!(!handle.flush_after_panic(Duration::from_secs(2)));
+    assert_eq!(
+        metrics.snapshot().counters.get(metric::LOG_FLUSH_FAILURES),
+        Some(&1)
+    );
+
+    let metrics = Metrics::default();
+    let clock = Arc::new(ManualClock::new(zoned(
+        "2026-12-01T08:00:00Z",
+        utc_plus_eight(),
+    )));
+    let mut config = FileSinkConfig::main(&blocked);
+    config.retention.max_age = None;
+    let (layer, handle) = layer_with_metrics(config, clock, metrics.clone()).unwrap();
+    let subscriber = tracing_subscriber::registry().with(layer);
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!(target: "axlauncher_core::flush_metric", "shutdown cannot be written");
+    });
     let report = handle.shutdown(Duration::from_secs(5));
     assert!(!report.timed_out);
     assert_eq!(report.stats.dropped_io, 1);
-    assert!(
-        metrics
-            .snapshot()
-            .counters
-            .get(metric::LOG_FLUSH_FAILURES)
-            .is_some_and(|failures| *failures >= 1)
+    assert_eq!(
+        metrics.snapshot().counters.get(metric::LOG_FLUSH_FAILURES),
+        Some(&1)
     );
 }
 

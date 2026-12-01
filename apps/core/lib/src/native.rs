@@ -81,7 +81,7 @@ impl Image {
         self.command(executable, path, logs)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| {
                 io::Error::other(format!(

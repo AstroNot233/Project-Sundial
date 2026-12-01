@@ -16,6 +16,7 @@ use crate::protocol::{self, Event, Input, Output};
 use axlauncher_observability::TraceContext;
 
 mod cancellation;
+mod diagnostics;
 mod handshake;
 mod lifecycle;
 mod lifetime;
@@ -320,10 +321,11 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         })?;
         let (mut process, setup) =
             Process::start(image, executable, &path, data.path(DataPath::Logs))?;
-        let (input, output) = process.open_pipes();
+        let (input, output, diagnostics) = process.open_pipes();
+        let pid = process.id();
         let (writer, outgoing) = mpsc::channel();
         let running = Arc::new(Self {
-            pid: process.id(),
+            pid,
             writer,
             lifecycle: Mutex::new(lifecycle::LifecycleMachine::new(slot.kind, slot.worker)),
             reaped: Mutex::new(None),
@@ -339,7 +341,8 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
                 stopping: None,
             }),
         });
-        running.observe(|machine| machine.spawned(process.id()));
+        running.observe(|machine| machine.spawned(pid));
+        std::thread::spawn(move || diagnostics::forward(diagnostics, slot.kind, pid));
         let (ready, handshake) = mpsc::sync_channel(1);
         let reader = Arc::clone(&running);
         std::thread::spawn(move || reader.read_process(output, ready, setup));

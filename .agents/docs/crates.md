@@ -278,15 +278,8 @@ window. There is no optional or no-bus startup path and no fallback lifecycle:
 `DesktopLifecycle::start` is a prerequisite, and an initialization failure is
 propagated instead of opening a window without dispatch. Embedded worker mode
 bypasses frontend startup because it never composes a desktop bus.
-Before lifecycle startup, frontend resolves one `DataDir::from_environment`
-snapshot and starts the main sink under `DataPath::Logs`. A worker receives
-that resolved logs root and its worker kind from the host. The loaded cdylib's
-`serve` entry starts the fixed-module sink in its own tracing registry before
-`Ready`, so library records and the library's panic hook use that sink; the
-host executable does not install a second worker sink. Logging setup failure is
-reported on stderr without blocking the service. The host spawn passes only the
-log directory and kind in addition to the existing sanitized environment;
-credential removal remains unchanged.
+Initialize worker file logging inside the loaded worker library's `serve`
+boundary; do not install a second worker sink in the host bootstrap.
 
 The system scope observes `Boot → Config → Secrets → Storage → Identity →
 Accounts → ContentProviders → Ready`. Boot follows worker image configuration.

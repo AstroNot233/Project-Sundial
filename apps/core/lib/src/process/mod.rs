@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 
 use crate::Image;
 
@@ -56,10 +56,11 @@ impl Process {
         Ok(())
     }
 
-    pub fn open_pipes(&mut self) -> (ChildStdin, ChildStdout) {
+    pub fn open_pipes(&mut self) -> (ChildStdin, ChildStdout, ChildStderr) {
         let input = self.child.stdin.take().expect("piped worker input");
         let output = self.child.stdout.take().expect("piped worker output");
-        (input, output)
+        let diagnostics = self.child.stderr.take().expect("piped worker diagnostics");
+        (input, output, diagnostics)
     }
 
     pub fn id(&self) -> u32 {

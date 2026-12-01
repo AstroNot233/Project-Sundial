@@ -81,13 +81,21 @@ impl LogConfig {
         config
     }
 
-    fn with_file_output(mut self, mut sink: FileSinkConfig) -> Self {
+    fn with_file_output(mut self, mut sink: FileSinkConfig, file_only: bool) -> Self {
         sink.format = self.format;
         sink.level = file_level_from_environment();
         if file_logging_enabled() {
-            self.output = LogOutput::StderrAndFile(sink);
+            self.output = file_output(sink, file_only);
         }
         self
+    }
+}
+
+fn file_output(sink: FileSinkConfig, file_only: bool) -> LogOutput {
+    if file_only {
+        LogOutput::File(sink)
+    } else {
+        LogOutput::StderrAndFile(sink)
     }
 }
 
@@ -147,7 +155,7 @@ pub fn init_from_environment() -> Result<(), LogInitError> {
 
 /// Starts the desktop sink under an already-resolved launcher logs root.
 pub fn init_main_from_environment(directory: impl Into<PathBuf>) -> Result<(), LogInitError> {
-    init(LogConfig::from_environment().with_file_output(FileSinkConfig::main(directory)))
+    init(LogConfig::from_environment().with_file_output(FileSinkConfig::main(directory), false))
 }
 
 /// Starts a worker sink under the desktop-resolved logs root.
@@ -158,7 +166,7 @@ pub fn init_worker_from_environment(
 ) -> Result<(), LogInitError> {
     init(
         LogConfig::from_environment()
-            .with_file_output(FileSinkConfig::worker(directory, module, kind)),
+            .with_file_output(FileSinkConfig::worker(directory, module, kind), true),
     )
 }
 

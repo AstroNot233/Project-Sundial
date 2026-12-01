@@ -65,6 +65,12 @@ struct ShutdownState {
     running: bool,
 }
 
+enum PanicFlush {
+    Flushed,
+    AlreadyShutDown,
+    Failed,
+}
+
 /// The process-side control for one file sink.
 #[derive(Clone)]
 pub struct FileSinkHandle {
@@ -207,34 +213,39 @@ impl SinkShared {
     }
 
     fn flush_after_panic(&self, timeout: Duration) -> bool {
-        let success = self.try_flush_after_panic(timeout);
-        if !success {
-            self.metrics.record_flush_failure();
+        match self.try_flush_after_panic(timeout) {
+            PanicFlush::Flushed | PanicFlush::AlreadyShutDown => true,
+            PanicFlush::Failed => {
+                self.metrics.record_flush_failure();
+                false
+            }
         }
-        success
     }
 
-    fn try_flush_after_panic(&self, timeout: Duration) -> bool {
+    fn try_flush_after_panic(&self, timeout: Duration) -> PanicFlush {
         let Ok(shutdown) = self.shutdown.try_lock() else {
-            return false;
+            return PanicFlush::Failed;
         };
         if shutdown.report.is_some() {
-            return false;
+            return PanicFlush::AlreadyShutDown;
         }
         drop(shutdown);
         let Ok(sender_guard) = self.sender.try_lock() else {
-            return false;
+            return PanicFlush::Failed;
         };
         let Some(sender) = sender_guard.clone() else {
-            return false;
+            return PanicFlush::AlreadyShutDown;
         };
         drop(sender_guard);
         let deadline = Instant::now() + timeout;
         let (reply, reply_rx) = mpsc::sync_channel(1);
         if !send_until(&sender, WriterCommand::Flush(reply), deadline) {
-            return false;
+            return PanicFlush::Failed;
         }
-        reply_rx.recv_timeout(remaining(deadline)).unwrap_or(false)
+        match reply_rx.recv_timeout(remaining(deadline)) {
+            Ok(true) => PanicFlush::Flushed,
+            Ok(false) | Err(_) => PanicFlush::Failed,
+        }
     }
 
     fn join_writer(&self, acknowledged: bool) -> bool {

@@ -15,8 +15,9 @@ without taking ownership of another resource.
 desktop lifecycle startup. Local defaults are `info,axlauncher=debug`; CI
 defaults are `warn,axlauncher=info`. `AXLAUNCHER_LOG` overrides the filter and
 `AXLAUNCHER_LOG_FORMAT=json` selects JSON for both console and file output.
-Worker mode installs the same subscriber after the platform entry rule out GUI
-startup and before the embedded library is loaded.
+In worker mode the host executable installs no subscriber; the loaded
+library's `serve` entry initializes its own subscriber and file sink from
+`AXLAUNCHER_LOG_ROOT` and `AXLAUNCHER_LOG_KIND` before sending `Ready`.
 
 Structured fields use stable names: `event_id`, `event_kind`, `event_phase`,
 `event_scope`, `trace_id`, `span_id`, `parent_span_id`, `operation`,
@@ -147,7 +148,9 @@ sanitization. The worker library's `serve` entry initializes a `Fixed` sink in
 the library's own tracing registry before sending `Ready`, so records from
 network, storage, request dispatch and other linked library code reach the
 worker file. The host executable does not install a second sink for the same
-process. Worker modules and filename kinds are:
+process. Worker output is file-only when file logging is enabled; stderr is
+reserved for bounded diagnostics that the host forwards into its own log.
+Worker modules and filename kinds are:
 
 | Worker library | Module directory | File prefix |
 | --- | --- | --- |
@@ -179,6 +182,11 @@ pending throttled summaries, closes files, and joins both logging threads.
 Repeated calls and the macOS native-quit path are idempotent. A missing log
 root, unknown worker kind or subscriber initialization failure is reported on
 stderr and does not prevent the worker service from starting.
+
+The host reads each worker's stderr through a bounded line parser. Non-empty
+diagnostics are emitted as `axlauncher_worker::stderr` warnings with
+`worker_kind` and `worker_pid`, so an unavailable sink or later file failure is
+visible in the desktop log even though worker stdout remains protocol-only.
 
 `FileSinkHandle::flush(timeout)` drains previously queued records and reports
 whether they were written. It returns false on timeout or I/O failure since
@@ -253,7 +261,7 @@ operation, not an inventory of callbacks.
 | Desktop bootstrap and shutdown | `LifecycleEvent`, `InstrumentationEvent` | `desktop.lifecycle`, `desktop.shutdown` | `desktop.lifecycle.stage`, `desktop.shutdown` | Per-stage latency is not tracked; stage ordering is the useful signal. |
 | Event admission and dispatch | Existing typed payloads | `event.dispatch`, `event.callback` | admitted, rejected by reason, queued, active scopes, dispatch and callback duration, callback failure and retry | Payloads are never logged. Rejections are counted, not retried. |
 | Event handlers and hooks | `InstrumentationEvent` for hook panic | Callback spans and hook operation observations | callback duration/failure/retry, hook failures, sink failures | A hook panic is isolated; it does not publish one event per occurrence. |
-| Embedded worker lifecycle | `WorkerEvent` | `worker.lifecycle` log fields and the worker's fixed-module daily file | spawn, ready, busy, idle, drain, clean/dirty reap, crash | Worker stderr is not treated as structured application output. |
+| Embedded worker lifecycle | `WorkerEvent` | `worker.lifecycle` log fields and the worker's fixed-module daily file | spawn, ready, busy, idle, drain, clean/dirty reap, crash | Worker stderr is bounded and forwarded as host warnings; worker stdout remains protocol-only. |
 | Worker IPC | Existing request/reply types | `worker.request`, `worker.reply` trace fields | request duration in the settings client | Every worker method is not wrapped individually; the shared service owns the transport. |
 | Install | `InstallEvent`, `InstallTerminal` | `install` operation span | started, ready, failed, cancelled, duration | Progress stays sampled at 250 ms; only terminal outcomes are reliable. |
 | Launch | `LaunchEvent`, `LaunchTerminal` | `launch` operation span | started, exited, failed, cancelled, duration | Session and account credentials never enter a payload or span. |
