@@ -219,6 +219,10 @@ impl DesktopInstances {
     ) -> Result<FolderRemoval, InstanceWriteError<io::Error>> {
         let started = Instant::now();
         let result = (|| {
+            let _released = self
+                .events
+                .release_content(directory)
+                .map_err(InstanceWriteError::Write)?;
             let slot = self.reserve_profile_change()?;
             let mut commits = self.order_commits();
             let outcome = profile::delete_folder(&self.data, directory, id)

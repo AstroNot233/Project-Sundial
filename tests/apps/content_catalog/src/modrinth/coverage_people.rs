@@ -54,7 +54,7 @@ async fn users_and_teams() {
         format!("[{MEMBER}]")
     );
     covered!(
-        "GET /v2/teams?ids=%5B%22QQRRSSTT%22%5D",
+        "GET /v3/teams?ids=%5B%22QQRRSSTT%22%5D",
         Operation::Teams(Batch::new(vec![team]).unwrap()),
         Teams,
         format!("[[{MEMBER}]]")

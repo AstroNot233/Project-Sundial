@@ -27,7 +27,7 @@ pub use gpui_kit::component::{
     pagination::Pagination,
     radio::RadioGroup,
     resizable::{HandleEdge, resize_handle},
-    scroll::ScrollableElement,
+    scroll::{ScrollableElement, ScrollableMask, Scrollbar, ScrollbarMode},
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
     separator::Separator,
     set_locale as set_component_locale,

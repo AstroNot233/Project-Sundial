@@ -34,8 +34,8 @@ const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "apps/core/state/src/profile/resources.rs",
-        "scan_worlds",
-        &["saves", "saves/{name}", "level.dat"],
+        "scan_saves",
+        &["saves", "level.dat"],
     ),
     (
         "apps/core/state/src/profile/resources.rs",

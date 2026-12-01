@@ -55,20 +55,24 @@ pub fn instance_move_is_active(directory: &Path) -> io::Result<bool> {
 
 /// An existing destination stays intact, including an empty directory.
 pub fn move_instance_folder(directory: &Path, destination: &Path) -> io::Result<()> {
+    rename_noreplace(directory, destination)
+}
+
+pub(super) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
 
-        renameat_with(CWD, directory, CWD, destination, RenameFlags::NOREPLACE)?;
+        renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE)?;
         Ok(())
     }
     #[cfg(windows)]
     {
-        atomicwrites::move_atomic(&shell_path(directory)?, &shell_path(destination)?)
+        atomicwrites::move_atomic(&shell_path(source)?, &shell_path(destination)?)
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
-        let _ = (directory, destination);
+        let _ = (source, destination);
         Err(io::ErrorKind::Unsupported.into())
     }
 }

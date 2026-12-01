@@ -7,6 +7,8 @@ members = [
   "apps/content_catalog",
   "apps/core",
   "apps/core/content",
+  "apps/core/content/content_index",
+  "apps/core/content/instance_content",
   "apps/core/content/mod_metadata",
   "apps/core/content/resources",
   "apps/core/domain",
@@ -82,6 +84,7 @@ fastrand = "2.5.0"
 futures = "0.3.34"
 # Async runtime and tasks: network, install, scheduler.
 tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
 
 base64 = "0.23.1"
 # Byte and text handling.
@@ -117,6 +120,7 @@ libloading = "0.9.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls", "stream"] }
 resvg = { version = "0.50.0", default-features = false, features = ["system-fonts", "text"] }
 roxmltree = "0.21.2"
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache", "libsqlite3-sys"] }
 rustix = "1.1.6"
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["serde", "v4"] }
@@ -126,6 +130,7 @@ keyring = "4.2.0"
 
 axlauncher_content = { path = "apps/core/content" }
 axlauncher_content_catalog = { path = "apps/content_catalog" }
+axlauncher_content_index = { path = "apps/core/content/content_index" }
 axlauncher_content_render = { path = "apps/ui/content-render" }
 axlauncher_core = { path = "apps/core" }
 axlauncher_domain = { path = "apps/core/domain" }
@@ -135,6 +140,7 @@ axlauncher_event = { path = "apps/event" }
 axlauncher_frontend = { path = "apps/frontend" }
 axlauncher_install = { path = "apps/core/install" }
 axlauncher_install_runtime = { path = "apps/core/lib/installation" }
+axlauncher_instance_content = { path = "apps/core/content/instance_content" }
 axlauncher_launch = { path = "apps/core/launch" }
 axlauncher_loader = { path = "apps/core/loader" }
 axlauncher_mc_version = { path = "apps/core/mc_version" }

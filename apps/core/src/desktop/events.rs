@@ -24,6 +24,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
+use self::content::{ContentTasks, DesktopContent, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
+use axlauncher_storage::DataDir;
+
+pub mod content;
 mod lifecycle;
 mod observability;
 mod workers;
@@ -41,6 +45,7 @@ pub struct DesktopEvents {
     bus: EventBus,
     runtime: Handle,
     roots: Arc<Mutex<HashMap<PathBuf, Arc<RootEvents>>>>,
+    content: Arc<ContentTasks>,
     instrumentation: Arc<Instrumentation>,
 }
 
@@ -103,8 +108,34 @@ impl DesktopEvents {
             bus,
             runtime: runtime.clone(),
             roots: Arc::default(),
+            content: Arc::new(ContentTasks::new()),
             instrumentation,
         }
+    }
+
+    pub(super) fn content_service(&self, data: DataDir) -> DesktopContent {
+        DesktopContent::bind(data, self.bus.clone(), Arc::clone(&self.content))
+    }
+
+    fn close_content(&self) {
+        self.content.close();
+    }
+
+    pub(super) fn release_content(&self, directory: &Path) -> std::io::Result<DirectoryHold> {
+        self.content.release(directory, FOLDER_RELEASE_TIMEOUT)
+    }
+
+    pub(super) fn reserve_launch(
+        &self,
+        directory: &Path,
+    ) -> Result<(Reservation, DirectoryHold), ReserveError> {
+        let terminal = self.try_reserve(EventScope::System)?;
+        Ok((terminal, self.content.hold_running(directory)?))
+    }
+
+    #[cfg(test)]
+    pub(super) fn content_tasks(&self) -> &Arc<ContentTasks> {
+        &self.content
     }
 
     pub(super) fn root_events(&self, path: &Path) -> Arc<RootEvents> {

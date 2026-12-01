@@ -163,14 +163,17 @@ fn a_profile_without_game_files_needs_install_and_starts_nothing() {
     assert!(job.instance_directory().starts_with(profiles));
 
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let failure = job
-        .begin(&lifecycle.events())
-        .unwrap()
+    let events = lifecycle.events();
+    let directory = job.instance_directory().to_path_buf();
+    let attempt = job.begin(&events).unwrap();
+    assert!(events.content_tasks().is_running(&directory));
+    let failure = attempt
         .run(
             Player::Offline(Session::offline("Player")),
             DownloadOptions::from_settings(None),
         )
         .unwrap_err();
+    assert!(!events.content_tasks().is_running(&directory));
     assert!(
         matches!(failure, LaunchFailure::NeedsInstall(reason) if reason.starts_with("Install game files to continue."))
     );

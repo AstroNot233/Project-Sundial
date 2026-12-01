@@ -3,9 +3,11 @@
 
 //! Loaders and mod metadata.
 
+mod digest;
 mod fingerprint;
 
-pub use fingerprint::{murmurhash2, sha1, sha512};
+pub use digest::{FileDigest, FileDigests, sha1, sha512};
+pub use fingerprint::{Fingerprint, fingerprint_length, murmurhash2};
 
 /// Which mod loader a version targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

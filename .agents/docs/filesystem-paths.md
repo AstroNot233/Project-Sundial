@@ -14,6 +14,9 @@ in `state` for Java preferences.
 | Location | Default | API |
 | --- | --- | --- |
 | Launcher application data | `AXLauncher` under the system user data directory | `DataDir::path(DataPath::Root)` |
+| Shared content metadata cache | `data/content.db` under the application data directory | `DataDir::path(DataPath::ContentIndex)` |
+| Instance content replacement | `.axl-staging` in the instance and `<old name>.axl-old` beside the old mod | `ManagedFile::InstanceContentStaging` and `ManagedFile::ReplacedContent` |
+| Content project icons | An index-specific directory under `content-icon` in the launcher cache | `DataDir::path(DataPath::ContentIcons)`, `ManagedFile::ContentIconIndex` and `ManagedFile::ContentIcon` |
 | Launcher cache | `AXLauncher` under the system cache directory | `DataDir::path(DataPath::Cache)` |
 | Launcher logs | `logs` under the application data directory | `DataDir::path(DataPath::Logs)` |
 | Launcher user data (instances) | `profiles` under the application data directory | `DataDir::path(DataPath::Profiles)` |

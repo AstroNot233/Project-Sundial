@@ -1,0 +1,10 @@
+{
+  "name": "@axlauncher/instance_content",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "cargo build --locked -p axlauncher_instance_content",
+    "lint": "cargo clippy --locked -p axlauncher_instance_content --all-targets -- -D warnings",
+    "test": "cargo test --locked -p axlauncher_instance_content"
+  }
+}

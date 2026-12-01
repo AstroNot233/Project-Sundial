@@ -9,9 +9,14 @@ use objc2_foundation::{
     NSURL,
 };
 
-pub(super) fn recycle(directory: &Path) -> io::Result<()> {
+pub(super) fn recycle(path: &Path, is_dir: bool) -> io::Result<()> {
     // The trash crate formats macOS errors as strings, losing the error code.
-    let url = NSURL::from_directory_path(directory).ok_or(io::ErrorKind::InvalidInput)?;
+    let url = if is_dir {
+        NSURL::from_directory_path(path)
+    } else {
+        NSURL::from_file_path(path)
+    }
+    .ok_or(io::ErrorKind::InvalidInput)?;
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&url, None)
         .map_err(|error| {

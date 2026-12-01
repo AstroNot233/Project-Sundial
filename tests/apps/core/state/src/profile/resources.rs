@@ -4,7 +4,9 @@
 use std::fs;
 use std::path::Path;
 
-use super::{ResourceKind, count_enabled_mods, scan_resources};
+use super::{
+    ResourceKind, ToggleState, count_enabled_mods, scan_kind, scan_resources, toggle_state,
+};
 use crate::test_support::TempRoot;
 
 fn put(root: &Path, relative: &str, bytes: &[u8]) {
@@ -120,7 +122,7 @@ fn screenshots_are_png_files_without_an_enabled_state() {
 }
 
 #[test]
-fn the_inventory_reports_each_file_size_and_sorts_by_path() {
+fn the_inventory_reports_file_size_and_modification_time_and_sorts_by_path() {
     let temp = TempRoot::new();
     put(temp.path(), "mods/zeta.jar", b"12345");
     put(temp.path(), "mods/alpha.jar", b"1");
@@ -139,6 +141,98 @@ fn the_inventory_reports_each_file_size_and_sorts_by_path() {
     assert_eq!(resources[0].size_bytes, Some(1));
     assert_eq!(resources[1].size_bytes, Some(5));
     assert_eq!(resources[2].size_bytes, Some(3));
+    for resource in resources {
+        let metadata = fs::metadata(temp.path().join(&resource.relative_path)).unwrap();
+        assert_eq!(resource.modified, Some(metadata.modified().unwrap()));
+    }
+}
+
+#[test]
+fn a_single_kind_matches_the_same_entries_in_the_full_inventory() {
+    let temp = TempRoot::new();
+    let root = temp.path();
+    for path in [
+        "mods/zeta.jar",
+        "mods/alpha.JAR.disabled",
+        "mods/ignored.txt",
+        "mods/nested/ignored.jar",
+        "resourcepacks/textures.zip",
+        "shaderpacks/shiny.zip",
+        "schematics/nested/castle.schem",
+        "screenshots/world.png",
+        "datapacks/global.zip",
+        "saves/Overworld/level.dat",
+        "saves/Overworld/datapacks/terrain.zip",
+        "saves/Incomplete/datapacks/pack.zip",
+    ] {
+        put(root, path, b"data");
+    }
+
+    let inventory = scan_resources(root).unwrap();
+    for kind in [
+        ResourceKind::Mod,
+        ResourceKind::ResourcePack,
+        ResourceKind::ShaderPack,
+        ResourceKind::DataPack,
+        ResourceKind::Schematic,
+        ResourceKind::World,
+        ResourceKind::Screenshot,
+    ] {
+        let matching: Vec<_> = inventory
+            .iter()
+            .filter(|entry| entry.kind == kind)
+            .cloned()
+            .collect();
+        assert_eq!(scan_kind(root, kind).unwrap(), matching, "{kind:?}");
+    }
+    assert_eq!(scan_kind(root, ResourceKind::DataPack).unwrap().len(), 3);
+    assert_eq!(scan_kind(root, ResourceKind::World).unwrap().len(), 1);
+}
+
+#[test]
+fn toggle_counterparts_keep_the_directory_and_extension_spelling() {
+    for (kind, enabled_path, disabled_path) in [
+        (ResourceKind::Mod, "mods/One.JAR", "mods/One.JAR.disabled"),
+        (
+            ResourceKind::DataPack,
+            "saves/World/datapacks/pack.zip",
+            "saves/World/datapacks/pack.zip.disabled",
+        ),
+        (
+            ResourceKind::Schematic,
+            "schematics/folder.disabled/house.nbt",
+            "schematics/folder.disabled/house.nbt.disabled",
+        ),
+    ] {
+        assert_eq!(
+            toggle_state(kind, enabled_path),
+            Some(ToggleState {
+                enabled: true,
+                counterpart: disabled_path.to_owned()
+            }),
+        );
+        assert_eq!(
+            toggle_state(kind, disabled_path),
+            Some(ToggleState {
+                enabled: false,
+                counterpart: enabled_path.to_owned()
+            }),
+        );
+    }
+    assert_eq!(
+        toggle_state(ResourceKind::Mod, "mods/One.JAR.disabled.disabled"),
+        None,
+    );
+    assert_eq!(
+        toggle_state(ResourceKind::Mod, "mods/notes.txt.disabled"),
+        None
+    );
+    assert_eq!(toggle_state(ResourceKind::Mod, "mods/One.JAR/"), None);
+    assert_eq!(
+        toggle_state(ResourceKind::Screenshot, "screenshots/world.png"),
+        None
+    );
+    assert_eq!(toggle_state(ResourceKind::World, "saves/World"), None);
 }
 
 #[test]

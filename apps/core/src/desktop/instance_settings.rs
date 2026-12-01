@@ -77,6 +77,7 @@ pub enum EditError {
     InvalidHeap,
     InvalidName,
     ChangedScope,
+    ContentBusy(std::io::Error),
     Admission(ReserveError),
     Settings(SettingsError),
     Instance(ProfileUpdateError),
@@ -98,6 +99,7 @@ impl fmt::Display for EditError {
             ),
             Self::Settings(error) => error.fmt(formatter),
             Self::Admission(error) => error.fmt(formatter),
+            Self::ContentBusy(error) => error.fmt(formatter),
             Self::Instance(error) => error.fmt(formatter),
         }
     }
@@ -223,6 +225,9 @@ pub fn rename_with_folder(
     cancel: &EditCancellation,
 ) -> Result<PathBuf, EditError> {
     let name = checked_name(data, instance, name, cancel)?;
+    let _released = events
+        .release_content(instance.directory())
+        .map_err(EditError::ContentBusy)?;
     let instances = DesktopInstances::new(data.clone(), events);
     let slot = instances
         .reserve_profile_change()

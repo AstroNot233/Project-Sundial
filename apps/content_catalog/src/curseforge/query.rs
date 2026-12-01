@@ -1,34 +1,12 @@
-use axlauncher_spi::curseforge::CatalogError;
+use axlauncher_spi::curseforge::{
+    CatalogError, FileFilters, ModLoaderType, PageRequest, validate_game_version,
+};
 use serde::Deserialize;
 use url::{Url, form_urlencoded::Serializer};
 
-const MAX_PAGE_SIZE: u8 = 50;
-const MAX_RESULT_WINDOW: u32 = 10_000;
 const MAX_QUERY_BYTES: usize = 512;
 const MAX_SEARCH_CATEGORIES: usize = 10;
 const MAX_SEARCH_GAME_VERSIONS: usize = 4;
-
-/// A bounded, zero-based page request for search or file listing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PageRequest {
-    index: u32,
-    size: u8,
-}
-
-impl PageRequest {
-    pub fn new(index: u32, size: u8) -> Result<Self, CatalogError> {
-        if !(1..=MAX_PAGE_SIZE).contains(&size) || index > MAX_RESULT_WINDOW - u32::from(size) {
-            return Err(CatalogError::InvalidRequest);
-        }
-        Ok(Self { index, size })
-    }
-
-    pub(super) fn append(self, url: &mut Url) {
-        url.query_pairs_mut()
-            .append_pair("index", &self.index.to_string())
-            .append_pair("pageSize", &self.size.to_string());
-    }
-}
 
 #[derive(Debug)]
 pub struct Search {
@@ -176,42 +154,8 @@ impl Search {
         query.append_pair("sortField", &(sort as u8).to_string());
         query.append_pair("sortOrder", order.query_value());
         drop(query);
-        self.page.append(url);
+        append_page(self.page, url);
     }
-}
-
-/// Optional filters for the files published by one project.
-#[derive(Debug, Clone, Default)]
-pub struct FileFilters {
-    pub game_version: Option<String>,
-    pub loader: Option<ModLoaderType>,
-    pub game_version_type_id: Option<u32>,
-}
-
-impl FileFilters {
-    pub(super) fn append(&self, url: &mut Url) -> Result<(), CatalogError> {
-        if let Some(version) = &self.game_version {
-            validate_game_version(version)?;
-        }
-        let mut query = url.query_pairs_mut();
-        append_compatibility(&mut query, self.game_version.as_deref(), self.loader);
-        if let Some(id) = self.game_version_type_id {
-            super::validate_id(id)?;
-            query.append_pair("gameVersionTypeId", &id.to_string());
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub enum ModLoaderType {
-    Any = 0,
-    Forge = 1,
-    Cauldron = 2,
-    LiteLoader = 3,
-    Fabric = 4,
-    Quilt = 5,
-    NeoForge = 6,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -258,72 +202,20 @@ fn append_compatibility(
     }
 }
 
-fn validate_game_version(version: &str) -> Result<(), CatalogError> {
-    if version.trim().is_empty()
-        || version.len() > MAX_QUERY_BYTES
-        || version.chars().any(char::is_control)
-    {
-        return Err(CatalogError::InvalidRequest);
+pub(super) fn append_page(page: PageRequest, url: &mut Url) {
+    url.query_pairs_mut()
+        .append_pair("index", &page.index().to_string())
+        .append_pair("pageSize", &page.size().to_string());
+}
+
+pub(super) fn append_files(filters: &FileFilters, url: &mut Url) -> Result<(), CatalogError> {
+    filters.validate()?;
+    let mut query = url.query_pairs_mut();
+    append_compatibility(&mut query, filters.game_version.as_deref(), filters.loader);
+    if let Some(id) = filters.game_version_type_id {
+        query.append_pair("gameVersionTypeId", &id.to_string());
     }
     Ok(())
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Page<T> {
-    #[serde(rename = "data")]
-    pub items: Vec<T>,
-    pagination: Pagination,
-}
-
-impl<T> Page<T> {
-    /// The results from this page in provider order.
-    pub fn into_items(self) -> Vec<T> {
-        self.items
-    }
-
-    pub fn total_count(&self) -> u32 {
-        self.pagination.total_count
-    }
-
-    pub fn next_request(&self) -> Option<PageRequest> {
-        let pagination = &self.pagination;
-        let next = pagination.index.saturating_add(pagination.result_count);
-        let remaining = MAX_RESULT_WINDOW
-            .min(pagination.total_count)
-            .saturating_sub(next);
-        let size = u32::from(pagination.page_size).min(remaining) as u8;
-        (pagination.result_count != 0)
-            .then(|| PageRequest::new(next, size).ok())
-            .flatten()
-    }
-
-    pub(super) fn into_unique_item(mut self) -> Result<T, CatalogError> {
-        if self.total_count() > 1 || self.items.len() > 1 {
-            return Err(CatalogError::InvalidResponse);
-        }
-        self.items.pop().ok_or(CatalogError::NotFound)
-    }
-
-    pub(super) fn validate(self, request: PageRequest) -> Result<Self, CatalogError> {
-        let pagination = &self.pagination;
-        if pagination.index != request.index
-            || pagination.page_size != request.size
-            || pagination.result_count as usize != self.items.len()
-            || pagination.result_count > u32::from(request.size)
-        {
-            return Err(CatalogError::InvalidResponse);
-        }
-        Ok(self)
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Pagination {
-    index: u32,
-    page_size: u8,
-    result_count: u32,
-    total_count: u32,
 }
 
 #[derive(Debug, Deserialize)]

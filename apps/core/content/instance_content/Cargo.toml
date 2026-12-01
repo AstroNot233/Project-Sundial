@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_instance_content"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Rules and workflows for instance content: identification, update candidates and the content read model."
+repository.workspace = true
+license.workspace = true
+
+# Cargo Shear does not scan unit tests mirrored under the workspace tests tree.
+[package.metadata.cargo-shear]
+ignored = ["axlauncher_storage", "serde_json", "tempfile"]
+
+[dependencies]
+axlauncher_content_index = { workspace = true }
+axlauncher_download_spi = { workspace = true }
+axlauncher_spi = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }
+tokio-util = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+axlauncher_storage = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

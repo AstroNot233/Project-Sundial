@@ -17,7 +17,9 @@ pub use credentials::{CURSEFORGE_API_KEY, SystemCredentials, sanitize_child_envi
 mod device_user;
 pub use device_user::DeviceUserId;
 mod folders;
-pub use folders::{FolderRemoval, open_folder, remove_folder};
+pub use folders::{
+    FolderRemoval, move_file, open_folder, recycle_file, remove_file_permanently, remove_folder,
+};
 mod instance_folders;
 pub use instance_folders::{
     instance_move_is_active, is_reserved_instance_directory, move_instance_folder,
@@ -27,6 +29,20 @@ pub use instance_folders::{
 /// Opens an existing file for sequential verification.
 pub fn open_for_read(path: &Path) -> io::Result<fs::File> {
     fs::File::open(path)
+}
+
+/// Removes a disposable SQLite database and its journal files if present.
+pub fn remove_database_files(path: &Path) -> io::Result<()> {
+    for suffix in ["-wal", "-shm", "-journal", ""] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        match fs::remove_file(file) {
+            Ok(()) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 mod console_log;

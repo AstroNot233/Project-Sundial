@@ -1,0 +1,94 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::sync::Arc;
+
+use axlauncher_content_index::{Cache, ContentIndex, Platform};
+use axlauncher_instance_content::operations::{
+    VersionPage, VersionQuery, VersionSelection, candidates,
+};
+use axlauncher_storage::DataDir;
+use axlauncher_worker::modrinth::DesktopModrinth;
+
+use crate::desktop::curseforge::DesktopCurseForge;
+
+use super::{
+    ContentEntry, ContentError, ContentInstance, ContentList, DesktopContent,
+    adapters::{ModrinthPort, on_remote},
+    listing::{cached_mods, content_target, read_profile},
+};
+
+impl DesktopContent {
+    /// Provider versions for the selected indexed file and instance target.
+    pub async fn versions(
+        &self,
+        instance: &ContentInstance,
+        relative_path: &str,
+        query: VersionQuery,
+    ) -> Result<VersionPage, ContentError> {
+        if !instance.belongs_to(&self.data) {
+            return Err(ContentError::InstanceChanged);
+        }
+        let snapshot = self.tasks.snapshot(instance);
+        let instance = instance.clone();
+        let data = self.data.clone();
+        let relative_path = relative_path.to_owned();
+        on_remote(move || list_versions(data, instance, snapshot, relative_path, query)).await
+    }
+}
+
+async fn list_versions(
+    data: DataDir,
+    instance: ContentInstance,
+    snapshot: Option<Arc<ContentList>>,
+    relative_path: String,
+    query: VersionQuery,
+) -> Result<VersionPage, ContentError> {
+    let target = content_target(&read_profile(&instance)?);
+    let selection = read_version_selection(
+        &ContentIndex::new(&data),
+        &instance,
+        snapshot.as_deref(),
+        &relative_path,
+    )?;
+    drop(snapshot);
+    let platform = selection.platform();
+    let modrinth = match platform {
+        Some(Platform::Modrinth) => Some(
+            DesktopModrinth::new(data).map_err(|error| ContentError::Catalog(error.to_string()))?,
+        ),
+        _ => None,
+    };
+    let _lease = modrinth.as_ref().map(DesktopModrinth::hold);
+    let port = modrinth.as_ref().map(ModrinthPort);
+    candidates(
+        port.as_ref(),
+        &DesktopCurseForge,
+        &selection,
+        target.as_ref(),
+        query,
+    )
+    .await
+    .map_err(|error| ContentError::Catalog(error.to_string()))
+}
+
+fn read_version_selection(
+    index: &ContentIndex,
+    instance: &ContentInstance,
+    snapshot: Option<&ContentList>,
+    path: &str,
+) -> Result<VersionSelection, ContentError> {
+    let selected = match snapshot {
+        Some(list) => ContentEntry::version_selection(index, path, &list.entries),
+        None => {
+            let cache = Cache::read(instance.directory())?;
+            VersionSelection::read(
+                index,
+                path,
+                cached_mods(&cache)
+                    .map(|(path, row, enabled)| (path.as_str(), row.sha1.as_ref(), enabled)),
+            )
+        }
+    };
+    selected.map_err(|error| ContentError::Catalog(error.to_string()))
+}

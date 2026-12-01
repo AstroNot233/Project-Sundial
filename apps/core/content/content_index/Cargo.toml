@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_content_index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Local file indexing and cached metadata for instance content."
+repository.workspace = true
+license.workspace = true
+
+# Cargo Shear does not scan unit tests mirrored under the workspace tests tree.
+[package.metadata.cargo-shear]
+ignored = ["tempfile"]
+
+[dependencies]
+axlauncher_mod_metadata = { workspace = true }
+axlauncher_storage = { workspace = true }
+fastrand = { workspace = true }
+hex = { workspace = true }
+md-5 = { workspace = true }
+rusqlite = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

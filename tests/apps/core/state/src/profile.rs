@@ -35,7 +35,6 @@ fn profile_creation_uses_one_managed_directory_per_profile() {
     assert_eq!(vanilla, instances.join(&profile.id));
     assert_eq!(profile.instance.name, "Survival");
     assert_eq!(profile.install.status, InstallStatus::NotInstalled);
-    assert!(profile.content.files.is_empty());
     assert_eq!(profile.game.unwrap().effective_version(), Some("1.21.11"));
     let game = read(&modded).unwrap().unwrap().game.unwrap();
     assert_eq!(game.loader.unwrap().version.as_deref(), Some("0.18.0"));
@@ -203,17 +202,18 @@ fn moving_a_profile_keeps_its_id_and_copying_it_reports_both_paths() {
 }
 
 #[test]
-fn profile_metadata_includes_playtime_and_download_information() {
+fn saving_a_profile_drops_obsolete_content_and_keeps_pack_origin() {
     let temp = TempRoot::new();
     let mut body: serde_json::Value = serde_json::from_slice(MINIMAL).unwrap();
     body["game"] = serde_json::json!({"minecraft":"26.2","version_id":"26.2-0.19.5","loader":{"kind":"fabric","version":"0.19.5"}});
     body["install"] = serde_json::json!({"status":"ready"});
     body["playtime"] = serde_json::json!({"total_seconds":18342,"session_count":12});
-    body["content"] = serde_json::json!({"files":{"mods/example.jar":{
-        "size_bytes":3, "hashes":{"sha1":"a9993e364706816aba3e25717850c26c9cd0d89d"},
-        "source":{"provider":"modrinth","project_id":"project","version_id":"version"},
-        "download_cache":{"url":"https://cdn.example.org/example.jar"}
-    }}});
+    body["source"] = serde_json::json!({
+        "provider": "modrinth", "project_id": "project", "version_id": "version",
+        "file_name": "example.mrpack"
+    });
+    body["content"] =
+        serde_json::json!({"files": {"../example.jar": {"size_bytes": 3, "hashes": {}}}});
     put(
         temp.path(),
         ".axlprofile",
@@ -224,54 +224,17 @@ fn profile_metadata_includes_playtime_and_download_information() {
     assert_eq!(profile.install.status, InstallStatus::Ready);
     assert_eq!(profile.playtime.total_seconds, 18342);
     assert_eq!(
-        profile.game.unwrap().version_id.as_deref(),
+        profile.game().unwrap().version_id.as_deref(),
         Some("26.2-0.19.5")
     );
-    let file = &profile.content.files["mods/example.jar"];
-    assert_eq!(file.source.as_ref().unwrap().provider, "modrinth");
-    assert_eq!(
-        file.download_cache.as_ref().unwrap().url,
-        "https://cdn.example.org/example.jar"
-    );
-}
+    assert_eq!(profile.source.as_ref().unwrap().project_id, "project");
 
-#[test]
-fn content_paths_cannot_escape_the_profile_or_record_a_disabled_suffix() {
-    let temp = TempRoot::new();
-    for path in [
-        "../example.jar",
-        "C:/example.jar",
-        "mods/example.jar.disabled",
-    ] {
-        let mut body: serde_json::Value = serde_json::from_slice(MINIMAL).unwrap();
-        body["content"] = serde_json::json!({"files":{(path):{"size_bytes":3,"hashes":{}}}});
-        put(
-            temp.path(),
-            ".axlprofile",
-            &serde_json::to_vec(&body).unwrap(),
-        );
-        assert!(
-            matches!(
-                read(temp.path()),
-                Err(DiscoveryError::InvalidManifest { .. })
-            ),
-            "{path}"
-        );
-    }
-}
+    save(temp.path(), &profile).unwrap();
 
-#[test]
-fn hand_edited_duplicate_content_keys_are_reported() {
-    let temp = TempRoot::new();
-    let header = std::str::from_utf8(MINIMAL).unwrap().trim_end_matches('}');
-    let file = r#"{"size_bytes":3,"hashes":{}}"#;
-    let body =
-        format!(r#"{header},"content":{{"files":{{"mods/a.jar":{file},"mods/a.jar":{file}}}}}}}"#);
-    put(temp.path(), ".axlprofile", body.as_bytes());
-
-    let error = read(temp.path()).expect_err("duplicate key");
-    assert!(matches!(error, DiscoveryError::Parse { .. }));
-    assert!(error.to_string().contains("duplicate content path"));
+    let raw = fs::read(Document::Profile.path(temp.path())).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert!(written.get("content").is_none());
+    assert_eq!(written["source"], body["source"]);
 }
 
 #[test]
@@ -337,6 +300,9 @@ fn a_new_profile_round_trips_through_save_and_read() {
 
     assert_eq!(loaded, profile);
     assert!(loaded.id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
+    let raw = fs::read(Document::Profile.path(&directory)).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert!(written.get("content").is_none());
 }
 
 #[test]

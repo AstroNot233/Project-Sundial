@@ -1,0 +1,60 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use axlauncher_content_index::{Channel, Target};
+use axlauncher_spi::curseforge::ModLoaderType;
+use axlauncher_spi::modrinth::{UpdateFilters, VersionType};
+
+pub struct GameTarget {
+    pub minecraft: String,
+    pub loader: Option<String>,
+}
+
+pub fn target(game: &GameTarget) -> Option<Target> {
+    let kind = game.loader.as_deref()?.trim().to_ascii_lowercase();
+    let loaders: &[&str] = match kind.as_str() {
+        "fabric" => &["fabric"],
+        "quilt" => &["quilt", "fabric"],
+        "forge" => &["forge"],
+        "neoforge" if game.minecraft == "1.20.1" => &["neoforge", "forge"],
+        "neoforge" => &["neoforge"],
+        "legacy-fabric" => &["legacy-fabric"],
+        _ => return None,
+    };
+    Some(Target::new(
+        loaders.iter().map(ToString::to_string).collect(),
+        game.minecraft.clone(),
+        Channel::Release,
+    ))
+}
+
+pub fn modrinth(target: &Target) -> UpdateFilters {
+    let channels = match target.channel() {
+        Channel::Release => vec![VersionType::Release],
+        Channel::Beta => vec![VersionType::Release, VersionType::Beta],
+        Channel::Alpha => vec![VersionType::Release, VersionType::Beta, VersionType::Alpha],
+    };
+    UpdateFilters {
+        game_versions: Some(vec![target.minecraft().to_owned()]),
+        loaders: Some(target.loaders().to_vec()),
+        version_types: Some(channels),
+    }
+}
+
+pub fn curseforge(target: &Target) -> Vec<ModLoaderType> {
+    target
+        .loaders()
+        .iter()
+        .filter_map(|loader| match loader.as_str() {
+            "forge" => Some(ModLoaderType::Forge),
+            "fabric" => Some(ModLoaderType::Fabric),
+            "quilt" => Some(ModLoaderType::Quilt),
+            "neoforge" => Some(ModLoaderType::NeoForge),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/content/instance_content/src/targets.rs"]
+mod tests;

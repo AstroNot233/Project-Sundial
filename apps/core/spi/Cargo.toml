@@ -10,12 +10,19 @@ description = "Service provider interfaces: the ports each system implements, an
 repository.workspace = true
 license.workspace = true
 
+# The CurseForge decoding fixtures live in the workspace's mirrored tests tree.
+[package.metadata.cargo-shear]
+ignored = ["serde_json"]
+
 [dependencies]
 axlauncher_domain = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

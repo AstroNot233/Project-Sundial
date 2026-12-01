@@ -12,14 +12,11 @@ use url::Url;
 mod fingerprints;
 mod query;
 pub use axlauncher_spi::curseforge::{
-    Author, CatalogError, Category, File, FileDependency, FileGameVersion, FileHash,
-    FileReleaseType, Links, Logo, Mod, Screenshot,
+    Author, CatalogError, Category, File, FileDependency, FileFilters, FileGameVersion, FileHash,
+    FileIndex, FileReleaseType, Links, Logo, Mod, ModLoaderType, Page, PageRequest, Screenshot,
 };
 pub use fingerprints::FingerprintMatches;
-pub use query::{
-    FileFilters, GameVersionType, GameVersions, ModLoaderType, Page, PageRequest, Search,
-    SearchSort, SortOrder,
-};
+pub use query::{GameVersionType, GameVersions, Search, SearchSort, SortOrder};
 
 const API_ROOT: &str = "https://api.curseforge.com/v1";
 const USER_AGENT: &str = concat!(
@@ -111,8 +108,8 @@ impl<N: AuthNetwork> Catalog<N> {
         filters: &FileFilters,
     ) -> Result<Page<File>, CatalogError> {
         let mut url = endpoint(&format!("{}/files", mod_path(mod_id)?));
-        filters.append(&mut url)?;
-        page.append(&mut url);
+        query::append_files(filters, &mut url)?;
+        query::append_page(page, &mut url);
         self.send::<Page<_>>(url, None).await?.validate(page)
     }
 

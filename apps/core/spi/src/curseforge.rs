@@ -2,6 +2,9 @@
 
 use serde::Deserialize;
 
+mod files;
+pub use files::{FileFilters, ModLoaderType, Page, PageRequest, validate_game_version};
+
 pub const MINECRAFT_GAME_ID: u32 = 432;
 
 /// Resolves pinned manifest entries without giving the importer credentials or HTTP access.
@@ -29,10 +32,25 @@ pub struct Mod {
     pub date_modified: Option<String>,
     pub date_released: Option<String>,
     pub primary_category_id: Option<u32>,
+    pub main_file_id: Option<u32>,
+    #[serde(default)]
+    pub latest_files: Vec<File>,
+    #[serde(default)]
+    pub latest_files_indexes: Vec<FileIndex>,
     #[serde(default)]
     pub categories: Vec<Category>,
     #[serde(default)]
     pub screenshots: Vec<Screenshot>,
+}
+
+/// A file indexed under a game version, release channel and optional loader.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileIndex {
+    pub game_version: String,
+    pub file_id: u32,
+    pub release_type: FileReleaseType,
+    pub mod_loader: Option<u8>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -185,3 +203,7 @@ pub enum CatalogError {
     #[error("The CurseForge fingerprint index is not ready.")]
     FingerprintIndexUnavailable,
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/core/spi/src/curseforge.rs"]
+mod tests;

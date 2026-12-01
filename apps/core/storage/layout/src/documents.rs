@@ -32,7 +32,7 @@ impl Document {
         let (name, mode) = match self {
             Self::Profile => {
                 // Windows cannot move a directory while its lock file is open inside it.
-                return file_lock::profile(directory);
+                return file_lock::profile(directory, Mode::WaitExclusive);
             }
             Self::Accounts => ("accounts.lock", Mode::WaitExclusive),
             Self::Settings => ("settings.lock", Mode::WaitExclusive),
@@ -41,13 +41,29 @@ impl Document {
         };
         file_lock::with_parents(&directory.join(name), mode)
     }
+
+    /// A profile cache writer can leave a busy instance without waiting for its lock.
+    pub fn try_lock_profile(directory: &Path) -> Result<File, LockError> {
+        file_lock::profile(directory, Mode::TryExclusive)
+    }
 }
 
 /// A fixed launcher location relative to the directory owned by a workflow.
 #[derive(Clone, Copy)]
 pub enum ManagedFile<'name> {
     SettingsQuarantine,
-    InstanceFileIndex,
+    InstanceContentCache,
+    InstanceContentStaging,
+    ReplacedContent {
+        file_name: &'name str,
+    },
+    ContentIconIndex {
+        digest: &'name str,
+    },
+    ContentIcon {
+        digest: &'name str,
+        extension: &'name str,
+    },
     InstanceOptions,
     InstanceMods,
     JobDocument(&'name str),
@@ -58,7 +74,13 @@ impl ManagedFile<'_> {
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
             Self::SettingsQuarantine => directory.join("settings.json.invalid"),
-            Self::InstanceFileIndex => directory.join("files.json"),
+            Self::InstanceContentCache => directory.join(".axlcache"),
+            Self::InstanceContentStaging => directory.join(".axl-staging"),
+            Self::ReplacedContent { file_name } => directory.join(format!("{file_name}.axl-old")),
+            Self::ContentIconIndex { digest } => directory.join(digest),
+            Self::ContentIcon { digest, extension } => {
+                directory.join(format!("{digest}.{extension}"))
+            }
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
             Self::JobDocument(id) => directory.join(format!("{id}.json")),
@@ -66,3 +88,7 @@ impl ManagedFile<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/storage/layout/src/documents.rs"]
+mod tests;

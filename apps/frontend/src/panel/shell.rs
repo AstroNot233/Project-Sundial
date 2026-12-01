@@ -5,9 +5,9 @@
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, GroupBox,
-    Icon, IconName, IntoElement, Label, Render, ScrollableElement, Sidebar, SidebarMenu, Sizable,
-    StyledExt, Window, div, h_flex, v_flex,
+    ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
+    GroupBox, Icon, IconName, IntoElement, Label, Render, ScrollableElement, Sidebar, SidebarMenu,
+    Sizable, StyledExt, Window, div, h_flex, v_flex,
 };
 
 use crate::i18n::tr;
@@ -50,6 +50,41 @@ impl Page {
 }
 
 impl RootView {
+    fn open_content_project(
+        &mut self,
+        _: &Entity<super::instances::ContentIndexDebug>,
+        project: &super::instances::OpenContentProject,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((provider, key)) = super::instances::discover_project(&project.0) else {
+            return;
+        };
+        self.navigate(Page::Discover, window, cx);
+        self.discover.update(cx, |discover, cx| {
+            discover.open_project(provider, key, window, cx)
+        });
+    }
+
+    pub(super) fn new_content_index(
+        events: axlauncher_core::desktop::events::DesktopEvents,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<super::instances::ContentIndexDebug> {
+        let panel = cx.new(|cx| super::instances::ContentIndexDebug::new(events, window, cx));
+        cx.subscribe_in(&panel, window, Self::open_content_project)
+            .detach();
+        cx.subscribe(
+            &panel,
+            |view, _, feedback: &super::instances::ContentFeedback, cx| {
+                view.activity.success(feedback.0.clone());
+                cx.notify();
+            },
+        )
+        .detach();
+        panel
+    }
+
     fn render_sidebar(&self, cx: &Context<'_, Self>) -> Sidebar<SidebarMenu> {
         let collapsed = self.sidebar_collapsed;
         let toggle_label = if collapsed {
@@ -100,10 +135,17 @@ impl RootView {
             (!self.sidebar_collapsed).then_some(label),
         )
         .toggled(self.page == page)
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.page = page;
-            cx.notify();
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.navigate(page, window, cx);
         }))
+    }
+
+    pub(super) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.page = page;
+        if page == Page::Debug {
+            self.sync_content_index(window, cx);
+        }
+        cx.notify();
     }
 
     fn render_header(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
@@ -149,6 +191,7 @@ impl RootView {
                 self.render_service_sources(cx),
             ],
             Page::Debug => vec![
+                self.content_index.clone().into_any_element(),
                 self.content_debug.clone().into_any_element(),
                 self.render_launch(cx),
                 self.render_download_debug(cx),

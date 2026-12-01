@@ -17,10 +17,12 @@ ignored = ["axlauncher_modpack", "tempfile", "zip"]
 [dependencies]
 axlauncher_content = { workspace = true }
 axlauncher_content_catalog = { workspace = true }
+axlauncher_content_index = { workspace = true }
 axlauncher_domain = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_event = { workspace = true }
 axlauncher_install = { workspace = true }
+axlauncher_instance_content = { workspace = true }
 axlauncher_launch = { workspace = true }
 axlauncher_loader = { workspace = true }
 axlauncher_mc_version = { workspace = true }
@@ -35,8 +37,10 @@ axlauncher_state = { workspace = true }
 axlauncher_storage = { workspace = true }
 axlauncher_telemetry = { workspace = true }
 axlauncher_worker = { workspace = true }
-hex = { workspace = true }
+futures = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio-util = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }

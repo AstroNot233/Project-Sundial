@@ -31,6 +31,7 @@ use crate::launch_accounts;
 
 use super::{
     accounts::{self, AccountKey, AccountRequestError, DesktopAccounts},
+    content::DirectoryHold,
     events::DesktopEvents,
     java, on_worker,
     sources::DownloadOptions,
@@ -169,11 +170,12 @@ impl LaunchJob {
     /// Reserves the attempt identity before the view subscribes to its events.
     pub fn begin(self, events: &DesktopEvents) -> Result<LaunchAttempt, ReserveError> {
         let scope = EventScope::Launch(uuid::Uuid::new_v4());
-        let terminal = events.try_reserve(EventScope::System)?;
+        let (terminal, running) = events.reserve_launch(self.instance_directory())?;
         Ok(LaunchAttempt {
             job: self,
             observation: Some(observe::Observation::new(events, scope, terminal)),
             cancellation: LaunchCancellation::default(),
+            _running: running,
         })
     }
 
@@ -194,6 +196,7 @@ pub struct LaunchAttempt {
     job: LaunchJob,
     observation: Option<observe::Observation>,
     cancellation: LaunchCancellation,
+    _running: DirectoryHold,
 }
 
 impl LaunchAttempt {

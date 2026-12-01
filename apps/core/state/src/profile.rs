@@ -3,7 +3,6 @@
 
 //! Portable profile documents and their local resources.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -12,12 +11,12 @@ use std::path::{Path, PathBuf};
 use axlauncher_domain::{is_visible_instance_name, memory::MaximumHeap};
 use axlauncher_storage::{Document, write_atomic};
 
-use serde::de::{self, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::document::Schema;
 
+mod content_files;
 mod create;
 mod discovery;
 mod folders;
@@ -26,12 +25,20 @@ mod installation;
 mod resources;
 mod staged;
 mod update;
+pub use content_files::{
+    BackupOutcome, ContentFileError, ContentFileStamp, ContentRemoval, ContentReplacement,
+    ContentStage, RemovedContent, ReplacedContent, content_location, remove_content,
+    replace_content, set_content_enabled, stage_content,
+};
 pub use create::create;
 pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover};
 pub use folders::{ProfileFolderName, delete_folder, open_folder};
 pub use game::{Game, Loader};
 pub use installation::{mark_failed, mark_installed};
-pub use resources::{Resource, ResourceKind, count_enabled_mods, scan_resources};
+pub use resources::{
+    Resource, ResourceKind, ToggleState, count_enabled_mods, scan_kind, scan_resources,
+    toggle_state,
+};
 pub use staged::StagedProfile;
 pub use update::{
     ProfileUpdateError, rename_if_current, rename_with_folder_if_current, set_memory_if_current,
@@ -39,7 +46,7 @@ pub use update::{
 
 const SCHEMA_VERSION: u32 = 1;
 
-/// A portable snapshot of the instance and its recorded content.
+/// A portable snapshot of the instance and its pack origin.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[non_exhaustive]
 pub struct Profile {
@@ -58,8 +65,6 @@ pub struct Profile {
     #[serde(default)]
     pub playtime: Playtime,
     pub source: Option<Source>,
-    #[serde(default)]
-    pub content: Content,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -104,59 +109,6 @@ pub struct Source {
     pub project_id: String,
     pub version_id: String,
     pub file_name: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[non_exhaustive]
-pub struct Content {
-    #[serde(default, deserialize_with = "read_content_files")]
-    pub files: BTreeMap<String, ContentFile>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[non_exhaustive]
-pub struct ContentFile {
-    pub size_bytes: u64,
-    pub hashes: BTreeMap<String, String>,
-    pub source: Option<Source>,
-    pub download_cache: Option<DownloadCache>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[non_exhaustive]
-pub struct DownloadCache {
-    pub url: String,
-    pub resolved_at: Option<String>,
-    pub expires_at: Option<String>,
-}
-
-fn read_content_files<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<BTreeMap<String, ContentFile>, D::Error> {
-    deserializer.deserialize_map(ContentFiles)
-}
-
-struct ContentFiles;
-
-impl<'de> Visitor<'de> for ContentFiles {
-    type Value = BTreeMap<String, ContentFile>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a map with unique content paths")
-    }
-
-    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-        let mut files = BTreeMap::new();
-        let mut count = 0;
-        while let Some((path, file)) = map.next_entry::<String, ContentFile>()? {
-            files.insert(path, file);
-            count += 1;
-        }
-        if count != files.len() {
-            return Err(de::Error::custom("duplicate content path"));
-        }
-        Ok(files)
-    }
 }
 
 /// A missing marker means the directory is not an `.axlprofile` instance.
@@ -228,7 +180,7 @@ fn validate(profile: &Profile) -> Result<(), String> {
     if let Some(game) = &profile.game {
         validate_game(game)?;
     }
-    validate_files(&profile.content.files)
+    Ok(())
 }
 
 fn validate_game(game: &Game) -> Result<(), String> {
@@ -236,31 +188,6 @@ fn validate_game(game: &Game) -> Result<(), String> {
         .chain(game.version_id.as_deref())
         .find(|id| !axlauncher_domain::is_version_id(id));
     invalid.map_or(Ok(()), |id| Err(format!("invalid game version id {id:?}")))
-}
-
-fn validate_files(files: &BTreeMap<String, ContentFile>) -> Result<(), String> {
-    let mut paths = std::collections::HashSet::new();
-    for (path, file) in files {
-        if !relative_path(path)
-            || path.ends_with(".disabled")
-            || !paths.insert(path.to_ascii_lowercase())
-        {
-            return Err(format!("invalid or conflicting content path {path:?}"));
-        }
-        validate_hashes(path, &file.hashes)?;
-    }
-    Ok(())
-}
-
-fn validate_hashes(path: &str, hashes: &BTreeMap<String, String>) -> Result<(), String> {
-    for (algorithm, digits) in [("sha1", 40), ("sha256", 64), ("sha512", 128)] {
-        if hashes.get(algorithm).is_some_and(|hash| {
-            hash.len() != digits || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        }) {
-            return Err(format!("invalid {algorithm} for {path:?}"));
-        }
-    }
-    Ok(())
 }
 
 fn relative_path(path: &str) -> bool {
@@ -312,7 +239,6 @@ impl Profile {
             install: Install::default(),
             playtime: Playtime::default(),
             source: None,
-            content: Content::default(),
         }
     }
 
@@ -376,7 +302,8 @@ impl std::error::Error for ProfileWriteError {
 /// schema's document belongs to that build, and an unreadable file may be the
 /// only copy of something a user hand-edited. Keys this build does not know
 /// survive a rewrite, because a field added by a newer build within the same
-/// schema would otherwise be destroyed by saving over it.
+/// schema would otherwise be destroyed by saving over it. The retired
+/// top-level `content` key is removed on write.
 pub fn save(directory: &Path, profile: &Profile) -> Result<(), ProfileWriteError> {
     validate(profile).map_err(|reason| ProfileWriteError::Invalid { reason })?;
 
@@ -430,48 +357,34 @@ pub fn save(directory: &Path, profile: &Profile) -> Result<(), ProfileWriteError
             reason: error.to_string(),
         })?;
     validate(&merged).map_err(|reason| ProfileWriteError::Invalid { reason })?;
-    write_marker(path, &document)
+    write_marker(path, document)
 }
 
-fn write_marker(path: PathBuf, document: &Value) -> Result<(), ProfileWriteError> {
-    let bytes = serde_json::to_vec_pretty(document).map_err(|error| ProfileWriteError::Write {
+fn write_marker(path: PathBuf, mut document: Value) -> Result<(), ProfileWriteError> {
+    if let Some(fields) = document.as_object_mut() {
+        fields.remove("content");
+    }
+    let bytes = serde_json::to_vec_pretty(&document).map_err(|error| ProfileWriteError::Write {
         path: path.clone(),
         source: io::Error::other(error),
     })?;
     write_atomic(&path, &bytes).map_err(|source| ProfileWriteError::Write { path, source })
 }
 
-fn merge_profile_fields(mut previous: serde_json::Value, document: &mut serde_json::Value) {
-    // The override is one value. Removing it must restore inheritance.
+fn merge_profile_fields(mut previous: Value, document: &mut Value) {
+    // Clearing the override restores inheritance.
     if let Some(fields) = previous.as_object_mut() {
         fields.remove("memory");
     }
     merge_unknown(previous, document);
 }
 
-/// Fields whose members are data entries rather than document fields.
-///
-/// An entry's key is a content path or a hash algorithm, so an entry the caller
-/// removed must stay removed. Merging them would resurrect content that no
-/// longer exists and make the document disagree with the disk.
-const MAP_FIELDS: [&str; 2] = ["files", "hashes"];
-
-/// Carries keys from `previous` that `written` does not state.
-///
-/// Recursion stops at arrays and at the map fields above: a list this build
-/// wrote replaces the old one whole, because an element-wise merge would have
-/// to know what makes two elements the same, and a removed map entry must not
-/// come back.
-fn merge_unknown(previous: serde_json::Value, written: &mut serde_json::Value) {
-    let (serde_json::Value::Object(previous), serde_json::Value::Object(written)) =
-        (previous, written)
-    else {
+/// Preserves unknown object fields while replacing arrays and scalars whole.
+fn merge_unknown(previous: Value, written: &mut Value) {
+    let (Value::Object(previous), Value::Object(written)) = (previous, written) else {
         return;
     };
     for (key, previous_value) in previous {
-        if MAP_FIELDS.contains(&key.as_str()) {
-            continue;
-        }
         if let Some(written_value) = written.get_mut(&key) {
             merge_unknown(previous_value, written_value);
             continue;

@@ -6,6 +6,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::SystemTime;
 
 use axlauncher_storage::ManagedFile;
 
@@ -22,22 +23,64 @@ pub enum ResourceKind {
     Screenshot,
 }
 
+const RESOURCE_KINDS: [ResourceKind; 7] = [
+    ResourceKind::Mod,
+    ResourceKind::ResourcePack,
+    ResourceKind::ShaderPack,
+    ResourceKind::DataPack,
+    ResourceKind::Schematic,
+    ResourceKind::World,
+    ResourceKind::Screenshot,
+];
+const DISABLED_SUFFIX: &str = ".disabled";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Resource {
     pub relative_path: String,
     pub kind: ResourceKind,
     pub size_bytes: Option<u64>,
+    pub modified: Option<SystemTime>,
     /// The suffix-derived state for content archives and schematics.
     pub enabled: Option<bool>,
+}
+
+/// A toggleable resource's current state and path in the opposite state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToggleState {
+    pub enabled: bool,
+    pub counterpart: String,
+}
+
+/// The file-name toggle for a resource path relative to the game directory.
+pub fn toggle_state(kind: ResourceKind, path: &str) -> Option<ToggleState> {
+    let base_path = toggle_base_path(kind, path)?;
+    let enabled = base_path == path;
+    let counterpart = if enabled {
+        format!("{path}{DISABLED_SUFFIX}")
+    } else {
+        base_path.to_owned()
+    };
+    Some(ToggleState {
+        enabled,
+        counterpart,
+    })
 }
 
 /// The current local inventory, with paths relative to the game directory.
 ///
 /// Only schematics recurse. World entries come from `level.dat` and screenshots
-/// from PNG files. Results describe the disk even if the profile has no content
-/// records. The scan neither opens archives nor hashes their contents.
+/// from PNG files. The scan uses filesystem metadata without opening archives.
 pub fn scan_resources(root: &Path) -> io::Result<Vec<Resource>> {
+    scan_inventory(root, &RESOURCE_KINDS)
+}
+
+/// The sorted local inventory for one resource kind.
+pub fn scan_kind(root: &Path, kind: ResourceKind) -> io::Result<Vec<Resource>> {
+    scan_inventory(root, &[kind])
+}
+
+fn scan_inventory(root: &Path, kinds: &[ResourceKind]) -> io::Result<Vec<Resource>> {
     let metadata = fs::symlink_metadata(root)?;
     if !metadata.is_dir() || is_link(&metadata) {
         return Err(io::Error::new(
@@ -46,19 +89,28 @@ pub fn scan_resources(root: &Path) -> io::Result<Vec<Resource>> {
         ));
     }
     let mut resources = Vec::new();
-    for (folder, kind) in [
-        ("mods", ResourceKind::Mod),
-        ("resourcepacks", ResourceKind::ResourcePack),
-        ("shaderpacks", ResourceKind::ShaderPack),
-        ("datapacks", ResourceKind::DataPack),
-        ("schematics", ResourceKind::Schematic),
-        ("screenshots", ResourceKind::Screenshot),
-    ] {
-        scan_folder(root, folder, kind, &mut resources)?;
+    for &kind in kinds {
+        collect_kind(root, kind, &mut resources)?;
     }
-    scan_worlds(root, &mut resources)?;
     resources.sort_unstable_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(resources)
+}
+
+fn collect_kind(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) -> io::Result<()> {
+    let folder = match kind {
+        ResourceKind::Mod => "mods",
+        ResourceKind::ResourcePack => "resourcepacks",
+        ResourceKind::ShaderPack => "shaderpacks",
+        ResourceKind::DataPack => "datapacks",
+        ResourceKind::Schematic => "schematics",
+        ResourceKind::World => return scan_saves(root, kind, resources),
+        ResourceKind::Screenshot => "screenshots",
+    };
+    scan_folder(root, folder, kind, resources)?;
+    if kind == ResourceKind::DataPack {
+        scan_saves(root, kind, resources)?;
+    }
+    Ok(())
 }
 
 /// Counts the enabled archives that Minecraft can load from this instance.
@@ -87,7 +139,12 @@ fn scan_folder(
 ) -> io::Result<()> {
     let mut pending = vec![folder.to_owned()];
     while let Some(folder) = pending.pop() {
-        visit(&root.join(&folder), |entry, metadata| {
+        let directory = if kind == ResourceKind::Mod {
+            ManagedFile::InstanceMods.path(root)
+        } else {
+            root.join(&folder)
+        };
+        visit(&directory, |entry, metadata| {
             collect_entry(&folder, kind, &entry, &metadata, &mut pending, resources);
             Ok(())
         })?;
@@ -116,12 +173,13 @@ fn collect_entry(
             relative_path,
             kind,
             size_bytes: Some(metadata.len()),
+            modified: metadata.modified().ok(),
             enabled,
         });
     }
 }
 
-fn scan_worlds(root: &Path, resources: &mut Vec<Resource>) -> io::Result<()> {
+fn scan_saves(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) -> io::Result<()> {
     visit(&root.join("saves"), |entry, metadata| {
         let Some(name) = entry
             .file_name()
@@ -132,23 +190,22 @@ fn scan_worlds(root: &Path, resources: &mut Vec<Resource>) -> io::Result<()> {
             return Ok(());
         };
         let relative_path = format!("saves/{name}");
-        let level = root.join(&relative_path).join("level.dat");
+        if kind == ResourceKind::DataPack {
+            return scan_folder(root, &format!("{relative_path}/datapacks"), kind, resources);
+        }
+        let level = entry.path().join("level.dat");
         if fs::symlink_metadata(level)
             .is_ok_and(|metadata| metadata.is_file() && !is_link(&metadata))
         {
             resources.push(Resource {
-                relative_path: relative_path.clone(),
-                kind: ResourceKind::World,
+                relative_path,
+                kind,
                 size_bytes: None,
+                modified: metadata.modified().ok(),
                 enabled: None,
             });
         }
-        scan_folder(
-            root,
-            &format!("{relative_path}/datapacks"),
-            ResourceKind::DataPack,
-            resources,
-        )
+        Ok(())
     })
 }
 
@@ -180,15 +237,22 @@ fn resource_state(kind: ResourceKind, name: &str) -> Option<Option<bool>> {
     if kind == ResourceKind::Screenshot {
         return has_extension(name, &["png"]).then_some(None);
     }
-    let enabled = !name.ends_with(".disabled");
-    let name = name.trim_end_matches(".disabled");
+    toggle_base_path(kind, name).map(|base_name| Some(base_name == name))
+}
+
+fn toggle_base_path(kind: ResourceKind, path: &str) -> Option<&str> {
     let extensions: &[&str] = match kind {
         ResourceKind::Mod => &["jar"],
         ResourceKind::ResourcePack | ResourceKind::ShaderPack | ResourceKind::DataPack => &["zip"],
         ResourceKind::Schematic => &["litematic", "schematic", "schem", "nbt"],
         ResourceKind::World | ResourceKind::Screenshot => return None,
     };
-    has_extension(name, extensions).then_some(Some(enabled))
+    let base_path = match kind {
+        ResourceKind::Mod => path.strip_suffix(DISABLED_SUFFIX).unwrap_or(path),
+        _ => path.trim_end_matches(DISABLED_SUFFIX),
+    };
+    let base_name = base_path.rsplit('/').next()?;
+    has_extension(base_name, extensions).then_some(base_path)
 }
 
 fn has_extension(name: &str, extensions: &[&str]) -> bool {

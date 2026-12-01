@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{murmurhash2, sha1, sha512};
+use super::{Fingerprint, fingerprint_length, murmurhash2};
 
 #[test]
 fn fingerprint_vectors_cover_every_tail_length_and_whitespace_filtering() {
@@ -17,18 +17,27 @@ fn fingerprint_vectors_cover_every_tail_length_and_whitespace_filtering() {
     ];
     for (bytes, expected) in cases {
         assert_eq!(murmurhash2(bytes), *expected);
+        for split in 0..=bytes.len() {
+            let mut fingerprint = Fingerprint::new(fingerprint_length(bytes));
+            fingerprint.update(&bytes[..split]);
+            fingerprint.update(&bytes[split..]);
+            assert_eq!(fingerprint.finish(), *expected, "{bytes:?} at {split}");
+        }
     }
 }
 
 #[test]
-fn sha_digests_include_whitespace_and_use_lowercase_hex() {
-    let bytes = b"a b\tc\r\n";
-    assert_eq!(sha1(bytes), "465a576c7a0751ebec662574f629da53e5e0e39f");
-    assert_eq!(
-        sha512(bytes),
-        concat!(
-            "d285506e329f89326ecefa489fa2e577a7301b9c6129bdd68ad989e10b26675df1",
-            "7f0d0e85f4302a1675052e417cc8d72efab05431155d558a571b17c4e1ca25"
-        )
-    );
+fn fingerprint_length_omits_only_the_four_curseforge_whitespace_bytes() {
+    assert_eq!(fingerprint_length(b" \t\r\n"), 0);
+    assert_eq!(fingerprint_length(b"\xff\x00\x0b\x0c \x01"), 5);
+}
+
+#[test]
+fn fingerprint_words_can_span_several_chunks() {
+    let bytes = b"ab\t c\nd\r\xef\xbb\xbf\x00xyz";
+    let mut fingerprint = Fingerprint::new(fingerprint_length(bytes));
+    for chunk in bytes.chunks(1) {
+        fingerprint.update(chunk);
+    }
+    assert_eq!(fingerprint.finish(), murmurhash2(bytes));
 }
