@@ -10,7 +10,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt as _, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File, Metadata, OpenOptions};
 
@@ -37,8 +37,24 @@ impl LogRoot {
     /// A missing root is created before its retained handle is returned.
     pub fn ensure(path: &Path) -> io::Result<Self> {
         let path = absolute(path);
-        std::fs::create_dir_all(&path)?;
-        Self::open(&path)?
+        match Self::open(&path)? {
+            Some(root) if root.is_current()? => Ok(root),
+            Some(root) => root.ensure_current(),
+            None => {
+                std::fs::create_dir_all(&path)?;
+                Self::open(&path)?
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "log root missing"))
+            }
+        }
+    }
+
+    fn is_current(&self) -> io::Result<bool> {
+        Ok(self.directory.symlink_metadata(".")?.ino() == self.directory.dir_metadata()?.ino())
+    }
+
+    fn ensure_current(&self) -> io::Result<Self> {
+        std::fs::create_dir_all(&self.path)?;
+        Self::open(&self.path)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "log root missing"))
     }
 
@@ -88,10 +104,11 @@ pub(crate) fn open_log_file(directory: &Dir, name: &str) -> io::Result<File> {
         .create(true)
         .follow(FollowSymlinks::No);
     let file = directory.open_with(name, &options)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.nlink() > 1 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "log entry is not a regular file",
+            "log entry is not an exclusively linked regular file",
         ));
     }
     Ok(file)

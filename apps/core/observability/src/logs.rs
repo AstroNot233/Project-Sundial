@@ -159,10 +159,7 @@ fn install(config: LogConfig) -> Result<InstalledLogging, String> {
             let already_installed = error.to_string().contains("already");
             shutdown_file(file_handle);
             if already_installed {
-                Ok(InstalledLogging {
-                    reload: reload_handle,
-                    file: Mutex::new(None),
-                })
+                existing_subscriber_result(&config, reload_handle)
             } else {
                 Err(error.to_string())
             }
@@ -201,6 +198,19 @@ fn shutdown_file(handle: Option<FileSinkHandle>) {
     if let Some(handle) = handle {
         handle.shutdown(DEFAULT_SHUTDOWN_TIMEOUT);
     }
+}
+
+fn existing_subscriber_result(
+    config: &LogConfig,
+    reload: reload::Handle<EnvFilter, Registry>,
+) -> Result<InstalledLogging, String> {
+    if matches!(config.output, LogOutput::Stderr) {
+        return Ok(InstalledLogging {
+            reload,
+            file: Mutex::new(None),
+        });
+    }
+    Err("a subscriber is already installed; file logging unavailable".to_owned())
 }
 
 /// Replaces the console `EnvFilter`. An invalid expression keeps the old one.

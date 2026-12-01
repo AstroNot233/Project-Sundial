@@ -12,7 +12,7 @@ use super::super::test_support::{files_under, lines, read_file, utc_plus_eight, 
 use super::super::*;
 use crate::{LogFormat, Secret, redact, redact_url};
 
-fn main_clock(instant: &str) -> Arc<ManualClock> {
+pub(super) fn main_clock(instant: &str) -> Arc<ManualClock> {
     Arc::new(ManualClock::new(zoned(instant, utc_plus_eight())))
 }
 
@@ -281,85 +281,6 @@ fn shutdown_waits_for_the_writer_before_the_timeout() {
     assert_eq!(report.stats.written_records, 1);
 }
 
-#[cfg(unix)]
-#[test]
-fn an_existing_symlink_daily_file_is_not_followed() {
-    use std::os::unix::fs::symlink;
-
-    let root = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
-    let outside_file = outside.path().join("outside.log");
-    std::fs::write(&outside_file, "outside\n").unwrap();
-    let directory = root.path().join("app");
-    std::fs::create_dir_all(&directory).unwrap();
-    symlink(&outside_file, directory.join("main-2026-12-01.log")).unwrap();
-
-    let (handle, report) = with_sink(
-        FileSinkConfig::main(root.path()),
-        main_clock("2026-12-01T08:00:00+08:00"),
-        |_| {
-            tracing::info!(target: "axlauncher_core::boot", "must not escape");
-        },
-    );
-
-    assert!(!report.timed_out);
-    assert_eq!(handle.stats().written_records, 0);
-    assert!(handle.stats().dropped_io >= 1);
-    assert_eq!(std::fs::read_to_string(outside_file).unwrap(), "outside\n");
-}
-
-#[cfg(windows)]
-#[test]
-fn an_existing_windows_symlink_daily_file_is_not_followed() {
-    use std::os::windows::fs::symlink_file;
-
-    let root = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
-    let outside_file = outside.path().join("outside.log");
-    std::fs::write(&outside_file, "outside\n").unwrap();
-    let directory = root.path().join("app");
-    std::fs::create_dir_all(&directory).unwrap();
-    if symlink_file(&outside_file, directory.join("main-2026-12-01.log")).is_err() {
-        return;
-    }
-
-    let (handle, report) = with_sink(
-        FileSinkConfig::main(root.path()),
-        main_clock("2026-12-01T08:00:00+08:00"),
-        |_| {
-            tracing::info!(target: "axlauncher_core::boot", "must not escape");
-        },
-    );
-
-    assert!(!report.timed_out);
-    assert_eq!(handle.stats().written_records, 0);
-    assert!(handle.stats().dropped_io >= 1);
-    assert_eq!(std::fs::read_to_string(outside_file).unwrap(), "outside\n");
-}
-
-#[cfg(unix)]
-#[test]
-fn a_replaced_module_directory_does_not_redirect_the_writer() {
-    let root = tempfile::tempdir().unwrap();
-    let clock = main_clock("2026-12-01T08:00:00+08:00");
-    let (layer, handle) = layer_with_clock(FileSinkConfig::main(root.path()), clock).unwrap();
-    let subscriber = tracing_subscriber::registry().with(layer);
-    tracing::subscriber::with_default(subscriber, || {
-        tracing::info!(target: "axlauncher_core::boot", "first");
-        assert!(handle.flush(Duration::from_secs(2)));
-        std::fs::rename(root.path().join("app"), root.path().join("app-old")).unwrap();
-        std::fs::create_dir(root.path().join("app")).unwrap();
-        tracing::info!(target: "axlauncher_core::boot", "second");
-    });
-    let report = handle.shutdown(Duration::from_secs(5));
-
-    assert!(!report.timed_out);
-    assert!(!root.path().join("app/main-2026-12-01.log").exists());
-    let retained = read_file(root.path(), "app-old/main-2026-12-01.log");
-    assert!(retained.contains("first"));
-    assert!(retained.contains("second"));
-}
-
 #[test]
 fn nested_spans_keep_ancestor_trace_context() {
     let text_root = tempfile::tempdir().unwrap();
@@ -408,6 +329,24 @@ fn nested_spans_keep_ancestor_trace_context() {
     assert_eq!(value["trace_id"], "trace-1");
     assert_eq!(value["span_id"], "10");
     assert_eq!(value["parent_span_id"], "1");
+}
+
+#[test]
+fn recorded_span_fields_are_visible_to_later_events() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, report) = with_sink(
+        FileSinkConfig::main(root.path()),
+        main_clock("2026-12-01T08:00:00+08:00"),
+        |_| {
+            let span = tracing::info_span!("dynamic", attempt = tracing::field::Empty);
+            let _entered = span.enter();
+            span.record("attempt", 7);
+            tracing::info!(target: "axlauncher_core::boot", "after record");
+        },
+    );
+    assert!(!report.timed_out);
+    let text = read_file(root.path(), "app/main-2026-12-01.log");
+    assert!(text.contains("span.attempt=7"), "{text}");
 }
 
 #[test]

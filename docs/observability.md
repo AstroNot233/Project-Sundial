@@ -113,6 +113,9 @@ Every sweep enforces these invariants:
   including case-folded Windows and macOS comparisons.
 - It skips future modification times and files modified within the last
   10 minutes, and scans at most 1000 entries per module directory per sweep.
+- Each sweep reads at most the configured number of entries and resumes from
+  the last name on the next sweep, so a large directory is examined in
+  bounded windows instead of being fully loaded and sorted.
 - A locked or denied deletion is skipped and counted; no sweep error is
   reported through `tracing`, so logging cannot recurse.
 

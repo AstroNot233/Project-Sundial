@@ -27,6 +27,7 @@ pub struct SinkStats {
     pub dropped_queue_full: u64,
     pub dropped_io: u64,
     pub throttled_records: u64,
+    pub rejected_after_shutdown: u64,
 }
 
 /// The terminal state of one file sink.
@@ -165,6 +166,7 @@ impl SinkShared {
     }
 
     fn perform_shutdown(&self, timeout: Duration) -> ShutdownReport {
+        self.counters.shutdown.store(true, Ordering::Release);
         let deadline = Instant::now() + timeout;
         let mut timed_out = false;
         let sender = self
@@ -267,5 +269,6 @@ fn stats(counters: &SinkCounters) -> SinkStats {
         dropped_queue_full: counters.dropped_queue_full.load(Ordering::Relaxed),
         dropped_io: counters.dropped_io.load(Ordering::Relaxed),
         throttled_records: counters.throttled.load(Ordering::Relaxed),
+        rejected_after_shutdown: counters.rejected_after_shutdown.load(Ordering::Relaxed),
     }
 }

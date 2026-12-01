@@ -115,22 +115,21 @@ impl SweepState<'_> {
                 return;
             }
         };
-        let (mut entries, errors) = read_entries(read_dir);
+        let (mut entries, errors) = read_entries(read_dir, self.policy.max_entries_per_dir);
         self.report.errors += errors;
-        entries.sort_by_key(DirEntry::file_name);
-        let Some(last) = rotate_window(module, &entries, cursor, self.policy.max_entries_per_dir)
-        else {
+        let Some(window) = rotate_window(
+            module,
+            &mut entries,
+            cursor,
+            self.policy.max_entries_per_dir,
+        ) else {
             return;
         };
-        for index in 0..last.count {
-            let entry = &entries[(last.start + index) % entries.len()];
+        for index in window {
             self.report.scanned += 1;
-            self.collect_entry(root, module, &directory, entry);
+            self.collect_entry(root, module, &directory, &entries[index]);
+            cursor.after.insert(module, entries[index].file_name());
         }
-        cursor.after.insert(
-            module,
-            entries[(last.start + last.count - 1) % entries.len()].file_name(),
-        );
     }
 
     fn collect_entry(
@@ -219,43 +218,41 @@ impl SweepState<'_> {
     }
 }
 
-fn read_entries(read_dir: cap_std::fs::ReadDir) -> (Vec<DirEntry>, usize) {
-    read_dir.fold(
-        (Vec::new(), 0),
-        |(mut entries, errors), entry| match entry {
-            Ok(entry) => {
-                entries.push(entry);
-                (entries, errors)
-            }
-            Err(_) => (entries, errors + 1),
-        },
-    )
-}
-
-struct Window {
-    start: usize,
-    count: usize,
+fn read_entries(read_dir: cap_std::fs::ReadDir, limit: usize) -> (Vec<DirEntry>, usize) {
+    let mut entries = Vec::new();
+    let mut errors = 0;
+    for entry in read_dir {
+        match entry {
+            Ok(entry) => entries.push(entry),
+            Err(_) => errors += 1,
+        }
+        if entries.len() >= limit {
+            break;
+        }
+    }
+    (entries, errors)
 }
 
 fn rotate_window(
     module: &'static str,
-    entries: &[DirEntry],
+    entries: &mut [DirEntry],
     cursor: &SweepCursor,
     limit: usize,
-) -> Option<Window> {
+) -> Option<Vec<usize>> {
     if entries.is_empty() || limit == 0 {
         return None;
     }
+    entries.sort_by_key(DirEntry::file_name);
     let start = cursor
         .after
         .get(module)
         .map(|after| entries.partition_point(|entry| entry.file_name() <= *after))
-        .unwrap_or(0)
-        % entries.len();
-    Some(Window {
-        start,
-        count: entries.len().min(limit),
-    })
+        .unwrap_or(0);
+    Some(
+        (0..limit.min(entries.len()))
+            .map(|offset| (start + offset) % entries.len())
+            .collect(),
+    )
 }
 
 fn is_locked(error: &io::Error) -> bool {

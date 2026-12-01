@@ -46,9 +46,31 @@ where
         }
     }
 
+    fn on_record(
+        &self,
+        id: &tracing::span::Id,
+        values: &tracing::span::Record<'_>,
+        ctx: Context<'_, S>,
+    ) {
+        let Some(span) = ctx.span(id) else {
+            return;
+        };
+        let mut visitor = super::record::FieldVisitor::default();
+        values.record(&mut visitor);
+        if let Some(details) = span.extensions_mut().get_mut::<SpanDetails>() {
+            details.apply(&visitor);
+        }
+    }
+
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let metadata = event.metadata();
         if !accepts(self.level.load(Ordering::Relaxed), metadata.level()) {
+            return;
+        }
+        if self.counters.shutdown.load(Ordering::Acquire) {
+            self.counters
+                .rejected_after_shutdown
+                .fetch_add(1, Ordering::Relaxed);
             return;
         }
         if self.counters.dead.load(Ordering::Relaxed) {
@@ -69,6 +91,7 @@ where
             message: fields.message.unwrap_or_default(),
             fields: fields.fields,
             span: span_details(&ctx, event),
+            summary: false,
         };
         if let Err(error) = self.sender.try_send(WriterCommand::Record(record)) {
             record_drop(&self.counters, error);

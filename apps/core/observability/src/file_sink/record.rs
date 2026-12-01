@@ -21,6 +21,7 @@ pub(super) struct LogRecord {
     pub message: String,
     pub fields: BTreeMap<String, String>,
     pub span: Option<SpanDetails>,
+    pub summary: bool,
 }
 
 /// The innermost span name and its already-redacted field values.
@@ -28,6 +29,14 @@ pub(super) struct LogRecord {
 pub(super) struct SpanDetails {
     pub name: String,
     pub fields: BTreeMap<String, String>,
+}
+
+impl SpanDetails {
+    pub fn apply(&mut self, fields: &FieldVisitor) {
+        for (key, value) in &fields.fields {
+            self.fields.insert(key.clone(), value.clone());
+        }
+    }
 }
 
 impl SpanDetails {
@@ -48,7 +57,7 @@ pub(super) struct FieldVisitor {
 }
 
 impl FieldVisitor {
-    fn insert(&mut self, field: &Field, value: String) {
+    pub fn insert(&mut self, field: &Field, value: String) {
         if field.name() == "message" {
             self.message = Some(value);
         } else {
@@ -135,6 +144,7 @@ pub(super) fn text_line(record: &LogRecord, process: &str) -> String {
     if let Some(span) = &record.span {
         let _ = write!(line, " span={}", escape_text(&span.name));
         append_text_trace_fields(&mut line, span);
+        append_text_span_fields(&mut line, span);
     }
     line.push('\n');
     line
@@ -218,6 +228,15 @@ fn append_text_trace_fields(line: &mut String, span: &SpanDetails) {
         if let Some(value) = span.fields.get(key) {
             let _ = write!(line, " {key}={}", escape_text(value));
         }
+    }
+}
+
+fn append_text_span_fields(line: &mut String, span: &SpanDetails) {
+    for (key, value) in &span.fields {
+        if ["trace_id", "span_id", "parent_span_id"].contains(&key.as_str()) {
+            continue;
+        }
+        let _ = write!(line, " span.{key}={}", escape_text(value));
     }
 }
 

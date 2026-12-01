@@ -22,7 +22,14 @@ fn record(message: &str, fields: &[(&str, &str)], span: Option<&str>) -> LogReco
             name: name.to_owned(),
             fields: BTreeMap::new(),
         }),
+        summary: false,
     }
+}
+
+fn record_at(instant: &str, message: &str) -> LogRecord {
+    let mut record = record(message, &[], None);
+    record.timestamp = zoned(instant, utc_plus_eight());
+    record
 }
 
 #[test]
@@ -81,5 +88,41 @@ fn storm_protection_survives_more_than_the_entry_cap() {
         }
     }
     assert!(suppressed > 0);
+    assert!(throttle.entries.len() <= MAX_THROTTLE_ENTRIES);
+}
+
+#[test]
+fn a_backward_clock_starts_a_new_window() {
+    let mut throttle = Throttle::new();
+    let first = throttle.admit(record_at("2026-12-01T08:00:10+08:00", "same error"));
+    assert!(first.record.is_some());
+    let suppressed = throttle.admit(record_at("2026-12-01T08:00:10.500+08:00", "same error"));
+    assert!(suppressed.record.is_none());
+
+    let backwards = throttle.admit(record_at("2026-12-01T07:00:00+08:00", "same error"));
+    assert!(backwards.record.is_some());
+    assert_eq!(backwards.summaries.len(), 1);
+}
+
+#[test]
+fn an_expired_window_is_summarized_by_the_next_admission() {
+    let mut throttle = Throttle::new();
+    assert!(
+        throttle
+            .admit(record_at("2026-12-01T08:00:00+08:00", "same error"))
+            .record
+            .is_some()
+    );
+    for _ in 0..3 {
+        assert!(
+            throttle
+                .admit(record_at("2026-12-01T08:00:00+08:00", "same error"))
+                .record
+                .is_none()
+        );
+    }
+    let next = throttle.admit(record_at("2026-12-01T08:00:10+08:00", "different error"));
+    assert_eq!(next.summaries.len(), 1);
+    assert!(next.record.is_some());
     assert!(throttle.entries.len() <= MAX_THROTTLE_ENTRIES);
 }

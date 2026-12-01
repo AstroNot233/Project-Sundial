@@ -50,8 +50,10 @@ impl Throttle {
     pub fn admit(&mut self, record: LogRecord) -> Admission {
         let key = key_for(&record);
         let now = record.timestamp.timestamp().as_nanosecond();
+        let pending = self.expire(now);
         let Some(entry) = self.entries.get_mut(&key) else {
-            let summaries = self.room_for_new(now);
+            let mut summaries = pending;
+            summaries.extend(self.room_for_new(now));
             self.entries.insert(
                 key,
                 ThrottleEntry {
@@ -65,18 +67,17 @@ impl Throttle {
                 record: Some(record),
             };
         };
-        if now.saturating_sub(entry.window_start) < WINDOW_NANOS {
+        if now >= entry.window_start && now - entry.window_start < WINDOW_NANOS {
             entry.suppressed = entry.suppressed.saturating_add(1);
             return Admission {
-                summaries: Vec::new(),
+                summaries: pending,
                 record: None,
             };
         }
-        let summaries = if entry.suppressed > 0 {
-            vec![summary_record(&key, entry)]
-        } else {
-            Vec::new()
-        };
+        let mut summaries = pending;
+        if entry.suppressed > 0 {
+            summaries.push(summary_record(&key, entry));
+        }
         entry.window_start = now;
         entry.suppressed = 0;
         entry.last_timestamp = record.timestamp.clone();
@@ -88,25 +89,35 @@ impl Throttle {
 
     /// Takes one summary for every window that suppressed at least one record.
     pub fn pending_summaries(&mut self) -> Vec<LogRecord> {
-        let pending: Vec<_> = self
+        let summaries: Vec<_> = self
             .entries
-            .iter_mut()
+            .iter()
             .filter(|(_, entry)| entry.suppressed > 0)
+            .map(|(key, entry)| summary_record(key, entry))
             .collect();
-        let mut summaries = Vec::with_capacity(pending.len());
-        for (key, entry) in pending {
-            summaries.push(summary_record(key, entry));
+        for entry in self.entries.values_mut() {
             entry.suppressed = 0;
         }
         summaries
     }
 
     fn make_room(&mut self, now: i128) -> Vec<LogRecord> {
+        let mut summaries = self.expire(now);
+        let evictions = self.entries.len().saturating_sub(MAX_THROTTLE_ENTRIES - 1);
+        for _ in 0..evictions {
+            summaries.extend(self.remove_oldest().flatten());
+        }
+        summaries
+    }
+
+    fn expire(&mut self, now: i128) -> Vec<LogRecord> {
         let mut summaries = Vec::new();
         let expired: Vec<_> = self
             .entries
             .iter()
-            .filter(|(_, entry)| now.saturating_sub(entry.window_start) >= WINDOW_NANOS)
+            .filter(|(_, entry)| {
+                now >= entry.window_start && now - entry.window_start >= WINDOW_NANOS
+            })
             .map(|(key, _)| key.clone())
             .collect();
         for key in expired {
@@ -115,10 +126,6 @@ impl Throttle {
                     .remove(&key)
                     .and_then(|entry| summary_if_suppressed(&key, &entry)),
             );
-        }
-        let evictions = self.entries.len().saturating_sub(MAX_THROTTLE_ENTRIES - 1);
-        for _ in 0..evictions {
-            summaries.extend(self.remove_oldest().flatten());
         }
         summaries
     }
@@ -178,6 +185,7 @@ fn summary_record(key: &ThrottleKey, entry: &ThrottleEntry) -> LogRecord {
             name: name.clone(),
             fields: fields.iter().cloned().collect(),
         }),
+        summary: true,
     }
 }
 

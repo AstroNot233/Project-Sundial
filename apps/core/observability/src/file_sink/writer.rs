@@ -109,22 +109,30 @@ impl WriterTask {
 
     fn write(&mut self, record: LogRecord) {
         let module = record.module;
+        if record.summary && self.files.contains_key(module) {
+            self.write_line(module, record);
+            return;
+        }
         let date = record.timestamp.date();
-        let mut rotated = false;
-        if self.files.get(module).is_some_and(|open| open.date != date) {
+        let rotated = self.files.get(module).is_some_and(|open| open.date != date);
+        if rotated {
             self.close_module(module);
-            rotated = true;
+        }
+        if rotated && let Some(trigger) = &self.trigger {
+            trigger.trigger_sweep();
         }
         if !self.files.contains_key(module)
             && let Err(error) = self.open(module, date)
         {
             self.report_error(&error);
+            self.modules.remove(module);
             self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        if rotated && let Some(trigger) = &self.trigger {
-            trigger.trigger_sweep();
-        }
+        self.write_line(module, record);
+    }
+
+    fn write_line(&mut self, module: &'static str, record: LogRecord) {
         let line = render(&record, &self.config, self.pid);
         let Some(open) = self.files.get_mut(module) else {
             return;
@@ -135,6 +143,7 @@ impl WriterTask {
             }
             Err(error) => {
                 self.report_error(&error);
+                self.close_module(module);
                 self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -154,8 +163,9 @@ impl WriterTask {
         let directory = self.modules.get(module).expect("module is initialized");
         let name = daily_file_name(&self.config.process.prefix(), date);
         let path = root.file_path(module, &name);
-        let file = open_log_file(directory, &name)?;
-        let file = self.active.open_and_track(&path, move || Ok(file))?;
+        let file = self
+            .active
+            .open_and_track(&path, || open_log_file(directory, &name))?;
         self.files.insert(module, OpenFile { date, path, file });
         Ok(())
     }
@@ -175,6 +185,7 @@ impl WriterTask {
         if let Some(open) = self.files.remove(module) {
             self.active.remove(&open.path);
         }
+        self.modules.remove(module);
     }
 
     fn close_all(&mut self) {
@@ -182,6 +193,8 @@ impl WriterTask {
         for module in modules {
             self.close_module(module);
         }
+        self.modules.clear();
+        self.root = None;
     }
 
     fn flush_summary_records(&mut self) {
@@ -246,3 +259,7 @@ pub(super) fn run(receiver: Receiver<WriterCommand>, mut task: WriterTask) {
 #[cfg(test)]
 #[path = "../../../../../tests/apps/core/observability/src/file_sink/writer.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/observability/src/file_sink/writer/paths.rs"]
+mod path_tests;

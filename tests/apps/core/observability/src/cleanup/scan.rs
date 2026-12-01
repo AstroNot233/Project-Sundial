@@ -212,6 +212,41 @@ fn a_bounded_scan_rotates_until_every_expired_file_is_examined() {
     }
 }
 
+#[test]
+fn a_large_directory_is_read_in_bounded_windows() {
+    let now = SystemTime::now();
+    let root = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for day in 1..=20 {
+        files.push(plant(
+            root.path(),
+            "app",
+            &format!("main-2026-02-{day:02}.log"),
+            minutes_ago(now, 60),
+            1,
+        ));
+    }
+    let mut selected = policy(Some(Duration::ZERO));
+    selected.max_entries_per_dir = 3;
+    let mut cursor = SweepCursor::default();
+    let mut scanned = 0;
+    for _ in 0..7 {
+        scanned += sweep_root_with_cursor(
+            root.path(),
+            &selected,
+            now,
+            &ActiveFiles::new(),
+            &mut cursor,
+        )
+        .scanned;
+    }
+
+    assert!(scanned <= 21);
+    for file in files {
+        assert!(!file.exists(), "{file:?}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinked_root_module_and_file_entries_are_skipped() {

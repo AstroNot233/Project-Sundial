@@ -138,3 +138,19 @@ fn stderr_and_file_degrades_when_the_file_sink_cannot_start() {
     ));
     assert!(build_file_layer_or_degrade(&file_only).is_err());
 }
+
+#[test]
+fn an_existing_subscriber_rejects_requested_file_logging() {
+    let root = tempfile::tempdir().unwrap();
+    let (_layer, handle) = tracing_subscriber::reload::Layer::<
+        tracing_subscriber::EnvFilter,
+        tracing_subscriber::registry::Registry,
+    >::new(tracing_subscriber::EnvFilter::new("info"));
+    let config = LogConfig {
+        filter: "info".to_owned(),
+        format: LogFormat::Text,
+        ansi: false,
+        output: LogOutput::File(crate::FileSinkConfig::main(root.path())),
+    };
+    assert!(existing_subscriber_result(&config, handle).is_err());
+}
