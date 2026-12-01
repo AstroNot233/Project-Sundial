@@ -7,11 +7,8 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use axlauncher_content_index::{Cache, CacheRow, ContentPath, ScanFile, Target, unix_nanos};
-use axlauncher_instance_content::{
-    ResolveProgress,
-    file_reads::{HashQueue, Inventory, LocalHash},
-    targets,
-};
+use axlauncher_instance_content::ResolveProgress;
+use axlauncher_instance_content::file_reads::{HashQueue, Inventory, LocalHash};
 use axlauncher_state::profile::{self, Resource, ResourceKind};
 use axlauncher_storage::{DataDir, Document};
 use tokio::sync::mpsc;
@@ -20,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     ContentEntry, ContentError, ContentInstance, ContentStage, RefreshMode, RefreshOutcome,
     RemoteCoverage, UpdateState, adapters,
-    listing::{game_target, local_update_state, read_profile},
+    listing::{content_target, local_update_state, read_profile},
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
@@ -112,9 +109,7 @@ impl Round {
         let cache = Cache::read(instance.directory())?;
         let (inventory, queue) =
             Inventory::from_scan(&cache, resources.into_iter().filter_map(scan_file));
-        let target = profile
-            .game()
-            .and_then(|game| targets::target(&game_target(game)));
+        let target = content_target(&profile);
         let update = local_update_state(target.as_ref());
         Ok((
             Self {

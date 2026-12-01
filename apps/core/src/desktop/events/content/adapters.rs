@@ -146,7 +146,7 @@ pub(super) async fn on_remote<R: Send + 'static, F: Future<Output = Result<R, Co
         .map_err(|_| ContentError::Runtime)?
 }
 
-fn spawn_remote<R: Send + 'static, F: Future<Output = R>>(
+pub(super) fn spawn_remote<R: Send + 'static, F: Future<Output = R>>(
     unavailable: R,
     work: impl FnOnce() -> F + Send + 'static,
 ) -> oneshot::Receiver<R> {

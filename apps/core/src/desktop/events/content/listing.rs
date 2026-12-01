@@ -3,10 +3,10 @@
 
 use std::{io, path::PathBuf};
 
-use axlauncher_content_index::{Cache, ContentIndex, ContentPath, Platform, Target};
+use axlauncher_content_index::{Cache, CacheRow, ContentIndex, ContentPath, Platform, Target};
 use axlauncher_instance_content::operations::{VersionPage, VersionQuery, candidates};
 use axlauncher_instance_content::targets::{self, GameTarget};
-use axlauncher_state::profile::{self, Game, Profile, ResourceKind};
+use axlauncher_state::profile::{self, Profile, ResourceKind};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
 
@@ -82,10 +82,7 @@ async fn list_versions(
     relative_path: String,
     query: VersionQuery,
 ) -> Result<VersionPage, ContentError> {
-    let profile = read_profile(&instance)?;
-    let target = profile
-        .game()
-        .and_then(|game| targets::target(&game_target(game)));
+    let target = content_target(&read_profile(&instance)?);
     let entry = list
         .entries
         .iter()
@@ -120,11 +117,9 @@ pub(super) fn with_metadata(
     data: &DataDir,
     instance: &ContentInstance,
 ) -> ContentList {
-    let target = read_profile(instance).ok().and_then(|profile| {
-        profile
-            .game()
-            .and_then(|game| targets::target(&game_target(game)))
-    });
+    let target = read_profile(instance)
+        .ok()
+        .and_then(|profile| content_target(&profile));
     ContentEntry::read_metadata(&mut list.entries, &ContentIndex::new(data), target.as_ref());
     list
 }
@@ -132,25 +127,27 @@ pub(super) fn with_metadata(
 pub(super) fn cached_entries(
     instance: &ContentInstance,
 ) -> Result<Vec<ContentEntry>, ContentError> {
-    let profile = read_profile(instance)?;
+    let target = content_target(&read_profile(instance)?);
     let cache = Cache::read(instance.directory())?;
-    let target = profile
-        .game()
-        .and_then(|game| targets::target(&game_target(game)));
     let update = local_update_state(target.as_ref());
-    Ok(cache
-        .entries()
-        .filter_map(|(path, row)| {
-            let state = profile::toggle_state(ResourceKind::Mod, path.as_str())?;
-            Some(ContentEntry::local(
+    Ok(cached_mods(&cache)
+        .map(|(path, row, enabled)| {
+            ContentEntry::local(
                 path.as_str(),
                 row.stamp.size,
                 row.sha1.clone(),
-                state.enabled,
+                enabled,
                 update.clone(),
-            ))
+            )
         })
         .collect())
+}
+
+pub(super) fn cached_mods(cache: &Cache) -> impl Iterator<Item = (&ContentPath, &CacheRow, bool)> {
+    cache.entries().filter_map(|(path, row)| {
+        let state = profile::toggle_state(ResourceKind::Mod, path.as_str())?;
+        Some((path, row, state.enabled))
+    })
 }
 
 pub(super) fn read_profile(instance: &ContentInstance) -> Result<Profile, ContentError> {
@@ -166,11 +163,12 @@ pub(super) fn read_profile(instance: &ContentInstance) -> Result<Profile, Conten
         .ok_or(ContentError::InstanceChanged)
 }
 
-pub(super) fn game_target(game: &Game) -> GameTarget {
-    GameTarget {
+pub(super) fn content_target(profile: &Profile) -> Option<Target> {
+    let game = profile.game()?;
+    targets::target(&GameTarget {
         minecraft: game.minecraft.clone(),
         loader: game.loader.as_ref().map(|loader| loader.kind.clone()),
-    }
+    })
 }
 
 pub(super) fn local_update_state(target: Option<&Target>) -> UpdateState {

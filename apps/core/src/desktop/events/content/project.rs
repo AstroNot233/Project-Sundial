@@ -1,39 +1,33 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{ContentIndex, Platform, ProjectRef};
-use axlauncher_instance_content::{ProjectRefresh, refresh_with_ports, targets};
+use axlauncher_content_index::{Cache, ContentIndex, Platform, ProjectRef};
+use axlauncher_instance_content::{ProjectRefresh, refresh_with_ports};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
-use tokio::runtime::Builder;
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::desktop::curseforge::DesktopCurseForge;
 
 use super::{
     ContentFailure, ContentInstance, RefreshOutcome, RemoteCoverage,
-    adapters::{ModrinthPort, ProjectImages},
-    listing::{cached_entries, game_target, read_profile},
+    adapters::{ModrinthPort, ProjectImages, spawn_remote},
+    listing::{cached_mods, content_target, read_profile},
 };
 
-pub(super) fn refresh(
+pub(super) fn start(
     data: DataDir,
     instance: ContentInstance,
     project: ProjectRef,
     stop: CancellationToken,
-) -> RefreshOutcome {
-    let outcome = Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()
-        .and_then(|runtime| runtime.block_on(refresh_on_worker(data, instance, project, &stop)));
-    if stop.is_cancelled() {
-        return RefreshOutcome::Canceled;
-    }
-    outcome.map_or(
-        RefreshOutcome::Failed(ContentFailure::ProjectUnavailable),
-        RefreshOutcome::Completed,
-    )
+) -> oneshot::Receiver<RefreshOutcome> {
+    let unavailable = RefreshOutcome::Failed(ContentFailure::ProjectUnavailable);
+    spawn_remote(unavailable, move || async move {
+        refresh_on_worker(data, instance, project, &stop)
+            .await
+            .map_or(unavailable, RefreshOutcome::Completed)
+    })
 }
 
 async fn refresh_on_worker(
@@ -44,13 +38,10 @@ async fn refresh_on_worker(
 ) -> Option<RemoteCoverage> {
     let index = ContentIndex::new(&data);
     let profile = read_profile(&instance).ok()?;
-    let target = profile
-        .game()
-        .and_then(|game| targets::target(&game_target(game)));
-    let hashes = cached_entries(&instance)
-        .ok()?
-        .into_iter()
-        .filter_map(|entry| entry.sha1)
+    let target = content_target(&profile);
+    let cache = Cache::read(instance.directory()).ok()?;
+    let hashes = cached_mods(&cache)
+        .filter_map(|(_, row, _)| row.sha1.clone())
         .collect();
     let catalog = match project.platform()? {
         Platform::Modrinth => Some(DesktopModrinth::new(data).ok()?),

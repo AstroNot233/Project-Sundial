@@ -99,11 +99,9 @@ impl ContentTasks {
         observe.progress(ContentStage::Resolving, self.next_revision(), 0, 0, 0);
         let project_ref = admission.project.clone();
         let stop = admission.stop.clone();
-        let outcome = tokio::task::spawn_blocking(move || {
-            project::refresh(data, instance, project_ref, stop)
-        })
-        .await
-        .unwrap_or(RefreshOutcome::Failed(ContentFailure::EndedWithoutOutcome));
+        let outcome = project::start(data, instance, project_ref, stop)
+            .await
+            .unwrap_or(RefreshOutcome::Failed(ContentFailure::EndedWithoutOutcome));
         observe.settle_progress().await;
         observe.finish(if admission.stop.is_cancelled() {
             RefreshOutcome::Canceled
