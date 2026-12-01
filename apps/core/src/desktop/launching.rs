@@ -19,6 +19,7 @@ use axlauncher_launch::{
     plan::Session,
 };
 use axlauncher_network_spi::ServiceHost;
+use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::{
     SettingsData, javas,
@@ -231,8 +232,17 @@ impl LaunchAttempt {
     }
 
     pub fn run(self, player: Player, options: DownloadOptions) -> Result<(), LaunchFailure> {
-        on_worker(self.execute(player, options))
-            .map_err(|error| LaunchFailure::Failed(error.to_string()))?
+        let trace = self
+            .observation
+            .as_ref()
+            .expect("live launch attempt")
+            .trace();
+        let span = operation_span("launch", trace);
+        on_worker(tracing::Instrument::instrument(
+            self.execute(player, options),
+            span,
+        ))
+        .map_err(|error| LaunchFailure::Failed(error.to_string()))?
     }
 
     async fn execute(

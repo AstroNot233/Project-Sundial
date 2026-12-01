@@ -1,19 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::HashSet;
 use std::fmt;
 use std::num::NonZeroU16;
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use axlauncher_event::{
-    BusConfig, Diagnostics, EventBus, EventCategory, EventEnvelope, EventOrigin, EventPayload,
-    EventScope, LifecyclePhase,
+    BusConfig, BusObserver, Diagnostics, EventBus, EventCategory, EventEnvelope, EventOrigin,
+    EventPayload, EventScope, LifecyclePhase,
 };
+use axlauncher_observability::{Metrics, metric};
 use axlauncher_spi::{Event, Telemetry};
 use axlauncher_telemetry::LoggingTelemetry;
 use tokio::runtime::{Builder, Runtime};
+use tokio::sync::mpsc;
 
-use super::{DesktopEvents, workers};
+use super::observability::{DiagnosticSignal, Instrumentation};
+use super::{DesktopEvents, InstrumentationEvent, workers};
 use crate::WorkerImages;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +129,13 @@ impl DesktopLifecycle {
             return;
         }
         self.next = stage.next();
+        let _span =
+            tracing::info_span!("desktop.lifecycle", stage = ?stage, status = ?status).entered();
+        self.events()
+            .metrics()
+            .counter(metric::DESKTOP_LIFECYCLE)
+            .inc();
+        tracing::info!("desktop stage observed");
         self.events().publish(notification(stage, status));
     }
 
@@ -143,6 +155,11 @@ impl DesktopLifecycle {
         reap_workers: impl FnOnce(T) + Send + 'static,
     ) -> Option<JoinHandle<()>> {
         self.next.take()?;
+        self.events()
+            .metrics()
+            .counter(metric::DESKTOP_SHUTDOWN)
+            .inc();
+        tracing::info!("desktop shutdown requested");
         self.worker_events.close();
         self.events.close_content();
         let dispatch = self.dispatch.take().expect("active desktop event runtime");
@@ -183,13 +200,19 @@ impl Dispatch {
             .enable_all()
             .build()
             .map_err(|_| DesktopEventStartupError::Runtime)?;
+        let metrics = Metrics::global();
+        let (signals, signals_rx) = mpsc::channel(64);
+        let instrumentation = Instrumentation::new(metrics, signals);
         let (bus, diagnostics) = {
             let _runtime = runtime.enter();
-            EventBus::with_diagnostics(BusConfig::default())
+            let observer: Arc<dyn BusObserver> = instrumentation.clone();
+            EventBus::with_diagnostics_and_observer(BusConfig::default(), Some(observer))
                 .map_err(|_| DesktopEventStartupError::Runtime)?
         };
-        let events = DesktopEvents::with_bus(bus.clone(), runtime.handle());
+        let events =
+            DesktopEvents::with_instrumentation(bus.clone(), runtime.handle(), instrumentation);
         let reporter = runtime.spawn(report_diagnostics(diagnostics));
+        drop(runtime.spawn(report_instrumentation(signals_rx, events.clone())));
         Ok((
             Self {
                 runtime,
@@ -234,9 +257,35 @@ async fn report_diagnostics(mut diagnostics: Diagnostics) {
     }
     let missed = diagnostics.missed();
     if missed != 0 {
+        Metrics::global()
+            .counter(metric::DIAGNOSTICS_DROPPED)
+            .add(missed as u64);
+        tracing::warn!(missed, "event diagnostics queue omitted failure records");
         LoggingTelemetry.record(Event {
             name: format!("Event diagnostics queue omitted {missed} failure records"),
         });
+    }
+}
+
+async fn report_instrumentation(
+    mut signals: mpsc::Receiver<DiagnosticSignal>,
+    events: DesktopEvents,
+) {
+    let mut reported = HashSet::new();
+    while let Some(signal) = signals.recv().await {
+        if !reported.insert((signal.kind, signal.subject)) {
+            continue;
+        }
+        let event = EventEnvelope::new(
+            EventScope::System,
+            EventOrigin::System,
+            InstrumentationEvent {
+                kind: signal.kind,
+                subject: signal.subject,
+                count: signal.count,
+            },
+        );
+        let _ = events.publish(event);
     }
 }
 

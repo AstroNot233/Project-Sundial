@@ -7,6 +7,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use axlauncher_install::vanilla;
+use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_spi::{LoaderError, LoaderKind, LoaderVersion, ModLoader};
 
 use super::{on_worker, sources::DownloadOptions};
@@ -39,10 +40,22 @@ pub fn loader_versions(
 }
 
 fn catalog_request<T>(request: impl Future<Output = Result<T, String>>) -> Result<T, String> {
-    on_worker(async {
+    let started = std::time::Instant::now();
+    let _span = operation_span("catalog.request", TraceContext::root()).entered();
+    let metrics = Metrics::global();
+    metrics.counter(metric::NETWORK_REQUESTS).inc();
+    let result = on_worker(async {
         tokio::time::timeout(CATALOG_TIMEOUT, request)
             .await
             .map_err(|_| "The request timed out.".to_owned())?
     })
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
+    .and_then(std::convert::identity);
+    metrics
+        .histogram(metric::NETWORK_DURATION)
+        .observe(started.elapsed());
+    if result.is_err() {
+        metrics.counter(metric::NETWORK_FAILURES).inc();
+    }
+    result
 }

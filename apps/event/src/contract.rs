@@ -23,6 +23,20 @@ pub enum EventCategory {
     System,
 }
 
+impl EventCategory {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Boot => "Boot",
+            Self::Account => "Account",
+            Self::Instance => "Instance",
+            Self::Launch => "Launch",
+            Self::Worker => "Worker",
+            Self::Ui => "Ui",
+            Self::System => "System",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LifecyclePhase {
     Requested,
@@ -32,6 +46,20 @@ pub enum LifecyclePhase {
     Failed,
     Cancelled,
     Observed,
+}
+
+impl LifecyclePhase {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "Requested",
+            Self::Started => "Started",
+            Self::Progress => "Progress",
+            Self::Completed => "Completed",
+            Self::Failed => "Failed",
+            Self::Cancelled => "Cancelled",
+            Self::Observed => "Observed",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -48,6 +76,10 @@ pub struct EventId(Uuid);
 impl EventId {
     pub(crate) fn generate() -> Self {
         Self(Uuid::new_v4())
+    }
+
+    pub const fn as_uuid(self) -> Uuid {
+        self.0
     }
 }
 
@@ -94,11 +126,56 @@ pub enum ScopeKind {
     System,
 }
 
+impl ScopeKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Device => "Device",
+            Self::Root => "Root",
+            Self::Launcher => "Launcher",
+            Self::Instance => "Instance",
+            Self::Installation => "Installation",
+            Self::Launch => "Launch",
+            Self::Worker => "Worker",
+            Self::Ui => "Ui",
+            Self::System => "System",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventOrigin {
     User,
     Automation,
     System,
+}
+
+/// Correlation identity carried by an event and every event it causes.
+///
+/// The event bus owns this value; consumers may copy it into worker frames and
+/// spans but must not put payload data in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TraceContext {
+    pub trace_id: Uuid,
+    pub span_id: u64,
+    pub parent_span_id: Option<u64>,
+}
+
+impl TraceContext {
+    fn root(event: EventId) -> Self {
+        Self {
+            trace_id: event.as_uuid(),
+            span_id: next_span_id(),
+            parent_span_id: None,
+        }
+    }
+
+    fn child(self) -> Self {
+        Self {
+            trace_id: self.trace_id,
+            span_id: next_span_id(),
+            parent_span_id: Some(self.span_id),
+        }
+    }
 }
 
 /// Credential-free header shared by delivery receipts and diagnostics.
@@ -112,6 +189,7 @@ pub struct EventMetadata {
     pub correlation_id: EventId,
     pub causation_id: Option<EventId>,
     pub origin: EventOrigin,
+    pub trace: TraceContext,
 }
 
 #[derive(Clone)]
@@ -152,6 +230,7 @@ impl<E: EventPayload> EventEnvelope<E> {
         payload: E,
         cause: Option<&EventMetadata>,
     ) -> Self {
+        let trace = cause.map_or_else(|| TraceContext::root(id), |event| event.trace.child());
         Self {
             metadata: EventMetadata {
                 id,
@@ -166,6 +245,7 @@ impl<E: EventPayload> EventEnvelope<E> {
                 correlation_id: cause.map_or(id, |event| event.correlation_id),
                 causation_id: cause.map(|event| event.id),
                 origin,
+                trace,
             },
             payload,
         }
@@ -178,6 +258,10 @@ impl<E: EventPayload> EventEnvelope<E> {
     pub const fn payload(&self) -> &E {
         &self.payload
     }
+}
+
+fn next_span_id() -> u64 {
+    (Uuid::new_v4().as_u128() as u64).max(1)
 }
 
 impl<E> fmt::Debug for EventEnvelope<E> {

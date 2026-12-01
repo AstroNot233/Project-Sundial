@@ -1,10 +1,14 @@
 //! Application entry point for CurseForge catalog lookups and pinned imports.
 
+use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use axlauncher_content_catalog::curseforge::Catalog;
 use axlauncher_network::auth::AuthHttp;
 use axlauncher_network_spi::auth::{ApiKey, AuthNetwork, TransportError};
+use axlauncher_observability::{Metrics, metric};
+use tracing::Instrument;
 
 pub use axlauncher_content_catalog::curseforge::{
     Author, CatalogError, Category, File, FileDependency, FileGameVersion, FileHash, FileIndex,
@@ -46,11 +50,11 @@ impl DesktopCurseForge {
     }
 
     pub async fn search(&self, search: Search) -> Result<Page<Mod>, CatalogError> {
-        catalog()?.search(search).await
+        observed("search", async { catalog()?.search(search).await }).await
     }
 
     pub async fn get_mod(&self, mod_id: u32) -> Result<Mod, CatalogError> {
-        catalog()?.get_mod(mod_id).await
+        observed("get_mod", async { catalog()?.get_mod(mod_id).await }).await
     }
 
     /// Resolves a unique CurseForge project, optionally within a Minecraft content class.
@@ -64,7 +68,7 @@ impl DesktopCurseForge {
 
     /// Looks up projects by ID in bounded batches.
     pub async fn get_mods(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError> {
-        catalog()?.get_mods(ids).await
+        observed("get_mods", async { catalog()?.get_mods(ids).await }).await
     }
 
     pub async fn list_files(
@@ -72,7 +76,10 @@ impl DesktopCurseForge {
         mod_id: u32,
         page: PageRequest,
     ) -> Result<Page<File>, CatalogError> {
-        catalog()?.list_files(mod_id, page).await
+        observed("list_files", async {
+            catalog()?.list_files(mod_id, page).await
+        })
+        .await
     }
 
     /// File listings can be filtered to the instance's game version and loader.
@@ -86,12 +93,15 @@ impl DesktopCurseForge {
     }
 
     pub async fn get_file(&self, mod_id: u32, file_id: u32) -> Result<File, CatalogError> {
-        catalog()?.get_file(mod_id, file_id).await
+        observed("get_file", async {
+            catalog()?.get_file(mod_id, file_id).await
+        })
+        .await
     }
 
     /// Looks up files by ID in bounded batches.
     pub async fn get_files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError> {
-        catalog()?.get_files(ids).await
+        observed("get_files", async { catalog()?.get_files(ids).await }).await
     }
 
     /// Queries precomputed CurseForge fingerprints against Minecraft files in bounded batches.
@@ -110,21 +120,33 @@ impl DesktopCurseForge {
         mod_id: u32,
         file_id: u32,
     ) -> Result<Option<url::Url>, CatalogError> {
-        catalog()?.download_url(mod_id, file_id).await
+        observed("download_url", async {
+            catalog()?.download_url(mod_id, file_id).await
+        })
+        .await
     }
 
     /// Project descriptions are untrusted provider HTML.
     pub async fn description(&self, mod_id: u32) -> Result<String, CatalogError> {
-        catalog()?.description(mod_id).await
+        observed("description", async {
+            catalog()?.description(mod_id).await
+        })
+        .await
     }
 
     /// File changelogs are untrusted provider HTML.
     pub async fn changelog(&self, mod_id: u32, file_id: u32) -> Result<String, CatalogError> {
-        catalog()?.changelog(mod_id, file_id).await
+        observed("changelog", async {
+            catalog()?.changelog(mod_id, file_id).await
+        })
+        .await
     }
 
     pub async fn categories(&self, class_id: Option<u32>) -> Result<Vec<Category>, CatalogError> {
-        catalog()?.categories(class_id).await
+        observed("categories", async {
+            catalog()?.categories(class_id).await
+        })
+        .await
     }
 
     /// Minecraft version groups and their published version strings.
@@ -146,4 +168,22 @@ impl ModpackCatalog for DesktopCurseForge {
     async fn get_files(&self, ids: &[u32]) -> Result<Vec<File>, CatalogError> {
         DesktopCurseForge::get_files(self, ids).await
     }
+}
+
+async fn observed<T>(
+    operation: &'static str,
+    request: impl Future<Output = Result<T, CatalogError>>,
+) -> Result<T, CatalogError> {
+    let started = Instant::now();
+    let metrics = Metrics::global();
+    metrics.counter(metric::NETWORK_REQUESTS).inc();
+    let span = tracing::info_span!("curseforge.request", operation = operation);
+    let result = request.instrument(span).await;
+    metrics
+        .histogram(metric::NETWORK_DURATION)
+        .observe(started.elapsed());
+    if result.is_err() {
+        metrics.counter(metric::NETWORK_FAILURES).inc();
+    }
+    result
 }

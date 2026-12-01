@@ -28,6 +28,9 @@ const IMAGES: frontend::WorkerImages = frontend::WorkerImages::new(
 );
 
 pub(super) fn run() -> std::process::ExitCode {
+    if let Err(error) = frontend::observability::init_from_environment() {
+        eprintln!("Could not initialize logging: {error}");
+    }
     if let Some(status) = IMAGES.dispatch() {
         return status;
     }

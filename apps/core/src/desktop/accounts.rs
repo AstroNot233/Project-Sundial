@@ -10,6 +10,7 @@ use axlauncher_event::{
     EventCategory, EventOrigin, EventPayload, EventScope, LifecyclePhase, Reservation, ReserveError,
 };
 use axlauncher_network_spi::ServiceHost;
+use axlauncher_observability::{TraceContext, instrument_result, metric};
 use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::{DesktopAccounts as Worker, ObserveCommit};
 use uuid::Uuid;
@@ -106,6 +107,24 @@ impl DesktopAccounts {
         &self,
         change: Change,
     ) -> Result<(AccountSnapshot, Option<String>), AccountRequestError> {
+        let metrics = self.events.metrics();
+        metrics.counter(metric::ACCOUNT_REQUESTS).inc();
+        let result = instrument_result(
+            "account.change",
+            TraceContext::root(),
+            self.change_inner(change),
+        )
+        .await;
+        if result.is_err() {
+            metrics.counter(metric::ACCOUNT_FAILURES).inc();
+        }
+        result
+    }
+
+    async fn change_inner(
+        &self,
+        change: Change,
+    ) -> Result<(AccountSnapshot, Option<String>), AccountRequestError> {
         let receipt = if matches!(change, Change::Read) {
             None
         } else {
@@ -118,6 +137,26 @@ impl DesktopAccounts {
     }
 
     pub async fn sign_in(
+        &self,
+        action: Action,
+        commit: &SignInCommit,
+        stage: impl FnMut(Reply),
+    ) -> Result<Option<Reply>, AccountRequestError> {
+        let metrics = self.events.metrics();
+        metrics.counter(metric::ACCOUNT_REQUESTS).inc();
+        let result = instrument_result(
+            "account.sign_in",
+            TraceContext::root(),
+            self.sign_in_inner(action, commit, stage),
+        )
+        .await;
+        if result.is_err() {
+            metrics.counter(metric::ACCOUNT_FAILURES).inc();
+        }
+        result
+    }
+
+    async fn sign_in_inner(
         &self,
         action: Action,
         commit: &SignInCommit,
@@ -147,7 +186,10 @@ impl DesktopAccounts {
         key: AccountKey,
         proxy: Option<ServiceHost>,
     ) -> Result<Identity, String> {
-        self.worker.resolve(key, proxy).await
+        instrument_result("account.resolve", TraceContext::root(), async {
+            self.worker.resolve(key, proxy).await
+        })
+        .await
     }
 
     pub fn session(&self) -> Uuid {
@@ -162,9 +204,11 @@ impl DesktopAccounts {
         let scope = self.root().event_scope();
         let slot = self.events.reserve(scope)?;
         let order = self.events.order_account_commits(&self.root).await?;
+        let metrics = self.events.metrics();
         Ok(Box::new(move |commit| {
             let event = slot.envelope(EventOrigin::User, AccountCommitted(commit), None);
             publish_reserved(slot, event);
+            metrics.counter(metric::ACCOUNT_COMMITS).inc();
             drop(order);
         }))
     }

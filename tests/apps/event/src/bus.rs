@@ -1,5 +1,7 @@
 #[path = "bus/failures.rs"]
 mod failures;
+#[path = "bus/observability.rs"]
+mod observability;
 #[path = "bus/ordering.rs"]
 mod ordering;
 #[path = "bus/queues.rs"]

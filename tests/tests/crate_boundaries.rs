@@ -181,6 +181,7 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
                     | "axlauncher_worker"
             )
         }
+        "axlauncher_observability" => matches!(owner, "axlauncher_network" | "axlauncher_worker"),
         _ => false,
     }
 }

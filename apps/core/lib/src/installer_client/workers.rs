@@ -7,6 +7,7 @@ use axlauncher_storage::DataDir;
 
 use crate::installation::{Command, Reply};
 use crate::{Image, Request, Service, WorkerKind};
+use axlauncher_observability::TraceContext;
 
 static POOL: OnceLock<Pool> = OnceLock::new();
 
@@ -85,8 +86,13 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub fn request(&self, data: &DataDir, command: &Command) -> Result<Request<Reply>, String> {
-        self.service.request(data, command)
+    pub fn request_traced(
+        &self,
+        data: &DataDir,
+        command: &Command,
+        trace: Option<TraceContext>,
+    ) -> Result<Request<Reply>, String> {
+        self.service.request_traced(data, command, trace)
     }
 
     pub fn close(&self) {

@@ -8,6 +8,7 @@ use axlauncher_event::{
     CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventDecision, EventHandler,
     HandlerOutcome, PostHook, PreHook, PreOutcome, Registration, TraceOutcome,
 };
+use axlauncher_observability::metric;
 use tokio::sync::Notify;
 
 use super::*;
@@ -337,4 +338,40 @@ fn initialization_failure_cannot_construct_a_desktop_lifecycle() {
     let failure = DesktopEventStartupError::Runtime;
     let result = DesktopLifecycle::with_dispatch(Err(failure));
     assert!(matches!(result, Err(actual) if actual.to_string() == failure.to_string()));
+}
+
+struct PanickingLifecycleHook;
+
+impl axlauncher_observability::Hook for PanickingLifecycleHook {
+    fn name(&self) -> &'static str {
+        "panicking-lifecycle"
+    }
+
+    fn event(&self, _: &axlauncher_observability::EventObservation) {
+        panic!("hook failure");
+    }
+}
+
+#[test]
+fn panicking_observability_hooks_do_not_block_shutdown() {
+    let mut lifecycle = DesktopLifecycle::new().unwrap();
+    let metrics = lifecycle.events().metrics();
+    let failures = metrics.counter(metric::HOOK_FAILURES).get();
+    let admitted = metrics.counter(metric::EVENT_ADMITTED).get();
+    let dispatched = metrics.counter(metric::EVENT_DISPATCHED).get();
+    let _hook = lifecycle
+        .events()
+        .hooks()
+        .register(Arc::new(PanickingLifecycleHook));
+
+    lifecycle.observe(Stage::Boot, StageStatus::Ready);
+    lifecycle
+        .shutdown_with(|_| {}, || (), |()| {})
+        .unwrap()
+        .join()
+        .unwrap();
+
+    assert!(metrics.counter(metric::HOOK_FAILURES).get() > failures);
+    assert!(metrics.counter(metric::EVENT_ADMITTED).get() > admitted);
+    assert!(metrics.counter(metric::EVENT_DISPATCHED).get() > dispatched);
 }

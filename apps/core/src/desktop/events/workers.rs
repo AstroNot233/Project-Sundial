@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use axlauncher_event::{
     EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope, LifecyclePhase,
 };
+use axlauncher_observability::metric;
 use axlauncher_worker::{
     LifecycleObserver, LifecycleSubscription, WorkerKind, WorkerLifecycle, WorkerState,
     subscribe_lifecycle,
@@ -82,9 +83,34 @@ impl LifecycleObserver for WorkerEvents {
             worker: lifecycle.worker,
             state: lifecycle.state,
         };
+        record_worker_metric(&self.events, event);
         let envelope = EventEnvelope::new(event.scope(), EventOrigin::System, event);
         let _ = self.events.publish(envelope);
     }
+}
+
+fn record_worker_metric(events: &DesktopEvents, event: WorkerEvent) {
+    let metrics = events.metrics();
+    let (name, state) = match event.state {
+        WorkerState::Spawn { .. } => (metric::WORKER_SPAWN, "spawn"),
+        WorkerState::Ready => (metric::WORKER_READY, "ready"),
+        WorkerState::Busy => (metric::WORKER_BUSY, "busy"),
+        WorkerState::Idle => (metric::WORKER_IDLE, "idle"),
+        WorkerState::Drain => (metric::WORKER_DRAIN, "drain"),
+        WorkerState::Reap { clean: true } => (metric::WORKER_REAP_CLEAN, "reap-clean"),
+        WorkerState::Reap { clean: false } => (metric::WORKER_REAP_DIRTY, "reap-dirty"),
+        WorkerState::Crash => (metric::WORKER_CRASH, "crash"),
+    };
+    metrics.counter(name).inc();
+    if matches!(event.state, WorkerState::Reap { .. }) {
+        metrics.counter(metric::WORKER_REAP).inc();
+    }
+    tracing::info!(
+        worker_kind = ?event.kind,
+        worker_id = event.worker,
+        worker_state = state,
+        "embedded worker lifecycle"
+    );
 }
 
 #[cfg(test)]

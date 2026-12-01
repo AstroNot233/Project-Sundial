@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 use tokio::task::{JoinSet, LocalSet};
 
 use crate::protocol::{self, Input, Output};
+use axlauncher_observability::TraceContext;
 
 mod callbacks;
 use crate::Cancellation;
@@ -20,11 +21,13 @@ type Job<Command> = (u64, Command, Context);
 struct Context {
     cancel: Cancellation,
     callbacks: Callbacks,
+    trace: Option<TraceContext>,
 }
 
 /// Writes events for one request and publishes the service's idle-retention state.
 pub struct Responder<Reply> {
     id: u64,
+    trace: Option<TraceContext>,
     _type: PhantomData<fn(Reply)>,
 }
 
@@ -38,7 +41,11 @@ impl<Reply> Copy for Responder<Reply> {}
 
 impl<Reply: Serialize> Responder<Reply> {
     pub fn send(self, reply: Reply) -> Result<(), String> {
-        send(Output::Event { id: self.id, reply })
+        send(Output::Event {
+            id: self.id,
+            reply,
+            trace: self.trace,
+        })
     }
 
     pub fn retain(self, retained: bool) {
@@ -116,8 +123,8 @@ fn read_requests<Command: DeserializeOwned>(
     let mut input = io::stdin().lock();
     let status = loop {
         match protocol::read(&mut input) {
-            Ok(Some(Input::Request { id, command })) => {
-                match enqueue(&active, &sender, id, command) {
+            Ok(Some(Input::Request { id, command, trace })) => {
+                match enqueue(&active, &sender, id, command, trace) {
                     true => (),
                     false => break 1,
                 }
@@ -144,10 +151,14 @@ fn enqueue<Command>(
     sender: &mpsc::UnboundedSender<Job<Command>>,
     id: u64,
     command: Command,
+    trace: Option<TraceContext>,
 ) -> bool {
     use std::collections::hash_map::Entry;
 
-    let context = Context::default();
+    let context = Context {
+        trace,
+        ..Context::default()
+    };
     let mut requests = active.lock().expect("worker requests");
     let Entry::Vacant(entry) = requests.entry(id) else {
         return false;
@@ -182,13 +193,28 @@ async fn dispatch<Command, Reply, Handler, Work>(
         tokio::select! {
             job = incoming.recv() => {
                 let Some((id, command, context)) = job else { break };
-                let reply = Responder { id, _type: PhantomData };
+                let trace = context.trace;
+                let reply = Responder {
+                    id,
+                    trace,
+                    _type: PhantomData,
+                };
                 let work = handle(command, reply, context.cancel, context.callbacks);
                 let active = Arc::clone(&active);
                 tasks.spawn_local(async move {
-                    let result = work.await;
+                    let span = tracing::info_span!(
+                        "worker.request",
+                        request_id = id,
+                        trace_id = ?trace.map(|trace| trace.trace_id),
+                        span_id = ?trace.map(|trace| trace.span_id),
+                    );
+                    let result = tracing::Instrument::instrument(work, span).await;
                     active.lock().expect("worker requests").remove(&id);
-                    let _ = send(Output::<Reply>::Finished { id, result });
+                    let _ = send(Output::<Reply>::Finished {
+                        id,
+                        result,
+                        trace,
+                    });
                 });
             }
             outcome = tasks.join_next(), if !tasks.is_empty() => {

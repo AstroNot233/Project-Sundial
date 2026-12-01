@@ -8,24 +8,26 @@ use std::time::{Duration, Instant};
 
 use axlauncher_storage::DataDir;
 use serde::{Serialize, de::DeserializeOwned};
-use tokio::sync::{
-    mpsc::{UnboundedSender, unbounded_channel},
-    watch,
-};
+use tokio::sync::{mpsc::unbounded_channel, watch};
 
 use crate::Image;
 use crate::process::Process;
 use crate::protocol::{self, Event, Input, Output};
+use axlauncher_observability::TraceContext;
 
 mod cancellation;
+mod handshake;
 mod lifecycle;
 mod lifetime;
+mod pending;
 mod pipe;
 pub use cancellation::Cancellation;
+use handshake::{read_handshake, wait_for_ready};
 pub use lifecycle::{
     LifecycleObserver, LifecycleSubscription, WorkerKind, WorkerLifecycle, WorkerState,
     subscribe_lifecycle,
 };
+use pending::Pending;
 pub use pipe::Request;
 use pipe::{WriteFrame, write_requests};
 
@@ -79,7 +81,17 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         data: &DataDir,
         command: impl Serialize,
     ) -> Result<Request<Reply>, String> {
-        self.request_guarded(data, command, None)
+        self.request_traced(data, command, None)
+    }
+
+    /// Starts a request carrying the caller's correlation fields.
+    pub fn request_traced(
+        &self,
+        data: &DataDir,
+        command: impl Serialize,
+        trace: Option<TraceContext>,
+    ) -> Result<Request<Reply>, String> {
+        self.request_observed_traced(data, command, None, None, trace)
     }
 
     pub(crate) fn with_writer_lock(mut self, lock: Arc<File>) -> Self {
@@ -93,7 +105,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         command: impl Serialize,
         lock: Option<Arc<File>>,
     ) -> Result<Request<Reply>, String> {
-        self.request_observed(data, command, lock, None)
+        self.request_observed_traced(data, command, lock, None, None)
     }
 
     pub(crate) fn request_observed(
@@ -101,7 +113,18 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         data: &DataDir,
         command: impl Serialize,
         lock: Option<Arc<File>>,
+        observe: Option<ReplyObserver<Reply>>,
+    ) -> Result<Request<Reply>, String> {
+        self.request_observed_traced(data, command, lock, observe, None)
+    }
+
+    fn request_observed_traced(
+        &self,
+        data: &DataDir,
+        command: impl Serialize,
+        lock: Option<Arc<File>>,
         mut observe: Option<ReplyObserver<Reply>>,
+        trace: Option<TraceContext>,
     ) -> Result<Request<Reply>, String> {
         let mut slot = self.slot.lock().expect("worker slot");
         if self.closed.load(Ordering::Acquire) {
@@ -111,7 +134,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
             return Err(error.clone());
         }
         if let Some(running) = &slot.running
-            && let Some(request) = running.enqueue(&command, lock.clone(), &mut observe)?
+            && let Some(request) = running.enqueue(&command, lock.clone(), &mut observe, trace)?
         {
             return Ok(request);
         }
@@ -140,7 +163,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
             running.stop();
             return Err("The worker is closed.".into());
         }
-        let request = running.enqueue(&command, lock, &mut observe);
+        let request = running.enqueue(&command, lock, &mut observe, trace);
         if !matches!(&request, Ok(Some(_))) {
             running.stop();
         }
@@ -152,7 +175,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         if !self.closed.load(Ordering::Acquire)
             && let Ok(slot) = self.slot.try_lock()
             && let Some(running) = &slot.running
-            && let Ok(Some(mut request)) = running.enqueue(&command, None, &mut None)
+            && let Ok(Some(mut request)) = running.enqueue(&command, None, &mut None, None)
         {
             request.finished = true;
         }
@@ -280,21 +303,6 @@ struct State<Reply> {
     stopping: Option<Instant>,
 }
 
-struct Pending<Reply> {
-    sender: UnboundedSender<Event<Reply>>,
-    lock: Option<Arc<File>>,
-    observe: Option<ReplyObserver<Reply>>,
-}
-
-impl<Reply> Pending<Reply> {
-    fn deliver(&mut self, event: Event<Reply>) {
-        if let Some(observe) = self.observe.as_mut() {
-            observe(&event);
-        }
-        let _ = self.sender.send(event);
-    }
-}
-
 impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
     fn start(
         slot: lifecycle::WorkerSlot,
@@ -373,10 +381,11 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         command: &impl Serialize,
         lock: Option<Arc<File>>,
         observe: &mut Option<ReplyObserver<Reply>>,
+        trace: Option<TraceContext>,
     ) -> Result<Option<Request<Reply>>, String> {
         let prepared = {
             let mut state = self.state.lock().expect("worker state");
-            self.prepare_request(&mut state, command, lock, observe)?
+            self.prepare_request(&mut state, command, lock, observe, trace)?
         };
         let Some((id, receiver)) = prepared else {
             return Ok(None);
@@ -388,6 +397,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
             exited: self.exited.subscribe(),
             id,
             finished: false,
+            trace,
         }))
     }
 
@@ -397,14 +407,15 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         command: &impl Serialize,
         lock: Option<Arc<File>>,
         observe: &mut Option<ReplyObserver<Reply>>,
+        trace: Option<TraceContext>,
     ) -> Result<Option<(u64, tokio::sync::mpsc::UnboundedReceiver<Event<Reply>>)>, String> {
         if state.stopping.is_some() {
             return Ok(None);
         }
         let id = state.next_id;
         state.next_id = id.checked_add(1).expect("worker request ID");
-        let frame =
-            protocol::encode(&Input::Request { id, command }).map_err(|error| error.to_string())?;
+        let frame = protocol::encode(&Input::Request { id, command, trace })
+            .map_err(|error| error.to_string())?;
         let (sender, receiver) = unbounded_channel();
         state.requests.insert(
             id,
@@ -431,6 +442,14 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
     }
 
     fn deliver_reply(&self, output: Output<Reply>) -> Option<()> {
+        if let Some(trace) = output.trace() {
+            tracing::trace!(
+                trace_id = %trace.trace_id,
+                span_id = trace.span_id,
+                parent_span_id = ?trace.parent_span_id,
+                "worker reply"
+            );
+        }
         let (idle, drained) = {
             let mut state = self.state.lock().expect("worker state");
             state.deliver(output)?;
@@ -461,40 +480,4 @@ impl<Reply> Running<Reply> {
             lifecycle::publish_lifecycle(kind, worker, state);
         }
     }
-}
-
-impl<Reply> State<Reply> {
-    fn deliver(&mut self, output: Output<Reply>) -> Option<()> {
-        match output {
-            Output::Ready | Output::StartupFailed(_) => return None,
-            Output::Retain(retain) => self.retained = retain,
-            Output::Status(status) => self.status = Some(status),
-            Output::Event { id, reply } => {
-                self.requests.get_mut(&id)?.deliver(Event::Reply(reply));
-            }
-            Output::Finished { id, result } => {
-                self.requests.remove(&id)?.deliver(Event::Finished(result));
-            }
-        }
-        Some(())
-    }
-}
-
-fn read_handshake<Reply: DeserializeOwned>(output: &mut impl io::Read) -> io::Result<()> {
-    match protocol::read::<Output<Reply>>(output)? {
-        Some(Output::Ready) => Ok(()),
-        Some(Output::StartupFailed(error)) => Err(io::Error::other(error)),
-        Some(_) => Err(io::Error::other(
-            "unexpected message before the worker was ready",
-        )),
-        None => Err(io::Error::other(
-            "worker exited before it was ready; restart the launcher if it was updated",
-        )),
-    }
-}
-
-fn wait_for_ready(handshake: Handshake) -> io::Result<()> {
-    handshake
-        .recv_timeout(START_TIMEOUT)
-        .map_err(|error| io::Error::other(format!("waiting for the worker: {error}")))?
 }

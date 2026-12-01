@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::num::NonZeroU8;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tokio::sync::mpsc::{self, Receiver, Sender, error::TrySendError};
 
@@ -59,6 +60,60 @@ pub enum FailureKind {
     Permanent,
     TimedOut,
     Panicked,
+}
+
+/// The bounded result of one callback attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallbackCompletion {
+    Completed,
+    Vetoed,
+    Cancelled,
+    Stopped,
+    Failed(FailureKind),
+}
+
+/// Timing and result for one pre-hook, handler or post-hook invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallbackObservation {
+    pub completion: CallbackCompletion,
+    pub elapsed: Duration,
+    pub attempt: Option<NonZeroU8>,
+    pub will_retry: bool,
+}
+
+/// A credential-free snapshot of the bus queues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueueStats {
+    pub queued: usize,
+    pub active_scopes: usize,
+}
+
+/// Receives bus-level observations without changing dispatch semantics.
+///
+/// Implementations must be fast and must not publish into this bus. A panic is
+/// isolated by the bus and cannot change an event's outcome.
+pub trait BusObserver: Send + Sync + 'static {
+    fn admitted(&self, _event: EventMetadata, _queue: QueueStats) {}
+
+    fn rejected(&self, _event: EventMetadata, _reason: PublishRejection) {}
+
+    fn dispatched(&self, _event: EventMetadata, _report: DispatchReport, _elapsed: Duration) {}
+
+    fn interrupted(&self, _event: EventMetadata) {}
+}
+
+/// Receives per-callback timing and outcomes for one registration.
+pub trait CallbackObserver: Send + Sync + 'static {
+    fn started(&self, _event: EventMetadata, _stage: CallbackStage, _callback: &'static str) {}
+
+    fn finished(
+        &self,
+        _event: EventMetadata,
+        _stage: CallbackStage,
+        _callback: &'static str,
+        _observation: CallbackObservation,
+    ) {
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

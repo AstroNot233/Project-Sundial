@@ -9,6 +9,7 @@ use axlauncher_event::{
     EventCategory, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
     LifecyclePhase, Reservation,
 };
+use axlauncher_observability::{TraceContext, metric};
 use uuid::Uuid;
 
 use crate::desktop::events::publish_reserved;
@@ -111,6 +112,7 @@ pub(super) struct Observation<'a> {
     initial: EventMetadata,
     terminal: Option<Reservation>,
     last_progress: Option<(Instant, Progress)>,
+    started: Instant,
     cancelled: bool,
     finished: bool,
 }
@@ -135,6 +137,7 @@ impl<'a> Observation<'a> {
         );
         let initial = *first.metadata();
         events.publish(first);
+        events.metrics().counter(metric::INSTALL_STARTED).inc();
         Self {
             events,
             purpose,
@@ -142,9 +145,18 @@ impl<'a> Observation<'a> {
             initial,
             terminal: Some(terminal),
             last_progress: None,
+            started: Instant::now(),
             cancelled: false,
             finished: false,
         }
+    }
+
+    pub(super) fn trace(&self) -> TraceContext {
+        TraceContext::from_parts(
+            self.initial.trace.trace_id,
+            self.initial.trace.span_id,
+            self.initial.trace.parent_span_id,
+        )
     }
 
     pub(super) fn started(&self) {
@@ -187,6 +199,17 @@ impl<'a> Observation<'a> {
         let Some(terminal) = self.terminal.take() else {
             return;
         };
+        let metrics = self.events.metrics();
+        metrics
+            .counter(match outcome {
+                InstallOutcome::Ready => metric::INSTALL_READY,
+                InstallOutcome::Failed => metric::INSTALL_FAILED,
+                InstallOutcome::Canceled => metric::INSTALL_CANCELLED,
+            })
+            .inc();
+        metrics
+            .histogram(metric::INSTALL_DURATION)
+            .observe(self.started.elapsed());
         let terminal_event = InstallTerminal {
             attempt: self.initial.scope,
             purpose: self.purpose,

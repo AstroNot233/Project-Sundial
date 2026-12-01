@@ -7,6 +7,7 @@ use std::path::Path;
 
 use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
 use axlauncher_install::prepare::Progress;
+use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
 use axlauncher_storage::DataDir;
@@ -169,6 +170,7 @@ impl InstallRequest {
             self.profile,
             self.retry,
         );
+        let _span = operation_span("install", observation.trace()).entered();
         let command = worker::Command::new(
             &self.data,
             self.target.0,
@@ -177,8 +179,15 @@ impl InstallRequest {
             java::install_snapshot(&self.data),
         );
         let cancellation = self.cancellation.clone();
+        let trace = observation.trace();
+        let trace = axlauncher_observability::TraceContext::from_parts(
+            trace.trace_id,
+            trace.span_id,
+            trace.parent_span_id,
+        );
         observation.started();
-        let installed = on_worker(worker::install(
+        let installed = on_worker(worker::install_traced(
+            Some(trace),
             &self.data,
             command,
             self.options.downloader(&self.data),

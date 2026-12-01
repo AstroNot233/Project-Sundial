@@ -1,8 +1,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
+use axlauncher_observability::{Metrics, metric};
 use axlauncher_storage::{DataDir, DataPath};
+use tracing::Instrument;
 
 use crate::instance_settings::{Edit, Reply};
 use crate::{Cancellation, Event, Image, Service, WorkerKind};
@@ -73,12 +76,23 @@ pub async fn validate(data: &DataDir, edit: &Edit, cancel: &Cancellation) -> Res
         .get()
         .ok_or("The embedded settings worker is unavailable.")?
         .for_data(data)?;
-    let mut request = worker.request(data, edit)?;
-    tokio::select! {
-        biased;
-        () = cancel.cancelled() => Err("The settings edit was cancelled.".into()),
-        reply = receive(async || request.next().await) => reply,
+    let started = Instant::now();
+    let metrics = Metrics::global();
+    let span = tracing::info_span!("worker.settings.validate");
+    let result = async {
+        let mut request = worker.request(data, edit)?;
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err("The settings edit was cancelled.".into()),
+            reply = receive(async || request.next().await) => reply,
+        }
     }
+    .instrument(span)
+    .await;
+    metrics
+        .histogram(metric::WORKER_REQUEST_DURATION)
+        .observe(started.elapsed());
+    result
 }
 
 async fn receive(mut next: impl AsyncFnMut() -> Option<Event<Reply>>) -> Result<Reply, String> {

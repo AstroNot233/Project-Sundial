@@ -22,13 +22,15 @@ fn scan_and_candidate_frames_preserve_native_paths() {
     let input = protocol::encode(&Input::Request {
         id: 4,
         command: Command::Scan,
+        trace: None,
     })
     .unwrap();
     assert!(matches!(
         protocol::read::<Input<Command>>(&mut input.as_slice()).unwrap(),
         Some(Input::Request {
             id: 4,
-            command: Command::Scan
+            command: Command::Scan,
+            ..
         })
     ));
 
@@ -36,9 +38,10 @@ fn scan_and_candidate_frames_preserve_native_paths() {
     let output = protocol::encode(&Output::Event {
         id: 4,
         reply: Candidate::new(path.clone()),
+        trace: None,
     })
     .unwrap();
-    let Some(Output::Event { id: 4, reply }) =
+    let Some(Output::Event { id: 4, reply, .. }) =
         protocol::read::<Output<Candidate>>(&mut output.as_slice()).unwrap()
     else {
         panic!("expected a candidate frame");

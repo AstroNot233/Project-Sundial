@@ -63,6 +63,7 @@ pub(crate) struct Startup {
 }
 
 pub use axlauncher_core::WorkerImages;
+pub use axlauncher_core::observability;
 
 impl Startup {
     fn load(lifecycle: &mut DesktopLifecycle) -> Self {
@@ -120,6 +121,9 @@ fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {
 ///
 /// A platform shell calls this after ruling out worker mode.
 pub fn run(images: WorkerImages) -> Result<(), DesktopEventStartupError> {
+    if let Err(error) = observability::init_from_environment() {
+        eprintln!("Could not initialize logging: {error}");
+    }
     images.configure();
     let mut desktop = DesktopLifecycle::start()?;
     let startup = Startup::load(&mut desktop);
