@@ -26,7 +26,9 @@ let
   manifest = lib.importTOML ../Cargo.toml;
   smokeWorker = ''
     smoke_worker() {
-      if printf '\012\000\000\000"Shutdown"' | "$1" --axlauncher-worker "$2" "$3" > worker-ready.frame &&
+      if printf '\012\000\000\000"Shutdown"' |
+          AXLAUNCHER_LOG_FILE=off AXLAUNCHER_LOG_DIR="$PWD/worker-logs" \
+            "$1" --axlauncher-worker "$2" "$3" > worker-ready.frame &&
           printf '\007\000\000\000"Ready"' | cmp - worker-ready.frame; then
         return 0
       fi
