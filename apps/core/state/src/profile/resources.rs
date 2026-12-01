@@ -247,7 +247,10 @@ fn toggle_base_path(kind: ResourceKind, path: &str) -> Option<&str> {
         ResourceKind::Schematic => &["litematic", "schematic", "schem", "nbt"],
         ResourceKind::World | ResourceKind::Screenshot => return None,
     };
-    let base_path = path.trim_end_matches(DISABLED_SUFFIX);
+    let base_path = match kind {
+        ResourceKind::Mod => path.strip_suffix(DISABLED_SUFFIX).unwrap_or(path),
+        _ => path.trim_end_matches(DISABLED_SUFFIX),
+    };
     let base_name = base_path.rsplit('/').next()?;
     has_extension(base_name, extensions).then_some(base_path)
 }

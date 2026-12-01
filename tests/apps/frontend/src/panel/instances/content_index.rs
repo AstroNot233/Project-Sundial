@@ -142,7 +142,19 @@ fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentI
         revision: 1,
     };
     let generation = panel.revision.request(1, false).unwrap();
+    panel.apply_list(
+        generation,
+        Err(axlauncher_core::desktop::content::ContentError::Runtime),
+        cx,
+    );
+    let stale = ContentList {
+        revision: 0,
+        ..list.clone()
+    };
+    panel.apply_list(generation, Ok(stale), cx);
+    assert!(matches!(panel.error, Some(PanelError::List)));
     panel.apply_list(generation, Ok(list), cx);
+    assert!(panel.error.is_none());
     assert_eq!(panel.selected.len(), 1);
     assert!(panel.selected.contains("mods/example-1.jar"));
     panel.files_busy = true;

@@ -121,6 +121,10 @@ impl ContentIndexDebug {
     ) {
         match result {
             Ok(list) if self.revision.apply(generation, &list) => {
+                self.error = self
+                    .error
+                    .take()
+                    .filter(|error| !matches!(error, PanelError::List));
                 self.selected.prune(&list.entries);
                 self.entries = list.entries.into();
             }

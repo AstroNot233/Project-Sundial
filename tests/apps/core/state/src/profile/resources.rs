@@ -221,10 +221,7 @@ fn toggle_counterparts_keep_the_directory_and_extension_spelling() {
     }
     assert_eq!(
         toggle_state(ResourceKind::Mod, "mods/One.JAR.disabled.disabled"),
-        Some(ToggleState {
-            enabled: false,
-            counterpart: "mods/One.JAR".to_owned()
-        }),
+        None,
     );
     assert_eq!(
         toggle_state(ResourceKind::Mod, "mods/notes.txt.disabled"),
