@@ -13,6 +13,7 @@ use crate::{
 
 use super::{DownloadSource, primary_file};
 
+#[derive(Clone)]
 pub struct PublishedVersion {
     pub record: VersionRecord,
     pub file_name: String,
@@ -114,6 +115,10 @@ fn missing(versions: &BTreeSet<VersionRef>, platform: Platform) -> Published {
 impl PublishedVersion {
     pub fn belongs_to(&self, project: &ProjectRef) -> bool {
         &self.record.project == project
+    }
+
+    pub fn origins(&self) -> Option<axlauncher_download_spi::PackOrigins> {
+        Some(self.download.as_ref()?.origins)
     }
 }
 

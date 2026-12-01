@@ -1,0 +1,221 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use axlauncher_content_index::{Cache, ContentIndex};
+use axlauncher_download_spi::{FileDownloader, PackOrigins};
+use axlauncher_instance_content::operations::PublishedVersion;
+use axlauncher_storage::DataDir;
+use futures::{StreamExt, stream};
+
+use crate::desktop::content::{
+    ContentEntry, ContentError, SwitchOutcome, UpdateState, UpgradeItem, UpgradeReport, VersionRef,
+    adapters::on_remote,
+};
+use crate::desktop::downloads::for_pack;
+
+use super::{
+    ContentInstance, ContentOperation, ContentOperationKind, ContentSelection, DesktopContent,
+    OperationError, OperationOutcome,
+    switch::{Installed, StagedSwitch, fetch_versions, operation_error, stage_download},
+};
+
+const DOWNLOAD_CONCURRENCY: usize = 4;
+
+impl DesktopContent {
+    pub fn upgrade(
+        &self,
+        instance: &ContentInstance,
+        items: Vec<ContentSelection>,
+    ) -> Result<ContentOperation<UpgradeReport>, OperationError> {
+        self.operate(
+            instance,
+            ContentOperationKind::Upgrade,
+            move |content, instance| content.run_upgrade(instance, items),
+        )
+    }
+
+    async fn run_upgrade(
+        self,
+        instance: ContentInstance,
+        items: Vec<ContentSelection>,
+    ) -> Result<(UpgradeReport, OperationOutcome), OperationError> {
+        let listed = self.list(&instance).await.map_err(operation_error)?;
+        let data = self.data.clone();
+        let remote_instance = instance.clone();
+        let staged = on_remote(move || prepare(data, remote_instance, items, listed.entries))
+            .await
+            .map_err(operation_error)?;
+        tokio::task::spawn_blocking(move || self.commit_upgrade(&instance, staged))
+            .await
+            .map_err(|_| OperationError::Runtime)
+    }
+
+    fn commit_upgrade(
+        &self,
+        instance: &ContentInstance,
+        staged: Vec<StagedItem>,
+    ) -> (UpgradeReport, OperationOutcome) {
+        let mut required = BTreeSet::new();
+        let mut succeeded = 0;
+        let mut items = Vec::with_capacity(staged.len());
+        for item in staged {
+            let outcome = self.commit_upgrade_item(instance, item.result, &mut required);
+            succeeded += usize::from(matches!(outcome, SwitchOutcome::Replaced(_)));
+            items.push(UpgradeItem {
+                relative_path: item.path,
+                outcome,
+            });
+        }
+        let failed = items.len() - succeeded;
+        (
+            UpgradeReport {
+                items,
+                missing_required: required.into_iter().collect(),
+            },
+            OperationOutcome::Completed { succeeded, failed },
+        )
+    }
+
+    fn commit_upgrade_item(
+        &self,
+        instance: &ContentInstance,
+        item: Result<StagedSwitch, SwitchOutcome>,
+        required: &mut BTreeSet<super::super::ProjectRef>,
+    ) -> SwitchOutcome {
+        match item {
+            Ok(staged) => {
+                let report = self.commit_switch(instance, staged);
+                required.extend(report.missing_required);
+                report.outcome
+            }
+            Err(outcome) => outcome,
+        }
+    }
+}
+
+struct SelectedItem {
+    path: String,
+    plan: Result<(Installed, VersionRef), SwitchOutcome>,
+}
+
+struct StagedItem {
+    path: String,
+    result: Result<StagedSwitch, SwitchOutcome>,
+}
+
+async fn prepare(
+    data: DataDir,
+    instance: ContentInstance,
+    items: Vec<ContentSelection>,
+    entries: Vec<ContentEntry>,
+) -> Result<Vec<StagedItem>, ContentError> {
+    super::super::listing::read_profile(&instance)?;
+    let cache = Cache::read(instance.directory())?;
+    let index = ContentIndex::new(&data);
+    let entries_by_path: BTreeMap<_, _> = entries
+        .iter()
+        .map(|entry| (entry.relative_path.as_str(), entry))
+        .collect();
+    let selected: Vec<_> = items
+        .into_iter()
+        .map(|selection| SelectedItem {
+            path: selection.relative_path.clone(),
+            plan: select_upgrade(&index, &cache, &entries_by_path, selection),
+        })
+        .collect();
+    let references: Vec<_> = selected
+        .iter()
+        .filter_map(|item| Some(item.plan.as_ref().ok()?.1.clone()))
+        .collect();
+    let versions = fetch_versions(&data, &references).await?;
+    let modern = for_pack(data.clone(), PackOrigins::Modrinth);
+    let forge = for_pack(data.clone(), PackOrigins::CurseForge);
+    let _lease = modern.hold();
+    Ok(stage_batch(
+        &data,
+        &instance,
+        &entries,
+        selected,
+        &versions,
+        [&modern, &forge],
+    )
+    .await)
+}
+
+fn select_upgrade(
+    index: &ContentIndex,
+    cache: &Cache,
+    entries: &BTreeMap<&str, &ContentEntry>,
+    selection: ContentSelection,
+) -> Result<(Installed, VersionRef), SwitchOutcome> {
+    let entry = entries
+        .get(selection.relative_path.as_str())
+        .ok_or(SwitchOutcome::Changed)?;
+    let UpdateState::Available { version, .. } = entry.catalog_details().update else {
+        return Err(SwitchOutcome::Changed);
+    };
+    let installed = Installed::from_cache(index, cache, selection)?;
+    Ok((installed, version.reference.clone()))
+}
+
+async fn stage_batch(
+    data: &DataDir,
+    instance: &ContentInstance,
+    entries: &[ContentEntry],
+    selections: Vec<SelectedItem>,
+    versions: &BTreeMap<VersionRef, Result<PublishedVersion, String>>,
+    downloaders: [&impl FileDownloader; 2],
+) -> Vec<StagedItem> {
+    let jobs = stream::iter(selections.into_iter().enumerate()).map(|(index, item)| async move {
+        let result = stage_one(data, instance, entries, item.plan, versions, downloaders).await;
+        (
+            index,
+            StagedItem {
+                path: item.path,
+                result,
+            },
+        )
+    });
+    let mut staged = jobs
+        .buffer_unordered(DOWNLOAD_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+    staged.sort_unstable_by_key(|(index, _)| *index);
+    staged.into_iter().map(|(_, item)| item).collect()
+}
+
+async fn stage_one(
+    data: &DataDir,
+    instance: &ContentInstance,
+    entries: &[ContentEntry],
+    plan: Result<(Installed, VersionRef), SwitchOutcome>,
+    versions: &BTreeMap<VersionRef, Result<PublishedVersion, String>>,
+    [modern, forge]: [&impl FileDownloader; 2],
+) -> Result<StagedSwitch, SwitchOutcome> {
+    let (installed, reference) = plan?;
+    let published = versions
+        .get(&reference)
+        .ok_or(SwitchOutcome::Changed)?
+        .as_ref()
+        .map_err(|error| SwitchOutcome::Failed(error.clone()))?;
+    let downloader = match published.origins() {
+        Some(PackOrigins::Modrinth) => modern,
+        Some(PackOrigins::CurseForge) => forge,
+        _ => return Err(SwitchOutcome::ManualOnly),
+    };
+    stage_download(
+        data,
+        instance,
+        installed,
+        published.clone(),
+        entries,
+        downloader,
+    )
+    .await
+}
+
+#[cfg(test)]
+#[path = "../../../../../../../tests/apps/core/src/desktop/events/content/operations/upgrade.rs"]
+mod tests;

@@ -96,7 +96,11 @@ impl DesktopContent {
         Ok((report, terminal))
     }
 
-    fn commit_switch(&self, instance: &ContentInstance, staged: StagedSwitch) -> SwitchReport {
+    pub(super) fn commit_switch(
+        &self,
+        instance: &ContentInstance,
+        staged: StagedSwitch,
+    ) -> SwitchReport {
         let _hold = match self.tasks.hold_mutation(instance.directory()) {
             Ok(hold) => hold,
             Err(OperationError::Running) => return SwitchReport::failed(SwitchOutcome::InUse),
@@ -122,14 +126,14 @@ impl DesktopContent {
     }
 }
 
-fn operation_error(error: ContentError) -> OperationError {
+pub(super) fn operation_error(error: ContentError) -> OperationError {
     match error {
         ContentError::InstanceChanged => OperationError::InstanceChanged,
         _ => OperationError::Runtime,
     }
 }
 
-struct Installed {
+pub(super) struct Installed {
     project: ProjectRef,
     file_name: Option<String>,
     selection: ContentSelection,
@@ -137,7 +141,7 @@ struct Installed {
 }
 
 impl Installed {
-    fn from_cache(
+    pub(super) fn from_cache(
         index: &ContentIndex,
         cache: &Cache,
         selection: ContentSelection,
@@ -159,7 +163,7 @@ impl Installed {
     }
 }
 
-struct StagedSwitch {
+pub(super) struct StagedSwitch {
     _directory: profile::ContentStage,
     path: PathBuf,
     stamp: ContentFileStamp,
@@ -191,10 +195,10 @@ async fn stage_switch(
         Ok(published) => published,
         Err(outcome) => return Ok(Err(outcome)),
     };
-    let Some(source) = published.download.as_ref() else {
+    let Some(origins) = published.origins() else {
         return Ok(Err(SwitchOutcome::ManualOnly));
     };
-    let downloader = for_pack(data.clone(), source.origins);
+    let downloader = for_pack(data.clone(), origins);
     let _lease = downloader.hold();
     Ok(stage_download(
         &data,
@@ -207,25 +211,29 @@ async fn stage_switch(
     .await)
 }
 
-async fn fetch_versions(
+pub(super) async fn fetch_versions(
     data: &DataDir,
     versions: &[VersionRef],
 ) -> Result<BTreeMap<VersionRef, Result<PublishedVersion, String>>, ContentError> {
     let references: BTreeSet<_> = versions.iter().cloned().collect();
-    let modern = if references
+    let modern = references
         .iter()
         .any(|version| version.platform() == Some(Platform::Modrinth))
-    {
-        Some(
-            DesktopModrinth::new(data.clone())
-                .map_err(|error| ContentError::Catalog(error.to_string()))?,
-        )
-    } else {
-        None
-    };
-    let _lease = modern.as_ref().map(DesktopModrinth::hold);
-    let port = modern.as_ref().map(ModrinthPort);
-    Ok(published_versions(port.as_ref(), &DesktopCurseForge, &references).await)
+        .then(|| DesktopModrinth::new(data.clone()))
+        .transpose();
+    let client = modern.as_ref().ok().and_then(Option::as_ref);
+    let _lease = client.map(DesktopModrinth::hold);
+    let port = client.map(ModrinthPort);
+    let mut result = published_versions(port.as_ref(), &DesktopCurseForge, &references).await;
+    if let Err(error) = &modern {
+        for (_, value) in result
+            .iter_mut()
+            .filter(|(reference, _)| reference.platform() == Some(Platform::Modrinth))
+        {
+            *value = Err(error.to_string());
+        }
+    }
+    Ok(result)
 }
 
 fn published_for(
@@ -238,7 +246,7 @@ fn published_for(
         .map_err(SwitchOutcome::Failed)
 }
 
-async fn stage_download(
+pub(super) async fn stage_download(
     data: &DataDir,
     instance: &ContentInstance,
     installed: Installed,

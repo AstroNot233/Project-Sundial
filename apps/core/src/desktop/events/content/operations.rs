@@ -19,6 +19,7 @@ use super::{
 
 mod remove;
 mod switch;
+mod upgrade;
 pub use axlauncher_state::profile::{BackupOutcome, ContentRemoval, RemovedContent};
 pub use remove::{RemovalItem, RemovalOutcome, RemovalReport};
 

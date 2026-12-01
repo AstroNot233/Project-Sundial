@@ -161,6 +161,18 @@ pub enum SwitchOutcome {
     Failed(String),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct UpgradeItem {
+    pub relative_path: String,
+    pub outcome: SwitchOutcome,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct UpgradeReport {
+    pub items: Vec<UpgradeItem>,
+    pub missing_required: Vec<ProjectRef>,
+}
+
 /// Instance content operations bound to the active profile root.
 #[derive(Clone)]
 pub struct DesktopContent {
