@@ -40,6 +40,109 @@ echoes them on every `Event` and `Finished` frame, so host-side logs can join a
 worker reply to the event that started it. Worker payloads and error strings
 never enter a trace field.
 
+## File Logging
+
+`axlauncher_observability::file_sink` is a built-in thin file sink. It does not
+use `tracing-appender` or a third-party rolling-file crate. A dedicated
+`std::thread` consumes a bounded `sync_channel` with `try_send`; the tracing
+callback never blocks on disk I/O.
+
+Files live under `DataDir::path(DataPath::Logs)`:
+
+```text
+<data_dir>/logs/<module>/main-YYYY-MM-DD.log
+<data_dir>/logs/<module>/worker-<kind>-YYYY-MM-DD.log
+```
+
+Each module directory is created lazily on its first record. Files are flat:
+no `YYYY/MM` nesting, no rename-based rotation, no archive directory and no
+compression. A date change closes that module's previous handle and opens the
+new local date directly, so a restart appends to the existing day file.
+
+`ModuleRouting::ByTarget` maps desktop events with `route_module`. The
+allowlist and routing table are:
+
+| Module | Targets |
+| --- | --- |
+| `app` | `axlauncher_core`, `axlauncher_domain`, `axlauncher_spi`, `axlauncher_observability`, `axlauncher_telemetry`, `axlauncher_scheduler`, platform crates, `axlauncher_mmc_convert`, and the fallback for third-party or unknown targets |
+| `ui` | `axlauncher_ui`, `axlauncher_frontend`, `axlauncher_content_render` |
+| `event` | `axlauncher_event` |
+| `storage` | `axlauncher_storage`, `axlauncher_storage_layout`, `axlauncher_state` |
+| `accounts` | `axlauncher_accounts` |
+| `downloads` | `axlauncher_download_engine`, `axlauncher_download_spi` |
+| `install` | `axlauncher_install`, `axlauncher_install_runtime`, `axlauncher_loader`, `axlauncher_mc_version`, `axlauncher_modpack` |
+| `launch` | `axlauncher_launch` |
+| `java` | `axlauncher_java_discovery` |
+| `settings` | `axlauncher_instance_settings` |
+| `content` | `axlauncher_content`, `axlauncher_content_catalog`, `axlauncher_mod_metadata`, `axlauncher_resources`, `axlauncher_modrinth` |
+| `network` | `axlauncher_network`, `axlauncher_network_spi` |
+| `worker` | `axlauncher_worker` |
+
+`ModuleRouting::Fixed` sends every record of a worker process to one validated
+module as `worker-<kind>-YYYY-MM-DD.log`, so a worker never shares a file with
+the desktop process.
+
+The daily date comes from the record timestamp in the system-local zone.
+`jiff::TimeZone::try_system()` supplies the zone; if it is unavailable, the
+sink warns once on stderr and uses UTC. `LogTimeZone::Utc` is available for
+deterministic or explicitly UTC deployments.
+
+### Retention and safety
+
+The cleaner accepts a logs root as a path and has no storage-layout
+dependency. `RetentionPolicy::default()` keeps **7 days**: `max_age` is
+`Some(7 days)`, while `max_files`, `max_bytes` and compression are `None` or
+absent. The optional per-`(module, prefix)` file cap and total byte cap are
+implemented; the byte cap deletes oldest first and keeps at least the newest
+file. Sweeps run at startup, every 30 minutes, and after a date rollover.
+
+Every sweep enforces these invariants:
+
+- It scans only the 13 allowlisted one-level module directories and never
+  recurses into nested directories.
+- It rejects symlinks, junctions and Windows reparse points on the root, each
+  module directory and each file entry.
+- It deletes only `main-YYYY-MM-DD.log` or
+  `worker-[a-z0-9_-]+-YYYY-MM-DD.log` names whose date is a real calendar
+  date. User files and lookalike names are preserved.
+- It skips canonicalized paths of files currently open by the writer,
+  including case-folded Windows and macOS comparisons.
+- It skips future modification times and files modified within the last
+  10 minutes, and scans at most 1000 entries per module directory per sweep.
+- A locked or denied deletion is skipped and counted; no sweep error is
+  reported through `tracing`, so logging cannot recurse.
+
+### Configuration and lifecycle
+
+`FileSinkConfig` carries the logs root, routing mode, process identity,
+format, time zone, file level, queue capacity and retention policy. Helper
+constructors parse `AXLAUNCHER_LOG_FILE` (boolean toggle, default `true`) and
+`AXLAUNCHER_LOG_FILE_LEVEL` (default `INFO`). `AXLAUNCHER_LOG` still sets the
+global `EnvFilter` ceiling; the file level can only narrow it.
+
+`logs::set_level()` replaces the console `EnvFilter` through
+`tracing_subscriber::reload`. `FileSinkHandle::set_file_level()` and
+`logs::set_file_level()` update the file-only `AtomicU8` without rebuilding
+the subscriber. Phase 1 keeps `LogOutput::Stderr` as the default, so
+`init_from_environment()` and the existing platform entry points are
+unchanged; file logging is wired in Phase 2.
+
+`FileSinkHandle::flush(timeout)` drains records queued before the call.
+`shutdown(timeout)` is idempotent, flushes pending throttled summaries, closes
+files, and joins the writer and cleaner; dropping the last handle repeats the
+shutdown with a bounded default. A timed-out shutdown reports `timed_out`
+instead of blocking process exit. A hard kill, `abort` or power loss can still
+lose the tail of a record because the sink does not `fsync` every line.
+
+Identical `(module, target, level, message)` bursts within one second emit the
+first record plus a suppressed-count summary. The queue is bounded
+(default 4096); a full queue increments `dropped_queue_full`, and I/O failures
+increment `dropped_io`. Writer panics are caught per command behind a `dead`
+flag, and internal errors go to stderr at most once rather than through
+`tracing`. JSON lines always include `timestamp`, `level`, `target`, `module`,
+`process`, `pid`, `message`, `fields` and span/trace fields. Text lines are
+ANSI-free and order fields deterministically.
+
 ## Metrics
 
 `Metrics::global()` is the desktop process registry. Tests create isolated

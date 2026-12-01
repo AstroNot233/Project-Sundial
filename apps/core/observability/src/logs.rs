@@ -2,16 +2,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
+use tracing::level_filters::LevelFilter;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt as tracing_fmt;
 use tracing_subscriber::prelude::*;
+use tracing_subscriber::registry::Registry;
+use tracing_subscriber::reload;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogFormat {
-    Text,
-    Json,
+use crate::file_sink::{
+    DEFAULT_FLUSH_TIMEOUT, DEFAULT_SHUTDOWN_TIMEOUT, FileSinkConfig, FileSinkHandle, FileSinkLayer,
+    ShutdownReport,
+};
+pub use crate::log_format::LogFormat;
+
+/// Where the installed subscriber writes its events.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum LogOutput {
+    #[default]
+    Stderr,
+    File(FileSinkConfig),
+    StderrAndFile(FileSinkConfig),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +31,7 @@ pub struct LogConfig {
     pub filter: String,
     pub format: LogFormat,
     pub ansi: bool,
+    pub output: LogOutput,
 }
 
 impl LogConfig {
@@ -30,6 +43,7 @@ impl LogConfig {
                 .unwrap_or_else(|_| "info,axlauncher=debug".to_owned()),
             format: format_from_environment(),
             ansi: std::env::var_os("NO_COLOR").is_none(),
+            output: LogOutput::Stderr,
         }
     }
 
@@ -40,6 +54,7 @@ impl LogConfig {
                 .unwrap_or_else(|_| "warn,axlauncher=info".to_owned()),
             format: format_from_environment(),
             ansi: false,
+            output: LogOutput::Stderr,
         }
     }
 
@@ -56,6 +71,12 @@ impl LogConfig {
             config.format = parse_format(&format);
         }
         config
+    }
+
+    /// Keeps stderr output and adds the file sink described by `config`.
+    pub fn with_file_sink(mut self, config: FileSinkConfig) -> Self {
+        self.output = LogOutput::StderrAndFile(config);
+        self
     }
 }
 
@@ -84,12 +105,17 @@ impl fmt::Display for LogInitError {
 
 impl std::error::Error for LogInitError {}
 
-static INIT: OnceLock<Result<(), String>> = OnceLock::new();
+struct InstalledLogging {
+    reload: reload::Handle<EnvFilter, Registry>,
+    file: Mutex<Option<FileSinkHandle>>,
+}
+
+static INIT: OnceLock<Result<InstalledLogging, String>> = OnceLock::new();
 
 /// Installs the process-wide subscriber once.
 pub fn init(config: LogConfig) -> Result<(), LogInitError> {
     match INIT.get_or_init(|| install(config)) {
-        Ok(()) => Ok(()),
+        Ok(_) => Ok(()),
         Err(error) => Err(LogInitError(error.clone())),
     }
 }
@@ -98,25 +124,145 @@ pub fn init_from_environment() -> Result<(), LogInitError> {
     init(LogConfig::from_environment())
 }
 
-fn install(config: LogConfig) -> Result<(), String> {
+fn install(config: LogConfig) -> Result<InstalledLogging, String> {
     let filter = EnvFilter::try_new(&config.filter).unwrap_or_else(|_| EnvFilter::new("warn"));
-    let layer = tracing_fmt::layer()
-        .with_ansi(config.ansi)
-        .with_writer(std::io::stderr);
+    let (reload_layer, reload_handle) = reload::Layer::<EnvFilter, Registry>::new(filter);
+    let (file_layer, file_handle) = build_file_layer(&config.output)?;
+    let uses_stderr = !matches!(config.output, LogOutput::File(_));
     let result = match config.format {
-        LogFormat::Json => tracing_subscriber::registry()
-            .with(filter)
-            .with(layer.json())
-            .try_init(),
-        LogFormat::Text => tracing_subscriber::registry()
-            .with(filter)
-            .with(layer)
-            .try_init(),
+        LogFormat::Text => {
+            let console = uses_stderr.then(|| {
+                tracing_fmt::layer()
+                    .with_ansi(config.ansi)
+                    .with_writer(std::io::stderr)
+            });
+            tracing_subscriber::registry()
+                .with(reload_layer)
+                .with(console)
+                .with(file_layer)
+                .try_init()
+        }
+        LogFormat::Json => {
+            let console = uses_stderr.then(|| {
+                tracing_fmt::layer()
+                    .with_ansi(config.ansi)
+                    .with_writer(std::io::stderr)
+                    .json()
+            });
+            tracing_subscriber::registry()
+                .with(reload_layer)
+                .with(console)
+                .with(file_layer)
+                .try_init()
+        }
     };
     match result {
-        Ok(()) => Ok(()),
-        Err(error) if error.to_string().contains("already") => Ok(()),
-        Err(error) => Err(error.to_string()),
+        Ok(()) => Ok(InstalledLogging {
+            reload: reload_handle,
+            file: Mutex::new(file_handle),
+        }),
+        Err(error) => {
+            let already_installed = error.to_string().contains("already");
+            shutdown_file(file_handle);
+            if already_installed {
+                Ok(InstalledLogging {
+                    reload: reload_handle,
+                    file: Mutex::new(None),
+                })
+            } else {
+                Err(error.to_string())
+            }
+        }
+    }
+}
+
+fn build_file_layer(
+    output: &LogOutput,
+) -> Result<(Option<FileSinkLayer>, Option<FileSinkHandle>), String> {
+    let sink = match output {
+        LogOutput::Stderr => return Ok((None, None)),
+        LogOutput::File(sink) | LogOutput::StderrAndFile(sink) => sink,
+    };
+    let (layer, handle) =
+        crate::file_sink::layer(sink.clone()).map_err(|error| error.to_string())?;
+    Ok((Some(layer), Some(handle)))
+}
+
+fn shutdown_file(handle: Option<FileSinkHandle>) {
+    if let Some(handle) = handle {
+        handle.shutdown(DEFAULT_SHUTDOWN_TIMEOUT);
+    }
+}
+
+/// Replaces the console `EnvFilter`. An invalid expression keeps the old one.
+pub fn set_level(filter: &str) -> Result<(), LogInitError> {
+    let installed = match INIT.get() {
+        Some(Ok(installed)) => installed,
+        Some(Err(error)) => return Err(LogInitError(error.clone())),
+        None => return Err(LogInitError("logging is not initialized".to_owned())),
+    };
+    apply_filter(&installed.reload, filter)
+}
+
+fn apply_filter(
+    handle: &reload::Handle<EnvFilter, Registry>,
+    filter: &str,
+) -> Result<(), LogInitError> {
+    let parsed = EnvFilter::try_new(filter)
+        .map_err(|error| LogInitError(format!("invalid log filter: {error}")))?;
+    handle
+        .modify(|current| *current = parsed)
+        .map_err(|error| LogInitError(error.to_string()))
+}
+
+/// Changes the file-only level. Returns false when no file sink is installed.
+pub fn set_file_level(level: LevelFilter) -> bool {
+    let Some(logging) = installed() else {
+        return false;
+    };
+    let guard = logging
+        .file
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.as_ref() {
+        Some(handle) => {
+            handle.set_file_level(level);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Flushes records already queued for the file sink.
+pub fn flush() -> bool {
+    let Some(logging) = installed() else {
+        return false;
+    };
+    let guard = logging
+        .file
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.as_ref() {
+        Some(handle) => handle.flush(DEFAULT_FLUSH_TIMEOUT),
+        None => true,
+    }
+}
+
+/// Stops the file sink once and returns its final report.
+pub fn shutdown() -> Option<ShutdownReport> {
+    let logging = installed()?;
+    let handle = logging
+        .file
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()?;
+    Some(handle.shutdown(DEFAULT_SHUTDOWN_TIMEOUT))
+}
+
+fn installed() -> Option<&'static InstalledLogging> {
+    match INIT.get() {
+        Some(Ok(installed)) => Some(installed),
+        _ => None,
     }
 }
 

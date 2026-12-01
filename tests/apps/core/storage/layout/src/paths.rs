@@ -15,6 +15,7 @@ fn platform_defaults_keep_data_cache_and_temporary_roots_separate() {
     .unwrap();
 
     assert_eq!(paths.path(DataPath::Root), data.join("AXLauncher"));
+    assert_eq!(paths.path(DataPath::Logs), data.join("AXLauncher/logs"));
     assert_eq!(
         paths.path(DataPath::Profiles),
         data.join("AXLauncher/profiles")
@@ -37,6 +38,7 @@ fn an_environment_override_isolates_all_roots_without_using_platform_defaults() 
 
     assert_eq!(paths.path(DataPath::Root), path);
     assert_eq!(paths.path(DataPath::Cache), path.join("caches"));
+    assert_eq!(paths.path(DataPath::Logs), path.join("logs"));
     assert_eq!(paths.path(DataPath::Profiles), path.join("profiles"));
     assert_eq!(paths.path(DataPath::Temp), path.join("tmp"));
 }
@@ -81,6 +83,7 @@ fn session_overrides_do_not_change_snapshots_already_held_by_workers() {
     for location in [
         DataPath::Root,
         DataPath::Cache,
+        DataPath::Logs,
         DataPath::Profiles,
         DataPath::Temp,
         DataPath::JavaVersions,

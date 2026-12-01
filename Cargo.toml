@@ -150,6 +150,7 @@ axlauncher_storage_layout = { path = "apps/core/storage/layout" }
 axlauncher_telemetry = { path = "apps/core/telemetry" }
 axlauncher_ui = { path = "apps/ui" }
 axlauncher_worker = { path = "apps/core/lib" }
+jiff = { version = "=1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 sysinfo = { version = "0.40.4", default-features = false }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde-well-known"] }

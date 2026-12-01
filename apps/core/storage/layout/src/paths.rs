@@ -52,6 +52,7 @@ pub enum Directory {
 pub enum DataPath {
     Root,
     Cache,
+    Logs,
     Profiles,
     Temp,
     JavaVersions,
@@ -98,6 +99,7 @@ struct Overrides {
 struct ResolvedPaths {
     data: PathBuf,
     caches: PathBuf,
+    logs: PathBuf,
     instances: PathBuf,
     temp: PathBuf,
     game: GameDir,
@@ -128,6 +130,7 @@ impl ResolvedPaths {
         let game = GameDir::shared(data.join("meta"), caches.join("minecraft-natives"));
         Self {
             java_versions: data.join("java"),
+            logs: data.join("logs"),
             download_debug_file: caches.join("download-debug.bin"),
             auth_agent: game.root().join("authlib-injector-1.2.8.jar"),
             data,
@@ -209,6 +212,7 @@ impl DataDir {
         match location {
             DataPath::Root => &paths.data,
             DataPath::Cache => &paths.caches,
+            DataPath::Logs => &paths.logs,
             DataPath::Profiles => &paths.instances,
             DataPath::Temp => &paths.temp,
             DataPath::JavaVersions => &paths.java_versions,
