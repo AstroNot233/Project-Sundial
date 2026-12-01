@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -52,7 +52,14 @@ struct SinkShared {
     cleaner: Mutex<Option<CleanerHandle>>,
     counters: Arc<SinkCounters>,
     level: Arc<AtomicU8>,
-    report: Mutex<Option<ShutdownReport>>,
+    shutdown: Mutex<ShutdownState>,
+    shutdown_complete: Condvar,
+}
+
+#[derive(Default)]
+struct ShutdownState {
+    report: Option<ShutdownReport>,
+    running: bool,
 }
 
 /// The process-side control for one file sink.
@@ -70,7 +77,8 @@ impl FileSinkHandle {
                 cleaner: Mutex::new(Some(parts.cleaner)),
                 counters: parts.counters,
                 level: parts.level,
-                report: Mutex::new(None),
+                shutdown: Mutex::new(ShutdownState::default()),
+                shutdown_complete: Condvar::new(),
             }),
         }
     }
@@ -99,9 +107,10 @@ impl FileSinkHandle {
 impl SinkShared {
     fn flush(&self, timeout: Duration) -> bool {
         if self
-            .report
+            .shutdown
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .report
             .is_some()
         {
             return false;
@@ -123,14 +132,39 @@ impl SinkShared {
     }
 
     fn shutdown(&self, timeout: Duration) -> ShutdownReport {
-        if let Some(report) = self
-            .report
+        let mut state = self
+            .shutdown
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(report) = &state.report {
             return report.clone();
         }
+        if state.running {
+            let (state, _) = self
+                .shutdown_complete
+                .wait_timeout_while(state, timeout, |state| state.report.is_none())
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            return state.report.clone().unwrap_or(ShutdownReport {
+                stats: stats(&self.counters),
+                timed_out: true,
+                writer_joined: false,
+                cleaner_joined: false,
+            });
+        }
+        state.running = true;
+        drop(state);
+        let report = self.perform_shutdown(timeout);
+        let mut state = self
+            .shutdown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.report = Some(report.clone());
+        state.running = false;
+        self.shutdown_complete.notify_all();
+        report
+    }
+
+    fn perform_shutdown(&self, timeout: Duration) -> ShutdownReport {
         let deadline = Instant::now() + timeout;
         let mut timed_out = false;
         let sender = self
@@ -145,17 +179,12 @@ impl SinkShared {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         let cleaner_joined = stop_cleaner(cleaner, deadline, &mut timed_out);
-        let report = ShutdownReport {
+        ShutdownReport {
             stats: stats(&self.counters),
             timed_out,
             writer_joined,
             cleaner_joined,
-        };
-        *self
-            .report
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(report.clone());
-        report
+        }
     }
 
     fn join_writer(&self, acknowledged: bool) -> bool {

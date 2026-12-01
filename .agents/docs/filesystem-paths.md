@@ -93,7 +93,8 @@ native ID cannot claim an already-bound installation namespace.
 - File logging keeps flat daily files inside one-level functional module
   directories below `DataPath::Logs`, for example
   `logs/network/main-2026-12-01.log`. The observability crate receives that
-  root as a path; it does not resolve launcher directories itself.
+  root as a path and opens it through retained capability handles; it does not
+  resolve launcher directories itself.
 
 ## Enforcement
 

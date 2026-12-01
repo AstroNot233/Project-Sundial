@@ -54,11 +54,6 @@ const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
         "install",
         &["replacement.jar"],
     ),
-    (
-        "apps/core/observability/src/file_sink/writer.rs",
-        "open",
-        &["{}-{date}.log"],
-    ),
 ];
 
 pub(super) fn allowed(path: &str, function: Option<&str>, literal: &str) -> bool {

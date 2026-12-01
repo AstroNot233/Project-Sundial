@@ -6,10 +6,12 @@ use std::collections::{BTreeMap, HashMap};
 use jiff::ZonedDateTime;
 use tracing::Level;
 
-use super::record::LogRecord;
+use super::record::{LogRecord, SpanDetails};
 
 const WINDOW_NANOS: i128 = 1_000_000_000;
 const MAX_THROTTLE_ENTRIES: usize = 256;
+
+type FieldKey = Vec<(String, String)>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ThrottleKey {
@@ -17,6 +19,8 @@ struct ThrottleKey {
     level: Level,
     target: String,
     message: String,
+    fields: FieldKey,
+    span: Option<(String, FieldKey)>,
 }
 
 struct ThrottleEntry {
@@ -25,10 +29,10 @@ struct ThrottleEntry {
     last_timestamp: ZonedDateTime,
 }
 
-pub(super) enum Admission {
-    Write(LogRecord),
-    Suppressed,
-    SummaryThenWrite(LogRecord, LogRecord),
+/// Records and summaries produced by one admission decision.
+pub(super) struct Admission {
+    pub summaries: Vec<LogRecord>,
+    pub record: Option<LogRecord>,
 }
 
 /// A bounded one-second deduplicator for identical events.
@@ -44,27 +48,41 @@ impl Throttle {
     }
 
     pub fn admit(&mut self, record: LogRecord) -> Admission {
-        let key = ThrottleKey {
-            module: record.module,
-            level: record.level,
-            target: record.target.clone(),
-            message: record.message.clone(),
-        };
+        let key = key_for(&record);
         let now = record.timestamp.timestamp().as_nanosecond();
         let Some(entry) = self.entries.get_mut(&key) else {
-            return self.insert(key, now, record);
+            let summaries = self.room_for_new(now);
+            self.entries.insert(
+                key,
+                ThrottleEntry {
+                    window_start: now,
+                    suppressed: 0,
+                    last_timestamp: record.timestamp.clone(),
+                },
+            );
+            return Admission {
+                summaries,
+                record: Some(record),
+            };
         };
         if now.saturating_sub(entry.window_start) < WINDOW_NANOS {
             entry.suppressed = entry.suppressed.saturating_add(1);
-            return Admission::Suppressed;
+            return Admission {
+                summaries: Vec::new(),
+                record: None,
+            };
         }
-        let summary = (entry.suppressed > 0).then(|| summary_record(&key, entry));
+        let summaries = if entry.suppressed > 0 {
+            vec![summary_record(&key, entry)]
+        } else {
+            Vec::new()
+        };
         entry.window_start = now;
         entry.suppressed = 0;
         entry.last_timestamp = record.timestamp.clone();
-        match summary {
-            Some(summary) => Admission::SummaryThenWrite(summary, record),
-            None => Admission::Write(record),
+        Admission {
+            summaries,
+            record: Some(record),
         }
     }
 
@@ -83,24 +101,71 @@ impl Throttle {
         summaries
     }
 
-    fn insert(&mut self, key: ThrottleKey, now: i128, record: LogRecord) -> Admission {
-        if self.entries.len() >= MAX_THROTTLE_ENTRIES {
-            return Admission::Write(record);
+    fn make_room(&mut self, now: i128) -> Vec<LogRecord> {
+        let mut summaries = Vec::new();
+        let expired: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| now.saturating_sub(entry.window_start) >= WINDOW_NANOS)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in expired {
+            summaries.extend(
+                self.entries
+                    .remove(&key)
+                    .and_then(|entry| summary_if_suppressed(&key, &entry)),
+            );
         }
-        self.entries.insert(
-            key,
-            ThrottleEntry {
-                window_start: now,
-                suppressed: 0,
-                last_timestamp: record.timestamp.clone(),
-            },
-        );
-        Admission::Write(record)
+        let evictions = self.entries.len().saturating_sub(MAX_THROTTLE_ENTRIES - 1);
+        for _ in 0..evictions {
+            summaries.extend(self.remove_oldest().flatten());
+        }
+        summaries
+    }
+
+    fn room_for_new(&mut self, now: i128) -> Vec<LogRecord> {
+        if self.entries.len() >= MAX_THROTTLE_ENTRIES {
+            self.make_room(now)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn remove_oldest(&mut self) -> Option<Option<LogRecord>> {
+        let key = self
+            .entries
+            .iter()
+            .min_by_key(|(_, entry)| entry.window_start)
+            .map(|(key, _)| key.clone())?;
+        let entry = self.entries.remove(&key)?;
+        Some(summary_if_suppressed(&key, &entry))
     }
 }
 
+fn key_for(record: &LogRecord) -> ThrottleKey {
+    ThrottleKey {
+        module: record.module,
+        level: record.level,
+        target: record.target.clone(),
+        message: record.message.clone(),
+        fields: fields_of(&record.fields),
+        span: record.span.as_ref().map(span_key),
+    }
+}
+
+fn span_key(span: &SpanDetails) -> (String, FieldKey) {
+    (span.name.clone(), fields_of(&span.fields))
+}
+
+fn fields_of(fields: &BTreeMap<String, String>) -> FieldKey {
+    fields
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
 fn summary_record(key: &ThrottleKey, entry: &ThrottleEntry) -> LogRecord {
-    let mut fields = BTreeMap::new();
+    let mut fields: BTreeMap<_, _> = key.fields.iter().cloned().collect();
     fields.insert("suppressed_count".to_owned(), entry.suppressed.to_string());
     LogRecord {
         timestamp: entry.last_timestamp.clone(),
@@ -109,6 +174,17 @@ fn summary_record(key: &ThrottleKey, entry: &ThrottleEntry) -> LogRecord {
         module: key.module,
         message: format!("suppressed {} duplicate log records", entry.suppressed),
         fields,
-        span: None,
+        span: key.span.as_ref().map(|(name, fields)| SpanDetails {
+            name: name.clone(),
+            fields: fields.iter().cloned().collect(),
+        }),
     }
 }
+
+fn summary_if_suppressed(key: &ThrottleKey, entry: &ThrottleEntry) -> Option<LogRecord> {
+    (entry.suppressed > 0).then(|| summary_record(key, entry))
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/observability/src/file_sink/throttle.rs"]
+mod tests;

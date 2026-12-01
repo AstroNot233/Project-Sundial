@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,13 +9,16 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
+use cap_std::fs::{Dir, File};
 use jiff::civil::Date;
 
 use super::FileSinkConfig;
 use super::counters::SinkCounters;
+use super::name::daily_file_name;
 use super::record::{LogRecord, render};
-use super::throttle::{Admission, Throttle};
-use crate::cleanup::{ActiveFiles, CleanerTrigger, is_redirect};
+use super::throttle::Throttle;
+use crate::cleanup::{ActiveFiles, CleanerTrigger};
+use crate::log_fs::{LogRoot, open_log_file};
 
 const OPEN_RETRY_DELAY: Duration = Duration::from_secs(1);
 
@@ -38,9 +40,10 @@ pub(super) struct WriterTask {
     active: Arc<ActiveFiles>,
     counters: Arc<SinkCounters>,
     trigger: Option<CleanerTrigger>,
+    root: Option<LogRoot>,
+    modules: HashMap<&'static str, Dir>,
     files: HashMap<&'static str, OpenFile>,
     throttle: Throttle,
-    root_ready: bool,
     retry_after: Option<Instant>,
     reported_error: bool,
 }
@@ -59,9 +62,10 @@ impl WriterTask {
             active,
             counters,
             trigger,
+            root: None,
+            modules: HashMap::new(),
             files: HashMap::new(),
             throttle: Throttle::new(),
-            root_ready: false,
             retry_after: None,
             reported_error: false,
         }
@@ -92,16 +96,15 @@ impl WriterTask {
             self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        match self.throttle.admit(record) {
-            Admission::Write(record) => self.write(record),
-            Admission::Suppressed => {
-                self.counters.throttled.fetch_add(1, Ordering::Relaxed);
-            }
-            Admission::SummaryThenWrite(summary, record) => {
-                self.write(summary);
-                self.write(record);
-            }
+        let admission = self.throttle.admit(record);
+        for summary in admission.summaries {
+            self.write(summary);
         }
+        let Some(record) = admission.record else {
+            self.counters.throttled.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        self.write(record);
     }
 
     fn write(&mut self, record: LogRecord) {
@@ -132,7 +135,6 @@ impl WriterTask {
             }
             Err(error) => {
                 self.report_error(&error);
-                self.retry_after = Some(Instant::now() + OPEN_RETRY_DELAY);
                 self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -140,30 +142,28 @@ impl WriterTask {
 
     fn open(&mut self, module: &'static str, date: Date) -> std::io::Result<()> {
         self.ensure_root()?;
-        let directory = self.config.directory.join(module);
-        fs::create_dir_all(&directory)?;
-        let metadata = fs::symlink_metadata(&directory)?;
-        if is_redirect(&metadata) || !metadata.is_dir() {
-            return Err(std::io::Error::other("log module directory is redirected"));
+        if !self.modules.contains_key(module) {
+            let directory = self
+                .root
+                .as_ref()
+                .expect("root is initialized")
+                .ensure_module(module)?;
+            self.modules.insert(module, directory);
         }
-        let path = directory.join(format!("{}-{date}.log", self.config.process.prefix()));
-        let file = self.active.open_and_track(&path, || {
-            OpenOptions::new().create(true).append(true).open(&path)
-        })?;
+        let root = self.root.as_ref().expect("root is initialized");
+        let directory = self.modules.get(module).expect("module is initialized");
+        let name = daily_file_name(&self.config.process.prefix(), date);
+        let path = root.file_path(module, &name);
+        let file = open_log_file(directory, &name)?;
+        let file = self.active.open_and_track(&path, move || Ok(file))?;
         self.files.insert(module, OpenFile { date, path, file });
         Ok(())
     }
 
     fn ensure_root(&mut self) -> std::io::Result<()> {
-        if self.root_ready {
-            return Ok(());
+        if self.root.is_none() {
+            self.root = Some(LogRoot::ensure(&self.config.directory)?);
         }
-        fs::create_dir_all(&self.config.directory)?;
-        let metadata = fs::symlink_metadata(&self.config.directory)?;
-        if is_redirect(&metadata) || !metadata.is_dir() {
-            return Err(std::io::Error::other("log root is redirected"));
-        }
-        self.root_ready = true;
         Ok(())
     }
 

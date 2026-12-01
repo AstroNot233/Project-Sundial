@@ -3,11 +3,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use super::{ActiveFiles, RetentionPolicy, SweepReport, sweep_root};
+use super::scan::{SweepCursor, sweep_root_with_cursor};
+use super::{ActiveFiles, RetentionPolicy, SweepReport};
 
 enum CleanerCommand {
     Trigger,
@@ -18,6 +19,7 @@ struct CleanerShared {
     sender: Mutex<Option<Sender<CleanerCommand>>>,
     join: Mutex<Option<JoinHandle<()>>>,
     last_report: Arc<Mutex<SweepReport>>,
+    initial: Arc<(Mutex<bool>, Condvar)>,
 }
 
 /// A dedicated retention thread with startup, periodic and explicit triggers.
@@ -46,19 +48,27 @@ impl CleanerHandle {
     ) -> std::io::Result<Self> {
         let (sender, receiver) = mpsc::channel();
         let last_report = Arc::new(Mutex::new(SweepReport::default()));
-        let initial = sweep_root(&root, &policy, SystemTime::now(), &active);
-        *last_report
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = initial;
+        let initial = Arc::new((Mutex::new(false), Condvar::new()));
         let thread_report = Arc::clone(&last_report);
+        let thread_initial = Arc::clone(&initial);
         let join = thread::Builder::new()
             .name("axlauncher-log-cleaner".to_owned())
-            .spawn(move || cleaner_loop(receiver, &root, &policy, &active, &thread_report))?;
+            .spawn(move || {
+                cleaner_loop(
+                    receiver,
+                    &root,
+                    &policy,
+                    &active,
+                    &thread_report,
+                    &thread_initial,
+                );
+            })?;
         Ok(Self {
             shared: Arc::new(CleanerShared {
                 sender: Mutex::new(Some(sender)),
                 join: Mutex::new(Some(join)),
                 last_report,
+                initial,
             }),
         })
     }
@@ -79,6 +89,18 @@ impl CleanerHandle {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Waits until the startup sweep on the cleaner thread has completed.
+    pub fn wait_for_initial_sweep(&self, timeout: Duration) -> bool {
+        let (done, wake) = &*self.shared.initial;
+        let done = done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (done, _) = wake
+            .wait_timeout_while(done, timeout, |done| !*done)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *done
     }
 
     pub fn shutdown(&self, timeout: Duration) -> bool {
@@ -122,13 +144,23 @@ fn cleaner_loop(
     policy: &RetentionPolicy,
     active: &Arc<ActiveFiles>,
     last_report: &Arc<Mutex<SweepReport>>,
+    initial: &Arc<(Mutex<bool>, Condvar)>,
 ) {
+    let mut cursor = SweepCursor::default();
+    sweep(root, policy, active, last_report, &mut cursor);
+    {
+        let (done, wake) = &**initial;
+        *done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        wake.notify_all();
+    }
     let mut last_sweep = Instant::now();
     loop {
         let wait = policy.sweep_interval.saturating_sub(last_sweep.elapsed());
         match receiver.recv_timeout(wait) {
             Ok(CleanerCommand::Trigger) => {
-                sweep(root, policy, active, last_report);
+                sweep(root, policy, active, last_report, &mut cursor);
                 last_sweep = Instant::now();
             }
             Ok(CleanerCommand::Shutdown(reply)) => {
@@ -136,7 +168,7 @@ fn cleaner_loop(
                 return;
             }
             Err(RecvTimeoutError::Timeout) => {
-                sweep(root, policy, active, last_report);
+                sweep(root, policy, active, last_report, &mut cursor);
                 last_sweep = Instant::now();
             }
             Err(RecvTimeoutError::Disconnected) => return,
@@ -149,8 +181,9 @@ fn sweep(
     policy: &RetentionPolicy,
     active: &Arc<ActiveFiles>,
     last_report: &Arc<Mutex<SweepReport>>,
+    cursor: &mut SweepCursor,
 ) {
-    let report = sweep_root(root, policy, SystemTime::now(), active);
+    let report = sweep_root_with_cursor(root, policy, SystemTime::now(), active, cursor);
     *last_report
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = report;

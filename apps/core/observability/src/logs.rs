@@ -72,12 +72,6 @@ impl LogConfig {
         }
         config
     }
-
-    /// Keeps stderr output and adds the file sink described by `config`.
-    pub fn with_file_sink(mut self, config: FileSinkConfig) -> Self {
-        self.output = LogOutput::StderrAndFile(config);
-        self
-    }
 }
 
 fn format_from_environment() -> LogFormat {
@@ -127,7 +121,7 @@ pub fn init_from_environment() -> Result<(), LogInitError> {
 fn install(config: LogConfig) -> Result<InstalledLogging, String> {
     let filter = EnvFilter::try_new(&config.filter).unwrap_or_else(|_| EnvFilter::new("warn"));
     let (reload_layer, reload_handle) = reload::Layer::<EnvFilter, Registry>::new(filter);
-    let (file_layer, file_handle) = build_file_layer(&config.output)?;
+    let (file_layer, file_handle) = build_file_layer_or_degrade(&config.output)?;
     let uses_stderr = !matches!(config.output, LogOutput::File(_));
     let result = match config.format {
         LogFormat::Text => {
@@ -186,6 +180,21 @@ fn build_file_layer(
     let (layer, handle) =
         crate::file_sink::layer(sink.clone()).map_err(|error| error.to_string())?;
     Ok((Some(layer), Some(handle)))
+}
+
+fn build_file_layer_or_degrade(
+    output: &LogOutput,
+) -> Result<(Option<FileSinkLayer>, Option<FileSinkHandle>), String> {
+    match build_file_layer(output) {
+        Ok(parts) => Ok(parts),
+        Err(error) => match output {
+            LogOutput::StderrAndFile(_) => {
+                eprintln!("axlauncher file logging unavailable: {error}");
+                Ok((None, None))
+            }
+            _ => Err(error),
+        },
+    }
 }
 
 fn shutdown_file(handle: Option<FileSinkHandle>) {

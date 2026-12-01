@@ -10,8 +10,6 @@ use super::*;
 fn policy(sweep_interval: Duration) -> RetentionPolicy {
     RetentionPolicy {
         max_age: Some(Duration::ZERO),
-        max_files: None,
-        max_bytes: None,
         sweep_interval,
         recent_mtime_guard: Duration::ZERO,
         max_entries_per_dir: 1_000,
@@ -47,6 +45,7 @@ fn startup_performs_one_sweep_before_the_thread_waits() {
     )
     .unwrap();
 
+    assert!(cleaner.wait_for_initial_sweep(Duration::from_secs(2)));
     assert_eq!(cleaner.last_report().deleted, 1);
     assert!(!expired.exists());
     assert!(cleaner.shutdown(Duration::from_secs(2)));
@@ -63,6 +62,7 @@ fn an_explicit_trigger_runs_a_sweep_immediately() {
         Arc::clone(&active),
     )
     .unwrap();
+    assert!(cleaner.wait_for_initial_sweep(Duration::from_secs(2)));
     let expired = plant(
         root.path(),
         "storage",
@@ -76,31 +76,9 @@ fn an_explicit_trigger_runs_a_sweep_immediately() {
         .expect("trigger before shutdown")
         .trigger_sweep();
 
-    assert!(wait_for(|| cleaner.last_report().deleted >= 1));
-    assert!(!expired.exists());
-    assert!(cleaner.shutdown(Duration::from_secs(2)));
-}
-
-#[test]
-fn the_periodic_timer_runs_without_an_external_signal() {
-    let now = SystemTime::now();
-    let root = tempfile::tempdir().unwrap();
-    let active = Arc::new(ActiveFiles::new());
-    let cleaner = CleanerHandle::start(
-        root.path().to_path_buf(),
-        policy(Duration::from_millis(50)),
-        Arc::clone(&active),
-    )
-    .unwrap();
-    let expired = plant(
-        root.path(),
-        "network",
-        "main-2020-01-01.log",
-        minutes_ago(now, 60),
-        1,
-    );
-
     assert!(wait_for(|| !expired.exists()));
+    assert!(cleaner.last_report().deleted >= 1);
+    assert!(!expired.exists());
     assert!(cleaner.shutdown(Duration::from_secs(2)));
 }
 

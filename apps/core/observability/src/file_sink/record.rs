@@ -130,7 +130,7 @@ pub(super) fn text_line(record: &LogRecord, process: &str) -> String {
         escape_text(&record.message)
     );
     for (key, value) in &record.fields {
-        let _ = write!(line, " {key}={}", escape_text(value));
+        let _ = write!(line, " {}={}", escape_text(key), escape_text(value));
     }
     if let Some(span) = &record.span {
         let _ = write!(line, " span={}", escape_text(&span.name));
@@ -161,7 +161,7 @@ pub(super) fn json_line(record: &LogRecord, config: &FileSinkConfig, pid: u32) -
     );
     object.insert("target".to_owned(), Value::String(record.target.clone()));
     object.insert("module".to_owned(), Value::String(record.module.to_owned()));
-    object.insert("process".to_owned(), Value::String(config.process.label()));
+    object.insert("process".to_owned(), Value::String(config.process.prefix()));
     object.insert("pid".to_owned(), Value::Number(pid.into()));
     object.insert("message".to_owned(), Value::String(record.message.clone()));
     object.insert(
@@ -188,7 +188,7 @@ pub(super) fn json_line(record: &LogRecord, config: &FileSinkConfig, pid: u32) -
 
 pub(super) fn render(record: &LogRecord, config: &FileSinkConfig, pid: u32) -> String {
     match config.format {
-        LogFormat::Text => text_line(record, &config.process.label()),
+        LogFormat::Text => text_line(record, &config.process.prefix()),
         LogFormat::Json => json_line(record, config, pid),
     }
 }
@@ -197,9 +197,16 @@ fn escape_text(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
         match character {
+            '\\' => escaped.push_str("\\\\"),
             '\n' => escaped.push_str("\\n"),
             '\r' => escaped.push_str("\\r"),
             '\t' => escaped.push_str("\\t"),
+            control
+                if control.is_control()
+                    || matches!(control, '\u{0085}' | '\u{2028}' | '\u{2029}') =>
+            {
+                let _ = write!(escaped, "\\u{{{:04X}}}", control as u32);
+            }
             other => escaped.push(other),
         }
     }

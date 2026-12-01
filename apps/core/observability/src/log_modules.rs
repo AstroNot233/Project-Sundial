@@ -23,6 +23,18 @@ pub const KNOWN_LOG_MODULES: &[&str] = &[
     "worker",
 ];
 
+/// Keeps a worker kind usable as one file-name component on every platform.
+pub(crate) const MAX_WORKER_KIND_LENGTH: usize = 48;
+
+/// True for a nonempty lowercase worker kind with no path separators.
+pub(crate) fn valid_worker_kind(kind: &str) -> bool {
+    !kind.is_empty()
+        && kind.len() <= MAX_WORKER_KIND_LENGTH
+        && kind.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+        })
+}
+
 /// The directory for a tracing target.
 ///
 /// The first path component selects a functional module. Third-party crates

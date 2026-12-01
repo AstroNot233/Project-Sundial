@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 
-use jiff::tz::TimeZone;
 use tracing::level_filters::LevelFilter;
 use tracing::span::Attributes;
 use tracing::subscriber::Subscriber;
@@ -17,7 +17,7 @@ use super::clock::Clock;
 use super::counters::SinkCounters;
 use super::record::{LogRecord, SpanDetails, collect_event};
 use super::writer::WriterCommand;
-use super::{LogTimeZone, ModuleRouting, ProcessKind};
+use super::{ModuleRouting, ProcessKind};
 use crate::log_modules::route_module;
 
 /// A non-blocking tracing layer that routes records to the file writer.
@@ -26,7 +26,6 @@ pub struct FileSinkLayer {
     pub(super) level: Arc<AtomicU8>,
     pub(super) counters: Arc<SinkCounters>,
     pub(super) clock: Arc<dyn Clock>,
-    pub(super) timezone: LogTimeZone,
     pub(super) routing: ModuleRouting,
     pub(super) process: ProcessKind,
 }
@@ -42,8 +41,8 @@ where
         ctx: Context<'_, S>,
     ) {
         if let Some(span) = ctx.span(id) {
-            span.extensions_mut()
-                .insert(SpanDetails::from_attributes(attributes));
+            let details = SpanDetails::from_attributes(attributes);
+            span.extensions_mut().insert(details);
         }
     }
 
@@ -61,14 +60,7 @@ where
             ModuleRouting::ByTarget => route_module(metadata.target()),
             ModuleRouting::Fixed { module } => module,
         };
-        let timestamp = match self.timezone {
-            LogTimeZone::Local => self.clock.now(),
-            LogTimeZone::Utc => self
-                .clock
-                .now()
-                .timestamp()
-                .to_zoned_datetime(TimeZone::UTC),
-        };
+        let timestamp = self.clock.now();
         let record = LogRecord {
             timestamp,
             level: *metadata.level(),
@@ -129,9 +121,20 @@ where
 {
     let scope = ctx.event_scope(event)?;
     let mut innermost = None;
+    let mut trace = BTreeMap::new();
     for span in scope.from_root() {
         if let Some(details) = span.extensions().get::<SpanDetails>() {
+            trace.extend(
+                ["trace_id", "span_id", "parent_span_id"]
+                    .into_iter()
+                    .filter_map(|key| details.fields.get(key).map(|value| (key, value.clone()))),
+            );
             innermost = Some(details.clone());
+        }
+    }
+    if let Some(details) = &mut innermost {
+        for (key, value) in trace {
+            details.fields.entry(key.to_owned()).or_insert(value);
         }
     }
     innermost

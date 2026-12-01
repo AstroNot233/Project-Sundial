@@ -5,8 +5,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tracing::level_filters::LevelFilter;
-
 use super::test_support::{files_under, path, utc_plus_eight, with_sink, zoned};
 use super::*;
 use crate::{
@@ -117,30 +115,6 @@ fn an_unused_sink_creates_no_files_or_directories() {
 }
 
 #[test]
-fn environment_helpers_default_to_enabled_info_and_reject_unknown_levels() {
-    assert!(file_logging_enabled(None));
-    for value in ["1", "true", "yes", "on", ""] {
-        assert!(file_logging_enabled(Some(value)), "{value}");
-    }
-    for value in ["0", "FALSE", "no", "off"] {
-        assert!(!file_logging_enabled(Some(value)), "{value}");
-    }
-    assert_eq!(
-        FileSinkConfig::parse_level("debug"),
-        Some(LevelFilter::DEBUG)
-    );
-    assert_eq!(
-        FileSinkConfig::parse_level("WARNING"),
-        Some(LevelFilter::WARN)
-    );
-    assert_eq!(FileSinkConfig::parse_level("verbose"), None);
-    assert_eq!(
-        FileSinkConfig::main(tempfile::tempdir().unwrap().path()).level,
-        LevelFilter::INFO
-    );
-}
-
-#[test]
 fn invalid_configuration_is_rejected_before_threads_start() {
     let root = tempfile::tempdir().unwrap();
     let clock = Arc::new(ManualClock::new(zoned(
@@ -161,15 +135,25 @@ fn invalid_configuration_is_rejected_before_threads_start() {
 
     let mut empty_directory = FileSinkConfig::main(root.path());
     empty_directory.directory = PathBuf::new();
-    assert!(layer_with_clock(empty_directory, clock).is_err());
+    assert!(layer_with_clock(empty_directory, clock.clone()).is_err());
+
+    let mut empty_queue = FileSinkConfig::main(root.path());
+    empty_queue.queue_capacity = 0;
+    assert!(layer_with_clock(empty_queue, clock.clone()).is_err());
+
+    let mut fast_sweep = FileSinkConfig::main(root.path());
+    fast_sweep.retention.sweep_interval = Duration::from_millis(500);
+    assert!(layer_with_clock(fast_sweep, clock.clone()).is_err());
+
+    let mut empty_scan = FileSinkConfig::main(root.path());
+    empty_scan.retention.max_entries_per_dir = 0;
+    assert!(layer_with_clock(empty_scan, clock).is_err());
 }
 
 #[test]
 fn default_retention_is_seven_days_and_uses_bounded_scans() {
     let policy = RetentionPolicy::default();
     assert_eq!(policy.max_age, Some(Duration::from_secs(7 * 86_400)));
-    assert_eq!(policy.max_files, None);
-    assert_eq!(policy.max_bytes, None);
     assert_eq!(policy.sweep_interval, DEFAULT_SWEEP_INTERVAL);
     assert_eq!(policy.recent_mtime_guard, DEFAULT_RECENT_MTIME_GUARD);
     assert_eq!(policy.max_entries_per_dir, DEFAULT_MAX_ENTRIES_PER_DIR);

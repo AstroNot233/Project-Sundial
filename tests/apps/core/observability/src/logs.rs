@@ -117,3 +117,24 @@ fn global_file_sink_wrappers_flush_and_shut_down_once() {
     assert!(!text.contains("hidden info"));
     assert!(text.contains("visible warn"));
 }
+
+#[test]
+fn stderr_and_file_degrades_when_the_file_sink_cannot_start() {
+    let root = tempfile::tempdir().unwrap();
+    let valid_console = LogOutput::StderrAndFile(crate::FileSinkConfig::worker(
+        root.path(),
+        "app",
+        "Bad Kind",
+    ));
+    let (layer, handle) =
+        build_file_layer_or_degrade(&valid_console).expect("console remains installable");
+    assert!(layer.is_none());
+    assert!(handle.is_none());
+
+    let file_only = LogOutput::File(crate::FileSinkConfig::worker(
+        root.path(),
+        "app",
+        "Bad Kind",
+    ));
+    assert!(build_file_layer_or_degrade(&file_only).is_err());
+}

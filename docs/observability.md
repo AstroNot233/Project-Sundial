@@ -84,24 +84,28 @@ the desktop process.
 
 The daily date comes from the record timestamp in the system-local zone.
 `jiff::TimeZone::try_system()` supplies the zone; if it is unavailable, the
-sink warns once on stderr and uses UTC. `LogTimeZone::Utc` is available for
-deterministic or explicitly UTC deployments.
+sink warns once on stderr and uses UTC. Tests inject a clock whose zone makes
+the UTC boundary deterministic.
 
 ### Retention and safety
 
 The cleaner accepts a logs root as a path and has no storage-layout
 dependency. `RetentionPolicy::default()` keeps **7 days**: `max_age` is
-`Some(7 days)`, while `max_files`, `max_bytes` and compression are `None` or
-absent. The optional per-`(module, prefix)` file cap and total byte cap are
-implemented; the byte cap deletes oldest first and keeps at least the newest
-file. Sweeps run at startup, every 30 minutes, and after a date rollover.
+`Some(7 days)` and there is no file-count, byte or compression policy. Sweeps
+run on the cleaner thread at startup, every 30 minutes, and after a date
+rollover. A rotating cursor resumes beyond the per-sweep entry cap so a
+directory larger than the bound is fully examined over successive sweeps.
 
 Every sweep enforces these invariants:
 
 - It scans only the 13 allowlisted one-level module directories and never
   recurses into nested directories.
-- It rejects symlinks, junctions and Windows reparse points on the root, each
-  module directory and each file entry.
+- It retains capability handles for the root and each module. Creation,
+  opening, traversal and deletion are handle-relative; the root, module and
+  final file open reject symlinks, junctions and Windows reparse points.
+- The daily file is opened with a no-follow final component and must resolve
+  to a regular file before appending. A replaced root or module directory
+  cannot redirect writes.
 - It deletes only `main-YYYY-MM-DD.log` or
   `worker-[a-z0-9_-]+-YYYY-MM-DD.log` names whose date is a real calendar
   date. User files and lookalike names are preserved.
@@ -115,10 +119,11 @@ Every sweep enforces these invariants:
 ### Configuration and lifecycle
 
 `FileSinkConfig` carries the logs root, routing mode, process identity,
-format, time zone, file level, queue capacity and retention policy. Helper
-constructors parse `AXLAUNCHER_LOG_FILE` (boolean toggle, default `true`) and
-`AXLAUNCHER_LOG_FILE_LEVEL` (default `INFO`). `AXLAUNCHER_LOG` still sets the
-global `EnvFilter` ceiling; the file level can only narrow it.
+format, file level, queue capacity and retention policy. `AXLAUNCHER_LOG`
+still sets the global `EnvFilter` ceiling; the file level can only narrow it.
+Phase 1 does not read `AXLAUNCHER_LOG_FILE` or `AXLAUNCHER_LOG_FILE_LEVEL`:
+those entry-point options and their `FileSinkConfig` constructors are added in
+Phase 2 when `platforms/entry.rs` starts the sink.
 
 `logs::set_level()` replaces the console `EnvFilter` through
 `tracing_subscriber::reload`. `FileSinkHandle::set_file_level()` and
@@ -129,19 +134,25 @@ unchanged; file logging is wired in Phase 2.
 
 `FileSinkHandle::flush(timeout)` drains records queued before the call.
 `shutdown(timeout)` is idempotent, flushes pending throttled summaries, closes
-files, and joins the writer and cleaner; dropping the last handle repeats the
-shutdown with a bounded default. A timed-out shutdown reports `timed_out`
-instead of blocking process exit. A hard kill, `abort` or power loss can still
-lose the tail of a record because the sink does not `fsync` every line.
+files, and joins the writer and cleaner; concurrent callers wait for the one
+in-progress shutdown and receive its completed report. Dropping the last
+handle repeats the shutdown with a bounded default. A timed-out shutdown
+reports `timed_out` instead of blocking process exit. A hard kill, `abort` or
+power loss can still lose the tail of a record because the sink does not
+`fsync` every line.
 
-Identical `(module, target, level, message)` bursts within one second emit the
-first record plus a suppressed-count summary. The queue is bounded
-(default 4096); a full queue increments `dropped_queue_full`, and I/O failures
-increment `dropped_io`. Writer panics are caught per command behind a `dead`
-flag, and internal errors go to stderr at most once rather than through
-`tracing`. JSON lines always include `timestamp`, `level`, `target`, `module`,
-`process`, `pid`, `message`, `fields` and span/trace fields. Text lines are
-ANSI-free and order fields deterministically.
+Identical events within one second are deduplicated by module, target, level,
+message, structured fields and span identity; the first record plus a
+suppressed-count summary are written. A full 256-entry throttle map evicts
+expired or oldest entries, emitting any pending summary, so storm protection
+keeps working. The queue is bounded (default 4096); a full queue increments
+`dropped_queue_full`, and I/O failures increment `dropped_io`. Writer panics
+are caught per command behind a `dead` flag, and internal errors go to stderr
+at most once rather than through `tracing`. JSON lines always include
+`timestamp`, `level`, `target`, `module`, `process`, `pid`, `message`, `fields`
+and span/trace fields; nested spans carry the nearest ancestor trace context.
+Text lines escape backslashes, control characters and Unicode line separators,
+so they stay ANSI-free, and order fields deterministically.
 
 ## Metrics
 

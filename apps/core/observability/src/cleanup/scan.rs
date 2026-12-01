@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::BTreeMap;
-use std::fs::{self, Metadata};
+use std::ffi::OsString;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::path::Path;
+use std::time::SystemTime;
 
+use cap_std::fs::DirEntry;
 use jiff::civil::Date;
 
 use super::{ActiveFiles, RetentionPolicy};
-use crate::log_modules::KNOWN_LOG_MODULES;
+use crate::log_fs::{LogRoot, ModuleDir};
+use crate::log_modules::{KNOWN_LOG_MODULES, valid_worker_kind};
 
 const LOG_SUFFIX: &str = ".log";
 const MAIN_PREFIX: &str = "main";
@@ -35,12 +37,10 @@ pub struct SweepReport {
     pub root_rejected: bool,
 }
 
-struct Candidate {
-    module: &'static str,
-    prefix: String,
-    path: PathBuf,
-    modified: SystemTime,
-    length: u64,
+/// The rotating position of a long-lived cleaner across bounded sweeps.
+#[derive(Default)]
+pub(crate) struct SweepCursor {
+    after: BTreeMap<&'static str, OsString>,
 }
 
 struct SweepState<'a> {
@@ -48,7 +48,6 @@ struct SweepState<'a> {
     now: SystemTime,
     active: &'a ActiveFiles,
     report: SweepReport,
-    candidates: Vec<Candidate>,
 }
 
 /// Sweeps every allowlisted one-level module directory under `root`.
@@ -58,278 +57,205 @@ pub fn sweep_root(
     now: SystemTime,
     active: &ActiveFiles,
 ) -> SweepReport {
-    let mut state = SweepState::new(policy, now, active);
-    if !state.root_usable(root) {
-        return state.into_report();
-    }
-    for module in KNOWN_LOG_MODULES {
-        state.collect(root, module);
-    }
-    state.finish()
+    sweep_root_with_cursor(root, policy, now, active, &mut SweepCursor::default())
 }
 
-/// Sweeps one allowlisted module directory under `root`.
-pub fn sweep_module(
+/// Sweeps with a cursor that resumes beyond the previous bounded window.
+pub(crate) fn sweep_root_with_cursor(
     root: &Path,
-    module: &str,
     policy: &RetentionPolicy,
     now: SystemTime,
     active: &ActiveFiles,
+    cursor: &mut SweepCursor,
 ) -> SweepReport {
-    let Some(module) = KNOWN_LOG_MODULES
-        .iter()
-        .find(|known| **known == module)
-        .copied()
-    else {
-        return SweepReport::default();
+    let root = match LogRoot::open(root) {
+        Ok(Some(root)) => root,
+        Ok(None) => return SweepReport::default(),
+        Err(_) => {
+            return SweepReport {
+                root_rejected: true,
+                ..SweepReport::default()
+            };
+        }
     };
-    let mut state = SweepState::new(policy, now, active);
-    if !state.root_usable(root) {
-        return state.into_report();
+    let mut state = SweepState {
+        policy,
+        now,
+        active,
+        report: SweepReport::default(),
+    };
+    for module in KNOWN_LOG_MODULES {
+        state.collect(&root, module, cursor);
     }
-    state.collect(root, module);
     state.finish()
 }
 
-impl<'a> SweepState<'a> {
-    fn new(policy: &'a RetentionPolicy, now: SystemTime, active: &'a ActiveFiles) -> Self {
-        Self {
-            policy,
-            now,
-            active,
-            report: SweepReport::default(),
-            candidates: Vec::new(),
-        }
-    }
-
-    fn finish(mut self) -> SweepReport {
-        let candidates = std::mem::take(&mut self.candidates);
-        apply_policy(
-            candidates,
-            self.policy,
-            self.now,
-            self.active,
-            &mut self.report,
-        );
+impl SweepState<'_> {
+    fn finish(self) -> SweepReport {
         self.report
     }
 
-    fn root_usable(&mut self, root: &Path) -> bool {
-        root_is_usable(root, &mut self.report)
-    }
-
-    fn into_report(self) -> SweepReport {
-        self.report
-    }
-
-    fn collect(&mut self, root: &Path, module: &'static str) {
-        let directory = root.join(module);
-        let metadata = match fs::symlink_metadata(&directory) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+    fn collect(&mut self, root: &LogRoot, module: &'static str, cursor: &mut SweepCursor) {
+        let directory = match root.open_module(module) {
+            Ok(ModuleDir::Directory(directory)) => directory,
+            Ok(ModuleDir::Missing) => return,
+            Ok(ModuleDir::Redirected) => {
+                self.report.skipped_symlink += 1;
+                return;
+            }
             Err(_) => {
                 self.report.errors += 1;
                 return;
             }
         };
-        if is_redirect(&metadata) {
-            self.report.skipped_symlink += 1;
-            return;
-        }
-        if !metadata.is_dir() {
-            self.report.skipped_unknown += 1;
-            return;
-        }
-        let entries = match fs::read_dir(&directory) {
-            Ok(entries) => entries,
+        let read_dir = match directory.entries() {
+            Ok(read_dir) => read_dir,
             Err(_) => {
                 self.report.errors += 1;
                 return;
             }
         };
-        for entry in entries.take(self.policy.max_entries_per_dir) {
+        let (mut entries, errors) = read_entries(read_dir);
+        self.report.errors += errors;
+        entries.sort_by_key(DirEntry::file_name);
+        let Some(last) = rotate_window(module, &entries, cursor, self.policy.max_entries_per_dir)
+        else {
+            return;
+        };
+        for index in 0..last.count {
+            let entry = &entries[(last.start + index) % entries.len()];
             self.report.scanned += 1;
-            self.collect_entry(module, entry);
+            self.collect_entry(root, module, &directory, entry);
         }
+        cursor.after.insert(
+            module,
+            entries[(last.start + last.count - 1) % entries.len()].file_name(),
+        );
     }
 
-    fn collect_entry(&mut self, module: &'static str, entry: io::Result<fs::DirEntry>) {
-        let Ok(entry) = entry else {
-            self.report.errors += 1;
-            return;
-        };
-        let path = entry.path();
-        let Ok(metadata) = fs::symlink_metadata(&path) else {
-            self.report.errors += 1;
-            return;
-        };
-        if is_redirect(&metadata) {
-            self.report.skipped_symlink += 1;
-            return;
-        }
-        if metadata.is_dir() {
-            self.report.skipped_nested += 1;
-            return;
-        }
-        if !metadata.is_file() {
-            self.report.skipped_unknown += 1;
-            return;
-        }
-        let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
-            self.report.skipped_unknown += 1;
-            return;
-        };
-        let Some((prefix, _date)) = parse_log_file_name(name) else {
-            self.report.skipped_unknown += 1;
-            return;
-        };
-        let Ok(modified) = metadata.modified() else {
-            self.report.errors += 1;
+    fn collect_entry(
+        &mut self,
+        root: &LogRoot,
+        module: &'static str,
+        directory: &cap_std::fs::Dir,
+        entry: &DirEntry,
+    ) {
+        let Some((name, modified, length)) = self.validated_entry(entry) else {
             return;
         };
         if modified > self.now {
             self.report.skipped_future += 1;
             return;
         }
-        let is_recent = self
+        if self
             .now
             .duration_since(modified)
-            .is_ok_and(|age| age < self.policy.recent_mtime_guard);
-        if is_recent {
+            .is_ok_and(|age| age < self.policy.recent_mtime_guard)
+        {
             self.report.skipped_recent += 1;
             return;
         }
+        let path = root.file_path(module, &name);
         if self.active.contains(&path) {
             self.report.skipped_active += 1;
             return;
         }
-        self.candidates.push(Candidate {
-            module,
-            prefix,
-            path,
-            modified,
-            length: metadata.len(),
-        });
-    }
-}
-
-fn root_is_usable(root: &Path, report: &mut SweepReport) -> bool {
-    let metadata = match fs::symlink_metadata(root) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return false,
-        Err(_) => {
-            report.root_rejected = true;
-            return false;
-        }
-    };
-    if is_redirect(&metadata) || !metadata.is_dir() {
-        report.root_rejected = true;
-        return false;
-    }
-    true
-}
-
-fn apply_policy(
-    candidates: Vec<Candidate>,
-    policy: &RetentionPolicy,
-    now: SystemTime,
-    active: &ActiveFiles,
-    report: &mut SweepReport,
-) {
-    let kept = apply_age(candidates, policy.max_age, now, active, report);
-    let kept = apply_file_limit(kept, policy.max_files, active, report);
-    apply_byte_limit(kept, policy.max_bytes, active, report);
-}
-
-fn apply_age(
-    candidates: Vec<Candidate>,
-    max_age: Option<Duration>,
-    now: SystemTime,
-    active: &ActiveFiles,
-    report: &mut SweepReport,
-) -> Vec<Candidate> {
-    let mut kept = Vec::new();
-    for candidate in candidates {
-        let expired = max_age.is_some_and(|max_age| {
-            now.duration_since(candidate.modified)
+        let expired = self.policy.max_age.is_some_and(|max_age| {
+            self.now
+                .duration_since(modified)
                 .is_ok_and(|age| age > max_age)
         });
-        if expired {
-            delete(&candidate, active, report);
-        } else {
-            kept.push(candidate);
+        if !expired {
+            return;
+        }
+        match self
+            .active
+            .delete_unless_active(&path, || directory.remove_file(&name))
+        {
+            Ok(true) => {
+                self.report.deleted += 1;
+                self.report.bytes_deleted = self.report.bytes_deleted.saturating_add(length);
+            }
+            Ok(false) => self.report.skipped_active += 1,
+            Err(error) if is_locked(&error) => self.report.skipped_locked += 1,
+            Err(_) => self.report.errors += 1,
         }
     }
-    kept
+
+    fn validated_entry(&mut self, entry: &DirEntry) -> Option<(String, SystemTime, u64)> {
+        let Ok(file_type) = entry.file_type() else {
+            self.report.errors += 1;
+            return None;
+        };
+        if file_type.is_symlink() {
+            self.report.skipped_symlink += 1;
+            return None;
+        }
+        if file_type.is_dir() {
+            self.report.skipped_nested += 1;
+            return None;
+        }
+        if !file_type.is_file() {
+            self.report.skipped_unknown += 1;
+            return None;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            self.report.skipped_unknown += 1;
+            return None;
+        };
+        let Some((_prefix, _date)) = parse_log_file_name(&name) else {
+            self.report.skipped_unknown += 1;
+            return None;
+        };
+        let Ok(metadata) = entry.metadata() else {
+            self.report.errors += 1;
+            return None;
+        };
+        let Ok(modified) = metadata.modified().map(|modified| modified.into_std()) else {
+            self.report.errors += 1;
+            return None;
+        };
+        Some((name, modified, metadata.len()))
+    }
 }
 
-fn apply_file_limit(
-    candidates: Vec<Candidate>,
-    max_files: Option<usize>,
-    active: &ActiveFiles,
-    report: &mut SweepReport,
-) -> Vec<Candidate> {
-    let Some(max_files) = max_files else {
-        return candidates;
-    };
-    let mut groups: BTreeMap<(&'static str, String), Vec<Candidate>> = BTreeMap::new();
-    for candidate in candidates {
-        groups
-            .entry((candidate.module, candidate.prefix.clone()))
-            .or_default()
-            .push(candidate);
-    }
-    let mut kept = Vec::new();
-    for mut group in groups.into_values() {
-        group.sort_by_key(|candidate| std::cmp::Reverse(candidate.modified));
-        let mut group = group.into_iter();
-        kept.extend(group.by_ref().take(max_files));
-        for candidate in group {
-            delete(&candidate, active, report);
-        }
-    }
-    kept
+fn read_entries(read_dir: cap_std::fs::ReadDir) -> (Vec<DirEntry>, usize) {
+    read_dir.fold(
+        (Vec::new(), 0),
+        |(mut entries, errors), entry| match entry {
+            Ok(entry) => {
+                entries.push(entry);
+                (entries, errors)
+            }
+            Err(_) => (entries, errors + 1),
+        },
+    )
 }
 
-fn apply_byte_limit(
-    mut candidates: Vec<Candidate>,
-    max_bytes: Option<u64>,
-    active: &ActiveFiles,
-    report: &mut SweepReport,
-) {
-    let Some(max_bytes) = max_bytes else {
-        return;
-    };
-    candidates.sort_by_key(|candidate| candidate.modified);
-    let mut total: u64 = candidates.iter().map(|candidate| candidate.length).sum();
-    while total > max_bytes && candidates.len() > 1 {
-        let candidate = candidates.remove(0);
-        if delete(&candidate, active, report) {
-            total = total.saturating_sub(candidate.length);
-        }
-    }
+struct Window {
+    start: usize,
+    count: usize,
 }
 
-fn delete(candidate: &Candidate, active: &ActiveFiles, report: &mut SweepReport) -> bool {
-    match active.delete_unless_active(&candidate.path, || fs::remove_file(&candidate.path)) {
-        Ok(true) => {
-            report.deleted += 1;
-            report.bytes_deleted = report.bytes_deleted.saturating_add(candidate.length);
-            true
-        }
-        Ok(false) => {
-            report.skipped_active += 1;
-            false
-        }
-        Err(error) if is_locked(&error) => {
-            report.skipped_locked += 1;
-            false
-        }
-        Err(_) => {
-            report.errors += 1;
-            false
-        }
+fn rotate_window(
+    module: &'static str,
+    entries: &[DirEntry],
+    cursor: &SweepCursor,
+    limit: usize,
+) -> Option<Window> {
+    if entries.is_empty() || limit == 0 {
+        return None;
     }
+    let start = cursor
+        .after
+        .get(module)
+        .map(|after| entries.partition_point(|entry| entry.file_name() <= *after))
+        .unwrap_or(0)
+        % entries.len();
+    Some(Window {
+        start,
+        count: entries.len().min(limit),
+    })
 }
 
 fn is_locked(error: &io::Error) -> bool {
@@ -345,19 +271,6 @@ fn is_locked(error: &io::Error) -> bool {
         return true;
     }
     false
-}
-
-/// True for a symlink, junction or other Windows reparse point.
-pub(crate) fn is_redirect(metadata: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    metadata.file_type().is_symlink()
 }
 
 /// Parses `main-YYYY-MM-DD.log` or `worker-<kind>-YYYY-MM-DD.log`.
@@ -385,13 +298,9 @@ fn valid_prefix(prefix: &str) -> bool {
     if prefix == MAIN_PREFIX {
         return true;
     }
-    let Some(kind) = prefix.strip_prefix(WORKER_PREFIX) else {
-        return false;
-    };
-    !kind.is_empty()
-        && kind.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
-        })
+    prefix
+        .strip_prefix(WORKER_PREFIX)
+        .is_some_and(valid_worker_kind)
 }
 
 fn parse_date(text: &str) -> Option<Date> {

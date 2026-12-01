@@ -9,8 +9,6 @@ use super::*;
 fn policy(max_age: Option<Duration>) -> RetentionPolicy {
     RetentionPolicy {
         max_age,
-        max_files: None,
-        max_bytes: None,
         sweep_interval: Duration::from_secs(30 * 60),
         recent_mtime_guard: Duration::ZERO,
         max_entries_per_dir: 1_000,
@@ -64,69 +62,6 @@ fn seven_day_age_retention_protects_fresh_and_future_files() {
     assert!(boundary.exists());
     assert!(fresh.exists());
     assert!(future.exists());
-}
-
-#[test]
-fn max_files_keeps_the_newest_files_per_module_and_prefix() {
-    let now = SystemTime::now();
-    let root = tempfile::tempdir().unwrap();
-    let mut files = Vec::new();
-    for (index, day) in [1, 2, 3, 4, 5].into_iter().enumerate() {
-        files.push(plant(
-            root.path(),
-            "app",
-            &format!("main-2026-11-{day:02}.log"),
-            days_ago(now, 10 - index as u64),
-            1,
-        ));
-    }
-    let worker = plant(
-        root.path(),
-        "app",
-        "worker-downloads-2026-11-01.log",
-        days_ago(now, 1),
-        1,
-    );
-    let mut selected = policy(None);
-    selected.max_files = Some(2);
-
-    let report = sweep_root(root.path(), &selected, now, &ActiveFiles::new());
-
-    assert_eq!(report.deleted, 3);
-    assert!(!files[0].exists());
-    assert!(!files[1].exists());
-    assert!(!files[2].exists());
-    assert!(files[3].exists());
-    assert!(files[4].exists());
-    assert!(worker.exists());
-}
-
-#[test]
-fn max_bytes_deletes_oldest_first_and_keeps_the_newest_file() {
-    let now = SystemTime::now();
-    let root = tempfile::tempdir().unwrap();
-    let mut files = Vec::new();
-    for index in 0..5 {
-        files.push(plant(
-            root.path(),
-            "storage",
-            &format!("main-2026-11-0{}.log", index + 1),
-            days_ago(now, 6 - index),
-            100,
-        ));
-    }
-    let mut selected = policy(None);
-    selected.max_bytes = Some(250);
-
-    let report = sweep_root(root.path(), &selected, now, &ActiveFiles::new());
-
-    assert_eq!(report.deleted, 3);
-    assert_eq!(report.bytes_deleted, 300);
-    assert!(!files[0].exists());
-    assert!(!files[1].exists());
-    assert!(!files[2].exists());
-    assert!(files[3].exists());
-    assert!(files[4].exists());
 }
 
 #[test]
@@ -219,6 +154,62 @@ fn every_known_module_parses_a_worker_prefix_but_not_a_main_prefix() {
     assert!(parse_log_file_name("worker-downloads_2-2024-02-29.log").is_some());
     assert!(parse_log_file_name("worker-downloads-2024-02-30.log").is_none());
     assert!(parse_log_file_name("worker-downloads-2024-00-01.log").is_none());
+}
+
+#[test]
+fn an_overlong_worker_prefix_is_never_deleted() {
+    let now = SystemTime::now();
+    let root = tempfile::tempdir().unwrap();
+    let kind = "a".repeat(49);
+    let name = format!("worker-{kind}-2026-01-01.log");
+    let path = plant(root.path(), "app", &name, minutes_ago(now, 60), 1);
+
+    let report = sweep_root(
+        root.path(),
+        &policy(Some(Duration::ZERO)),
+        now,
+        &ActiveFiles::new(),
+    );
+
+    assert!(path.exists());
+    assert_eq!(report.deleted, 0);
+    assert_eq!(report.skipped_unknown, 1);
+    assert!(parse_log_file_name(&name).is_none());
+}
+
+#[test]
+fn a_bounded_scan_rotates_until_every_expired_file_is_examined() {
+    let now = SystemTime::now();
+    let root = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for day in 1..=5 {
+        files.push(plant(
+            root.path(),
+            "app",
+            &format!("main-2026-01-0{day}.log"),
+            minutes_ago(now, 60),
+            1,
+        ));
+    }
+    let mut selected = policy(Some(Duration::ZERO));
+    selected.max_entries_per_dir = 2;
+    let mut cursor = SweepCursor::default();
+    let mut deleted = 0;
+    for _ in 0..3 {
+        deleted += sweep_root_with_cursor(
+            root.path(),
+            &selected,
+            now,
+            &ActiveFiles::new(),
+            &mut cursor,
+        )
+        .deleted;
+    }
+
+    assert_eq!(deleted, 5);
+    for file in files {
+        assert!(!file.exists(), "{file:?}");
+    }
 }
 
 #[cfg(unix)]

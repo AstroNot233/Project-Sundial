@@ -15,6 +15,7 @@ mod diagnostic;
 pub mod file_sink;
 mod hooks;
 mod log_format;
+mod log_fs;
 mod log_modules;
 mod logs;
 pub mod metric;
@@ -25,14 +26,14 @@ mod trace;
 
 pub use cleanup::{
     ActiveFiles, CleanerHandle, DEFAULT_MAX_ENTRIES_PER_DIR, DEFAULT_RECENT_MTIME_GUARD,
-    DEFAULT_RETENTION_DAYS, DEFAULT_SWEEP_INTERVAL, RetentionPolicy, SweepReport, sweep_module,
-    sweep_root,
+    DEFAULT_RETENTION_DAYS, DEFAULT_SWEEP_INTERVAL, MIN_SWEEP_INTERVAL, RetentionPolicy,
+    SweepReport, sweep_root,
 };
 pub use diagnostic::{EventObservation, HookFailure, OperationObservation, Outcome};
 pub use file_sink::{
     Clock, DEFAULT_FLUSH_TIMEOUT, DEFAULT_QUEUE_CAPACITY, DEFAULT_SHUTDOWN_TIMEOUT, FileSinkConfig,
-    FileSinkError, FileSinkHandle, FileSinkLayer, LogTimeZone, ManualClock, ModuleRouting,
-    ProcessKind, ShutdownReport, SinkStats, SystemClock, layer, layer_with_clock, time_zone_or_utc,
+    FileSinkError, FileSinkHandle, FileSinkLayer, ManualClock, ModuleRouting, ProcessKind,
+    ShutdownReport, SinkStats, SystemClock, layer, layer_with_clock, time_zone_or_utc,
 };
 pub use hooks::{Hook, HookHandle, HookRegistry};
 pub use log_format::LogFormat;

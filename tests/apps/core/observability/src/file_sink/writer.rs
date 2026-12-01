@@ -72,42 +72,22 @@ fn a_cross_day_restart_appends_without_truncating_the_prior_file() {
 }
 
 #[test]
-fn local_and_utc_slicing_choose_different_rollover_boundaries() {
-    let local_root = tempfile::tempdir().unwrap();
-    let local_clock = main_clock("2026-11-30T15:59:00Z");
-    let setter = Arc::clone(&local_clock);
-    let (_, local_report) = with_sink(
-        FileSinkConfig::main(local_root.path()),
-        local_clock,
-        move |_| {
-            tracing::info!(target: "axlauncher_core::boot", "local before");
-            setter.set(zoned("2026-11-30T16:01:00Z", utc_plus_eight()));
-            tracing::info!(target: "axlauncher_core::boot", "local after");
-        },
-    );
-    assert!(!local_report.timed_out);
-    assert_eq!(
-        files_under(local_root.path()),
-        vec!["app/main-2026-11-30.log", "app/main-2026-12-01.log",]
-    );
-
-    let utc_root = tempfile::tempdir().unwrap();
-    let utc_clock = main_clock("2026-11-30T15:59:00Z");
-    let setter = Arc::clone(&utc_clock);
-    let mut config = FileSinkConfig::main(utc_root.path());
-    config.timezone = LogTimeZone::Utc;
-    let (_, utc_report) = with_sink(config, utc_clock, move |_| {
+fn a_utc_clock_slices_at_utc_midnight() {
+    let root = tempfile::tempdir().unwrap();
+    let clock = Arc::new(ManualClock::new(zoned(
+        "2026-11-30T15:59:00Z",
+        TimeZone::UTC,
+    )));
+    let setter = Arc::clone(&clock);
+    let (_, report) = with_sink(FileSinkConfig::main(root.path()), clock, move |_| {
         tracing::info!(target: "axlauncher_core::boot", "utc before");
-        setter.set(zoned("2026-11-30T16:01:00Z", utc_plus_eight()));
+        setter.set(zoned("2026-11-30T16:01:00Z", TimeZone::UTC));
         tracing::info!(target: "axlauncher_core::boot", "utc after");
     });
-    assert!(!utc_report.timed_out);
+    assert!(!report.timed_out);
+    assert_eq!(files_under(root.path()), vec!["app/main-2026-11-30.log"]);
     assert_eq!(
-        files_under(utc_root.path()),
-        vec!["app/main-2026-11-30.log"]
-    );
-    assert_eq!(
-        lines(&read_file(utc_root.path(), "app/main-2026-11-30.log")).len(),
+        lines(&read_file(root.path(), "app/main-2026-11-30.log")).len(),
         2
     );
 }
@@ -220,9 +200,9 @@ fn shutdown_flushes_every_queued_record_and_repeats_cleanly() {
 fn a_full_queue_drops_without_blocking_or_panicking() {
     let root = tempfile::tempdir().unwrap();
     let mut config = FileSinkConfig::main(root.path());
-    config.queue_capacity = 0;
+    config.queue_capacity = 1;
     let (handle, report) = with_sink(config, main_clock("2026-12-01T08:00:00+08:00"), |_| {
-        for index in 0..2_000 {
+        for index in 0..100_000 {
             tracing::info!("queued record {index}");
         }
     });
@@ -299,4 +279,183 @@ fn shutdown_waits_for_the_writer_before_the_timeout() {
     assert!(!report.timed_out);
     assert!(report.writer_joined && report.cleaner_joined);
     assert_eq!(report.stats.written_records, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_existing_symlink_daily_file_is_not_followed() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_file = outside.path().join("outside.log");
+    std::fs::write(&outside_file, "outside\n").unwrap();
+    let directory = root.path().join("app");
+    std::fs::create_dir_all(&directory).unwrap();
+    symlink(&outside_file, directory.join("main-2026-12-01.log")).unwrap();
+
+    let (handle, report) = with_sink(
+        FileSinkConfig::main(root.path()),
+        main_clock("2026-12-01T08:00:00+08:00"),
+        |_| {
+            tracing::info!(target: "axlauncher_core::boot", "must not escape");
+        },
+    );
+
+    assert!(!report.timed_out);
+    assert_eq!(handle.stats().written_records, 0);
+    assert!(handle.stats().dropped_io >= 1);
+    assert_eq!(std::fs::read_to_string(outside_file).unwrap(), "outside\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn an_existing_windows_symlink_daily_file_is_not_followed() {
+    use std::os::windows::fs::symlink_file;
+
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_file = outside.path().join("outside.log");
+    std::fs::write(&outside_file, "outside\n").unwrap();
+    let directory = root.path().join("app");
+    std::fs::create_dir_all(&directory).unwrap();
+    if symlink_file(&outside_file, directory.join("main-2026-12-01.log")).is_err() {
+        return;
+    }
+
+    let (handle, report) = with_sink(
+        FileSinkConfig::main(root.path()),
+        main_clock("2026-12-01T08:00:00+08:00"),
+        |_| {
+            tracing::info!(target: "axlauncher_core::boot", "must not escape");
+        },
+    );
+
+    assert!(!report.timed_out);
+    assert_eq!(handle.stats().written_records, 0);
+    assert!(handle.stats().dropped_io >= 1);
+    assert_eq!(std::fs::read_to_string(outside_file).unwrap(), "outside\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replaced_module_directory_does_not_redirect_the_writer() {
+    let root = tempfile::tempdir().unwrap();
+    let clock = main_clock("2026-12-01T08:00:00+08:00");
+    let (layer, handle) = layer_with_clock(FileSinkConfig::main(root.path()), clock).unwrap();
+    let subscriber = tracing_subscriber::registry().with(layer);
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!(target: "axlauncher_core::boot", "first");
+        assert!(handle.flush(Duration::from_secs(2)));
+        std::fs::rename(root.path().join("app"), root.path().join("app-old")).unwrap();
+        std::fs::create_dir(root.path().join("app")).unwrap();
+        tracing::info!(target: "axlauncher_core::boot", "second");
+    });
+    let report = handle.shutdown(Duration::from_secs(5));
+
+    assert!(!report.timed_out);
+    assert!(!root.path().join("app/main-2026-12-01.log").exists());
+    let retained = read_file(root.path(), "app-old/main-2026-12-01.log");
+    assert!(retained.contains("first"));
+    assert!(retained.contains("second"));
+}
+
+#[test]
+fn nested_spans_keep_ancestor_trace_context() {
+    let text_root = tempfile::tempdir().unwrap();
+    let (_, text_report) = with_sink(
+        FileSinkConfig::main(text_root.path()),
+        main_clock("2026-12-01T08:00:00+08:00"),
+        |_| {
+            let outer = tracing::info_span!(
+                "outer",
+                trace_id = "trace-1",
+                span_id = 10_u64,
+                parent_span_id = 1_u64
+            );
+            let _outer = outer.enter();
+            let inner = tracing::info_span!("inner");
+            let _inner = inner.enter();
+            tracing::info!(target: "axlauncher_core::boot", "nested event");
+        },
+    );
+    assert!(!text_report.timed_out);
+    let text = read_file(text_root.path(), "app/main-2026-12-01.log");
+    assert!(text.contains("span=inner"));
+    assert!(text.contains("trace_id=trace-1"), "{text}");
+    assert!(text.contains("span_id=10"));
+    assert!(text.contains("parent_span_id=1"));
+
+    let json_root = tempfile::tempdir().unwrap();
+    let mut config = FileSinkConfig::main(json_root.path());
+    config.format = LogFormat::Json;
+    let (_, json_report) = with_sink(config, main_clock("2026-12-01T08:00:00+08:00"), |_| {
+        let outer = tracing::info_span!(
+            "outer",
+            trace_id = "trace-1",
+            span_id = 10_u64,
+            parent_span_id = 1_u64
+        );
+        let _outer = outer.enter();
+        let inner = tracing::info_span!("inner");
+        let _inner = inner.enter();
+        tracing::info!(target: "axlauncher_core::boot", "nested event");
+    });
+    assert!(!json_report.timed_out);
+    let text = read_file(json_root.path(), "app/main-2026-12-01.log");
+    let value: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(value["span"]["name"], "inner");
+    assert_eq!(value["trace_id"], "trace-1");
+    assert_eq!(value["span_id"], "10");
+    assert_eq!(value["parent_span_id"], "1");
+}
+
+#[test]
+fn control_characters_and_backslashes_are_escaped_in_text_output() {
+    let root = tempfile::tempdir().unwrap();
+    let message = "esc\u{1b}[31m\u{7}\u{85}\u{2028}\u{2029}\\literal";
+    let (_, report) = with_sink(
+        FileSinkConfig::main(root.path()),
+        main_clock("2026-12-01T08:00:00+08:00"),
+        |_| {
+            tracing::info!(target: "axlauncher_core::boot", value = message, "{message}");
+        },
+    );
+    assert!(!report.timed_out);
+    let text = read_file(root.path(), "app/main-2026-12-01.log");
+    for character in text.trim_end_matches('\n').chars() {
+        assert!(
+            !character.is_control() && !matches!(character, '\u{0085}' | '\u{2028}' | '\u{2029}'),
+            "raw control character in {text:?}"
+        );
+    }
+    assert!(text.contains("\\u{001B}"));
+    assert!(text.contains("\\\\literal"));
+}
+
+#[test]
+fn concurrent_shutdowns_share_one_completed_report() {
+    let root = tempfile::tempdir().unwrap();
+    let (layer, handle) = layer_with_clock(
+        FileSinkConfig::main(root.path()),
+        main_clock("2026-12-01T08:00:00+08:00"),
+    )
+    .unwrap();
+    drop(layer);
+    let second = handle.clone();
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let first_barrier = Arc::clone(&barrier);
+    let first = std::thread::spawn(move || {
+        first_barrier.wait();
+        handle.shutdown(Duration::from_secs(5))
+    });
+    let second = std::thread::spawn(move || {
+        barrier.wait();
+        second.shutdown(Duration::from_secs(5))
+    });
+    let first = first.join().unwrap();
+    let second = second.join().unwrap();
+    assert!(!first.timed_out);
+    assert_eq!(first, second);
+    assert!(first.writer_joined && first.cleaner_joined);
 }
