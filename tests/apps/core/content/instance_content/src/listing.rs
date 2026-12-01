@@ -60,9 +60,12 @@ fn only_enabled_installed_versions_count_as_dependents() {
     assert_eq!(entries[2].required_by, ["mods/enabled.jar"]);
 
     let version = VersionSummary::from(&dependent_version);
-    assert!(missing_required(&entries, &version).is_empty());
+    assert!(missing_required(&enabled_projects(&entries), &version).is_empty());
     entries[2].enabled = false;
-    assert_eq!(missing_required(&entries, &version), [project.reference]);
+    assert_eq!(
+        missing_required(&enabled_projects(&entries), &version),
+        [project.reference]
+    );
 }
 
 #[test]

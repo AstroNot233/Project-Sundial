@@ -71,6 +71,7 @@ pub struct Lookup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledMatch {
     pub platform: Platform,
+    pub reference: VersionRef,
     pub project: ProjectRef,
     pub channel: Channel,
     pub file_name: Option<String>,

@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{Cache, ContentIndex, IndexError, IndexSession};
 use axlauncher_download_spi::{FileDownloader, PackOrigins};
-use axlauncher_instance_content::operations::PublishedVersion;
+use axlauncher_instance_content::{enabled_projects, operations::PublishedVersion};
 use axlauncher_storage::DataDir;
 use futures::{StreamExt, stream};
 
 use crate::desktop::content::{
-    ContentEntry, ContentError, SwitchOutcome, UpdateState, UpgradeItem, UpgradeReport, VersionRef,
-    adapters::on_remote,
+    ContentEntry, ContentError, ProjectRef, SwitchOutcome, UpdateState, UpgradeItem, UpgradeReport,
+    VersionRef, adapters::on_remote,
 };
 use crate::desktop::downloads::for_pack;
 
@@ -119,13 +119,14 @@ async fn prepare(
         .filter_map(|item| Some(item.plan.as_ref().ok()?.1.clone()))
         .collect();
     let versions = fetch_versions(&data, &references).await?;
+    let enabled = enabled_projects(&entries);
     let modern = for_pack(data.clone(), PackOrigins::Modrinth);
     let forge = for_pack(data.clone(), PackOrigins::CurseForge);
     let _lease = modern.hold();
     Ok(stage_batch(
         &data,
         &instance,
-        &entries,
+        &enabled,
         selected,
         &versions,
         [&modern, &forge],
@@ -173,13 +174,13 @@ fn select_upgrade(
 async fn stage_batch(
     data: &DataDir,
     instance: &ContentInstance,
-    entries: &[ContentEntry],
+    enabled: &BTreeSet<ProjectRef>,
     selections: Vec<SelectedItem>,
     versions: &BTreeMap<VersionRef, Result<PublishedVersion, String>>,
     downloaders: [&impl FileDownloader; 2],
 ) -> Vec<StagedItem> {
     let jobs = stream::iter(selections.into_iter().enumerate()).map(|(index, item)| async move {
-        let result = stage_one(data, instance, entries, item.plan, versions, downloaders).await;
+        let result = stage_one(data, instance, enabled, item.plan, versions, downloaders).await;
         (
             index,
             StagedItem {
@@ -199,7 +200,7 @@ async fn stage_batch(
 async fn stage_one(
     data: &DataDir,
     instance: &ContentInstance,
-    entries: &[ContentEntry],
+    enabled: &BTreeSet<ProjectRef>,
     plan: Result<(Installed, VersionRef), SwitchOutcome>,
     versions: &BTreeMap<VersionRef, Result<PublishedVersion, String>>,
     [modern, forge]: [&impl FileDownloader; 2],
@@ -220,7 +221,7 @@ async fn stage_one(
         instance,
         installed,
         published.clone(),
-        entries,
+        enabled,
         downloader,
     )
     .await

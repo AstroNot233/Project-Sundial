@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Dependency, DependencyKind, Description, Platform, ProjectRecord,
-    ProjectRef, Sha1, Target, VersionRecord, VersionRef,
+    Channel, ContentIndex, Dependency, DependencyKind, Description, IndexError, Platform,
+    ProjectRecord, ProjectRef, Sha1, Target, VersionRecord, VersionRef,
 };
 
 /// Project identity and presentation fields for instance content.
@@ -212,6 +212,88 @@ impl ContentEntry {
         }
         apply_dependents(entries);
     }
+
+    /// The selected file and enabled projects from a refresh snapshot.
+    pub fn version_selection(
+        index: &ContentIndex,
+        path: &str,
+        entries: &[Self],
+    ) -> Result<VersionSelection, VersionSelectionError> {
+        VersionSelection::read(
+            index,
+            path,
+            entries.iter().map(|entry| {
+                (
+                    entry.relative_path.as_str(),
+                    entry.sha1.as_ref(),
+                    entry.enabled,
+                )
+            }),
+        )
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum VersionSelectionError {
+    #[error("the content entry is missing")]
+    MissingEntry,
+    #[error("the content has no recognized project")]
+    UnknownProject,
+    #[error(transparent)]
+    Index(#[from] IndexError),
+}
+
+/// The selected version and the enabled project identities used for dependency checks.
+pub struct VersionSelection {
+    project: ProjectRef,
+    installed: VersionRef,
+    enabled: BTreeSet<ProjectRef>,
+}
+
+impl VersionSelection {
+    /// Reads the selected version and enabled project identities in one index session.
+    pub fn read<'a>(
+        index: &ContentIndex,
+        path: &str,
+        files: impl IntoIterator<Item = (&'a str, Option<&'a Sha1>, bool)>,
+    ) -> Result<Self, VersionSelectionError> {
+        let mut selected = None;
+        let mut enabled = Vec::new();
+        for (file, hash, active) in files {
+            selected = (file == path).then_some(hash).or(selected);
+            enabled.extend(hash.filter(|_| active).cloned());
+        }
+        let selected = selected
+            .ok_or(VersionSelectionError::MissingEntry)?
+            .ok_or(VersionSelectionError::UnknownProject)?;
+        let hashes: Vec<_> = std::iter::once(selected.clone()).chain(enabled).collect();
+        let mut matches = index.session()?.installed_matches(&hashes)?.into_iter();
+        let selected = matches
+            .next()
+            .flatten()
+            .ok_or(VersionSelectionError::UnknownProject)?;
+        Ok(Self {
+            project: selected.project,
+            installed: selected.reference,
+            enabled: matches.flatten().map(|entry| entry.project).collect(),
+        })
+    }
+
+    pub fn platform(&self) -> Option<Platform> {
+        self.project.platform()
+    }
+
+    pub(crate) fn provider_project(&self) -> Option<(Platform, &ProjectRef)> {
+        Some((self.platform()?, &self.project))
+    }
+
+    pub(crate) fn is_installed(&self, version: &VersionRef) -> bool {
+        &self.installed == version
+    }
+
+    pub(crate) fn missing_required(&self, version: &VersionSummary) -> Vec<ProjectRef> {
+        missing_required(&self.enabled, version)
+    }
 }
 
 fn required_projects(version: &VersionSummary) -> impl Iterator<Item = &ProjectRef> {
@@ -239,11 +321,19 @@ pub fn required_by(entries: &[ContentEntry], project: &ProjectRef) -> Vec<String
         .collect()
 }
 
-/// Required projects that have no enabled installed entry in this instance.
-pub fn missing_required(entries: &[ContentEntry], version: &VersionSummary) -> Vec<ProjectRef> {
-    let installed: BTreeSet<_> = enabled_versions(entries)
+/// The projects of the enabled, identified files in this instance.
+pub fn enabled_projects(entries: &[ContentEntry]) -> BTreeSet<ProjectRef> {
+    enabled_versions(entries)
         .filter_map(|(entry, _)| entry.catalog_details().project)
-        .collect();
+        .cloned()
+        .collect()
+}
+
+/// Required projects that have no enabled installed entry in this instance.
+pub fn missing_required(
+    installed: &BTreeSet<ProjectRef>,
+    version: &VersionSummary,
+) -> Vec<ProjectRef> {
     required_projects(version)
         .filter(|reference| !installed.contains(reference))
         .cloned()

@@ -6,6 +6,7 @@ mod downloads;
 mod naming;
 mod published;
 
+pub use crate::listing::{VersionSelection, VersionSelectionError};
 pub use crate::modrinth::primary_file;
 pub use candidates::{
     CandidateError, CandidateScope, VersionCandidate, VersionCursor, VersionPage, VersionQuery,

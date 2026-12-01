@@ -7,7 +7,9 @@ use axlauncher_content_index::{Platform, ProjectRef, Target, VersionRecord};
 use axlauncher_spi::{curseforge as cf, modrinth as mr};
 
 use crate::{
-    ContentEntry, VersionSummary, curseforge, missing_required, modrinth,
+    VersionSummary, curseforge,
+    listing::VersionSelection,
+    modrinth,
     ports::{CurseForgeCatalog, ModrinthCatalog},
     targets,
 };
@@ -63,15 +65,13 @@ pub enum CandidateError {
 pub async fn candidates(
     modrinth: Option<&impl ModrinthCatalog>,
     curseforge: &impl CurseForgeCatalog,
-    entry: &ContentEntry,
-    entries: &[ContentEntry],
+    selection: &VersionSelection,
     target: Option<&Target>,
     query: VersionQuery,
 ) -> Result<VersionPage, CandidateError> {
     let scope = query.scope;
-    let project = entry
-        .catalog_details()
-        .project
+    let (platform, project) = selection
+        .provider_project()
         .ok_or(CandidateError::UnknownProject)?;
     if scope == CandidateScope::Compatible && target.is_none() {
         return Ok(VersionPage {
@@ -79,8 +79,8 @@ pub async fn candidates(
             next: None,
         });
     }
-    let (versions, next) = match project.platform() {
-        Some(Platform::Modrinth) => {
+    let (versions, next) = match platform {
+        Platform::Modrinth => {
             let versions = modrinth_versions(
                 modrinth.ok_or(CandidateError::UnknownProject)?,
                 project,
@@ -90,15 +90,12 @@ pub async fn candidates(
             .await?;
             (versions, None)
         }
-        Some(Platform::CurseForge) => {
-            curseforge_versions(curseforge, project, target, query).await?
-        }
-        None => return Err(CandidateError::UnknownProject),
+        Platform::CurseForge => curseforge_versions(curseforge, project, target, query).await?,
     };
     let mut output: Vec<_> = versions
         .into_iter()
         .filter(|version| scope == CandidateScope::All || version.compatible)
-        .map(|version| version.describe(entry, entries))
+        .map(|version| version.describe(selection))
         .collect();
     output.sort_by_key(|candidate| std::cmp::Reverse(candidate.version.published_at));
     Ok(VersionPage {
@@ -115,10 +112,10 @@ struct Published {
 }
 
 impl Published {
-    fn describe(self, entry: &ContentEntry, entries: &[ContentEntry]) -> VersionCandidate {
+    fn describe(self, selection: &VersionSelection) -> VersionCandidate {
         let version = VersionSummary::from(&self.record);
-        let installed = entry.catalog_details().installed_ref == Some(&version.reference);
-        let missing_required = missing_required(entries, &version);
+        let installed = selection.is_installed(&version.reference);
+        let missing_required = selection.missing_required(&version);
         VersionCandidate {
             version,
             compatible: self.compatible,

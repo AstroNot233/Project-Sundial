@@ -187,7 +187,7 @@ fn switch_preserves_disabled_state_and_seeds_the_downloaded_version() {
             &instance,
             installed,
             version,
-            &[],
+            &BTreeSet::new(),
             &Transfer(true),
         ))
         .unwrap_or_else(|outcome| panic!("{outcome:?}"));
@@ -229,7 +229,7 @@ fn failed_and_manual_downloads_keep_the_installed_file() {
             &instance,
             installed,
             published(direct),
-            &[],
+            &BTreeSet::new(),
             &Transfer(false),
         ));
         assert!(matches!(result, Err(SwitchOutcome::DownloadFailed(_))) == direct);
@@ -256,7 +256,7 @@ fn a_collision_preserves_both_existing_files() {
             &instance,
             installed,
             published(true),
-            &[],
+            &BTreeSet::new(),
             &Transfer(true),
         ))
         .unwrap_or_else(|outcome| panic!("{outcome:?}"));

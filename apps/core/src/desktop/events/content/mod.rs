@@ -22,6 +22,7 @@ mod operations;
 mod project;
 mod round;
 mod tasks;
+mod versions;
 
 pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};
 pub use axlauncher_instance_content::operations::{

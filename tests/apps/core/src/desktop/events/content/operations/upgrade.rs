@@ -180,7 +180,7 @@ fn upgrades_download_four_at_a_time_and_replace_in_selection_order() {
     let staged = runtime().unwrap().block_on(stage_batch(
         &data,
         &instance,
-        &[],
+        &BTreeSet::new(),
         selections,
         &versions,
         [&downloads, &downloads],

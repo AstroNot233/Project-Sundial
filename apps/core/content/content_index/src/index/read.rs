@@ -198,6 +198,7 @@ fn installed_matches(
                     let channel: String = row.get(1)?;
                     Ok(InstalledMatch {
                         platform,
+                        reference: reference.clone(),
                         project: ProjectRef::stored(row.get(0)?),
                         channel: Channel::stored(&channel).ok_or(rusqlite::Error::InvalidQuery)?,
                         file_name: row.get(2)?,

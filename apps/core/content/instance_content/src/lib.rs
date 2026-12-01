@@ -21,7 +21,7 @@ use axlauncher_content_index::{ContentIndex, IndexError, IndexSession};
 
 pub use listing::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, UpdateState, VersionSummary,
-    missing_required, required_by,
+    enabled_projects, missing_required, required_by,
 };
 pub use project::{ProjectRefresh, refresh_with_ports};
 pub use resolve::{ResolveContext, ResolveProgress, resolve};

@@ -3,14 +3,14 @@
 
 use std::sync::Mutex;
 
-use axlauncher_content_index::{Channel, ProjectRecord};
+use axlauncher_content_index::{
+    Channel, ContentIndex, Dependency, DependencyKind, Lookup, Sha1, VersionRef,
+};
+use axlauncher_storage::DataDir;
 use serde_json::json;
 
 use super::*;
-use crate::{
-    ProjectSummary, UpdateState,
-    ports::{ByHash, FingerprintMatches},
-};
+use crate::ports::{ByHash, FingerprintMatches};
 
 const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 
@@ -111,33 +111,89 @@ fn version(id: &str, published: &str, game: &str, digest: bool) -> mr::Version {
     .unwrap()
 }
 
-fn entry(platform: Platform, id: &str) -> ContentEntry {
-    let project = ProjectRecord {
-        reference: ProjectRef::new(platform, id),
-        slug: "example".into(),
-        name: "Example".into(),
-        authors: vec![],
-        icon_url: None,
-        latest: None,
+fn selection(platform: Platform, project: &str, installed: &str) -> VersionSelection {
+    let root = tempfile::tempdir().unwrap();
+    let index = ContentIndex::new(&DataDir::isolated(root.path()).unwrap());
+    let record = VersionRecord {
+        reference: VersionRef::new(platform, installed),
+        project: ProjectRef::new(platform, project),
+        ..modrinth::version(version("old", "2026-01-01T00:00:00Z", "1.20.1", true)).unwrap()
     };
-    let mut entry = ContentEntry::local("mods/mod.jar", 3, None, true, UpdateState::Unchecked);
-    entry.project = Some(ProjectSummary::from(&project));
-    entry
+    let sha1: Sha1 = SHA1.parse().unwrap();
+    let lookup = Lookup {
+        sha1: sha1.clone(),
+        platform,
+        version: Some(record.reference.clone()),
+    };
+    index
+        .session()
+        .unwrap()
+        .store(&[record], &[], &[lookup], &[])
+        .unwrap();
+    let path = "mods/mod.jar";
+    VersionSelection::read(&index, path, [(path, Some(&sha1), true)]).unwrap()
+}
+
+#[test]
+fn candidate_checks_use_cached_installed_identity_and_only_enabled_projects() {
+    let root = tempfile::tempdir().unwrap();
+    let index = ContentIndex::new(&DataDir::isolated(root.path()).unwrap());
+    let selected =
+        modrinth::version(version("old", "2026-01-01T00:00:00Z", "1.20.1", true)).unwrap();
+    let mut dependency = selected.clone();
+    dependency.reference = VersionRef::new(Platform::Modrinth, "depversion");
+    dependency.project = ProjectRef::new(Platform::Modrinth, "dependency");
+    let selected_hash: Sha1 = SHA1.parse().unwrap();
+    let enabled_hash: Sha1 = "b".repeat(40).parse().unwrap();
+    let lookups =
+        [(&selected, &selected_hash), (&dependency, &enabled_hash)].map(|(record, sha1)| Lookup {
+            sha1: sha1.clone(),
+            platform: Platform::Modrinth,
+            version: Some(record.reference.clone()),
+        });
+    let required =
+        [selected.project.clone(), dependency.project.clone()].map(|project| Dependency {
+            project: Some(project),
+            kind: DependencyKind::Required,
+        });
+    index
+        .session()
+        .unwrap()
+        .store(&[selected.clone(), dependency], &[], &lookups, &[])
+        .unwrap();
+    let selection = VersionSelection::read(
+        &index,
+        "mods/selected.jar.disabled",
+        [
+            ("mods/selected.jar.disabled", Some(&selected_hash), false),
+            ("mods/dependency.jar", Some(&enabled_hash), true),
+        ],
+    )
+    .unwrap();
+    let expected = selected.project.clone();
+    let candidate = Published {
+        record: VersionRecord {
+            dependencies: required.into(),
+            ..selected
+        },
+        compatible: true,
+        name: "mod.jar".into(),
+        download: None,
+    }
+    .describe(&selection);
+    assert!(candidate.installed);
+    assert_eq!(candidate.missing_required, [expected]);
 }
 
 #[tokio::test]
 async fn modrinth_filters_sorts_and_marks_installed_and_manual_versions() {
     let catalog = Catalog::default();
-    let mut entry = entry(Platform::Modrinth, "example");
-    let installed =
-        modrinth::version(version("old", "2026-01-01T00:00:00Z", "1.20.1", true)).unwrap();
-    entry.version = Some(VersionSummary::from(&installed));
+    let selection = selection(Platform::Modrinth, "example", "old");
     let target = Target::new(vec!["fabric".into()], "1.20.1".into(), Channel::Release);
     let compatible = candidates(
         Some(&catalog),
         &catalog,
-        &entry,
-        &[],
+        &selection,
         Some(&target),
         first(CandidateScope::Compatible),
     )
@@ -156,8 +212,7 @@ async fn modrinth_filters_sorts_and_marks_installed_and_manual_versions() {
     let all = candidates(
         Some(&catalog),
         &catalog,
-        &entry,
-        &[],
+        &selection,
         Some(&target),
         first(CandidateScope::All),
     )
@@ -175,7 +230,7 @@ async fn modrinth_filters_sorts_and_marks_installed_and_manual_versions() {
 #[tokio::test]
 async fn curseforge_merges_loader_results_and_checks_the_target_game() {
     let catalog = Catalog::default();
-    let entry = entry(Platform::CurseForge, "5");
+    let selection = selection(Platform::CurseForge, "5", "8");
     let target = Target::new(
         vec!["forge".into(), "neoforge".into()],
         "1.20.1".into(),
@@ -184,8 +239,7 @@ async fn curseforge_merges_loader_results_and_checks_the_target_game() {
     let all = candidates(
         None::<&Catalog>,
         &catalog,
-        &entry,
-        &[],
+        &selection,
         Some(&target),
         first(CandidateScope::All),
     )
@@ -198,8 +252,7 @@ async fn curseforge_merges_loader_results_and_checks_the_target_game() {
     let compatible = candidates(
         None::<&Catalog>,
         &catalog,
-        &entry,
-        &[],
+        &selection,
         Some(&target),
         first(CandidateScope::Compatible),
     )

@@ -10,7 +10,7 @@ use axlauncher_content_index::{
 use axlauncher_domain::is_portable_directory_name;
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_instance_content::{
-    VersionSummary, missing_required,
+    VersionSummary, enabled_projects, missing_required,
     operations::{DownloadSource, PublishedVersion, published_versions, replacement_name},
 };
 use axlauncher_state::profile::{self, ContentFileError, ContentFileStamp, ContentReplacement};
@@ -18,7 +18,7 @@ use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
 
 use crate::desktop::content::{
-    ContentEntry, ContentError, ProjectRef, SwitchOutcome, SwitchReport, VersionRef,
+    ContentError, ProjectRef, SwitchOutcome, SwitchReport, VersionRef,
     adapters::{ModrinthPort, on_remote},
     listing,
 };
@@ -79,13 +79,13 @@ impl DesktopContent {
         version: VersionRef,
     ) -> Result<(SwitchReport, OperationOutcome), OperationError> {
         let listed = self.list(&instance).await.map_err(operation_error)?;
+        let enabled = enabled_projects(&listed.entries);
         let data = self.data.clone();
         let remote_instance = instance.clone();
-        let stage = on_remote(move || {
-            stage_switch(data, remote_instance, selection, version, listed.entries)
-        })
-        .await
-        .map_err(operation_error)?;
+        let stage =
+            on_remote(move || stage_switch(data, remote_instance, selection, version, enabled))
+                .await
+                .map_err(operation_error)?;
         let report = match stage {
             Ok(staged) => {
                 tokio::task::spawn_blocking(move || self.commit_switch(&instance, staged))
@@ -182,7 +182,7 @@ async fn stage_switch(
     instance: ContentInstance,
     selection: ContentSelection,
     version: VersionRef,
-    entries: Vec<ContentEntry>,
+    enabled: BTreeSet<ProjectRef>,
 ) -> Result<Result<StagedSwitch, SwitchOutcome>, ContentError> {
     listing::read_profile(&instance)?;
     let cache = Cache::read(instance.directory())?;
@@ -208,7 +208,7 @@ async fn stage_switch(
         &instance,
         installed,
         published,
-        &entries,
+        &enabled,
         &downloader,
     )
     .await)
@@ -254,7 +254,7 @@ pub(super) async fn stage_download(
     instance: &ContentInstance,
     installed: Installed,
     published: PublishedVersion,
-    entries: &[ContentEntry],
+    enabled: &BTreeSet<ProjectRef>,
     downloader: &impl FileDownloader,
 ) -> Result<StagedSwitch, SwitchOutcome> {
     if !published.belongs_to(&installed.project) {
@@ -279,7 +279,7 @@ pub(super) async fn stage_download(
         .download(downloader, &path)
         .await
         .map_err(|error| SwitchOutcome::DownloadFailed(error.to_string()))?;
-    let missing_required = missing_required(entries, &VersionSummary::from(&record));
+    let missing_required = missing_required(enabled, &VersionSummary::from(&record));
     Ok(StagedSwitch {
         _directory: directory,
         path,
