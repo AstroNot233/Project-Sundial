@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_spi::{Java, JavaMode, LaunchCommand, LaunchError, Launcher};
-use axlauncher_storage::{GameDir, ManagedFile, VersionPath};
+use axlauncher_storage::{GameDir, ManagedFile};
 
 use crate::HeapPolicy;
 use crate::chain::{self, ChainError};
@@ -99,6 +99,8 @@ pub enum FlowError {
     },
     /// The caller could not read the configured Java selection.
     JavaConfiguration { source: std::io::Error },
+    /// The native extraction location is unusable.
+    NativesPath { source: std::io::Error },
     /// The native jars could not be unpacked.
     Natives {
         /// The directory the natives were to be written into.
@@ -141,6 +143,7 @@ impl std::fmt::Display for FlowError {
             Self::JavaConfiguration { source } => {
                 write!(formatter, "cannot load the Java configuration: {source}")
             }
+            Self::NativesPath { source } => write!(formatter, "cannot resolve natives: {source}"),
             Self::Natives { directory, source } => write!(
                 formatter,
                 "cannot unpack natives into {}: {source}",
@@ -170,7 +173,9 @@ impl std::error::Error for FlowError {
             Self::Chain { source } => Some(source),
             Self::Natives { source, .. } => Some(source),
             Self::Plan { source } => Some(source),
-            Self::GameOptions { source, .. } | Self::JavaConfiguration { source } => Some(source),
+            Self::GameOptions { source, .. }
+            | Self::JavaConfiguration { source }
+            | Self::NativesPath { source } => Some(source),
             Self::Launch { source, .. } => Some(source),
             Self::NoJava | Self::NoMatchingJava { .. } => None,
         }
@@ -311,10 +316,11 @@ fn java_executable(
 }
 
 /// The shared directory for this version's unpacked natives.
-fn natives_directory(request: &LaunchRequest) -> PathBuf {
+fn natives_directory(request: &LaunchRequest) -> Result<PathBuf, FlowError> {
     request
         .game_root
-        .version_path(&request.version_id, VersionPath::Natives)
+        .natives(&request.version_id)
+        .map_err(|source| FlowError::NativesPath { source })
 }
 
 /// The number of native files unpacked into the instance's natives directory.
@@ -323,7 +329,7 @@ fn unpack_natives(
     version: &Version,
     target: &Target,
 ) -> Result<usize, FlowError> {
-    let directory = natives_directory(request);
+    let directory = natives_directory(request)?;
     match natives::extract_version(
         &JarReader,
         &request.game_root,
@@ -347,7 +353,7 @@ fn assemble(
     let layout = Layout {
         game_root: request.game_root.clone(),
         game_directory: request.instance_directory.clone(),
-        natives_directory: natives_directory(request),
+        natives_directory: natives_directory(request)?,
         launcher_name: LAUNCHER_NAME.to_owned(),
         launcher_version: LAUNCHER_VERSION.to_owned(),
     };

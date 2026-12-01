@@ -316,8 +316,7 @@ fn version_values(version: &Version, layout: &Layout, classpath: &str, target: &
         .or_else(|| version.assets.clone())
         .unwrap_or_else(|| version.id.clone());
     let assets_root = layout.game_root.assets();
-    let game_assets =
-        flat_assets(&layout.game_root, &assets_index).unwrap_or_else(|| assets_root.to_owned());
+    let game_assets = flat_assets(layout, &assets_index).unwrap_or_else(|| assets_root.to_owned());
 
     Values::new()
         .with("classpath", classpath)
@@ -394,8 +393,9 @@ fn logging_argument(version: &Version, layout: &Layout) -> Option<String> {
 /// one.
 ///
 /// The index's `virtual` flag selects `assets/virtual/<id>`. The
-/// `map_to_resources` flag selects the shared `resources/` tree.
-fn flat_assets(game_root: &GameDir, index_id: &str) -> Option<PathBuf> {
+/// `map_to_resources` flag selects the layout's flat resources tree.
+fn flat_assets(layout: &Layout, index_id: &str) -> Option<PathBuf> {
+    let game_root = &layout.game_root;
     let path = game_root.asset_path(AssetPath::Index(index_id));
     let bytes = std::fs::read(path).ok()?;
     let document: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -408,7 +408,7 @@ fn flat_assets(game_root: &GameDir, index_id: &str) -> Option<PathBuf> {
         .and_then(serde_json::Value::as_bool)
         == Some(true)
     {
-        return Some(game_root.legacy_resources().to_owned());
+        return Some(game_root.asset_path(AssetPath::Resources(&layout.game_directory)));
     }
     None
 }

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::game_dir::GameDir;
+use crate::minecraft::{AXOLOTL_DIRECTORY, NATIVE_ARCHIVE_CACHE};
 
 const APP_DIRECTORY: &str = "AXLauncher";
 const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
@@ -132,10 +133,10 @@ impl ResolvedPaths {
         let workspace = overrides
             .workspace
             .clone()
-            .unwrap_or_else(|| data.join(".axolotl"));
+            .unwrap_or_else(|| data.join(AXOLOTL_DIRECTORY));
         let game = GameDir::shared(
             workspace.join("meta"),
-            workspace.join("cache").join("minecraft-natives"),
+            workspace.join("cache").join(NATIVE_ARCHIVE_CACHE),
         );
         Self {
             content_index: data.join("data").join("content.db"),

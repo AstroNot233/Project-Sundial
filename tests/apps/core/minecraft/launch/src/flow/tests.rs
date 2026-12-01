@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use axlauncher_storage::VersionPath;
 
 #[path = "language_tests.rs"]
 mod language_tests;

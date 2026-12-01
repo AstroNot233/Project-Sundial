@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use axlauncher_core::install::loader;
 use axlauncher_core::launch::{Target, plan};
 use axlauncher_core::state::profile::{Game, Profile, StagedProfile, discover};
-use axlauncher_core::storage::write_atomic;
+use axlauncher_core::storage::{ManagedFile, write_atomic};
 use serde_json::json;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -71,7 +71,7 @@ fn active_patches_produce_an_isolated_client_and_local_classpath_from_a_real_zip
     export(&path, true);
     let instances = temporary.path().join("profiles");
     let staging = StagedProfile::new(&instances).unwrap();
-    let game = GameDir::isolated(staging.directory());
+    let game = GameDir::standalone(ManagedFile::InstanceRuntime.path(staging.directory()));
     let root = game.root();
     fs::create_dir(root).unwrap();
     let mut export = MultiMcExport::open(&path).unwrap();
@@ -142,7 +142,7 @@ fn vanilla_jar_mods_use_the_stock_jar_after_the_profile_is_renamed() {
 }
 
 fn publish(staging: StagedProfile, version: &Version) -> (PathBuf, PathBuf) {
-    let game = GameDir::isolated(staging.directory());
+    let game = GameDir::standalone(ManagedFile::InstanceRuntime.path(staging.directory()));
     write_atomic(
         &game.version_path(&version.id, axlauncher_core::storage::VersionPath::Document),
         &serde_json::to_vec(version).unwrap(),
@@ -153,7 +153,7 @@ fn publish(staging: StagedProfile, version: &Version) -> (PathBuf, PathBuf) {
         Some(Game::new("1.20.1").with_isolated_runtime()),
     );
     let directory = staging.publish_installed(profile, &version.id).unwrap();
-    let game = GameDir::isolated(&directory);
+    let game = GameDir::standalone(ManagedFile::InstanceRuntime.path(&directory));
     loader::check_files(&game, &version.id, &Target::host()).unwrap();
     (directory, game.root().to_path_buf())
 }

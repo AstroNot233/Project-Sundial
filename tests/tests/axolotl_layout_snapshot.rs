@@ -10,7 +10,7 @@ use axlauncher_install_runtime::{loader, vanilla};
 use axlauncher_launch::Target;
 use axlauncher_network_spi::{FetchError, Network};
 use axlauncher_spi::{LoaderKind, LoaderProfile, ModLoader};
-use axlauncher_storage::{AssetPath, DataDir, GameAccess, GameDir, VersionPath};
+use axlauncher_storage::{AssetPath, DataDir, GameAccess, GameDir, ManagedFile, VersionPath};
 use sha2::{Digest, Sha256};
 
 const BASE: &str = "26.3";
@@ -25,7 +25,7 @@ async fn axolotl_paths_and_placement_stay_stable() {
     let paths = temp.path();
     let data = DataDir::isolated(paths.join("data")).expect("launcher paths");
     let standalone = GameDir::standalone(paths.join("standalone"));
-    let isolated = GameDir::isolated(&paths.join("profile"));
+    let isolated = GameDir::standalone(ManagedFile::InstanceRuntime.path(&paths.join("profile")));
     let trees = [
         ("shared", data.game()),
         ("standalone", &standalone),
@@ -63,7 +63,7 @@ fn tree_paths(rows: &mut Vec<String>, name: &str, game: &GameDir) {
     let paths = [
         ("document", game.version_path(BASE, VersionPath::Document)),
         ("client", game.version_path(BASE, VersionPath::ClientJar)),
-        ("natives", game.version_path(BASE, VersionPath::Natives)),
+        ("natives", game.natives(BASE).expect("Axolotl natives path")),
         (
             "logging",
             game.version_path("client.xml", VersionPath::LogConfig),
@@ -93,7 +93,10 @@ fn tree_paths(rows: &mut Vec<String>, name: &str, game: &GameDir) {
             "native-archive-maven",
             game.native_classifier_archive(archive, None),
         ),
-        ("resources", game.legacy_resources().to_path_buf()),
+        (
+            "resources",
+            game.asset_path(AssetPath::Resources(Path::new("instance"))),
+        ),
     ];
     for (label, path) in paths {
         rows.push(format!("{name}/{label} {}", relative(game.root(), &path)));

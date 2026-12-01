@@ -148,7 +148,7 @@ pub fn check_local_files(
     }
     if let Some(asset_index) = &version.asset_index
         && let Some((path, _)) =
-            assets::missing_flat_copies(game_root, &asset_index.id, &index).next()
+            assets::missing_flat_copies(game_root, game_root.root(), &asset_index.id, &index).next()
     {
         return Err(format!(
             "A required game asset is missing or incomplete: {}",

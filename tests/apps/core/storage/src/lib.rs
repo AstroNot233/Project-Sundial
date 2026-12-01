@@ -78,12 +78,12 @@ fn each_version_keeps_its_own_natives_and_game_files() {
         Path::new("root/meta/versions/1.20.1/1.20.1.json")
     );
     assert_eq!(
-        layout.version_path("1.20.1", VersionPath::Natives),
+        layout.natives("1.20.1").unwrap(),
         Path::new("root/meta/natives/1.20.1")
     );
     assert_ne!(
-        layout.version_path("1.20.1", VersionPath::Natives),
-        layout.version_path("1.20.2", VersionPath::Natives)
+        layout.natives("1.20.1").unwrap(),
+        layout.natives("1.20.2").unwrap()
     );
 }
 
@@ -132,7 +132,8 @@ fn classifier_archives_use_the_shared_cache_only_with_a_usable_hash() {
         maven_path
     );
     assert_eq!(game.native_classifier_archive(relative, None), maven_path);
-    let isolated = GameDir::isolated(layout.path(DataPath::Profiles));
+    let isolated =
+        GameDir::standalone(ManagedFile::InstanceRuntime.path(layout.path(DataPath::Profiles)));
     assert_eq!(
         isolated.native_classifier_archive(relative, Some(hash)),
         isolated.libraries().join(relative)

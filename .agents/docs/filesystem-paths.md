@@ -66,19 +66,22 @@ native ID cannot claim an already-bound installation namespace.
 
 - Use `DataDir::game()` for the shared Minecraft tree, including the cache
   location used by both installation and native extraction. Use
-  `GameDir::isolated()` for an isolated instance and `GameDir::standalone()`
-  for a supplied game tree that has no shared cache. Never infer the cache
-  policy from a directory's name or parent.
+  `ManagedFile::InstanceRuntime` for a portable instance tree. Pass that path
+  to `GameDir::standalone()`, which keeps archives in its Maven tree. Build a
+  registered Minecraft tree with `GameDir::minecraft()` and the launcher
+  cache. Use `GameDir::natives()` to resolve each layout's extraction directory.
 - Use `GameDir::version_path` and `GameDir::asset_path` for version and index
   locations. Pass a `GameDir` to the version reader so it resolves both the
-  requested document and its ancestors in the same tree.
+  requested document and its ancestors in the same tree. Use
+  `AssetPath::Resources` with the game's working directory for flat resources.
 - Use `GameDir::native_classifier_archive()` for archives selected from the
   manifest's `downloads.classifiers` map. In a shared tree, a classifier
   with a usable SHA-1 lives only in the cache. Trees without a shared cache
   and classifiers without a usable hash use the manifest's Maven path.
   Do not look for a copy in another location.
 - Use `Document` for writer coordination and paths of transactional documents,
-  and `ManagedFile` for other fixed file locations. Acquire game-tree and
+  and `ManagedFile` for other fixed file locations. Use `MinecraftFile` for
+  launcher-private paths in a Minecraft tree. Acquire game-tree and
   native extraction locks through `GameDir::lock`, never by opening a lock
   file at the call site. `Document::Profile` stores a separate lock for each
   instance directory in a `.profile-lock-*` file beside the instance. Keep

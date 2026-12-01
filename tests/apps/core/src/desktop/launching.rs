@@ -130,7 +130,7 @@ fn a_converted_profile_keeps_its_isolated_runtime_after_publication() {
     let staged = StagedProfile::new(instances).unwrap();
     let game = Game::new("1.20.1").with_isolated_runtime();
     let version = "axolotl-converted";
-    let runtime = GameDir::isolated(staged.directory());
+    let runtime = GameDir::standalone(ManagedFile::InstanceRuntime.path(staged.directory()));
     std::fs::create_dir(runtime.root()).unwrap();
     std::fs::write(runtime.root().join("kept"), b"converted files").unwrap();
     assert!(profile::discover(instances).instances.is_empty());
@@ -143,7 +143,10 @@ fn a_converted_profile_keeps_its_isolated_runtime_after_publication() {
     let job = LaunchJob::for_profile(&data, entry, "Player".into(), None).unwrap();
     assert_eq!(entry.profile.install.status, InstallStatus::Ready);
     assert_eq!(job.version_id(), version);
-    assert_eq!(job.game_root(), GameDir::isolated(&directory).root());
+    assert_eq!(
+        job.game_root(),
+        GameDir::standalone(ManagedFile::InstanceRuntime.path(&directory)).root()
+    );
     assert_eq!(
         std::fs::read(job.game_root().join("kept")).unwrap(),
         b"converted files"

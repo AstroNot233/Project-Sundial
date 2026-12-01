@@ -54,6 +54,7 @@ pub enum ManagedFile<'name> {
     SettingsQuarantine,
     InstanceContentCache,
     InstanceContentStaging,
+    InstanceRuntime,
     ReplacedContent {
         file_name: &'name str,
     },
@@ -76,6 +77,7 @@ impl ManagedFile<'_> {
             Self::SettingsQuarantine => directory.join("settings.json.invalid"),
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
+            Self::InstanceRuntime => directory.join(".axl-runtime"),
             Self::ReplacedContent { file_name } => directory.join(format!("{file_name}.axl-old")),
             Self::ContentIconIndex { digest } => directory.join(digest),
             Self::ContentIcon { digest, extension } => {

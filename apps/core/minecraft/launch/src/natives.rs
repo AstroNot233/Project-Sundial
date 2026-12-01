@@ -15,7 +15,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use axlauncher_storage::{GameAccess, GameDir, VersionPath};
+use axlauncher_storage::{GameAccess, GameDir};
 
 use crate::rules::{self, Target};
 use crate::version::{Artifact, Library};
@@ -171,7 +171,12 @@ pub(crate) fn extract_version(
         }
         classpath_native(library, target).map(|artifact| library_root.join(&artifact.path))
     });
-    let destination = game_root.version_path(version_id, VersionPath::Natives);
+    let destination = game_root
+        .natives(version_id)
+        .map_err(|source| NativeError::Io {
+            path: game_root.root().to_path_buf(),
+            source,
+        })?;
     let extracted = extract_archives(reader, archives, &destination);
     drop(lock);
     extracted

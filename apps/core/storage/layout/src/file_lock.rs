@@ -8,6 +8,30 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::instance_paths::PROFILE_LOCK_PREFIX;
+use crate::minecraft::{MinecraftFile, path_digest};
+
+/// A retained writer lock for the directory that contains a game's content.
+pub struct ContentWriterLock {
+    _file: File,
+}
+
+impl ContentWriterLock {
+    pub fn for_profile(directory: &Path) -> Result<Self, LockError> {
+        profile(directory, Mode::WaitExclusive).map(|file| Self { _file: file })
+    }
+
+    pub fn for_minecraft(root: &Path, directory: &Path) -> Result<Self, LockError> {
+        let canonical = fs::canonicalize(directory).map_err(|source| LockError {
+            path: directory.to_path_buf(),
+            source,
+        })?;
+        let digest = path_digest(&canonical);
+        let path = MinecraftFile::Locks
+            .path(root)
+            .join(format!("content-{digest}.lock"));
+        with_parents(&path, Mode::WaitExclusive).map(|file| Self { _file: file })
+    }
+}
 
 #[derive(Debug)]
 pub struct LockError {

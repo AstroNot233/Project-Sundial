@@ -115,9 +115,9 @@ fn a_maven_copy_does_not_satisfy_a_shared_classifier_download() {
 
     let data = tempfile::tempdir().unwrap();
     let mut paths = DataDir::isolated(data.path()).unwrap();
-    let cache = data.path().join("custom-cache");
+    let workspace = data.path().join("custom-workspace");
     paths
-        .set_directory(Directory::AppCache, Some(&cache))
+        .set_directory(Directory::Workspace, Some(&workspace))
         .unwrap();
     let game_root = paths.game();
     let mut library = library(artifact("org/example/example-1.0.jar"), None);
@@ -135,8 +135,8 @@ fn a_maven_copy_does_not_satisfy_a_shared_classifier_download() {
     assert_eq!(files.len(), 2);
     assert_eq!(
         files[1].path,
-        cache
-            .join("minecraft-natives")
+        workspace
+            .join("cache/minecraft-natives")
             .join(format!("{ABC_SHA1}.jar"))
     );
 }
@@ -296,7 +296,7 @@ fn a_virtual_index_plans_copies_into_its_flat_tree() {
         .join("assets/virtual/legacy/minecraft/sounds/a.ogg");
     let game = GameDir::standalone(root.path());
     assert_eq!(
-        missing_flat_copies(&game, "legacy", &index).collect::<Vec<_>>(),
+        missing_flat_copies(&game, root.path(), "legacy", &index).collect::<Vec<_>>(),
         [(flat, hash)]
     );
 }
@@ -321,7 +321,7 @@ fn a_map_to_resources_index_plans_copies_into_resources() {
     let flat = root.path().join("resources").join("sound").join("a.ogg");
     let game = GameDir::standalone(root.path());
     assert_eq!(
-        missing_flat_copies(&game, "pre-1.6", &index).collect::<Vec<_>>(),
+        missing_flat_copies(&game, root.path(), "pre-1.6", &index).collect::<Vec<_>>(),
         [(flat, hash)]
     );
 }
@@ -332,7 +332,7 @@ fn a_modern_index_asks_for_no_flat_tree() {
     let index = AssetIndexDocument::default();
 
     assert!(
-        missing_flat_copies(&GameDir::standalone(root.path()), "34", &index)
+        missing_flat_copies(&GameDir::standalone(root.path()), root.path(), "34", &index)
             .next()
             .is_none()
     );
@@ -359,8 +359,13 @@ fn a_flat_tree_is_not_rebuilt_when_it_is_current() {
     };
 
     assert!(
-        missing_flat_copies(&GameDir::standalone(root.path()), "legacy", &index)
-            .next()
-            .is_none()
+        missing_flat_copies(
+            &GameDir::standalone(root.path()),
+            root.path(),
+            "legacy",
+            &index
+        )
+        .next()
+        .is_none()
     );
 }

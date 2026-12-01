@@ -25,7 +25,7 @@ use axlauncher_state::{
     SettingsData, javas,
     profile::{DiscoveredProfile, count_enabled_mods},
 };
-use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir};
+use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir, ManagedFile};
 
 use crate::launch_accounts;
 
@@ -103,7 +103,7 @@ impl LaunchJob {
         Some(Self {
             request: LaunchRequest {
                 game_root: if game.is_runtime_isolated() {
-                    GameDir::isolated(&profile.directory)
+                    GameDir::standalone(ManagedFile::InstanceRuntime.path(&profile.directory))
                 } else {
                     data.game().clone()
                 },

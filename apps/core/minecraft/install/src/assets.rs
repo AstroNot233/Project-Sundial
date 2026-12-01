@@ -45,12 +45,17 @@ impl AssetIndexDocument {
     ///
     /// Read from the raw key names, because both are spelled with underscores
     /// in the document and would otherwise need aliases on every field.
-    pub fn flat_root(&self, game_root: &GameDir, index_id: &str) -> Option<PathBuf> {
+    pub fn flat_root(
+        &self,
+        game_root: &GameDir,
+        game_directory: &Path,
+        index_id: &str,
+    ) -> Option<PathBuf> {
         if self.virtual_map {
             return Some(game_root.asset_path(AssetPath::Virtual(index_id)));
         }
         if self.map_to_resources {
-            return Some(game_root.legacy_resources().to_owned());
+            return Some(game_root.asset_path(AssetPath::Resources(game_directory)));
         }
         None
     }
@@ -249,10 +254,11 @@ fn needs_download(path: &Path, expected_size: Option<u64>) -> bool {
 /// Destinations that still need a copy of an object from the asset store.
 pub fn missing_flat_copies<'index>(
     game_root: &GameDir,
+    game_directory: &Path,
     index_id: &str,
     index: &'index AssetIndexDocument,
 ) -> impl Iterator<Item = (PathBuf, &'index str)> {
-    let root = index.flat_root(game_root, index_id);
+    let root = index.flat_root(game_root, game_directory, index_id);
     index.objects().filter_map(move |(name, object)| {
         let path = root
             .as_ref()?

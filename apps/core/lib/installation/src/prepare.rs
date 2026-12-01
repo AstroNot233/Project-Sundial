@@ -116,7 +116,7 @@ pub(crate) async fn prepare_reporting(
 fn materialise_flat(game: &GameDir, id: &str, index: &AssetIndexDocument) -> Vec<String> {
     const MAX_FLAT_FAILURES: usize = 8;
     let mut failures = Vec::new();
-    for (destination, hash) in missing_flat_copies(game, id, index) {
+    for (destination, hash) in missing_flat_copies(game, game.root(), id, index) {
         let Some(source) = game.asset_object(hash) else {
             continue;
         };
