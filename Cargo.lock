@@ -1024,10 +1024,12 @@ dependencies = [
  "axlauncher_content",
  "axlauncher_core",
  "axlauncher_domain",
+ "axlauncher_download_engine",
  "axlauncher_download_spi",
  "axlauncher_install",
  "axlauncher_install_runtime",
  "axlauncher_launch",
+ "axlauncher_loader",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_spi",
@@ -1037,9 +1039,11 @@ dependencies = [
  "proc-macro2",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "syn 3.0.10",
  "tempfile",
  "tokio",
+ "zip",
 ]
 
 [[package]]

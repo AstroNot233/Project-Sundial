@@ -22,10 +22,12 @@ path = "apps/core/launch/tests/real_manifest.rs"
 axlauncher_content = { workspace = true }
 axlauncher_core = { workspace = true }
 axlauncher_domain = { workspace = true }
+axlauncher_download_engine = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_install = { workspace = true }
 axlauncher_install_runtime = { workspace = true }
 axlauncher_launch = { workspace = true }
+axlauncher_loader = { workspace = true }
 axlauncher_network = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 axlauncher_spi = { workspace = true }
@@ -35,9 +37,11 @@ axlauncher_worker = { workspace = true }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 syn = { workspace = true, features = ["full", "visit"] }
 tempfile = { workspace = true }
 tokio = { workspace = true }
+zip = { workspace = true }
 
 [lints]
 workspace = true
