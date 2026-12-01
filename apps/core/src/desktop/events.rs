@@ -103,7 +103,7 @@ impl DesktopEvents {
         self.content.close();
     }
 
-    pub(super) fn release_content(&self, directory: &Path) -> std::io::Result<FolderRelease<'_>> {
+    pub(super) fn release_content(&self, directory: &Path) -> std::io::Result<FolderRelease> {
         self.content.release(directory, FOLDER_RELEASE_TIMEOUT)
     }
 
@@ -112,7 +112,7 @@ impl DesktopEvents {
         directory: &Path,
     ) -> Result<(Reservation, RunningHold), ReserveError> {
         let terminal = self.try_reserve(EventScope::System)?;
-        Ok((terminal, self.content.hold_running(directory)))
+        Ok((terminal, self.content.hold_running(directory)?))
     }
 
     #[cfg(test)]

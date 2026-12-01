@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -18,15 +18,20 @@ use uuid::Uuid;
 
 use super::{
     ContentError, ContentInstance, ContentList, ProjectRef, RefreshError, RefreshMode,
-    RefreshOutcome, RefreshTicket, listing::cached_entries, observe::ContentObservation, project,
-    round, runtime,
+    RefreshOutcome, RefreshTicket, listing::cached_entries, observe::ContentObservation, round,
+    runtime,
 };
+
+mod operations;
+mod project_refresh;
+
+pub(super) use operations::OperationHold;
 
 const MAX_ACTIVE_REFRESHES: usize = 2;
 const MAX_ADMITTED_REFRESHES: usize = 8;
 
 pub(in crate::desktop) struct ContentTasks {
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
     idle: Condvar,
     active: Semaphore,
     shutdown: CancellationToken,
@@ -41,6 +46,8 @@ struct State {
     projects: HashMap<ProjectRef, RefreshTicket>,
     moving: HashMap<PathBuf, usize>,
     running: HashMap<PathBuf, usize>,
+    operations: HashSet<PathBuf>,
+    mutating: HashSet<PathBuf>,
 }
 
 struct Active {
@@ -89,7 +96,7 @@ impl Slot {
 impl ContentTasks {
     pub(in crate::desktop) fn new() -> Self {
         Self {
-            state: Mutex::default(),
+            state: Arc::default(),
             idle: Condvar::new(),
             active: Semaphore::new(MAX_ACTIVE_REFRESHES),
             shutdown: CancellationToken::new(),
@@ -152,6 +159,14 @@ impl ContentTasks {
             .map(|active| Arc::clone(&active.slot))
     }
 
+    #[cfg(test)]
+    pub(super) fn refresh_stop_for_test(&self, instance: &ContentInstance) -> CancellationToken {
+        self.slot(instance)
+            .expect("active test refresh")
+            .stop()
+            .clone()
+    }
+
     pub(super) fn refresh(
         self: &Arc<Self>,
         bus: &EventBus,
@@ -165,13 +180,15 @@ impl ContentTasks {
         if state.closed {
             return Err(RefreshError::Closed);
         }
-        if state.moving.contains_key(instance.directory()) {
+        if state.moving.contains_key(instance.directory())
+            || state.operations.contains(instance.directory())
+        {
             return Err(RefreshError::Busy);
         }
         if let Some(active) = state.refreshes.get_mut(instance.directory()) {
             return active.coalesce(instance, mode);
         }
-        if state.refreshes.len() + state.projects.len() >= MAX_ADMITTED_REFRESHES {
+        if state.full() {
             return Err(RefreshError::Busy);
         }
         let terminal = bus
@@ -204,55 +221,24 @@ impl ContentTasks {
         Ok(ticket)
     }
 
-    pub(super) fn force_project(
-        self: &Arc<Self>,
-        bus: &EventBus,
-        data: &DataDir,
-        instance: &ContentInstance,
-        project_ref: &ProjectRef,
-    ) -> Result<RefreshTicket, RefreshError> {
-        let runtime = runtime().ok_or(RefreshError::Runtime)?;
-        let scope = self.scope(instance.directory());
-        let mut state = self.state.lock().expect("content tasks");
-        if state.closed {
-            return Err(RefreshError::Closed);
-        }
-        if let Some(ticket) = state.projects.get(project_ref) {
-            return Ok(*ticket);
-        }
-        if state.refreshes.len() + state.projects.len() >= MAX_ADMITTED_REFRESHES {
-            return Err(RefreshError::Busy);
-        }
-        let terminal = bus
-            .reserve(EventScope::System, Duration::ZERO)
-            .map_err(admission_error)?;
-        let ticket = RefreshTicket {
-            terminal: terminal.id(),
-        };
-        state.projects.insert(project_ref.clone(), ticket);
-        let job = ProjectJob {
-            tasks: Arc::clone(self),
-            data: data.clone(),
-            instance: instance.clone(),
-            project: project_ref.clone(),
-            observe: ContentObservation::project(bus.clone(), scope, terminal),
-        };
-        runtime.spawn(job.run());
-        Ok(ticket)
-    }
-
     pub(in crate::desktop) fn close(&self) {
         self.state.lock().expect("content tasks").closed = true;
         self.shutdown.cancel();
     }
 
-    pub(in crate::desktop) fn hold_running(self: &Arc<Self>, directory: &Path) -> RunningHold {
+    pub(in crate::desktop) fn hold_running(
+        self: &Arc<Self>,
+        directory: &Path,
+    ) -> Result<RunningHold, ReserveError> {
         let mut state = self.state.lock().expect("content tasks");
-        *state.running.entry(directory.to_owned()).or_default() += 1;
-        RunningHold {
-            tasks: Arc::clone(self),
-            path: directory.to_owned(),
+        if state.mutating.contains(directory) {
+            return Err(ReserveError::TimedOut);
         }
+        *state.running.entry(directory.to_owned()).or_default() += 1;
+        Ok(RunningHold {
+            state: Arc::clone(&self.state),
+            path: directory.to_owned(),
+        })
     }
 
     #[cfg(test)]
@@ -265,17 +251,29 @@ impl ContentTasks {
     }
 
     pub(in crate::desktop) fn release(
-        &self,
+        self: &Arc<Self>,
         path: &Path,
         timeout: Duration,
-    ) -> io::Result<FolderRelease<'_>> {
+    ) -> io::Result<FolderRelease> {
+        self.release_folder(path, timeout, false)
+    }
+
+    fn release_folder(
+        self: &Arc<Self>,
+        path: &Path,
+        timeout: Duration,
+        operation: bool,
+    ) -> io::Result<FolderRelease> {
         let mut state = self.state.lock().expect("content tasks");
+        if !operation && state.operations.contains(path) {
+            return Err(io::ErrorKind::ResourceBusy.into());
+        }
         *state.moving.entry(path.to_owned()).or_default() += 1;
         if let Some(active) = state.refreshes.get(path) {
             active.slot.stop().cancel();
         }
         let release = FolderRelease {
-            tasks: self,
+            state: Arc::clone(&self.state),
             path: path.to_owned(),
         };
         let (state, _) = self
@@ -295,13 +293,13 @@ impl ContentTasks {
 }
 
 pub(in crate::desktop) struct RunningHold {
-    tasks: Arc<ContentTasks>,
+    state: Arc<Mutex<State>>,
     path: PathBuf,
 }
 
 impl Drop for RunningHold {
     fn drop(&mut self) {
-        let mut state = self.tasks.state.lock().expect("content tasks");
+        let mut state = self.state.lock().expect("content tasks");
         let count = state
             .running
             .get_mut(&self.path)
@@ -313,59 +311,9 @@ impl Drop for RunningHold {
     }
 }
 
-struct ProjectJob {
-    tasks: Arc<ContentTasks>,
-    data: DataDir,
-    instance: ContentInstance,
-    project: ProjectRef,
-    observe: ContentObservation,
-}
-
-impl ProjectJob {
-    async fn run(mut self) {
-        let tasks = Arc::clone(&self.tasks);
-        let permit = tokio::select! {
-            biased;
-            () = tasks.shutdown.cancelled() => None,
-            permit = tasks.active.acquire() => permit.ok(),
-        };
-        let Some(_permit) = permit else {
-            self.observe.finish(RefreshOutcome::Canceled);
-            return;
-        };
-        self.observe.progress(
-            super::ContentStage::Resolving,
-            self.tasks.next_revision(),
-            0,
-            0,
-            0,
-        );
-        let (data, instance, project_ref, stop) = (
-            self.data.clone(),
-            self.instance.clone(),
-            self.project.clone(),
-            tasks.shutdown.child_token(),
-        );
-        let outcome = tokio::task::spawn_blocking(move || {
-            project::refresh(data, instance, project_ref, stop)
-        })
-        .await
-        .unwrap_or(RefreshOutcome::Failed(
-            super::ContentFailure::EndedWithoutOutcome,
-        ));
-        self.observe.settle_progress().await;
-        self.observe.finish(outcome);
-    }
-}
-
-impl Drop for ProjectJob {
-    fn drop(&mut self) {
-        self.tasks
-            .state
-            .lock()
-            .expect("content tasks")
-            .projects
-            .remove(&self.project);
+impl State {
+    fn full(&self) -> bool {
+        self.refreshes.len() + self.projects.len() + self.operations.len() >= MAX_ADMITTED_REFRESHES
     }
 }
 
@@ -390,14 +338,14 @@ fn admission_error(error: ReserveError) -> RefreshError {
     }
 }
 
-pub(in crate::desktop) struct FolderRelease<'a> {
-    tasks: &'a ContentTasks,
+pub(in crate::desktop) struct FolderRelease {
+    state: Arc<Mutex<State>>,
     path: PathBuf,
 }
 
-impl Drop for FolderRelease<'_> {
+impl Drop for FolderRelease {
     fn drop(&mut self) {
-        let mut state = self.tasks.state.lock().expect("content tasks");
+        let mut state = self.state.lock().expect("content tasks");
         let count = state
             .moving
             .get_mut(&self.path)

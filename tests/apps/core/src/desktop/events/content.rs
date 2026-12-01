@@ -16,7 +16,7 @@ use tokio::sync::Semaphore;
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
 
-const DEADLINE: Duration = Duration::from_secs(5);
+pub(super) const DEADLINE: Duration = Duration::from_secs(5);
 
 #[test]
 fn an_instance_remains_running_until_its_last_hold_drops() {
@@ -24,8 +24,8 @@ fn an_instance_remains_running_until_its_last_hold_drops() {
     let events = lifecycle.events();
     let tasks = events.content_tasks();
     let directory = Path::new("instance");
-    let first = tasks.hold_running(directory);
-    let second = tasks.hold_running(directory);
+    let first = tasks.hold_running(directory).unwrap();
+    let second = tasks.hold_running(directory).unwrap();
     assert!(tasks.is_running(directory));
     assert!(!tasks.is_running(Path::new("other")));
     drop(first);
@@ -34,7 +34,7 @@ fn an_instance_remains_running_until_its_last_hold_drops() {
     assert!(!tasks.is_running(directory));
 }
 
-fn fixture(data: &DataDir) -> ContentInstance {
+pub(super) fn fixture(data: &DataDir) -> ContentInstance {
     let root = data.path(DataPath::Profiles);
     let directory = profile::create(root, "Mods", Game::new("1.21.11")).unwrap();
     let mods = ManagedFile::InstanceMods.path(&directory);
@@ -61,7 +61,7 @@ impl PostHook<ContentRefreshTerminal> for Terminal {
     }
 }
 
-fn terminals(
+pub(super) fn terminals(
     events: &DesktopEvents,
 ) -> (
     axlauncher_event::ScopedRegistration,
@@ -99,7 +99,7 @@ impl PostHook<ContentRefreshEvent> for Progress {
     }
 }
 
-fn pause_finishing(
+pub(super) fn pause_finishing(
     events: &DesktopEvents,
     scope: EventScope,
 ) -> (
@@ -122,7 +122,7 @@ fn pause_finishing(
     (registration, receive, finish)
 }
 
-fn wait_finishing(receive: &mpsc::Receiver<ContentRefreshEvent>) -> ContentRefreshEvent {
+pub(super) fn wait_finishing(receive: &mpsc::Receiver<ContentRefreshEvent>) -> ContentRefreshEvent {
     loop {
         let sample = receive.recv_timeout(DEADLINE).unwrap();
         if sample.stage == ContentStage::Finishing {

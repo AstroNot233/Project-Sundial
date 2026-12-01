@@ -53,6 +53,35 @@ pub struct ContentRefreshTerminal {
     pub revision: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentOperationKind {
+    Remove,
+    Switch,
+    Upgrade,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationOutcome {
+    Completed { succeeded: usize, failed: usize },
+    Canceled,
+    Failed(ContentFailure),
+}
+
+/// One reliable terminal for a batch of content mutations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContentOperationTerminal {
+    pub subject: EventScope,
+    pub kind: ContentOperationKind,
+    pub outcome: OperationOutcome,
+    pub revision: u64,
+}
+
+impl EventPayload for ContentOperationTerminal {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+}
+
 impl EventPayload for ContentRefreshEvent {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Progress;

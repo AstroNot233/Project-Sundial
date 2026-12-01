@@ -18,6 +18,7 @@ use super::DesktopEvents;
 mod adapters;
 mod listing;
 mod observe;
+mod operations;
 mod project;
 mod round;
 mod tasks;
@@ -29,7 +30,12 @@ pub use axlauncher_instance_content::{
 };
 pub use listing::ContentList;
 pub use observe::{
-    ContentRefreshEvent, ContentRefreshTerminal, ContentStage, RefreshKind, RefreshOutcome,
+    ContentOperationKind, ContentOperationTerminal, ContentRefreshEvent, ContentRefreshTerminal,
+    ContentStage, OperationOutcome, RefreshKind, RefreshOutcome,
+};
+pub use operations::{
+    ContentOperation, ContentRemoval, ContentSelection, RemovalItem, RemovalOutcome, RemovalReport,
+    RemovedContent,
 };
 pub(in crate::desktop) use tasks::FolderRelease;
 pub(in crate::desktop) use tasks::{ContentTasks, RunningHold};
@@ -115,6 +121,20 @@ impl From<ContentError> for ContentFailure {
             }
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OperationError {
+    #[error("an instance content operation cannot be admitted now")]
+    Busy,
+    #[error("the content service is closed")]
+    Closed,
+    #[error("the selected instance is running")]
+    Running,
+    #[error("the selected instance has changed")]
+    InstanceChanged,
+    #[error("the content operation could not finish")]
+    Runtime,
 }
 
 /// Instance content operations bound to the active profile root.
