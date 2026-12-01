@@ -47,6 +47,13 @@ new dependencies in the root workspace and inherit them in the consuming crate.
 New crates inherit workspace lints, Rust version and licence. Upgrade gpui-kit
 and its pinned gpui-pre together.
 
+Never create a file with a `mod.rs` path; use `src/some_module.rs` instead of
+`src/some_module/mod.rs`. UI work follows the [gpui-kit
+skill](.agents/skills/gpui-kit/SKILL.md) Coding Guides; where that skill is
+silent, the upstream Zed GPUI guide in
+[.agents/docs/zed-rules.md](.agents/docs/zed-rules.md) applies as reference,
+because gpui-kit tracks Zed's `crates/gpui`.
+
 **Launcher data.** Axolotl reads and writes its own managed launcher schema.
 The modpack plugin may read a user-selected MultiMC instance export ZIP as a
 distribution input. Converting installed foreign instances, launcher settings
@@ -87,6 +94,12 @@ habit carried over from another project.
   name magic numbers. Remove dead code. Reserve comments for non-obvious reasons
   or external constraints. Give doc comments a meaningful opening, as checked
   by the [comment policy](tests/tests/comment_policy.rs).
+- Prioritize correctness and clarity over speed. Avoid panicking calls such as
+  `unwrap()` and indexing that can run out of bounds; propagate errors with
+  `?`. Never discard an error with `let _ =`: propagate it, log it, or handle
+  it explicitly with `match` or `if let Err(...)`. Async failures must reach
+  the UI layer as meaningful feedback. Avoid creative additions unless
+  explicitly requested.
 - Keep functions within 60 lines and nesting within three levels. Split tracked
   code files over 500 lines by role, including tests. Explain lint suppressions.
   Workspace lints cover unsafe code, `dbg!`, `todo!` and placeholder names.
@@ -101,6 +114,17 @@ habit carried over from another project.
   logs out of the repository. For registry access see the
   [mirror instructions](CONTRIBUTING.md#cargo-registry-mirrors) and preserve
   the resolved lockfile.
+
+## Pull request hygiene
+
+When an agent opens or updates a pull request: use a clear, correctly
+capitalized, imperative title without a conventional-commit prefix or
+trailing punctuation; that convention belongs to commit subjects. When one
+crate is the clear scope, prefix the title with its name, for example
+`axlauncher_ui: Fix crash in project panel`. Finish the body with a
+`Release Notes:` section and a blank line, holding exactly one bullet:
+`- Added ...`, `- Fixed ...` or `- Improved ...` for user-visible changes,
+or `- N/A` for non-user-facing changes.
 
 ## Verification
 
@@ -135,3 +159,17 @@ Include a DCO `Signed-off-by` and an `Assisted-by` trailer for agent
 contributions. Reserve `Reviewed-by` and `Tested-by` for actual human work.
 Keep [prek hooks](CONTRIBUTING.md#git-hooks) enabled. Fix a failing check at
 its source. If the hook itself is wrong, fix `prek.toml` in the same commit.
+
+## Rules hygiene
+
+The agent guides are read by every session, so they stay high-signal: rules
+are traps to avoid, not maps to follow. Avoid architectural descriptions
+(module layout, data flow, key types); they go stale fast and the agent can
+gather them by reading the code.
+
+A new rule must be non-obvious, repeatedly encountered and specific enough
+to act on. A rule that applies to a single crate belongs in that crate's
+documentation, not the root guide. No drive-by additions: surface suggested
+guide changes as "Suggested AGENTS.md additions" in the PR description with
+the proposed text, and add or remove a rule in a change that states the
+reason in the commit message.
