@@ -14,21 +14,20 @@ mod clock;
 mod counters;
 mod handle;
 mod layer;
-mod name;
 mod record;
 mod throttle;
 mod writer;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use tracing::level_filters::LevelFilter;
 
 use crate::cleanup::{ActiveFiles, CleanerHandle, MIN_SWEEP_INTERVAL, RetentionPolicy};
 use crate::log_format::LogFormat;
-use crate::log_modules::valid_worker_kind;
+use crate::log_name::{MAIN_PREFIX, WORKER_PREFIX, valid_worker_kind};
 use counters::SinkCounters;
 use writer::WriterTask;
 
@@ -62,8 +61,8 @@ impl ProcessKind {
     /// The file-name prefix, for example `main` or `worker-downloads`.
     pub fn prefix(&self) -> String {
         match self {
-            Self::Main => "main".to_owned(),
-            Self::Worker { kind } => format!("worker-{kind}"),
+            Self::Main => MAIN_PREFIX.to_owned(),
+            Self::Worker { kind } => format!("{WORKER_PREFIX}{kind}"),
         }
     }
 }
@@ -167,8 +166,9 @@ pub fn layer_with_clock(
             FileSinkError::new(format!("could not start log writer: {error}"))
         })?;
     let level = Arc::new(AtomicU8::new(layer::encode_level(config.level)));
+    let sender = Arc::new(Mutex::new(Some(sender)));
     let sink_layer = FileSinkLayer {
-        sender: sender.clone(),
+        sender: Arc::clone(&sender),
         level: Arc::clone(&level),
         counters: Arc::clone(&counters),
         clock,

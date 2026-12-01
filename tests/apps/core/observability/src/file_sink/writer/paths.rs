@@ -102,7 +102,7 @@ fn a_removed_module_directory_is_recreated_after_rotation() {
     let setter = std::sync::Arc::clone(&clock);
     let (layer, handle) = layer_with_clock(FileSinkConfig::main(root.path()), clock).unwrap();
     let subscriber = tracing_subscriber::registry().with(layer);
-    tracing::subscriber::with_default(subscriber, move || {
+    tracing::subscriber::with_default(subscriber, || {
         tracing::info!(target: "axlauncher_core::boot", "first day");
         assert!(handle.flush(Duration::from_secs(2)));
         std::fs::remove_dir_all(root.path().join("app")).unwrap();
@@ -116,7 +116,6 @@ fn a_removed_module_directory_is_recreated_after_rotation() {
     assert!(text.contains("second day"));
 }
 
-#[cfg(unix)]
 #[test]
 fn a_hardlinked_daily_file_is_not_appended() {
     let root = tempfile::tempdir().unwrap();
@@ -142,20 +141,34 @@ fn a_hardlinked_daily_file_is_not_appended() {
 }
 
 #[test]
-fn records_emitted_during_shutdown_are_counted_as_rejected() {
+fn an_event_captured_during_shutdown_is_rejected_before_enqueueing() {
     let root = tempfile::tempdir().unwrap();
     let clock = main_clock("2026-12-01T08:00:00+08:00");
     let (layer, handle) = layer_with_clock(FileSinkConfig::main(root.path()), clock).unwrap();
-    layer
-        .counters
-        .shutdown
-        .store(true, std::sync::atomic::Ordering::Release);
     let subscriber = tracing_subscriber::registry().with(layer);
-    tracing::subscriber::with_default(subscriber, || {
-        tracing::info!(target: "axlauncher_core::boot", "during shutdown");
+    let (captured, capture_ready) = std::sync::mpsc::sync_channel(1);
+    let (resume, continue_writing) = std::sync::mpsc::sync_channel(1);
+    let logging = move || {
+        let pause = std::fmt::from_fn(|formatter| {
+            captured.send(()).unwrap();
+            continue_writing
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            formatter.write_str("captured")
+        });
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "axlauncher_core::boot", state = %pause, "during shutdown");
+        });
+    };
+    let report = std::thread::scope(|scope| {
+        let logging = scope.spawn(logging);
+        capture_ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        let report = handle.shutdown(Duration::from_secs(5));
+        resume.send(()).unwrap();
+        logging.join().unwrap();
+        report
     });
-    let report = handle.shutdown(Duration::from_secs(5));
     assert!(!report.timed_out);
     assert_eq!(report.stats.written_records, 0);
-    assert!(report.stats.rejected_after_shutdown >= 1);
+    assert_eq!(handle.stats().rejected_after_shutdown, 1);
 }

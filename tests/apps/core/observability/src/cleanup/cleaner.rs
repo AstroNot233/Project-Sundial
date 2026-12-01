@@ -71,15 +71,44 @@ fn an_explicit_trigger_runs_a_sweep_immediately() {
         1,
     );
 
-    cleaner
-        .trigger()
-        .expect("trigger before shutdown")
-        .trigger_sweep();
+    cleaner.trigger().trigger_sweep();
 
-    assert!(wait_for(|| !expired.exists()));
+    assert!(wait_for(|| cleaner.last_report().deleted >= 1));
     assert!(cleaner.last_report().deleted >= 1);
     assert!(!expired.exists());
     assert!(cleaner.shutdown(Duration::from_secs(2)));
+}
+
+#[test]
+fn pending_triggers_coalesce_and_shutdown_skips_the_pending_sweep() {
+    let root = tempfile::tempdir().unwrap();
+    plant(
+        root.path(),
+        "app",
+        "main-2020-01-01.log",
+        minutes_ago(SystemTime::now(), 60),
+        1,
+    );
+    let (wake, receiver) = mpsc::sync_channel(1);
+    let trigger = CleanerTrigger { wake };
+    for _ in 0..100 {
+        trigger.trigger_sweep();
+    }
+    assert_eq!(receiver.try_recv(), Ok(()));
+    assert_eq!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty));
+    trigger.trigger_sweep();
+
+    let report = Mutex::new(SweepReport::default());
+    cleaner_loop(
+        receiver,
+        root.path(),
+        &policy(Duration::from_secs(60)),
+        &ActiveFiles::new(),
+        &report,
+        &(Mutex::new(false), Condvar::new()),
+        &AtomicBool::new(true),
+    );
+    assert_eq!(report.into_inner().unwrap().deleted, 1);
 }
 
 #[test]

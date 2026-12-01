@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use super::super::test_support::{days_ago, minutes_ago, plant, planted_file};
 use super::*;
+use crate::log_fs::open_log_file;
 
 fn policy(max_age: Option<Duration>) -> RetentionPolicy {
     RetentionPolicy {
@@ -120,7 +121,7 @@ fn only_allowlisted_flat_daily_names_are_deleted() {
 }
 
 #[test]
-fn a_currently_open_file_is_never_deleted() {
+fn a_renamed_active_file_remains_protected_until_closed() {
     let now = SystemTime::now();
     let root = tempfile::tempdir().unwrap();
     let active_path = plant(
@@ -131,25 +132,57 @@ fn a_currently_open_file_is_never_deleted() {
         1,
     );
     let active = ActiveFiles::new();
-    active.insert(&active_path);
+    let directory =
+        Dir::open_ambient_dir(root.path().join("app"), cap_std::ambient_authority()).unwrap();
+    let (file, identity) = active
+        .open_and_track(|| open_log_file(&directory, "main-2026-11-01.log"))
+        .unwrap();
+    let renamed = root.path().join("app/main-2026-11-02.log");
+    std::fs::rename(active_path, &renamed).unwrap();
 
     let later = now + Duration::from_secs(5 * 365 * 86_400);
     let report = sweep_root(root.path(), &policy(Some(Duration::ZERO)), later, &active);
 
-    assert!(active_path.exists());
+    assert!(renamed.exists());
     assert_eq!(report.skipped_active, 1);
     assert_eq!(report.deleted, 0);
+
+    drop(file);
+    active.remove(identity);
+    let report = sweep_root(root.path(), &policy(Some(Duration::ZERO)), later, &active);
+    assert_eq!(report.deleted, 1);
+    assert!(!renamed.exists());
 }
 
 #[test]
-fn every_known_module_parses_a_worker_prefix_but_not_a_main_prefix() {
+fn a_replacement_with_the_same_size_and_mtime_is_preserved() {
+    let root = tempfile::tempdir().unwrap();
+    let modified = minutes_ago(SystemTime::now(), 60);
+    let name = "main-2026-01-01.log";
+    let original = plant(root.path(), "app", name, modified, 4);
+    let directory =
+        Dir::open_ambient_dir(root.path().join("app"), cap_std::ambient_authority()).unwrap();
+    let stamp = EntryStamp::from_metadata(&directory.symlink_metadata(name).unwrap()).unwrap();
+    std::fs::rename(original, root.path().join("app/renamed.log")).unwrap();
+    let replacement = plant(root.path(), "app", name, modified, stamp.length as usize);
+    let current = EntryStamp::from_metadata(&directory.symlink_metadata(name).unwrap()).unwrap();
+    assert_eq!(current.length, stamp.length);
+    assert_eq!(current.modified, stamp.modified);
+    assert_ne!(current.identity, stamp.identity);
+
+    assert!(!remove_if_unchanged(&directory, OsStr::new(name), stamp).unwrap());
+    assert!(replacement.is_file());
+}
+
+#[test]
+fn daily_names_accept_the_main_and_worker_prefixes() {
     assert_eq!(
         parse_log_file_name("main-2026-12-01.log").map(|(prefix, _)| prefix),
-        Some("main".to_owned())
+        Some("main")
     );
     assert_eq!(
         parse_log_file_name("worker-java-discovery-2026-12-01.log").map(|(prefix, _)| prefix),
-        Some("worker-java-discovery".to_owned())
+        Some("worker-java-discovery")
     );
     assert!(parse_log_file_name("worker-downloads_2-2024-02-29.log").is_some());
     assert!(parse_log_file_name("worker-downloads-2024-02-30.log").is_none());
@@ -213,20 +246,32 @@ fn a_bounded_scan_rotates_until_every_expired_file_is_examined() {
 }
 
 #[test]
-fn a_large_directory_is_read_in_bounded_windows() {
+fn a_bounded_scan_reaches_an_expired_file_behind_preserved_files() {
     let now = SystemTime::now();
     let root = tempfile::tempdir().unwrap();
-    let mut files = Vec::new();
     for day in 1..=20 {
-        files.push(plant(
+        plant(
             root.path(),
             "app",
             &format!("main-2026-02-{day:02}.log"),
-            minutes_ago(now, 60),
+            now,
             1,
-        ));
+        );
     }
-    let mut selected = policy(Some(Duration::ZERO));
+    let module = root.path().join("app");
+    let expired = std::fs::read_dir(&module)
+        .unwrap()
+        .last()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&expired)
+        .unwrap()
+        .set_modified(minutes_ago(now, 60))
+        .unwrap();
+    let mut selected = policy(Some(Duration::from_secs(30 * 60)));
     selected.max_entries_per_dir = 3;
     let mut cursor = SweepCursor::default();
     let mut scanned = 0;
@@ -241,10 +286,9 @@ fn a_large_directory_is_read_in_bounded_windows() {
         .scanned;
     }
 
-    assert!(scanned <= 21);
-    for file in files {
-        assert!(!file.exists(), "{file:?}");
-    }
+    assert_eq!(scanned, 20);
+    assert!(!expired.exists());
+    assert_eq!(std::fs::read_dir(module).unwrap().count(), 19);
 }
 
 #[cfg(unix)]

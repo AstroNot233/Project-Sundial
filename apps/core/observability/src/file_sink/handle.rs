@@ -11,7 +11,7 @@ use tracing::level_filters::LevelFilter;
 
 use super::counters::SinkCounters;
 use super::layer::encode_level;
-use super::writer::WriterCommand;
+use super::writer::{WriterCommand, WriterSender};
 use crate::cleanup::CleanerHandle;
 
 /// The default wait for a file flush.
@@ -40,7 +40,7 @@ pub struct ShutdownReport {
 }
 
 pub(super) struct HandleParts {
-    pub sender: SyncSender<WriterCommand>,
+    pub sender: WriterSender,
     pub writer: JoinHandle<()>,
     pub cleaner: CleanerHandle,
     pub counters: Arc<SinkCounters>,
@@ -48,7 +48,7 @@ pub(super) struct HandleParts {
 }
 
 struct SinkShared {
-    sender: Mutex<Option<SyncSender<WriterCommand>>>,
+    sender: WriterSender,
     writer: Mutex<Option<JoinHandle<()>>>,
     cleaner: Mutex<Option<CleanerHandle>>,
     counters: Arc<SinkCounters>,
@@ -73,7 +73,7 @@ impl FileSinkHandle {
     pub(super) fn new(parts: HandleParts) -> Self {
         Self {
             shared: Arc::new(SinkShared {
-                sender: Mutex::new(Some(parts.sender)),
+                sender: parts.sender,
                 writer: Mutex::new(Some(parts.writer)),
                 cleaner: Mutex::new(Some(parts.cleaner)),
                 counters: parts.counters,
@@ -94,7 +94,9 @@ impl FileSinkHandle {
         stats(&self.shared.counters)
     }
 
-    /// Waits until every record queued before this call has been written.
+    /// Flushes the queue through this call's position.
+    ///
+    /// A timeout or an I/O failure since the preceding completed flush yields `false`.
     pub fn flush(&self, timeout: Duration) -> bool {
         self.shared.flush(timeout)
     }
@@ -166,7 +168,6 @@ impl SinkShared {
     }
 
     fn perform_shutdown(&self, timeout: Duration) -> ShutdownReport {
-        self.counters.shutdown.store(true, Ordering::Release);
         let deadline = Instant::now() + timeout;
         let mut timed_out = false;
         let sender = self

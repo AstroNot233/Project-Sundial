@@ -2,25 +2,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::HashMap;
-use std::io::Write;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::io::{self, Write};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use cap_std::fs::{Dir, File};
+use cap_std::fs::File;
 use jiff::civil::Date;
 
 use super::FileSinkConfig;
 use super::counters::SinkCounters;
-use super::name::daily_file_name;
 use super::record::{LogRecord, render};
 use super::throttle::Throttle;
 use crate::cleanup::{ActiveFiles, CleanerTrigger};
-use crate::log_fs::{LogRoot, open_log_file};
+use crate::log_fs::{FileIdentity, LogRoot, open_log_file};
+use crate::log_name::daily_file_name;
 
 const OPEN_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+pub(super) type WriterSender = Arc<Mutex<Option<SyncSender<WriterCommand>>>>;
 
 pub(super) enum WriterCommand {
     Record(LogRecord),
@@ -30,7 +31,7 @@ pub(super) enum WriterCommand {
 
 struct OpenFile {
     date: Date,
-    path: PathBuf,
+    identity: FileIdentity,
     file: File,
 }
 
@@ -39,13 +40,13 @@ pub(super) struct WriterTask {
     pid: u32,
     active: Arc<ActiveFiles>,
     counters: Arc<SinkCounters>,
-    trigger: Option<CleanerTrigger>,
+    trigger: CleanerTrigger,
     root: Option<LogRoot>,
-    modules: HashMap<&'static str, Dir>,
     files: HashMap<&'static str, OpenFile>,
     throttle: Throttle,
     retry_after: Option<Instant>,
     reported_error: bool,
+    dropped_since_flush: bool,
 }
 
 impl WriterTask {
@@ -54,7 +55,7 @@ impl WriterTask {
         pid: u32,
         active: Arc<ActiveFiles>,
         counters: Arc<SinkCounters>,
-        trigger: Option<CleanerTrigger>,
+        trigger: CleanerTrigger,
     ) -> Self {
         Self {
             config,
@@ -63,11 +64,11 @@ impl WriterTask {
             counters,
             trigger,
             root: None,
-            modules: HashMap::new(),
             files: HashMap::new(),
             throttle: Throttle::new(),
             retry_after: None,
             reported_error: false,
+            dropped_since_flush: false,
         }
     }
 
@@ -76,13 +77,11 @@ impl WriterTask {
         match command {
             WriterCommand::Record(record) => self.handle_record(record),
             WriterCommand::Flush(reply) => {
-                self.flush_summary_records();
-                let flushed = self.flush_files();
-                let _ = reply.send(flushed);
+                let clean = self.flush_records();
+                self.dropped_since_flush = reply.send(clean).is_err() && !clean;
             }
             WriterCommand::Shutdown(reply) => {
-                self.flush_summary_records();
-                self.flush_files();
+                self.flush_records();
                 self.close_all();
                 let _ = reply.send(());
                 return false;
@@ -92,8 +91,8 @@ impl WriterTask {
     }
 
     fn handle_record(&mut self, record: LogRecord) {
-        if !self.io_ready() {
-            self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
+        if self.retry_after.is_some_and(|retry| Instant::now() < retry) {
+            self.record_io_drop();
             return;
         }
         let admission = self.throttle.admit(record);
@@ -114,19 +113,15 @@ impl WriterTask {
             return;
         }
         let date = record.timestamp.date();
-        let rotated = self.files.get(module).is_some_and(|open| open.date != date);
-        if rotated {
+        if self.files.get(module).is_some_and(|open| open.date != date) {
             self.close_module(module);
-        }
-        if rotated && let Some(trigger) = &self.trigger {
-            trigger.trigger_sweep();
+            self.trigger.trigger_sweep();
         }
         if !self.files.contains_key(module)
             && let Err(error) = self.open(module, date)
         {
             self.report_error(&error);
-            self.modules.remove(module);
-            self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
+            self.record_io_drop();
             return;
         }
         self.write_line(module, record);
@@ -144,63 +139,61 @@ impl WriterTask {
             Err(error) => {
                 self.report_error(&error);
                 self.close_module(module);
-                self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
+                self.record_io_drop();
             }
         }
     }
 
-    fn open(&mut self, module: &'static str, date: Date) -> std::io::Result<()> {
-        self.ensure_root()?;
-        if !self.modules.contains_key(module) {
-            let directory = self
-                .root
-                .as_ref()
-                .expect("root is initialized")
-                .ensure_module(module)?;
-            self.modules.insert(module, directory);
-        }
-        let root = self.root.as_ref().expect("root is initialized");
-        let directory = self.modules.get(module).expect("module is initialized");
+    fn open(&mut self, module: &'static str, date: Date) -> io::Result<()> {
+        let directory = self.ensure_root()?.ensure_module(module)?;
         let name = daily_file_name(&self.config.process.prefix(), date);
-        let path = root.file_path(module, &name);
-        let file = self
+        let (file, identity) = self
             .active
-            .open_and_track(&path, || open_log_file(directory, &name))?;
-        self.files.insert(module, OpenFile { date, path, file });
+            .open_and_track(|| open_log_file(&directory, &name))?;
+        self.files.insert(
+            module,
+            OpenFile {
+                date,
+                identity,
+                file,
+            },
+        );
         Ok(())
     }
 
-    fn ensure_root(&mut self) -> std::io::Result<()> {
+    fn ensure_root(&mut self) -> io::Result<&LogRoot> {
+        if let Some(root) = &self.root
+            && root.is_removed()?
+        {
+            self.close_all();
+        }
         if self.root.is_none() {
             self.root = Some(LogRoot::ensure(&self.config.directory)?);
         }
-        Ok(())
-    }
-
-    fn io_ready(&mut self) -> bool {
-        self.retry_after.is_none_or(|retry| Instant::now() >= retry)
+        Ok(self.root.as_ref().expect("root is initialized"))
     }
 
     fn close_module(&mut self, module: &'static str) {
         if let Some(open) = self.files.remove(module) {
-            self.active.remove(&open.path);
+            drop(open.file);
+            self.active.remove(open.identity);
         }
-        self.modules.remove(module);
     }
 
     fn close_all(&mut self) {
-        let modules: Vec<_> = self.files.keys().copied().collect();
-        for module in modules {
-            self.close_module(module);
+        for open in self.files.drain().map(|(_, open)| open) {
+            drop(open.file);
+            self.active.remove(open.identity);
         }
-        self.modules.clear();
         self.root = None;
     }
 
-    fn flush_summary_records(&mut self) {
+    fn flush_records(&mut self) -> bool {
         for summary in self.throttle.pending_summaries() {
             self.write(summary);
         }
+        let flushed = self.flush_files();
+        flushed && !self.dropped_since_flush
     }
 
     fn flush_files(&mut self) -> bool {
@@ -218,7 +211,12 @@ impl WriterTask {
         errors.is_empty()
     }
 
-    fn report_error(&mut self, error: &std::io::Error) {
+    fn record_io_drop(&mut self) {
+        self.dropped_since_flush = true;
+        self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn report_error(&mut self, error: &io::Error) {
         self.retry_after = Some(Instant::now() + OPEN_RETRY_DELAY);
         if !self.reported_error {
             self.reported_error = true;
@@ -240,6 +238,7 @@ impl Drop for WriterTask {
 pub(super) fn run(receiver: Receiver<WriterCommand>, mut task: WriterTask) {
     loop {
         let Ok(command) = receiver.recv() else {
+            task.flush_records();
             return;
         };
         let result =

@@ -211,6 +211,29 @@ fn a_full_queue_drops_without_blocking_or_panicking() {
 }
 
 #[test]
+fn a_flush_reports_records_dropped_by_an_open_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let blocked = root.path().join("blocked");
+    std::fs::write(&blocked, b"not a directory").unwrap();
+    let clock = main_clock("2026-12-01T08:00:00+08:00");
+    let mut config = FileSinkConfig::main(&blocked);
+    config.retention.max_age = None;
+    let (layer, handle) = layer_with_clock(config, clock).unwrap();
+    let subscriber = tracing_subscriber::registry().with(layer);
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!(target: "axlauncher_core::boot", "cannot be written");
+        assert!(!handle.flush(Duration::from_secs(2)));
+        assert!(handle.flush(Duration::from_secs(2)));
+        tracing::info!(target: "axlauncher_core::boot", "cannot be written during retry");
+        assert!(!handle.flush(Duration::from_secs(2)));
+        assert!(handle.flush(Duration::from_secs(2)));
+    });
+    let report = handle.shutdown(Duration::from_secs(5));
+    assert!(!report.timed_out);
+    assert_eq!(report.stats.dropped_io, 2);
+}
+
+#[test]
 fn an_unwritable_root_degrades_without_panicking() {
     let root = tempfile::tempdir().unwrap();
     let blocked = root.path().join("log-root");
@@ -347,6 +370,33 @@ fn recorded_span_fields_are_visible_to_later_events() {
     assert!(!report.timed_out);
     let text = read_file(root.path(), "app/main-2026-12-01.log");
     assert!(text.contains("span.attempt=7"), "{text}");
+}
+
+#[test]
+fn span_messages_survive_creation_and_updates_in_text_output() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, report) = with_sink(
+        FileSinkConfig::main(root.path()),
+        main_clock("2026-12-01T08:00:00+08:00"),
+        |_| {
+            let span = tracing::info_span!("messaged", message = "span message");
+            let _entered = span.enter();
+            tracing::info!(target: "axlauncher_core::boot", "event");
+            span.record("message", "updated span message");
+            tracing::info!(target: "axlauncher_core::boot", "event");
+        },
+    );
+    assert!(!report.timed_out);
+    let text = read_file(root.path(), "app/main-2026-12-01.log");
+    assert_eq!(lines(&text).len(), 2);
+    assert!(
+        text.contains("event span=messaged span.message=span message"),
+        "{text}"
+    );
+    assert!(
+        text.contains("event span=messaged span.message=updated span message"),
+        "{text}"
+    );
 }
 
 #[test]

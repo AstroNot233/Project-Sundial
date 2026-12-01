@@ -17,6 +17,7 @@ mod hooks;
 mod log_format;
 mod log_fs;
 mod log_modules;
+mod log_name;
 mod logs;
 pub mod metric;
 mod metrics;

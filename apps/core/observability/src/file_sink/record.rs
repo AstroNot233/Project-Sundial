@@ -32,37 +32,22 @@ pub(super) struct SpanDetails {
 }
 
 impl SpanDetails {
-    pub fn apply(&mut self, fields: &FieldVisitor) {
-        for (key, value) in &fields.fields {
-            self.fields.insert(key.clone(), value.clone());
-        }
-    }
-}
-
-impl SpanDetails {
     pub fn from_attributes(attributes: &tracing::span::Attributes<'_>) -> Self {
         let mut visitor = FieldVisitor::default();
         attributes.record(&mut visitor);
         Self {
             name: attributes.metadata().name().to_owned(),
-            fields: visitor.fields,
+            fields: visitor.0,
         }
     }
 }
 
 #[derive(Default)]
-pub(super) struct FieldVisitor {
-    pub message: Option<String>,
-    pub fields: BTreeMap<String, String>,
-}
+struct FieldVisitor(BTreeMap<String, String>);
 
 impl FieldVisitor {
-    pub fn insert(&mut self, field: &Field, value: String) {
-        if field.name() == "message" {
-            self.message = Some(value);
-        } else {
-            self.fields.insert(field.name().to_owned(), value);
-        }
+    fn insert(&mut self, field: &Field, value: String) {
+        self.0.insert(field.name().to_owned(), value);
     }
 }
 
@@ -104,10 +89,18 @@ impl Visit for FieldVisitor {
     }
 }
 
-pub(super) fn collect_event(event: &Event<'_>) -> FieldVisitor {
-    let mut visitor = FieldVisitor::default();
-    event.record(&mut visitor);
-    visitor
+/// Splits an event into its message and structured fields.
+pub(super) fn collect_event(event: &Event<'_>) -> (String, BTreeMap<String, String>) {
+    let mut fields = FieldVisitor::default();
+    event.record(&mut fields);
+    let message = fields.0.remove("message").unwrap_or_default();
+    (message, fields.0)
+}
+
+pub(super) fn collect_span_update(values: &tracing::span::Record<'_>) -> BTreeMap<String, String> {
+    let mut fields = FieldVisitor::default();
+    values.record(&mut fields);
+    fields.0
 }
 
 pub(super) fn level_name(level: Level) -> &'static str {

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::TrySendError;
 
 use tracing::level_filters::LevelFilter;
 use tracing::span::Attributes;
@@ -15,14 +15,14 @@ use tracing_subscriber::registry::LookupSpan;
 
 use super::clock::Clock;
 use super::counters::SinkCounters;
-use super::record::{LogRecord, SpanDetails, collect_event};
-use super::writer::WriterCommand;
+use super::record::{LogRecord, SpanDetails, collect_event, collect_span_update};
+use super::writer::{WriterCommand, WriterSender};
 use super::{ModuleRouting, ProcessKind};
 use crate::log_modules::route_module;
 
 /// A non-blocking tracing layer that routes records to the file writer.
 pub struct FileSinkLayer {
-    pub(super) sender: SyncSender<WriterCommand>,
+    pub(super) sender: WriterSender,
     pub(super) level: Arc<AtomicU8>,
     pub(super) counters: Arc<SinkCounters>,
     pub(super) clock: Arc<dyn Clock>,
@@ -55,10 +55,9 @@ where
         let Some(span) = ctx.span(id) else {
             return;
         };
-        let mut visitor = super::record::FieldVisitor::default();
-        values.record(&mut visitor);
+        let updates = collect_span_update(values);
         if let Some(details) = span.extensions_mut().get_mut::<SpanDetails>() {
-            details.apply(&visitor);
+            details.fields.extend(updates);
         }
     }
 
@@ -67,17 +66,7 @@ where
         if !accepts(self.level.load(Ordering::Relaxed), metadata.level()) {
             return;
         }
-        if self.counters.shutdown.load(Ordering::Acquire) {
-            self.counters
-                .rejected_after_shutdown
-                .fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-        if self.counters.dead.load(Ordering::Relaxed) {
-            self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-        let fields = collect_event(event);
+        let (message, fields) = collect_event(event);
         let module = match self.routing {
             ModuleRouting::ByTarget => route_module(metadata.target()),
             ModuleRouting::Fixed { module } => module,
@@ -88,18 +77,36 @@ where
             level: *metadata.level(),
             target: metadata.target().to_owned(),
             module,
-            message: fields.message.unwrap_or_default(),
-            fields: fields.fields,
+            message,
+            fields,
             span: span_details(&ctx, event),
             summary: false,
         };
-        if let Err(error) = self.sender.try_send(WriterCommand::Record(record)) {
-            record_drop(&self.counters, error);
-        }
+        self.enqueue(record);
     }
 }
 
 impl FileSinkLayer {
+    fn enqueue(&self, record: LogRecord) {
+        let sender = self
+            .sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(sender) = sender.as_ref() else {
+            self.counters
+                .rejected_after_shutdown
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        if self.counters.dead.load(Ordering::Relaxed) {
+            self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if let Err(error) = sender.try_send(WriterCommand::Record(record)) {
+            record_drop(&self.counters, error);
+        }
+    }
+
     /// The process label written to each record and file name.
     pub fn process(&self) -> &ProcessKind {
         &self.process

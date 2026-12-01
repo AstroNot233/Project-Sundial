@@ -2,23 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
-use cap_std::fs::DirEntry;
-use jiff::civil::Date;
+use cap_std::fs::{Dir, Metadata, ReadDir};
 
 use super::{ActiveFiles, RetentionPolicy};
-use crate::log_fs::{LogRoot, ModuleDir};
-use crate::log_modules::{KNOWN_LOG_MODULES, valid_worker_kind};
-
-const LOG_SUFFIX: &str = ".log";
-const MAIN_PREFIX: &str = "main";
-const WORKER_PREFIX: &str = "worker-";
-const DATE_LENGTH: usize = 10;
-const SEPARATOR_LENGTH: usize = 1;
+use crate::log_fs::{FileIdentity, LogRoot, ModuleDir, is_link};
+use crate::log_modules::KNOWN_LOG_MODULES;
+use crate::log_name::parse_log_file_name;
 
 /// Outcome of one bounded retention sweep.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,6 +27,7 @@ pub struct SweepReport {
     pub skipped_unknown: usize,
     pub skipped_recent: usize,
     pub skipped_future: usize,
+    pub skipped_changed: usize,
     pub errors: usize,
     pub root_rejected: bool,
 }
@@ -40,7 +35,12 @@ pub struct SweepReport {
 /// The rotating position of a long-lived cleaner across bounded sweeps.
 #[derive(Default)]
 pub(crate) struct SweepCursor {
-    after: BTreeMap<&'static str, OsString>,
+    modules: BTreeMap<&'static str, ModuleScan>,
+}
+
+struct ModuleScan {
+    identity: FileIdentity,
+    entries: ReadDir,
 }
 
 struct SweepState<'a> {
@@ -87,15 +87,12 @@ pub(crate) fn sweep_root_with_cursor(
     for module in KNOWN_LOG_MODULES {
         state.collect(&root, module, cursor);
     }
-    state.finish()
+    state.report
 }
 
 impl SweepState<'_> {
-    fn finish(self) -> SweepReport {
-        self.report
-    }
-
     fn collect(&mut self, root: &LogRoot, module: &'static str, cursor: &mut SweepCursor) {
+        let previous = cursor.modules.remove(module);
         let directory = match root.open_module(module) {
             Ok(ModuleDir::Directory(directory)) => directory,
             Ok(ModuleDir::Missing) => return,
@@ -108,215 +105,149 @@ impl SweepState<'_> {
                 return;
             }
         };
-        let read_dir = match directory.entries() {
-            Ok(read_dir) => read_dir,
+        let mut scan = match resume_scan(&directory, previous) {
+            Ok(scan) => scan,
             Err(_) => {
                 self.report.errors += 1;
                 return;
             }
         };
-        let (mut entries, errors) = read_entries(read_dir, self.policy.max_entries_per_dir);
-        self.report.errors += errors;
-        let Some(window) = rotate_window(
-            module,
-            &mut entries,
-            cursor,
-            self.policy.max_entries_per_dir,
-        ) else {
-            return;
-        };
-        for index in window {
+        let scanned_before = self.report.scanned;
+        let limit = self.policy.max_entries_per_dir;
+        for entry in scan.entries.by_ref().take(limit) {
             self.report.scanned += 1;
-            self.collect_entry(root, module, &directory, &entries[index]);
-            cursor.after.insert(module, entries[index].file_name());
+            match entry {
+                Ok(entry) => self.collect_entry(&directory, &entry.file_name()),
+                Err(error) => self.record_failure(&error),
+            }
+        }
+        if self.report.scanned - scanned_before == limit {
+            cursor.modules.insert(module, scan);
         }
     }
 
-    fn collect_entry(
-        &mut self,
-        root: &LogRoot,
-        module: &'static str,
-        directory: &cap_std::fs::Dir,
-        entry: &DirEntry,
-    ) {
-        let Some((name, modified, length)) = self.validated_entry(entry) else {
+    fn collect_entry(&mut self, directory: &Dir, name: &OsStr) {
+        let Some(stamp) = self.validated_entry(directory, name) else {
             return;
         };
-        if modified > self.now {
+        let Ok(age) = self.now.duration_since(stamp.modified) else {
             self.report.skipped_future += 1;
             return;
-        }
-        if self
-            .now
-            .duration_since(modified)
-            .is_ok_and(|age| age < self.policy.recent_mtime_guard)
-        {
+        };
+        if age < self.policy.recent_mtime_guard {
             self.report.skipped_recent += 1;
             return;
         }
-        let path = root.file_path(module, &name);
-        if self.active.contains(&path) {
-            self.report.skipped_active += 1;
+        if self.policy.max_age.is_none_or(|max_age| age <= max_age) {
             return;
         }
-        let expired = self.policy.max_age.is_some_and(|max_age| {
-            self.now
-                .duration_since(modified)
-                .is_ok_and(|age| age > max_age)
-        });
-        if !expired {
-            return;
-        }
-        match self
-            .active
-            .delete_unless_active(&path, || directory.remove_file(&name))
-        {
-            Ok(true) => {
+        match self.active.delete_unless_active(stamp.identity, || {
+            remove_if_unchanged(directory, name, stamp)
+        }) {
+            Ok(Some(true)) => {
                 self.report.deleted += 1;
-                self.report.bytes_deleted = self.report.bytes_deleted.saturating_add(length);
+                self.report.bytes_deleted = self.report.bytes_deleted.saturating_add(stamp.length);
             }
-            Ok(false) => self.report.skipped_active += 1,
-            Err(error) if is_locked(&error) => self.report.skipped_locked += 1,
-            Err(_) => self.report.errors += 1,
+            Ok(Some(false)) => self.report.skipped_changed += 1,
+            Ok(None) => self.report.skipped_active += 1,
+            Err(error) => self.record_failure(&error),
         }
     }
 
-    fn validated_entry(&mut self, entry: &DirEntry) -> Option<(String, SystemTime, u64)> {
-        let Ok(file_type) = entry.file_type() else {
-            self.report.errors += 1;
-            return None;
+    fn validated_entry(&mut self, directory: &Dir, name: &OsStr) -> Option<EntryStamp> {
+        let metadata = match directory.symlink_metadata(name) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                self.record_failure(&error);
+                return None;
+            }
         };
-        if file_type.is_symlink() {
+        if is_link(&metadata) {
             self.report.skipped_symlink += 1;
             return None;
         }
-        if file_type.is_dir() {
+        if metadata.is_dir() {
             self.report.skipped_nested += 1;
             return None;
         }
-        if !file_type.is_file() {
+        if !metadata.is_file() || name.to_str().and_then(parse_log_file_name).is_none() {
             self.report.skipped_unknown += 1;
             return None;
         }
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            self.report.skipped_unknown += 1;
-            return None;
-        };
-        let Some((_prefix, _date)) = parse_log_file_name(&name) else {
-            self.report.skipped_unknown += 1;
-            return None;
-        };
-        let Ok(metadata) = entry.metadata() else {
+        match EntryStamp::from_metadata(&metadata) {
+            Ok(stamp) => Some(stamp),
+            Err(error) => {
+                self.record_failure(&error);
+                None
+            }
+        }
+    }
+
+    fn record_failure(&mut self, error: &io::Error) {
+        if error.kind() == io::ErrorKind::NotFound {
+            self.report.skipped_changed += 1;
+        } else if is_locked(error) {
+            self.report.skipped_locked += 1;
+        } else {
             self.report.errors += 1;
-            return None;
-        };
-        let Ok(modified) = metadata.modified().map(|modified| modified.into_std()) else {
-            self.report.errors += 1;
-            return None;
-        };
-        Some((name, modified, metadata.len()))
+        }
     }
 }
 
-fn read_entries(read_dir: cap_std::fs::ReadDir, limit: usize) -> (Vec<DirEntry>, usize) {
-    let mut entries = Vec::new();
-    let mut errors = 0;
-    for entry in read_dir {
-        match entry {
-            Ok(entry) => entries.push(entry),
-            Err(_) => errors += 1,
-        }
-        if entries.len() >= limit {
-            break;
-        }
-    }
-    (entries, errors)
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct EntryStamp {
+    identity: FileIdentity,
+    modified: SystemTime,
+    length: u64,
 }
 
-fn rotate_window(
-    module: &'static str,
-    entries: &mut [DirEntry],
-    cursor: &SweepCursor,
-    limit: usize,
-) -> Option<Vec<usize>> {
-    if entries.is_empty() || limit == 0 {
-        return None;
+impl EntryStamp {
+    fn from_metadata(metadata: &Metadata) -> io::Result<Self> {
+        Ok(Self {
+            identity: FileIdentity::from_metadata(metadata),
+            modified: metadata.modified()?.into_std(),
+            length: metadata.len(),
+        })
     }
-    entries.sort_by_key(DirEntry::file_name);
-    let start = cursor
-        .after
-        .get(module)
-        .map(|after| entries.partition_point(|entry| entry.file_name() <= *after))
-        .unwrap_or(0);
-    Some(
-        (0..limit.min(entries.len()))
-            .map(|offset| (start + offset) % entries.len())
-            .collect(),
-    )
+}
+
+/// Revalidates identity and age metadata immediately before the name-based unlink.
+fn remove_if_unchanged(directory: &Dir, name: &OsStr, stamp: EntryStamp) -> io::Result<bool> {
+    let current = directory.symlink_metadata(name)?;
+    if is_link(&current) || !current.is_file() || EntryStamp::from_metadata(&current)? != stamp {
+        return Ok(false);
+    }
+    directory.remove_file(name)?;
+    Ok(true)
+}
+
+fn resume_scan(directory: &Dir, previous: Option<ModuleScan>) -> io::Result<ModuleScan> {
+    let identity = FileIdentity::from_metadata(&directory.dir_metadata()?);
+    if let Some(previous) = previous.filter(|scan| scan.identity == identity) {
+        return Ok(previous);
+    }
+    Ok(ModuleScan {
+        identity,
+        entries: directory.entries()?,
+    })
 }
 
 fn is_locked(error: &io::Error) -> bool {
-    if error.kind() == io::ErrorKind::PermissionDenied {
-        return true;
-    }
-    #[cfg(unix)]
-    if matches!(error.raw_os_error(), Some(13 | 16)) {
-        return true;
-    }
     #[cfg(windows)]
-    if matches!(error.raw_os_error(), Some(5 | 32 | 33)) {
-        return true;
-    }
-    false
-}
-
-/// Parses `main-YYYY-MM-DD.log` or `worker-<kind>-YYYY-MM-DD.log`.
-///
-/// The date must be a real calendar date; the prefix characters are limited
-/// to the worker names the launcher itself can produce.
-pub(crate) fn parse_log_file_name(name: &str) -> Option<(String, Date)> {
-    let stem = name.strip_suffix(LOG_SUFFIX)?;
-    if stem.len() <= DATE_LENGTH + SEPARATOR_LENGTH {
-        return None;
-    }
-    let date_start = stem.len() - DATE_LENGTH;
-    if stem.as_bytes().get(date_start - SEPARATOR_LENGTH) != Some(&b'-') {
-        return None;
-    }
-    let prefix = &stem[..date_start - SEPARATOR_LENGTH];
-    if !valid_prefix(prefix) {
-        return None;
-    }
-    let date = parse_date(&stem[date_start..])?;
-    Some((prefix.to_owned(), date))
-}
-
-fn valid_prefix(prefix: &str) -> bool {
-    if prefix == MAIN_PREFIX {
-        return true;
-    }
-    prefix
-        .strip_prefix(WORKER_PREFIX)
-        .is_some_and(valid_worker_kind)
-}
-
-fn parse_date(text: &str) -> Option<Date> {
-    let mut parts = text.split('-');
-    let (Some(year), Some(month), Some(day), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return None;
-    };
-    if year.len() != 4
-        || month.len() != 2
-        || day.len() != 2
-        || ![year, month, day]
-            .iter()
-            .all(|part| part.bytes().all(|byte| byte.is_ascii_digit()))
     {
-        return None;
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        const ERROR_LOCK_VIOLATION: i32 = 33;
+        if matches!(
+            error.raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+        ) {
+            return true;
+        }
     }
-    Date::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?).ok()
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy
+    )
 }
 
 #[cfg(test)]

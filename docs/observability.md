@@ -93,29 +93,30 @@ The cleaner accepts a logs root as a path and has no storage-layout
 dependency. `RetentionPolicy::default()` keeps **7 days**: `max_age` is
 `Some(7 days)` and there is no file-count, byte or compression policy. Sweeps
 run on the cleaner thread at startup, every 30 minutes, and after a date
-rollover. A rotating cursor resumes beyond the per-sweep entry cap so a
-directory larger than the bound is fully examined over successive sweeps.
+rollover. Rotation requests coalesce into one pending sweep. Shutdown wakes
+the cleaner and takes priority over that request after any in-progress sweep.
 
 Every sweep enforces these invariants:
 
 - It scans only the 13 allowlisted one-level module directories and never
   recurses into nested directories.
-- It retains capability handles for the root and each module. Creation,
-  opening, traversal and deletion are handle-relative; the root, module and
-  final file open reject symlinks, junctions and Windows reparse points.
-- The daily file is opened with a no-follow final component and must resolve
-  to a regular file before appending. A replaced root or module directory
-  cannot redirect writes.
+- The writer and cleaner use capability handles for module and daily-file
+  operations. They reject symlinks, junctions and Windows reparse points at
+  the root, module and daily-file entries. The writer appends only to
+  regular files with one hard link.
 - It deletes only `main-YYYY-MM-DD.log` or
-  `worker-[a-z0-9_-]+-YYYY-MM-DD.log` names whose date is a real calendar
-  date. User files and lookalike names are preserved.
-- It skips canonicalized paths of files currently open by the writer,
-  including case-folded Windows and macOS comparisons.
+  `worker-<kind>-YYYY-MM-DD.log` names with a real calendar date and a
+  worker kind of 1 to 48 ASCII lowercase letters, digits, underscores
+  or hyphens. The writer and cleaner share these naming rules.
+- It protects open files by filesystem identity, including after a rename.
+  Immediately before unlinking, it rechecks the file's identity, size and
+  modification time under the lock shared with the writer. An external
+  process can still change a directory entry between the final check and
+  the name-based unlink.
 - It skips future modification times and files modified within the last
-  10 minutes, and scans at most 1000 entries per module directory per sweep.
-- Each sweep reads at most the configured number of entries and resumes from
-  the last name on the next sweep, so a large directory is examined in
-  bounded windows instead of being fully loaded and sorted.
+  10 minutes. It reads at most 1000 entries per module directory per sweep
+  and keeps the directory iterator for the next sweep when it reaches
+  that limit.
 - A locked or denied deletion is skipped and counted; no sweep error is
   reported through `tracing`, so logging cannot recurse.
 
@@ -135,8 +136,10 @@ the subscriber. Phase 1 keeps `LogOutput::Stderr` as the default, so
 `init_from_environment()` and the existing platform entry points are
 unchanged; file logging is wired in Phase 2.
 
-`FileSinkHandle::flush(timeout)` drains records queued before the call.
-`shutdown(timeout)` is idempotent, flushes pending throttled summaries, closes
+`FileSinkHandle::flush(timeout)` drains previously queued records and reports
+whether they were written. It returns false on timeout or I/O failure since
+the previous completed flush. `shutdown(timeout)` is idempotent, flushes
+pending throttled summaries, closes
 files, and joins the writer and cleaner; concurrent callers wait for the one
 in-progress shutdown and receive its completed report. Dropping the last
 handle repeats the shutdown with a bounded default. A timed-out shutdown
