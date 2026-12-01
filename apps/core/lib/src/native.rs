@@ -8,6 +8,7 @@ use axlauncher_storage::{DataDir, ScratchSpace, WorkerLibrary, sanitize_child_en
 pub(crate) const WORKER_ARGUMENT: &str = "--axlauncher-worker";
 pub(crate) const LOG_ROOT_VARIABLE: &str = "AXLAUNCHER_LOG_ROOT";
 pub(crate) const LOG_KIND_VARIABLE: &str = "AXLAUNCHER_LOG_KIND";
+pub(crate) const LOG_MODULE_VARIABLE: &str = "AXLAUNCHER_LOG_MODULE";
 
 #[derive(Clone, Copy)]
 pub struct Image {
@@ -73,7 +74,8 @@ impl Image {
         }
         sanitize_child_environment(&mut command)
             .env(LOG_ROOT_VARIABLE, logs)
-            .env(LOG_KIND_VARIABLE, self.log_kind());
+            .env(LOG_KIND_VARIABLE, self.log_kind())
+            .env(LOG_MODULE_VARIABLE, self.kind.log_module());
         command
     }
 

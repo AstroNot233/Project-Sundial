@@ -23,6 +23,14 @@ pub const KNOWN_LOG_MODULES: &[&str] = &[
     "worker",
 ];
 
+/// Resolves a configured module name to its static allowlist entry.
+pub fn known_log_module(module: &str) -> Option<&'static str> {
+    KNOWN_LOG_MODULES
+        .iter()
+        .copied()
+        .find(|known| *known == module)
+}
+
 /// The directory for a tracing target.
 ///
 /// The first path component selects a functional module. Third-party crates

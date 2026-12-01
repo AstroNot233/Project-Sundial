@@ -38,7 +38,7 @@ pub use file_sink::{
 };
 pub use hooks::{Hook, HookHandle, HookRegistry};
 pub use log_format::LogFormat;
-pub use log_modules::{KNOWN_LOG_MODULES, route_module};
+pub use log_modules::{KNOWN_LOG_MODULES, known_log_module, route_module};
 pub use logs::{
     LogConfig, LogInitError, LogOutput, fatal, flush, init, init_from_environment,
     init_main_from_environment, init_worker_diagnostics_from_environment,

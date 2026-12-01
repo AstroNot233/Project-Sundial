@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use axlauncher_observability::ShutdownReport;
 
-use crate::native::{LOG_KIND_VARIABLE, LOG_ROOT_VARIABLE};
+use crate::native::{LOG_KIND_VARIABLE, LOG_MODULE_VARIABLE, LOG_ROOT_VARIABLE};
 
 /// Owns the worker library's file sink for the lifetime of its service loop.
 pub(crate) struct WorkerLogging {
@@ -18,8 +18,13 @@ impl WorkerLogging {
         let Some(kind) = std::env::var(LOG_KIND_VARIABLE).ok() else {
             return unavailable_with_diagnostics(&format!("{LOG_KIND_VARIABLE} is not set"));
         };
-        let Some(module) = module_for_kind(&kind) else {
-            return unavailable_with_diagnostics(&format!("unknown worker log kind {kind:?}"));
+        let Some(module) = std::env::var(LOG_MODULE_VARIABLE)
+            .ok()
+            .and_then(|module| axlauncher_observability::known_log_module(&module))
+        else {
+            return unavailable_with_diagnostics(&format!(
+                "{LOG_MODULE_VARIABLE} is missing or invalid"
+            ));
         };
         if let Err(error) =
             axlauncher_observability::init_worker_from_environment(directory, module, &kind)
@@ -62,18 +67,6 @@ fn unavailable_with_diagnostics(reason: &str) -> WorkerLogging {
     WorkerLogging {
         active: false,
         kind: String::new(),
-    }
-}
-
-fn module_for_kind(kind: &str) -> Option<&'static str> {
-    match kind {
-        "downloads" => Some("downloads"),
-        "accounts" => Some("accounts"),
-        "java-discovery" => Some("java"),
-        "instance-settings" => Some("settings"),
-        "install" => Some("install"),
-        "modrinth" => Some("content"),
-        _ => None,
     }
 }
 

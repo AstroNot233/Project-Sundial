@@ -234,7 +234,7 @@ impl SinkShared {
             return PanicFlush::Failed;
         };
         let Some(sender) = sender_guard.clone() else {
-            return PanicFlush::AlreadyShutDown;
+            return self.panic_flush_without_sender();
         };
         drop(sender_guard);
         let deadline = Instant::now() + timeout;
@@ -245,6 +245,18 @@ impl SinkShared {
         match reply_rx.recv_timeout(remaining(deadline)) {
             Ok(true) => PanicFlush::Flushed,
             Ok(false) | Err(_) => PanicFlush::Failed,
+        }
+    }
+
+    fn panic_flush_without_sender(&self) -> PanicFlush {
+        if self
+            .shutdown
+            .try_lock()
+            .is_ok_and(|state| state.report.is_some())
+        {
+            PanicFlush::AlreadyShutDown
+        } else {
+            PanicFlush::Failed
         }
     }
 
@@ -288,6 +300,10 @@ impl Drop for SinkShared {
         self.shutdown(DEFAULT_SHUTDOWN_TIMEOUT);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/observability/src/file_sink/handle.rs"]
+mod tests;
 
 fn send_until(
     sender: &SyncSender<WriterCommand>,

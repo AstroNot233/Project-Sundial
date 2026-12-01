@@ -1,18 +1,17 @@
-use super::*;
-
 #[test]
-fn every_worker_kind_maps_to_an_allowlisted_log_module() {
-    let cases = [
-        ("downloads", "downloads"),
-        ("accounts", "accounts"),
-        ("java-discovery", "java"),
-        ("instance-settings", "settings"),
-        ("install", "install"),
-        ("modrinth", "content"),
-    ];
-
-    for (kind, module) in cases {
-        assert_eq!(module_for_kind(kind), Some(module));
+fn every_worker_library_declares_an_allowlisted_log_module() {
+    for library in [
+        axlauncher_storage::WorkerLibrary::Downloads,
+        axlauncher_storage::WorkerLibrary::Accounts,
+        axlauncher_storage::WorkerLibrary::JavaDiscovery,
+        axlauncher_storage::WorkerLibrary::InstanceSettings,
+        axlauncher_storage::WorkerLibrary::Install,
+        axlauncher_storage::WorkerLibrary::Modrinth,
+    ] {
+        assert!(
+            axlauncher_observability::known_log_module(library.log_module()).is_some(),
+            "{}",
+            library.name()
+        );
     }
-    assert_eq!(module_for_kind("unknown"), None);
 }

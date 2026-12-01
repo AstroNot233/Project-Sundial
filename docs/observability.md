@@ -142,9 +142,10 @@ degrades to stderr without preventing the window from opening. If the data
 root itself cannot be resolved, the desktop keeps stderr logging and reports
 the path error through the normal startup notice.
 
-The host passes the resolved `DataPath::Logs` root as `AXLAUNCHER_LOG_ROOT` and
-the worker kind as `AXLAUNCHER_LOG_KIND` while spawning it, after credential
-sanitization. The worker library's `serve` entry initializes a `Fixed` sink in
+The host passes the resolved `DataPath::Logs` root as `AXLAUNCHER_LOG_ROOT`, the
+worker kind as `AXLAUNCHER_LOG_KIND`, and its functional directory as
+`AXLAUNCHER_LOG_MODULE` while spawning it, after credential sanitization. The
+worker library's `serve` entry initializes a `Fixed` sink in
 the library's own tracing registry before sending `Ready`, so records from
 network, storage, request dispatch and other linked library code reach the
 worker file. The host executable does not install a second sink for the same
