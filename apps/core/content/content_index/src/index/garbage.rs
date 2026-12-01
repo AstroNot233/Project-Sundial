@@ -3,7 +3,6 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::ProjectRef;
 use crate::clock::DAY;
 
 use super::{IndexError, IndexSession, icons};
@@ -11,15 +10,15 @@ use super::{IndexError, IndexSession, icons};
 impl IndexSession<'_> {
     /// A daily cleanup of files absent for 90 days and unreachable metadata.
     pub fn collect(&self) -> Result<bool, IndexError> {
-        self.write(|transaction, now| collect(transaction, now, self.icons()))
+        let collected = self.write(|transaction, now| collect(transaction, now))?;
+        if collected {
+            self.write(|transaction, _| icons::collect(transaction, self.icons()))?;
+        }
+        Ok(collected)
     }
 }
 
-fn collect(
-    connection: &Connection,
-    now: i64,
-    icon_root: &std::path::Path,
-) -> Result<bool, IndexError> {
+fn collect(connection: &Connection, now: i64) -> Result<bool, IndexError> {
     let last: Option<i64> = connection
         .prepare_cached("SELECT value FROM meta WHERE key = 'collected_at'")?
         .query_row([], |row| row.get(0))
@@ -31,14 +30,6 @@ fn collect(
         .prepare_cached("DELETE FROM file WHERE seen_at <= ?1")?
         .execute([now.saturating_sub(90 * DAY)])?;
     connection.execute_batch(REACHABLE_PROJECTS)?;
-    let mut statement = connection.prepare_cached("SELECT project_ref FROM project_icon WHERE project_ref NOT IN (SELECT project_ref FROM reachable_project)")?;
-    let removed = statement
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(statement);
-    for project in removed {
-        icons::remove(icon_root, &ProjectRef::stored(project))?;
-    }
     connection.execute_batch(COLLECT)?;
     connection
         .prepare_cached("INSERT OR REPLACE INTO meta VALUES ('collected_at', ?1)")?
@@ -54,7 +45,8 @@ WHERE version_ref IN (SELECT version_ref FROM file_lookup WHERE version_ref IS N
 
 const COLLECT: &str = "
 DELETE FROM project WHERE project_ref NOT IN (SELECT project_ref FROM reachable_project);
-DELETE FROM update_check WHERE project_ref NOT IN (SELECT project_ref FROM reachable_project);
+DELETE FROM update_check WHERE project_ref NOT IN (SELECT project_ref FROM reachable_project)
+    OR (installed_sha1 <> '' AND installed_sha1 NOT IN (SELECT sha1 FROM file));
 DELETE FROM project_icon WHERE project_ref NOT IN (SELECT project_ref FROM reachable_project);
 DROP TABLE reachable_project;
 DELETE FROM version WHERE version_ref NOT IN (

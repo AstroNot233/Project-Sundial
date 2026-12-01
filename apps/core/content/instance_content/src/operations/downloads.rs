@@ -107,16 +107,6 @@ impl DownloadSource {
     }
 }
 
-/// The primary file, or the only file when the provider leaves it unmarked.
-pub fn primary_file(version: &modrinth::Version) -> Option<&modrinth::VersionFile> {
-    version.files.iter().find(|file| file.primary).or_else(|| {
-        let [file] = version.files.as_slice() else {
-            return None;
-        };
-        Some(file)
-    })
-}
-
 fn allowed_url(origins: PackOrigins, url: &str) -> Option<Url> {
     Url::parse(url.trim())
         .ok()

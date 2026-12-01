@@ -3,7 +3,7 @@
 
 use rusqlite::{Connection, TransactionBehavior};
 
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 pub(super) fn ensure(mut connection: Connection) -> rusqlite::Result<Connection> {
     let mode: String = connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
@@ -74,7 +74,7 @@ CREATE TABLE project_icon (
     project_ref TEXT PRIMARY KEY, source_url TEXT NOT NULL, extension TEXT, fetched_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE update_check (
-    project_ref TEXT NOT NULL, target TEXT NOT NULL, latest_version_ref TEXT,
-    checked_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (project_ref, target)
+    project_ref TEXT NOT NULL, target TEXT NOT NULL, installed_sha1 TEXT NOT NULL, latest_version_ref TEXT,
+    checked_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (project_ref, target, installed_sha1)
 ) WITHOUT ROWID;
 ";

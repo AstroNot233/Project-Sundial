@@ -61,8 +61,11 @@ fn add_content(index: &IndexSession<'_>) -> (Sha1, Sha1, ProjectRef, Target) {
     };
     let target = Target::new(vec!["fabric".into()], "1.21.11".into(), Channel::Release);
     let update = UpdateRecord {
-        project: project.reference.clone(),
-        target: target.for_installed(Channel::Beta),
+        key: UpdateKey::new(
+            project.reference.clone(),
+            target.for_installed(Channel::Beta),
+            &old,
+        ),
         latest: Some(latest.reference.clone()),
     };
     let lookups = [
@@ -100,7 +103,7 @@ fn cache_creates_wal_schema_and_recreates_unknown_versions() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     let remaining: i64 = connection
         .query_row(
             "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'extra%'",
@@ -133,7 +136,7 @@ fn version_one_is_recreated_without_old_rows() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
 }
 
 #[test]
@@ -237,11 +240,21 @@ fn candidate_is_computed_from_the_installed_hash_and_channel() {
     let (_root, index, clock) = fixture();
     let index = index.session().unwrap();
     let (old, new, project, target) = add_content(&index);
-    let entries = index.describe(&[old.clone(), new], Some(&target)).unwrap();
+    let entries = index
+        .describe(&[old.clone(), new.clone()], Some(&target))
+        .unwrap();
     assert!(entries[0].update_checked);
     assert!(entries[0].update.is_some());
-    assert!(entries[1].update_checked);
+    assert!(!entries[1].update_checked);
     assert!(entries[1].update.is_none());
+    let key = UpdateKey::new(project.clone(), target.for_installed(Channel::Beta), &new);
+    index
+        .store(&[], &[], &[], &[UpdateRecord { key, latest: None }])
+        .unwrap();
+    let both = index.describe(&[old.clone(), new], Some(&target)).unwrap();
+    assert!(both[0].update.is_some());
+    assert!(both[1].update_checked);
+    assert!(both[1].update.is_none());
     assert!(!entries[0].project_stale);
     let keys = [project, ProjectRef::new(PLATFORM, "missing")];
     assert_eq!(
@@ -371,8 +384,7 @@ fn candidates_with_the_same_bytes_or_an_older_date_are_up_to_date() {
     let hashes = std::slice::from_ref(&old);
     for candidate in [same_bytes, older] {
         let update = UpdateRecord {
-            project: project.clone(),
-            target: target_with_beta.clone(),
+            key: UpdateKey::new(project.clone(), target_with_beta.clone(), &old),
             latest: Some(candidate.reference.clone()),
         };
         index.store(&[candidate], &[], &[], &[update]).unwrap();
@@ -380,7 +392,7 @@ fn candidates_with_the_same_bytes_or_an_older_date_are_up_to_date() {
         assert!(result.update_checked);
         assert!(result.update.is_none());
     }
-    let keys = [(project, target_with_beta)];
+    let keys = [UpdateKey::new(project, target_with_beta, &old)];
     assert!(
         index
             .stale_updates(&keys, Freshen::Expired)

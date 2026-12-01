@@ -4,13 +4,14 @@
 use std::collections::BTreeMap;
 
 use axlauncher_content_index::{
-    ContentIndex, Freshen, IndexError, IndexSession, ProjectRef, Sha1, Target, UpdateRecord,
+    ContentIndex, Freshen, IndexError, IndexSession, ProjectRef, Sha1, Target, UpdateKey,
+    UpdateRecord,
 };
 
 use super::{MODRINTH, ModrinthCatalog, ResolveError, UPDATE_BATCH, newest};
 use crate::{database, targets};
 
-type Candidates = BTreeMap<ProjectRef, Sha1>;
+type Candidates = Vec<(ProjectRef, Sha1)>;
 
 pub(super) async fn check(
     index: &ContentIndex,
@@ -24,7 +25,6 @@ pub(super) async fn check(
     })
     .await?;
     for (target, candidates) in groups {
-        let candidates: Vec<_> = candidates.into_iter().collect();
         for batch in candidates.chunks(UPDATE_BATCH) {
             check_batch(index, catalog, &target, batch).await?;
         }
@@ -65,10 +65,9 @@ pub(super) async fn fetch_batch(
     let mut updates = Vec::with_capacity(batch.len());
     for (project, sha1) in batch {
         let candidates = response.remove(sha1.as_str()).unwrap_or_default();
-        let candidate = newest(candidates, project, true)?;
+        let candidate = newest(candidates, project, Some(sha1))?;
         updates.push(UpdateRecord {
-            project: project.clone(),
-            target: target.clone(),
+            key: UpdateKey::new(project.clone(), target.clone(), sha1),
             latest: candidate.as_ref().map(|version| version.reference.clone()),
         });
         versions.extend(candidate);
@@ -83,22 +82,27 @@ fn groups(
     mode: Freshen,
 ) -> Result<BTreeMap<Target, Candidates>, IndexError> {
     let entries = index.describe(hashes, None)?;
-    let candidates: BTreeMap<_, _> = hashes
+    let keys: Vec<_> = hashes
         .iter()
         .zip(entries)
         .filter(|(_, entry)| entry.platform == Some(MODRINTH))
         .filter_map(|(sha1, entry)| {
             let installed = entry.installed?;
-            let target = target.for_installed(installed.channel);
-            Some(((installed.project, target), sha1))
+            Some(UpdateKey::new(
+                installed.project,
+                target.for_installed(installed.channel),
+                sha1,
+            ))
         })
-        .rev()
         .collect();
-    let keys = candidates.keys().cloned().collect::<Vec<_>>();
     let mut groups = BTreeMap::<Target, Candidates>::new();
-    for (project, target) in index.stale_updates(&keys, mode)? {
-        let sha1 = candidates[&(project.clone(), target.clone())].clone();
-        groups.entry(target).or_default().insert(project, sha1);
+    for key in index.stale_updates(&keys, mode)? {
+        if let Some(sha1) = key.installed_sha1 {
+            groups
+                .entry(key.target)
+                .or_default()
+                .push((key.project, sha1));
+        }
     }
     Ok(groups)
 }

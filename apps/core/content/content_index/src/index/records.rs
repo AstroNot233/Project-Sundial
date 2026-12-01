@@ -67,10 +67,32 @@ pub struct Lookup {
     pub version: Option<VersionRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpdateRecord {
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UpdateKey {
     pub project: ProjectRef,
     pub target: Target,
+    pub installed_sha1: Option<Sha1>,
+}
+
+impl UpdateKey {
+    pub fn new(project: ProjectRef, target: Target, installed_sha1: &Sha1) -> Self {
+        let installed_sha1 =
+            (project.platform() == Some(Platform::Modrinth)).then(|| installed_sha1.clone());
+        Self {
+            project,
+            target,
+            installed_sha1,
+        }
+    }
+
+    pub(crate) fn hash_key(&self) -> &str {
+        self.installed_sha1.as_ref().map_or("", Sha1::as_str)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateRecord {
+    pub key: UpdateKey,
     pub latest: Option<VersionRef>,
 }
 

@@ -44,7 +44,14 @@ fn icons_use_the_project_digest_and_follow_source_changes() {
         .remove(&project)
         .unwrap();
     let expected = format!("{}.png", hex::encode(Md5::digest(b"modrinth:example")));
-    assert_eq!(path, data.path(DataPath::ContentIcons).join(expected));
+    assert_eq!(
+        path,
+        index_root(
+            data.path(DataPath::ContentIcons),
+            data.path(DataPath::ContentIndex)
+        )
+        .join(expected)
+    );
     assert_eq!(std::fs::read(&path).unwrap(), PNG);
     assert!(
         !index
@@ -59,23 +66,74 @@ fn icons_use_the_project_digest_and_follow_source_changes() {
             .unwrap()
             .contains(&project)
     );
+    verify_icon_replacement(&index, &project, &path, changed);
+}
+
+fn verify_icon_replacement(
+    index: &IndexSession<'_>,
+    project: &ProjectRef,
+    path: &std::path::Path,
+    changed: &str,
+) {
     index
-        .store_icon(&project, changed, PreparedIcon::Refused)
+        .store_icon(
+            project,
+            changed,
+            PreparedIcon::from_bytes(b"GIF89a".to_vec()),
+        )
         .unwrap();
+    assert!(!path.exists());
+    let replacement = index.project_icons(std::slice::from_ref(project)).unwrap();
+    let replacement = &replacement[project];
+    assert_eq!(std::fs::read(replacement).unwrap(), b"GIF89a");
+    index
+        .store_icon(project, changed, PreparedIcon::Refused)
+        .unwrap();
+    assert!(!replacement.exists());
     assert!(
         !index
             .icon_needs(&[(project.clone(), changed.into())])
             .unwrap()
-            .contains(&project)
+            .contains(project)
     );
     assert!(
         index
-            .project_icons(std::slice::from_ref(&project))
+            .project_icons(std::slice::from_ref(project))
             .unwrap()
             .is_empty()
     );
     assert!(index.collect().unwrap());
     assert!(!path.exists());
+}
+
+#[test]
+fn collecting_one_index_keeps_icons_owned_by_another_index_in_the_same_cache() {
+    use axlauncher_storage::Directory;
+
+    let root = tempfile::tempdir().unwrap();
+    let first = DataDir::isolated(root.path().join("first")).unwrap();
+    let mut second = DataDir::isolated(root.path().join("second")).unwrap();
+    second
+        .set_directory(Directory::AppCache, Some(first.path(DataPath::Cache)))
+        .unwrap();
+    let first_index = ContentIndex::new(&first);
+    let second_index = ContentIndex::new(&second);
+    let first = first_index.session().unwrap();
+    let second = second_index.session().unwrap();
+    let project = ProjectRef::new(Platform::Modrinth, "example");
+    let projects = std::slice::from_ref(&project);
+    first
+        .store_icon(&project, URL, PreparedIcon::from_bytes(PNG.to_vec()))
+        .unwrap();
+    second
+        .store_icon(&project, URL, PreparedIcon::from_bytes(PNG.to_vec()))
+        .unwrap();
+    let first_icons = first.project_icons(projects).unwrap();
+    let second_icons = second.project_icons(projects).unwrap();
+    assert_ne!(first_icons[&project], second_icons[&project]);
+    assert!(first.collect().unwrap());
+    assert!(!first_icons[&project].exists());
+    assert!(second_icons[&project].is_file());
 }
 
 #[test]

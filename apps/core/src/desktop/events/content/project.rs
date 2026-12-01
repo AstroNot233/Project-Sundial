@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::{ContentIndex, Platform, ProjectRef};
-use axlauncher_instance_content::{refresh_with_ports, targets};
+use axlauncher_instance_content::{ProjectRefresh, refresh_with_ports, targets};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
 use tokio::runtime::Builder;
@@ -13,7 +13,7 @@ use crate::desktop::curseforge::DesktopCurseForge;
 use super::{
     ContentFailure, ContentInstance, RefreshOutcome, RemoteCoverage,
     adapters::{ModrinthPort, ProjectImages},
-    listing::{game_target, read_profile},
+    listing::{cached_entries, game_target, read_profile},
 };
 
 pub(super) fn refresh(
@@ -47,6 +47,11 @@ async fn refresh_on_worker(
     let target = profile
         .game()
         .and_then(|game| targets::target(&game_target(game)));
+    let hashes = cached_entries(&instance)
+        .ok()?
+        .into_iter()
+        .filter_map(|entry| entry.sha1)
+        .collect();
     let catalog = match project.platform()? {
         Platform::Modrinth => Some(DesktopModrinth::new(data).ok()?),
         Platform::CurseForge => None,
@@ -55,8 +60,11 @@ async fn refresh_on_worker(
     let modrinth = catalog.as_ref().map(ModrinthPort);
     refresh_with_ports(
         &index,
-        project,
-        target,
+        ProjectRefresh {
+            project,
+            target,
+            hashes,
+        },
         modrinth.as_ref(),
         &DesktopCurseForge,
         &ProjectImages,

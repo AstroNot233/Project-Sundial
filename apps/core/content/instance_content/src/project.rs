@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{ContentIndex, IndexSession, Platform, ProjectRef, Sha1, Target};
+use axlauncher_content_index::{
+    ContentIndex, IndexSession, Platform, ProjectRef, Sha1, Target, UpdateKey,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -9,28 +11,37 @@ use crate::{
     ports::{CurseForgeCatalog, IconSource, ModrinthCatalog},
 };
 
+pub struct ProjectRefresh {
+    pub project: ProjectRef,
+    pub target: Option<Target>,
+    pub hashes: Vec<Sha1>,
+}
+
 pub async fn refresh_with_ports(
     index: &ContentIndex,
-    project: ProjectRef,
-    target: Option<Target>,
+    request: ProjectRefresh,
     modrinth: Option<&impl ModrinthCatalog>,
     curseforge: &impl CurseForgeCatalog,
     icons: &impl IconSource,
     stop: &CancellationToken,
 ) -> Option<RemoteCoverage> {
+    let ProjectRefresh {
+        project,
+        target,
+        hashes,
+    } = request;
     let key = project.clone();
-    let (sha1, targets) = database(index.clone(), move |session| {
+    let (sha1, checks) = database(index.clone(), move |session| {
         let Some(sha1) = session.project_match(&key)? else {
             return Ok(None);
         };
-        let mut targets = session.project_targets(&key)?;
-        add_instance_target(&session, &sha1, target, &mut targets);
-        Ok(Some((sha1, targets)))
+        let checks = project_checks(&session, &key, target.as_ref(), &hashes)?;
+        Ok(Some((sha1, checks)))
     })
     .await
     .ok()??;
     let platform = project.platform()?;
-    let fetched = fetch(modrinth, curseforge, project, sha1, targets, platform);
+    let fetched = fetch(modrinth, curseforge, project, sha1, checks, platform);
     let (record, versions, checks) = tokio::select! {
         biased;
         () = stop.cancelled() => return None,
@@ -54,25 +65,34 @@ pub async fn refresh_with_ports(
     })
 }
 
-fn add_instance_target(
+fn project_checks(
     index: &IndexSession<'_>,
-    sha1: &Sha1,
-    target: Option<Target>,
-    existing: &mut Vec<Target>,
-) {
+    project: &ProjectRef,
+    target: Option<&Target>,
+    hashes: &[Sha1],
+) -> Result<Vec<UpdateKey>, axlauncher_content_index::IndexError> {
+    let mut keys: std::collections::BTreeSet<_> =
+        index.project_updates(project)?.into_iter().collect();
     let Some(target) = target else {
-        return;
+        return Ok(keys.into_iter().collect());
     };
-    let installed = index
-        .describe(std::slice::from_ref(sha1), None)
-        .ok()
-        .and_then(|mut entries| entries.pop()?.installed);
-    let target = installed.map_or(target.clone(), |version| {
-        target.for_installed(version.channel)
-    });
-    if !existing.contains(&target) {
-        existing.push(target);
-    }
+    let descriptions = index.describe(hashes, None)?;
+    keys.extend(
+        hashes
+            .iter()
+            .zip(descriptions)
+            .filter_map(|(sha1, description)| {
+                let installed = description.installed?;
+                (installed.project == *project).then(|| {
+                    UpdateKey::new(
+                        installed.project,
+                        target.for_installed(installed.channel),
+                        sha1,
+                    )
+                })
+            }),
+    );
+    Ok(keys.into_iter().collect())
 }
 
 async fn fetch(
@@ -80,13 +100,16 @@ async fn fetch(
     curseforge: &impl CurseForgeCatalog,
     project: ProjectRef,
     sha1: Sha1,
-    targets: Vec<Target>,
+    checks: Vec<UpdateKey>,
     platform: Platform,
 ) -> Option<super::ProjectReplacement> {
     match platform {
-        Platform::Modrinth => modrinth::fetch_project(modrinth?, project, sha1, targets)
+        Platform::Modrinth => modrinth::fetch_project(modrinth?, project, sha1, checks)
             .await
             .ok(),
-        Platform::CurseForge => curseforge::fetch_project(curseforge, project, targets).await,
+        Platform::CurseForge => {
+            let targets = checks.into_iter().map(|key| key.target).collect();
+            curseforge::fetch_project(curseforge, project, targets).await
+        }
     }
 }

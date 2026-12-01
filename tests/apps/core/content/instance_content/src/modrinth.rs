@@ -134,7 +134,8 @@ impl Fake {
         hashes
             .iter()
             .map(|hash| {
-                let primary = example_version("primary", WRONG_HASH, "2026-01-03T00:00:00Z");
+                let mut primary = example_version("primary", WRONG_HASH, "2026-01-03T00:00:00Z");
+                primary.files[0].primary = false;
                 let mut secondary = example_version("secondary", hash, "2026-01-04T00:00:00Z");
                 secondary.files[0].primary = false;
                 (hash.clone(), vec![secondary, primary])

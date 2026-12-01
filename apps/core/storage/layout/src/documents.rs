@@ -57,6 +57,9 @@ pub enum ManagedFile<'name> {
     ReplacedContent {
         file_name: &'name str,
     },
+    ContentIconIndex {
+        digest: &'name str,
+    },
     ContentIcon {
         digest: &'name str,
         extension: &'name str,
@@ -74,6 +77,7 @@ impl ManagedFile<'_> {
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
             Self::ReplacedContent { file_name } => directory.join(format!("{file_name}.axl-old")),
+            Self::ContentIconIndex { digest } => directory.join(digest),
             Self::ContentIcon { digest, extension } => {
                 directory.join(format!("{digest}.{extension}"))
             }

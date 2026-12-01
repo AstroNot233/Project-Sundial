@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{ProjectRef, Sha1, Target};
+use axlauncher_content_index::{ProjectRef, Sha1, UpdateKey};
 
-use super::{CatalogError, ModrinthCatalog, project_records, updates};
+use super::{CatalogError, ModrinthCatalog, UPDATE_BATCH, project_records, updates};
 use crate::ProjectReplacement;
 
 pub(crate) async fn fetch_project(
     catalog: &impl ModrinthCatalog,
     project: ProjectRef,
     sha1: Sha1,
-    targets: Vec<Target>,
+    keys: Vec<UpdateKey>,
 ) -> Result<ProjectReplacement, CatalogError> {
     let mut versions = Vec::new();
     let mut projects = project_records(
@@ -21,9 +21,31 @@ pub(crate) async fn fetch_project(
     .await?;
     let record = projects.pop().ok_or(CatalogError::InvalidResponse)?;
     let mut checks = Vec::new();
-    for target in &targets {
+    let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for key in keys {
+        if let Some(sha1) = key.installed_sha1 {
+            groups
+                .entry(key.target)
+                .or_default()
+                .push((key.project, sha1));
+        }
+    }
+    for (target, entries) in groups {
+        append_updates(catalog, &target, &entries, &mut versions, &mut checks).await?;
+    }
+    Ok((record, versions, checks))
+}
+
+async fn append_updates(
+    catalog: &impl ModrinthCatalog,
+    target: &axlauncher_content_index::Target,
+    entries: &[(ProjectRef, Sha1)],
+    versions: &mut Vec<axlauncher_content_index::VersionRecord>,
+    checks: &mut Vec<axlauncher_content_index::UpdateRecord>,
+) -> Result<(), CatalogError> {
+    for batch in entries.chunks(UPDATE_BATCH) {
         let (found, rows) =
-            updates::fetch_batch(catalog, target, &[(project.clone(), sha1.clone())])
+            updates::fetch_batch(catalog, target, batch)
                 .await
                 .map_err(|error| match error {
                     super::ResolveError::Remote(error) => error,
@@ -32,5 +54,5 @@ pub(crate) async fn fetch_project(
         versions.extend(found);
         checks.extend(rows);
     }
-    Ok((record, versions, checks))
+    Ok(())
 }

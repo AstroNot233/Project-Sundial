@@ -6,7 +6,8 @@ mod downloads;
 mod naming;
 mod published;
 
+pub use crate::modrinth::primary_file;
 pub use candidates::{CandidateError, CandidateScope, VersionCandidate, candidates};
-pub use downloads::{DownloadSource, primary_file};
+pub use downloads::DownloadSource;
 pub use naming::replacement_name;
 pub use published::{PublishedVersion, published_versions};

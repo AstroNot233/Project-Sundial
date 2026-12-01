@@ -20,6 +20,8 @@ pub enum IconFormat {
 }
 
 impl IconFormat {
+    const ALL: [Self; 4] = [Self::Png, Self::Jpeg, Self::Gif, Self::Webp];
+
     /// Image formats accepted for project icons, identified by their signatures.
     pub fn sniff(bytes: &[u8]) -> Option<Self> {
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -44,7 +46,7 @@ impl IconFormat {
     }
 
     fn stored(extension: &str) -> Option<Self> {
-        [Self::Png, Self::Jpeg, Self::Gif, Self::Webp]
+        Self::ALL
             .into_iter()
             .find(|format| format.extension() == extension)
     }
@@ -103,7 +105,15 @@ impl IndexSession<'_> {
     ) -> Result<(), IndexError> {
         self.write(|transaction, now| {
             commit(transaction, self.icons(), project, url, prepared, now)
-        })
+        })?;
+        self.prune_project_icons(project);
+        Ok(())
+    }
+
+    pub(super) fn prune_project_icons(&self, project: &ProjectRef) {
+        // Re-read the committed record under the writer lock. Another session may have replaced it.
+        // The daily collection retries cleanup if a file is temporarily in use.
+        let _ = self.write(|transaction, _| prune_project(transaction, self.icons(), project));
     }
 }
 
@@ -159,20 +169,73 @@ fn icon(
         .optional()
 }
 
-pub(crate) fn remove(root: &Path, project: &ProjectRef) -> io::Result<()> {
-    for format in [
-        IconFormat::Png,
-        IconFormat::Jpeg,
-        IconFormat::Gif,
-        IconFormat::Webp,
-    ] {
-        match std::fs::remove_file(icon_path(root, project, format)) {
-            Ok(()) => (),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error),
-        }
+fn prune_project(
+    connection: &Connection,
+    root: &Path,
+    project: &ProjectRef,
+) -> Result<(), IndexError> {
+    let mut query = connection.prepare_cached(ICON_QUERY)?;
+    let kept = icon(&mut query, project)?.and_then(|(_, format)| format);
+    for format in IconFormat::ALL
+        .into_iter()
+        .filter(|format| Some(*format) != kept)
+    {
+        remove_icon(icon_path(root, project, format))?;
     }
     Ok(())
+}
+
+pub(super) fn index_root(cache: &Path, index: &Path) -> PathBuf {
+    let digest = hex::encode(Md5::digest(index.as_os_str().as_encoded_bytes()));
+    ManagedFile::ContentIconIndex { digest: &digest }.path(cache)
+}
+
+pub(super) fn collect(connection: &Connection, root: &Path) -> Result<(), IndexError> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut query = connection.prepare_cached(
+        "SELECT project_ref, extension FROM project_icon WHERE extension IS NOT NULL",
+    )?;
+    let paths = query
+        .query_map([], |row| {
+            let project = ProjectRef::stored(row.get(0)?);
+            let extension: String = row.get(1)?;
+            Ok(IconFormat::stored(&extension).map(|format| icon_path(root, &project, format)))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let kept: BTreeSet<_> = paths.into_iter().flatten().collect();
+    for entry in entries {
+        remove_unreferenced(entry?, &kept)?;
+    }
+    Ok(())
+}
+
+fn remove_unreferenced(entry: std::fs::DirEntry, kept: &BTreeSet<PathBuf>) -> io::Result<()> {
+    let path = entry.path();
+    if !entry.file_type()?.is_file() || !managed_icon(&entry.file_name()) || kept.contains(&path) {
+        return Ok(());
+    }
+    remove_icon(path)
+}
+
+fn remove_icon(path: PathBuf) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+fn managed_icon(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .and_then(|name| name.split_once('.'))
+        .is_some_and(|(digest, extension)| {
+            digest.len() == 32
+                && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && IconFormat::stored(extension).is_some()
+        })
 }
 
 fn icon_path(root: &Path, project: &ProjectRef, format: IconFormat) -> PathBuf {

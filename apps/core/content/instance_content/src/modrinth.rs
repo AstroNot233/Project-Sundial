@@ -304,7 +304,7 @@ async fn latest_versions(
             let versions = results
                 .remove(hash.as_str())
                 .ok_or(CatalogError::InvalidResponse)?;
-            let version = newest(versions, project, false)?.ok_or(CatalogError::InvalidResponse)?;
+            let version = newest(versions, project, None)?.ok_or(CatalogError::InvalidResponse)?;
             latest.insert(project.clone(), version);
         }
     }
@@ -314,16 +314,22 @@ async fn latest_versions(
 pub(super) fn newest(
     versions: Vec<Version>,
     project: &ProjectRef,
-    primary_only: bool,
+    installed: Option<&Sha1>,
 ) -> Result<Option<VersionRecord>, CatalogError> {
     versions
         .into_iter()
-        .filter(|version| {
-            version.project_id == project.id()
-                && (!primary_only || version.files.iter().any(|file| file.primary))
-        })
+        .filter(|version| version.project_id == project.id())
+        .filter(|version| installed.is_none() || primary_file(version).is_some())
         .try_fold(None, |latest: Option<VersionRecord>, candidate| {
             let candidate = version(candidate)?;
+            if installed.is_some_and(|sha1| {
+                candidate
+                    .primary_sha1
+                    .as_ref()
+                    .is_none_or(|hash| hash == sha1)
+            }) {
+                return Ok(latest);
+            }
             if latest
                 .as_ref()
                 .is_some_and(|latest| latest.published_at >= candidate.published_at)
@@ -334,8 +340,22 @@ pub(super) fn newest(
         })
 }
 
+/// The primary file, or the only file when the provider leaves it unmarked.
+pub fn primary_file(version: &Version) -> Option<&axlauncher_spi::modrinth::VersionFile> {
+    version.files.iter().find(|file| file.primary).or_else(|| {
+        let [file] = version.files.as_slice() else {
+            return None;
+        };
+        Some(file)
+    })
+}
+
 pub(crate) fn version(version: Version) -> Result<VersionRecord, CatalogError> {
-    let file = version.files.iter().find(|file| file.primary);
+    let file = primary_file(&version);
+    let primary_sha1 = file
+        .and_then(|file| file.hashes.sha1.as_deref())
+        .and_then(|hash| hash.parse().ok());
+    let file_name = file.map(|file| file.filename.clone());
     let published_at = OffsetDateTime::parse(&version.date_published, &Rfc3339)
         .map_err(|_| CatalogError::InvalidResponse)?
         .unix_timestamp_nanos();
@@ -351,10 +371,8 @@ pub(crate) fn version(version: Version) -> Result<VersionRecord, CatalogError> {
         published_at: published_at
             .try_into()
             .map_err(|_| CatalogError::InvalidResponse)?,
-        primary_sha1: file
-            .and_then(|file| file.hashes.sha1.as_deref())
-            .and_then(|hash| hash.parse().ok()),
-        file_name: file.map(|file| file.filename.clone()),
+        primary_sha1,
+        file_name,
         loaders: version.loaders,
         game_versions: version.game_versions,
         dependencies: version

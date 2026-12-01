@@ -20,8 +20,8 @@ mod write;
 
 pub use icons::{IconFormat, PreparedIcon};
 pub use records::{
-    Dependency, DependencyKind, Description, Freshen, Lookup, ProjectRecord, UpdateRecord,
-    VersionRecord,
+    Dependency, DependencyKind, Description, Freshen, Lookup, ProjectRecord, UpdateKey,
+    UpdateRecord, VersionRecord,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -55,7 +55,10 @@ impl ContentIndex {
     pub fn with_clock(data: &DataDir, clock: Arc<dyn Clock>, random: fastrand::Rng) -> Self {
         Self {
             database: database::Database::new(data.path(DataPath::ContentIndex)),
-            icons: data.path(DataPath::ContentIcons).to_owned(),
+            icons: icons::index_root(
+                data.path(DataPath::ContentIcons),
+                data.path(DataPath::ContentIndex),
+            ),
             clock,
             random: Arc::new(Mutex::new(random)),
         }

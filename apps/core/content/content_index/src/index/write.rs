@@ -37,7 +37,9 @@ impl IndexSession<'_> {
             };
             self.store_records(transaction, now, records)?;
             self.store_replacement_icon(transaction, project, icon, now)
-        })
+        })?;
+        self.prune_project_icons(&project.reference);
+        Ok(())
     }
 
     fn store_replacement_icon(
@@ -234,12 +236,12 @@ fn store_update(
     let latest = checked_ref(
         connection,
         update.latest.as_ref(),
-        Some(update.project.as_str()),
+        Some(update.key.project.as_str()),
     )?;
-    connection.prepare_cached("INSERT INTO update_check VALUES (?1, ?2, ?3, ?4, ?5)
-        ON CONFLICT(project_ref, target) DO UPDATE SET latest_version_ref = excluded.latest_version_ref,
+    connection.prepare_cached("INSERT INTO update_check VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        ON CONFLICT(project_ref, target, installed_sha1) DO UPDATE SET latest_version_ref = excluded.latest_version_ref,
         checked_at = excluded.checked_at, expires_at = excluded.expires_at")?
-        .execute(params![update.project.as_str(), update.target.key(), latest, now, expires])?;
+        .execute(params![update.key.project.as_str(), update.key.target.key(), update.key.hash_key(), latest, now, expires])?;
     Ok(())
 }
 

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
     Channel, ContentIndex, Description, Freshen, IndexError, IndexSession, Lookup, Platform,
-    ProjectRecord, ProjectRef, Sha1, Target, UpdateRecord, VersionRecord, VersionRef,
+    ProjectRecord, ProjectRef, Sha1, Target, UpdateKey, UpdateRecord, VersionRecord, VersionRef,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;
@@ -287,8 +287,11 @@ impl Batch {
         for target in targets {
             let candidate = compatible(catalog, &project, &target).await?;
             self.updates.push(UpdateRecord {
-                project: reference.clone(),
-                target,
+                key: UpdateKey {
+                    project: reference.clone(),
+                    target,
+                    installed_sha1: None,
+                },
                 latest: candidate.as_ref().map(|version| version.reference.clone()),
             });
             self.versions.extend(candidate);
@@ -338,16 +341,18 @@ fn project_requests(
         let pairs: Vec<_> = projects
             .iter()
             .flat_map(|(project, (_, channels))| {
-                channels
-                    .iter()
-                    .map(move |&channel| (project.clone(), target.for_installed(channel)))
+                channels.iter().map(move |&channel| UpdateKey {
+                    project: project.clone(),
+                    target: target.for_installed(channel),
+                    installed_sha1: None,
+                })
             })
             .collect();
-        for (project, target) in index.stale_updates(&pairs, mode)? {
+        for key in index.stale_updates(&pairs, mode)? {
             requested
-                .entry(projects[&project].0)
+                .entry(projects[&key.project].0)
                 .or_default()
-                .push(target);
+                .push(key.target);
         }
     }
     Ok(requested)

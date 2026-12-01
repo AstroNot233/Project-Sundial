@@ -24,7 +24,7 @@ pub use listing::{
     missing_required, required_by,
 };
 pub use modrinth::{ResolveContext, resolve};
-pub use project::refresh_with_ports;
+pub use project::{ProjectRefresh, refresh_with_ports};
 
 type ProjectReplacement = (
     axlauncher_content_index::ProjectRecord,

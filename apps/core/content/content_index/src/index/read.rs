@@ -9,7 +9,7 @@ use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
 
 use super::{
     Dependency, DependencyKind, Description, Freshen, IndexError, IndexSession, ProjectRecord,
-    VersionRecord,
+    UpdateKey, VersionRecord,
 };
 
 impl IndexSession<'_> {
@@ -23,14 +23,19 @@ impl IndexSession<'_> {
             .collect())
     }
 
-    pub fn project_targets(&self, project: &ProjectRef) -> Result<Vec<Target>, IndexError> {
-        let connection = &self.connection;
-        let mut query =
-            connection.prepare_cached("SELECT target FROM update_check WHERE project_ref = ?1")?;
+    pub fn project_updates(&self, project: &ProjectRef) -> Result<Vec<UpdateKey>, IndexError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT target, installed_sha1 FROM update_check WHERE project_ref = ?1",
+        )?;
         let keys = query
-            .query_map([project.as_str()], |row| row.get::<_, String>(0))?
+            .query_map([project.as_str()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(keys.iter().filter_map(|key| Target::stored(key)).collect())
+        Ok(keys
+            .into_iter()
+            .filter_map(|(target, hash)| stored_update_key(project, &target, &hash))
+            .collect())
     }
 
     pub fn project_match(&self, project: &ProjectRef) -> Result<Option<Sha1>, IndexError> {
@@ -113,25 +118,28 @@ impl IndexSession<'_> {
 
     pub fn stale_updates(
         &self,
-        pairs: &[(ProjectRef, Target)],
+        keys: &[UpdateKey],
         mode: Freshen,
-    ) -> Result<BTreeSet<(ProjectRef, Target)>, IndexError> {
+    ) -> Result<BTreeSet<UpdateKey>, IndexError> {
         if mode == Freshen::All {
-            return Ok(pairs.iter().cloned().collect());
+            return Ok(keys.iter().cloned().collect());
         }
         let mut query = self.connection.prepare_cached(
-            "SELECT expires_at FROM update_check WHERE project_ref = ?1 AND target = ?2",
+            "SELECT expires_at FROM update_check WHERE project_ref = ?1 AND target = ?2 AND installed_sha1 = ?3",
         )?;
         let now = self.now();
         let mut stale = BTreeSet::new();
-        for (project, target) in pairs {
+        for key in keys {
             let expires: Option<i64> = query
-                .query_row(params![project.as_str(), target.key()], |row| row.get(0))
+                .query_row(
+                    params![key.project.as_str(), key.target.key(), key.hash_key()],
+                    |row| row.get(0),
+                )
                 .optional()?;
             stale.extend(
                 expires
                     .is_none_or(|expiry| expiry <= now)
-                    .then(|| (project.clone(), target.clone())),
+                    .then(|| key.clone()),
             );
         }
         Ok(stale)
@@ -207,7 +215,8 @@ fn describe_update(
     description: &mut Description,
 ) -> Result<(), IndexError> {
     let target = target.for_installed(installed.channel);
-    let Some((reference, expires)) = update(connection, &installed.project, &target)? else {
+    let key = UpdateKey::new(installed.project.clone(), target, sha1);
+    let Some((reference, expires)) = update(connection, &key)? else {
         return Ok(());
     };
     description.update_checked = true;
@@ -259,11 +268,23 @@ fn version_ref(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<VersionR
 
 fn update(
     connection: &Connection,
-    reference: &ProjectRef,
-    target: &Target,
+    key: &UpdateKey,
 ) -> rusqlite::Result<Option<(Option<VersionRef>, i64)>> {
-    connection.prepare_cached("SELECT latest_version_ref, expires_at FROM update_check WHERE project_ref = ?1 AND target = ?2")?
-        .query_row(params![reference.as_str(), target.key()], |row| Ok((version_ref(row, 0)?, row.get(1)?))).optional()
+    connection.prepare_cached("SELECT latest_version_ref, expires_at FROM update_check WHERE project_ref = ?1 AND target = ?2 AND installed_sha1 = ?3")?
+        .query_row(params![key.project.as_str(), key.target.key(), key.hash_key()], |row| Ok((version_ref(row, 0)?, row.get(1)?))).optional()
+}
+
+fn stored_update_key(project: &ProjectRef, target: &str, hash: &str) -> Option<UpdateKey> {
+    let installed_sha1 = if hash.is_empty() {
+        None
+    } else {
+        Some(hash.parse().ok()?)
+    };
+    Some(UpdateKey {
+        project: project.clone(),
+        target: Target::stored(target)?,
+        installed_sha1,
+    })
 }
 
 fn project(
