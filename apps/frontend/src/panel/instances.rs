@@ -37,7 +37,7 @@ use super::{
 mod actions;
 mod changes;
 mod content_index;
-pub(super) use content_index::ContentIndexDebug;
+pub(super) use content_index::{ContentIndexDebug, OpenContentProject, discover_project};
 mod folders;
 mod instance_row;
 pub(super) mod launch;

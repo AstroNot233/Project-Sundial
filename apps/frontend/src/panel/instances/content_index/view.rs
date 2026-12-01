@@ -1,24 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::path::Path;
 use std::sync::Arc;
+use std::{path::Path, rc::Rc};
 
 use axlauncher_core::desktop::content::{
-    ContentEntry, ContentStage, ContentState, Platform, RefreshError, RefreshMode, RefreshOutcome,
-    RemoteCoverage, UpdateState,
+    ContentEntry, ContentStage, ContentState, Platform, ProjectRef, RefreshError, RefreshMode,
+    RefreshOutcome, RemoteCoverage, UpdateState,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Axis, Button, Context, Disableable, ElementId, GroupBox,
-    IntoElement, Label, ListSizingBehavior, ObjectFit, Render, ScrollableMask, Scrollbar,
+    ActiveTheme, AnyElement, App, Axis, Button, ButtonVariants, Context, Disableable, ElementId,
+    GroupBox, IntoElement, Label, ListSizingBehavior, ObjectFit, Render, ScrollableMask, Scrollbar,
     ScrollbarMode, Select, SharedString, Sizable, Window, div, h_flex, img, rems, uniform_list,
     v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
 
-use super::{ContentIndexDebug, PanelError};
+use super::{ContentIndexDebug, OpenContentProject, PanelError};
 
 const COLUMNS: [(&str, f32); 7] = [
     ("content-index.path", 2.0),
@@ -125,27 +125,20 @@ impl ContentIndexDebug {
         )
     }
 
-    fn table(&self, cx: &App) -> Option<AnyElement> {
+    fn table(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
         if self.entries.is_empty() {
             return None;
         }
         let entries = Arc::clone(&self.entries);
-        let header = h_flex()
-            .debug_selector(|| "content-index-header".into())
-            .w_full()
-            .h_7()
-            .flex_shrink_0()
-            .gap_2()
-            .pl_2()
-            .pr_4()
-            .bg(cx.theme().muted)
-            .children(
-                COLUMNS
-                    .iter()
-                    .map(|(key, weight)| cell(tr(cx, key), *weight)),
-            );
+        let panel = cx.weak_entity();
+        let open: Rc<OpenProject> = Rc::new(move |project, cx| {
+            let _ = panel.update(cx, |_, cx| cx.emit(OpenContentProject(project)));
+        });
         let rows = uniform_list("content-index-rows", entries.len(), move |range, _, cx| {
-            entries[range].iter().map(|entry| row(entry, cx)).collect()
+            entries[range]
+                .iter()
+                .map(|entry| row(entry, &open, cx))
+                .collect()
         })
         .with_sizing_behavior(ListSizingBehavior::Auto)
         .track_scroll(&self.table_scroll)
@@ -181,11 +174,28 @@ impl ContentIndexDebug {
                 .border_color(cx.theme().border)
                 .rounded_md()
                 .overflow_hidden()
-                .child(header)
+                .child(table_header(cx))
                 .child(viewport)
                 .into_any_element(),
         )
     }
+}
+
+fn table_header(cx: &App) -> impl IntoElement + use<> {
+    h_flex()
+        .debug_selector(|| "content-index-header".into())
+        .w_full()
+        .h_7()
+        .flex_shrink_0()
+        .gap_2()
+        .pl_2()
+        .pr_4()
+        .bg(cx.theme().muted)
+        .children(
+            COLUMNS
+                .iter()
+                .map(|(key, weight)| cell(tr(cx, key), *weight)),
+        )
 }
 
 fn error_message(error: &PanelError) -> &'static str {
@@ -211,7 +221,9 @@ fn cell(text: impl Into<SharedString>, weight: f32) -> impl IntoElement {
         .child(text)
 }
 
-fn row(entry: &ContentEntry, cx: &App) -> impl IntoElement + use<> {
+type OpenProject = dyn Fn(ProjectRef, &mut App);
+
+fn row(entry: &ContentEntry, open: &Rc<OpenProject>, cx: &App) -> impl IntoElement + use<> {
     let details = entry.catalog_details();
     let columns = [
         entry.relative_path.clone(),
@@ -237,7 +249,8 @@ fn row(entry: &ContentEntry, cx: &App) -> impl IntoElement + use<> {
         .children(columns.into_iter().zip(COLUMNS).enumerate().map(
             |(index, (value, (_, width)))| {
                 if index == 2 {
-                    return project_cell(details.icon, value, width).into_any_element();
+                    return project_cell(details.icon, details.project, value, width, open)
+                        .into_any_element();
                 }
                 cell(value, width).into_any_element()
             },
@@ -251,7 +264,13 @@ fn authors(names: &[String], cx: &App) -> String {
     names.join(tr(cx, "discover.list-separator"))
 }
 
-fn project_cell(path: Option<&Path>, name: String, width: f32) -> impl IntoElement + use<> {
+fn project_cell(
+    path: Option<&Path>,
+    project: Option<&ProjectRef>,
+    name: String,
+    width: f32,
+    open: &Rc<OpenProject>,
+) -> impl IntoElement + use<> {
     let icon = div()
         .size_4()
         .flex_shrink_0()
@@ -262,13 +281,34 @@ fn project_cell(path: Option<&Path>, name: String, width: f32) -> impl IntoEleme
                 .size_full()
                 .object_fit(ObjectFit::Contain)
         }));
+    let label = match project {
+        Some(project) => {
+            open_project_button(project.clone(), name, open.clone()).into_any_element()
+        }
+        None => cell(name, 1.0).into_any_element(),
+    };
     h_flex()
         .gap_1()
         .flex_basis(rems(0.0))
         .flex_grow(width)
         .min_w_0()
         .child(icon)
-        .child(cell(name, 1.0))
+        .child(label)
+}
+
+fn open_project_button(project: ProjectRef, name: String, open: Rc<OpenProject>) -> Button {
+    Button::new(ElementId::Name(
+        format!("content-index-project:{}", project.as_str()).into(),
+    ))
+    .ghost()
+    .small()
+    .min_w_0()
+    .max_w_full()
+    .overflow_hidden()
+    .child(cell(name, 1.0))
+    .on_click(move |_, _, cx| {
+        open(project.clone(), cx);
+    })
 }
 
 fn entry_state(entry: &ContentEntry, cx: &App) -> String {

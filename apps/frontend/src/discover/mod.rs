@@ -136,12 +136,21 @@ impl Discover {
         else {
             return;
         };
+        self.set_provider(provider, window, cx);
+        self.clear_results(cx);
+    }
+
+    fn set_provider(
+        &mut self,
+        provider: Provider,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.provider = provider;
         if !self.sort.is_supported_by(provider) {
             self.sort = SearchSort::Downloads;
         }
         self.refresh_kind_picker(window, cx);
-        self.clear_results(cx);
     }
 
     fn select_mode(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
@@ -334,6 +343,23 @@ impl Discover {
 
     fn project(&mut self, key: String, cx: &mut Context<'_, Self>) {
         self.start(Query::Project { key, kind: None }, cx);
+    }
+
+    pub(crate) fn open_project(
+        &mut self,
+        provider: Provider,
+        key: String,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.clear_results(cx);
+        if provider != self.provider {
+            self.set_provider(provider, window, cx);
+        }
+        self.mode = Mode::Project;
+        self.input
+            .update(cx, |input, cx| input.set_value(key.clone(), window, cx));
+        self.project(key, cx);
     }
 
     fn page(&mut self, cursor: Option<PageCursor>, cx: &mut Context<'_, Self>) {

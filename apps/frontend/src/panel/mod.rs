@@ -93,8 +93,7 @@ impl RootView {
         let modpack = Self::new_modpack_import(loaded.paths.is_some(), window, cx);
         let download_debug =
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
-        let content_index =
-            cx.new(|cx| instances::ContentIndexDebug::new(events.clone(), window, cx));
+        let content_index = Self::new_content_index(events.clone(), window, cx);
         let download_sources = Self::new_download_sources(loaded.settings.as_ref(), window, cx);
         let accounts =
             Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);

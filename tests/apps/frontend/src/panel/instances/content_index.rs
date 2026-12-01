@@ -4,6 +4,58 @@
 use super::*;
 
 #[test]
+fn project_references_open_their_provider_with_the_id() {
+    let modern = discover_project(&ProjectRef::new(Platform::Modrinth, "example"));
+    let forge = discover_project(&ProjectRef::new(Platform::CurseForge, 42));
+    assert!(modern == Some((Provider::Modrinth, "example".into())));
+    assert!(forge == Some((Provider::CurseForge, "42".into())));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn the_content_project_event_navigates_to_discover() {
+    use axlauncher_core::desktop::events::DesktopLifecycle;
+    use axlauncher_core::state::profile::{self, Game};
+    use axlauncher_core::storage::DataPath;
+    use axlauncher_ui::{Palette, WindowOptions, kit};
+    use gpui::TestAppContext;
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles);
+    profile::create(profiles, "Instance", Game::new("1.21.11")).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let mut loaded = crate::load_at(data.clone());
+    loaded.paths = None;
+    let startup = crate::Startup {
+        palette: Palette::Dark,
+        profiles: profile::discover(profiles),
+        loaded,
+        events: lifecycle.events(),
+    };
+    let app = TestAppContext::single();
+    let (_, view) = app.update(|cx| {
+        kit::init(cx);
+        Palette::Dark.install(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| debug_with_rows(startup, window, cx))
+        })
+        .unwrap()
+    });
+    let panel = app.update(|cx| view.read(cx).content_index.clone());
+    app.update(|cx| {
+        panel.update(cx, |_, cx| {
+            cx.emit(OpenContentProject(ProjectRef::new(
+                Platform::Modrinth,
+                "example",
+            )))
+        })
+    });
+    app.update(|cx| assert!(view.read(cx).page == crate::panel::shell::Page::Discover));
+    app.quit();
+}
+
+#[test]
 fn newer_samples_schedule_a_reload_and_discard_older_results() {
     let mut revision = Revision::default();
     let first = revision.request(0).unwrap();

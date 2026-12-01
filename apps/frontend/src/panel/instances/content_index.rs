@@ -6,15 +6,16 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::content::{
     ContentEntry, ContentInstance, ContentList, ContentRefreshEvent, ContentRefreshTerminal,
-    DesktopContent, RefreshError, RefreshMode, RefreshTicket,
+    DesktopContent, Platform, ProjectRef, RefreshError, RefreshMode, RefreshTicket,
 };
+use axlauncher_core::desktop::content_catalog::Provider;
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::event::{EventEnvelope, EventScope};
 use axlauncher_core::state::profile::DiscoveredProfile;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{
-    AnyWindowHandle, AppContext, AsyncApp, Context, Entity, SelectEvent, SelectItem, SelectState,
-    SharedString, Task, UniformListScrollHandle, WeakEntity, Window,
+    AnyWindowHandle, AppContext, AsyncApp, Context, Entity, EventEmitter, SelectEvent, SelectItem,
+    SelectState, SharedString, Task, UniformListScrollHandle, WeakEntity, Window,
 };
 
 use crate::event_subscriptions::{PanelSubscriptions, subscribe_event};
@@ -35,6 +36,18 @@ struct Choice {
 enum PanelError {
     Admission(RefreshError),
     List,
+}
+
+pub(in crate::panel) struct OpenContentProject(pub ProjectRef);
+
+impl EventEmitter<OpenContentProject> for ContentIndexDebug {}
+
+pub(in crate::panel) fn discover_project(project: &ProjectRef) -> Option<(Provider, String)> {
+    let provider = match project.platform()? {
+        Platform::Modrinth => Provider::Modrinth,
+        Platform::CurseForge => Provider::CurseForge,
+    };
+    Some((provider, project.id().to_owned()))
 }
 
 impl Choice {
