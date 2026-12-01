@@ -18,6 +18,8 @@ const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 struct Catalog {
     modrinth: Mutex<Vec<mr::VersionFilters>>,
     curseforge: Mutex<Vec<cf::FileFilters>>,
+    offsets: Mutex<Vec<u32>>,
+    paged: bool,
 }
 
 impl ModrinthCatalog for Catalog {
@@ -72,8 +74,12 @@ impl CurseForgeCatalog for Catalog {
         request: cf::PageRequest,
     ) -> Result<cf::Page<cf::File>, cf::CatalogError> {
         assert_eq!(id, 5);
-        assert_eq!(request, cf::PageRequest::new(0, 50).unwrap());
         self.curseforge.lock().unwrap().push(filters.clone());
+        self.offsets.lock().unwrap().push(request.index());
+        if self.paged {
+            return fake_page(request, filters.game_version.as_deref().unwrap());
+        }
+        assert_eq!(request, cf::PageRequest::new(0, 50).unwrap());
         let data = vec![
             json!({"id": 9, "modId": 5, "gameId": 432, "displayName": "New", "fileName": "new.jar", "fileLength": 3, "isAvailable": true, "gameVersions": ["1.20.1"], "fileDate": "2026-01-02T00:00:00Z", "releaseType": 1}),
             json!({"id": 8, "modId": 5, "gameId": 432, "displayName": "Old", "fileName": "old.jar", "fileLength": 3, "isAvailable": true, "gameVersions": ["1.21.11"], "fileDate": "2026-01-01T00:00:00Z", "releaseType": 1, "hashes": [{"algo": 1, "value": SHA1}]}),
@@ -133,10 +139,11 @@ async fn modrinth_filters_sorts_and_marks_installed_and_manual_versions() {
         &entry,
         &[],
         Some(&target),
-        CandidateScope::Compatible,
+        first(CandidateScope::Compatible),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .items;
     assert_eq!(
         compatible
             .iter()
@@ -152,10 +159,11 @@ async fn modrinth_filters_sorts_and_marks_installed_and_manual_versions() {
         &entry,
         &[],
         Some(&target),
-        CandidateScope::All,
+        first(CandidateScope::All),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .items;
     assert_eq!(all[0].version.label, "other");
     assert!(!all[0].compatible);
     let filters = catalog.modrinth.into_inner().unwrap();
@@ -179,10 +187,11 @@ async fn curseforge_merges_loader_results_and_checks_the_target_game() {
         &entry,
         &[],
         Some(&target),
-        CandidateScope::All,
+        first(CandidateScope::All),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .items;
     assert_eq!(all.len(), 2);
     assert!(all[0].compatible && all[0].download.is_none());
     assert!(!all[1].compatible && all[1].download.is_some());
@@ -192,10 +201,11 @@ async fn curseforge_merges_loader_results_and_checks_the_target_game() {
         &entry,
         &[],
         Some(&target),
-        CandidateScope::Compatible,
+        first(CandidateScope::Compatible),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .items;
     assert_eq!(compatible.len(), 1);
     let filters = catalog.curseforge.into_inner().unwrap();
     assert_eq!(filters[0].loader, Some(cf::ModLoaderType::Forge));
@@ -216,4 +226,78 @@ fn modrinth_selects_an_explicit_primary_or_the_only_published_file() {
     assert!(primary_file(&published).is_none());
     published.files[1].primary = true;
     assert_eq!(primary_file(&published).unwrap().filename, "primary.jar");
+}
+
+fn first(scope: CandidateScope) -> VersionQuery {
+    VersionQuery {
+        scope,
+        minecraft: None,
+        next: None,
+    }
+}
+
+fn fake_page(request: cf::PageRequest, game: &str) -> Result<cf::Page<cf::File>, cf::CatalogError> {
+    let data: Vec<_> = (request.index()..120)
+        .take(usize::from(request.size()))
+        .map(|id| {
+            json!({
+                "id": id + 100, "modId": 5, "gameId": 432, "displayName": "File",
+                "fileName": format!("{id}.jar"), "fileLength": 3, "isAvailable": true,
+                "gameVersions": [game], "fileDate": "2026-01-01T00:00:00Z", "releaseType": 1,
+            })
+        })
+        .collect();
+    Ok(serde_json::from_value(json!({
+        "pagination": {"index": request.index(), "pageSize": request.size(), "resultCount": data.len(), "totalCount": 120},
+        "data": data
+    })).unwrap())
+}
+
+#[tokio::test]
+async fn curseforge_fetches_one_filtered_page_per_request() {
+    let catalog = Catalog {
+        paged: true,
+        ..Catalog::default()
+    };
+    let project = ProjectRef::new(Platform::CurseForge, 5);
+    let target = Target::new(vec!["fabric".into()], "1.21.11".into(), Channel::Release);
+    let query = |next| VersionQuery {
+        scope: CandidateScope::All,
+        minecraft: Some("1.20.1".into()),
+        next,
+    };
+    let (first, next) = curseforge_versions(&catalog, &project, Some(&target), query(None))
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 50);
+    assert_eq!(*catalog.offsets.lock().unwrap(), [0]);
+    let (second, next) = curseforge_versions(&catalog, &project, Some(&target), query(next))
+        .await
+        .unwrap();
+    assert!(second.iter().any(|file| file.name == "50.jar"));
+    assert!(next.is_some());
+    assert_eq!(*catalog.offsets.lock().unwrap(), [0, 50]);
+    assert!(
+        catalog
+            .curseforge
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|filter| filter.game_version.as_deref() == Some("1.20.1"))
+    );
+    let foreign = VersionQuery {
+        minecraft: Some("1.19.4".into()),
+        ..query(next.clone())
+    };
+    assert!(matches!(
+        curseforge_versions(&catalog, &project, Some(&target), foreign).await,
+        Err(cf::CatalogError::InvalidRequest)
+    ));
+    assert_eq!(*catalog.offsets.lock().unwrap(), [0, 50]);
+    let (last, continuation) = curseforge_versions(&catalog, &project, Some(&target), query(next))
+        .await
+        .unwrap();
+    assert_eq!(last.len(), 20);
+    assert!(continuation.is_none());
+    assert_eq!(*catalog.offsets.lock().unwrap(), [0, 50, 100]);
 }

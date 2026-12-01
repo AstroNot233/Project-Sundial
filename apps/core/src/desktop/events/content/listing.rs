@@ -4,7 +4,7 @@
 use std::{io, path::PathBuf};
 
 use axlauncher_content_index::{Cache, ContentIndex, ContentPath, Platform};
-use axlauncher_instance_content::operations::{CandidateScope, VersionCandidate, candidates};
+use axlauncher_instance_content::operations::{VersionPage, VersionQuery, candidates};
 use axlauncher_instance_content::targets::{self, GameTarget};
 use axlauncher_state::profile::{self, Game, Profile, ResourceKind};
 use axlauncher_storage::DataDir;
@@ -65,13 +65,13 @@ impl DesktopContent {
         &self,
         instance: &ContentInstance,
         relative_path: &str,
-        scope: CandidateScope,
-    ) -> Result<Vec<VersionCandidate>, ContentError> {
+        query: VersionQuery,
+    ) -> Result<VersionPage, ContentError> {
         let list = self.list(instance).await?;
         let instance = instance.clone();
         let data = self.data.clone();
         let relative_path = relative_path.to_owned();
-        on_remote(move || list_versions(data, instance, list, relative_path, scope)).await
+        on_remote(move || list_versions(data, instance, list, relative_path, query)).await
     }
 }
 
@@ -80,8 +80,8 @@ async fn list_versions(
     instance: ContentInstance,
     list: ContentList,
     relative_path: String,
-    scope: CandidateScope,
-) -> Result<Vec<VersionCandidate>, ContentError> {
+    query: VersionQuery,
+) -> Result<VersionPage, ContentError> {
     let profile = read_profile(&instance)?;
     let target = profile
         .game()
@@ -109,7 +109,7 @@ async fn list_versions(
         entry,
         &list.entries,
         target.as_ref(),
-        scope,
+        query,
     )
     .await
     .map_err(|error| ContentError::Catalog(error.to_string()))

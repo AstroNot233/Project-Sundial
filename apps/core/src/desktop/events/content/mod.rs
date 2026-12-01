@@ -25,7 +25,7 @@ mod tasks;
 
 pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};
 pub use axlauncher_instance_content::operations::{
-    CandidateScope, DownloadSource, VersionCandidate,
+    CandidateScope, DownloadSource, VersionCandidate, VersionCursor, VersionPage, VersionQuery,
 };
 pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,

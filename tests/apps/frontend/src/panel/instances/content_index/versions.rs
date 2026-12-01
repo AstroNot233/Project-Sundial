@@ -6,6 +6,56 @@ use super::*;
 
 #[cfg(debug_assertions)]
 #[test]
+fn late_version_pages_cannot_replace_the_current_results() {
+    use axlauncher_core::desktop::events::DesktopLifecycle;
+    use axlauncher_core::state::profile::{self, Game};
+    use axlauncher_core::storage::{DataDir, DataPath};
+    use axlauncher_ui::{WindowOptions, kit};
+    use gpui::TestAppContext;
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles);
+    profile::create(profiles, "Mods", Game::new("1.21.11")).unwrap();
+    let entry = profile::discover(profiles).instances.remove(0);
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let source = Source {
+        service: DesktopContent::new(data, &lifecycle.events()),
+        instance: ContentInstance::new(&entry),
+        path: "mods/example.jar".into(),
+    };
+    let choose: Rc<Choose> = Rc::new(|_, _, _| {});
+    let app = TestAppContext::single();
+    let (_, dialog) = app.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Versions::new(source, choose, false, true, window, cx))
+        })
+        .unwrap()
+    });
+    app.update(|cx| dialog.update(cx, verify_page_failures));
+    app.quit();
+}
+
+#[cfg(debug_assertions)]
+fn verify_page_failures(dialog: &mut Versions, cx: &mut Context<'_, Versions>) {
+    let generation = dialog.generation;
+    let page = VersionPage {
+        items: Vec::new(),
+        next: None,
+    };
+    dialog.loaded((generation, false, Ok(page)), cx);
+    dialog.loaded((generation, true, Err(ContentError::Runtime)), cx);
+    assert!(matches!(dialog.state, State::Loaded(_)));
+    assert!(dialog.page_failed);
+    dialog.load(true, cx);
+    dialog.loaded((generation, false, Err(ContentError::Runtime)), cx);
+    assert!(matches!(dialog.state, State::Loading));
+    assert!(!dialog.page_failed);
+}
+
+#[cfg(debug_assertions)]
+#[test]
 fn version_rows_with_repeated_labels_render_as_distinct_choices() {
     use axlauncher_core::desktop::content::Platform;
     use axlauncher_ui::{WindowOptions, kit};

@@ -4,12 +4,14 @@
 use std::rc::Rc;
 
 use axlauncher_core::desktop::content::{
-    CandidateScope, ContentInstance, ContentSelection, DesktopContent, VersionCandidate, VersionRef,
+    CandidateScope, ContentError, ContentInstance, ContentSelection, DesktopContent, Platform,
+    VersionCandidate, VersionCursor, VersionPage, VersionQuery, VersionRef,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, Button, Checkbox, Context, Disableable, ElementId, IntoElement, Label,
-    Render, Sizable, Task, WeakEntity, Window, WindowExt, h_flex, v_flex,
+    ActiveTheme, App, Button, Checkbox, Context, Disableable, ElementId, Entity, Input, InputEvent,
+    InputState, IntoElement, Label, Render, Sizable, Task, WeakEntity, Window, WindowExt, h_flex,
+    v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -37,8 +39,14 @@ impl ContentIndexDebug {
         let (service, instance) = (service.clone(), instance.clone());
         let selection = ContentSelection::from(entry);
         let choose = Self::choose_version(cx.weak_entity(), instance.clone(), selection);
-        let dialog =
-            cx.new(|cx| Versions::new(service, instance, path.to_owned(), choose, modpack, cx));
+        let curseforge =
+            details.project.and_then(|project| project.platform()) == Some(Platform::CurseForge);
+        let source = Source {
+            service,
+            instance,
+            path: path.to_owned(),
+        };
+        let dialog = cx.new(|cx| Versions::new(source, choose, modpack, curseforge, window, cx));
         window.open_dialog(cx, move |surface, _, cx| {
             let title = interpolate(
                 tr(cx, "content-index.versions-title"),
@@ -73,14 +81,24 @@ impl ContentIndexDebug {
     }
 }
 
-struct Versions {
+#[derive(Clone)]
+struct Source {
     service: DesktopContent,
     instance: ContentInstance,
     path: String,
+}
+
+struct Versions {
+    source: Source,
     choose: Rc<Choose>,
     modpack: bool,
     state: State,
     all: bool,
+    filter: Option<Entity<InputState>>,
+    minecraft: Option<String>,
+    next: Option<VersionCursor>,
+    page_failed: bool,
+    generation: u64,
     task: Option<Task<()>>,
 }
 
@@ -92,21 +110,28 @@ enum State {
 
 impl Versions {
     fn new(
-        service: DesktopContent,
-        instance: ContentInstance,
-        path: String,
+        source: Source,
         choose: Rc<Choose>,
         modpack: bool,
+        curseforge: bool,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
+        let filter = curseforge.then(|| cx.new(|cx| InputState::new(window, cx)));
+        if let Some(input) = &filter {
+            cx.subscribe(input, Self::filter_event).detach();
+        }
         let mut this = Self {
-            service,
-            instance,
-            path,
+            source,
             choose,
             modpack,
             state: State::Loading,
             all: false,
+            filter,
+            minecraft: None,
+            next: None,
+            page_failed: false,
+            generation: 0,
             task: None,
         };
         this.load(false, cx);
@@ -115,37 +140,100 @@ impl Versions {
 
     fn load(&mut self, all: bool, cx: &mut Context<'_, Self>) {
         self.all = all;
+        self.minecraft = self.filter.as_ref().filter(|_| all).and_then(|input| {
+            let value = input.read(cx).value();
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_owned())
+        });
+        self.next = None;
         self.state = State::Loading;
-        let (service, instance, path) = (
-            self.service.clone(),
-            self.instance.clone(),
-            self.path.clone(),
-        );
-        let scope = if all {
+        self.request(None, cx);
+    }
+
+    fn filter_event(
+        &mut self,
+        _: Entity<InputState>,
+        event: &InputEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.all
+            && matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false
+                }
+            )
+        {
+            self.load(true, cx);
+        }
+    }
+
+    fn more(&mut self, cx: &mut Context<'_, Self>) {
+        if self.task.is_none()
+            && let Some(next) = self.next.clone()
+        {
+            self.request(Some(next), cx);
+        }
+    }
+
+    fn request(&mut self, next: Option<VersionCursor>, cx: &mut Context<'_, Self>) {
+        self.page_failed = false;
+        self.generation += 1;
+        let generation = self.generation;
+        let append = next.is_some();
+        let source = self.source.clone();
+        let scope = if self.all {
             CandidateScope::All
         } else {
             CandidateScope::Compatible
         };
+        let query = VersionQuery {
+            scope,
+            minecraft: self.minecraft.clone(),
+            next,
+        };
         self.task = Some(cx.spawn(async move |dialog, cx| {
-            let result = service.versions(&instance, &path, scope).await;
-            let _ = dialog.update(cx, |dialog, cx| dialog.loaded(all, result, cx));
+            let result = source
+                .service
+                .versions(&source.instance, &source.path, query)
+                .await;
+            let completed = (generation, append, result);
+            let _ = dialog.update(cx, |dialog, cx| dialog.loaded(completed, cx));
         }));
         cx.notify();
     }
 
     fn loaded(
         &mut self,
-        all: bool,
-        result: Result<Vec<VersionCandidate>, axlauncher_core::desktop::content::ContentError>,
+        completed: (u64, bool, Result<VersionPage, ContentError>),
         cx: &mut Context<'_, Self>,
     ) {
-        if self.all == all {
-            self.state = result.map_or(State::Failed, State::Loaded);
-            cx.notify();
+        let (generation, append, result) = completed;
+        if self.generation != generation {
+            return;
+        }
+        self.task = None;
+        match result {
+            Ok(page) => self.apply_page(page, append),
+            Err(_) if append => self.page_failed = true,
+            Err(_) => self.state = State::Failed,
+        }
+        cx.notify();
+    }
+
+    fn apply_page(&mut self, page: VersionPage, append: bool) {
+        self.next = page.next;
+        let State::Loaded(items) = &mut self.state else {
+            self.state = State::Loaded(page.items);
+            return;
+        };
+        if append {
+            append_versions(items, page.items);
         }
     }
 
-    fn body(&self, cx: &App) -> impl IntoElement + use<> {
+    fn body(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let message = match &self.state {
             State::Loading => Some("content-index.versions-loading"),
             State::Failed => Some("content-index.versions-failed"),
@@ -166,6 +254,28 @@ impl Versions {
                 rows.iter()
                     .map(|candidate| card(candidate, Rc::clone(&self.choose), cx)),
             )
+            .children(
+                self.page_failed
+                    .then(|| Label::new(tr(cx, "content-index.versions-page-failed"))),
+            )
+            .children(self.next.as_ref().map(|_| more_button(self, cx)))
+    }
+
+    fn filter_control(&self, cx: &mut Context<'_, Self>) -> Option<impl IntoElement + use<>> {
+        let input = self.filter.as_ref().filter(|_| self.all)?;
+        Some(
+            h_flex()
+                .gap_2()
+                .child(Label::new(tr(cx, "content-index.versions-game-version")))
+                .child(Input::new(input).small())
+                .child(
+                    Button::new("content-index-filter-versions")
+                        .label(tr(cx, "content-index.versions-filter"))
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|dialog, _, _, cx| dialog.load(true, cx))),
+                ),
+        )
     }
 }
 
@@ -184,8 +294,38 @@ impl Render for Versions {
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
             }))
+            .children(self.filter_control(cx))
             .child(self.body(cx))
     }
+}
+
+fn append_versions(items: &mut Vec<VersionCandidate>, page: Vec<VersionCandidate>) {
+    let mut seen: std::collections::BTreeSet<_> = items
+        .iter()
+        .map(|item| item.version.reference.clone())
+        .collect();
+    items.extend(
+        page.into_iter()
+            .filter(|item| seen.insert(item.version.reference.clone())),
+    );
+    items.sort_by_key(|item| std::cmp::Reverse(item.version.published_at));
+}
+
+fn more_button(dialog: &Versions, cx: &mut Context<'_, Versions>) -> Button {
+    let loading = dialog.task.is_some();
+    let label = if loading {
+        "content-index.versions-loading"
+    } else if dialog.page_failed {
+        "content-index.versions-retry"
+    } else {
+        "content-index.versions-more"
+    };
+    Button::new("content-index-more-versions")
+        .label(tr(cx, label))
+        .outline()
+        .small()
+        .disabled(loading)
+        .on_click(cx.listener(|dialog, _, _, cx| dialog.more(cx)))
 }
 
 fn card(candidate: &VersionCandidate, choose: Rc<Choose>, cx: &App) -> impl IntoElement + use<> {

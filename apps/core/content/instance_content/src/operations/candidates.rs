@@ -20,6 +20,26 @@ pub enum CandidateScope {
     All,
 }
 
+pub struct VersionQuery {
+    pub scope: CandidateScope,
+    pub minecraft: Option<String>,
+    pub next: Option<VersionCursor>,
+}
+
+#[derive(Clone)]
+pub struct VersionCursor {
+    project: ProjectRef,
+    target: Option<Target>,
+    scope: CandidateScope,
+    minecraft: Option<String>,
+    pages: Vec<(Option<cf::ModLoaderType>, cf::PageRequest)>,
+}
+
+pub struct VersionPage {
+    pub items: Vec<VersionCandidate>,
+    pub next: Option<VersionCursor>,
+}
+
 pub struct VersionCandidate {
     pub version: VersionSummary,
     pub compatible: bool,
@@ -46,27 +66,32 @@ pub async fn candidates(
     entry: &ContentEntry,
     entries: &[ContentEntry],
     target: Option<&Target>,
-    scope: CandidateScope,
-) -> Result<Vec<VersionCandidate>, CandidateError> {
+    query: VersionQuery,
+) -> Result<VersionPage, CandidateError> {
+    let scope = query.scope;
     let project = entry
         .catalog_details()
         .project
         .ok_or(CandidateError::UnknownProject)?;
     if scope == CandidateScope::Compatible && target.is_none() {
-        return Ok(Vec::new());
+        return Ok(VersionPage {
+            items: Vec::new(),
+            next: None,
+        });
     }
-    let versions = match project.platform() {
+    let (versions, next) = match project.platform() {
         Some(Platform::Modrinth) => {
-            modrinth_versions(
+            let versions = modrinth_versions(
                 modrinth.ok_or(CandidateError::UnknownProject)?,
                 project,
                 target,
                 scope,
             )
-            .await?
+            .await?;
+            (versions, None)
         }
         Some(Platform::CurseForge) => {
-            curseforge_versions(curseforge, project, target, scope).await?
+            curseforge_versions(curseforge, project, target, query).await?
         }
         None => return Err(CandidateError::UnknownProject),
     };
@@ -76,7 +101,10 @@ pub async fn candidates(
         .map(|version| version.describe(entry, entries))
         .collect();
     output.sort_by_key(|candidate| std::cmp::Reverse(candidate.version.published_at));
-    Ok(output)
+    Ok(VersionPage {
+        items: output,
+        next,
+    })
 }
 
 struct Published {
@@ -146,60 +174,97 @@ async fn modrinth_versions(
         .collect()
 }
 
+type CurseForgeVersions = (Vec<Published>, Option<VersionCursor>);
+
 async fn curseforge_versions(
     catalog: &impl CurseForgeCatalog,
     project: &ProjectRef,
     target: Option<&Target>,
-    scope: CandidateScope,
-) -> Result<Vec<Published>, cf::CatalogError> {
+    query: VersionQuery,
+) -> Result<CurseForgeVersions, cf::CatalogError> {
     let id: u32 = project
         .id()
         .parse()
         .map_err(|_| cf::CatalogError::InvalidRequest)?;
-    let loaders = target.map_or_else(Vec::new, targets::curseforge);
-    let mut loaders: Vec<_> = loaders.into_iter().map(Some).collect();
-    if loaders.is_empty() && scope == CandidateScope::All {
-        loaders.push(None);
-    }
-    let game = target
-        .filter(|_| scope == CandidateScope::Compatible)
-        .map(|target| target.minecraft().to_owned());
-    let page = cf::PageRequest::new(0, 50)?;
+    let cursor = curseforge_pages(project, target, query)?;
     let mut unique = BTreeMap::new();
-    for loader in loaders {
+    let mut next = Vec::new();
+    for (loader, page) in cursor.pages.iter().copied() {
         let filters = cf::FileFilters {
             loader,
-            game_version: game.clone(),
+            game_version: cursor.minecraft.clone(),
             ..Default::default()
         };
-        let files = catalog
-            .project_files(id, &filters, page)
-            .await?
-            .into_items();
+        let files = catalog.project_files(id, &filters, page).await?;
+        next.extend(files.next_request().map(|page| (loader, page)));
         unique.extend(
             files
+                .into_items()
                 .into_iter()
                 .filter(|file| file.mod_id == id)
                 .map(|file| (file.id, (loader, file))),
         );
     }
-    unique
+    let versions = unique
         .into_values()
-        .map(|(loader, file)| {
-            let compatible = loader.is_some()
-                && target.is_some_and(|target| {
-                    file.game_versions
-                        .iter()
-                        .any(|game| game == target.minecraft())
-                });
-            Ok(Published {
-                record: curseforge::version(&file)?,
-                compatible,
-                name: file.file_name.clone(),
-                download: DownloadSource::curseforge(&file),
-            })
-        })
-        .collect()
+        .map(|(loader, file)| curseforge_version(loader, file, target))
+        .collect::<Result<Vec<_>, _>>()?;
+    let continuation = (!next.is_empty()).then_some(VersionCursor {
+        pages: next,
+        ..cursor
+    });
+    Ok((versions, continuation))
+}
+
+fn curseforge_pages(
+    project: &ProjectRef,
+    target: Option<&Target>,
+    query: VersionQuery,
+) -> Result<VersionCursor, cf::CatalogError> {
+    let minecraft = match query.scope {
+        CandidateScope::Compatible => target.map(|target| target.minecraft().to_owned()),
+        CandidateScope::All => query.minecraft,
+    };
+    if let Some(cursor) = query.next {
+        return (cursor.project == *project
+            && cursor.scope == query.scope
+            && cursor.target.as_ref() == target
+            && cursor.minecraft == minecraft)
+            .then_some(cursor)
+            .ok_or(cf::CatalogError::InvalidRequest);
+    }
+    let loaders = target.map_or_else(Vec::new, targets::curseforge);
+    let mut loaders: Vec<_> = loaders.into_iter().map(Some).collect();
+    if loaders.is_empty() && query.scope == CandidateScope::All {
+        loaders.push(None);
+    }
+    let page = cf::PageRequest::new(0, 50)?;
+    Ok(VersionCursor {
+        project: project.clone(),
+        target: target.cloned(),
+        scope: query.scope,
+        minecraft,
+        pages: loaders.into_iter().map(|loader| (loader, page)).collect(),
+    })
+}
+
+fn curseforge_version(
+    loader: Option<cf::ModLoaderType>,
+    file: cf::File,
+    target: Option<&Target>,
+) -> Result<Published, cf::CatalogError> {
+    let compatible = loader.is_some()
+        && target.is_some_and(|target| {
+            file.game_versions
+                .iter()
+                .any(|game| game == target.minecraft())
+        });
+    Ok(Published {
+        record: curseforge::version(&file)?,
+        compatible,
+        name: file.file_name.clone(),
+        download: DownloadSource::curseforge(&file),
+    })
 }
 
 #[cfg(test)]

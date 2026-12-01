@@ -154,15 +154,33 @@ fn spawn_remote<R: Send + 'static, F: Future<Output = R>>(
     // Worker adapter futures borrow the worker pipe and are confined to this thread.
     let _ = std::thread::Builder::new()
         .name("axlauncher-content-remote".into())
-        .spawn(move || {
-            let result = Builder::new_current_thread()
-                .enable_all()
-                .max_blocking_threads(1)
-                .build()
-                .map_or(unavailable, |runtime| runtime.block_on(work()));
-            let _ = finish.send(result);
-        });
+        .spawn(move || run_remote(finish, unavailable, work));
     outcome
+}
+
+fn run_remote<R, F: Future<Output = R>>(
+    mut finish: oneshot::Sender<R>,
+    unavailable: R,
+    work: impl FnOnce() -> F,
+) {
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build();
+    let Ok(runtime) = runtime else {
+        let _ = finish.send(unavailable);
+        return;
+    };
+    let result = runtime.block_on(async {
+        tokio::select! {
+            biased;
+            () = finish.closed() => None,
+            result = work() => Some(result),
+        }
+    });
+    if let Some(result) = result {
+        let _ = finish.send(result);
+    }
 }
 
 async fn resolve_desktop(
