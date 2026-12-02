@@ -15,7 +15,7 @@ SPDX-License-Identifier: GPL-3.0-only
 
 <!--
 Key changes by module, not a restatement of the diff. The modules are the
-crates under apps/core plus apps/ui, apps/frontend and platforms/*.
+crates under apps/core plus apps/ui, apps/frontend, host/entry and platforms/*.
 -->
 
 ## Testing

@@ -52,6 +52,7 @@ pub fn route_module(target: &str) -> &'static str {
         "axlauncher_platform_linux"
         | "axlauncher_platform_macos"
         | "axlauncher_platform_windows"
+        | "axlauncher_host"
         | "axlauncher_mmc_convert" => "app",
         "axlauncher_ui" | "axlauncher_frontend" | "axlauncher_content_render" => "ui",
         "axlauncher_event" => "event",

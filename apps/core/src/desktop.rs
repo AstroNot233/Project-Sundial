@@ -18,6 +18,7 @@ pub mod launching;
 pub mod project_images;
 pub mod sources;
 
+pub use events::bootstrap;
 pub use events::content;
 
 pub mod downloads {

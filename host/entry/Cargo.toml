@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Axolotl Launcher process bootstrap host"
+repository.workspace = true
+license.workspace = true
+
+[features]
+logging-smoke = []
+
+[dependencies]
+axlauncher_core = { workspace = true }
+axlauncher_frontend = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

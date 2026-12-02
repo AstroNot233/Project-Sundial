@@ -34,6 +34,10 @@ void test("platform shells map to platforms", () => {
   ]);
 });
 
+void test("the host entry maps to platforms", () => {
+  assert.deepEqual(modulesForPaths(["host/entry/src/lib.rs"]), ["platforms"]);
+});
+
 void test("tests, scripts and CI map to repository", () => {
   assert.deepEqual(modulesForPaths(["scripts/turbo.ts"]), ["repository"]);
   assert.deepEqual(modulesForPaths([".github/workflows/ci.yml"]), ["repository"]);
