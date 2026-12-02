@@ -70,6 +70,7 @@ fn an_upgrade_uses_the_same_replacement_name_as_a_mod_switch() {
         },
         Some(&target),
         false,
+        false,
         |_| true,
     );
     assert_eq!(
@@ -110,6 +111,88 @@ fn dependencies_are_evaluated_against_the_final_enabled_set() {
         actions[0].action(),
         InstanceUpgradeModAction::Disable(_)
     ));
+}
+
+#[test]
+fn mutually_incompatible_mods_leave_one_enabled() {
+    let incompatible = |name| {
+        vec![Dependency {
+            project: Some(ProjectRef::new(Platform::Modrinth, name)),
+            kind: DependencyKind::Incompatible,
+        }]
+    };
+    let mut actions = [
+        installed("first", incompatible("second")),
+        installed("second", incompatible("first")),
+    ];
+    check_dependencies(&mut actions);
+    assert!(matches!(
+        actions[0].action(),
+        InstanceUpgradeModAction::Disable(_)
+    ));
+    assert_eq!(actions[1].action(), InstanceUpgradeModAction::Keep);
+}
+
+#[test]
+fn overriding_a_dependency_blocker_keeps_the_compatible_replacement() {
+    let mut actions = [installed("example", requires("absent"))];
+    let candidate = actions[0].planned_version().unwrap().clone();
+    let reference = candidate.reference.clone();
+    actions[0].change = Change::Replace {
+        candidate: Box::new(candidate),
+        installed_name: None,
+    };
+    check_dependencies(&mut actions);
+    assert!(actions[0].replacement().is_none());
+    assert!(override_upgrade_blocker(
+        &mut actions,
+        "mods/example.jar",
+        true
+    ));
+    assert_eq!(
+        actions[0].action(),
+        InstanceUpgradeModAction::Replace("1.0")
+    );
+    assert_eq!(
+        actions[0].replacement().map(|version| &version.reference),
+        Some(&reference)
+    );
+    assert!(override_upgrade_blocker(
+        &mut actions,
+        "mods/example.jar",
+        false
+    ));
+    assert!(actions[0].replacement().is_none());
+}
+
+#[test]
+fn incomplete_catalog_keeps_unidentified_mods_enabled() {
+    let target = Target::new(vec!["fabric".into()], "1.21.1".into(), Channel::Release);
+    let entry = ContentEntry::local(
+        "mods/example.jar",
+        0,
+        None,
+        true,
+        crate::UpdateState::Unchecked,
+    );
+    let plan = |incomplete| {
+        plan_mod(
+            entry.clone(),
+            UpgradeVersions::default(),
+            Some(&target),
+            false,
+            incomplete,
+            |_| true,
+        )
+    };
+    let partial = plan(true);
+    assert_eq!(partial.action(), InstanceUpgradeModAction::Keep);
+    assert!(partial.keeps_unverified());
+    assert!(!partial.is_overridden());
+    assert_eq!(
+        plan(false).action(),
+        InstanceUpgradeModAction::Disable(InstanceUpgradeModReason::Unidentified)
+    );
 }
 
 #[test]

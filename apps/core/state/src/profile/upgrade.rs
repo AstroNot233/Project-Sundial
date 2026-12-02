@@ -42,7 +42,8 @@ impl StagedProfile {
         let _lock = Document::Profile.lock(&source).map_err(io::Error::from)?;
         check_source(&source, expected)?;
         let tree = copy_instance_folder(&source, self.directory(), &exclusions(&source))?;
-        check_source(&source, expected)?;
+        let marker = original_marker(&source, expected)?;
+        seed_profile_marker(self.directory(), &marker)?;
         let mut copy = Profile::new(name, Some(game));
         copy.instance.icon.clone_from(&expected.instance.icon);
         copy.memory = expected.memory;
@@ -149,6 +150,7 @@ fn prepare_upgraded_profile(
     marker: &[u8],
 ) -> io::Result<()> {
     upgraded.id.clone_from(&original.id);
+    upgraded.instance.name.clone_from(&original.instance.name);
     upgraded.playtime.clone_from(&original.playtime);
     upgraded
         .instance
@@ -158,9 +160,13 @@ fn prepare_upgraded_profile(
         return Err(io::Error::other("An upgrade must name a game."));
     }
     super::validate(upgraded).map_err(io::Error::other)?;
-    // Seed the staged marker so save preserves fields written by a newer build.
-    write_atomic(&Document::Profile.path(directory), marker)?;
+    seed_profile_marker(directory, marker)?;
     save(directory, upgraded).map_err(io::Error::other)
+}
+
+fn seed_profile_marker(directory: &Path, marker: &[u8]) -> io::Result<()> {
+    // The normal profile save merges fields written by a newer build.
+    write_atomic(&Document::Profile.path(directory), marker)
 }
 
 fn backup_profile(original: &Profile, name: String) -> io::Result<Profile> {

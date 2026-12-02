@@ -125,7 +125,7 @@ enum Phase {
     Review {
         plan: Arc<InstanceUpgradePlan>,
         name: String,
-        target: String,
+        target: Game,
     },
     Applying(InstanceUpgradeProgress),
 }
@@ -145,10 +145,25 @@ impl UpgradeEditor {
         if !matches!(self.phase, Phase::Choose(_)) {
             return;
         }
+        self.start_preview(name.clone(), target.clone(), window, cx);
+    }
+
+    fn retry_preview(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Phase::Review { name, target, .. } = &self.phase else {
+            return;
+        };
+        self.start_preview(name.clone(), target.clone(), window, cx);
+    }
+
+    fn start_preview(
+        &mut self,
+        name: String,
+        target: Game,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.phase = Phase::Planning;
-        let name = name.clone();
         let game = target.clone();
-        let target = target_label(target);
         let service = self.service.clone();
         let source = self.source.clone();
         let task = cx.background_spawn(async move { service.preview_upgrade(source, game) });
@@ -196,7 +211,7 @@ impl UpgradeEditor {
                 .into_any_element(),
             Phase::Planning => Label::new(tr(cx, "instances.upgrade.planning")).into_any_element(),
             Phase::Review { plan, name, target } => {
-                Self::review(plan, name, target, cx).into_any_element()
+                Self::review(plan, name, &target_label(target), cx).into_any_element()
             }
             Phase::Applying(stage) => Label::new(tr(cx, progress_key(*stage))).into_any_element(),
         }
@@ -207,7 +222,7 @@ impl UpgradeEditor {
         cx: &mut AsyncWindowContext,
         result: Result<InstanceUpgradePlan, String>,
         name: String,
-        target: String,
+        target: Game,
     ) {
         let phase = match result {
             Ok(plan) => Phase::Review {
@@ -258,7 +273,7 @@ impl UpgradeEditor {
         .is_ok()
     }
 
-    fn upgrade_actions(review: bool, cx: &mut Context<'_, UpgradeEditor>) -> Div {
+    fn upgrade_actions(review: bool, retry: bool, cx: &mut Context<'_, UpgradeEditor>) -> Div {
         h_flex()
             .justify_end()
             .gap_2()
@@ -267,6 +282,11 @@ impl UpgradeEditor {
                     .label(tr(cx, "instances.upgrade.cancel"))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
+            .children(retry.then(|| {
+                Button::new("retry-upgrade-preview")
+                    .label(tr(cx, "instances.upgrade.retry-preview"))
+                    .on_click(cx.listener(|view, _, window, cx| view.retry_preview(window, cx)))
+            }))
             .when(review, |buttons| {
                 buttons
                     .child(
@@ -311,6 +331,9 @@ impl UpgradeEditor {
             .gap_3()
             .child(Label::new(summary))
             .child(Label::new(tr(cx, "instances.upgrade.copy-explanation")).text_sm())
+            .when(plan.catalog_incomplete(), |column| {
+                column.child(Label::new(tr(cx, "instances.upgrade.preview-partial")).text_sm())
+            })
             .when(!plan.mods().is_empty(), |column| {
                 column.child(
                     v_flex()
@@ -332,6 +355,10 @@ impl UpgradeEditor {
                 tr(cx, "instances.upgrade.mod-kept-unverified").to_owned()
             }
             InstanceUpgradeModAction::Keep => tr(cx, "instances.upgrade.mod-keep").to_owned(),
+            InstanceUpgradeModAction::Replace(version) if item.is_overridden() => interpolate(
+                tr(cx, "instances.upgrade.mod-replace-unverified"),
+                &[("version", version)],
+            ),
             InstanceUpgradeModAction::Replace(version) => interpolate(
                 tr(cx, "instances.upgrade.mod-replace"),
                 &[("version", version)],
@@ -360,7 +387,7 @@ impl UpgradeEditor {
         item: &InstanceUpgradeMod,
         cx: &mut Context<'_, UpgradeEditor>,
     ) -> Option<Button> {
-        let keep = item.keeps_unverified();
+        let keep = item.is_overridden();
         if !keep && !matches!(item.action(), InstanceUpgradeModAction::Disable(_)) {
             return None;
         }
@@ -393,7 +420,8 @@ impl UpgradeEditor {
 impl Render for UpgradeEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let review = matches!(self.phase, Phase::Review { .. });
-        let actions = (!self.applying()).then(|| Self::upgrade_actions(review, cx));
+        let retry = matches!(&self.phase, Phase::Review { plan, .. } if plan.catalog_incomplete());
+        let actions = (!self.applying()).then(|| Self::upgrade_actions(review, retry, cx));
         v_flex().gap_4().child(self.body(cx)).children(actions)
     }
 }

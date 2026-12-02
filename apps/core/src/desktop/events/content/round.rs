@@ -11,7 +11,7 @@ use axlauncher_instance_content::ResolveProgress;
 use axlauncher_instance_content::file_reads::{HashQueue, Inventory, LocalHash};
 use axlauncher_state::profile::{self, Resource, ResourceKind};
 use axlauncher_storage::{DataDir, Document};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -27,6 +27,31 @@ type Sample = Option<(Vec<ContentEntry>, usize, usize)>;
 enum Request {
     Refresh(RefreshMode),
     Preview(Option<Target>),
+}
+
+impl Request {
+    fn start_remote(
+        self,
+        data: &DataDir,
+        hashes: mpsc::UnboundedReceiver<LocalHash>,
+        progress: mpsc::UnboundedSender<ResolveProgress>,
+        source_target: Option<Target>,
+        stop: &CancellationToken,
+    ) -> Option<oneshot::Receiver<RemoteCoverage>> {
+        let (mode, target, preview) = match self {
+            Self::Refresh(mode) => (mode, source_target, false),
+            Self::Preview(target) => (RefreshMode::Normal, Some(target?), true),
+        };
+        Some(adapters::start_desktop(
+            data.clone(),
+            hashes,
+            progress,
+            mode,
+            target,
+            stop.clone(),
+            preview,
+        ))
+    }
 }
 
 struct Round {
@@ -67,30 +92,7 @@ async fn refresh(
     let (send_hash, hashes) = mpsc::unbounded_channel();
     let (send_progress, mut progress) = mpsc::unbounded_channel();
     round.send_cached(instance.directory(), &send_hash);
-    let remote = match request {
-        Request::Refresh(mode) => Some(adapters::start_desktop(
-            data.clone(),
-            hashes,
-            send_progress,
-            mode,
-            round.target(),
-            stop.clone(),
-            false,
-        )),
-        Request::Preview(Some(target)) => Some(adapters::start_desktop(
-            data.clone(),
-            hashes,
-            send_progress,
-            RefreshMode::Normal,
-            Some(target),
-            stop.clone(),
-            true,
-        )),
-        Request::Preview(None) => {
-            drop((hashes, send_progress));
-            None
-        }
-    };
+    let remote = request.start_remote(data, hashes, send_progress, round.target(), stop);
     let mut work = HashWork {
         stop,
         send: send_hash,
@@ -137,10 +139,10 @@ pub(super) async fn upgrade_entries(
     data: &DataDir,
     instance: &ContentInstance,
     target: Option<Target>,
-) -> Result<Vec<ContentEntry>, ContentError> {
+) -> Result<(Vec<ContentEntry>, RemoteCoverage), ContentError> {
     let mut entries = Vec::new();
     let stop = CancellationToken::new();
-    refresh(
+    let coverage = refresh(
         data,
         instance,
         &stop,
@@ -152,7 +154,7 @@ pub(super) async fn upgrade_entries(
         },
     )
     .await?;
-    Ok(entries)
+    Ok((entries, coverage))
 }
 
 impl Round {

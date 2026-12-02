@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::time::Duration;
+
 use axlauncher_content_index::{ContentIndex, Freshen, Target};
 use axlauncher_instance_content::{
     ResolveContext, ResolveProgress,
@@ -31,6 +33,9 @@ use crate::desktop::{
 };
 
 use super::{ContentError, RefreshMode, RemoteCoverage};
+
+// Leave room in the five-second preview budget for the local inventory.
+const PREVIEW_CATALOG_BUDGET: Duration = Duration::from_millis(4400);
 
 pub(super) struct ModrinthPort<'a>(pub &'a DesktopModrinth);
 
@@ -137,9 +142,9 @@ pub(super) fn start_desktop(
     spawn_remote(RemoteCoverage::Offline, move || async move {
         let resolve = resolve_desktop(data, hashes, progress, mode, target, stop, preview);
         if preview {
-            tokio::time::timeout(std::time::Duration::from_millis(4400), resolve)
+            tokio::time::timeout(PREVIEW_CATALOG_BUDGET, resolve)
                 .await
-                .unwrap_or(RemoteCoverage::Offline)
+                .unwrap_or(RemoteCoverage::TimedOut)
         } else {
             resolve.await
         }

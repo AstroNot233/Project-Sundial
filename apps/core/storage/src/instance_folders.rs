@@ -211,6 +211,7 @@ fn read_instance_file(
     let mut output =
         destination.open_with(name, OpenOptions::new().write(true).create_new(true))?;
     let copied = io::copy(&mut input, &mut output)?;
+    let permissions = before.permissions();
     let before = file_stamp(&before)?;
     let after = file_stamp(&input.metadata()?)?;
     if copied != before.size || before != after {
@@ -219,7 +220,19 @@ fn read_instance_file(
             name.display()
         )));
     }
+    output.set_permissions(portable_file_permissions(permissions))?;
     Ok(after)
+}
+
+fn portable_file_permissions(permissions: cap_std::fs::Permissions) -> cap_std::fs::Permissions {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::PermissionsExt;
+        // Preserve ordinary access and executable bits without copying set-ID bits.
+        cap_std::fs::Permissions::from_mode(permissions.mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    permissions
 }
 
 fn file_stamp(metadata: &cap_std::fs::Metadata) -> io::Result<FileStamp> {

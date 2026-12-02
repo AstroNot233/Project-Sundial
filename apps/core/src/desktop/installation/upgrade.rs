@@ -31,11 +31,16 @@ pub struct InstanceUpgradePlan {
     expected: Profile,
     target: Game,
     mods: Vec<InstanceUpgradeMod>,
+    catalog_incomplete: bool,
 }
 
 impl InstanceUpgradePlan {
     pub fn mods(&self) -> &[InstanceUpgradeMod] {
         &self.mods
+    }
+
+    pub fn catalog_incomplete(&self) -> bool {
+        self.catalog_incomplete
     }
 
     /// Recalculates the cached dependency decisions after an explicit override.
@@ -90,7 +95,7 @@ impl DesktopInstanceUpgrade {
         let _hold = content.hold_upgrade_source(&source).map_err(message)?;
         let expected = content.upgrade_source_profile(&source).map_err(message)?;
         validate_target(&expected, &target)?;
-        let mods = on_worker(content.plan_upgrade_mods(&source, &target))
+        let (mods, catalog_incomplete) = on_worker(content.plan_upgrade_mods(&source, &target))
             .map_err(message)?
             .map_err(message)?;
         tracing::info!(
@@ -103,6 +108,7 @@ impl DesktopInstanceUpgrade {
             expected,
             target,
             mods,
+            catalog_incomplete,
         })
     }
 

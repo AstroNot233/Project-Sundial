@@ -43,6 +43,7 @@ pub struct InstanceUpgradeMod {
 #[derive(Clone)]
 enum Change {
     Keep(Option<Box<VersionRecord>>),
+    KeepUnverified,
     Replace {
         candidate: Box<VersionRecord>,
         installed_name: Option<String>,
@@ -56,22 +57,24 @@ impl InstanceUpgradeMod {
     }
 
     pub fn action(&self) -> InstanceUpgradeModAction<'_> {
-        if self.force_keep {
-            return InstanceUpgradeModAction::Keep;
-        }
         if self.blocked {
             return InstanceUpgradeModAction::Disable(InstanceUpgradeModReason::DependencyConflict);
         }
         match &self.change {
-            Change::Keep(_) => InstanceUpgradeModAction::Keep,
+            Change::Keep(_) | Change::KeepUnverified => InstanceUpgradeModAction::Keep,
             Change::Replace { candidate, .. } => {
                 InstanceUpgradeModAction::Replace(&candidate.label)
             }
+            Change::Disable(_) if self.force_keep => InstanceUpgradeModAction::Keep,
             Change::Disable(reason) => InstanceUpgradeModAction::Disable(*reason),
         }
     }
 
     pub fn keeps_unverified(&self) -> bool {
+        self.force_keep || matches!(self.change, Change::KeepUnverified)
+    }
+
+    pub fn is_overridden(&self) -> bool {
         self.force_keep
     }
 
@@ -86,15 +89,13 @@ impl InstanceUpgradeMod {
         match &self.change {
             Change::Keep(version) => version.as_deref(),
             Change::Replace { candidate, .. } => Some(candidate),
-            Change::Disable(_) => None,
+            Change::Disable(_) | Change::KeepUnverified => None,
         }
     }
 
     pub fn replacement(&self) -> Option<&VersionRecord> {
         match &self.change {
-            Change::Replace { candidate, .. } if !self.blocked && !self.force_keep => {
-                Some(candidate)
-            }
+            Change::Replace { candidate, .. } if !self.blocked => Some(candidate),
             _ => None,
         }
     }
@@ -118,6 +119,7 @@ pub fn plan_upgrade_mods(
     entries: Vec<ContentEntry>,
     target: Option<&Target>,
     vanilla: bool,
+    catalog_incomplete: bool,
     valid_mod_name: fn(&str) -> bool,
 ) -> Result<Vec<InstanceUpgradeMod>, IndexError> {
     let Some(target) = target else {
@@ -129,6 +131,7 @@ pub fn plan_upgrade_mods(
                     UpgradeVersions::default(),
                     None,
                     vanilla,
+                    false,
                     valid_mod_name,
                 )
             })
@@ -148,7 +151,14 @@ pub fn plan_upgrade_mods(
             } else {
                 UpgradeVersions::default()
             };
-            plan_mod(entry, metadata, Some(target), vanilla, valid_mod_name)
+            plan_mod(
+                entry,
+                metadata,
+                Some(target),
+                vanilla,
+                catalog_incomplete,
+                valid_mod_name,
+            )
         })
         .collect();
     check_dependencies(&mut actions);
@@ -160,6 +170,7 @@ fn plan_mod(
     versions: UpgradeVersions,
     target: Option<&Target>,
     vanilla: bool,
+    catalog_incomplete: bool,
     valid_mod_name: fn(&str) -> bool,
 ) -> InstanceUpgradeMod {
     use InstanceUpgradeModReason::{
@@ -173,6 +184,7 @@ fn plan_mod(
         (false, ..) => Change::Keep(None),
         (true, true, ..) => Change::Disable(Vanilla),
         (true, _, None, _) => Change::Disable(NoCompatibleDownload),
+        (true, _, _, None) if catalog_incomplete => Change::KeepUnverified,
         (true, _, _, None) => Change::Disable(Unidentified),
         (true, _, Some(target), Some(installed)) => {
             if targets::matches_mod_target(&installed, target, false) {
@@ -187,6 +199,8 @@ fn plan_mod(
                 }
             } else if versions.checked {
                 Change::Disable(NoCompatibleDownload)
+            } else if catalog_incomplete {
+                Change::KeepUnverified
             } else {
                 Change::Disable(CatalogUnavailable)
             }
@@ -211,7 +225,7 @@ pub fn override_upgrade_blocker(
     let Some(item) = actions.iter_mut().find(|item| item.path() == path) else {
         return false;
     };
-    if !matches!(item.action(), InstanceUpgradeModAction::Disable(_)) && !item.keeps_unverified() {
+    if !matches!(item.action(), InstanceUpgradeModAction::Disable(_)) && !item.is_overridden() {
         return false;
     }
     item.force_keep = keep;
@@ -223,7 +237,7 @@ fn check_dependencies(actions: &mut [InstanceUpgradeMod]) {
     let mut enabled = HashMap::<ProjectRef, usize>::new();
     for action in actions.iter_mut() {
         action.blocked = false;
-        if (action.planned_version().is_some() || action.force_keep)
+        if (action.planned_version().is_some() || action.keeps_unverified())
             && let Some(project) = &action.project
         {
             *enabled.entry(project.clone()).or_default() += 1;
@@ -240,14 +254,17 @@ fn check_dependencies(actions: &mut [InstanceUpgradeMod]) {
     disable_pending(actions, &mut enabled, &mut dependents, &mut pending);
 
     // Mods with missing requirements cannot conflict with the remaining mods.
-    pending.extend(actions.iter().enumerate().filter_map(|(index, action)| {
-        (!action.blocked
+    for index in 0..actions.len() {
+        let action = &actions[index];
+        if !action.blocked
             && action
                 .planned_version()
-                .is_some_and(|version| conflicts_with_enabled(version, &enabled)))
-        .then_some(index)
-    }));
-    disable_pending(actions, &mut enabled, &mut dependents, &mut pending);
+                .is_some_and(|version| conflicts_with_enabled(version, &enabled))
+        {
+            pending.push_back(index);
+            disable_pending(actions, &mut enabled, &mut dependents, &mut pending);
+        }
+    }
 }
 
 fn disable_pending(

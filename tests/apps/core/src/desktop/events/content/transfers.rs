@@ -151,6 +151,7 @@ fn upgrade_stages_verified_provider_downloads_before_replacing_mods() {
         entries,
         Some(&target),
         false,
+        false,
         profile::is_enabled_mod_filename,
     )
     .unwrap();

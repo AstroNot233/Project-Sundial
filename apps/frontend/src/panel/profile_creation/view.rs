@@ -47,9 +47,14 @@ impl Render for ProfileCreation {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let disabled = !self.enabled;
         let has_loader = self.loader_kind(cx).is_some();
+        let name_label = if self.upgrading {
+            tr(cx, "instances.upgrade.copy-name-label")
+        } else {
+            tr(cx, "instances.create.name")
+        };
         let name = Input::new(&self.name)
             .id("new-profile-name")
-            .aria_label(tr(cx, "instances.create.name"))
+            .aria_label(name_label)
             .disabled(disabled);
         let loader = Select::new(&self.loader)
             .placeholder(tr(cx, "instances.create.loader.choose"))
@@ -67,9 +72,7 @@ impl Render for ProfileCreation {
                     .gap_3()
                     .items_end()
                     .flex_wrap()
-                    .child(
-                        field("profile-name-label", tr(cx, "instances.create.name"), name).w_40(),
-                    )
+                    .child(field("profile-name-label", name_label, name).w_40())
                     .child(
                         field(
                             "profile-minecraft-label",

@@ -23,8 +23,8 @@ fn the_upgraded_copy_keeps_worlds_and_settings_and_publishes_a_new_identity() {
         b"old cache",
     )
     .unwrap();
+    let marker = seed_profile_accent(&source);
     let original = read(&source).unwrap().unwrap();
-    let marker = fs::read(Document::Profile.path(&source)).unwrap();
 
     let staged = StagedProfile::new(profiles).unwrap();
     let (profile, _) = staged
@@ -43,6 +43,7 @@ fn the_upgraded_copy_keeps_worlds_and_settings_and_publishes_a_new_identity() {
     let profile = read(&upgraded).unwrap().unwrap();
     assert_ne!(profile.id(), original.id());
     assert_eq!(profile.game().unwrap().effective_version(), Some("1.21.1"));
+    assert_profile_accent(&upgraded);
     assert_eq!(
         fs::read(upgraded.join("saves/Survival/level.dat")).unwrap(),
         b"world"
@@ -140,11 +141,6 @@ fn in_place_upgrade_keeps_the_identity_and_publishes_an_independent_backup() {
     let data = DataDir::isolated(root.path()).unwrap();
     let profiles = data.path(DataPath::Profiles);
     let source = super::super::create(profiles, "Survival", Game::new("1.20.1")).unwrap();
-    let marker = Document::Profile.path(&source);
-    let mut document: serde_json::Value =
-        serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
-    document["instance"]["accent"] = serde_json::json!("green");
-    fs::write(&marker, serde_json::to_vec(&document).unwrap()).unwrap();
     let original = read(&source).unwrap().unwrap();
     fs::write(source.join("options.txt"), b"old options").unwrap();
 
@@ -154,10 +150,11 @@ fn in_place_upgrade_keeps_the_identity_and_publishes_an_independent_backup() {
             &data,
             &source,
             &original,
-            "Survival".into(),
+            "Survival (upgraded)".into(),
             Game::new("1.21.1"),
         )
         .unwrap();
+    seed_profile_accent(&source);
     fs::write(staged.directory().join("options.txt"), b"new options").unwrap();
     let backup_path = staged
         .publish_upgrade_in_place(snapshot, profile, "1.21.1", "Survival (backup)".into())
@@ -166,13 +163,13 @@ fn in_place_upgrade_keeps_the_identity_and_publishes_an_independent_backup() {
     let upgraded = read(&source).unwrap().unwrap();
     let backup = read(&backup_path).unwrap().unwrap();
     assert_eq!(upgraded.id(), original.id());
+    assert_eq!(upgraded.instance.name, "Survival");
+    assert_eq!(backup.instance.name, "Survival (backup)");
     assert_ne!(backup.id(), original.id());
     assert_eq!(upgraded.game().unwrap().effective_version(), Some("1.21.1"));
     assert_eq!(backup.game(), original.game());
     for directory in [&source, &backup_path] {
-        let persisted: serde_json::Value =
-            serde_json::from_slice(&fs::read(Document::Profile.path(directory)).unwrap()).unwrap();
-        assert_eq!(persisted["instance"]["accent"], "green");
+        assert_profile_accent(directory);
     }
     assert_eq!(
         fs::read(source.join("options.txt")).unwrap(),
@@ -183,6 +180,53 @@ fn in_place_upgrade_keeps_the_identity_and_publishes_an_independent_backup() {
         b"old options"
     );
     assert_eq!(super::super::discover(profiles).instances.len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn upgraded_copy_preserves_script_access_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles);
+    let source = super::super::create(profiles, "Original", Game::new("1.20.1")).unwrap();
+    let script = source.join("launch.sh");
+    fs::write(&script, b"#!/bin/sh\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let original = read(&source).unwrap().unwrap();
+    let staged = StagedProfile::new(profiles).unwrap();
+    let (profile, _) = staged
+        .copy_for_upgrade(
+            &data,
+            &source,
+            &original,
+            "Upgraded".into(),
+            Game::new("1.21.1"),
+        )
+        .unwrap();
+    let upgraded = staged.publish_installed(profile, "1.21.1").unwrap();
+    let mode = fs::metadata(upgraded.join("launch.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+fn seed_profile_accent(directory: &Path) -> Vec<u8> {
+    let marker = Document::Profile.path(directory);
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
+    document["instance"]["accent"] = serde_json::json!("green");
+    let bytes = serde_json::to_vec(&document).unwrap();
+    fs::write(&marker, &bytes).unwrap();
+    bytes
+}
+
+fn assert_profile_accent(directory: &Path) {
+    let marker = fs::read(Document::Profile.path(directory)).unwrap();
+    let persisted: serde_json::Value = serde_json::from_slice(&marker).unwrap();
+    assert_eq!(persisted["instance"]["accent"], "green");
 }
 
 #[test]

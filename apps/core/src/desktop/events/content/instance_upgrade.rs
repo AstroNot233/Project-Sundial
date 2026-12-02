@@ -15,7 +15,7 @@ use axlauncher_state::profile::{self, Game, ResourceKind, StagedProfile};
 
 use super::{
     ContentError, ContentInstance, DesktopContent, DirectoryHold, InstanceUpgradeMod,
-    OperationError, listing::read_profile, round,
+    OperationError, RemoteCoverage, listing::read_profile, round,
 };
 
 impl DesktopContent {
@@ -48,20 +48,32 @@ impl DesktopContent {
         &self,
         instance: &ContentInstance,
         game: &Game,
-    ) -> Result<Vec<InstanceUpgradeMod>, ContentError> {
+    ) -> Result<(Vec<InstanceUpgradeMod>, bool), ContentError> {
         let target = targets::target(&GameTarget {
             minecraft: game.minecraft.clone(),
             loader: game.loader.as_ref().map(|loader| loader.kind.clone()),
         });
-        let entries = round::upgrade_entries(&self.data, instance, target.clone()).await?;
-        plan_upgrade_mods(
+        let (entries, coverage) =
+            round::upgrade_entries(&self.data, instance, target.clone()).await?;
+        let catalog_incomplete = target.is_some()
+            && matches!(
+                coverage,
+                RemoteCoverage::TimedOut
+                    | RemoteCoverage::Offline
+                    | RemoteCoverage::RateLimited { .. }
+                    | RemoteCoverage::IndexUnavailable
+            );
+        let mods = plan_upgrade_mods(
             &ContentIndex::new(&self.data),
             entries,
             target.as_ref(),
             game.is_vanilla(),
+            catalog_incomplete,
             profile::is_enabled_mod_filename,
         )
-        .map_err(|error| ContentError::Catalog(error.to_string()))
+        .map_err(|error| ContentError::Catalog(error.to_string()))?;
+        let partial = catalog_incomplete && mods.iter().any(InstanceUpgradeMod::keeps_unverified);
+        Ok((mods, partial))
     }
 }
 
