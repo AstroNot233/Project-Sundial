@@ -11,6 +11,8 @@ use axlauncher_storage::{
 };
 use serde_json::{Map, Value};
 
+use super::same_folder;
+
 pub(super) fn rename(
     game: &GameDir,
     old: &str,
@@ -85,6 +87,11 @@ fn edited_document(
     };
     let mut document: Map<String, Value> = serde_json::from_slice(&fs::read(&path)?)?;
     document.insert("id".into(), name.into());
+    if let Some(jar) = document.get_mut("jar")
+        && jar.as_str().is_some_and(|id| same_folder(id, old))
+    {
+        *jar = name.into();
+    }
     Ok(Some((path, serde_json::to_vec_pretty(&document)?)))
 }
 

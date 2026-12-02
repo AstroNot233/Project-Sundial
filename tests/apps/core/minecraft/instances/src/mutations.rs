@@ -92,6 +92,35 @@ fn rename_moves_native_files_and_preserves_metadata_under_the_content_lock() {
 }
 
 #[test]
+fn rename_retargets_its_own_jar_and_preserves_references_to_other_versions() {
+    let cases = [("old", "new"), ("base", "base")];
+    #[cfg(windows)]
+    let cases = cases.into_iter().chain([("OLD", "new")]);
+    for (original_jar, expected_jar) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let game = tree(&temp);
+        version(&game, "base", json!({"id": "base"}));
+        version(&game, "old", json!({"id": "old", "jar": original_jar}));
+        for folder in ["base", "old"] {
+            fs::write(game.version_path(folder, VersionPath::ClientJar), b"jar").unwrap();
+        }
+
+        FolderEdits::new(&game, "old")
+            .unwrap()
+            .rename("new")
+            .unwrap();
+
+        let document = version::read_document::<Value>(&game, "new").unwrap();
+        assert_eq!(document, json!({"id": "new", "jar": expected_jar}));
+        let resolved = axlauncher_launch::chain::load_resolved(&game, "new").unwrap();
+        assert!(
+            game.version_path(resolved.jar_id(), VersionPath::ClientJar)
+                .is_file()
+        );
+    }
+}
+
+#[test]
 fn an_occupied_destination_restores_the_original_files() {
     let temp = tempfile::tempdir().unwrap();
     let game = tree(&temp);

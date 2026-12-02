@@ -200,9 +200,9 @@ NeoForge builds map to game versions through the existing Maven version rules.
 ## Rename, removal, and repair
 
 - Rename moves the folder and renames `<f>.json`, `<f>.jar`, and
-  `<f>-natives`, then sets `id` to the new name. Unknown document fields are
-  preserved. The sidecar moves with the folder. The Java preference key
-  follows the new name.
+  `<f>-natives`, then sets `id` and any self-referential `jar` to the new name.
+  References to other versions and unknown fields are preserved. The sidecar
+  moves with the folder. The Java preference key follows the new name.
 - Rename and removal are refused while another version in the same root names
   the instance in `inheritsFrom` or `jar`, and while the instance is running or
   installing.
