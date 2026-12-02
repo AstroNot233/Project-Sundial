@@ -138,6 +138,11 @@ fn in_place_upgrade_keeps_the_identity_and_publishes_an_independent_backup() {
     let data = DataDir::isolated(root.path()).unwrap();
     let profiles = data.path(DataPath::Profiles);
     let source = super::super::create(profiles, "Survival", Game::new("1.20.1")).unwrap();
+    let marker = Document::Profile.path(&source);
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
+    document["instance"]["accent"] = serde_json::json!("green");
+    fs::write(&marker, serde_json::to_vec(&document).unwrap()).unwrap();
     let original = read(&source).unwrap().unwrap();
     fs::write(source.join("options.txt"), b"old options").unwrap();
 
@@ -162,6 +167,11 @@ fn in_place_upgrade_keeps_the_identity_and_publishes_an_independent_backup() {
     assert_ne!(backup.id(), original.id());
     assert_eq!(upgraded.game().unwrap().effective_version(), Some("1.21.1"));
     assert_eq!(backup.game(), original.game());
+    for directory in [&source, &backup_path] {
+        let persisted: serde_json::Value =
+            serde_json::from_slice(&fs::read(Document::Profile.path(directory)).unwrap()).unwrap();
+        assert_eq!(persisted["instance"]["accent"], "green");
+    }
     assert_eq!(
         fs::read(source.join("options.txt")).unwrap(),
         b"new options"

@@ -73,6 +73,7 @@ impl StagedProfile {
             &snapshot.profile,
             &mut upgraded,
             version_id,
+            &bytes,
         )?;
         let backup = backup_profile(&snapshot.profile, backup_name)?;
         let (holding, _holding_lock) = reserve_instance_move(source)?;
@@ -175,6 +176,7 @@ fn prepare_upgraded_profile(
     original: &Profile,
     upgraded: &mut Profile,
     version_id: &str,
+    marker: &[u8],
 ) -> io::Result<()> {
     upgraded.id.clone_from(&original.id);
     upgraded.playtime.clone_from(&original.playtime);
@@ -186,6 +188,8 @@ fn prepare_upgraded_profile(
         return Err(io::Error::other("An upgrade must name a game."));
     }
     super::validate(upgraded).map_err(io::Error::other)?;
+    // Seed the staged marker so save preserves fields written by a newer build.
+    write_atomic(&Document::Profile.path(directory), marker)?;
     save(directory, upgraded).map_err(io::Error::other)
 }
 
