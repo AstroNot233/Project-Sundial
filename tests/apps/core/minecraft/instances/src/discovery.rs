@@ -97,11 +97,27 @@ fn renamed_folders_use_their_own_jar_and_a_shared_instance_uses_the_root() {
 }
 
 #[test]
+fn split_forge_distributions_identify_the_build_from_fmlloader() {
+    let temp = tempfile::tempdir().unwrap();
+    let game = tree(&temp, "game");
+    document(
+        &game,
+        "custom",
+        r#"{"id":"custom","libraries":[{"name":"net.minecraftforge:fmlloader:1.20.1-47.4.28"}]}"#,
+    );
+    let entry = discover(&game).unwrap().remove(0);
+    assert_eq!(entry.game().minecraft(), Some("1.20.1"));
+    let loader = entry.game().loader().unwrap();
+    assert_eq!(loader.kind, LoaderKind::Forge);
+    assert_eq!(loader.build, "47.4.28");
+}
+
+#[test]
 fn discovery_reports_broken_documents_and_never_rewrites_an_unknown_schema() {
     let temp = tempfile::tempdir().unwrap();
     let game = tree(&temp, "game");
     fs::create_dir_all(game.versions().join("empty")).unwrap();
-    document(&game, "unparseable", "not JSON");
+    document(&game, "unparsable", "not JSON");
     document(&game, "unknown", r#"{"id":"unknown"}"#);
     let sidecar = ManagedFile::MinecraftInstanceSettings.path(&game.versions().join("unknown"));
     let original = br#"{"schema_version":9,"other":"keep me"}"#;

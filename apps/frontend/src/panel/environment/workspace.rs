@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use axlauncher_core::desktop::instance_model::registrations::RootSettings;
+use axlauncher_core::desktop::installation::registrations::RootSettings;
 use axlauncher_core::state::{SettingsData, SettingsOrigin};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{

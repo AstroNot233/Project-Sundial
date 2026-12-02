@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::desktop::instance_model::registrations::RootSettings;
+use axlauncher_core::desktop::installation::registrations::RootSettings;
 use axlauncher_core::state::{MinecraftRoot, SettingsData, SettingsError};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
@@ -9,6 +9,7 @@ use axlauncher_ui::{
     AnyElement, Button, ButtonVariants, Context, Disableable, IntoElement, Label, Sizable, Window,
     h_flex, v_flex,
 };
+use std::path::{Path, PathBuf};
 
 use crate::{
     file_picker::choose_directory,
@@ -67,9 +68,7 @@ impl RootView {
                     .accessibility_label(remove_name)
                     .disabled(disabled)
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        view.edit_minecraft_roots(window, cx, move |data| {
-                            RootSettings::new(data).remove(id)
-                        });
+                        view.remove_minecraft_root(&root, window, cx);
                     })),
             )
             .into_any_element()
@@ -87,22 +86,7 @@ impl RootView {
         let choice = choose_directory(tr(cx, "settings.minecraft-roots.choose"), cx);
         cx.spawn_in(window, async move |view, cx| {
             let outcome = choice.await;
-            let _ =
-                view.update_in(cx, |view, window, cx| {
-                    view.root_editing = false;
-                    if view.paths.as_ref().is_some_and(|active| {
-                        active.path(DataPath::Root) == paths.path(DataPath::Root)
-                    }) {
-                        match outcome {
-                            Ok(Some(path)) => view.edit_minecraft_roots(window, cx, move |data| {
-                                RootSettings::new(data).register(&path)
-                            }),
-                            Ok(None) => (),
-                            Err(error) => view.environment_feedback.show_error(error),
-                        }
-                    }
-                    cx.notify();
-                });
+            Self::apply_root_choice(view, cx, paths, outcome);
         })
         .detach();
         cx.notify();
@@ -126,25 +110,88 @@ impl RootView {
         let request = cx.background_spawn(async move { edit(&paths) });
         cx.spawn_in(window, async move |view, cx| {
             let result = request.await;
-            let _ = view.update_in(cx, |view, window, cx| {
-                view.root_editing = false;
-                if view
-                    .paths
-                    .as_ref()
-                    .is_some_and(|active| active.path(DataPath::Root) == root)
-                {
-                    match result {
-                        Ok(_) => {
-                            view.reload(window, cx);
-                            view.environment_feedback.show_saved(cx);
-                        }
-                        Err(error) => view.environment_feedback.show_error(error.to_string()),
-                    }
-                }
-                cx.notify();
-            });
+            Self::apply_root_edit(view, cx, root, result);
         })
         .detach();
         cx.notify();
+    }
+    fn remove_minecraft_root(
+        &mut self,
+        root: &MinecraftRoot,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let id = root.id();
+        self.edit_minecraft_roots(window, cx, move |data| RootSettings::new(data).remove(id));
+    }
+
+    fn current_data_root(&self, expected: &Path) -> bool {
+        self.paths
+            .as_ref()
+            .is_some_and(|active| active.path(DataPath::Root) == expected)
+    }
+
+    fn apply_root_choice(
+        view: axlauncher_ui::WeakEntity<Self>,
+        cx: &mut axlauncher_ui::AsyncWindowContext,
+        paths: DataDir,
+        outcome: Result<Option<PathBuf>, String>,
+    ) {
+        let _ = view.update_in(cx, |view, window, cx| {
+            view.finish_root_choice(paths.path(DataPath::Root), outcome, window, cx)
+        });
+    }
+
+    fn finish_root_choice(
+        &mut self,
+        root: &Path,
+        outcome: Result<Option<PathBuf>, String>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.root_editing = false;
+        cx.notify();
+        if !self.current_data_root(root) {
+            return;
+        }
+        match outcome {
+            Ok(Some(path)) => self.edit_minecraft_roots(window, cx, move |data| {
+                RootSettings::new(data).register(&path)
+            }),
+            Ok(None) => (),
+            Err(error) => self.environment_feedback.show_error(error),
+        }
+    }
+
+    fn apply_root_edit(
+        view: axlauncher_ui::WeakEntity<Self>,
+        cx: &mut axlauncher_ui::AsyncWindowContext,
+        root: PathBuf,
+        result: Result<SettingsData, SettingsError>,
+    ) {
+        let _ = view.update_in(cx, |view, window, cx| {
+            view.finish_root_edit(&root, result, window, cx)
+        });
+    }
+
+    fn finish_root_edit(
+        &mut self,
+        root: &Path,
+        result: Result<SettingsData, SettingsError>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.root_editing = false;
+        cx.notify();
+        if !self.current_data_root(root) {
+            return;
+        }
+        match result {
+            Ok(_) => {
+                self.reload(window, cx);
+                self.environment_feedback.show_saved(cx);
+            }
+            Err(error) => self.environment_feedback.show_error(error.to_string()),
+        }
     }
 }

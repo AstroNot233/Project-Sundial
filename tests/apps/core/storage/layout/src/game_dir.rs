@@ -59,6 +59,12 @@ fn a_minecraft_tree_uses_the_games_locations() {
         game.native_classifier_archive(maven, Some("a9993e364706816aba3e25717850c26c9cd0d89d")),
         root.join("libraries").join(maven)
     );
+}
+
+#[test]
+fn minecraft_private_files_follow_their_owning_directory() {
+    let root = Path::new("minecraft");
+    let folder = root.join("versions/custom");
     assert_eq!(
         ManagedFile::MinecraftInstanceSettings.path(&folder),
         folder.join(".axolotl/instance.json")

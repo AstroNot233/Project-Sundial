@@ -23,6 +23,8 @@ mod java_discovery;
 mod lifecycle;
 #[path = "embedded_workers/modrinth.rs"]
 mod modrinth;
+#[path = "embedded_workers/native_minecraft.rs"]
+mod native_minecraft;
 #[path = "embedded_workers/settings.rs"]
 mod settings;
 #[path = "../apps/core/lib/installation/tests/stand_in.rs"]

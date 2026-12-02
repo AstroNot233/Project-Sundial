@@ -58,13 +58,7 @@ impl RootView {
         self.profile_creation.update(cx, |form, cx| {
             form.set_progress(Some(Progress::Version), cx)
         });
-        let mut task = cx.background_spawn(async move {
-            request.install_minecraft(&root, &input, |value| {
-                if crate::installation_progress::should_report(value) {
-                    report.send_replace(value);
-                }
-            })
-        });
+        let mut task = cx.background_spawn(async move { install(request, &root, &input, report) });
         cx.spawn(async move |view, cx| loop {
             tokio::select! {
                 result = &mut task => {
@@ -83,4 +77,17 @@ impl RootView {
             }
         }).detach();
     }
+}
+
+fn install(
+    request: InstallRequest,
+    root: &MinecraftRoot,
+    name: &str,
+    report: watch::Sender<Progress>,
+) -> Result<std::path::PathBuf, String> {
+    request.install_minecraft(root, name, |value| {
+        if crate::installation_progress::should_report(value) {
+            report.send_replace(value);
+        }
+    })
 }

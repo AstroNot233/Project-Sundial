@@ -113,11 +113,14 @@ impl Javas {
                 .entry(root)
                 .or_default()
                 .insert(folder.to_owned(), path);
-        } else if let Some(folders) = self.minecraft.get_mut(&root) {
-            folders.remove(folder);
-            if folders.is_empty() {
-                self.minecraft.remove(&root);
-            }
+            return;
+        }
+        let Some(folders) = self.minecraft.get_mut(&root) else {
+            return;
+        };
+        folders.remove(folder);
+        if folders.is_empty() {
+            self.minecraft.remove(&root);
         }
     }
 }

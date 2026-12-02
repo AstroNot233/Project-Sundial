@@ -86,7 +86,7 @@ impl Install<'_> {
                 ManagedFile::MinecraftLoaderInput.path(stage),
                 &profile.document,
             )?;
-            version = chain::merge(version, installed);
+            version = merge_native_inputs(version, installed);
         }
         version.id = name.to_owned();
         version.jar = Some(name.to_owned());
@@ -126,16 +126,16 @@ impl Install<'_> {
             .progress(axlauncher_install::prepare::Progress::Loader);
         let provider = axlauncher_loader::provider(self.network.clone(), kind)
             .map_err(|error| error.to_string())?;
-        if cached && let Some(build) = build {
-            let installers = axlauncher_loader::installer_candidates(kind, base, build);
-            match axlauncher_install::processors::InstallerCache::new(tree).load(
-                base,
-                &provider,
-                &installers,
-            ) {
-                Ok(Some(profile)) => return Ok(profile),
-                Ok(None) | Err(_) => (),
-            }
+        if cached
+            && let Some(build) = build
+            && let Ok(Some(profile)) = axlauncher_install::processors::InstallerCache::new(tree)
+                .load(
+                    base,
+                    &provider,
+                    &axlauncher_loader::installer_candidates(kind, base, build),
+                )
+        {
+            return Ok(profile);
         }
         let request = LoaderRequest {
             game_version: base.to_owned(),
@@ -191,17 +191,42 @@ impl Install<'_> {
             self.cancel,
         )
         .await
-        .map_err(|error| {
-            if matches!(
-                error,
-                axlauncher_install::processors::ProcessorError::Cancelled
-            ) {
-                self.relay.cancelled();
-            }
-            error.to_string()
-        })
+        .map_err(|error| self.processor_error(error))
+    }
+
+    fn processor_error(&self, error: axlauncher_install::processors::ProcessorError) -> String {
+        if matches!(
+            error,
+            axlauncher_install::processors::ProcessorError::Cancelled
+        ) {
+            self.relay.cancelled();
+        }
+        error.to_string()
     }
 }
+
+fn merge_native_inputs(vanilla: Version, mut loader: Version) -> Version {
+    // A loader can publish an empty object, which leaves the vanilla keys in the final JSON.
+    if loader
+        .logging
+        .as_ref()
+        .is_some_and(|logging| logging.client.is_none())
+    {
+        loader.logging = None;
+    }
+    if loader
+        .downloads
+        .as_ref()
+        .is_some_and(|downloads| downloads.client.is_none())
+    {
+        loader.downloads = None;
+    }
+    chain::merge(vanilla, loader)
+}
+
+#[cfg(test)]
+#[path = "../../../../../../tests/apps/core/lib/installation/src/worker/minecraft.rs"]
+mod tests;
 
 impl Install<'_> {
     async fn repair_minecraft(

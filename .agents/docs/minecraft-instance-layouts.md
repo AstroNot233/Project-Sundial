@@ -262,7 +262,7 @@ Asset indexes and objects use `assets/indexes` and `assets/objects`. The
 | Path | Contents |
 | --- | --- |
 | `R/.axolotl/install.lock` | Install and launch coordination for the root. |
-| `R/.axolotl/locks/` | Per-instance content writer and native extraction locks. They reside outside version folders because Windows cannot move a directory with an open file inside it. |
+| `R/.axolotl/locks/` | Version edit, game-use, content writer, and native extraction locks. They reside outside version folders because Windows cannot move a directory with an open file inside it. Instances that share `G` use the same content locks. |
 | `R/.axolotl/staging/` | Instance staging on the root's filesystem, outside the version scan. |
 | `versions/<f>/.axolotl/instance.json` | Axolotl's per-instance settings: isolation, heap, playtime, and modpack source. The display name is the folder name. |
 | `versions/<f>/.axolotl/processors-incomplete` | Marker for an unfinished processor pass. |
@@ -272,6 +272,10 @@ Machine-local Java preferences stay in the application data Java catalog,
 keyed by root ID and folder name. HMCL keeps comparable per-instance data in
 `versions/<id>/.hmcl/`.
 [HMCL instance metadata][hmcl-layout]
+
+The content cache and replacement staging follow `G`. Shared instances in
+one root read the same local inventory and take the same writer lock. Mod
+edits require exclusive game-use access to that directory.
 
 ### Launch values
 
@@ -325,8 +329,9 @@ When none applies, the instance can still launch and content filtering by
 game version is unavailable. The loader kind and build come from the loader's
 own library coordinates, such as `net.fabricmc:fabric-loader`,
 `org.quiltmc:quilt-loader`, `net.minecraftforge:forge`, and
-`net.neoforged:neoforge`. Forge and NeoForge builds map to game versions
-through the existing Maven version rules.
+`net.neoforged:neoforge`. Forge distributions that split the launch files
+may identify the build through `net.minecraftforge:fmlloader`. Forge and
+NeoForge builds map to game versions through the existing Maven version rules.
 
 ## Rename, removal, and repair
 
@@ -345,6 +350,13 @@ through the existing Maven version rules.
   Readiness names each missing file. Repair writes into the same tree.
 
 [PCL-CE rename][pcl-rename] · [Staged publication][axolotl-staging]
+
+The optional embedded-worker smoke test installs Forge 1.20.1 in an empty
+temporary root, removes the patched client JAR, verifies the readiness error,
+and repairs the instance in place. Set `AXLAUNCHER_NATIVE_FORGE_SMOKE=1` and
+run `node scripts/desktop.ts smoke native_minecraft_forge_install_and_repair`.
+The test can use an existing Java 17 executable through
+`AXLAUNCHER_FORGE_SMOKE_JAVA`.
 
 ## Policy limits
 
@@ -426,4 +438,4 @@ independent tool. `DiscoveryError::UnsupportedSchema` applies to an unknown
 [axolotl-game-dir]: ../../apps/core/storage/layout/src/game_dir.rs
 [axolotl-java-paths]: ../../apps/core/storage/src/java_paths.rs
 [axolotl-staging]: ../../apps/core/state/src/profile/staged.rs
-[axolotl-processor-paths]: ../../apps/core/lib/installation/src/processors/templates.rs
+[axolotl-processor-paths]: ../../apps/core/minecraft/install/src/processors/templates.rs

@@ -169,21 +169,20 @@ impl Target {
             (previous, replaced)
         })
         .map_err(EditError::Java)?;
-        match edits.rename(to) {
-            Ok(destination) => Ok(destination),
-            Err(error) => {
-                let restored = state::javas::update(root, |saved| {
-                    saved.set_minecraft_preference(self.root, from, previous);
-                    saved.set_minecraft_preference(self.root, to, replaced);
-                });
-                Err(EditError::Native(match restored {
-                    Ok(()) => error,
-                    Err(rollback) => io::Error::other(format!(
-                        "{error} Could not restore the Java preference: {rollback}"
-                    )),
-                }))
-            }
-        }
+        let error = match edits.rename(to) {
+            Ok(destination) => return Ok(destination),
+            Err(error) => error,
+        };
+        let restored = state::javas::update(root, |saved| {
+            saved.set_minecraft_preference(self.root, from, previous);
+            saved.set_minecraft_preference(self.root, to, replaced);
+        });
+        Err(EditError::Native(match restored {
+            Ok(()) => error,
+            Err(rollback) => io::Error::other(format!(
+                "{error} Could not restore the Java preference: {rollback}"
+            )),
+        }))
     }
 
     pub(super) fn remove(

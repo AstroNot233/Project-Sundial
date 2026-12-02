@@ -6,6 +6,7 @@ use crate::{
     accounts::{self, Action, Change},
     installation::{self, JavaPaths, Target},
 };
+use axlauncher_network::MirrorSettings;
 
 #[test]
 fn installation_and_accounts_rebuild_the_captured_roots() {
@@ -23,7 +24,7 @@ fn installation_and_accounts_rebuild_the_captured_roots() {
     let install = installation::Command::new(
         &data,
         Target::new("26.3".into(), None),
-        Default::default(),
+        MirrorSettings::default(),
         1,
         JavaPaths::new(Vec::new(), Vec::new()),
     );
@@ -57,7 +58,7 @@ fn a_registered_tree_is_serialized_without_exporting_the_host_lock() {
     let command = installation::Command::new(
         &data,
         Target::new("1.20.1".into(), None),
-        Default::default(),
+        MirrorSettings::default(),
         1,
         JavaPaths::new(Vec::new(), Vec::new()),
     )

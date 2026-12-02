@@ -387,7 +387,7 @@ fn desktop_preview_applies_profile_then_manifest_heap_settings() {
 fn set_profile_heap(job: &LaunchJob, expected: Option<MaximumHeap>, memory: Option<MaximumHeap>) {
     profile::set_memory_if_current(
         job.instance_directory(),
-        profile_id(&job),
+        profile_id(job),
         expected,
         memory,
         || true,

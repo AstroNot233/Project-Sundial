@@ -176,24 +176,14 @@ fn instance_actions(
         || matches!(slot, Some(Installation::Running(_)));
     let message = action_message(installation, launch, cx);
     let install_button = install.and_then(|_| {
-        let label = if repair {
-            if matches!(slot, Some(Installation::Running(_))) {
-                return None;
-            }
-            tr(cx, "instances.repair")
-        } else {
-            install_label(slot, recorded, cx)?
-        };
-        let on_action = on_action.clone();
-        Some(
-            Button::new(ElementId::Name(
-                format!("install:{}", directory.display()).into(),
-            ))
-            .when(repair, Button::outline)
-            .when(!repair, Button::primary)
-            .disabled(busy)
-            .label(label)
-            .on_click(move |_, _, cx| on_action(RowAction::Install, cx)),
+        install_control(
+            directory,
+            slot,
+            recorded,
+            repair,
+            busy,
+            cx,
+            on_action.clone(),
         )
     });
     let buttons = div()
@@ -223,6 +213,35 @@ fn instance_actions(
                     .text_color(cx.theme().muted_foreground),
             )
         })
+}
+
+fn install_control(
+    directory: &Path,
+    slot: Option<&Installation>,
+    recorded: bool,
+    repair: bool,
+    busy: bool,
+    cx: &App,
+    on_action: impl Fn(RowAction, &mut App) + 'static,
+) -> Option<Button> {
+    if repair && matches!(slot, Some(Installation::Running(_))) {
+        return None;
+    }
+    let label = if repair {
+        tr(cx, "instances.repair")
+    } else {
+        install_label(slot, recorded, cx)?
+    };
+    Some(
+        Button::new(ElementId::Name(
+            format!("install:{}", directory.display()).into(),
+        ))
+        .when(repair, Button::outline)
+        .when(!repair, Button::primary)
+        .disabled(busy)
+        .label(label)
+        .on_click(move |_, _, cx| on_action(RowAction::Install, cx)),
+    )
 }
 
 /// The line under the buttons, or nothing when there is nothing to say.

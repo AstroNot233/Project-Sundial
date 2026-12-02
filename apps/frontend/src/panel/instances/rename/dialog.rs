@@ -100,11 +100,9 @@ impl RenameEditor {
             return Err("Enter an instance name.".into());
         }
         if self.minecraft {
-            return if is_version_id(name) {
-                Ok(None)
-            } else {
-                Err("Enter a valid Minecraft folder name.".into())
-            };
+            return is_version_id(name)
+                .then_some(None)
+                .ok_or_else(|| "Enter a valid Minecraft folder name.".into());
         }
         self.rename_folder
             .then(|| ProfileFolderName::new(name))

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use axlauncher_content_index::{Cache, Target};
@@ -24,7 +25,7 @@ enum Owner {
     Profile(String),
     Minecraft {
         root: uuid::Uuid,
-        content: ContentLocation,
+        content: Box<ContentLocation>,
         target: Option<Target>,
     },
 }
@@ -61,7 +62,7 @@ impl ContentInstance {
             directory,
             owner: Owner::Minecraft {
                 root,
-                content,
+                content: Box::new(content),
                 target: game.as_ref().and_then(targets::target),
             },
             modpack,
@@ -97,14 +98,7 @@ impl ContentInstance {
     pub(super) fn belongs_to(&self, data: &DataDir) -> bool {
         match &self.owner {
             Owner::Profile(_) => self.directory.parent() == Some(data.path(DataPath::Profiles)),
-            Owner::Minecraft { root, content, .. } => {
-                axlauncher_state::load_settings(data.path(DataPath::Root)).is_ok_and(|saved| {
-                    saved
-                        .data
-                        .minecraft_roots()
-                        .any(|entry| entry.id() == *root && entry.path() == content.root())
-                })
-            }
+            Owner::Minecraft { root, content, .. } => registered(data, *root, content.root()),
         }
     }
 
@@ -127,12 +121,10 @@ impl ContentInstance {
         data: &DataDir,
         relative: Option<&str>,
     ) -> Result<PathBuf, ContentFileError> {
+        self.check_scope(data)?;
         match &self.owner {
             Owner::Profile(id) => profile::content_location(data, &self.directory, id, relative),
             Owner::Minecraft { content, .. } => {
-                if !self.belongs_to(data) {
-                    return Err(ContentFileError::InstanceChanged);
-                }
                 content
                     .validate()
                     .map_err(|_| ContentFileError::InstanceChanged)?;
@@ -142,29 +134,11 @@ impl ContentInstance {
     }
 
     pub(super) fn files(&self, data: &DataDir) -> Result<ContentFiles, ContentFileError> {
+        self.check_scope(data)?;
         match &self.owner {
             Owner::Profile(id) => profile::lock_content_files(data, &self.directory, id),
             Owner::Minecraft { content, .. } => {
-                if !self.belongs_to(data) {
-                    return Err(ContentFileError::InstanceChanged);
-                }
-                let writer = content.lock_edit().map_err(|error| {
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::ResourceBusy
-                    ) {
-                        ContentFileError::InUse
-                    } else if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::InvalidInput
-                            | std::io::ErrorKind::NotADirectory
-                            | std::io::ErrorKind::NotFound
-                    ) {
-                        ContentFileError::InstanceChanged
-                    } else {
-                        error.into()
-                    }
-                })?;
+                let writer = content.lock_edit().map_err(content_lock_error)?;
                 Ok(ContentFiles::new(
                     content.directory().to_owned(),
                     content.staging(),
@@ -180,15 +154,8 @@ impl ContentInstance {
     ) -> Result<(), ContentError> {
         match &self.owner {
             Owner::Profile(id) => {
-                let _writer = Document::try_lock_profile(&self.directory).map_err(|error| {
-                    let error = std::io::Error::from(error);
-                    match error.kind() {
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
-                            ContentError::InstanceChanged
-                        }
-                        _ => error.into(),
-                    }
-                })?;
+                let _writer =
+                    Document::try_lock_profile(&self.directory).map_err(cache_lock_error)?;
                 self.profile(id)?;
                 write(&self.cache_path())?;
             }
@@ -198,6 +165,12 @@ impl ContentInstance {
             }
         }
         Ok(())
+    }
+
+    fn check_scope(&self, data: &DataDir) -> Result<(), ContentFileError> {
+        self.belongs_to(data)
+            .then_some(())
+            .ok_or(ContentFileError::InstanceChanged)
     }
 
     fn profile(&self, id: &str) -> Result<Profile, ContentError> {
@@ -211,6 +184,33 @@ impl ContentInstance {
         profile::read(&self.directory)?
             .filter(|profile| profile.id() == id)
             .ok_or(ContentError::InstanceChanged)
+    }
+}
+
+fn registered(data: &DataDir, id: uuid::Uuid, root: &Path) -> bool {
+    axlauncher_state::load_settings(data.path(DataPath::Root)).is_ok_and(|saved| {
+        saved
+            .data
+            .minecraft_roots()
+            .any(|entry| entry.id() == id && entry.path() == root)
+    })
+}
+
+fn content_lock_error(error: io::Error) -> ContentFileError {
+    match error.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::ResourceBusy => ContentFileError::InUse,
+        io::ErrorKind::InvalidInput | io::ErrorKind::NotADirectory | io::ErrorKind::NotFound => {
+            ContentFileError::InstanceChanged
+        }
+        _ => error.into(),
+    }
+}
+
+fn cache_lock_error(error: axlauncher_storage::LockError) -> ContentError {
+    let error = io::Error::from(error);
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ContentError::InstanceChanged,
+        _ => error.into(),
     }
 }
 

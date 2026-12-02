@@ -139,9 +139,8 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
 
 #[test]
 fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
-    use crate::desktop::instance_model::{
-        InstanceRoot, discover_root, registrations::RootSettings,
-    };
+    use crate::desktop::installation::registrations::RootSettings;
+    use crate::desktop::instance_model::{InstanceRoot, discover_root};
     use axlauncher_storage::{GameDir, GameLayout, VersionPath};
 
     let temp = tempfile::tempdir().unwrap();

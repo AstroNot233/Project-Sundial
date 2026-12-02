@@ -135,7 +135,7 @@ impl RootView {
         let watcher = cx.spawn(async move |view, cx| {
             let _ = Self::watch_installation(job, view, cx).await;
         });
-        self.install_watchers.insert(directory.to_owned(), watcher);
+        self.install_watchers.insert(directory, watcher);
     }
 
     fn observe_installation(

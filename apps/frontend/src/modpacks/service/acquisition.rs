@@ -30,7 +30,7 @@ pub(super) struct StagedPack {
 
 pub(super) enum PackStage {
     Profile(StagedInstance),
-    Minecraft(StagedMinecraftPack),
+    Minecraft(Box<StagedMinecraftPack>),
 }
 
 impl PackStage {
@@ -59,9 +59,9 @@ impl StagedPack {
         let remaining = (0..plan.downloads().len()).collect();
         let downloads = downloads::for_pack(data.clone(), plan.download_origins());
         let staging = match minecraft {
-            Some((root, name, source)) => {
-                PackStage::Minecraft(StagedMinecraftPack::new(data, root, name, source)?)
-            }
+            Some((root, name, source)) => PackStage::Minecraft(Box::new(StagedMinecraftPack::new(
+                data, root, name, source,
+            )?)),
             None => PackStage::Profile(
                 DesktopInstances::new(data.clone(), events)
                     .stage()
@@ -163,7 +163,7 @@ impl StagedPack {
 
     pub(super) fn into_minecraft(self) -> Option<StagedMinecraftPack> {
         match self.staging {
-            PackStage::Minecraft(stage) => Some(stage),
+            PackStage::Minecraft(stage) => Some(*stage),
             PackStage::Profile(_) => None,
         }
     }

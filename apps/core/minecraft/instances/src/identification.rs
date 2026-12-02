@@ -92,7 +92,7 @@ fn loader_coordinate(coordinate: &str) -> Option<(Loader, Option<String>)> {
     let (kind, build, base) = match (group, artifact) {
         ("net.fabricmc", "fabric-loader") => (LoaderKind::Fabric, build, None),
         ("org.quiltmc", "quilt-loader") => (LoaderKind::Quilt, build, None),
-        ("net.minecraftforge", "forge") => {
+        ("net.minecraftforge", "forge" | "fmlloader") => {
             let identity = forge_identity(build);
             let forge = identity.map_or(build, |(_, forge)| forge);
             (
@@ -101,7 +101,7 @@ fn loader_coordinate(coordinate: &str) -> Option<(Loader, Option<String>)> {
                 identity.map(|(game, _)| game.to_owned()),
             )
         }
-        ("net.neoforged", "neoforge" | "forge") => {
+        ("net.neoforged", "neoforge" | "forge" | "fmlloader") => {
             (LoaderKind::NeoForge, build, neoforge_game(build))
         }
         _ => return None,

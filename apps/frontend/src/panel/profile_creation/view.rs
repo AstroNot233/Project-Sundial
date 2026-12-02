@@ -46,69 +46,9 @@ impl LoaderCatalog {
 impl Render for ProfileCreation {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let disabled = !self.enabled || self.install_progress.is_some();
-        let has_loader = self.loader_kind(cx).is_some();
-        let name = Input::new(&self.name)
-            .id("new-profile-name")
-            .aria_label(tr(cx, "instances.create.name"))
-            .disabled(disabled);
-        let loader = Select::new(&self.loader)
-            .placeholder(tr(cx, "instances.create.loader.choose"))
-            .accessibility_label(tr(cx, "instances.create.loader"))
-            .disabled(disabled);
         v_flex()
             .gap_2()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_end()
-                    .flex_wrap()
-                    .child(
-                        field("profile-name-label", tr(cx, "instances.create.name"), name).w_40(),
-                    )
-                    .when(self.destination.has_minecraft(), |row| {
-                        row.child(
-                            field(
-                                "profile-destination-label",
-                                tr(cx, "instances.create.destination"),
-                                self.destination.render(disabled, cx),
-                            )
-                            .w_48(),
-                        )
-                    })
-                    .child(
-                        field(
-                            "profile-minecraft-label",
-                            tr(cx, "instances.create.minecraft.label"),
-                            self.minecraft_input(disabled, cx),
-                        )
-                        .w_48(),
-                    )
-                    .child(
-                        field(
-                            "profile-loader-label",
-                            tr(cx, "instances.create.loader"),
-                            loader,
-                        )
-                        .w_32(),
-                    )
-                    .when(has_loader, |row| {
-                        row.child(
-                            field(
-                                "profile-loader-version-label",
-                                tr(cx, "instances.create.loader.version"),
-                                self.build_input(disabled, cx),
-                            )
-                            .w_48(),
-                        )
-                    })
-                    .child(
-                        Button::new("new-profile-create")
-                            .label(tr(cx, "instances.create.submit"))
-                            .primary()
-                            .disabled(disabled || self.profile(cx).is_none())
-                            .on_click(cx.listener(|form, _, _, cx| form.submit(cx))),
-                    ),
-            )
+            .child(self.creation_fields(disabled, cx))
             .when(!self.manual, |column| {
                 column.child(self.catalog_feedback(cx))
             })
@@ -122,6 +62,70 @@ impl Render for ProfileCreation {
 }
 
 impl ProfileCreation {
+    fn creation_fields(
+        &self,
+        disabled: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let has_loader = self.loader_kind(cx).is_some();
+        let name = Input::new(&self.name)
+            .id("new-profile-name")
+            .aria_label(tr(cx, "instances.create.name"))
+            .disabled(disabled);
+        let loader = Select::new(&self.loader)
+            .placeholder(tr(cx, "instances.create.loader.choose"))
+            .accessibility_label(tr(cx, "instances.create.loader"))
+            .disabled(disabled);
+        h_flex()
+            .gap_3()
+            .items_end()
+            .flex_wrap()
+            .child(field("profile-name-label", tr(cx, "instances.create.name"), name).w_40())
+            .when(self.destination.has_minecraft(), |row| {
+                row.child(
+                    field(
+                        "profile-destination-label",
+                        tr(cx, "instances.create.destination"),
+                        self.destination.render(disabled, cx),
+                    )
+                    .w_48(),
+                )
+            })
+            .child(
+                field(
+                    "profile-minecraft-label",
+                    tr(cx, "instances.create.minecraft.label"),
+                    self.minecraft_input(disabled, cx),
+                )
+                .w_48(),
+            )
+            .child(
+                field(
+                    "profile-loader-label",
+                    tr(cx, "instances.create.loader"),
+                    loader,
+                )
+                .w_32(),
+            )
+            .when(has_loader, |row| {
+                row.child(
+                    field(
+                        "profile-loader-version-label",
+                        tr(cx, "instances.create.loader.version"),
+                        self.build_input(disabled, cx),
+                    )
+                    .w_48(),
+                )
+            })
+            .child(
+                Button::new("new-profile-create")
+                    .label(tr(cx, "instances.create.submit"))
+                    .primary()
+                    .disabled(disabled || self.profile(cx).is_none())
+                    .on_click(cx.listener(|form, _, _, cx| form.submit(cx))),
+            )
+    }
+
     fn version_mode_button(&self, disabled: bool, cx: &mut Context<'_, Self>) -> Button {
         let label = if self.manual {
             tr(cx, "instances.create.browse")

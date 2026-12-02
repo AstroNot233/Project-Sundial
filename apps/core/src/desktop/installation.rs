@@ -27,6 +27,7 @@ use super::{
 pub mod catalog;
 mod minecraft;
 mod observe;
+pub mod registrations;
 
 pub use axlauncher_worker::Cancellation as InstallCancellation;
 pub use minecraft::{MinecraftPackSource, StagedMinecraftPack};

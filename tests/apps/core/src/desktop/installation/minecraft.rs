@@ -6,7 +6,8 @@ use std::fs;
 use axlauncher_storage::VersionPath;
 
 use super::*;
-use crate::desktop::instance_model::{InstanceRoot, discover_root, registrations::RootSettings};
+use crate::desktop::installation::registrations::RootSettings;
+use crate::desktop::instance_model::{InstanceRoot, discover_root};
 
 #[test]
 fn native_pack_publishes_overrides_and_game_files_together_or_drops_the_stage() {
@@ -57,25 +58,34 @@ fn native_pack_publishes_overrides_and_game_files_together_or_drops_the_stage() 
             .target
             .publish(&data, "1.20.1", false, &InstallCancellation::default());
         if valid {
-            let published = result.unwrap();
-            assert_eq!(published, tree.versions().join(name));
-            assert_eq!(
-                fs::read(
-                    ManagedFile::InstanceMods
-                        .path(&published)
-                        .join("bundled.jar")
-                )
-                .unwrap(),
-                b"bundled"
-            );
-            assert!(tree.version_path(name, VersionPath::Document).is_file());
-            let instance = discover_root(&data, &registered).instances.remove(0);
-            assert_eq!(instance.location().working_directory(), published);
-            assert!(instance.content_instance().unwrap().is_modpack());
+            assert_published(&data, &registered, &tree, name, result.unwrap());
         } else {
             assert!(result.is_err());
             assert!(!tree.versions().join(name).exists());
         }
         assert!(!stage.exists());
     }
+}
+
+fn assert_published(
+    data: &DataDir,
+    root: &InstanceRoot,
+    tree: &GameDir,
+    name: &str,
+    published: PathBuf,
+) {
+    assert_eq!(published, tree.versions().join(name));
+    assert_eq!(
+        fs::read(
+            ManagedFile::InstanceMods
+                .path(&published)
+                .join("bundled.jar")
+        )
+        .unwrap(),
+        b"bundled"
+    );
+    assert!(tree.version_path(name, VersionPath::Document).is_file());
+    let instance = discover_root(data, root).instances.remove(0);
+    assert_eq!(instance.location().working_directory(), published);
+    assert!(instance.content_instance().unwrap().is_modpack());
 }

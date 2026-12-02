@@ -61,6 +61,11 @@ mod memory;
 pub use axlauncher_storage_layout::processor_marker;
 pub use memory::PhysicalMemory;
 
+/// The physical filesystem path in the ordinary spelling accepted by Java.
+pub fn canonical_game_path(path: &Path) -> io::Result<PathBuf> {
+    dunce::canonicalize(path)
+}
+
 /// Replaces `path` with `bytes` by writing a sibling temporary file and renaming
 /// it over the target.
 ///

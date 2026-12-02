@@ -24,6 +24,7 @@
 //! stateless against disk, so a failed install can be resumed.
 
 use std::ffi::OsString;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
@@ -142,14 +143,21 @@ async fn execute(
         .args(&step.args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|source| ProcessorError::Spawn {
             program: java.to_path_buf(),
             source,
         })?;
 
+    let diagnostics = child
+        .stderr
+        .take()
+        .map(|stderr| std::thread::spawn(move || read_diagnostics(stderr)));
     let status = wait(&mut child, cancel).await;
+    let diagnostics = diagnostics
+        .and_then(|thread| thread.join().ok())
+        .unwrap_or_default();
     if !cancel.is_pending() {
         Err(ProcessorError::Cancelled)
     } else if status.success() {
@@ -158,8 +166,20 @@ async fn execute(
         Err(ProcessorError::Failed {
             coordinate: step.main_class.clone(),
             code: status.code(),
+            diagnostics,
         })
     }
+}
+
+fn read_diagnostics(mut stderr: impl Read) -> String {
+    const MAX_ERROR_BYTES: usize = 4096;
+    let mut buffer = [0; MAX_ERROR_BYTES];
+    let mut bytes = Vec::new();
+    while let Ok(count @ 1..) = stderr.read(&mut buffer) {
+        let retained = count.min(MAX_ERROR_BYTES - bytes.len());
+        bytes.extend_from_slice(&buffer[..retained]);
+    }
+    String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
 async fn wait(child: &mut Child, cancel: &Cancellation) -> ExitStatus {

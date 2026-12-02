@@ -63,13 +63,7 @@ impl<'a> InstallerCache<'a> {
     ) -> Result<Option<LoaderProfile>, String> {
         for installer in candidates {
             let file = std::path::Path::new(&installer.path);
-            if !file
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)))
-            {
-                return Err("Invalid local installer path.".into());
-            }
-            let path = self.0.libraries().join(file);
+            let path = installer_path(self.0, file)?;
             let bytes = match fs::read(&path) {
                 Ok(bytes) => bytes,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -82,6 +76,16 @@ impl<'a> InstallerCache<'a> {
         }
         Ok(None)
     }
+}
+
+fn installer_path(game: &GameDir, file: &Path) -> Result<PathBuf, String> {
+    if file
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return Ok(game.libraries().join(file));
+    }
+    Err("Invalid local installer path.".into())
 }
 
 fn apply_recipe(version: &mut Version, recipe: &[u8]) -> serde_json::Result<()> {
@@ -102,15 +106,17 @@ fn verify_outputs(game: &GameDir, base: &str, version: &Version) -> Result<(), P
     use std::fmt::Write as _;
     let files = ProcessorFiles::new(game, version, base, None);
     let mut missing = String::new();
-    for processor in version
+    let outputs = version
         .processors
         .iter()
         .filter(|processor| ProcessorFiles::applies(processor))
-    {
-        for output in files.outputs(processor)? {
-            if let Err(error) = output.verify() {
-                writeln!(&mut missing, "{error}").expect("write to a string");
-            }
+        .map(|processor| files.outputs(processor));
+    for batch in outputs {
+        for error in batch?
+            .into_iter()
+            .filter_map(|output| output.verify().err())
+        {
+            writeln!(&mut missing, "{error}").expect("write to a string");
         }
     }
     if missing.is_empty() {
@@ -195,6 +201,8 @@ pub enum ProcessorError {
         coordinate: String,
         /// The exit code, when the tool returned one.
         code: Option<i32>,
+        /// The first few kilobytes written by the tool to standard error.
+        diagnostics: String,
     },
     /// The tool could not be started.
     Spawn {
@@ -220,10 +228,11 @@ impl std::fmt::Display for ProcessorError {
             Self::ToolUnreadable { path, reason } => {
                 write!(formatter, "cannot read {}: {reason}", path.display())
             }
-            Self::Failed { coordinate, code } => match code {
-                Some(code) => write!(formatter, "processor {coordinate} exited with {code}"),
-                None => write!(formatter, "processor {coordinate} was terminated"),
-            },
+            Self::Failed {
+                coordinate,
+                code,
+                diagnostics,
+            } => describe_failure(formatter, coordinate, *code, diagnostics),
             Self::Spawn { program, source } => {
                 write!(formatter, "cannot start {}: {source}", program.display())
             }
@@ -232,6 +241,22 @@ impl std::fmt::Display for ProcessorError {
             Self::Output { path, reason } => write!(formatter, "{}: {reason}", path.display()),
         }
     }
+}
+
+fn describe_failure(
+    formatter: &mut std::fmt::Formatter<'_>,
+    coordinate: &str,
+    code: Option<i32>,
+    diagnostics: &str,
+) -> std::fmt::Result {
+    match code {
+        Some(code) => write!(formatter, "processor {coordinate} exited with {code}")?,
+        None => write!(formatter, "processor {coordinate} was terminated")?,
+    }
+    if !diagnostics.is_empty() {
+        write!(formatter, "\n{diagnostics}")?;
+    }
+    Ok(())
 }
 
 impl std::error::Error for ProcessorError {

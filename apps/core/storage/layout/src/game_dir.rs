@@ -139,14 +139,10 @@ impl GameDir {
         match path {
             AssetPath::Index(id) => self.assets.join("indexes").join(format!("{id}.json")),
             AssetPath::Virtual(id) => self.assets.join("virtual").join(id),
-            AssetPath::Resources(game_directory) => {
-                let directory = if self.is_minecraft() {
-                    game_directory
-                } else {
-                    self.root()
-                };
-                directory.join("resources")
+            AssetPath::Resources(game_directory) if self.is_minecraft() => {
+                game_directory.join("resources")
             }
+            AssetPath::Resources(_) => self.root.join("resources"),
         }
     }
 

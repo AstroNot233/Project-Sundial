@@ -137,13 +137,7 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
                 | "axlauncher_modpack"
         ),
         "axlauncher_modpack" => provider_contract(dependency),
-        "axlauncher_minecraft_instances" => matches!(
-            dependency,
-            "axlauncher_domain"
-                | "axlauncher_launch"
-                | "axlauncher_mc_version"
-                | "axlauncher_storage"
-        ),
+        "axlauncher_minecraft_instances" => minecraft_instances_edge(dependency),
         "axlauncher_mmc_convert" => matches!(
             dependency,
             "axlauncher_core"
@@ -156,6 +150,13 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         | "axlauncher_platform_macos" => dependency == "axlauncher_frontend",
         _ => implementation_edge(owner, dependency),
     }
+}
+
+fn minecraft_instances_edge(dependency: &str) -> bool {
+    matches!(
+        dependency,
+        "axlauncher_domain" | "axlauncher_launch" | "axlauncher_mc_version" | "axlauncher_storage"
+    )
 }
 
 fn implementation_edge(owner: &str, dependency: &str) -> bool {

@@ -148,8 +148,8 @@ fn assert_ignores_deliveries(
 
 #[test]
 fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection() {
-    use axlauncher_core::desktop::instance_model::registrations::RootSettings;
-    use axlauncher_core::storage::{GameDir, GameLayout, VersionPath};
+    use axlauncher_core::desktop::installation::registrations::RootSettings;
+    use axlauncher_core::storage::{GameDir, GameLayout, VersionPath, canonical_game_path};
 
     let fixture = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(fixture.path().join("data")).unwrap();
@@ -169,7 +169,7 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
         let document = tree.version_path(name, VersionPath::Document);
         std::fs::create_dir_all(document.parent().unwrap()).unwrap();
         std::fs::write(&document, format!(r#"{{"id":"{name}"}}"#)).unwrap();
-        document.parent().unwrap().canonicalize().unwrap()
+        canonical_game_path(document.parent().unwrap()).unwrap()
     };
     let left = put(&first, "same");
     let right = put(&second, "same");
@@ -260,9 +260,7 @@ fn a_folder_move_keeps_the_selected_row_when_a_sibling_shares_its_uuid() {
                 view.instances.selected().unwrap().location().directory(),
                 duplicate
             );
-            view.select_moved(InstanceId::from_profile(copied.id()), |path| {
-                path == destination
-            });
+            select_moved(view, InstanceId::from_profile(copied.id()), &destination);
             assert_eq!(
                 view.instances.selected().unwrap().location().directory(),
                 destination
@@ -271,4 +269,8 @@ fn a_folder_move_keeps_the_selected_row_when_a_sibling_shares_its_uuid() {
     });
     cx.run_until_parked();
     cx.quit();
+}
+
+fn select_moved(view: &mut RootView, id: Option<InstanceId>, destination: &std::path::Path) {
+    view.select_moved(id, |path| path == destination);
 }

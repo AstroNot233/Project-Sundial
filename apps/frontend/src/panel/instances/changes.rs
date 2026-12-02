@@ -43,18 +43,28 @@ impl RootView {
         for root in roots {
             let scope = root.scope(&paths, &self.events);
             active.insert(scope);
-            if self
-                .instance_subscriptions
-                .get(&scope)
-                .is_some_and(|binding| binding.root == root)
-            {
-                continue;
-            }
-            let binding = self.subscribe_instances(root, scope, &paths, cx);
-            self.instance_subscriptions.insert(scope, binding);
+            self.bind_instance_root(root, scope, &paths, cx);
         }
         self.instance_subscriptions
             .retain(|scope, _| active.contains(scope));
+    }
+
+    fn bind_instance_root(
+        &mut self,
+        root: InstanceRoot,
+        scope: EventScope,
+        paths: &DataDir,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self
+            .instance_subscriptions
+            .get(&scope)
+            .is_some_and(|binding| binding.root == root)
+        {
+            return;
+        }
+        let binding = self.subscribe_instances(root, scope, paths, cx);
+        self.instance_subscriptions.insert(scope, binding);
     }
 
     fn subscribe_instances(
@@ -106,20 +116,29 @@ impl RootView {
             }
             _ => {
                 self.project_root_commit(&root, commit, selection, select_created);
-                if matches!(
-                    commit.change(),
-                    InstanceChange::Renamed {
-                        folder: Some(_),
-                        ..
-                    }
-                ) && matches!(root, InstanceRoot::Minecraft(_))
-                {
-                    self.java.update(cx, |panel, cx| panel.refresh(cx));
-                }
+                self.refresh_java_after_rename(&root, commit.change(), cx);
                 self.defer_content_index(cx);
             }
         }
         cx.notify();
+    }
+
+    fn refresh_java_after_rename(
+        &self,
+        root: &InstanceRoot,
+        change: InstanceChange,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if matches!(
+            change,
+            InstanceChange::Renamed {
+                folder: Some(_),
+                ..
+            }
+        ) && matches!(root, InstanceRoot::Minecraft(_))
+        {
+            self.java.update(cx, |panel, cx| panel.refresh(cx));
+        }
     }
 
     fn project_java_commit(&mut self, commit: InstanceCommit) {

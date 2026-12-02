@@ -15,7 +15,9 @@ in `state` for Java preferences.
 | --- | --- | --- |
 | Launcher application data | `AXLauncher` under the system user data directory | `DataDir::path(DataPath::Root)` |
 | Shared content metadata cache | `data/content.db` under the application data directory | `DataDir::path(DataPath::ContentIndex)` |
-| Instance content replacement | `.axl-staging` in the instance and `<old name>.axl-old` beside the old mod | `ManagedFile::InstanceContentStaging` and `ManagedFile::ReplacedContent` |
+| Axolotl instance content | `.axlcache` and `.axl-staging` in the instance | `ManagedFile::InstanceContentCache` and `ManagedFile::InstanceContentStaging` |
+| Minecraft instance content | `.axolotl/content-cache` and `.axolotl/content-staging` under the physical game directory | `minecraft_instances::ContentLocation` using `ManagedFile::MinecraftContentCache` and `ManagedFile::MinecraftContentStaging` |
+| Content replacement backup | `<old name>.axl-old` beside the old mod | `ManagedFile::ReplacedContent` |
 | Content project icons | An index-specific directory under `content-icon` in the launcher cache | `DataDir::path(DataPath::ContentIcons)`, `ManagedFile::ContentIconIndex` and `ManagedFile::ContentIcon` |
 | Launcher cache | `AXLauncher` under the system cache directory | `DataDir::path(DataPath::Cache)` |
 | Launcher logs | `logs` under the application data directory | `DataDir::path(DataPath::Logs)` |
@@ -70,6 +72,9 @@ native ID cannot claim an already-bound installation namespace.
   to `GameDir::new()` with `GameLayout::Axolotl`, which keeps archives in its
   Maven tree. Use `GameLayout::Minecraft` and the launcher cache for a
   registered Minecraft tree. Use `GameDir::natives()` for extraction paths.
+- Resolve physical Minecraft registration paths through
+  `storage::canonical_game_path`. Where Windows can represent the path in
+  ordinary drive-letter form, use that form for game and installer classpaths.
 - Use `GameDir::version_path` and `GameDir::asset_path` for version and index
   locations. Pass a `GameDir` to the version reader so it resolves both the
   requested document and its ancestors in the same tree. Use
@@ -87,6 +92,10 @@ native ID cannot claim an already-bound installation namespace.
   instance directory in a `.profile-lock-*` file beside the instance. Keep
   lock files in place so concurrent writers to a restored instance acquire the
   same lock.
+- Use `ContentWriterLock` for content writes. In a Minecraft root the lock
+  lives under the root's `.axolotl/locks/` and is keyed by the physical game
+  directory. The launch holds shared game-use access for the same directory
+  until the child exits. A moved version folder carries no open lock file.
 - Create disposable scratch space through storage. Keep atomic writes,
   download staging, and profile publication beside the destination when they
   rely on a rename. The application scratch root is not a substitute for

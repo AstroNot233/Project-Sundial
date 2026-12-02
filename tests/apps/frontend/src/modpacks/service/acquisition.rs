@@ -54,7 +54,7 @@ fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
 #[test]
 fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
     use axlauncher_core::desktop::installation::MinecraftPackSource;
-    use axlauncher_core::desktop::instance_model::registrations::RootSettings;
+    use axlauncher_core::desktop::installation::registrations::RootSettings;
     use axlauncher_core::storage::{GameDir, GameLayout};
 
     let temp = tempfile::tempdir().unwrap();

@@ -178,14 +178,7 @@ impl ModpackImport {
                 invalid_name.as_ref(),
                 cx,
             ))
-            .when(self.destination.has_minecraft(), |column| {
-                column.child(
-                    v_flex()
-                        .gap_1()
-                        .child(Label::new(tr(cx, "instances.create.destination")).text_sm())
-                        .child(self.destination.render(locked || !self.enabled, cx)),
-                )
-            })
+            .children(self.pack_destination(locked, cx))
             .when(!pack.optional_files().is_empty(), |column| {
                 column.child(self.render_modpack_options(preview, locked, cx))
             })
@@ -210,6 +203,16 @@ impl ModpackImport {
                 cx,
             ))
             .into_any_element()
+    }
+
+    fn pack_destination(&self, locked: bool, cx: &App) -> Option<AnyElement> {
+        self.destination.has_minecraft().then(|| {
+            v_flex()
+                .gap_1()
+                .child(Label::new(tr(cx, "instances.create.destination")).text_sm())
+                .child(self.destination.render(locked || !self.enabled, cx))
+                .into_any_element()
+        })
     }
 
     fn render_modpack_options(

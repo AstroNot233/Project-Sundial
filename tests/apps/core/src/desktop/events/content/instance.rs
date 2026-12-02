@@ -8,7 +8,8 @@ use axlauncher_state::profile::{ContentFileStamp, ContentRemoval, ContentReplace
 use axlauncher_storage::{GameAccess, GameDir, GameLayout, VersionPath};
 
 use super::*;
-use crate::desktop::instance_model::{InstanceRoot, discover_root, registrations::RootSettings};
+use crate::desktop::installation::registrations::RootSettings;
+use crate::desktop::instance_model::{InstanceRoot, discover_root};
 
 struct Minecraft {
     _temp: tempfile::TempDir,

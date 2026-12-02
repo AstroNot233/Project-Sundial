@@ -87,13 +87,7 @@ impl RootView {
         let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(&loaded, window, cx);
-        let (theme, game_language) = loaded
-            .settings
-            .as_ref()
-            .map_or((ThemeChoice::default(), ""), |settings| {
-                (settings.theme(), settings.default_game_language())
-            });
-        let game_language = Self::new_game_language_field(game_language, window, cx);
+        let (theme, game_language) = settings_appearance(loaded.settings.as_ref());
         let modpack = Self::new_modpack_import(&loaded, window, cx);
         let download_debug =
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
@@ -107,6 +101,7 @@ impl RootView {
             sidebar_collapsed: false,
             events,
             discover: cx.new(|cx| Discover::new(loaded.paths.clone(), window, cx)),
+            game_language: Self::new_game_language_field(game_language, window, cx),
             paths: loaded.paths,
             notice: loaded.notice,
             settings: loaded.settings,
@@ -131,7 +126,6 @@ impl RootView {
             memory_edits: memory_edits::MemoryEdits::default(),
             installations: HashMap::new(),
             launches: HashMap::new(),
-            game_language,
             environment_feedback: environment::EnvironmentFeedback::default(),
             language_picker: Self::new_language_picker(window, cx),
             activity: activity::ActivityLog::new(),
@@ -384,12 +378,7 @@ impl RootView {
             .map(|settings| settings.launcher_language())
             .unwrap_or_default();
         self.set_settings(loaded.settings, cx);
-        self.modpack.update(cx, |view, cx| {
-            view.configure_roots(self.settings.as_ref(), window, cx)
-        });
-        self.profile_creation.update(cx, |form, cx| {
-            form.configure_roots(self.settings.as_ref(), window, cx)
-        });
+        self.configure_instance_destinations(window, cx);
         self.bind_instance_events(cx);
         self.apply_launcher_language(language, window, cx);
         self.accounts.update(cx, |accounts, cx| {
@@ -428,6 +417,15 @@ impl RootView {
             .update(cx, |state, cx| state.set_value(root_text, window, cx));
         self.refresh_workspace_input(window, cx);
         palette_for(self.theme).apply(cx);
+    }
+
+    fn configure_instance_destinations(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.modpack.update(cx, |view, cx| {
+            view.configure_roots(self.settings.as_ref(), window, cx)
+        });
+        self.profile_creation.update(cx, |form, cx| {
+            form.configure_roots(self.settings.as_ref(), window, cx)
+        });
     }
 
     fn modpack_event(
@@ -490,4 +488,10 @@ impl RootView {
     fn fallen_proxy(&self) -> Option<ServiceHost> {
         fallen_proxy(self.settings.as_ref())
     }
+}
+
+fn settings_appearance(settings: Option<&SettingsData>) -> (ThemeChoice, &str) {
+    settings.map_or((ThemeChoice::default(), ""), |settings| {
+        (settings.theme(), settings.default_game_language())
+    })
 }

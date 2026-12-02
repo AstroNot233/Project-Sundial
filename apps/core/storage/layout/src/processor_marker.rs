@@ -1,6 +1,6 @@
 use std::fs::{self, File};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{GameDir, GameLayout, VersionPath};
 
@@ -31,15 +31,7 @@ impl ProcessorMarker {
     pub fn begin(&self) -> io::Result<()> {
         let directory = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         if self.minecraft {
-            match fs::create_dir(directory) {
-                Err(error)
-                    if error.kind() == io::ErrorKind::AlreadyExists
-                        && directory.symlink_metadata()?.is_dir() =>
-                {
-                    ()
-                }
-                result => result?,
-            }
+            ensure_marker_directory(directory)?;
         }
         match File::create_new(&self.path) {
             Ok(file) => file.sync_all()?,
@@ -53,5 +45,17 @@ impl ProcessorMarker {
 
     pub fn complete(&self) -> io::Result<()> {
         fs::remove_file(&self.path)
+    }
+}
+
+fn ensure_marker_directory(directory: &Path) -> io::Result<()> {
+    match fs::create_dir(directory) {
+        Err(error)
+            if error.kind() == io::ErrorKind::AlreadyExists
+                && directory.symlink_metadata()?.is_dir() =>
+        {
+            Ok(())
+        }
+        result => result,
     }
 }

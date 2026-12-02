@@ -7,7 +7,9 @@ use std::path::Path;
 
 use axlauncher_core::desktop::launching::DEFAULT_GAME_LANGUAGE;
 use axlauncher_core::domain::normalize_game_language;
-use axlauncher_core::state::{SettingsChange, SettingsOrigin, ThemeChoice, update_settings};
+use axlauncher_core::state::{
+    SettingsChange, SettingsData, SettingsOrigin, ThemeChoice, update_settings,
+};
 use axlauncher_core::storage::{DataDir, DataPath, Directory, Document};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -309,9 +311,7 @@ impl RootView {
                 .map(SettingsChange::DefaultGameLanguage),
         ];
         let saved = update_settings(paths.path(DataPath::Root), |data| {
-            changes.into_iter().flatten().for_each(|change| {
-                data.apply_change(change);
-            });
+            apply_changes(data, changes);
             Ok(())
         });
         match saved {
@@ -347,5 +347,11 @@ impl RootView {
         palette_for(self.theme).apply(cx);
         self.environment_feedback.clear();
         cx.notify();
+    }
+}
+
+fn apply_changes(settings: &mut SettingsData, changes: [Option<SettingsChange>; 2]) {
+    for change in changes.into_iter().flatten() {
+        settings.apply_change(change);
     }
 }

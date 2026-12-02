@@ -155,11 +155,7 @@ impl LaunchJob {
         axlauncher_minecraft_instances::check_writable_tree(&self.request.game_root)
             .map_err(|error| LaunchFailure::Failed(error.to_string()))?;
         let game = &self.request.game_root;
-        let lock = |access| {
-            game.lock(access).map_err(|error| {
-                LaunchFailure::Failed(format!("Cannot reserve this Minecraft version: {error}"))
-            })
-        };
+        let lock = |access| game.lock(access).map_err(version_lock_error);
         Ok(Some([
             lock(GameAccess::PlayVersion(self.version_id()))?,
             lock(GameAccess::PlayContent(self.instance_directory()))?,
@@ -247,6 +243,10 @@ impl LaunchJob {
                 LaunchFailure::NeedsInstall(format!("Install game files to continue. {error}"))
             })
     }
+}
+
+fn version_lock_error(error: axlauncher_storage::LockError) -> LaunchFailure {
+    LaunchFailure::Failed(format!("Cannot reserve this Minecraft version: {error}"))
 }
 
 /// A reserved launch whose scope and terminal identity are known before it starts.

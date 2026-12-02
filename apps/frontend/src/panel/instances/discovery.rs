@@ -108,18 +108,21 @@ impl InstancesState {
     }
 
     fn restore(&mut self, previous: Option<(InstanceId, PathBuf)>) {
-        let next = previous.as_ref().and_then(|(id, directory)| {
-            let mut same = self.entries().filter(|entry| entry.id() == *id);
-            let first = same.next()?;
-            if first.location().directory() == directory || same.next().is_none() {
-                return Some(first);
-            }
-            self.entries()
-                .find(|entry| entry.id() == *id && entry.location().directory() == directory)
-        });
+        let next = previous
+            .as_ref()
+            .and_then(|(id, directory)| self.match_previous(*id, directory));
         let selection = next
             .or_else(|| self.entries().next())
             .map(|entry| entry.location().directory().to_path_buf());
         self.selected = selection;
+    }
+
+    fn match_previous(&self, id: InstanceId, directory: &Path) -> Option<&Instance> {
+        let mut same = self.entries().filter(|entry| entry.id() == id);
+        let first = same.next()?;
+        if first.location().directory() == directory || same.next().is_none() {
+            return Some(first);
+        }
+        self.find(directory).filter(|entry| entry.id() == id)
     }
 }

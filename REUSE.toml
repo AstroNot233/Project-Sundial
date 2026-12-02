@@ -5,11 +5,6 @@
 
 version = 1
 
-[[annotations]]
-path = "tests/tests/axolotl_layout_snapshot/**"
-SPDX-FileCopyrightText = "2026 Axolotl Team"
-SPDX-License-Identifier = "GPL-3.0-only"
-
 # The root README contains only the project title.
 [[annotations]]
 path = "README.md"

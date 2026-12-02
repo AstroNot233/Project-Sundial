@@ -180,19 +180,7 @@ impl PendingInstall {
             return self.pending(None);
         }
         let root_data_packs = self.pack.has_root_data_packs();
-        let installed = (|| {
-            let target = InstallTarget::for_game(&self.game)
-                .ok_or("No supported installer for this game.")?;
-            let request = InstallRequest::new(&self.data, target, options, &self.events)
-                .map_err(|error| error.to_string())?;
-            let stage = self
-                .pack
-                .into_minecraft()
-                .ok_or("Expected a Minecraft pack stage.")?;
-            stage.install(request, |progress| {
-                report(ProgressUpdate::Game(GameState::Preparing(progress)))
-            })
-        })();
+        let installed = self.install_minecraft(options, &report);
         match installed {
             Ok(_) => {
                 report(ProgressUpdate::Game(GameState::Ready));
@@ -203,6 +191,24 @@ impl PendingInstall {
                 Outcome::Failed(error)
             }
         }
+    }
+
+    fn install_minecraft(
+        self,
+        options: DownloadOptions,
+        report: &impl Fn(ProgressUpdate),
+    ) -> Result<PathBuf, String> {
+        let target =
+            InstallTarget::for_game(&self.game).ok_or("No supported installer for this game.")?;
+        let request = InstallRequest::new(&self.data, target, options, &self.events)
+            .map_err(|error| error.to_string())?;
+        let stage = self
+            .pack
+            .into_minecraft()
+            .ok_or("Expected a Minecraft pack stage.")?;
+        stage.install(request, |progress| {
+            report(ProgressUpdate::Game(GameState::Preparing(progress)))
+        })
     }
 
     fn publish(mut self: Box<Self>, folder: &ProfileFolderName, version: String) -> Outcome {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::fs;
+use axlauncher_storage::canonical_game_path;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ pub fn validate_root<'root>(
     workspace: &'root Path,
     registered: impl IntoIterator<Item = &'root Path>,
 ) -> io::Result<PathBuf> {
-    let candidate = fs::canonicalize(candidate)?;
+    let candidate = canonical_game_path(candidate)?;
     if !candidate.is_dir() {
         return Err(root_error(&candidate, "Expected a directory"));
     }
@@ -54,7 +54,7 @@ fn resolve_ancestors(path: &Path) -> io::Result<PathBuf> {
     let mut path = std::path::absolute(path)?;
     let mut missing = Vec::new();
     loop {
-        match fs::canonicalize(&path) {
+        match canonical_game_path(&path) {
             Ok(mut canonical) => {
                 canonical.extend(missing.into_iter().rev());
                 return Ok(canonical);

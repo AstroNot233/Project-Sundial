@@ -54,20 +54,23 @@ fn flat_arguments(documents: [&Map<String, Value>; 2]) -> Option<String> {
     match arguments {
         [None, None] => None,
         [Some(only), None] | [None, Some(only)] => Some(only.to_owned()),
-        [Some(base), Some(loader)] => {
-            let mut seen = HashSet::new();
-            let mut combined = String::new();
-            for argument in [base, loader].into_iter().flat_map(legacy_arguments) {
-                if seen.insert(argument.clone()) {
-                    if !combined.is_empty() {
-                        combined.push(' ');
-                    }
-                    combined.push_str(&argument);
-                }
-            }
-            Some(combined)
-        }
+        [Some(base), Some(loader)] => Some(merge_flat_arguments(base, loader)),
     }
+}
+
+fn merge_flat_arguments(base: &str, loader: &str) -> String {
+    let mut seen = HashSet::new();
+    let mut combined = String::new();
+    for argument in [base, loader].into_iter().flat_map(legacy_arguments) {
+        if !seen.insert(argument.clone()) {
+            continue;
+        }
+        if !combined.is_empty() {
+            combined.push(' ');
+        }
+        combined.push_str(&argument);
+    }
+    combined
 }
 
 fn legacy_arguments(input: &str) -> impl Iterator<Item = String> + '_ {

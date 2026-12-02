@@ -438,12 +438,11 @@ impl RootView {
         let Some(entry) = self.instances.find(directory) else {
             return;
         };
-        if let Some(profile) = entry.profile() {
-            if let Some(game) = profile.game().cloned() {
-                self.install_game(directory, &game, cx);
-            }
-        } else {
-            self.repair_instance(directory, cx);
+        let Some(profile) = entry.profile() else {
+            return self.repair_instance(directory, cx);
+        };
+        if let Some(game) = profile.game().cloned() {
+            self.install_game(directory, &game, cx);
         }
     }
 

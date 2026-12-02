@@ -40,11 +40,7 @@ impl ContentTasks {
             .get(directory)
             .and_then(|projects| projects.get(project_ref))
         {
-            return if active.scope == scope {
-                Ok(active.ticket)
-            } else {
-                Err(RefreshError::Busy)
-            };
+            return active.ticket_for(scope);
         }
         if state.full() {
             return Err(RefreshError::Busy);
@@ -113,6 +109,14 @@ impl ContentTasks {
         } else {
             outcome
         });
+    }
+}
+
+impl ActiveProject {
+    fn ticket_for(&self, scope: EventScope) -> Result<RefreshTicket, RefreshError> {
+        (self.scope == scope)
+            .then_some(self.ticket)
+            .ok_or(RefreshError::Busy)
     }
 }
 

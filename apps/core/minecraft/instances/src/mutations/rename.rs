@@ -48,25 +48,27 @@ pub(super) fn rename(
             completed.push((source, target));
         }
         move_entry(directory, &destination)?;
-        if let Some((target, bytes)) = document {
-            if let Err(error) = replace_document(&target, &bytes) {
-                return Err(match move_entry(&destination, directory) {
-                    Ok(()) => error,
-                    Err(rollback) => combined(error, rollback),
-                });
-            }
+        if let Some((target, bytes)) = document
+            && let Err(error) = replace_document(&target, &bytes)
+        {
+            return Err(restore_entry(&destination, directory, error));
         }
         Ok(())
     })();
     if let Err(mut error) = result {
         for (source, target) in completed.into_iter().rev() {
-            if let Err(rollback) = move_entry(target, source) {
-                error = combined(error, rollback);
-            }
+            error = restore_entry(target, source, error);
         }
         return Err(error);
     }
     Ok(destination)
+}
+
+fn restore_entry(from: &Path, to: &Path, error: io::Error) -> io::Error {
+    match move_entry(from, to) {
+        Ok(()) => error,
+        Err(rollback) => combined(error, rollback),
+    }
 }
 
 fn edited_document(
