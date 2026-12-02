@@ -198,7 +198,7 @@ impl RootView {
                     return view.update(cx, |view, cx| {
                         view.finish_installation(
                             &paths,
-                            (&directory, &key),
+                            (&directory, &game_root, &key),
                             is_loader,
                             terminal.payload(),
                             cx,
@@ -238,7 +238,7 @@ impl RootView {
     fn finish_installation(
         &mut self,
         paths: &DataDir,
-        (directory, key): (&Path, &str),
+        (directory, game_root, key): (&Path, &Path, &str),
         recorded_profile: bool,
         terminal: &InstallTerminal,
         cx: &mut Context<'_, Self>,
@@ -273,7 +273,7 @@ impl RootView {
         if recorded_profile && self.refresh_installed(current.as_ref(), paths, directory) {
             self.invalidate_inspection();
         }
-        self.set_installation(paths.game().root(), key, installation, cx);
+        self.set_installation(game_root, key, installation, cx);
     }
 
     fn installation(&self, root: &Path, version: &str) -> Option<&Installation> {

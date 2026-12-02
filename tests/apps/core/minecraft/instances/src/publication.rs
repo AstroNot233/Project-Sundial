@@ -41,7 +41,7 @@ fn publication_keeps_vanilla_bytes_for_an_unchanged_release_name() {
     let _lock = game.lock(GameAccess::Install).unwrap();
     let staged = stage(&game, BASE, None);
     let held = staged.staging().to_owned();
-    assert!(crate::discover(&game).unwrap().is_empty());
+    assert!(crate::discover(&game).unwrap().into_parts().0.is_empty());
     let final_dir = staged.publish(BASE).unwrap();
     assert_eq!(final_dir, game.versions().join(BASE));
     assert_eq!(

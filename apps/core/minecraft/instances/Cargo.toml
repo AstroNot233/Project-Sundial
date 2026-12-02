@@ -10,9 +10,6 @@ description = "Native Minecraft instance discovery and documents"
 repository.workspace = true
 license.workspace = true
 
-[package.metadata.cargo-shear]
-ignored = ["tempfile", "zip"]
-
 [dependencies]
 axlauncher_domain.workspace = true
 axlauncher_launch.workspace = true

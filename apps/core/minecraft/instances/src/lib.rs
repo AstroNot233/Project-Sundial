@@ -12,7 +12,7 @@ mod root;
 mod sidecar;
 
 pub use content::ContentLocation;
-pub use discovery::{Instance, discover};
+pub use discovery::{Discovery, Instance, discover};
 pub use identification::{Game, Loader, LoaderKind};
 pub use mutations::{FolderEdits, record_playtime};
 pub use publication::{StagedInstance, check_writable_tree};

@@ -116,14 +116,14 @@ impl RootView {
             }
             _ => {
                 self.project_root_commit(&root, commit, selection, select_created);
-                self.refresh_java_after_rename(&root, commit.change(), cx);
+                self.refresh_java_after_folder_change(&root, commit.change(), cx);
                 self.defer_content_index(cx);
             }
         }
         cx.notify();
     }
 
-    fn refresh_java_after_rename(
+    fn refresh_java_after_folder_change(
         &self,
         root: &InstanceRoot,
         change: InstanceChange,
@@ -134,7 +134,7 @@ impl RootView {
             InstanceChange::Renamed {
                 folder: Some(_),
                 ..
-            }
+            } | InstanceChange::Removed(_)
         ) && matches!(root, InstanceRoot::Minecraft(_))
         {
             self.java.update(cx, |panel, cx| panel.refresh(cx));

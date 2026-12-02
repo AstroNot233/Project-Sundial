@@ -57,24 +57,61 @@ impl Instance {
     }
 }
 
-/// A read-only scan of a Minecraft root. An unavailable root stays an error.
-pub fn discover(game: &GameDir) -> io::Result<Vec<Instance>> {
-    let tree = version_tree(game)?;
-    let mut instances = Vec::new();
-    for entry in tree.into_iter().flatten() {
-        let entry = entry?;
-        if !is_real_directory(&entry.metadata()?) {
-            continue;
-        }
-        let Ok(folder) = entry.file_name().into_string() else {
-            continue;
-        };
-        if let Some(instance) = read_instance(game, folder, entry.path()) {
-            instances.push(instance);
+/// Instances and entry-level errors from reading one root.
+#[derive(Debug, Default)]
+pub struct Discovery {
+    instances: Vec<Instance>,
+    issues: Vec<String>,
+}
+
+impl Discovery {
+    pub fn into_parts(self) -> (Vec<Instance>, Vec<String>) {
+        (self.instances, self.issues)
+    }
+
+    fn record_issue(&mut self, path: &Path, error: io::Error) {
+        if error.kind() != io::ErrorKind::NotFound {
+            self.issues
+                .push(format!("Cannot read {}: {error}", path.display()));
         }
     }
-    instances.sort_by(|left, right| left.folder.cmp(&right.folder));
-    Ok(instances)
+}
+
+/// A read-only scan of a Minecraft root. An unavailable root stays an error.
+pub fn discover(game: &GameDir) -> io::Result<Discovery> {
+    let tree = version_tree(game)?;
+    Ok(scan_entries(game, tree.into_iter().flatten()))
+}
+
+fn scan_entries(
+    game: &GameDir,
+    entries: impl IntoIterator<Item = io::Result<fs::DirEntry>>,
+) -> Discovery {
+    let mut scan = Discovery::default();
+    for entry in entries {
+        let Ok(entry) = entry.map_err(|error| scan.record_issue(game.versions(), error)) else {
+            continue;
+        };
+        let path = entry.path();
+        match read_entry(game, &path) {
+            Ok(Some(instance)) => scan.instances.push(instance),
+            Ok(None) => (),
+            Err(error) => scan.record_issue(&path, error),
+        }
+    }
+    scan.instances
+        .sort_by(|left, right| left.folder.cmp(&right.folder));
+    scan
+}
+
+fn read_entry(game: &GameDir, path: &Path) -> io::Result<Option<Instance>> {
+    if !is_real_directory(&path.symlink_metadata()?) {
+        return Ok(None);
+    }
+    let Some(folder) = path.file_name().and_then(|name| name.to_str()) else {
+        return Ok(None);
+    };
+    Ok(read_instance(game, folder.to_owned(), path.to_owned()))
 }
 
 fn version_tree(game: &GameDir) -> io::Result<Option<fs::ReadDir>> {

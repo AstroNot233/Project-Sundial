@@ -137,9 +137,11 @@ impl RootView {
         paths: DataDir,
         outcome: Result<Option<PathBuf>, String>,
     ) {
-        let _ = view.update_in(cx, |view, window, cx| {
+        if let Err(error) = view.update_in(cx, |view, window, cx| {
             view.finish_root_choice(paths.path(DataPath::Root), outcome, window, cx)
-        });
+        }) {
+            tracing::debug!(%error, "Could not apply the Minecraft root picker result");
+        }
     }
 
     fn finish_root_choice(
@@ -169,9 +171,11 @@ impl RootView {
         root: PathBuf,
         result: Result<SettingsData, SettingsError>,
     ) {
-        let _ = view.update_in(cx, |view, window, cx| {
+        if let Err(error) = view.update_in(cx, |view, window, cx| {
             view.finish_root_edit(&root, result, window, cx)
-        });
+        }) {
+            tracing::warn!(%error, "Could not report the Minecraft root edit result");
+        }
     }
 
     fn finish_root_edit(

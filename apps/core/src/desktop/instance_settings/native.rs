@@ -197,9 +197,45 @@ impl Target {
         let commits = instances
             .begin_change(CommitSelection::MayChange)
             .map_err(EditError::Admission)?;
-        let removed = self.edits()?.remove().map_err(EditError::Native)?;
+        let edits = self.edits()?;
+        let removed = self.remove_with_preference(data.path(DataPath::Root), &edits)?;
         commits.publish(Some(self.event_id()), InstanceChange::Removed(removed));
         Ok(removed)
+    }
+
+    fn remove_with_preference(
+        &self,
+        data_root: &Path,
+        edits: &FolderEdits<'_>,
+    ) -> Result<FolderRemoval, EditError> {
+        let saved = state::javas::load(data_root).map_err(EditError::Java)?;
+        if saved
+            .minecraft_preference(self.root, &self.folder)
+            .is_none()
+        {
+            return edits.remove().map_err(EditError::Native);
+        }
+        let previous = state::javas::update(data_root, |saved| {
+            let previous = saved
+                .minecraft_preference(self.root, &self.folder)
+                .map(Path::to_owned);
+            saved.set_minecraft_preference(self.root, &self.folder, None);
+            previous
+        })
+        .map_err(EditError::Java)?;
+        let error = match edits.remove() {
+            Ok(removed) => return Ok(removed),
+            Err(error) => error,
+        };
+        let restored = state::javas::update(data_root, |saved| {
+            saved.set_minecraft_preference(self.root, &self.folder, previous);
+        });
+        Err(EditError::Native(match restored {
+            Ok(()) => error,
+            Err(rollback) => io::Error::other(format!(
+                "{error} Could not restore the Java preference: {rollback}"
+            )),
+        }))
     }
 
     fn edits(&self) -> Result<FolderEdits<'_>, EditError> {

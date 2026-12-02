@@ -358,11 +358,9 @@ pub fn discover_root(data: &DataDir, root: &InstanceRoot) -> InstanceDiscovery {
                 },
             );
             match minecraft::discover(&tree) {
-                Ok(rows) => {
-                    let issues = rows
-                        .iter()
-                        .flat_map(|entry| entry.issues().iter().cloned())
-                        .collect();
+                Ok(discovery) => {
+                    let (rows, mut issues) = discovery.into_parts();
+                    issues.extend(rows.iter().flat_map(|entry| entry.issues().iter().cloned()));
                     let instances = rows
                         .into_iter()
                         .map(|entry| Instance::minecraft(root, &tree, entry))

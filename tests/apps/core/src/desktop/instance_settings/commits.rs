@@ -201,6 +201,78 @@ fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
     );
 }
 
+#[test]
+fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
+    use crate::desktop::installation::registrations::RootSettings;
+    use crate::desktop::instance_model::{InstanceRoot, discover_root};
+    use axlauncher_storage::{GameDir, GameLayout, VersionPath};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
+    let directory = temp.path().join("minecraft");
+    std::fs::create_dir(&directory).unwrap();
+    let settings = RootSettings::new(&data).register(&directory).unwrap();
+    let root = settings.minecraft_roots().next().unwrap();
+    let game = GameDir::new(
+        root.path(),
+        GameLayout::Minecraft {
+            launcher_cache: data.path(DataPath::Cache).to_owned(),
+        },
+    );
+    for (name, json) in [
+        ("base", r#"{"id":"base"}"#),
+        ("dependent", r#"{"id":"dependent","inheritsFrom":"base"}"#),
+    ] {
+        write_version(&game, name, json);
+    }
+    let java_path = temp.path().join("java");
+    let data_root = data.path(DataPath::Root);
+    state::javas::update(data_root, |saved| {
+        for folder in ["base", "dependent"] {
+            saved.set_minecraft_preference(root.id(), folder, Some(java_path.clone()));
+        }
+    })
+    .unwrap();
+    let entry = discover_root(&data, &InstanceRoot::Minecraft(root.clone()))
+        .instances
+        .remove(0);
+    let target = InstanceTarget::from_instance(&entry, &data).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    assert!(
+        target
+            .delete(&data, &events)
+            .unwrap_err()
+            .contains("references")
+    );
+    assert_eq!(
+        state::javas::load(data_root)
+            .unwrap()
+            .minecraft_preference(root.id(), "base"),
+        Some(java_path.as_path())
+    );
+
+    std::fs::write(
+        game.version_path("dependent", VersionPath::Document),
+        br#"{"id":"dependent"}"#,
+    )
+    .unwrap();
+    target.delete(&data, &events).unwrap();
+    assert!(!entry.location().directory().exists());
+    let saved = state::javas::load(data_root).unwrap();
+    assert_eq!(saved.minecraft_preference(root.id(), "base"), None);
+    assert_eq!(
+        saved.minecraft_preference(root.id(), "dependent"),
+        Some(java_path.as_path())
+    );
+}
+
+fn write_version(game: &axlauncher_storage::GameDir, name: &str, json: &str) {
+    let document = game.version_path(name, axlauncher_storage::VersionPath::Document);
+    std::fs::create_dir_all(document.parent().unwrap()).unwrap();
+    std::fs::write(document, json).unwrap();
+}
+
 fn concurrent_rename(
     instances: &DesktopInstances,
     data: &DataDir,
