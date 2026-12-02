@@ -13,13 +13,20 @@ use axlauncher_event::{
 };
 use axlauncher_observability::{Metrics, metric};
 use axlauncher_spi::{Event, Telemetry};
-use axlauncher_telemetry::LoggingTelemetry;
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc;
 
 use super::observability::{DiagnosticSignal, Instrumentation};
 use super::{DesktopEvents, InstrumentationEvent, workers};
 use crate::WorkerImages;
+
+struct LoggingTelemetry;
+
+impl Telemetry for LoggingTelemetry {
+    fn record(&self, event: Event) {
+        tracing::info!(target: "axlauncher::telemetry", event = %event.name, "telemetry");
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {

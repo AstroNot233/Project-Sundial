@@ -15,7 +15,6 @@ license.workspace = true
 ignored = ["axlauncher_modpack", "tempfile", "zip"]
 
 [dependencies]
-axlauncher_content = { workspace = true }
 axlauncher_content_catalog = { workspace = true }
 axlauncher_content_index = { workspace = true }
 axlauncher_domain = { workspace = true }
@@ -31,12 +30,9 @@ axlauncher_mod_metadata = { workspace = true }
 axlauncher_network = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 axlauncher_observability = { workspace = true }
-axlauncher_resources = { workspace = true }
-axlauncher_scheduler = { workspace = true }
 axlauncher_spi = { workspace = true }
 axlauncher_state = { workspace = true }
 axlauncher_storage = { workspace = true }
-axlauncher_telemetry = { workspace = true }
 axlauncher_worker = { workspace = true }
 futures = { workspace = true }
 thiserror = { workspace = true }

@@ -66,7 +66,7 @@ allowlist and routing table are:
 
 | Module | Targets |
 | --- | --- |
-| `app` | `axlauncher_core`, `axlauncher_domain`, `axlauncher_spi`, `axlauncher_observability`, `axlauncher_telemetry`, `axlauncher_scheduler`, platform crates, `axlauncher_mmc_convert`, and the fallback for third-party or unknown targets |
+| `app` | `axlauncher_core`, `axlauncher_domain`, `axlauncher_spi`, `axlauncher_observability`, platform crates, `axlauncher_mmc_convert`, and the fallback for third-party or unknown targets |
 | `ui` | `axlauncher_ui`, `axlauncher_frontend`, `axlauncher_content_render` |
 | `event` | `axlauncher_event` |
 | `storage` | `axlauncher_storage`, `axlauncher_storage_layout`, `axlauncher_state` |
@@ -76,7 +76,7 @@ allowlist and routing table are:
 | `launch` | `axlauncher_launch` |
 | `java` | `axlauncher_java_discovery` |
 | `settings` | `axlauncher_instance_settings` |
-| `content` | `axlauncher_content`, `axlauncher_content_catalog`, `axlauncher_mod_metadata`, `axlauncher_resources`, `axlauncher_modrinth` |
+| `content` | `axlauncher_content_catalog`, `axlauncher_content_index`, `axlauncher_instance_content`, `axlauncher_mod_metadata`, `axlauncher_modrinth` |
 | `network` | `axlauncher_network`, `axlauncher_network_spi` |
 | `worker` | `axlauncher_worker` |
 
