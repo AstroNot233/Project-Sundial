@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -25,6 +25,30 @@ const UNWRAP = ".unwrap()";
 const BASELINE = "tests/ci-ratchet.toml";
 const SOURCE = "apps/example/src/lib.rs";
 const TWO_UNWRAPS = 2;
+
+void test("the ratchet refuses a symlinked baseline", (context) => {
+  const root = createRepository({ ...baseFiles(), [SOURCE]: sourceWithUnwraps(1) });
+  const target = "tests/baseline-target.toml";
+  try {
+    const original = readFixture(root, BASELINE);
+    writeFixture(root, target, original);
+    rmSync(join(root, BASELINE));
+    try {
+      symlinkSync(join(root, target), join(root, BASELINE), "file");
+    } catch (error) {
+      context.skip(`symlinks unavailable: ${String(error)}`);
+      return;
+    }
+    for (const options of [["check"], ["update", "--allow-debt"]]) {
+      const result = runRatchet(root, options);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /refusing to read non-regular file tests\/ci-ratchet\.toml/);
+    }
+    assert.equal(readFixture(root, target), original);
+  } finally {
+    removeRepository(root);
+  }
+});
 
 function sourceWithUnwraps(count: number): string {
   const lines = ["pub fn example() {"];

@@ -8,8 +8,8 @@
 // change, so `ratchet:check` never lets a stale number linger.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { isBaselineCurrent, parseBaseline, rewriteBaseline } from "./ratchet-baseline.ts";
 import type { Baseline } from "./ratchet-baseline.ts";
@@ -100,11 +100,6 @@ function parseUpdateOptions(args: readonly string[]): UpdateOptions {
   return { dryRun, allowDebt };
 }
 
-function loadBaseline(root: string): Baseline {
-  const text = readFileSync(join(root, BASELINE_PATH), "utf8");
-  return parseBaseline(text);
-}
-
 function validateSchemaVersion(baseline: Baseline): void {
   if (baseline.schemaVersion !== SCHEMA_VERSION) {
     throw new Error(
@@ -147,7 +142,7 @@ function classify(
 }
 
 function evaluate(snapshot: RepositorySnapshot): MetricResult[] {
-  const baseline = loadBaseline(snapshot.root);
+  const baseline = parseBaseline(snapshot.readText(BASELINE_PATH));
   validateSchemaVersion(baseline);
   validateCounterVersion(baseline);
   validateMetricKeys(baseline);
@@ -215,7 +210,8 @@ function failureText(rows: readonly MetricResult[]): string {
       continue;
     }
     if (isFloorMetric(row.metric)) {
-      lines.push("Restore the missing tests or get owner approval to lower the floor."); continue;
+      lines.push("Restore the missing tests or get owner approval to lower the floor.");
+      continue;
     }
     if (row.offenders.length === 0) {
       lines.push("Reduce the debt or get owner approval to raise the baseline.");
@@ -293,13 +289,28 @@ function gitHead(root: string): string {
   return revision === "" ? "unknown" : revision;
 }
 
+function writeBaseline(snapshot: RepositorySnapshot, original: string, text: string): void {
+  const path = join(snapshot.root, BASELINE_PATH);
+  const staging = mkdtempSync(join(dirname(path), ".ratchet-"));
+  try {
+    const candidate = join(staging, "baseline.toml");
+    writeFileSync(candidate, text);
+    const current = new RepositorySnapshot(snapshot.root).readText(BASELINE_PATH);
+    if (current !== original) {
+      throw new Error(`${BASELINE_PATH} changed during update; rerun the command`);
+    }
+    renameSync(candidate, path);
+  } finally {
+    rmSync(staging, { recursive: true });
+  }
+}
+
 function update(root: string, options: UpdateOptions): number {
-  const path = join(root, BASELINE_PATH);
-  const text = readFileSync(path, "utf8");
+  const snapshot = new RepositorySnapshot(root);
+  const text = snapshot.readText(BASELINE_PATH);
   const baseline = parseBaseline(text);
   validateSchemaVersion(baseline);
   validateMetricKeys(baseline);
-  const snapshot = new RepositorySnapshot(root);
   const metrics = computeMetrics(snapshot);
   const values = new Map(
     [...metrics].map(([name, value]) => [name, value.actual]),
@@ -345,7 +356,7 @@ function update(root: string, options: UpdateOptions): number {
     );
     return EXIT_OK;
   }
-  writeFileSync(path, rewrite.text);
+  writeBaseline(snapshot, text, rewrite.text);
   process.stdout.write(
     `Updated ${BASELINE_PATH}. Commit the result.\n`,
   );

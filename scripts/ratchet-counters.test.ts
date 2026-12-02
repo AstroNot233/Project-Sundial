@@ -67,7 +67,7 @@ void test("code-only counters ignore comments and strings", () => {
     "tests/tests/filesystem_paths/rules.rs":
       'const EXCEPTIONS: &[(&str, &str, &[&str])] = &[\n    // (fake entry)\n    ("a", "b", &[]),\n];\n',
     "tests/tests/unsafe_boundaries.rs":
-      'const EXPORTS: &[(&str, &str)] = &[\n    // (fake entry)\n    ("a.rs", "symbol"),\n];\nconst NATIVE: &str = "native.rs";\nfn permits_containment() { matches!(("a", Some("one"))) }\n',
+      'const EXPORTS: &[(&str, &str)] = &[\n    // (fake entry)\n    ("a.rs", "symbol"),\n];\nconst NATIVE: &str = "native.rs";\nfn permits_containment(&self) -> bool { matches!((self.file, self.function.as_deref()), ("a", Some("one"))) }\n',
   });
   try {
     const metrics = computeMetrics(new RepositorySnapshot(root));
@@ -173,11 +173,12 @@ void test("native loading counts raw string values", () => {
 void test("containment comments and strings do not add allowlist entries", () => {
   const source = [
     'const EXPORTS: &[(&str, &str)] = &[];',
-    "fn permits_containment() {",
+    "fn permits_containment(&self) -> bool {",
     '    // Some("comment")',
     '    let text = "Some(\\"string\\")";',
     '    let local = Some("local");',
-    '    matches!(("a", Some("one")))',
+    '    let unrelated = matches!(local, Some("other"));',
+    '    matches!((self.file, self.function.as_deref()), ("a", Some("one")))',
     "}",
     "",
   ].join("\n");
@@ -300,11 +301,14 @@ void test("tsx closing tags do not hide a later explicit any", () => {
   const root = createRepository({
     ...baseFiles(),
     "scripts/sample.tsx":
-      "const element = <Widget></Widget>; const value: any = input;\n",
+      "const element = <Widget>label: any</Widget>;\nconst value: any = input;\n",
   });
   try {
     const metrics = computeMetrics(new RepositorySnapshot(root));
-    assert.equal(metrics.get("ts_any")?.actual, TS_ANY_ANNOTATIONS);
+    assert.deepEqual(metrics.get("ts_any"), {
+      actual: TS_ANY_ANNOTATIONS,
+      offenders: [{ path: "scripts/sample.tsx", line: 2 }],
+    });
   } finally {
     removeRepository(root);
   }
@@ -314,9 +318,8 @@ void test("wildcard containment arms add an allowlist entry", () => {
   const root = createRepository({
     ...baseFiles(),
     "tests/tests/unsafe_boundaries.rs": [
-      "fn permits_containment() {",
-      '    matches!(("x.rs", Some(_)))',
-      "    matches!((file, function), _)",
+      "fn permits_containment(&self) -> bool {",
+      '    matches!((self.file, self.function.as_deref()), ("x.rs", Some(_)) | _)',
       "}",
       "",
     ].join("\n"),
@@ -327,6 +330,41 @@ void test("wildcard containment arms add an allowlist entry", () => {
       metrics.get("unsafe_allowlist_entries")?.actual,
       TWO_CONTAINMENT_ENTRIES,
     );
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("unsafe policy counts each path and function alternative", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "tests/tests/unsafe_boundaries.rs": [
+      'const NATIVE: &str = "native.rs";',
+      "fn permits_loading(&self) -> bool {",
+      '    self.file == NATIVE && matches!(self.function.as_deref(), Some("invoke" | "load"))',
+      "}",
+      "fn permits_containment(&self) -> bool {",
+      "    matches!((self.file, self.function.as_deref()),",
+      '        ("x.rs" | "y.rs", Some("first" | "second")) |',
+      '        ("z.rs", None) | ("another.rs", function))',
+      "}",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    const nativeLine = 1;
+    const loadingLine = 3;
+    const pairLine = 7;
+    const otherArmsLine = 8;
+    const lines = [
+      nativeLine,
+      loadingLine, loadingLine,
+      pairLine, pairLine, pairLine, pairLine,
+      otherArmsLine, otherArmsLine,
+    ];
+    assert.equal(metrics.get("unsafe_allowlist_entries")?.actual, lines.length);
+    assert.deepEqual(metrics.get("unsafe_allowlist_entries")?.offenders.map(({ line }) => line), lines);
   } finally {
     removeRepository(root);
   }

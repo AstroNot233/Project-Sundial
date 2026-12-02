@@ -26,7 +26,7 @@ const PATH_POLICY_FILE = "tests/tests/filesystem_paths/rules.rs";
 const ROOT_MANIFEST = "Cargo.toml";
 const DENY_FILE = "deny.toml";
 const WORKSPACE_LINTS = "workspace.lints";
-const EXCEPTION_KEY = "ignore|skip-tree|skip|exceptions|allow-git";
+const EXCEPTION_KEY = "ignore|skip-tree|skip|exceptions|allow-git|allow-registry";
 const DENY_KEY_PATTERN = new RegExp(
   String.raw`^\s*(?:"(${EXCEPTION_KEY})"|'(${EXCEPTION_KEY})'|(${EXCEPTION_KEY}))\s*=`,
   "gm",
@@ -43,11 +43,9 @@ const NEXT_TABLE = /^[ \t]*\[/gm;
 const SECTION_HEADER =
   /^\[\[?\s*([^\]\n]+?)\s*\]\]?\s*(?:#.*)?$/;
 const NATIVE_PATTERN = /const\s+NATIVE\s*:\s*&(?:'static\s+)?str\s*=/g;
-const SOME_TOKEN = /\bSome\b/g;
-const MATCHES_MACRO = /\bmatches!\s*/g;
-const QUOTED_IDENTIFIER = /"([A-Za-z_][A-Za-z0-9_]*)"/g;
-const WILDCARD = /(^|[^A-Za-z0-9_$])(_|\.\.\.?)(?![A-Za-z0-9_$])/g;
-const SPACE = " ";
+const CONTAINMENT_PATTERN = /\bmatches!\s*\(\s*\(\s*self\.file\s*,\s*self\.function\.as_deref\(\)\s*,?\s*\)\s*,/g;
+const LOADING_COMPARISON = /\bself\.function\.as_deref\(\)\s*==\s*Some\s*\(/g;
+const LOADING_MATCH = /\bmatches!\s*\(\s*self\.function\.as_deref\(\)\s*,\s*Some\s*\(/g;
 
 interface LocatedBody {
   readonly body: string;
@@ -55,6 +53,7 @@ interface LocatedBody {
 }
 
 function arrayBodyAfter(text: string, name: string): LocatedBody | null {
+  text = stripRust(text);
   const declaration = text.indexOf(`const ${name}`);
   if (declaration === NOT_FOUND) {
     return null;
@@ -95,8 +94,7 @@ function functionBodyAfter(text: string, name: string): LocatedBody | null {
   return { body: text.slice(open + 1, close), offset: open + 1 };
 }
 
-function topLevelTuples(body: string): number[] {
-  const code = stripRust(body);
+function topLevelTuples(code: string): number[] {
   const offsets: number[] = [];
   let depth = 0;
   let cursor = 0;
@@ -132,50 +130,86 @@ function countArrayTuples(text: string, name: string): ArrayTupleCount {
   };
 }
 
-function countContainmentSome(
-  text: string,
-  body: string,
-  code: string,
-  offset: number,
-  from: number,
-  to: number,
-): MetricValue {
-  const offenders: Offender[] = [];
-  let actual = 0;
-  const visible = code.slice(from, to).split("");
-  for (const match of visible.join("").matchAll(SOME_TOKEN)) {
-    const bodyIndex = from + match.index;
-    const open = code.indexOf(OPENING_PAREN, bodyIndex + match[0].length);
-    const close =
-      open === NOT_FOUND
-        ? NOT_FOUND
-        : matchingDelimiter(code, open, OPENING_PAREN, CLOSING_PAREN);
-    if (close === NOT_FOUND) {
-      continue;
+function splitPatterns(code: string, delimiter: string): LocatedBody[] {
+  const parts: LocatedBody[] = [];
+  let start = 0;
+  let cursor = 0;
+  while (cursor < code.length) {
+    const char = code.charAt(cursor);
+    if (char === OPENING_PAREN) {
+      const close = matchingDelimiter(code, cursor, OPENING_PAREN, CLOSING_PAREN);
+      if (close !== NOT_FOUND) {
+        cursor = close + 1;
+        continue;
+      }
     }
-    const names = [
-      ...body.slice(open + 1, close).matchAll(QUOTED_IDENTIFIER),
-    ];
-    actual += Math.max(names.length, 1);
-    offenders.push({
-      path: UNSAFE_FILE,
-      line: lineAt(text, offset + bodyIndex),
-    });
-    for (let index = match.index; index <= close - from; index += 1) {
-      visible[index] = SPACE;
+    if (char === delimiter) {
+      parts.push({ body: code.slice(start, cursor), offset: start });
+      start = cursor + 1;
     }
+    cursor += 1;
   }
-  for (const match of visible.join("").matchAll(WILDCARD)) {
-    actual += 1;
-    offenders.push({
-      path: UNSAFE_FILE,
-      line: lineAt(
-        text,
-        offset + from + match.index + (match[1] ?? "").length,
-      ),
+  parts.push({ body: code.slice(start), offset: start });
+  return parts;
+}
+
+function patternAlternatives(pattern: string): number {
+  return 1 + [...pattern.matchAll(/\|/g)].length;
+}
+
+function containmentAlternatives(arm: string): number {
+  if (!arm.startsWith(OPENING_PAREN) || !arm.endsWith(CLOSING_PAREN)) {
+    return 1;
+  }
+  return splitPatterns(arm.slice(1, arm.length - 1), ",").reduce(
+    (count, field) => count * patternAlternatives(field.body),
+    1,
+  );
+}
+
+function containmentEntries(code: string, text: string): Offender[] {
+  const containment = functionBodyAfter(code, "permits_containment");
+  if (containment === null) {
+    return [];
+  }
+  return [...containment.body.matchAll(CONTAINMENT_PATTERN)].flatMap((match) => {
+    const open = containment.body.indexOf(OPENING_PAREN, match.index);
+    const close = matchingDelimiter(
+      containment.body, open, OPENING_PAREN, CLOSING_PAREN,
+    );
+    const start = match.index + match[0].length;
+    const pattern = containment.body.slice(start, close).trimEnd().replace(/,$/, "");
+    return splitPatterns(pattern, "|").flatMap((part) => {
+      const arm = part.body.trim();
+      if (arm === "") {
+        return [];
+      }
+      const indent = part.body.length - part.body.trimStart().length;
+      const offset = containment.offset + start + part.offset + indent;
+      const evidence = { path: UNSAFE_FILE, line: lineAt(text, offset) };
+      return Array.from({ length: containmentAlternatives(arm) }, () => evidence);
     });
+  });
+}
+
+function loadingEntries(code: string, text: string): Offender[] {
+  const loading = functionBodyAfter(code, "permits_loading");
+  if (loading === null) {
+    return [];
   }
-  return { actual, offenders };
+  const comparisons = [
+    ...loading.body.matchAll(LOADING_COMPARISON),
+    ...loading.body.matchAll(LOADING_MATCH),
+  ];
+  return comparisons.flatMap((match) => {
+    const start = match.index + match[0].length;
+    const close = matchingDelimiter(
+      loading.body, start - 1, OPENING_PAREN, CLOSING_PAREN,
+    );
+    const evidence = { path: UNSAFE_FILE, line: lineAt(text, loading.offset + match.index) };
+    const length = patternAlternatives(loading.body.slice(start, close));
+    return Array.from({ length }, () => evidence);
+  });
 }
 
 /// The permitted unsafe boundaries: exports, native loading and containment.
@@ -186,43 +220,18 @@ export function unsafeAllowlistEntries(
     return EMPTY;
   }
   const text = snapshot.readText(UNSAFE_FILE);
-  const offenders: Offender[] = [];
-  let actual = 0;
   const exports = countArrayTuples(text, "EXPORTS");
-  actual += exports.actual;
-  offenders.push(
-    ...exports.lines.map((line) => ({ path: UNSAFE_FILE, line })),
-  );
   const code = stripRust(text);
-  for (const match of code.matchAll(NATIVE_PATTERN)) {
-    actual += 1;
-    offenders.push({ path: UNSAFE_FILE, line: lineAt(text, match.index) });
-  }
-  const containment = functionBodyAfter(text, "permits_containment");
-  if (containment !== null) {
-    const code = stripRust(containment.body);
-    for (const macro of code.matchAll(MATCHES_MACRO)) {
-      const open = code.indexOf(OPENING_PAREN, macro.index + macro[0].length);
-      if (open === NOT_FOUND) {
-        continue;
-      }
-      const close = matchingDelimiter(code, open, OPENING_PAREN, CLOSING_PAREN);
-      if (close === NOT_FOUND) {
-        continue;
-      }
-      const counted = countContainmentSome(
-        text,
-        containment.body,
-        code,
-        containment.offset,
-        open + 1,
-        close,
-      );
-      actual += counted.actual;
-      offenders.push(...counted.offenders);
-    }
-  }
-  return { actual, offenders };
+  const lines = [
+    ...exports.lines,
+    ...[...code.matchAll(NATIVE_PATTERN)].map((match) => lineAt(text, match.index)),
+  ];
+  const offenders = [
+    ...lines.map((line) => ({ path: UNSAFE_FILE, line })),
+    ...loadingEntries(code, text),
+    ...containmentEntries(code, text),
+  ];
+  return { actual: offenders.length, offenders };
 }
 
 /// The number of filesystem path policy exceptions.

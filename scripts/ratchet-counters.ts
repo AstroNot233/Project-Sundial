@@ -13,7 +13,6 @@ import {
   rustFilesUnder,
 } from "./ratchet-snapshot.ts";
 import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
-import { stripTypeScript } from "./ratchet-typescript.ts";
 import type { MetricValue, Offender } from "./ratchet-types.ts";
 
 const EMPTY: MetricValue = { actual: 0, offenders: [] };
@@ -23,9 +22,6 @@ const COMMENT_PREFIX = "#";
 const SKILLS_PREFIX = ".agents/skills/";
 const LOCKFILES = new Set(["Cargo.lock", "pnpm-lock.yaml"]);
 export const DESLOP_FILE = ".deslop-please.allow";
-export const NODE_TEST_FILE = /^scripts\/[^/]+\.test\.ts$/;
-const TS_ANY_FILE = /\.(?:ts|tsx)$/;
-const TS_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
 
 export const TEST_ATTRIBUTE = "#\\[(?:tokio::|gpui::)?test\\b";
 export const ALLOW_EXPECT = "#\\s*!?\\[[^\\]]*\\b(?:allow|expect)\\s*\\(";
@@ -41,13 +37,6 @@ export const PANIC_CALL = "\\bpanic!\\s*\\(";
 export const TODO_CALL = "\\btodo!\\s*\\(";
 export const UNIMPLEMENTED_CALL = "\\bunimplemented!\\s*\\(";
 export const UNREACHABLE_CALL = "\\bunreachable!\\s*\\(";
-export const NODE_TEST_CALL = "^[ \\t]*(?:void[ \\t]+)?(?:test|it)\\s*\\(";
-export const ESLINT_DISABLE = "eslint" + "-disable(?:-next-line|-line)?";
-export const TS_EXPECT_ERROR = "@" + "ts-" + "expect-error";
-export const TS_IGNORE = "@" + "ts-" + "ignore";
-export const TS_ANY =
-  "(?:\\btype\\s+[A-Za-z_$][A-Za-z0-9_$]*\\s*=\\s*any\\b" +
-  "|(?::|\\bas\\b|\\bsatisfies\\b|\\bextends\\b|[\\[<,|&>])\\s*any\\b)";
 export const DEBT_MARKERS =
   "\\b(?:" +
   ["TO" + "DO", "FIX" + "ME", "HA" + "CK", "X" + "XX"].join("|") +
@@ -165,47 +154,9 @@ export function todoMarkers(snapshot: RepositorySnapshot): MetricValue {
   return { actual: offenders.length, offenders };
 }
 
-export function tsFiles(snapshot: RepositorySnapshot): readonly string[] {
-  return snapshot.files.filter((file) => TS_FILE.test(file));
-}
-
 export function rustTestsUnder(
   snapshot: RepositorySnapshot,
   prefix: string,
 ): MetricValue {
   return scan(snapshot, rustFilesUnder(snapshot, prefix), TEST_ATTRIBUTE, true);
-}
-
-function scanTypeScript(
-  snapshot: RepositorySnapshot,
-  files: readonly string[],
-  source: string,
-  flags = "g",
-): MetricValue {
-  const offenders: Offender[] = [];
-  let actual = 0;
-  for (const file of files) {
-    const text = stripTypeScript(snapshot.readText(file));
-    const lines = findLines(text, source, flags);
-    actual += lines.length;
-    offenders.push(...lines.map((line) => ({ path: file, line })));
-  }
-  return { actual, offenders };
-}
-
-export function nodeTests(snapshot: RepositorySnapshot): MetricValue {
-  return scanTypeScript(
-    snapshot,
-    snapshot.files.filter((name) => NODE_TEST_FILE.test(name)),
-    NODE_TEST_CALL,
-    "gm",
-  );
-}
-
-export function tsAny(snapshot: RepositorySnapshot): MetricValue {
-  return scanTypeScript(
-    snapshot,
-    snapshot.files.filter((name) => TS_ANY_FILE.test(name)),
-    TS_ANY,
-  );
 }

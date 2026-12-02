@@ -39,7 +39,7 @@ const UNSAFE_EXPORT_AND_NATIVE = 2;
 const COMMENTED_ALLOW_ENTRIES = 4;
 const TS_ANY_ANNOTATIONS = 1;
 const TS_ANY_IN_TEMPLATE = 2;
-const SKIP_TREE_AND_GIT_ENTRIES = 4;
+const DENY_EXCEPTION_ENTRIES = 5;
 
 void test("normalises CRLF text and Windows paths", () => {
   assert.equal(normalizeText("first\r\nsecond\r\n"), "first\nsecond\n");
@@ -361,17 +361,17 @@ void test("scalar deny options are not counted as exception arrays", () => {
   }
 });
 
-void test("skip-tree and allow-git exceptions are counted", () => {
+void test("skip-tree, allow-git and allow-registry exceptions are counted", () => {
   const root = createRepository({
     ...baseFiles(),
     "deny.toml":
-      '[bans]\nskip-tree = [{ name = "alpha" }, { name = "beta" }]\n\n[sources]\nallow-git = ["https://example.com/one", "https://example.com/two"]\n',
+      '[bans]\nskip-tree = [{ name = "alpha" }, { name = "beta" }]\n\n[sources]\nallow-git = ["https://example.com/one", "https://example.com/two"]\nallow-registry = ["https://example.com/index"]\n',
   });
   try {
     const metrics = computeMetrics(new RepositorySnapshot(root));
     assert.equal(
       metrics.get("deny_exceptions")?.actual,
-      SKIP_TREE_AND_GIT_ENTRIES,
+      DENY_EXCEPTION_ENTRIES,
     );
   } finally {
     removeRepository(root);

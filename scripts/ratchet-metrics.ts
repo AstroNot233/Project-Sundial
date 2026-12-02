@@ -18,7 +18,6 @@ import { duplicateCrates } from "./ratchet-lockfile.ts";
 import {
   ALLOW_EXPECT,
   DESLOP_FILE,
-  ESLINT_DISABLE,
   EXPECT_ATTRIBUTE,
   EXPECT_CALL,
   FILE_THRESHOLD_400,
@@ -28,8 +27,6 @@ import {
   PANIC_CALL,
   TEST_ATTRIBUTE,
   TODO_CALL,
-  TS_EXPECT_ERROR,
-  TS_IGNORE,
   UNIMPLEMENTED_CALL,
   UNREACHABLE_CALL,
   UNSAFE_ATTRIBUTE,
@@ -41,22 +38,20 @@ import {
   filesAtLeast,
   filesOver,
   nonCommentLines,
-  nodeTests,
   panicFamily,
   productMetric,
   rustTestsUnder,
   scanMetric,
   testRust,
   todoMarkers,
-  tsAny,
-  tsFiles,
 } from "./ratchet-counters.ts";
 import { productionRustFiles } from "./ratchet-snapshot.ts";
 import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
+import { typeScriptMetric } from "./ratchet-typescript.ts";
 import type { Direction, MetricValue } from "./ratchet-types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const COUNTER_VERSION = 7;
+export const COUNTER_VERSION = 8;
 
 export interface MetricDefinition {
   readonly name: string;
@@ -253,25 +248,25 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
     "ts_eslint_disable",
     "ceiling",
     "ESLint disable directives in tracked TypeScript and JavaScript.",
-    scanMetric(tsFiles, ESLINT_DISABLE, false),
+    typeScriptMetric("ts_eslint_disable"),
   ),
   metric(
     "ts_expect_error",
     "ceiling",
     "TypeScript expect-error suppressions in tracked sources.",
-    scanMetric(tsFiles, TS_EXPECT_ERROR, false),
+    typeScriptMetric("ts_expect_error"),
   ),
   metric(
     "ts_ignore",
     "ceiling",
     "TypeScript ignore suppressions in tracked sources.",
-    scanMetric(tsFiles, TS_IGNORE, false),
+    typeScriptMetric("ts_ignore"),
   ),
   metric(
     "ts_any",
     "ceiling",
     "Explicit any uses in tracked TypeScript types and assertions.",
-    tsAny,
+    typeScriptMetric("ts_any"),
   ),
   metric(
     "rust_test_count",
@@ -283,7 +278,7 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
     "node_test_count",
     "floor",
     "Node test declarations in direct `scripts/*.test.ts` files.",
-    nodeTests,
+    typeScriptMetric("node_test_count"),
   ),
   metric(
     "policy_test_count",

@@ -1,316 +1,139 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-// TypeScript comment and literal blanking for code-only test counts.
-//
-// Comment, string, template and regex literal contents are replaced with
-// spaces before counting, while newlines are preserved so match offsets still
-// map to the original source line.
+import ts from "typescript";
+import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
+import type { MetricValue, Offender } from "./ratchet-types.ts";
 
-const BACKSLASH = "\\";
-const BACKTICK = "`";
-const BLOCK_COMMENT_CLOSE = "*/";
-const CLOSING_BRACE = "}";
-const DOUBLE_QUOTE = '"';
-const EMPTY = "";
-const NEWLINE = "\n";
-const NEXT_CHARACTER = 1;
-const NO_MATCH = -1;
-const OPENING_BRACE = "{";
-const OPENING_PAREN = "(";
-const REGEX_CLOSE = "]";
-const REGEX_OPEN = "[";
-const CLOSING_PAREN = ")";
-const REGEX_KEYWORDS = new Set([
-  "await",
-  "case",
-  "delete",
-  "do",
-  "else",
-  "in",
-  "instanceof",
-  "new",
-  "of",
-  "return",
-  "throw",
-  "typeof",
-  "void",
-  "yield",
-]);
-const REGEX_PRECEDERS = new Set([
-  "(",
-  "[",
-  "{",
-  ",",
-  ";",
-  ":",
-  "=",
-  "!",
-  "&",
-  "|",
-  "?",
-  "+",
-  "-",
-  "*",
-  "%",
-  "^",
-  "~",
-  "<",
-  ">",
-]);
-const CONTROL_FLOW_KEYWORDS = new Set(["for", "if", "while", "with"]);
-const LESS_THAN = "<";
-const SINGLE_QUOTE = "'";
-const SLASH = "/";
-const SPACE = " ";
-const STAR = "*";
-const TWO_CHARACTERS = 2;
+const TEST_FILE = /^scripts\/[^/]+\.test\.ts$/;
+const TS_FILE = /\.(?:[cm]?ts|tsx)$/;
+const JS_FILE = /\.(?:[cm]?js|jsx)$/;
+const ESLINT_DISABLE = /^\/[/*]\s*eslint-disable(?:-next-line|-line)?(?=\s|\*\/|$)/;
+const TS_DIRECTIVE = /^[/*]*\s*@ts-(expect-error|ignore)/;
 
-function blank(output: string[], from: number, to: number): void {
-  for (let index = from; index < to; index += 1) {
-    if (output[index] !== NEWLINE) {
-      output[index] = SPACE;
-    }
-  }
-}
+type TypeScriptMetric =
+  | "node_test_count"
+  | "ts_any"
+  | "ts_eslint_disable"
+  | "ts_expect_error"
+  | "ts_ignore";
 
-function quotedEnd(text: string, start: number): number {
-  const quote = text.charAt(start);
-  let cursor = start + NEXT_CHARACTER;
-  while (cursor < text.length) {
-    const char = text.charAt(cursor);
-    if (char === BACKSLASH) {
-      cursor += TWO_CHARACTERS;
-      continue;
-    }
-    if (char === quote) {
-      return cursor + NEXT_CHARACTER;
-    }
-    cursor += NEXT_CHARACTER;
-  }
-  return text.length;
-}
+type Locations = Map<TypeScriptMetric, Offender[]>;
 
-function blockCommentEnd(text: string, start: number): number {
-  const close = text.indexOf(
-    BLOCK_COMMENT_CLOSE,
-    start + TWO_CHARACTERS,
-  );
-  return close === NO_MATCH ? text.length : close + TWO_CHARACTERS;
-}
+const COUNTS = new WeakMap<RepositorySnapshot, Locations>();
 
-function regexCanStart(text: string, start: number): boolean {
-  if (text.charAt(start - NEXT_CHARACTER) === LESS_THAN) {
+function isTestCall(node: ts.Node): node is ts.CallExpression {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) {
     return false;
   }
-  let cursor = start - NEXT_CHARACTER;
-  while (cursor >= 0 && /\s/.test(text.charAt(cursor))) {
-    cursor -= NEXT_CHARACTER;
-  }
-  if (cursor < 0) {
-    return true;
-  }
-  if (
-    text.charAt(cursor) === CLOSING_PAREN &&
-    closesControlFlowCondition(text, cursor)
-  ) {
-    return true;
-  }
-  if (REGEX_PRECEDERS.has(text.charAt(cursor))) {
-    return true;
-  }
-  if (!/[A-Za-z0-9_$]/.test(text.charAt(cursor))) {
-    return false;
-  }
-  const end = cursor + NEXT_CHARACTER;
-  while (cursor >= 0 && /[A-Za-z0-9_$]/.test(text.charAt(cursor))) {
-    cursor -= NEXT_CHARACTER;
-  }
-  return REGEX_KEYWORDS.has(text.slice(cursor + NEXT_CHARACTER, end));
+  return node.expression.text === "test" || node.expression.text === "it";
 }
 
-function closesControlFlowCondition(text: string, closeIndex: number): boolean {
-  let depth = 0;
-  let cursor = closeIndex;
-  while (cursor >= 0) {
-    const char = text.charAt(cursor);
-    if (char === CLOSING_PAREN) {
-      depth += 1;
-    } else if (char === OPENING_PAREN) {
-      depth -= 1;
-      if (depth === 0) {
-        return CONTROL_FLOW_KEYWORDS.has(wordBefore(text, cursor));
+function addLocation(
+  locations: Locations,
+  metric: TypeScriptMetric,
+  source: ts.SourceFile,
+  position: number,
+): void {
+  const { line } = source.getLineAndCharacterOfPosition(position);
+  const offenders = locations.get(metric) ?? [];
+  offenders.push({ path: source.fileName, line: line + 1 });
+  locations.set(metric, offenders);
+}
+
+function scanSyntax(source: ts.SourceFile, locations: Locations): void {
+  const testFile = TEST_FILE.test(source.fileName);
+  const typedFile = TS_FILE.test(source.fileName);
+  function visit(node: ts.Node): void {
+    if (typedFile && node.kind === ts.SyntaxKind.AnyKeyword) {
+      addLocation(locations, "ts_any", source, node.getStart(source));
+    }
+    if (testFile && isTestCall(node)) {
+      addLocation(
+        locations,
+        "node_test_count",
+        source,
+        node.expression.getStart(source),
+      );
+    }
+    node.forEachChild(visit);
+  }
+  visit(source);
+}
+
+function countDirective(
+  source: ts.SourceFile,
+  locations: Locations,
+  range: ts.CommentRange,
+): void {
+  const comment = source.text.slice(range.pos, range.end);
+  if (ESLINT_DISABLE.test(comment)) {
+    addLocation(locations, "ts_eslint_disable", source, range.pos);
+  }
+  // TypeScript recognizes directives on the final line of a block comment.
+  const lastLine = comment.lastIndexOf("\n") + 1;
+  const directive = TS_DIRECTIVE.exec(comment.slice(lastLine));
+  if (directive !== null) {
+    const metric = directive[1] === "ignore" ? "ts_ignore" : "ts_expect_error";
+    addLocation(locations, metric, source, range.pos + lastLine);
+  }
+}
+
+function scanComments(source: ts.SourceFile, locations: Locations): void {
+  const seen = new Set<number>();
+  function visit(node: ts.Node): void {
+    // JSX text and template tokens can contain comment-like text of their own.
+    if (node.kind === ts.SyntaxKind.JsxText || node.kind === ts.SyntaxKind.JSDoc) {
+      return;
+    }
+    const children = node.getChildren(source);
+    if (children.length > 0) {
+      children.forEach(visit);
+      return;
+    }
+    const start = node.getStart(source);
+    const fullStart = node.getFullStart();
+    if (fullStart >= start) {
+      return;
+    }
+    const ranges = [
+      ...(ts.getTrailingCommentRanges(source.text, fullStart) ?? []),
+      ...(ts.getLeadingCommentRanges(source.text, fullStart) ?? []),
+    ];
+    for (const range of ranges) {
+      if (range.end <= start && !seen.has(range.pos)) {
+        seen.add(range.pos);
+        countDirective(source, locations, range);
       }
     }
-    cursor -= NEXT_CHARACTER;
   }
-  return false;
+  visit(source);
 }
 
-function wordBefore(text: string, index: number): string {
-  let cursor = index - NEXT_CHARACTER;
-  while (cursor >= 0 && /\s/.test(text.charAt(cursor))) {
-    cursor -= NEXT_CHARACTER;
+function scanTypeScript(snapshot: RepositorySnapshot): Locations {
+  const locations: Locations = new Map();
+  for (const file of snapshot.files) {
+    if (!TS_FILE.test(file) && !JS_FILE.test(file)) {
+      continue;
+    }
+    const source = ts.createSourceFile(
+      file,
+      snapshot.readText(file),
+      ts.ScriptTarget.Latest,
+    );
+    scanSyntax(source, locations);
+    scanComments(source, locations);
   }
-  const end = cursor + NEXT_CHARACTER;
-  while (cursor >= 0 && /[A-Za-z]/.test(text.charAt(cursor))) {
-    cursor -= NEXT_CHARACTER;
-  }
-  return text.slice(cursor + NEXT_CHARACTER, end);
+  return locations;
 }
 
-function regexEnd(text: string, start: number): number {
-  let inClass = false;
-  let cursor = start + NEXT_CHARACTER;
-  while (cursor < text.length) {
-    const char = text.charAt(cursor);
-    if (char === BACKSLASH) {
-      cursor += TWO_CHARACTERS;
-      continue;
-    }
-    if (char === REGEX_OPEN) {
-      inClass = true;
-    } else if (char === REGEX_CLOSE) {
-      inClass = false;
-    } else if (char === NEWLINE) {
-      return cursor;
-    } else if (char === SLASH && !inClass) {
-      cursor += NEXT_CHARACTER;
-      while (/[A-Za-z]/.test(text.charAt(cursor))) {
-        cursor += NEXT_CHARACTER;
-      }
-      return cursor;
-    }
-    cursor += NEXT_CHARACTER;
-  }
-  return text.length;
-}
-
-function blankLineComment(output: string[], text: string, start: number): number {
-  const newline = text.indexOf(NEWLINE, start);
-  const end = newline === NO_MATCH ? text.length : newline;
-  blank(output, start, end);
-  return end;
-}
-
-function blankBlockComment(output: string[], text: string, start: number): number {
-  const end = blockCommentEnd(text, start);
-  blank(output, start, end);
-  return end;
-}
-
-function blankRegex(output: string[], text: string, start: number): number {
-  const end = regexEnd(text, start);
-  blank(output, start, end);
-  return end;
-}
-
-function blankQuoted(output: string[], text: string, start: number): number {
-  const end = quotedEnd(text, start);
-  blank(output, start, end);
-  return end;
-}
-
-function blankInterpolation(
-  output: string[],
-  text: string,
-  start: number,
-): number {
-  let depth = 1;
-  let cursor = start;
-  while (cursor < text.length) {
-    const char = text.charAt(cursor);
-    const next = text.charAt(cursor + NEXT_CHARACTER);
-    if (char === SLASH && next === SLASH) {
-      cursor = blankLineComment(output, text, cursor);
-      continue;
-    }
-    if (char === SLASH && next === STAR) {
-      cursor = blankBlockComment(output, text, cursor);
-      continue;
-    }
-    if (char === SLASH && regexCanStart(text, cursor)) {
-      cursor = blankRegex(output, text, cursor);
-      continue;
-    }
-    if (char === SINGLE_QUOTE || char === DOUBLE_QUOTE) {
-      cursor = blankQuoted(output, text, cursor);
-      continue;
-    }
-    if (char === BACKTICK) {
-      cursor = blankTemplate(output, text, cursor);
-      continue;
-    }
-    if (char === OPENING_BRACE) {
-      depth += 1;
-    } else if (char === CLOSING_BRACE) {
-      depth -= 1;
-      if (depth === 0) {
-        blank(output, cursor, cursor + NEXT_CHARACTER);
-        return cursor + NEXT_CHARACTER;
-      }
-    }
-    cursor += NEXT_CHARACTER;
-  }
-  return text.length;
-}
-
-function blankTemplate(output: string[], text: string, start: number): number {
-  blank(output, start, start + NEXT_CHARACTER);
-  let cursor = start + NEXT_CHARACTER;
-  let literalStart = cursor;
-  while (cursor < text.length) {
-    const char = text.charAt(cursor);
-    const next = text.charAt(cursor + NEXT_CHARACTER);
-    if (char === BACKSLASH) {
-      cursor += TWO_CHARACTERS;
-      continue;
-    }
-    if (char === BACKTICK) {
-      const end = cursor + NEXT_CHARACTER;
-      blank(output, literalStart, end);
-      return end;
-    }
-    if (char === "$" && next === OPENING_BRACE) {
-      blank(output, literalStart, cursor + TWO_CHARACTERS);
-      cursor = blankInterpolation(output, text, cursor + TWO_CHARACTERS);
-      literalStart = cursor;
-      continue;
-    }
-    cursor += NEXT_CHARACTER;
-  }
-  blank(output, literalStart, text.length);
-  return text.length;
-}
-
-/// Blank comments and string/template literal contents while preserving offsets.
-export function stripTypeScript(text: string): string {
-  const output = text.split(EMPTY);
-  let cursor = 0;
-  while (cursor < text.length) {
-    const char = text.charAt(cursor);
-    const next = text.charAt(cursor + NEXT_CHARACTER);
-    if (char === SLASH && next === SLASH) {
-      cursor = blankLineComment(output, text, cursor);
-      continue;
-    }
-    if (char === SLASH && next === STAR) {
-      cursor = blankBlockComment(output, text, cursor);
-      continue;
-    }
-    if (char === SLASH && regexCanStart(text, cursor)) {
-      cursor = blankRegex(output, text, cursor);
-      continue;
-    }
-    if (char === SINGLE_QUOTE || char === DOUBLE_QUOTE) {
-      cursor = blankQuoted(output, text, cursor);
-      continue;
-    }
-    if (char === BACKTICK) {
-      cursor = blankTemplate(output, text, cursor);
-      continue;
-    }
-    cursor += NEXT_CHARACTER;
-  }
-  return output.join(EMPTY);
+export function typeScriptMetric(
+  metric: TypeScriptMetric,
+): (snapshot: RepositorySnapshot) => MetricValue {
+  return (snapshot) => {
+    const locations = COUNTS.get(snapshot) ?? scanTypeScript(snapshot);
+    COUNTS.set(snapshot, locations);
+    const offenders = locations.get(metric) ?? [];
+    return { actual: offenders.length, offenders };
+  };
 }
