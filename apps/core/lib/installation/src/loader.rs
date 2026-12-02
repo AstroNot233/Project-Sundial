@@ -246,7 +246,7 @@ pub enum LoaderInstallError {
         required: u32,
     },
     /// A processor failed.
-    Processors(crate::processors::ProcessorError),
+    Processors(axlauncher_install::processors::ProcessorError),
     Cancelled,
 }
 

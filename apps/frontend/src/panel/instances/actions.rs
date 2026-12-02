@@ -15,7 +15,7 @@ use axlauncher_core::state::profile::Game;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 
-use crate::installations::{self, InstallObservation, Installation};
+use crate::installations::{self, InstallDestination, InstallObservation, Installation};
 use crate::launches::{self, Launch};
 
 use super::{InstanceOperation, RootView};
@@ -66,16 +66,53 @@ impl RootView {
         if self.install_in_progress(game_root, &key, game) {
             return;
         }
-        let observation = self.observe_installation(directory, game_root, &key);
-        let options = DownloadOptions::from_settings(self.settings.as_ref());
-        let job = match installations::start(
-            paths.clone(),
-            directory.to_owned(),
+        self.start_installation(
+            paths,
+            InstallDestination::Workspace(directory.to_path_buf()),
             target,
-            options,
-            observation,
+            &version,
             cx,
-        ) {
+        );
+    }
+
+    pub(super) fn repair_instance(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
+        if self.instance_files_busy(directory) {
+            return;
+        }
+        let Some((paths, entry)) = self
+            .paths
+            .clone()
+            .zip(self.instances.find(directory).cloned())
+        else {
+            return;
+        };
+        let Some(target) = InstallTarget::for_instance(&entry) else {
+            return;
+        };
+        let label = entry.name().to_owned();
+        self.start_installation(
+            paths,
+            InstallDestination::Minecraft(Box::new(entry)),
+            target,
+            &label,
+            cx,
+        );
+    }
+
+    fn start_installation(
+        &mut self,
+        paths: DataDir,
+        destination: InstallDestination,
+        target: InstallTarget,
+        version: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let directory = destination.directory().to_path_buf();
+        let game_root = destination.tree(&paths).to_path_buf();
+        let key = target.key();
+        let observation = self.observe_installation(&directory, &game_root, &key);
+        let options = DownloadOptions::from_settings(self.settings.as_ref());
+        let job = match installations::start(paths, destination, target, options, observation, cx) {
             Ok(job) => job,
             Err(error) => {
                 self.activity.error(error.to_string());
@@ -89,7 +126,7 @@ impl RootView {
         self.activity
             .info(format!("Installing {version} in {}", game_root.display()));
         self.set_installation(
-            game_root,
+            &game_root,
             &key,
             Installation::Running(InstallState::Preparing),
             cx,
@@ -448,8 +485,8 @@ impl RootView {
         let Some(key) = self
             .instances
             .find(directory)
-            .and_then(|entry| entry.profile()?.game())
-            .and_then(install_key)
+            .and_then(InstallTarget::for_instance)
+            .map(|target| target.key())
         else {
             return;
         };

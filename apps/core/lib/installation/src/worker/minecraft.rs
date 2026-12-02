@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_launch::{SystemJava, Target, Version, chain};
 use axlauncher_spi::{LoaderKind, LoaderRequest, ModLoader};
-use axlauncher_storage::{GameDir, ManagedFile, write_atomic};
+use axlauncher_storage::{
+    GameDir, ManagedFile, VersionPath, processor_marker::ProcessorMarker, write_atomic,
+};
 use axlauncher_worker::installation::{MinecraftInstall, Target as InstallTarget};
 
 use crate::{
@@ -25,10 +27,18 @@ impl Install<'_> {
         java: &SystemJava,
     ) -> Result<String, String> {
         let tree = install.tree(&self.data);
-        let stage = install.staging();
         let name = install.name();
+        axlauncher_install::vanilla::check_id(name)?;
+        if let Some(directory) = install.repair_directory() {
+            return self
+                .repair_minecraft(&tree, name, directory, target, java)
+                .await;
+        }
+        let stage = install
+            .staging()
+            .ok_or("The Minecraft request has no staging directory.")?;
         let parent = ManagedFile::MinecraftStaging.path(tree.root());
-        if axlauncher_install::vanilla::check_id(name).is_err() || stage.parent() != Some(&parent) {
+        if stage.parent() != Some(&parent) {
             return Err("The Minecraft staging directory does not match the target.".into());
         }
         let directory = ManagedFile::MinecraftStagedFolder(name).path(stage);
@@ -39,7 +49,7 @@ impl Install<'_> {
             staged_client: Some(&client),
         };
         let version = self
-            .cancellable(self.prepare_minecraft(&install, placement, target, java))
+            .cancellable(self.prepare_minecraft(stage, name, placement, target, java))
             .await?;
         if version.processors.is_empty() {
             self.ensure_java(target.game_version(), &version, java)
@@ -53,7 +63,8 @@ impl Install<'_> {
 
     async fn prepare_minecraft(
         &self,
-        install: &MinecraftInstall,
+        stage: &Path,
+        name: &str,
         placement: Placement<'_>,
         target: &InstallTarget,
         java: &SystemJava,
@@ -62,43 +73,44 @@ impl Install<'_> {
             .progress(axlauncher_install::prepare::Progress::Version);
         let base = target.game_version();
         let (mut version, document) = vanilla::fetch_version(&self.network, base).await?;
-        write_input(
-            ManagedFile::MinecraftVanillaInput.path(install.staging()),
-            &document,
-        )?;
+        write_input(ManagedFile::MinecraftVanillaInput.path(stage), &document)?;
         if let Some((kind, build)) = target.loader() {
             let profile = self
-                .minecraft_loader(placement.tree, kind, base, build, java)
+                .minecraft_loader(placement.tree, kind, base, build, java, false)
                 .await?;
             let document = loader::axolotl_document(&profile).map_err(|error| error.to_string())?;
             let installed: Version =
                 serde_json::from_slice(&document).map_err(|error| error.to_string())?;
-            loader::write_embedded(
-                placement.tree,
-                loader::embedded_paths(&profile).map_err(|error| error.to_string())?,
-            )
-            .map_err(|error| error.to_string())?;
+            write_loader_files(placement.tree, &profile)?;
             write_input(
-                ManagedFile::MinecraftLoaderInput.path(install.staging()),
+                ManagedFile::MinecraftLoaderInput.path(stage),
                 &profile.document,
             )?;
             version = chain::merge(version, installed);
         }
-        version.id = install.name().to_owned();
-        version.jar = Some(install.name().to_owned());
+        version.id = name.to_owned();
+        version.jar = Some(name.to_owned());
+        self.prepare_version(placement, &version).await?;
+        Ok(version)
+    }
+
+    async fn prepare_version(
+        &self,
+        placement: Placement<'_>,
+        version: &Version,
+    ) -> Result<(), String> {
         let prepared = prepare_reporting(
             &self.network,
             &self.relay,
             placement,
-            &version,
+            version,
             &Target::host(),
             self.concurrency,
             |progress| self.relay.progress(progress),
         )
         .await
         .map_err(|error| error.to_string())?;
-        ensure_complete(&prepared)?;
-        Ok(version)
+        ensure_complete(&prepared)
     }
 
     async fn minecraft_loader(
@@ -108,11 +120,23 @@ impl Install<'_> {
         base: &str,
         build: Option<&str>,
         java: &SystemJava,
+        cached: bool,
     ) -> Result<axlauncher_spi::LoaderProfile, String> {
         self.relay
             .progress(axlauncher_install::prepare::Progress::Loader);
         let provider = axlauncher_loader::provider(self.network.clone(), kind)
             .map_err(|error| error.to_string())?;
+        if cached && let Some(build) = build {
+            let installers = axlauncher_loader::installer_candidates(kind, base, build);
+            match axlauncher_install::processors::InstallerCache::new(tree).load(
+                base,
+                &provider,
+                &installers,
+            ) {
+                Ok(Some(profile)) => return Ok(profile),
+                Ok(None) | Err(_) => (),
+            }
+        }
         let request = LoaderRequest {
             game_version: base.to_owned(),
             loader_version: build.map(str::to_owned),
@@ -168,12 +192,86 @@ impl Install<'_> {
         )
         .await
         .map_err(|error| {
-            if matches!(error, processors::ProcessorError::Cancelled) {
+            if matches!(
+                error,
+                axlauncher_install::processors::ProcessorError::Cancelled
+            ) {
                 self.relay.cancelled();
             }
             error.to_string()
         })
     }
+}
+
+impl Install<'_> {
+    async fn repair_minecraft(
+        &self,
+        tree: &GameDir,
+        name: &str,
+        directory: &Path,
+        target: &InstallTarget,
+        java: &SystemJava,
+    ) -> Result<String, String> {
+        let document = tree.version_path(name, VersionPath::Document);
+        if directory != tree.root() && document.parent() != Some(directory) {
+            return Err("The repair directory does not belong to this Minecraft version.".into());
+        }
+        let placement = Placement {
+            tree,
+            directory,
+            staged_client: None,
+        };
+        let version = self
+            .cancellable(self.prepare_repair(name, placement, target, java))
+            .await?;
+        let marker = ProcessorMarker::for_version(tree, name);
+        if !version.processors.is_empty() {
+            marker.begin().map_err(|error| error.to_string())?;
+            let client = tree.version_path(version.jar_id(), VersionPath::ClientJar);
+            self.minecraft_processors(tree, target.game_version(), &version, &client, java)
+                .await?;
+        }
+        axlauncher_install::prepare::check_local_files(tree, directory, &version, &Target::host())?;
+        if !version.processors.is_empty() {
+            marker.complete().map_err(|error| error.to_string())?;
+        }
+        Ok(name.to_owned())
+    }
+
+    async fn prepare_repair(
+        &self,
+        name: &str,
+        placement: Placement<'_>,
+        target: &InstallTarget,
+        java: &SystemJava,
+    ) -> Result<Version, String> {
+        let tree = placement.tree;
+        let mut version = chain::load_resolved(tree, name).map_err(|error| error.to_string())?;
+        if let Some((kind, build)) = target.loader()
+            && matches!(kind, LoaderKind::Forge | LoaderKind::NeoForge)
+        {
+            let profile = self
+                .minecraft_loader(tree, kind, target.game_version(), build, java, true)
+                .await?;
+            let bytes = loader::axolotl_document(&profile).map_err(|error| error.to_string())?;
+            let installer: Version =
+                serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            write_loader_files(tree, &profile)?;
+            version.processors = installer.processors;
+            version.data.extend(installer.data);
+            version.libraries.extend(installer.libraries);
+        }
+        self.prepare_version(placement, &version).await?;
+        Ok(version)
+    }
+}
+
+fn write_loader_files(
+    tree: &GameDir,
+    profile: &axlauncher_spi::LoaderProfile,
+) -> Result<(), String> {
+    let files = loader::embedded_paths(profile).map_err(|error| error.to_string())?;
+    loader::write_embedded(tree, files).map_err(|error| error.to_string())
 }
 
 fn write_input(path: PathBuf, document: &[u8]) -> Result<(), String> {

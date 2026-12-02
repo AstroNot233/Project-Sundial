@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
 use axlauncher_install::prepare::Progress;
-use axlauncher_minecraft_instances::StagedInstance;
+use axlauncher_minecraft_instances::{StagedInstance, check_writable_tree};
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
 use axlauncher_state::{MinecraftRoot, load_settings};
-use axlauncher_storage::{DataDir, DataPath, GameDir, GameLayout, ManagedFile};
+use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir, GameLayout, ManagedFile};
 use axlauncher_worker::installation as worker;
 use uuid::Uuid;
 
@@ -34,11 +34,25 @@ pub use observe::{
 };
 
 /// What a profile asks to install, independent of the version ID produced by a loader.
-pub struct InstallTarget(worker::Target);
+pub struct InstallTarget(worker::Target, Option<String>);
 
 impl InstallTarget {
     pub fn for_instance(instance: &Instance) -> Option<Self> {
-        Self::for_game(instance.profile()?.game()?)
+        if let Some(profile) = instance.profile() {
+            return Self::for_game(profile.game()?);
+        }
+        let game = instance.game()?;
+        let base = game.base().or_else(|| game.version())?;
+        let loader = game.loader().and_then(|loader| {
+            let kind = LoaderKind::parse(loader.kind())?;
+            let build = loader.build()?.to_owned();
+            (game.base().is_some() && matches!(kind, LoaderKind::Forge | LoaderKind::NeoForge))
+                .then_some((kind, Some(build)))
+        });
+        Some(Self(
+            worker::Target::new(base.to_owned(), loader),
+            Some(instance.name().to_owned()),
+        ))
     }
 
     /// Shared installations exclude isolated runtimes and unsupported loaders.
@@ -48,7 +62,7 @@ impl InstallTarget {
         }
         let game_version = game.minecraft.clone();
         if game.is_vanilla() {
-            return Some(Self(worker::Target::new(game_version, None)));
+            return Some(Self(worker::Target::new(game_version, None), None));
         }
         let loader = game.loader.as_ref()?;
         let kind = LoaderKind::parse(&loader.kind)?;
@@ -61,14 +75,17 @@ impl InstallTarget {
             .map(str::trim)
             .filter(|version| !version.is_empty())
             .map(str::to_owned);
-        Some(Self(worker::Target::new(
-            game_version,
-            Some((kind, version)),
-        )))
+        Some(Self(
+            worker::Target::new(game_version, Some((kind, version))),
+            None,
+        ))
     }
 
     /// A loader slot follows the requested game, loader kind and selected build.
     pub fn key(&self) -> String {
+        if let Some(folder) = &self.1 {
+            return format!("minecraft-instance:{folder}");
+        }
         let minecraft = self.0.game_version();
         let Some((kind, build)) = self.0.loader() else {
             return minecraft.to_owned();
@@ -157,7 +174,7 @@ impl InstallRequest {
         self.run(
             InstallPurpose::Profile,
             |_| {},
-            std::convert::identity,
+            Ok,
             |installed| finish_profile(directory, is_loader, installed),
         )
     }
@@ -167,7 +184,7 @@ impl InstallRequest {
         self.run(
             InstallPurpose::GamePreparation,
             report,
-            std::convert::identity,
+            Ok,
             std::convert::identity,
         )
     }
@@ -213,7 +230,12 @@ impl InstallRequest {
         self.with_instance(Some(instance)).run(
             InstallPurpose::NewInstance,
             report,
-            |command| command.with_minecraft(&tree, staging, name.to_owned(), Arc::clone(&lock)),
+            |command| {
+                Ok(command.with_minecraft(
+                    worker::MinecraftInstall::staged(&tree, name.to_owned(), staging),
+                    Arc::clone(&lock),
+                ))
+            },
             |installed| {
                 installed?;
                 if loader_expected
@@ -236,11 +258,26 @@ impl InstallRequest {
         )
     }
 
+    /// Restores files in the instance's registered root from its installed version.
+    pub fn repair_minecraft(
+        self,
+        instance: &Instance,
+        report: impl FnMut(Progress),
+    ) -> Result<(), String> {
+        let setup = repair_command(&self, instance);
+        self.with_instance(Some(instance.id())).run(
+            InstallPurpose::Repair,
+            report,
+            |command| setup.map(|(job, lock)| command.with_minecraft(job, lock)),
+            |result| result.map(|_| ()),
+        )
+    }
+
     fn run<T>(
         mut self,
         purpose: InstallPurpose,
         mut report: impl FnMut(Progress),
-        configure: impl FnOnce(worker::Command) -> worker::Command,
+        configure: impl FnOnce(worker::Command) -> Result<worker::Command, String>,
         finish: impl FnOnce(Result<String, String>) -> Result<T, String>,
     ) -> Result<T, String> {
         let terminal = self.terminal.take().expect("install terminal reservation");
@@ -268,18 +305,20 @@ impl InstallRequest {
             trace.parent_span_id,
         );
         observation.started();
-        let installed = on_worker(worker::install_traced(
-            Some(trace),
-            &self.data,
-            command,
-            self.options.downloader(&self.data),
-            cancellation,
-            |path, major| java::register_provisioned(&self.data, &path, major),
-            |update| observation.update(update, &mut report),
-        ))
-        .unwrap_or_else(|error| Err(error.to_string()));
+        let installed = command.and_then(|command| {
+            on_worker(worker::install_traced(
+                Some(trace),
+                &self.data,
+                command,
+                self.options.downloader(&self.data),
+                cancellation,
+                |path, major| java::register_provisioned(&self.data, &path, major),
+                |update| observation.update(update, &mut report),
+            ))
+            .unwrap_or_else(|error| Err(error.to_string()))
+        });
         let resolved = match purpose {
-            InstallPurpose::NewInstance => None,
+            InstallPurpose::NewInstance | InstallPurpose::Repair => None,
             _ => installed.as_ref().ok().cloned(),
         };
         let result = finish(installed);
@@ -296,6 +335,40 @@ impl InstallRequest {
         observation.finish(outcome, resolved, reason);
         result
     }
+}
+
+fn repair_command(
+    request: &InstallRequest,
+    instance: &Instance,
+) -> Result<(worker::MinecraftInstall, Arc<std::fs::File>), String> {
+    if request.target.1.as_deref() != Some(instance.name()) {
+        return Err("The repair request does not match this Minecraft instance.".into());
+    }
+    let location = instance.location();
+    let root = location
+        .minecraft_root_id()
+        .ok_or("A Minecraft instance is required.")?;
+    let tree = location.tree();
+    let current =
+        load_settings(request.data.path(DataPath::Root)).map_err(|error| error.to_string())?;
+    if !current
+        .data
+        .minecraft_roots()
+        .any(|entry| entry.id() == root && entry.path() == tree.root())
+    {
+        return Err("This Minecraft root is no longer registered.".into());
+    }
+    check_writable_tree(tree).map_err(|error| error.to_string())?;
+    let lock = tree
+        .lock(GameAccess::Install)
+        .map(Arc::new)
+        .map_err(|error| error.to_string())?;
+    let job = worker::MinecraftInstall::repair(
+        tree,
+        instance.name().to_owned(),
+        location.working_directory().to_path_buf(),
+    );
+    Ok((job, lock))
 }
 
 fn finish_profile(

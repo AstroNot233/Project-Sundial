@@ -242,6 +242,7 @@
   "instances.no-version": "未选择 Minecraft 版本",
   "instances.offline-player": "离线玩家名称",
   "instances.select": "选择",
+  "instances.repair": "修复",
   "instances.select-name": "选择 {name}",
   "instances.title": "实例",
   "instances.create.minecraft.type.release": "发行版",

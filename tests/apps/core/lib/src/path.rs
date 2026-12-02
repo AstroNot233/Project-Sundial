@@ -62,9 +62,7 @@ fn a_registered_tree_is_serialized_without_exporting_the_host_lock() {
         JavaPaths::new(Vec::new(), Vec::new()),
     )
     .with_minecraft(
-        &game,
-        stage.path().to_owned(),
-        "name".into(),
+        installation::MinecraftInstall::staged(&game, "name".into(), stage.path().to_owned()),
         Arc::clone(&guard),
     );
     assert!(Arc::ptr_eq(&guard, &command.lock(&data).unwrap()));
@@ -76,5 +74,5 @@ fn a_registered_tree_is_serialized_without_exporting_the_host_lock() {
     let (rebuilt, _, _, _, _, native) = worker.into_install().unwrap();
     let native = native.unwrap();
     assert_eq!(native.tree(&rebuilt), game);
-    assert_eq!(native.staging(), stage.path());
+    assert_eq!(native.staging(), Some(stage.path()));
 }

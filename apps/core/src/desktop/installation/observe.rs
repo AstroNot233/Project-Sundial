@@ -20,6 +20,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 pub enum InstallPurpose {
     Profile,
     NewInstance,
+    Repair,
     GamePreparation,
 }
 

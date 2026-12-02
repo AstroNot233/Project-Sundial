@@ -431,15 +431,16 @@ impl RootView {
     }
 
     fn install_profile(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
-        let Some(game) = self
-            .instances
-            .find(directory)
-            .and_then(|entry| entry.profile()?.game())
-        else {
+        let Some(entry) = self.instances.find(directory) else {
             return;
         };
-        let game = game.clone();
-        self.install_game(directory, &game, cx);
+        if let Some(profile) = entry.profile() {
+            if let Some(game) = profile.game().cloned() {
+                self.install_game(directory, &game, cx);
+            }
+        } else {
+            self.repair_instance(directory, cx);
+        }
     }
 
     fn offline_player(&self, cx: &axlauncher_ui::App) -> impl IntoElement + use<> {

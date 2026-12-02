@@ -39,6 +39,7 @@ use super::{
 };
 
 mod observe;
+mod processor_check;
 
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
 
@@ -82,6 +83,7 @@ pub struct LaunchJob {
     preference: JavaPreference,
     data: DataDir,
     vanilla: bool,
+    processors: Option<processor_check::ProcessorCheck>,
 }
 
 enum JavaPreference {
@@ -107,7 +109,8 @@ impl LaunchJob {
         let version = game.version()?;
         let language = preferred_game_language(settings);
         let location = instance.location();
-        let preference = match location.minecraft_root_id() {
+        let minecraft_root = location.minecraft_root_id();
+        let preference = match minecraft_root {
             None => JavaPreference::Profile(instance.profile()?.id().to_owned()),
             Some(root) => JavaPreference::Minecraft(root),
         };
@@ -128,6 +131,7 @@ impl LaunchJob {
             preference,
             data: data.clone(),
             vanilla,
+            processors: minecraft_root.and_then(|_| processor_check::ProcessorCheck::new(&game)),
         })
     }
 
@@ -202,9 +206,14 @@ impl LaunchJob {
         } else {
             loader::check_instance_files(game, self.instance_directory(), version, &target)
         };
-        checked.map_err(|error| {
-            LaunchFailure::NeedsInstall(format!("Install game files to continue. {error}"))
-        })
+        checked
+            .and_then(|()| match &self.processors {
+                Some(processors) => processors.verify(game, version),
+                None => Ok(()),
+            })
+            .map_err(|error| {
+                LaunchFailure::NeedsInstall(format!("Install game files to continue. {error}"))
+            })
     }
 }
 

@@ -1,14 +1,17 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 
 use axlauncher_launch::version::{Processor, Version};
-use axlauncher_storage::GameDir;
+use axlauncher_storage::{GameDir, GameLayout};
 
 use super::{ProcessorError, resolve_template};
 
-pub(super) struct Output {
+pub struct Output {
     path: PathBuf,
     sha: Option<String>,
 }
@@ -56,17 +59,30 @@ impl Output {
     }
 }
 
-pub(super) fn output_paths(
+pub fn output_paths(
     processor: &Processor,
     game: &GameDir,
     version: &Version,
     values: &[(&str, OsString)],
 ) -> Result<Vec<Output>, ProcessorError> {
-    declared_outputs(processor)
+    let native = matches!(game.layout(), GameLayout::Minecraft { .. });
+    declared_outputs(processor, native)
         .into_iter()
         .map(|(template, sha)| {
             let resolve = |template| resolve_template(template, game.libraries(), version, values);
             let path = game.root().join(resolve(template)?);
+            if native
+                && !path.strip_prefix(game.libraries()).is_ok_and(|relative| {
+                    relative
+                        .components()
+                        .all(|part| matches!(part, Component::Normal(_)))
+                })
+            {
+                return Err(ProcessorError::Output {
+                    path,
+                    reason: "The output is outside the Minecraft libraries.".into(),
+                });
+            }
             let sha = sha
                 .and_then(|sha| resolve(sha).ok()?.into_string().ok())
                 .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
@@ -75,7 +91,7 @@ pub(super) fn output_paths(
         .collect()
 }
 
-fn declared_outputs(processor: &Processor) -> Vec<(&str, Option<&str>)> {
+fn declared_outputs(processor: &Processor, minecraft: bool) -> Vec<(&str, Option<&str>)> {
     if !processor.outputs.is_empty() {
         return processor
             .outputs
@@ -83,11 +99,12 @@ fn declared_outputs(processor: &Processor) -> Vec<(&str, Option<&str>)> {
             .map(|(path, sha)| (path.as_str(), Some(sha.as_str())))
             .collect();
     }
-    if !processor
-        .jar
-        .split(':')
-        .nth(1)
-        .is_some_and(|name| name.eq_ignore_ascii_case("binarypatcher"))
+    if !minecraft
+        && !processor
+            .jar
+            .split(':')
+            .nth(1)
+            .is_some_and(|name| name.eq_ignore_ascii_case("binarypatcher"))
     {
         return Vec::new();
     }

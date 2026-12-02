@@ -205,8 +205,8 @@ fn event_crate_has_no_compile_time_registration_scaffold() {
 
 #[test]
 fn profile_install_path_has_no_progress_callback() {
-    assert!(INSTALLS.contains("request.install(&task_directory)"));
-    assert!(!INSTALLS.contains("request.install(&task_directory, |_| {})"));
+    assert!(INSTALLS.contains("request.install(&path)"));
+    assert!(!INSTALLS.contains("request.install(&path, |_| {})"));
     let installation = include_str!("../../apps/core/src/desktop/installation.rs");
     assert!(installation.contains("pub fn install(self, directory: &Path)"));
 }

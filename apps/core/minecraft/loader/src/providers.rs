@@ -3,11 +3,33 @@
 
 use axlauncher_network_spi::Network;
 use axlauncher_spi::{
-    LoaderError, LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution, LoaderVersion,
-    ModLoader,
+    LoaderError, LoaderInstaller, LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution,
+    LoaderVersion, ModLoader,
 };
 
-use crate::{LoaderApi, forge::ForgeApi, neoforge::NeoForgeApi};
+use crate::{LoaderApi, forge::ForgeApi, maven_metadata, neoforge::NeoForgeApi};
+
+/// Local Maven installer names for a pinned loader build, in lookup order.
+pub fn installer_candidates(kind: LoaderKind, game: &str, build: &str) -> Vec<LoaderInstaller> {
+    let Ok(target) = maven_metadata::target(kind, game) else {
+        return Vec::new();
+    };
+    let coordinates = match kind {
+        LoaderKind::Forge => {
+            let Some((primary, alternate)) = target.forge_coordinates(build) else {
+                return Vec::new();
+            };
+            [Some(primary), alternate]
+        }
+        LoaderKind::NeoForge => [target.neoforge_coordinate(build), None],
+        _ => return Vec::new(),
+    };
+    coordinates
+        .into_iter()
+        .flatten()
+        .filter_map(|coordinate| maven_metadata::installer(&target, &coordinate).ok())
+        .collect()
+}
 
 /// The loader kinds with a backend in this build, in picker order.
 pub fn supported_kinds() -> impl Iterator<Item = LoaderKind> {

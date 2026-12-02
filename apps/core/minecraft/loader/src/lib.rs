@@ -27,7 +27,7 @@ mod library;
 mod maven_metadata;
 mod neoforge;
 mod providers;
-pub use providers::{provider, supported_kinds};
+pub use providers::{installer_candidates, provider, supported_kinds};
 
 const BAD_REQUEST: u16 = 400;
 const NOT_FOUND: u16 = 404;

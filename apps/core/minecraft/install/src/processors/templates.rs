@@ -35,7 +35,7 @@ pub(super) const ROOT: &str = "ROOT";
 pub(super) const LIBRARY_DIR: &str = "LIBRARY_DIR";
 
 /// The values the launcher itself supplies, which no profile states.
-pub(super) fn launcher_data(
+pub fn launcher_data(
     instance_directory: &Path,
     game_version: &str,
     libraries: &Path,
@@ -55,7 +55,7 @@ pub(super) fn launcher_data(
 /// A `[coord]` is the whole template; a `{NAME}` may sit inside surrounding
 /// text, as `{ROOT}/libraries/` does, so the replacement is a substring search
 /// rather than an exact match.
-pub(super) fn resolve_template(
+pub fn resolve_template(
     template: &str,
     libraries: &Path,
     version: &Version,
@@ -112,10 +112,10 @@ fn unquote(value: &str) -> &str {
 }
 
 /// Where a coordinate's jar lives under `libraries`.
-pub(super) fn library_path(libraries: &Path, coordinate: &str) -> Option<PathBuf> {
+pub fn library_path(libraries: &Path, coordinate: &str) -> Option<PathBuf> {
     axlauncher_launch::version::maven_path(coordinate).map(|path| libraries.join(path))
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/lib/installation/src/processors/templates.rs"]
+#[path = "../../../../../../tests/apps/core/minecraft/install/src/processors/templates.rs"]
 mod tests;

@@ -84,7 +84,7 @@ impl StagedInstance {
     }
 }
 
-pub(crate) fn check_writable_tree(game: &GameDir) -> io::Result<()> {
+pub fn check_writable_tree(game: &GameDir) -> io::Result<()> {
     if !matches!(game.layout(), GameLayout::Minecraft { .. })
         || !is_real_directory(&game.root().symlink_metadata()?)
     {

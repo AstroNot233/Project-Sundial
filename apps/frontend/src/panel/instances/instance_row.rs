@@ -39,6 +39,7 @@ struct ActionState<'a> {
     /// can be Complete from another profile, and this one still needs the
     /// button that would produce its id.
     recorded: bool,
+    repair: bool,
 }
 
 /// One instance row.
@@ -75,6 +76,7 @@ pub(super) fn row(
                     launch,
                     launchable: version.is_some(),
                     availability,
+                    repair: instance.profile().is_none(),
                     recorded: instance
                         .profile()
                         .and_then(|profile| profile.game())
@@ -160,6 +162,7 @@ fn instance_actions(
         launchable,
         availability,
         recorded,
+        repair,
     } = state;
     let slot = install.flatten();
     // Complete is the shared slot's answer, which another profile may have
@@ -173,13 +176,21 @@ fn instance_actions(
         || matches!(slot, Some(Installation::Running(_)));
     let message = action_message(installation, launch, cx);
     let install_button = install.and_then(|_| {
-        let label = install_label(slot, recorded, cx)?;
+        let label = if repair {
+            if matches!(slot, Some(Installation::Running(_))) {
+                return None;
+            }
+            tr(cx, "instances.repair")
+        } else {
+            install_label(slot, recorded, cx)?
+        };
         let on_action = on_action.clone();
         Some(
             Button::new(ElementId::Name(
                 format!("install:{}", directory.display()).into(),
             ))
-            .primary()
+            .when(repair, Button::outline)
+            .when(!repair, Button::primary)
             .disabled(busy)
             .label(label)
             .on_click(move |_, _, cx| on_action(RowAction::Install, cx)),

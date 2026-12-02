@@ -102,11 +102,33 @@ pub struct Command {
 #[derive(Deserialize, Serialize)]
 pub struct MinecraftInstall {
     root: NativePath,
-    staging: NativePath,
+    work: MinecraftWork,
     name: String,
 }
 
+#[derive(Deserialize, Serialize)]
+enum MinecraftWork {
+    Stage(NativePath),
+    Repair(NativePath),
+}
+
 impl MinecraftInstall {
+    pub fn staged(game: &GameDir, name: String, staging: PathBuf) -> Self {
+        Self {
+            root: game.root().to_path_buf().into(),
+            work: MinecraftWork::Stage(staging.into()),
+            name,
+        }
+    }
+
+    pub fn repair(game: &GameDir, name: String, directory: PathBuf) -> Self {
+        Self {
+            root: game.root().to_path_buf().into(),
+            work: MinecraftWork::Repair(directory.into()),
+            name,
+        }
+    }
+
     pub fn tree(&self, data: &DataDir) -> GameDir {
         GameDir::new(
             &self.root.0,
@@ -120,8 +142,18 @@ impl MinecraftInstall {
         &self.name
     }
 
-    pub fn staging(&self) -> &std::path::Path {
-        &self.staging.0
+    pub fn staging(&self) -> Option<&std::path::Path> {
+        match &self.work {
+            MinecraftWork::Stage(path) => Some(&path.0),
+            MinecraftWork::Repair(_) => None,
+        }
+    }
+
+    pub fn repair_directory(&self) -> Option<&std::path::Path> {
+        match &self.work {
+            MinecraftWork::Repair(path) => Some(&path.0),
+            MinecraftWork::Stage(_) => None,
+        }
     }
 }
 
@@ -144,18 +176,8 @@ impl Command {
         }
     }
 
-    pub fn with_minecraft(
-        mut self,
-        game: &GameDir,
-        staging: PathBuf,
-        name: String,
-        lock: Arc<std::fs::File>,
-    ) -> Self {
-        self.minecraft = Some(MinecraftInstall {
-            root: game.root().to_path_buf().into(),
-            staging: staging.into(),
-            name,
-        });
+    pub fn with_minecraft(mut self, install: MinecraftInstall, lock: Arc<std::fs::File>) -> Self {
+        self.minecraft = Some(install);
         self.host_lock = Some(lock);
         self
     }

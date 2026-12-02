@@ -11,6 +11,6 @@ mod sidecar;
 
 pub use discovery::{Instance, discover};
 pub use identification::{Game, Loader, LoaderKind};
-pub use publication::StagedInstance;
+pub use publication::{StagedInstance, check_writable_tree};
 pub use root::{validate_root, validate_workspace};
 pub use sidecar::{Playtime, Settings, Source};
