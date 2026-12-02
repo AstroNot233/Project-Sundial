@@ -30,7 +30,7 @@ fn the_content_project_event_navigates_to_discover() {
     loaded.paths = None;
     let startup = crate::Startup {
         palette: Palette::Dark,
-        profiles: profile::discover(profiles),
+        instances: crate::scan_instances(Some(&data), None),
         loaded,
         events: lifecycle.events(),
     };
@@ -219,7 +219,7 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
     let lifecycle = DesktopLifecycle::start().unwrap();
     let startup = crate::Startup {
         palette: Palette::Dark,
-        profiles: profile::discover(profiles),
+        instances: crate::scan_instances(Some(&data), None),
         loaded: crate::load_at(data),
         events: lifecycle.events(),
     };
@@ -368,11 +368,14 @@ fn populated(
     let data = DataDir::isolated(root.path()).unwrap();
     let profiles = data.path(DataPath::Profiles);
     profile::create(profiles, "Fabulously Optimized", Game::new("1.21.11")).unwrap();
-    let choices = profile::discover(profiles)
-        .instances
-        .iter()
-        .map(|entry| Choice::from_entry(entry, false))
-        .collect();
+    let choices = axlauncher_core::desktop::instance_model::discover_root(
+        &data,
+        &axlauncher_core::desktop::instance_model::InstanceRoot::Workspace,
+    )
+    .instances
+    .iter()
+    .filter_map(|entry| Choice::from_entry(entry, false))
+    .collect();
     view.set_inventory(Some(data), choices, window, cx);
     assert!(view.scope.is_some());
     assert_eq!(view.subscriptions.len(), 1);

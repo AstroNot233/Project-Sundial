@@ -11,6 +11,7 @@ pub mod content_catalog;
 pub mod curseforge;
 pub mod events;
 pub mod installation;
+pub mod instance_model;
 pub mod instance_settings;
 pub mod instances;
 pub mod java;

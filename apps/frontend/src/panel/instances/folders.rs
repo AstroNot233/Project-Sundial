@@ -6,8 +6,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_core::desktop::instances::DesktopInstances;
-use axlauncher_core::state::profile::{self, DiscoveredProfile};
+use axlauncher_core::desktop::{instance_model::Instance, instances::DesktopInstances};
+use axlauncher_core::state::profile;
 use axlauncher_core::storage::{DataDir, DataPath, FolderRemoval};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -15,7 +15,7 @@ use axlauncher_ui::{
     Notification, Sizable, WeakEntity, Window, WindowExt,
 };
 
-use super::RootView;
+use super::{InstanceOperation, RootView};
 
 #[derive(Clone)]
 struct InstanceFolder {
@@ -28,42 +28,49 @@ struct InstanceFolder {
 impl RootView {
     pub(super) fn instance_folder_buttons(
         &self,
-        entry: &DiscoveredProfile,
+        entry: &Instance,
         cx: &Context<'_, Self>,
-    ) -> [Button; 2] {
-        let directory = &entry.directory;
-        let name = &entry.profile.instance.name;
-        let deleting = self.instances.deleting.contains(directory);
-        let open_directory = directory.clone();
-        let delete_directory = directory.clone();
-        [
-            Button::new(ElementId::Name(
-                format!("open-folder:{}", directory.display()).into(),
-            ))
-            .small()
-            .ghost()
-            .label("Open Folder")
-            .accessibility_label(format!("Open Folder for {name}"))
-            .disabled(self.instance_folder_is_busy(directory))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.open_instance_folder(&open_directory, window, cx);
-            })),
-            Button::new(ElementId::Name(
-                format!("delete:{}", directory.display()).into(),
-            ))
-            .small()
-            .ghost()
-            .label(if deleting { "Deleting…" } else { "Delete…" })
-            .accessibility_label(format!("Delete {name}"))
-            .disabled(self.instance_files_busy(directory))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.confirm_instance_deletion(&delete_directory, window, cx);
-            })),
-        ]
+    ) -> Vec<Button> {
+        let directory = entry.location().directory();
+        let name = entry.name();
+        let deleting = self
+            .instance_operations
+            .is(directory, InstanceOperation::Delete);
+        let open_directory = directory.to_path_buf();
+        let delete_directory = directory.to_path_buf();
+        let open = Button::new(ElementId::Name(
+            format!("open-folder:{}", directory.display()).into(),
+        ))
+        .small()
+        .ghost()
+        .label("Open Folder")
+        .accessibility_label(format!("Open Folder for {name}"))
+        .disabled(self.instance_folder_is_busy(directory))
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.open_instance_folder(&open_directory, window, cx);
+        }));
+        let mut buttons = vec![open];
+        if entry.profile().is_some() {
+            buttons.push(
+                Button::new(ElementId::Name(
+                    format!("delete:{}", directory.display()).into(),
+                ))
+                .small()
+                .ghost()
+                .label(if deleting { "Deleting…" } else { "Delete…" })
+                .accessibility_label(format!("Delete {name}"))
+                .disabled(self.instance_files_busy(directory))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.confirm_instance_deletion(&delete_directory, window, cx);
+                })),
+            );
+        }
+        buttons
     }
 
     pub(super) fn instance_files_busy(&self, directory: &Path) -> bool {
-        self.instances.installing.contains(directory)
+        self.instance_operations
+            .is(directory, InstanceOperation::Install)
             || self.instance_folder_is_busy(directory)
             || self
                 .launches
@@ -75,9 +82,9 @@ impl RootView {
         let entry = self.instances.find(directory)?;
         Some(InstanceFolder {
             paths: self.paths.clone()?,
-            directory: entry.directory.clone(),
-            id: entry.profile.id().to_owned(),
-            name: entry.profile.instance.name.clone(),
+            directory: entry.location().directory().to_path_buf(),
+            id: entry.profile()?.id().to_owned(),
+            name: entry.name().to_owned(),
         })
     }
 
@@ -87,11 +94,16 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(folder) = self.instance_folder(directory) else {
+        let Some(entry) = self.instances.find(directory) else {
             return;
         };
+        let folder = self.instance_folder(directory);
+        let directory = entry.location().directory().to_path_buf();
         let task = cx.background_spawn(async move {
-            profile::open_folder(&folder.paths, &folder.directory, &folder.id)
+            match folder {
+                Some(folder) => profile::open_folder(&folder.paths, &folder.directory, &folder.id),
+                None => axlauncher_core::storage::open_folder(&directory),
+            }
         });
         cx.spawn_in(window, async move |_, cx| {
             Self::report_open_folder(task.await, cx);
@@ -164,7 +176,7 @@ impl RootView {
         let current_id = self
             .instances
             .find(&folder.directory)
-            .map(|entry| entry.profile.id());
+            .and_then(|entry| Some(entry.profile()?.id()));
         if current_root != Some(folder.paths.path(DataPath::Profiles))
             || current_id != Some(&folder.id)
         {
@@ -183,7 +195,8 @@ impl RootView {
             );
             return;
         }
-        self.instances.deleting.insert(folder.directory.clone());
+        self.instance_operations
+            .begin(folder.directory.clone(), InstanceOperation::Delete);
         let instances = DesktopInstances::new(folder.paths.clone(), &self.events);
         let target = folder.clone();
         let deletion = cx.background_spawn(async move {
@@ -216,7 +229,8 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.instances.deleting.remove(&folder.directory);
+        self.instance_operations
+            .finish(&folder.directory, InstanceOperation::Delete);
         let name = &folder.name;
         cx.notify();
         let removal = match result {

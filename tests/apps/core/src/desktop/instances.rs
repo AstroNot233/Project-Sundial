@@ -10,6 +10,8 @@ use axlauncher_event::{
 };
 
 use super::*;
+use crate::desktop::instance_model::InstanceKey;
+use uuid::Uuid;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
@@ -71,14 +73,19 @@ async fn profile_publication_and_session_selection_are_isolated_by_root() {
     let (_other, other_commits) =
         observe(&events, other.scope(), "foreign", InstanceCommitted::commit);
     assert_eq!(
-        DesktopInstances::new(data, &events).scope(),
+        DesktopInstances::new(data.clone(), &events).scope(),
         instances.scope()
     );
     let (first, original) = create_profiles(&instances);
     let profile = profile::read(&first).unwrap().unwrap();
     let marker = axlauncher_storage::Document::Profile.path(&first);
     let bytes = std::fs::read(&marker).unwrap();
-    apply_selections(&instances, profile.id(), original.id());
+    apply_selections(
+        &data,
+        &events,
+        profile_id(profile.id()),
+        profile_id(original.id()),
+    );
     assert_eq!(std::fs::read(marker).unwrap(), bytes);
     assert!(instances.delete(&first, original.id()).is_err());
     bus.shutdown().await;
@@ -113,40 +120,23 @@ fn create_profiles(instances: &DesktopInstances) -> (PathBuf, Profile) {
     (first, profile::read(&second).unwrap().unwrap())
 }
 
-fn apply_selections(instances: &DesktopInstances, first: &str, second: &str) {
-    assert!(
-        instances
-            .prepare_selection(None, Some("invalid"), EventOrigin::User)
+fn apply_selections(data: &DataDir, events: &DesktopEvents, first: InstanceId, second: InstanceId) {
+    let prepare = |previous, selected| {
+        InstanceRoot::Workspace
+            .prepare_selection(data, events, previous, Some(selected), EventOrigin::User)
             .unwrap()
-            .is_none()
-    );
-    instances
-        .prepare_selection(None, Some(first), EventOrigin::User)
-        .unwrap()
-        .unwrap()
-        .applied();
-    assert!(
-        instances
-            .prepare_selection(Some(first), Some(first), EventOrigin::User)
-            .unwrap()
-            .is_none()
-    );
-    let cancelled = instances
-        .prepare_selection(Some(first), Some(second), EventOrigin::User)
-        .unwrap();
-    drop(cancelled);
-    instances
-        .prepare_selection(Some(first), Some(second), EventOrigin::User)
-        .unwrap()
-        .unwrap()
-        .applied();
+    };
+    prepare(None, first).unwrap().applied();
+    assert!(prepare(Some(first), first).is_none());
+    drop(prepare(Some(first), second));
+    prepare(Some(first), second).unwrap().applied();
 }
 
 fn assert_observations(
     commits: &mpsc::Receiver<InstanceCommit>,
     session: &mpsc::Receiver<InstanceSessionApplied>,
-    first: Uuid,
-    second: Uuid,
+    first: InstanceId,
+    second: InstanceId,
 ) {
     let received: Vec<_> = commits
         .try_iter()
@@ -183,7 +173,7 @@ async fn duplicate_instance_commit_envelopes_dispatch_only_once() {
         observe(&events, scope, "duplicates", InstanceCommitted::commit);
     let commit = InstanceCommit {
         data_root: events.root_events(Path::new("test root")).scope(),
-        instance: Some(Uuid::new_v4()),
+        instance: Some(InstanceKey::Profile(Uuid::new_v4()).id()),
         revision: 1,
         change: InstanceChange::JavaPreferenceChanged { automatic: true },
     };
@@ -285,7 +275,7 @@ async fn committed_profile_transfers_selection_capacity_through_shutdown() {
     ));
     bus.close();
     let slot = tokio::time::timeout(DEADLINE, slot).await.unwrap().unwrap();
-    assert!(slot.applied(None, Some(id), EventOrigin::User));
+    assert!(slot.applied(None, Some(profile_id(id)), EventOrigin::User));
     bus.shutdown().await;
     assert_eq!(session.try_recv().unwrap().selected(), Some(profile_id(id)));
 }
@@ -318,7 +308,7 @@ async fn a_rename_commit_exposes_only_opaque_folder_identity() {
         .begin_change(CommitSelection::MayChange)
         .unwrap()
         .publish(
-            Some(Uuid::new_v4()),
+            Some(InstanceKey::Profile(Uuid::new_v4()).id()),
             InstanceChange::Renamed {
                 display_name_changed: true,
                 folder: Some(moved),

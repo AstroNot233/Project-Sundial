@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_core::desktop::java::JavaCatalog;
-use axlauncher_core::state::profile::DiscoveredProfile;
 use axlauncher_ui as gpui;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -26,13 +26,13 @@ pub(in crate::panel) struct InstancePicker {
 }
 
 impl InstancePicker {
-    pub(in crate::panel) fn new(panel: Entity<JavaPanel>, entry: &DiscoveredProfile) -> Self {
-        Self {
+    pub(in crate::panel) fn new(panel: Entity<JavaPanel>, entry: &Instance) -> Option<Self> {
+        Some(Self {
             panel,
-            profile: entry.profile.id().to_owned(),
-            name: entry.profile.instance.name.clone(),
-            directory: entry.directory.clone(),
-        }
+            profile: entry.profile()?.id().to_owned(),
+            name: entry.name().to_owned(),
+            directory: entry.location().directory().to_path_buf(),
+        })
     }
 
     fn render_control(&self, panel: &JavaPanel, label: String, cx: &App) -> AnyElement {

@@ -91,7 +91,10 @@ impl RootView {
             return;
         };
         match update_settings(paths.path(DataPath::Root), |data| {
-            data.set_launcher_language(selected)
+            data.apply_change(axlauncher_core::state::SettingsChange::LauncherLanguage(
+                selected,
+            ));
+            Ok(())
         }) {
             Ok(saved) => self.apply_language_save(saved, window, cx),
             Err(error) => {

@@ -19,10 +19,11 @@ impl RootView {
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;
         let busy = self.inspection.busy();
-        let java_pending = self
-            .instances
-            .selected()
-            .is_some_and(|entry| self.java_write_pending(entry.profile.id(), cx));
+        let java_pending = self.instances.selected().is_some_and(|entry| {
+            entry
+                .profile()
+                .is_some_and(|profile| self.java_write_pending(profile.id(), cx))
+        });
         let disabled = busy || java_pending || self.selected_version().is_none();
 
         GroupBox::new()
@@ -80,12 +81,9 @@ impl RootView {
         let version = self.selected_version().unwrap_or("No game version");
         v_flex()
             .gap_1()
-            .child(Label::new(format!(
-                "{} · {version}",
-                entry.profile.instance.name
-            )))
+            .child(Label::new(format!("{} · {version}", entry.name())))
             .child(
-                Label::new(entry.directory.display().to_string())
+                Label::new(entry.location().directory().display().to_string())
                     .text_xs()
                     .text_color(muted),
             )

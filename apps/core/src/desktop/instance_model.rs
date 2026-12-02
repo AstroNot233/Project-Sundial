@@ -30,6 +30,14 @@ pub enum InstanceKey {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct InstanceId(u64);
 
+impl InstanceId {
+    pub fn from_profile(id: &str) -> Option<Self> {
+        Uuid::try_parse(id)
+            .ok()
+            .map(|id| InstanceKey::Profile(id).id())
+    }
+}
+
 impl InstanceKey {
     pub fn id(&self) -> InstanceId {
         static KEYS: OnceLock<RandomState> = OnceLock::new();
@@ -54,6 +62,19 @@ impl InstanceRoot {
 
     pub fn scope(&self, data: &DataDir, events: &DesktopEvents) -> EventScope {
         events.root_events(self.path(data)).scope().event_scope()
+    }
+
+    pub fn revision(&self, data: &DataDir, events: &DesktopEvents) -> u64 {
+        events.root_events(self.path(data)).instance_revision()
+    }
+
+    pub fn registered(
+        settings: Option<&axlauncher_state::SettingsData>,
+    ) -> impl Iterator<Item = Self> + '_ {
+        let registered = settings
+            .into_iter()
+            .flat_map(axlauncher_state::SettingsData::minecraft_roots);
+        std::iter::once(Self::Workspace).chain(registered.cloned().map(Self::Minecraft))
     }
 }
 
@@ -114,18 +135,8 @@ impl Instance {
     pub fn id(&self) -> InstanceId {
         self.key.id()
     }
-    pub fn root(&self) -> &InstanceRoot {
-        &self.root
-    }
-
-    pub(in crate::desktop) fn minecraft_root_id(&self) -> Option<Uuid> {
-        match &self.root {
-            InstanceRoot::Workspace => None,
-            InstanceRoot::Minecraft(root) => Some(root.id()),
-        }
-    }
-    pub fn tree(&self) -> &GameDir {
-        &self.tree
+    pub fn location(&self) -> InstanceLocation<'_> {
+        InstanceLocation { instance: self }
     }
 
     pub fn name(&self) -> &str {
@@ -135,49 +146,82 @@ impl Instance {
         }
     }
 
-    pub fn directory(&self) -> &Path {
-        match &self.data {
-            InstanceData::Profile(entry) => &entry.directory,
-            InstanceData::Minecraft(entry) => entry.directory(),
-        }
-    }
-
-    pub fn working_directory(&self) -> &Path {
-        match &self.data {
-            InstanceData::Profile(entry) => &entry.directory,
-            InstanceData::Minecraft(entry) => entry.working_directory(&self.tree),
-        }
-    }
-
     pub fn profile(&self) -> Option<&Profile> {
         self.profile_entry().map(|entry| &entry.profile)
     }
 
-    pub(in crate::desktop) fn profile_entry(&self) -> Option<&DiscoveredProfile> {
+    pub fn refresh_profile(&mut self) {
+        if let InstanceData::Profile(entry) = &mut self.data
+            && let Ok(Some(profile)) = profile::read(&entry.directory)
+            && profile.id() == entry.profile.id()
+        {
+            entry.profile = profile;
+        }
+    }
+
+    fn profile_entry(&self) -> Option<&DiscoveredProfile> {
         match &self.data {
             InstanceData::Profile(entry) => Some(entry),
             InstanceData::Minecraft(_) => None,
         }
     }
 
-    pub fn memory(&self) -> Option<MaximumHeap> {
-        match &self.data {
-            InstanceData::Profile(entry) => entry.profile.memory(),
-            InstanceData::Minecraft(entry) => entry.settings().memory(),
-        }
-    }
-
-    pub fn issues(&self) -> &[String] {
-        match &self.data {
-            InstanceData::Profile(_) => &[],
-            InstanceData::Minecraft(entry) => entry.issues(),
-        }
+    pub fn content_instance(&self) -> Option<crate::desktop::content::ContentInstance> {
+        Some(crate::desktop::content::ContentInstance::new(
+            self.profile_entry()?,
+        ))
     }
 
     pub fn game(&self) -> Option<GameDescriptor<'_>> {
         match &self.data {
-            InstanceData::Profile(entry) => entry.profile.game().map(GameDescriptor::profile),
+            InstanceData::Profile(entry) => entry
+                .profile
+                .game()
+                .map(|game| GameDescriptor::profile(game, entry.profile.memory())),
             InstanceData::Minecraft(entry) => Some(GameDescriptor::minecraft(entry)),
+        }
+    }
+}
+
+/// The paths and root association of a desktop instance.
+pub struct InstanceLocation<'a> {
+    instance: &'a Instance,
+}
+
+impl<'a> InstanceLocation<'a> {
+    pub fn tree(&self) -> &'a GameDir {
+        &self.instance.tree
+    }
+
+    pub fn belongs_to(&self, root: &InstanceRoot) -> bool {
+        &self.instance.root == root
+    }
+
+    pub(in crate::desktop) fn minecraft_root_id(&self) -> Option<Uuid> {
+        match &self.instance.root {
+            InstanceRoot::Workspace => None,
+            InstanceRoot::Minecraft(root) => Some(root.id()),
+        }
+    }
+
+    pub fn label(&self, workspace: &str) -> String {
+        match &self.instance.root {
+            InstanceRoot::Workspace => workspace.to_owned(),
+            InstanceRoot::Minecraft(root) => root.path().display().to_string(),
+        }
+    }
+
+    pub fn directory(&self) -> &'a Path {
+        match &self.instance.data {
+            InstanceData::Profile(entry) => &entry.directory,
+            InstanceData::Minecraft(entry) => entry.directory(),
+        }
+    }
+
+    pub fn working_directory(&self) -> &'a Path {
+        match &self.instance.data {
+            InstanceData::Profile(entry) => &entry.directory,
+            InstanceData::Minecraft(entry) => entry.working_directory(&self.instance.tree),
         }
     }
 }
@@ -187,11 +231,13 @@ pub struct GameDescriptor<'a> {
     base: Option<&'a str>,
     version: Option<&'a str>,
     loader: Option<LoaderDescriptor<'a>>,
+    memory: Option<MaximumHeap>,
 }
 
 impl<'a> GameDescriptor<'a> {
-    fn profile(game: &'a profile::Game) -> Self {
+    fn profile(game: &'a profile::Game, memory: Option<MaximumHeap>) -> Self {
         Self {
+            memory,
             base: Some(&game.minecraft),
             version: game.effective_version(),
             loader: game.loader.as_ref().map(|loader| LoaderDescriptor {
@@ -203,6 +249,7 @@ impl<'a> GameDescriptor<'a> {
 
     fn minecraft(entry: &'a minecraft::Instance) -> Self {
         Self {
+            memory: entry.settings().memory(),
             base: entry.game().minecraft(),
             version: Some(entry.folder()),
             loader: entry.game().loader().map(|loader| LoaderDescriptor {
@@ -210,6 +257,10 @@ impl<'a> GameDescriptor<'a> {
                 build: Some(&loader.build),
             }),
         }
+    }
+
+    pub fn memory(&self) -> Option<MaximumHeap> {
+        self.memory
     }
 
     pub fn base(&self) -> Option<&'a str> {
@@ -278,13 +329,17 @@ pub fn discover_root(data: &DataDir, root: &InstanceRoot) -> InstanceDiscovery {
                 },
             );
             match minecraft::discover(&tree) {
-                Ok(rows) => InstanceDiscovery {
-                    instances: rows
+                Ok(rows) => {
+                    let issues = rows
+                        .iter()
+                        .flat_map(|entry| entry.issues().iter().cloned())
+                        .collect();
+                    let instances = rows
                         .into_iter()
                         .map(|entry| Instance::minecraft(root, &tree, entry))
-                        .collect(),
-                    issues: Vec::new(),
-                },
+                        .collect();
+                    InstanceDiscovery { instances, issues }
+                }
                 Err(error) => InstanceDiscovery {
                     instances: Vec::new(),
                     issues: vec![format!("{}: {error}", root.path().display())],
@@ -294,6 +349,74 @@ pub fn discover_root(data: &DataDir, root: &InstanceRoot) -> InstanceDiscovery {
     }
 }
 
+pub mod registrations {
+    use std::path::Path;
+
+    use axlauncher_minecraft_instances::{validate_root, validate_workspace};
+    use axlauncher_state::{
+        MinecraftRoot, SettingsChange, SettingsData, SettingsError, update_settings,
+    };
+    use axlauncher_storage::{DataDir, DataPath, Directory};
+    use uuid::Uuid;
+
+    /// Settings for the workspace and its registered Minecraft directories.
+    pub struct RootSettings<'a>(&'a DataDir);
+
+    impl<'a> RootSettings<'a> {
+        pub fn new(data: &'a DataDir) -> Self {
+            Self(data)
+        }
+
+        /// One new root validated against the registrations on disk.
+        pub fn register(&self, candidate: &Path) -> Result<SettingsData, SettingsError> {
+            let mut paths = self.0.clone();
+            update_settings(self.0.path(DataPath::Root), |settings| {
+                paths
+                    .set_directory(Directory::Workspace, settings.workspace())
+                    .map_err(SettingsError::InvalidPreference)?;
+                let workspace = paths.path(DataPath::Workspace);
+                let registered = settings.minecraft_roots().map(MinecraftRoot::path);
+                let path = validate_root(candidate, workspace, registered)
+                    .map_err(SettingsError::InvalidPreference)?;
+                settings.apply_change(SettingsChange::AddMinecraftRoot(MinecraftRoot::new(path)));
+                Ok(())
+            })
+        }
+
+        /// An unregistered root's files remain available to the game and other launchers.
+        pub fn remove(&self, id: Uuid) -> Result<SettingsData, SettingsError> {
+            update_settings(self.0.path(DataPath::Root), |settings| {
+                settings.apply_change(SettingsChange::RemoveMinecraftRoot(id));
+                Ok(())
+            })
+        }
+
+        /// The selected workspace and its committed settings snapshot.
+        pub fn set_workspace(
+            &self,
+            selected: Option<&Path>,
+        ) -> Result<(DataDir, SettingsData), SettingsError> {
+            let mut paths = self.0.clone();
+            paths
+                .set_directory(Directory::Workspace, selected)
+                .map_err(SettingsError::InvalidPreference)?;
+            let workspace = paths.path(DataPath::Workspace);
+            let updated = update_settings(paths.path(DataPath::Root), |settings| {
+                validate_workspace(
+                    workspace,
+                    settings.minecraft_roots().map(MinecraftRoot::path),
+                )
+                .map_err(SettingsError::InvalidPreference)?;
+                settings.apply_change(SettingsChange::Workspace(
+                    selected.map(|_| workspace.to_path_buf()),
+                ));
+                Ok(())
+            })?;
+            Ok((paths, updated))
+        }
+    }
+}
+
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/src/desktop/instances/model.rs"]
+#[path = "../../../../tests/apps/core/src/desktop/instance_model.rs"]
 mod tests;

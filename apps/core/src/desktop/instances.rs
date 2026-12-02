@@ -20,15 +20,10 @@ use axlauncher_state::profile::{
     self, Game, Profile, ProfileFolderName, ProfileWriteError, StagedProfile,
 };
 use axlauncher_storage::{DataDir, DataPath, FolderRemoval};
-use uuid::Uuid;
 
 use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
 
-mod model;
-pub use model::{
-    GameDescriptor, Instance, InstanceDiscovery, InstanceId, InstanceKey, InstanceRoot,
-    LoaderDescriptor, discover_root,
-};
+use super::instance_model::{InstanceId, InstanceRoot};
 
 /// The fields or operation affected by an instance commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +81,7 @@ fn folder_key(folder: &Path) -> u64 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstanceCommit {
     data_root: RootScope,
-    instance: Option<Uuid>,
+    instance: Option<InstanceId>,
     revision: u64,
     change: InstanceChange,
 }
@@ -96,7 +91,7 @@ impl InstanceCommit {
         self.data_root
     }
 
-    pub const fn instance(self) -> Option<Uuid> {
+    pub const fn instance(self) -> Option<InstanceId> {
         self.instance
     }
 
@@ -131,10 +126,10 @@ impl InstanceCommitted {
 
 /// The selected profile in the current desktop session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InstanceSessionApplied(Option<Uuid>);
+pub struct InstanceSessionApplied(Option<InstanceId>);
 
 impl InstanceSessionApplied {
-    pub const fn selected(self) -> Option<Uuid> {
+    pub const fn selected(self) -> Option<InstanceId> {
         self.0
     }
 }
@@ -163,7 +158,7 @@ pub struct DesktopInstances {
 impl DesktopInstances {
     pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
         Self {
-            root: events.root_events(data.path(DataPath::Profiles)),
+            root: events.root_events(data.path(DataPath::Workspace)),
             data_root: events.root_events(data.path(DataPath::Root)).scope(),
             data,
             events: events.clone(),
@@ -172,10 +167,6 @@ impl DesktopInstances {
 
     pub fn scope(&self) -> EventScope {
         self.root.scope().event_scope()
-    }
-
-    pub fn revision(&self) -> u64 {
-        self.root.instance_revision()
     }
 
     pub fn data_root(&self) -> RootScope {
@@ -237,23 +228,6 @@ impl DesktopInstances {
         result
     }
 
-    /// Observes a change the view already applied to its session selection.
-    pub fn prepare_selection(
-        &self,
-        previous: Option<&str>,
-        selected: Option<&str>,
-        origin: EventOrigin,
-    ) -> Result<Option<InstanceSelection>, ReserveError> {
-        if previous != selected
-            && let Ok(selected) = selected.map(Uuid::try_parse).transpose()
-        {
-            let slot = self.events.try_reserve(self.scope())?;
-            let event = slot.envelope(origin, InstanceSessionApplied(selected), None);
-            return Ok(Some(InstanceSelection { slot, event }));
-        }
-        Ok(None)
-    }
-
     pub(super) fn begin_change(
         &self,
         selection: CommitSelection,
@@ -271,6 +245,25 @@ impl DesktopInstances {
             commit,
             selection,
         })
+    }
+}
+
+impl InstanceRoot {
+    /// Capacity for one selection observation on the selected instance's root.
+    pub fn prepare_selection(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+        previous: Option<InstanceId>,
+        selected: Option<InstanceId>,
+        origin: EventOrigin,
+    ) -> Result<Option<InstanceSelection>, ReserveError> {
+        if previous == selected {
+            return Ok(None);
+        }
+        let slot = events.try_reserve(self.scope(data, events))?;
+        let event = slot.envelope(origin, InstanceSessionApplied(selected), None);
+        Ok(Some(InstanceSelection { slot, event }))
     }
 }
 
@@ -309,18 +302,16 @@ pub struct InstanceSelectionSlot(Reservation);
 impl InstanceSelectionSlot {
     pub fn applied(
         self,
-        previous: Option<&str>,
-        selected: Option<&str>,
+        previous: Option<InstanceId>,
+        selected: Option<InstanceId>,
         origin: EventOrigin,
     ) -> bool {
         if previous == selected {
             return false;
         }
-        let event = self.0.envelope(
-            origin,
-            InstanceSessionApplied(selected.map(profile_id)),
-            None,
-        );
+        let event = self
+            .0
+            .envelope(origin, InstanceSessionApplied(selected), None);
         publish_reserved(self.0, event);
         true
     }
@@ -351,7 +342,7 @@ impl StagedInstance {
     ) -> Result<PathBuf, InstanceWriteError<ProfileWriteError>> {
         let started = Instant::now();
         let result = (|| {
-            let instance = Uuid::try_parse(profile.id());
+            let instance = InstanceId::from_profile(profile.id());
             let commits = self.instances.begin_change(CommitSelection::MayChange)?;
             let directory = self
                 .staged
@@ -381,7 +372,7 @@ pub(super) enum CommitSelection {
 }
 
 impl InstanceCommits<'_> {
-    pub(super) fn publish(self, instance: Option<Uuid>, change: InstanceChange) {
+    pub(super) fn publish(self, instance: Option<InstanceId>, change: InstanceChange) {
         let commit = InstanceCommit {
             data_root: self.instances.data_root,
             instance,
@@ -432,8 +423,8 @@ const fn change_kind(change: InstanceChange) -> &'static str {
     }
 }
 
-fn profile_id(id: &str) -> Uuid {
-    Uuid::try_parse(id).expect("validated profile UUID")
+fn profile_id(id: &str) -> InstanceId {
+    InstanceId::from_profile(id).expect("validated profile UUID")
 }
 
 #[cfg(test)]

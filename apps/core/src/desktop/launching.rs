@@ -24,10 +24,7 @@ use axlauncher_launch::{
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
-use axlauncher_state::{
-    SettingsData, javas,
-    profile::{DiscoveredProfile, count_enabled_mods},
-};
+use axlauncher_state::{SettingsData, javas, profile::count_enabled_mods};
 use axlauncher_storage::{DataDir, DataPath, GameAccess};
 
 use crate::launch_accounts;
@@ -36,7 +33,7 @@ use super::{
     accounts::{self, AccountKey, AccountRequestError, DesktopAccounts},
     content::DirectoryHold,
     events::DesktopEvents,
-    instances::{Instance, LoaderDescriptor},
+    instance_model::{Instance, LoaderDescriptor},
     java, on_worker,
     sources::DownloadOptions,
 };
@@ -100,16 +97,6 @@ fn preferred_game_language(settings: Option<&SettingsData>) -> String {
 }
 
 impl LaunchJob {
-    pub fn for_profile(
-        data: &DataDir,
-        profile: &DiscoveredProfile,
-        player_name: String,
-        settings: Option<&SettingsData>,
-    ) -> Option<Self> {
-        let instance = Instance::workspace(data, profile.clone())?;
-        Self::for_instance(data, &instance, player_name, settings)
-    }
-
     pub fn for_instance(
         data: &DataDir,
         instance: &Instance,
@@ -119,7 +106,8 @@ impl LaunchJob {
         let game = instance.game()?;
         let version = game.version()?;
         let language = preferred_game_language(settings);
-        let preference = match instance.minecraft_root_id() {
+        let location = instance.location();
+        let preference = match location.minecraft_root_id() {
             None => JavaPreference::Profile(instance.profile()?.id().to_owned()),
             Some(root) => JavaPreference::Minecraft(root),
         };
@@ -129,13 +117,13 @@ impl LaunchJob {
             .is_some_and(|profile| profile.is_vanilla() && version == profile.minecraft);
         Some(Self {
             request: LaunchRequest {
-                game_root: instance.tree().clone(),
-                instance_directory: instance.working_directory().to_path_buf(),
+                game_root: location.tree().clone(),
+                instance_directory: location.working_directory().to_path_buf(),
                 version_id: version.to_owned(),
                 java_preference: None,
                 player_name,
                 game_language: Some(GameLanguage::new(game.base().unwrap_or(version), &language)),
-                heap: Some(heap_policy(instance.memory(), game.loader(), settings)),
+                heap: Some(heap_policy(game.memory(), game.loader(), settings)),
             },
             preference,
             data: data.clone(),

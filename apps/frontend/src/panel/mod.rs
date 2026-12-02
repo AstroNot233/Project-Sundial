@@ -19,7 +19,6 @@ use axlauncher_ui::{Context, Entity, InputEvent, InputState, Task, Window};
 use crate::content_debug::ContentDebug;
 use crate::discover::Discover;
 use crate::event_subscriptions::PanelSubscriptions;
-use crate::i18n::tr;
 use crate::installations::Installation;
 use crate::launches::Launch;
 use crate::modpacks::{ImportEvent, ModpackImport};
@@ -49,10 +48,13 @@ pub(crate) struct RootView {
     theme: ThemeChoice,
     root_input: Entity<InputState>,
     workspace_input: Entity<InputState>,
+    root_editing: bool,
     player_input: Entity<InputState>,
     accounts: Entity<accounts::AccountsPanel>,
     profile_creation: Entity<profile_creation::ProfileCreation>,
     instances: instances::InstancesState,
+    instance_operations: instances::InstanceOperations,
+    instance_subscriptions: instances::InstanceBindings,
     java: Entity<java::JavaPanel>,
     modpack: Entity<ModpackImport>,
     download_debug: Entity<download_debug::DownloadDebug>,
@@ -78,7 +80,7 @@ impl RootView {
         let Startup {
             palette: _,
             loaded,
-            profiles,
+            instances,
             events,
         } = startup;
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
@@ -112,10 +114,13 @@ impl RootView {
             theme,
             root_input,
             workspace_input,
+            root_editing: false,
             player_input,
             accounts,
             profile_creation,
-            instances: instances::InstancesState::new(profiles),
+            instances: instances::InstancesState::new(instances),
+            instance_operations: instances::InstanceOperations::default(),
+            instance_subscriptions: instances::InstanceBindings::default(),
             java,
             modpack,
             download_debug,
@@ -150,25 +155,6 @@ impl RootView {
 
     fn debug_page_is_open(&self) -> bool {
         self.page == shell::Page::Debug
-    }
-
-    fn data_root_text(paths: Option<&DataDir>) -> String {
-        paths.map_or_else(String::new, |paths| {
-            paths.path(DataPath::Root).display().to_string()
-        })
-    }
-
-    fn new_root_input(
-        paths: Option<&DataDir>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<InputState> {
-        let root_text = Self::data_root_text(paths);
-        cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr(cx, "settings.data-directory.label"))
-                .default_value(root_text)
-        })
     }
 
     fn new_accounts(
@@ -375,7 +361,7 @@ impl RootView {
             == current.map(|paths| paths.path(DataPath::Root));
         let same_instances = previous.map(|paths| paths.path(DataPath::Profiles))
             == current.map(|paths| paths.path(DataPath::Profiles));
-        let previous_selection = same_instances
+        let previous_selection = (same_instances || same_data)
             .then(|| self.selected_instance_id())
             .flatten();
         self.paths = loaded.paths;
@@ -384,7 +370,6 @@ impl RootView {
         if !same_data {
             self.bind_account_events(cx);
         }
-        self.bind_instance_events(cx);
         self.modpack
             .update(cx, |view, cx| view.set_enabled(self.paths.is_some(), cx));
         let language = loaded
@@ -393,6 +378,7 @@ impl RootView {
             .map(|settings| settings.launcher_language())
             .unwrap_or_default();
         self.set_settings(loaded.settings, cx);
+        self.bind_instance_events(cx);
         self.apply_launcher_language(language, window, cx);
         self.accounts.update(cx, |accounts, cx| {
             accounts.reload(self.paths.as_ref(), same_data, window, cx)
@@ -416,16 +402,13 @@ impl RootView {
         self.game_language.set_value(game_language, window, cx);
         // Load only after binding the subscription so commits on the new root
         // appear in this snapshot or in a subsequent notification.
-        let profiles = self
-            .paths
-            .as_ref()
-            .map(|paths| axlauncher_core::state::profile::discover(paths.path(DataPath::Profiles)))
-            .unwrap_or_default();
-        self.instances.replace(profiles, same_instances);
+        let instances = crate::scan_instances(self.paths.as_ref(), self.settings.as_ref());
+        self.instances
+            .replace(instances, same_instances || same_data);
         if self.page == shell::Page::Debug {
             self.sync_content_index(window, cx);
         }
-        self.record_loaded_selection(previous_selection.as_deref());
+        self.record_loaded_selection(previous_selection);
         self.invalidate_inspection();
 
         let root_text = Self::data_root_text(self.paths.as_ref());
@@ -464,7 +447,10 @@ impl RootView {
         });
     }
 
-    fn record_loaded_selection(&mut self, previous: Option<&str>) {
+    fn record_loaded_selection(
+        &mut self,
+        previous: Option<axlauncher_core::desktop::instance_model::InstanceId>,
+    ) {
         if let Err(error) = self.publish_instance_selection(previous, EventOrigin::System) {
             self.activity.error(error.to_string());
         }

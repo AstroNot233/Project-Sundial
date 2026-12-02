@@ -11,7 +11,7 @@ use axlauncher_core::event::{
     CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventHandler, HandlerOutcome,
     PostHook, Registration,
 };
-use axlauncher_core::state::profile::{self, Game, discover};
+use axlauncher_core::state::profile::{self, Game};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
 use gpui::TestAppContext;
@@ -22,10 +22,11 @@ use crate::{Startup, load_at};
 const DEADLINE: Duration = Duration::from_secs(5);
 
 fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<RootView> {
+    let loaded = load_at(data.clone());
     let startup = Startup {
         palette: Palette::Dark,
-        profiles: discover(data.path(DataPath::Profiles)),
-        loaded: load_at(data),
+        instances: crate::scan_instances(Some(&data), loaded.settings.as_ref()),
+        loaded,
         events,
     };
     cx.update(|cx| {
@@ -145,9 +146,75 @@ fn assert_ignores_deliveries(
     });
 }
 
+#[test]
+fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection() {
+    use axlauncher_core::desktop::instance_model::registrations::RootSettings;
+    use axlauncher_core::storage::{GameDir, GameLayout, VersionPath};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(fixture.path().join("data")).unwrap();
+    let first = fixture.path().join("first");
+    let second = fixture.path().join("second");
+    for root in [&first, &second] {
+        std::fs::create_dir(root).unwrap();
+        RootSettings::new(&data).register(root).unwrap();
+    }
+    let put = |root: &Path, name: &str| {
+        let tree = GameDir::new(
+            root,
+            GameLayout::Minecraft {
+                launcher_cache: data.path(DataPath::Cache).to_path_buf(),
+            },
+        );
+        let document = tree.version_path(name, VersionPath::Document);
+        std::fs::create_dir_all(document.parent().unwrap()).unwrap();
+        std::fs::write(&document, format!(r#"{{"id":"{name}"}}"#)).unwrap();
+        document.parent().unwrap().canonicalize().unwrap()
+    };
+    let left = put(&first, "same");
+    let right = put(&second, "same");
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let workspace = DesktopInstances::new(data.clone(), &events);
+    let (sent, received) = mpsc::channel();
+    let _observe = events
+        .register(
+            workspace.scope(),
+            Registration::post_hook(
+                CallbackOptions::new("root-commit", 0, DEADLINE),
+                Commits(sent),
+            ),
+        )
+        .unwrap();
+    workspace.create("Fixture", Game::new("1.21.11")).unwrap();
+    let (_, commit) = received.recv_timeout(DEADLINE).unwrap();
+    let cx = TestAppContext::single();
+    let view = desktop(&cx, data.clone(), events.clone());
+    cx.run_until_parked();
+    let missed = put(&first, "left-new");
+    let refreshed = put(&second, "right-new");
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.instances.select(&left));
+            let right = view.instances.find(&right).unwrap();
+            let left_id = view.selected_instance_id().unwrap();
+            assert_ne!(left_id, right.id());
+            let scope = view.root_for(right).scope(&data, &events);
+            view.instance_committed((scope, commit, None), cx);
+            assert_eq!(view.selected_instance_id(), Some(left_id));
+            assert!(view.instances.find(&refreshed).is_some());
+            assert!(view.instances.find(&missed).is_none());
+        })
+    });
+    cx.quit();
+}
+
 fn assert_selection(cx: &TestAppContext, view: &Entity<RootView>, directory: Option<&Path>) {
     let selected = cx.read(|cx| view.read(cx).selected_instance_id());
-    assert_eq!(selected.as_deref(), directory.map(id));
+    assert_eq!(
+        selected,
+        directory.and_then(|directory| InstanceId::from_profile(id(directory)))
+    );
 }
 
 fn id(directory: &Path) -> &str {
@@ -187,10 +254,19 @@ fn a_folder_move_keeps_the_selected_row_when_a_sibling_shares_its_uuid() {
         view.update(cx, |view, _| {
             assert!(view.instances.select(&source));
             std::fs::rename(&source, &destination).unwrap();
-            assert!(view.instances.refresh_for(Some(&paths), &paths));
-            assert_eq!(view.instances.selected().unwrap().directory, duplicate);
-            view.select_moved(Some(copied.id()), |path| path == destination);
-            assert_eq!(view.instances.selected().unwrap().directory, destination);
+            view.instances
+                .refresh_root(&paths, &InstanceRoot::Workspace);
+            assert_eq!(
+                view.instances.selected().unwrap().location().directory(),
+                duplicate
+            );
+            view.select_moved(InstanceId::from_profile(copied.id()), |path| {
+                path == destination
+            });
+            assert_eq!(
+                view.instances.selected().unwrap().location().directory(),
+                destination
+            );
         })
     });
     cx.run_until_parked();

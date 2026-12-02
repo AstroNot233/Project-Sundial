@@ -10,5 +10,5 @@ mod sidecar;
 
 pub use discovery::{Instance, discover};
 pub use identification::{Game, Loader, LoaderKind};
-pub use root::validate_root;
+pub use root::{validate_root, validate_workspace};
 pub use sidecar::{Playtime, Settings, Source};

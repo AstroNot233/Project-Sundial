@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use axlauncher_core::desktop::{
     events::DesktopEvents,
     installation::{InstallEvent, InstallRequest, InstallState, InstallTarget, InstallTerminal},
+    instance_model::InstanceId,
     sources::DownloadOptions,
 };
 use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
@@ -52,7 +53,7 @@ pub(crate) fn start(
     let game_root = paths.game().root().to_path_buf();
     let request = InstallRequest::new(&paths, target, options, &observation.events)?
         .with_retry(observation.retry)
-        .with_profile(observation.profile.as_deref());
+        .with_instance(observation.instance);
     let updates = subscribe_latest::<InstallEvent>(
         &observation.events,
         request.scope(),
@@ -79,15 +80,15 @@ pub(crate) fn start(
 
 pub(crate) struct InstallObservation {
     events: DesktopEvents,
-    profile: Option<String>,
+    instance: Option<InstanceId>,
     retry: bool,
 }
 
 impl InstallObservation {
-    pub(crate) fn new(events: DesktopEvents, profile: Option<String>, retry: bool) -> Self {
+    pub(crate) fn new(events: DesktopEvents, instance: Option<InstanceId>, retry: bool) -> Self {
         Self {
             events,
-            profile,
+            instance,
             retry,
         }
     }

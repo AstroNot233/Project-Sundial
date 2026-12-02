@@ -33,7 +33,7 @@ fn startup_reports_path_failure_and_partial_discovery_without_changing_loaded_st
     std::fs::write(paths.path(DataPath::Profiles), b"not a directory").unwrap();
     let (partial, events) = load(Ok(paths));
     assert!(partial.loaded.settings.is_some());
-    assert_eq!(partial.profiles.issues.len(), 1);
+    assert_eq!(partial.instances[0].1.issues.len(), 1);
     assert_eq!(events[0].status, StageStatus::Ready);
     assert_eq!(events[2].status, StageStatus::Partial);
     assert_eq!(events[3].status, StageStatus::Deferred);
@@ -61,6 +61,7 @@ fn startup_applies_the_saved_workspace_and_reports_an_invalid_path() {
     let persist = |workspace| {
         update_settings(temporary.path(), |data| {
             data.apply_change(SettingsChange::Workspace(workspace));
+            Ok(())
         })
         .unwrap();
     };

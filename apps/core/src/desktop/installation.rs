@@ -15,7 +15,10 @@ use axlauncher_worker::installation as worker;
 use uuid::Uuid;
 
 use super::{
-    events::DesktopEvents, instances::Instance, java, on_worker, sources::DownloadOptions,
+    events::DesktopEvents,
+    instance_model::{Instance, InstanceId},
+    java, on_worker,
+    sources::DownloadOptions,
 };
 
 mod observe;
@@ -92,7 +95,7 @@ pub struct InstallRequest {
     terminal: Option<Reservation>,
     cancellation: InstallCancellation,
     scope: EventScope,
-    profile: Option<Uuid>,
+    instance: Option<InstanceId>,
     retry: bool,
 }
 
@@ -112,7 +115,7 @@ impl InstallRequest {
             terminal: Some(events.try_reserve(EventScope::System)?),
             cancellation: InstallCancellation::default(),
             scope,
-            profile: None,
+            instance: None,
             retry: false,
         })
     }
@@ -138,8 +141,8 @@ impl InstallRequest {
             .id()
     }
 
-    pub fn with_profile(mut self, id: Option<&str>) -> Self {
-        self.profile = id.and_then(|id| Uuid::try_parse(id).ok());
+    pub fn with_instance(mut self, instance: Option<InstanceId>) -> Self {
+        self.instance = instance;
         self
     }
 
@@ -173,7 +176,7 @@ impl InstallRequest {
             self.scope,
             terminal,
             purpose,
-            self.profile,
+            self.instance,
             self.retry,
         );
         let _span = operation_span("install", observation.trace()).entered();

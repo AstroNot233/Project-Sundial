@@ -371,8 +371,11 @@ fn startup_inspection_preview_and_offline_launch_do_not_start_settings(
     )
     .unwrap();
     register_fixture_runtime(fixture);
-    let profiles = profile::discover(fixture.data.path(DataPath::Profiles));
-    let job = LaunchJob::for_profile(
+    let profiles = axlauncher_core::desktop::instance_model::discover_root(
+        &fixture.data,
+        &axlauncher_core::desktop::instance_model::InstanceRoot::Workspace,
+    );
+    let job = LaunchJob::for_instance(
         &fixture.data,
         &profiles.instances[0],
         "Player".into(),

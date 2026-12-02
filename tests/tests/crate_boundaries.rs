@@ -375,10 +375,10 @@ fn verify_desktop_source(root: &Path, path: &Path) {
             "{path:?} bypasses Core via {bypass}"
         );
     }
-    if source.contains("refresh_for(") {
+    if source.contains("refresh_root(") {
         let relative = path.strip_prefix(root).unwrap();
         assert!(
-            ["panel/instances.rs", "panel/instances/changes.rs",]
+            ["panel/instances/discovery.rs", "panel/instances/changes.rs",]
                 .iter()
                 .any(|allowed| relative == Path::new(allowed)),
             "{path:?} initiates profile discovery outside the committed event handlers"

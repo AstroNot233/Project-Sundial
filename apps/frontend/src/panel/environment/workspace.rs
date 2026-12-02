@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use axlauncher_core::state::{SettingsChange, SettingsData, SettingsOrigin, update_settings};
-use axlauncher_core::storage::{DataPath, Directory};
+use axlauncher_core::desktop::instance_model::registrations::RootSettings;
+use axlauncher_core::state::{SettingsData, SettingsOrigin};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, Button, Context, Disableable, Entity, Input, InputState, IntoElement, Label,
@@ -91,21 +91,11 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(mut paths) = self.paths.clone().filter(|_| !self.settings_readonly()) else {
+        let Some(paths) = self.paths.as_ref().filter(|_| !self.settings_readonly()) else {
             return;
         };
-        let saved = paths
-            .set_directory(Directory::Workspace, selected)
-            .map_err(|error| error.to_string())
-            .and_then(|()| {
-                let workspace = selected.map(|_| paths.path(DataPath::Workspace).to_path_buf());
-                update_settings(paths.path(DataPath::Root), |data| {
-                    data.apply_change(SettingsChange::Workspace(workspace));
-                })
-                .map_err(|error| error.to_string())
-            });
-        match saved {
-            Ok(data) => {
+        match RootSettings::new(paths).set_workspace(selected) {
+            Ok((paths, data)) => {
                 self.memory_edits.invalidate();
                 self.apply_loaded(
                     Loaded {
@@ -119,7 +109,7 @@ impl RootView {
                 );
                 self.environment_feedback.show_saved(cx);
             }
-            Err(error) => self.environment_feedback.show_error(error),
+            Err(error) => self.environment_feedback.show_error(error.to_string()),
         }
         cx.notify();
     }

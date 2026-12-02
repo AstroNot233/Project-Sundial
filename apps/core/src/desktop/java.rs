@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{fmt, num::NonZeroU16};
 
+use super::instance_model::InstanceId;
 use axlauncher_event::{EventCategory, EventPayload, LifecyclePhase, ReserveError};
 use axlauncher_launch::{JavaRuntime, SystemJava};
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
@@ -16,7 +17,6 @@ use axlauncher_state::javas::{self, Javas, JavasError};
 use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::installation::JavaPaths;
 use axlauncher_worker::java_discovery;
-use uuid::Uuid;
 
 use super::{
     events::{DesktopEvents, RequestCompletion},
@@ -363,7 +363,7 @@ pub fn set_profile_preference(
         saved.set_profile_preference(profile_id, path);
         Ok::<_, JavaCatalogError>(changed)
     })??;
-    if changed && let Ok(instance) = Uuid::try_parse(profile_id) {
+    if changed && let Some(instance) = InstanceId::from_profile(profile_id) {
         commits.publish(
             Some(instance),
             InstanceChange::JavaPreferenceChanged { automatic },

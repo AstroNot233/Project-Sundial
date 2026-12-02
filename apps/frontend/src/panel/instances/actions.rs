@@ -7,17 +7,18 @@ use std::path::Path;
 
 use axlauncher_core::desktop::{
     installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal, install_key},
+    instance_model::Instance,
     launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
     sources::DownloadOptions,
 };
-use axlauncher_core::state::profile::{Game, read};
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::state::profile::Game;
+use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 
 use crate::installations::{self, InstallObservation, Installation};
 use crate::launches::{self, Launch};
 
-use super::super::RootView;
+use super::{InstanceOperation, RootView};
 
 impl RootView {
     fn refresh_installed(
@@ -26,25 +27,7 @@ impl RootView {
         job: &DataDir,
         directory: &Path,
     ) -> bool {
-        let profiles = job.path(DataPath::Profiles);
-        if current.map(|paths| paths.path(DataPath::Profiles)) != Some(profiles) {
-            return false;
-        }
-        let Some(entry) = self
-            .instances
-            .discovered
-            .instances
-            .iter_mut()
-            .find(|entry| entry.directory == directory)
-        else {
-            return false;
-        };
-        if let Ok(Some(profile)) = read(directory)
-            && profile.id() == entry.profile.id()
-        {
-            entry.profile = profile;
-        }
-        true
+        self.instances.refresh_installed(current, job, directory)
     }
 
     /// A vanilla profile installs its Minecraft version; a loader profile
@@ -56,7 +39,10 @@ impl RootView {
         game: &Game,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.instances.installing.contains(directory) || self.instance_folder_is_busy(directory)
+        if self
+            .instance_operations
+            .is(directory, InstanceOperation::Install)
+            || self.instance_folder_is_busy(directory)
         {
             return;
         }
@@ -97,7 +83,8 @@ impl RootView {
                 return;
             }
         };
-        self.instances.installing.insert(directory.to_owned());
+        self.instance_operations
+            .begin(directory.to_owned(), InstanceOperation::Install);
         self.sync_content_busy(cx);
         self.activity
             .info(format!("Installing {version} in {}", game_root.display()));
@@ -120,15 +107,12 @@ impl RootView {
         game_root: &Path,
         key: &str,
     ) -> InstallObservation {
-        let profile = self
-            .instances
-            .find(directory)
-            .map(|entry| entry.profile.id().to_owned());
+        let instance = self.instances.find(directory).map(Instance::id);
         let retry = matches!(
             self.installation(game_root, key),
             Some(Installation::Failed(_))
         );
-        InstallObservation::new(self.events.clone(), profile, retry)
+        InstallObservation::new(self.events.clone(), instance, retry)
     }
 
     /// Follows a started install until it settles, reporting as the row expects.
@@ -222,7 +206,8 @@ impl RootView {
         terminal: &InstallTerminal,
         cx: &mut Context<'_, Self>,
     ) {
-        self.instances.installing.remove(directory);
+        self.instance_operations
+            .finish(directory, InstanceOperation::Install);
         self.sync_content_busy(cx);
         let installation = match terminal.outcome() {
             InstallOutcome::Ready => {
@@ -284,7 +269,9 @@ impl RootView {
     }
 
     pub(crate) fn launch(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
-        if self.instances.installing.contains(directory)
+        if self
+            .instance_operations
+            .is(directory, InstanceOperation::Install)
             || self.instance_folder_is_busy(directory)
             || self.account_selection_pending(cx)
         {
@@ -293,7 +280,10 @@ impl RootView {
         let Some(entry) = self.instances.find(directory) else {
             return;
         };
-        if self.java_write_pending(entry.profile.id(), cx) {
+        if entry
+            .profile()
+            .is_some_and(|profile| self.java_write_pending(profile.id(), cx))
+        {
             return;
         }
         let Some(job) = self.launch_job(entry, self.player_name(cx)) else {
@@ -303,8 +293,8 @@ impl RootView {
         // version id a launch asks for: for a loader profile those differ, and
         // launching while its install rewrites the game files must be blocked.
         let installing = entry
-            .profile
-            .game()
+            .profile()
+            .and_then(|profile| profile.game())
             .and_then(install_key)
             .is_some_and(|key| {
                 matches!(
@@ -324,7 +314,14 @@ impl RootView {
         self.set_launch(directory, job.version_id(), Launch::Starting, cx);
         let options = DownloadOptions::from_settings(self.settings.as_ref());
         let version = job.version_id().to_owned();
-        let launch = match launches::start(job, player, options, &self.events, cx) {
+        let launch = match launches::start(
+            job,
+            directory.to_path_buf(),
+            player,
+            options,
+            &self.events,
+            cx,
+        ) {
             Ok(launch) => launch,
             Err(error) => {
                 self.set_launch(directory, &version, Launch::Failed(error.to_string()), cx);
@@ -451,7 +448,7 @@ impl RootView {
         let Some(key) = self
             .instances
             .find(directory)
-            .and_then(|entry| entry.profile.game())
+            .and_then(|entry| entry.profile()?.game())
             .and_then(install_key)
         else {
             return;

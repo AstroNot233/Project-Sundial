@@ -2,12 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_domain::memory::MaximumHeap;
-use axlauncher_state::profile::{self, Game, InstallStatus, Profile, StagedProfile};
+use axlauncher_state::profile::{
+    self, DiscoveredProfile, Game, InstallStatus, Profile, StagedProfile,
+};
 use axlauncher_storage::GameLayout;
 use axlauncher_storage::{Directory, Document, GameDir, ManagedFile, VersionPath};
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
+
+fn launch_profile(
+    data: &DataDir,
+    profile: &DiscoveredProfile,
+    player: String,
+    settings: Option<&SettingsData>,
+) -> Option<LaunchJob> {
+    let instance = Instance::workspace(data, profile.clone())?;
+    LaunchJob::for_instance(data, &instance, player, settings)
+}
 
 fn profile_id(job: &LaunchJob) -> &str {
     let JavaPreference::Profile(id) = &job.preference else {
@@ -87,7 +99,9 @@ fn launcher_language_does_not_change_minecraft_language() {
     let mut settings = SettingsData::default();
     assert_eq!(preferred_game_language(Some(&settings)), "en_us");
 
-    settings.set_launcher_language(axlauncher_state::LauncherLanguage::SimplifiedChinese);
+    settings.apply_change(axlauncher_state::SettingsChange::LauncherLanguage(
+        axlauncher_state::LauncherLanguage::SimplifiedChinese,
+    ));
     assert_eq!(preferred_game_language(Some(&settings)), "en_us");
 
     settings.apply_change(axlauncher_state::SettingsChange::DefaultGameLanguage(
@@ -108,7 +122,7 @@ fn a_launch_job_retains_the_directory_snapshot_used_for_installation() {
     profile::create(profiles, "Fixture", Game::new("1.21.11")).unwrap();
     let discovered = profile::discover(profiles);
     let entry = &discovered.instances[0];
-    let job = LaunchJob::for_profile(&paths, entry, "Player".into(), None).unwrap();
+    let job = launch_profile(&paths, entry, "Player".into(), None).unwrap();
     let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
     let expected = installed_workspace
         .join("cache/minecraft-natives")
@@ -151,7 +165,7 @@ fn a_converted_profile_keeps_its_isolated_runtime_after_publication() {
         .unwrap();
     let discovered = profile::discover(instances);
     let entry = &discovered.instances[0];
-    let job = LaunchJob::for_profile(&data, entry, "Player".into(), None).unwrap();
+    let job = launch_profile(&data, entry, "Player".into(), None).unwrap();
     assert_eq!(entry.profile.install.status, InstallStatus::Ready);
     assert_eq!(job.version_id(), version);
     assert_eq!(
@@ -177,7 +191,7 @@ fn a_profile_without_game_files_needs_install_and_starts_nothing() {
     let profiles = data.path(DataPath::Profiles);
     profile::create(profiles, "Fixture", game).unwrap();
     let discovered = profile::discover(profiles);
-    let job = LaunchJob::for_profile(&data, &discovered.instances[0], "Player".into(), None)
+    let job = launch_profile(&data, &discovered.instances[0], "Player".into(), None)
         .expect("vanilla profile has a version");
     assert_eq!(job.game_root(), data.game().root());
     assert_eq!(job.version_id(), "1.21.11");
@@ -321,13 +335,15 @@ fn desktop_preview_applies_profile_then_manifest_heap_settings() {
     let runtime = java::test_runtime(&root.path().join("runtime-fixture"), 42);
     java::add(&data, &runtime).unwrap();
     let mut settings = SettingsData::default();
-    assert!(settings.replace_memory_if_current(
-        MemoryAllocation::Automatic,
-        MemoryAllocation::Manual(MaximumHeap::new(4096).unwrap()),
-    ));
+    assert!(
+        settings.apply_change(axlauncher_state::SettingsChange::MemoryIfCurrent {
+            expected: MemoryAllocation::Automatic,
+            memory: MemoryAllocation::Manual(MaximumHeap::new(4096).unwrap()),
+        })
+    );
     let preview = || {
         let discovered = profile::discover(data.path(DataPath::Profiles));
-        let job = LaunchJob::for_profile(
+        let job = launch_profile(
             &data,
             &discovered.instances[0],
             "Player".into(),
@@ -388,7 +404,7 @@ fn an_optifine_only_profile_uses_the_version_workload() {
     let directory = profile::create(instances, "OptiFine", game).unwrap();
     profile::mark_installed(&directory, "optifine-test").unwrap();
     let profiles = profile::discover(instances);
-    let job = LaunchJob::for_profile(&data, &profiles.instances[0], "Player".into(), None).unwrap();
+    let job = launch_profile(&data, &profiles.instances[0], "Player".into(), None).unwrap();
     assert!(matches!(
         job.configured_launch().unwrap().1.heap,
         Some(HeapPolicy::Automatic { enabled_mods: None })
@@ -404,7 +420,7 @@ fn an_automatic_job_rescans_enabled_mods_for_each_launch_request() {
     let directory = profile::create(instances, "Modded", game).unwrap();
     profile::mark_installed(&directory, "fabric-test").unwrap();
     let profiles = profile::discover(instances);
-    let job = LaunchJob::for_profile(&data, &profiles.instances[0], "Player".into(), None).unwrap();
+    let job = launch_profile(&data, &profiles.instances[0], "Player".into(), None).unwrap();
     assert!(matches!(
         job.configured_launch().unwrap().1.heap,
         Some(HeapPolicy::Automatic {
@@ -441,7 +457,7 @@ fn java_profile_job(data: &DataDir) -> LaunchJob {
         b"client",
     )
     .unwrap();
-    LaunchJob::for_profile(data, &profiles.instances[0], "Player".into(), None).unwrap()
+    launch_profile(data, &profiles.instances[0], "Player".into(), None).unwrap()
 }
 
 fn assert_selected_java(job: &LaunchJob, expected: &Path) {

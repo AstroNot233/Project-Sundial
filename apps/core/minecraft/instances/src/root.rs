@@ -15,16 +15,39 @@ pub fn validate_root<'root>(
     if !candidate.is_dir() {
         return Err(root_error(&candidate, "Expected a directory"));
     }
-    for existing in std::iter::once(workspace).chain(registered) {
-        let existing = resolve_ancestors(existing)?;
-        if candidate.starts_with(&existing) || existing.starts_with(&candidate) {
-            return Err(root_error(
-                &candidate,
-                &format!("Overlaps {}", existing.display()),
-            ));
-        }
-    }
+    require_disjoint(&candidate, &resolve_ancestors(workspace)?)?;
+    require_separate_roots(&candidate, registered)?;
     Ok(candidate)
+}
+
+/// A workspace may be created later, and it must stay outside each Minecraft tree.
+pub fn validate_workspace<'root>(
+    workspace: &Path,
+    registered: impl IntoIterator<Item = &'root Path>,
+) -> io::Result<()> {
+    require_separate_roots(&resolve_ancestors(workspace)?, registered)
+}
+
+fn require_separate_roots<'root>(
+    candidate: &Path,
+    registered: impl IntoIterator<Item = &'root Path>,
+) -> io::Result<()> {
+    for existing in registered {
+        // Registrations keep their physical absolute paths when a drive is disconnected.
+        let existing = resolve_ancestors(existing).or_else(|_| std::path::absolute(existing))?;
+        require_disjoint(candidate, &existing)?;
+    }
+    Ok(())
+}
+
+fn require_disjoint(candidate: &Path, existing: &Path) -> io::Result<()> {
+    if candidate.starts_with(existing) || existing.starts_with(candidate) {
+        return Err(root_error(
+            candidate,
+            &format!("Overlaps {}", existing.display()),
+        ));
+    }
+    Ok(())
 }
 
 fn resolve_ancestors(path: &Path) -> io::Result<PathBuf> {

@@ -35,8 +35,11 @@ fn the_desktop_projects_both_layouts_and_keeps_two_roots_distinct() {
     .unwrap();
     let workspace = discover_root(&data, &InstanceRoot::Workspace);
     let profile = &workspace.instances[0];
-    assert_eq!(profile.tree().root(), data.game().root());
-    assert_eq!(profile.working_directory(), profile.directory());
+    assert_eq!(profile.location().tree().root(), data.game().root());
+    assert_eq!(
+        profile.location().working_directory(),
+        profile.location().directory()
+    );
 
     let first = minecraft_root(
         &data,
@@ -65,7 +68,7 @@ fn the_desktop_projects_both_layouts_and_keeps_two_roots_distinct() {
     assert_eq!(job.game_root(), second.path(&data));
     assert_eq!(
         job.instance_directory(),
-        second_instance.working_directory()
+        second_instance.location().working_directory()
     );
     assert_eq!(job.version_id(), "same");
 }

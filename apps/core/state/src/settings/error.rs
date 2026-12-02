@@ -12,6 +12,7 @@ pub enum SettingsError {
     Quarantine { path: PathBuf, source: io::Error },
     RefusedSchema { path: PathBuf, found: u32 },
     RefusedUnreadable { path: PathBuf },
+    InvalidPreference(io::Error),
     ChangedMemory,
     Cancelled,
 }
@@ -44,6 +45,7 @@ impl fmt::Display for SettingsError {
                 formatter,
                 "The global memory setting changed. Reopen the editor to continue."
             ),
+            Self::InvalidPreference(error) => error.fmt(formatter),
             Self::Cancelled => write!(formatter, "The settings edit was cancelled."),
         }
     }
@@ -54,7 +56,8 @@ impl std::error::Error for SettingsError {
         match self {
             Self::Read { source, .. }
             | Self::Write { source, .. }
-            | Self::Quarantine { source, .. } => Some(source),
+            | Self::Quarantine { source, .. }
+            | Self::InvalidPreference(source) => Some(source),
             _ => None,
         }
     }

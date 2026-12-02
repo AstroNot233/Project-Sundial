@@ -10,8 +10,14 @@ fn concurrent_updates_keep_both_language_and_theme() {
     let root = temp.path();
     load_settings(root).unwrap();
     let start = std::sync::Barrier::new(2);
-    let language = |settings: &mut SettingsData| settings.default_game_language = "zh_cn".into();
-    let theme = |settings: &mut SettingsData| settings.theme = ThemeChoice::Light;
+    let language = |settings: &mut SettingsData| {
+        settings.default_game_language = "zh_cn".into();
+        Ok(())
+    };
+    let theme = |settings: &mut SettingsData| {
+        settings.theme = ThemeChoice::Light;
+        Ok(())
+    };
     std::thread::scope(|scope| {
         scope.spawn(|| {
             start.wait();
@@ -55,17 +61,19 @@ fn minecraft_root_registration_keeps_its_id_when_settings_reopen() {
     let id = registration.id();
     update_settings(temp.path(), |settings| {
         settings.apply_change(SettingsChange::AddMinecraftRoot(registration));
+        Ok(())
     })
     .unwrap();
     let reloaded = load_settings(temp.path()).unwrap().data;
-    let stored = &reloaded.minecraft_roots()[0];
+    let stored = reloaded.minecraft_roots().next().unwrap();
     assert_eq!(stored.id(), id);
     assert_eq!(stored.path(), path);
     let removed = update_settings(temp.path(), |settings| {
         settings.apply_change(SettingsChange::RemoveMinecraftRoot(id));
+        Ok(())
     })
     .unwrap();
-    assert!(removed.minecraft_roots().is_empty());
+    assert!(removed.minecraft_roots().next().is_none());
 }
 
 #[test]
@@ -92,7 +100,11 @@ fn fallen_proxy_defaults_to_off_and_can_be_enabled_in_existing_settings() {
         r#"{"schema_version":1,"data":{"theme":"light"}}"#,
     );
     assert!(!load_settings(temp.path()).unwrap().data.use_fallen_proxy);
-    update_settings(temp.path(), |settings| settings.use_fallen_proxy = true).unwrap();
+    update_settings(temp.path(), |settings| {
+        settings.use_fallen_proxy = true;
+        Ok(())
+    })
+    .unwrap();
     let loaded = load_settings(temp.path()).unwrap();
     assert!(loaded.data.use_fallen_proxy);
     assert_eq!(loaded.data.theme, ThemeChoice::Light);
@@ -112,6 +124,7 @@ fn memory_defaults_to_automatic_and_manual_settings_roundtrip() {
             MemoryAllocation::Automatic,
             MemoryAllocation::Manual(heap),
         ));
+        Ok(())
     })
     .unwrap();
     assert_eq!(
@@ -293,7 +306,10 @@ fn the_launcher_language_defaults_and_persists_independently_of_minecraft() {
     );
 
     update_settings(root, |data| {
-        data.set_launcher_language(LauncherLanguage::SimplifiedChinese)
+        data.apply_change(SettingsChange::LauncherLanguage(
+            LauncherLanguage::SimplifiedChinese,
+        ));
+        Ok(())
     })
     .unwrap();
 
@@ -327,6 +343,7 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
 
         let saved = update_settings(root, |data| {
             data.apply_change(SettingsChange::Theme(ThemeChoice::Dark));
+            Ok(())
         })
         .unwrap();
         assert_eq!(saved.theme, ThemeChoice::Dark);
@@ -341,7 +358,8 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
         );
 
         let saved = update_settings(root, |data| {
-            data.set_launcher_language(LauncherLanguage::English);
+            data.apply_change(SettingsChange::LauncherLanguage(LauncherLanguage::English));
+            Ok(())
         })
         .unwrap();
         assert_eq!(saved.launcher_language(), LauncherLanguage::English);

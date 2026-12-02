@@ -16,12 +16,12 @@ use axlauncher_state::{self as state, SettingsError};
 use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::instance_settings::{self, Edit, InvalidEdit, Reply, ValidatedEdit};
 
+use super::instance_model::{Instance, InstanceId};
 use super::on_worker;
 use super::{
     events::DesktopEvents,
     instances::{DesktopInstances, InstanceChange, InstanceFolderMove},
 };
-use uuid::Uuid;
 
 pub use axlauncher_worker::Cancellation as EditCancellation;
 pub use axlauncher_worker::instance_settings::{GlobalHeap, InstanceHeap};
@@ -37,12 +37,24 @@ pub struct InstanceTarget {
 }
 
 impl InstanceTarget {
+    pub fn from_instance(entry: &Instance, data: &DataDir) -> Option<Self> {
+        Some(Self::for_profile(
+            entry.location().directory(),
+            entry.profile()?,
+            data,
+        ))
+    }
+
     pub fn new(entry: &DiscoveredProfile, data: &DataDir) -> Self {
+        Self::for_profile(&entry.directory, &entry.profile, data)
+    }
+
+    fn for_profile(directory: &Path, profile: &Profile, data: &DataDir) -> Self {
         Self {
-            directory: entry.directory.clone(),
-            id: entry.profile.id().to_owned(),
-            heap: entry.profile.memory(),
-            name: entry.profile.instance.name.clone(),
+            directory: directory.to_path_buf(),
+            id: profile.id().to_owned(),
+            heap: profile.memory(),
+            name: profile.instance.name.clone(),
             data_root: data.path(DataPath::Root).to_owned(),
             profile_root: data.path(DataPath::Profiles).to_owned(),
         }
@@ -56,8 +68,8 @@ impl InstanceTarget {
         &self.id
     }
 
-    fn uuid(&self) -> Uuid {
-        Uuid::try_parse(self.id()).expect("validated profile UUID")
+    fn event_id(&self) -> InstanceId {
+        InstanceId::from_profile(self.id()).expect("validated profile UUID")
     }
 
     fn check_scope(&self, data: &DataDir) -> Result<(), EditError> {
@@ -162,7 +174,10 @@ fn commit_heap(
     .map_err(EditError::Instance)?;
     let saved = saved.memory();
     if saved != instance.heap {
-        commits.publish(Some(instance.uuid()), InstanceChange::HeapChanged(saved));
+        commits.publish(
+            Some(instance.event_id()),
+            InstanceChange::HeapChanged(saved),
+        );
     }
     Ok(saved)
 }
@@ -199,7 +214,7 @@ fn commit_name(
     .map_err(EditError::Instance)?;
     if saved.instance.name != instance.name {
         commits.publish(
-            Some(instance.uuid()),
+            Some(instance.event_id()),
             InstanceChange::Renamed {
                 display_name_changed: true,
                 folder: None,
@@ -241,7 +256,7 @@ pub fn rename_with_folder(
         .then(|| InstanceFolderMove::new(instance.directory(), &destination));
     if display_name_changed || folder.is_some() {
         commits.publish(
-            Some(instance.uuid()),
+            Some(instance.event_id()),
             InstanceChange::Renamed {
                 display_name_changed,
                 folder,

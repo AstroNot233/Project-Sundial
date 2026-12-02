@@ -63,6 +63,7 @@ fn save_source(
 ) -> Result<SettingsData, SettingsError> {
     update_settings(root, |settings| {
         settings.apply_change(SettingsChange::DownloadSource(source, preference));
+        Ok(())
     })
 }
 
@@ -212,6 +213,7 @@ impl RootView {
         };
         let saved = update_settings(paths.path(DataPath::Root), |settings| {
             settings.apply_change(SettingsChange::FallenProxy(enabled));
+            Ok(())
         });
         if saved.is_ok() {
             self.invalidate_inspection();

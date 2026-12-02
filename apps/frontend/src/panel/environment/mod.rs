@@ -22,6 +22,7 @@ use crate::{describe_origin, load_at, palette_for};
 use super::RootView;
 
 mod language;
+mod minecraft_roots;
 mod state;
 mod workspace;
 pub(super) use language::LanguagePicker;
@@ -51,6 +52,25 @@ fn path_row(index: usize, label: &str, path: &std::path::Path, muted: Hsla) -> A
 }
 
 impl RootView {
+    pub(super) fn data_root_text(paths: Option<&DataDir>) -> String {
+        paths.map_or_else(String::new, |paths| {
+            paths.path(DataPath::Root).display().to_string()
+        })
+    }
+
+    pub(super) fn new_root_input(
+        paths: Option<&DataDir>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<InputState> {
+        let root_text = Self::data_root_text(paths);
+        cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr(cx, "settings.data-directory.label"))
+                .default_value(root_text)
+        })
+    }
+
     pub(super) fn new_game_language_field(
         game_language: &str,
         window: &mut Window,
@@ -105,6 +125,7 @@ impl RootView {
                     .child(language_picker)
                     .child(self.root_controls(cx))
                     .child(self.workspace_controls(read_only, cx))
+                    .child(self.minecraft_root_controls(read_only, cx))
                     .children(paths)
                     .child(self.settings_controls(cx, read_only, save_disabled))
                     .child(
@@ -288,10 +309,10 @@ impl RootView {
                 .map(SettingsChange::DefaultGameLanguage),
         ];
         let saved = update_settings(paths.path(DataPath::Root), |data| {
-            changes
-                .into_iter()
-                .flatten()
-                .for_each(|change| data.apply_change(change));
+            changes.into_iter().flatten().for_each(|change| {
+                data.apply_change(change);
+            });
+            Ok(())
         });
         match saved {
             Ok(data) => {

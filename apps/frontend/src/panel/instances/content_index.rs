@@ -10,8 +10,8 @@ use axlauncher_core::desktop::content::{
 };
 use axlauncher_core::desktop::content_catalog::Provider;
 use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_core::event::{EventEnvelope, EventScope};
-use axlauncher_core::state::profile::DiscoveredProfile;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{
     AnyWindowHandle, AppContext, AsyncApp, Context, Entity, EventEmitter, SelectEvent, SelectItem,
@@ -62,14 +62,14 @@ pub(in crate::panel) fn discover_project(project: &ProjectRef) -> Option<(Provid
 }
 
 impl Choice {
-    fn from_entry(entry: &DiscoveredProfile, files_busy: bool) -> Self {
-        Self {
-            label: entry.profile.instance.name.clone().into(),
-            directory: entry.directory.clone(),
-            instance: ContentInstance::new(entry),
+    fn from_entry(entry: &Instance, files_busy: bool) -> Option<Self> {
+        Some(Self {
+            label: entry.name().to_owned().into(),
+            directory: entry.location().directory().to_path_buf(),
+            instance: entry.content_instance()?,
             files_busy,
-            modpack: entry.profile.source.is_some(),
-        }
+            modpack: entry.profile()?.source.is_some(),
+        })
     }
 }
 
@@ -134,10 +134,13 @@ impl RootView {
 
     fn content_index_choices(&self) -> Vec<Choice> {
         self.instances
-            .discovered
-            .instances
-            .iter()
-            .map(|entry| Choice::from_entry(entry, self.instance_files_busy(&entry.directory)))
+            .entries()
+            .filter_map(|entry| {
+                Choice::from_entry(
+                    entry,
+                    self.instance_files_busy(entry.location().directory()),
+                )
+            })
             .collect()
     }
 

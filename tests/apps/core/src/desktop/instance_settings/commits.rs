@@ -78,7 +78,7 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
         (3, InstanceChange::HeapChanged(MaximumHeap::new(2048))),
     ] {
         let event = updates.recv_timeout(DEADLINE).unwrap();
-        assert_eq!(event.instance(), Some(current.uuid()));
+        assert_eq!(event.instance(), Some(current.event_id()));
         assert_eq!(event.revision(), revision);
         assert_eq!(event.change(), expected);
     }

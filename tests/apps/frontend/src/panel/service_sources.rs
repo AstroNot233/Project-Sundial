@@ -10,7 +10,8 @@ use crate::test_tempfile;
 fn preferences_are_saved_independently_and_reloaded_for_new_downloads() {
     let root = test_tempfile::tempdir().unwrap();
     update_settings(root.path(), |settings| {
-        settings.max_concurrent_downloads = 24
+        settings.max_concurrent_downloads = 24;
+        Ok(())
     })
     .unwrap();
     let choices = [

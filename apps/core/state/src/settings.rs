@@ -27,7 +27,9 @@ use uuid::Uuid;
 use crate::document::{self, Existing, Schema};
 
 mod error;
+mod minecraft_root;
 pub use error::SettingsError;
+pub use minecraft_root::MinecraftRoot;
 
 /// The only settings schema this build writes.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
@@ -66,6 +68,11 @@ pub enum DownloadSource {
 /// A single preference change that leaves other settings untouched.
 pub enum SettingsChange {
     Theme(ThemeChoice),
+    LauncherLanguage(LauncherLanguage),
+    MemoryIfCurrent {
+        expected: MemoryAllocation,
+        memory: MemoryAllocation,
+    },
     DefaultGameLanguage(String),
     Workspace(Option<PathBuf>),
     AddMinecraftRoot(MinecraftRoot),
@@ -119,30 +126,6 @@ pub struct SettingsData {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// The stable registration of a native Minecraft installation root.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MinecraftRoot {
-    id: Uuid,
-    path: PathBuf,
-}
-
-impl MinecraftRoot {
-    pub fn new(path: PathBuf) -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            path,
-        }
-    }
-
-    pub fn id(&self) -> Uuid {
-        self.id
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
 /// A language supported by the launcher interface.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LauncherLanguage {
@@ -175,16 +158,12 @@ impl SettingsData {
         }
     }
 
-    pub fn set_launcher_language(&mut self, language: LauncherLanguage) {
-        self.launcher_language = LauncherLanguagePreference::Known(language);
-    }
-
     pub const fn memory(&self) -> MemoryAllocation {
         self.memory
     }
 
     /// Applies the validated memory choice only if the snapshot still matches.
-    pub fn replace_memory_if_current(
+    fn replace_memory_if_current(
         &mut self,
         expected: MemoryAllocation,
         memory: MemoryAllocation,
@@ -208,8 +187,8 @@ impl SettingsData {
         self.workspace.as_deref()
     }
 
-    pub fn minecraft_roots(&self) -> &[MinecraftRoot] {
-        &self.minecraft_roots
+    pub fn minecraft_roots(&self) -> impl ExactSizeIterator<Item = &MinecraftRoot> {
+        self.minecraft_roots.iter()
     }
 
     pub const fn download_source(&self, source: DownloadSource) -> SourcePreference {
@@ -225,20 +204,27 @@ impl SettingsData {
     }
 
     /// Applies a preference without replacing unrelated values in the snapshot.
-    pub fn apply_change(&mut self, change: SettingsChange) {
+    pub fn apply_change(&mut self, change: SettingsChange) -> bool {
         match change {
             SettingsChange::Theme(theme) => self.theme = theme,
+            SettingsChange::LauncherLanguage(language) => {
+                self.launcher_language = LauncherLanguagePreference::Known(language);
+            }
+            SettingsChange::MemoryIfCurrent { expected, memory } => {
+                return self.replace_memory_if_current(expected, memory);
+            }
             SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
             SettingsChange::Workspace(workspace) => self.workspace = workspace,
             SettingsChange::AddMinecraftRoot(root) => self.minecraft_roots.push(root),
             SettingsChange::RemoveMinecraftRoot(id) => {
-                self.minecraft_roots.retain(|root| root.id != id)
+                self.minecraft_roots.retain(|root| root.id() != id)
             }
             SettingsChange::DownloadSource(source, preference) => {
                 self.set_download_source(source, preference);
             }
             SettingsChange::FallenProxy(enabled) => self.use_fallen_proxy = enabled,
         }
+        true
     }
 
     fn set_download_source(&mut self, source: DownloadSource, preference: SourcePreference) {
@@ -368,13 +354,17 @@ fn quarantine(path: PathBuf, invalid: PathBuf) -> Result<LoadedSettings, Setting
 
 /// Writes `data`, refusing to replace a document this build does not own.
 pub fn save_settings(root: &Path, data: &SettingsData) -> Result<(), SettingsError> {
-    update_settings(root, |current| current.clone_from(data)).map(|_| ())
+    update_settings(root, |current| {
+        current.clone_from(data);
+        Ok(())
+    })
+    .map(|_| ())
 }
 
-/// A settings update sees the latest document while holding the writer lock.
+/// A validated update holds the same lock through the check and write.
 pub fn update_settings(
     root: &Path,
-    update: impl FnOnce(&mut SettingsData),
+    update: impl FnOnce(&mut SettingsData) -> Result<(), SettingsError>,
 ) -> Result<SettingsData, SettingsError> {
     let _guard = lock_settings(root)?;
     let path = Document::Settings.path(root);
@@ -398,7 +388,7 @@ pub fn update_settings(
         }
         Existing::Unreadable => return Err(SettingsError::RefusedUnreadable { path }),
     };
-    update(&mut data);
+    update(&mut data)?;
     write_settings(&path, &data)?;
     Ok(data)
 }

@@ -15,7 +15,7 @@ use axlauncher_core::BRAND_NAME;
 use axlauncher_core::desktop::events::{
     DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
 };
-use axlauncher_core::state::profile::{ProfileDiscovery, discover};
+use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot, discover_root};
 use axlauncher_core::state::{SettingsData, SettingsOrigin, ThemeChoice, load_settings};
 use axlauncher_core::storage::{DataDir, DataPath, Directory};
 use axlauncher_ui::prelude::*;
@@ -58,7 +58,7 @@ pub(crate) struct Loaded {
 pub(crate) struct Startup {
     pub(crate) palette: Palette,
     pub(crate) loaded: Loaded,
-    pub(crate) profiles: ProfileDiscovery,
+    pub(crate) instances: Vec<(InstanceRoot, InstanceDiscovery)>,
     pub(crate) events: DesktopEvents,
 }
 
@@ -83,15 +83,16 @@ impl Startup {
                 }
             }
         };
-        let profiles = loaded
-            .paths
-            .as_ref()
-            .map_or_else(ProfileDiscovery::default, |paths| {
-                discover(paths.path(DataPath::Profiles))
-            });
+        let instances = scan_instances(loaded.paths.as_ref(), loaded.settings.as_ref());
         let (storage, account) = match loaded.paths {
             None => (StageStatus::Failed, StageStatus::Unavailable),
-            Some(_) if !profiles.issues.is_empty() => (StageStatus::Partial, StageStatus::Deferred),
+            Some(_)
+                if instances
+                    .iter()
+                    .any(|(_, result)| !result.issues.is_empty()) =>
+            {
+                (StageStatus::Partial, StageStatus::Deferred)
+            }
             Some(_) => (StageStatus::Ready, StageStatus::Deferred),
         };
         lifecycle.observe(Stage::Storage, storage);
@@ -106,10 +107,25 @@ impl Startup {
         Self {
             palette,
             loaded,
-            profiles,
+            instances,
             events: lifecycle.events(),
         }
     }
+}
+
+pub(crate) fn scan_instances(
+    paths: Option<&DataDir>,
+    settings: Option<&SettingsData>,
+) -> Vec<(InstanceRoot, InstanceDiscovery)> {
+    let Some(paths) = paths else {
+        return Vec::new();
+    };
+    InstanceRoot::registered(settings)
+        .map(|root| {
+            let result = discover_root(paths, &root);
+            (root, result)
+        })
+        .collect()
 }
 
 fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {

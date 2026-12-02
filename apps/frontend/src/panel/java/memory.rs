@@ -112,11 +112,12 @@ impl RootView {
         memory: MemoryAllocation,
         cx: &mut Context<'_, Self>,
     ) -> Result<(), String> {
-        if self
-            .settings
-            .as_mut()
-            .is_some_and(|data| data.replace_memory_if_current(expected, memory))
-        {
+        if self.settings.as_mut().is_some_and(|data| {
+            data.apply_change(axlauncher_core::state::SettingsChange::MemoryIfCurrent {
+                expected,
+                memory,
+            })
+        }) {
             self.origin = Some(SettingsOrigin::Stored);
             self.invalidate_inspection();
             cx.notify();
