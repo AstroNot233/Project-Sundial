@@ -7,7 +7,7 @@
 // the baseline review harder. The file is deliberately flat, so rewriting only
 // the numeric value keeps SPDX headers, comments and key ordering intact.
 
-import { COUNTER_VERSION, METRIC_DEFINITIONS } from "./ratchet-metrics.ts";
+import { COUNTER_VERSION, COVERAGE_METRICS, METRIC_DEFINITIONS } from "./ratchet-metrics.ts";
 
 const NEWLINE = "\n";
 const EMPTY = "";
@@ -18,6 +18,10 @@ const BACKSLASH = "\\";
 const LINE_PATTERN = /^(\s*)([A-Za-z0-9_]+)(\s*=\s*)(.*)$/;
 const INTEGER_PATTERN = /^\d+$/;
 const QUOTE_PAIR_LENGTH = 2;
+const METRIC_KEYS = new Set([
+  ...METRIC_DEFINITIONS.map(({ name }) => name),
+  ...COVERAGE_METRICS,
+]);
 
 /// The parsed baseline manifest.
 export interface Baseline {
@@ -187,6 +191,9 @@ export function parseBaseline(text: string): Baseline {
         coverageMeasured = parseBoolean(entry.value, entry.key, entry.line);
         break;
       default:
+        if (!METRIC_KEYS.has(entry.key)) {
+          throw new Error(`tests/ci-ratchet.toml:${String(entry.line)}: unknown metric ${entry.key}`);
+        }
         numbers.set(
           entry.key,
           parseInteger(entry.value, entry.key, entry.line),

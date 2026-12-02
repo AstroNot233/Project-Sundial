@@ -11,6 +11,8 @@ const JS_FILE = /\.(?:[cm]?js|jsx)$/;
 const ESLINT_DISABLE = /^\/[/*]\s*eslint-disable(?:-next-line|-line)?(?=\s|\*\/|$)/;
 const ESLINT_RULE_OVERRIDE = /^\/\*\s*eslint\s+\S/;
 const TS_DIRECTIVE = /^[/*]*\s*@ts-(expect-error|ignore)/;
+const TEST_FUNCTIONS = new Set(["test", "it"]);
+const TEST_MODIFIERS = new Set(["only", "skip", "todo"]);
 
 type TypeScriptMetric =
   | "node_test_count"
@@ -24,10 +26,17 @@ type Locations = Map<TypeScriptMetric, Offender[]>;
 const COUNTS = new WeakMap<RepositorySnapshot, Locations>();
 
 function isTestCall(node: ts.Node): node is ts.CallExpression {
-  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) {
+  if (!ts.isCallExpression(node)) {
     return false;
   }
-  return node.expression.text === "test" || node.expression.text === "it";
+  const callee = node.expression;
+  if (ts.isIdentifier(callee)) {
+    return TEST_FUNCTIONS.has(callee.text);
+  }
+  return ts.isPropertyAccessExpression(callee)
+    && ts.isIdentifier(callee.expression)
+    && TEST_FUNCTIONS.has(callee.expression.text)
+    && TEST_MODIFIERS.has(callee.name.text);
 }
 
 function addLocation(

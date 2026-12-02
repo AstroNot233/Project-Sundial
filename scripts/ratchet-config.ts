@@ -25,7 +25,7 @@ const PATH_POLICY_FILE = "tests/tests/filesystem_paths/rules.rs";
 const DENY_FILE = "deny.toml";
 const EXCEPTION_KEY = "ignore|skip-tree|skip|exceptions|allow-git|allow-registry";
 const DENY_KEY_PATTERN = new RegExp(
-  String.raw`^\s*(?:"(${EXCEPTION_KEY})"|'(${EXCEPTION_KEY})'|(${EXCEPTION_KEY}))\s*=`,
+  String.raw`^[ \t]*(?:"(?:${EXCEPTION_KEY})"|'(?:${EXCEPTION_KEY})'|(?:${EXCEPTION_KEY}))[ \t]*=`,
   "gm",
 );
 const SHEAR_IGNORED_PATTERN =
@@ -43,9 +43,17 @@ interface LocatedBody {
   readonly offset: number;
 }
 
+function declarationOffset(text: string, kind: "const" | "fn", name: string): number {
+  const declaration = new RegExp(
+    String.raw`(?<!\p{ID_Continue})${kind}\s+(?:r#)?${name}(?!\p{ID_Continue})`,
+    "u",
+  );
+  return declaration.exec(text)?.index ?? NOT_FOUND;
+}
+
 function arrayBodyAfter(text: string, name: string): LocatedBody | null {
   text = stripRust(text);
-  const declaration = text.indexOf(`const ${name}`);
+  const declaration = declarationOffset(text, "const", name);
   if (declaration === NOT_FOUND) {
     return null;
   }
@@ -70,7 +78,7 @@ function arrayBodyAfter(text: string, name: string): LocatedBody | null {
 }
 
 function functionBodyAfter(text: string, name: string): LocatedBody | null {
-  const declaration = text.indexOf(`fn ${name}`);
+  const declaration = declarationOffset(text, "fn", name);
   if (declaration === NOT_FOUND) {
     return null;
   }

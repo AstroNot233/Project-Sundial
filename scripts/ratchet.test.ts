@@ -365,7 +365,7 @@ void test("skip-tree, allow-git and allow-registry exceptions are counted", () =
   const root = createRepository({
     ...baseFiles(),
     "deny.toml":
-      '[bans]\nskip-tree = [{ name = "alpha" }, { name = "beta" }]\n\n[sources]\nallow-git = ["https://example.com/one", "https://example.com/two"]\nallow-registry = ["https://example.com/index"]\n',
+      '[bans]\n\nskip-tree = [{ name = "alpha" }, { name = "beta" }]\n\n[sources]\nallow-git = ["https://example.com/one", "https://example.com/two"]\nallow-registry = ["https://example.com/index"]\n',
   });
   try {
     const metrics = computeMetrics(new RepositorySnapshot(root));
@@ -373,6 +373,8 @@ void test("skip-tree, allow-git and allow-registry exceptions are counted", () =
       metrics.get("deny_exceptions")?.actual,
       DENY_EXCEPTION_ENTRIES,
     );
+    const firstExceptionLine = 3;
+    assert.deepEqual(metrics.get("deny_exceptions")?.offenders[0], { path: "deny.toml", line: firstExceptionLine });
   } finally {
     removeRepository(root);
   }

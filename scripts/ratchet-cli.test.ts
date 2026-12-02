@@ -218,7 +218,7 @@ void test("update upgrades a counter-version baseline", () => {
   });
   try {
     const stale = readFixture(root, BASELINE).replace(
-      "counter_version = 1",
+      `counter_version = ${String(COUNTER_VERSION)}`,
       `counter_version = ${String(COUNTER_VERSION - 1)}`,
     );
     writeFixture(root, BASELINE, stale);
@@ -228,6 +228,22 @@ void test("update upgrades a counter-version baseline", () => {
       readFixture(root, BASELINE),
       new RegExp(`counter_version = ${String(COUNTER_VERSION)}\\b`),
     );
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("check and update reject unknown baseline metrics", () => {
+  const root = createRepository(baseFiles());
+  try {
+    const text = `${readFixture(root, BASELINE)}unknown_metric = 0\n`;
+    writeFixture(root, BASELINE, text);
+    for (const command of ["check", "update"]) {
+      const result = runRatchet(root, [command]);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /tests\/ci-ratchet\.toml:\d+: unknown metric unknown_metric/);
+    }
+    assert.equal(readFixture(root, BASELINE), text);
   } finally {
     removeRepository(root);
   }

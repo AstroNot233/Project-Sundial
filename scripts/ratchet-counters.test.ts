@@ -67,7 +67,7 @@ void test("code-only counters ignore comments and strings", () => {
     "tests/tests/filesystem_paths/rules.rs":
       'const EXCEPTIONS: &[(&str, &str, &[&str])] = &[\n    // (fake entry)\n    ("a", "b", &[]),\n];\n',
     "tests/tests/unsafe_boundaries.rs":
-      'const EXPORTS: &[(&str, &str)] = &[\n    // (fake entry)\n    ("a.rs", "symbol"),\n];\nconst NATIVE: &str = "native.rs";\nfn permits_containment(&self) -> bool { matches!((self.file, self.function.as_deref()), ("a", Some("one"))) }\n',
+      'const EXPORTS_EXTRA: &[(&str, &str)] = &[];\nconst EXPORTS: &[(&str, &str)] = &[\n    // (fake entry)\n    ("a.rs", "symbol"),\n];\nconst NATIVE: &str = "native.rs";\nfn permits_containment_extra(&self) -> bool { false }\nfn permits_containment(&self) -> bool { matches!((self.file, self.function.as_deref()), ("a", Some("one"))) }\n',
   });
   try {
     const metrics = computeMetrics(new RepositorySnapshot(root));
@@ -339,7 +339,7 @@ void test("unsafe policy counts each path and function alternative", () => {
   const root = createRepository({
     ...baseFiles(),
     "tests/tests/unsafe_boundaries.rs": [
-      'const NATIVE: &str = "native.rs";',
+      'const NATIVE: &str = "native.rs"; fn permits_loading_extra(&self) -> bool { false }',
       "fn permits_loading(&self) -> bool {",
       '    self.file == NATIVE && matches!(self.function.as_deref(), Some("invoke" | "load"))',
       "}",

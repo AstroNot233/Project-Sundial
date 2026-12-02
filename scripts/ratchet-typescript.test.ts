@@ -59,3 +59,23 @@ void test("inline ESLint rule configuration counts as an override", () => {
     removeRepository(root);
   }
 });
+
+void test("Node test declarations include only, skip and todo calls", () => {
+  const path = "scripts/sample.test.ts";
+  const tests = [
+    'void test("normal", () => {});',
+    'void test.only("focused", () => {});',
+    'void it.skip("skipped", () => {});',
+    'void test.todo("planned");',
+  ];
+  const unrelated = ['other.skip("unrelated");', 'test.custom("unrelated");'];
+  const root = createRepository({ ...baseFiles(), [path]: [...tests, ...unrelated].join("\n") });
+  try {
+    assert.deepEqual(typeScriptMetric("node_test_count")(new RepositorySnapshot(root)), {
+      actual: tests.length,
+      offenders: tests.map((_, index) => ({ path, line: index + 1 })),
+    });
+  } finally {
+    removeRepository(root);
+  }
+});
