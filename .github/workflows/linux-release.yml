@@ -86,6 +86,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rpm squashfs-tools
 
+      - name: Resolve the AppImage runtime cache key
+        id: runtime-cache
+        env:
+          ARCH: ${{ inputs.arch }}
+        run: |
+          key=$(node packaging/linux/runtime-cache-key.ts "$ARCH")
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the AppImage runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.cache/appimage-runtime
+          key: ${{ steps.runtime-cache.outputs.key }}
+
       - name: Build the deb
         run: node packaging/linux/package-deb.ts artifacts/axlauncher dist
 
@@ -93,6 +107,8 @@ jobs:
         run: node packaging/linux/package-rpm.ts artifacts/axlauncher dist
 
       - name: Build the AppImage
+        env:
+          AXLAUNCHER_APPIMAGE_RUNTIME_CACHE: ${{ github.workspace }}/.cache/appimage-runtime
         run: |
           mkdir -p portable
           tar --zstd -xf artifacts/portable.tar.zst -C portable
