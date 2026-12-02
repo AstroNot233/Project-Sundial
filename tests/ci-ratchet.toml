@@ -4,8 +4,8 @@
 # Ratchet baseline. Run `pnpm ratchet:update` after an intentional improvement.
 # Never edit a number by hand without the matching code change.
 schema_version = 1
-counter_version = 1
-measured_at = "f457f75c42c7e7b458b5a20dd4221bed6486484b"
+counter_version = 2
+measured_at = "29f82eb8a265b2aefefe2dd21b5bf45e27ecbbf8"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
@@ -44,7 +44,7 @@ ts_any = 0
 
 # --- floor: must stay >= baseline ---
 rust_test_count = 1109
-node_test_count = 99
+node_test_count = 104
 policy_test_count = 60
 frontend_test_count = 67
 ui_component_test_count = 44
