@@ -320,10 +320,11 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
   Vanilla Minecraft loads data packs from a world or through the new-world
   Data Packs screen. [CurseForge data pack guide][cf-datapacks]
   [Plugin entry point](../../apps/plugins/modpack/src/lib.rs)
-- The modpack service stages pack files before publication. In the Axolotl
-  workspace it prepares pack files and the game concurrently. For a registered
-  Minecraft root it finishes pack downloads and overrides first, then prepares
-  the game under that root’s install lock. Both flows use the shared download
+- The modpack service stages pack files before publication and prepares them
+  concurrently with the game in both destinations. For a registered Minecraft
+  root the game is staged beside the pack files under that root's install lock,
+  which is released when the installer finishes so manual files never hold it.
+  Publication takes the lock again. Both flows use the shared download
   engine and publish only after the pack and game files are ready. Import and Download debug
   display the same task progress. Download debug samples the engine's global
   transfer statistics while an import is running.

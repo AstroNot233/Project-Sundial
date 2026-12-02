@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::io::{self, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::{PackState, install_runtime};
 use axlauncher_core::desktop::downloads::{self, Downloads};
@@ -30,7 +31,8 @@ pub(super) struct StagedPack {
 
 pub(super) enum PackStage {
     Profile(StagedInstance),
-    Minecraft(Box<StagedMinecraftPack>),
+    /// Shared with the thread that prepares Minecraft while pack files download.
+    Minecraft(Arc<StagedMinecraftPack>),
 }
 
 impl PackStage {
@@ -59,7 +61,7 @@ impl StagedPack {
         let remaining = (0..plan.downloads().len()).collect();
         let downloads = downloads::for_pack(data.clone(), plan.download_origins());
         let staging = match minecraft {
-            Some((root, name, source)) => PackStage::Minecraft(Box::new(StagedMinecraftPack::new(
+            Some((root, name, source)) => PackStage::Minecraft(Arc::new(StagedMinecraftPack::new(
                 data, root, name, source,
             )?)),
             None => PackStage::Profile(
@@ -161,9 +163,17 @@ impl StagedPack {
         matches!(self.staging, PackStage::Minecraft(_))
     }
 
+    pub(super) fn minecraft_stage(&self) -> Option<Arc<StagedMinecraftPack>> {
+        match &self.staging {
+            PackStage::Minecraft(stage) => Some(Arc::clone(stage)),
+            PackStage::Profile(_) => None,
+        }
+    }
+
+    /// Takes the stage for publication once the preparing thread has released it.
     pub(super) fn into_minecraft(self) -> Option<StagedMinecraftPack> {
         match self.staging {
-            PackStage::Minecraft(stage) => Some(*stage),
+            PackStage::Minecraft(stage) => Arc::into_inner(stage),
             PackStage::Profile(_) => None,
         }
     }

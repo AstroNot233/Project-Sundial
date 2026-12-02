@@ -43,13 +43,38 @@ impl StagedMinecraftPack {
         self.target.check_pack_path(relative)
     }
 
-    /// Prepares game files and publishes the instance using the normal native installation path.
-    pub fn install(
-        self,
+    /// Prepares the shared game files and the staged version without publishing.
+    ///
+    /// The root install lock is held only while the installer runs, so pack
+    /// files can download alongside it and manual files never keep the root locked.
+    pub fn prepare(
+        &self,
         request: InstallRequest,
         report: impl FnMut(Progress),
+    ) -> Result<String, String> {
+        request.prepare_stage(&self.target, report)
+    }
+
+    /// Publishes a prepared pack under a fresh root install lock.
+    pub fn publish(
+        self,
+        data: &DataDir,
+        events: &DesktopEvents,
+        target: &InstallTarget,
     ) -> Result<PathBuf, String> {
-        request.install_stage(self.target, InstanceCreation::Modpack, report)
+        let staged = self.target;
+        let instances = staged.instances(data, events);
+        let commit = instances
+            .begin_change(CommitSelection::MayChange)
+            .map_err(|error| error.to_string())?;
+        let _lock = staged.lock(data)?;
+        let instance = staged.instance();
+        let path = staged.publish(data, target.0.game_version(), target.is_loader(), || true)?;
+        commit.publish(
+            Some(instance),
+            InstanceChange::Created(InstanceCreation::Modpack),
+        );
+        Ok(path)
     }
 }
 
@@ -146,7 +171,7 @@ impl NativeStage {
         data: &DataDir,
         base: &str,
         loader_expected: bool,
-        cancellation: &InstallCancellation,
+        begin_commit: impl FnOnce() -> bool,
     ) -> Result<PathBuf, String> {
         require_registration(data, &self.root)?;
         if loader_expected
@@ -156,7 +181,7 @@ impl NativeStage {
         {
             return Err("The loader did not produce a staged version document.".into());
         }
-        if !cancellation.begin_commit() {
+        if !begin_commit() {
             return Err("Installation cancelled.".into());
         }
         self.stage.publish(base).map_err(|error| error.to_string())
@@ -172,13 +197,27 @@ impl InstallRequest {
         report: impl FnMut(Progress),
     ) -> Result<PathBuf, String> {
         let staged = NativeStage::new(&self.data, root, name)?;
-        self.install_stage(staged, InstanceCreation::New, report)
+        self.install_stage(staged, report)
+    }
+
+    fn prepare_stage(
+        self,
+        staged: &NativeStage,
+        report: impl FnMut(Progress),
+    ) -> Result<String, String> {
+        let lock = staged.lock(&self.data)?;
+        let target = staged.worker_target();
+        self.run(
+            InstallPurpose::GamePreparation,
+            report,
+            |command| Ok(command.with_minecraft(target, lock)),
+            std::convert::identity,
+        )
     }
 
     fn install_stage(
         self,
         staged: NativeStage,
-        source: InstanceCreation,
         report: impl FnMut(Progress),
     ) -> Result<PathBuf, String> {
         let instances = staged.instances(&self.data, &self.events);
@@ -191,6 +230,7 @@ impl InstallRequest {
         let base = self.target.0.game_version().to_owned();
         let loader_expected = self.target.is_loader();
         let cancellation = self.cancellation.clone();
+        let begin_commit = move || cancellation.begin_commit();
         let data = self.data.clone();
         self.with_instance(Some(instance)).run(
             InstallPurpose::NewInstance,
@@ -198,8 +238,11 @@ impl InstallRequest {
             |command| Ok(command.with_minecraft(target, Arc::clone(&lock))),
             |installed| {
                 installed?;
-                let path = staged.publish(&data, &base, loader_expected, &cancellation)?;
-                commit.publish(Some(instance), InstanceChange::Created(source));
+                let path = staged.publish(&data, &base, loader_expected, begin_commit)?;
+                commit.publish(
+                    Some(instance),
+                    InstanceChange::Created(InstanceCreation::New),
+                );
                 Ok(path)
             },
         )
