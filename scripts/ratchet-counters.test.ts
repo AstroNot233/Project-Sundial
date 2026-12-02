@@ -9,7 +9,7 @@ import {
   createRepository,
   removeRepository,
 } from "./ratchet-fixtures.ts";
-import { duplicateCrates } from "./ratchet-config.ts";
+import { duplicateCrates } from "./ratchet-lockfile.ts";
 import { computeMetrics } from "./ratchet-metrics.ts";
 import { findLines, stripRust } from "./ratchet-rust.ts";
 import { RepositorySnapshot } from "./ratchet-snapshot.ts";
@@ -41,6 +41,9 @@ const EXPLICIT_ANY_FORMS = 6;
 const DUPLICATE_CRATES = 1;
 const DUPLICATE_CRATE_LINE = 2;
 const SHEAR_HEADER_ENTRIES = 2;
+const CONFIGURED_LINT_ALLOWS = 2;
+const CONFIGURED_EXPECT_ATTRIBUTES = 1;
+const SHEAR_COMMENTED_ENTRIES = 2;
 
 void test("blanks comments and strings while preserving real code lines", () => {
   const stripped = stripRust(RUST_SOURCE);
@@ -172,6 +175,7 @@ void test("containment comments and strings do not add allowlist entries", () =>
     "fn permits_containment() {",
     '    // Some("comment")',
     '    let text = "Some(\\"string\\")";',
+    '    let local = Some("local");',
     '    matches!(("a", Some("one")))',
     "}",
     "",
@@ -223,6 +227,69 @@ void test("TOML headers may contain spaces and trailing comments", () => {
       SHEAR_HEADER_ENTRIES,
     );
     assert.equal(metrics.get("workspace_lint_allows")?.actual, 1);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("unrelated workspace settings do not count as lint allows", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "Cargo.toml": '[workspace.lintspolicy]\nnew.rule = "allow"\n',
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("workspace_lint_allows")?.actual, 0);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("cfg_attr allow and expect attributes are counted", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "apps/example/src/lib.rs": [
+      "#[cfg_attr(test, allow(clippy::unwrap_used))]",
+      "fn allowed() {}",
+      "#[cfg_attr(not(miri), expect(dead_code))]",
+      "fn expected() {}",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(
+      metrics.get("allow_expect_total")?.actual,
+      CONFIGURED_LINT_ALLOWS,
+    );
+    assert.equal(
+      metrics.get("expect_total")?.actual,
+      CONFIGURED_EXPECT_ATTRIBUTES,
+    );
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("cargo-shear comments may contain closing brackets", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "Cargo.toml": [
+      "[package.metadata.cargo-shear]",
+      "ignored = [",
+      '  "first",',
+      "  # see [issue] before the second entry",
+      '  "second",',
+      "]",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(
+      metrics.get("cargo_shear_ignored_deps")?.actual,
+      SHEAR_COMMENTED_ENTRIES,
+    );
   } finally {
     removeRepository(root);
   }

@@ -10,11 +10,11 @@ import { MAX_LINES } from "./check-file-length.ts";
 import {
   cargoShearIgnoredDeps,
   denyExceptions,
-  duplicateCrates,
   pathPolicyExceptions,
   unsafeAllowlistEntries,
   workspaceLintAllows,
 } from "./ratchet-config.ts";
+import { duplicateCrates } from "./ratchet-lockfile.ts";
 import {
   ALLOW_EXPECT,
   DESLOP_FILE,
@@ -56,7 +56,7 @@ import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
 import type { Direction, MetricValue } from "./ratchet-types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const COUNTER_VERSION = 5;
+export const COUNTER_VERSION = 6;
 
 export interface MetricDefinition {
   readonly name: string;
@@ -324,6 +324,13 @@ export const COVERAGE_METRICS = [
   "coverage_frontend",
   "coverage_ui",
 ] as const;
+
+/// Whether a metric is a floor that must not shrink.
+export function isFloorMetric(name: string): boolean {
+  return METRIC_DEFINITIONS.some(
+    (definition) => definition.name === name && definition.direction === "floor",
+  );
+}
 
 export const COVERAGE_RULE =
   "Line-coverage floor; reported as unmeasured until the coverage workflow supplies a report.";

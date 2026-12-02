@@ -28,8 +28,8 @@ const TS_ANY_FILE = /\.(?:ts|tsx)$/;
 const TS_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
 
 export const TEST_ATTRIBUTE = "#\\[(?:tokio::|gpui::)?test\\b";
-export const ALLOW_EXPECT = "#\\s*!?\\[\\s*(allow|expect)\\s*\\(";
-export const EXPECT_ATTRIBUTE = "#\\s*!?\\[\\s*expect\\s*\\(";
+export const ALLOW_EXPECT = "#\\s*!?\\[[^\\]]*\\b(?:allow|expect)\\s*\\(";
+export const EXPECT_ATTRIBUTE = "#\\s*!?\\[[^\\]]*\\bexpect\\s*\\(";
 export const IGNORE_ATTRIBUTE = "#\\[ignore";
 export const UNSAFE_TOKEN = "\\bunsafe\\b";
 export const UNSAFE_ATTRIBUTE = "#\\[unsafe\\s*\\(";

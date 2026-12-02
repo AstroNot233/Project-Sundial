@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { isBaselineCurrent, parseBaseline, rewriteBaseline } from "./ratchet-baseline.ts";
 import type { Baseline } from "./ratchet-baseline.ts";
+import { formatDelta, formatOffender } from "./ratchet-format.ts";
 import {
   COUNTER_VERSION,
   COVERAGE_METRICS,
@@ -20,6 +21,7 @@ import {
   METRIC_DEFINITIONS,
   SCHEMA_VERSION,
   computeMetrics,
+  isFloorMetric,
 } from "./ratchet-metrics.ts";
 import { RepositorySnapshot } from "./ratchet-snapshot.ts";
 import type { Offender } from "./ratchet-types.ts";
@@ -31,7 +33,6 @@ const EXIT_FAILURE = 1;
 const EXIT_USAGE = 2;
 const JSON_INDENT = 2;
 const NODE_ARGUMENT_OFFSET = 2;
-const NO_DELTA = "—";
 const NO_ACTUAL = "unmeasured";
 
 type MetricStatus = "pass" | "regression" | "improvement" | "unmeasured";
@@ -184,16 +185,6 @@ function evaluate(snapshot: RepositorySnapshot): MetricResult[] {
   return rows;
 }
 
-function formatDelta(delta: number | null): string {
-  if (delta === null) {
-    return NO_DELTA;
-  }
-  if (delta > 0) {
-    return `+${String(delta)}`;
-  }
-  return String(delta);
-}
-
 function formatTable(rows: readonly MetricResult[]): string {
   const lines = [
     "| Metric | Baseline | Actual | Delta | Status |",
@@ -206,16 +197,6 @@ function formatTable(rows: readonly MetricResult[]): string {
     );
   }
   return lines.join("\n");
-}
-
-function formatOffender(offender: Offender): string {
-  const location =
-    offender.line === undefined
-      ? offender.path
-      : `${offender.path}:${String(offender.line)}`;
-  return offender.detail === undefined
-    ? location
-    : `${location} (${offender.detail})`;
 }
 
 function failureText(rows: readonly MetricResult[]): string {
@@ -232,6 +213,9 @@ function failureText(rows: readonly MetricResult[]): string {
         "The baseline can be tightened. Run `pnpm ratchet:update` and commit the result.",
       );
       continue;
+    }
+    if (isFloorMetric(row.metric)) {
+      lines.push("Restore the missing tests or get owner approval to lower the floor."); continue;
     }
     if (row.offenders.length === 0) {
       lines.push("Reduce the debt or get owner approval to raise the baseline.");

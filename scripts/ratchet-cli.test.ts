@@ -99,6 +99,8 @@ void test("floor regression fails when a test disappears", () => {
     const result = runRatchet(root, ["check"]);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /rust_test_count: baseline 1, actual 0/);
+    assert.match(result.stderr, /Restore the missing tests/);
+    assert.doesNotMatch(result.stderr, /Current occurrences:/);
   });
 });
 

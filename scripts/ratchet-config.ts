@@ -8,7 +8,6 @@
 // new exception, ignore entry or duplicate crate appears.
 
 import { lineAt, stripRust } from "./ratchet-rust.ts";
-import { compareUtf16 } from "./ratchet-snapshot.ts";
 import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
 import { countTopLevelEntries, matchingDelimiter } from "./ratchet-toml.ts";
 import type { MetricValue, Offender } from "./ratchet-types.ts";
@@ -22,11 +21,9 @@ const OPENING_PAREN = "(";
 const CLOSING_PAREN = ")";
 const NEWLINE = "\n";
 const NOT_FOUND = -1;
-const MIDPOINT_DIVISOR = 2;
 const UNSAFE_FILE = "tests/tests/unsafe_boundaries.rs";
 const PATH_POLICY_FILE = "tests/tests/filesystem_paths/rules.rs";
 const ROOT_MANIFEST = "Cargo.toml";
-const LOCKFILE = "Cargo.lock";
 const DENY_FILE = "deny.toml";
 const WORKSPACE_LINTS = "workspace.lints";
 const EXCEPTION_KEY = "ignore|skip-tree|skip|exceptions|allow-git";
@@ -39,7 +36,7 @@ const ALLOW_ENTRY_PATTERN = new RegExp(
   String.raw`^${TOML_KEY}\s*=\s*(?:["']allow["']|\{[^}]*\blevel\s*=\s*["']allow["'][^}]*\})\s*(?:#.*)?$`,
 );
 const SHEAR_IGNORED_PATTERN =
-  /^[ \t]*(?:"ignored"|'ignored'|ignored)\s*=\s*\[([^\]]*)\]/m;
+  /^[ \t]*(?:"ignored"|'ignored'|ignored)\s*=\s*/m;
 const CARGO_SHEAR_SECTION =
   /^[ \t]*\[\s*(?:package|workspace)\.metadata\.cargo-shear\s*\][ \t]*(?:#.*)?$/gm;
 const NEXT_TABLE = /^[ \t]*\[/gm;
@@ -48,8 +45,8 @@ const SECTION_HEADER =
 const NATIVE_PATTERN = /const\s+NATIVE\s*:\s*&(?:'static\s+)?str\s*=/g;
 const SOME_TOKEN = /\bSome\b/g;
 const SOME_CALL = /^Some\s*\(([^)]*)\)/;
+const MATCHES_MACRO = /\bmatches!\s*/g;
 const QUOTED_IDENTIFIER = /"([A-Za-z_][A-Za-z0-9_]*)"/g;
-const DUPLICATE_CRATES = new WeakMap<RepositorySnapshot, DuplicateCrates>();
 
 interface LocatedBody {
   readonly body: string;
@@ -134,6 +131,32 @@ function countArrayTuples(text: string, name: string): ArrayTupleCount {
   };
 }
 
+function countContainmentSome(
+  text: string,
+  body: string,
+  code: string,
+  offset: number,
+  from: number,
+  to: number,
+): MetricValue {
+  const offenders: Offender[] = [];
+  let actual = 0;
+  for (const match of code.slice(from, to).matchAll(SOME_TOKEN)) {
+    const bodyIndex = from + match.index;
+    const call = SOME_CALL.exec(body.slice(bodyIndex));
+    if (call === null) {
+      continue;
+    }
+    const names = [...(call[1] ?? "").matchAll(QUOTED_IDENTIFIER)];
+    actual += names.length;
+    offenders.push({
+      path: UNSAFE_FILE,
+      line: lineAt(text, offset + bodyIndex),
+    });
+  }
+  return { actual, offenders };
+}
+
 /// The permitted unsafe boundaries: exports, native loading and containment.
 export function unsafeAllowlistEntries(
   snapshot: RepositorySnapshot,
@@ -157,17 +180,25 @@ export function unsafeAllowlistEntries(
   const containment = functionBodyAfter(text, "permits_containment");
   if (containment !== null) {
     const code = stripRust(containment.body);
-    for (const match of code.matchAll(SOME_TOKEN)) {
-      const call = SOME_CALL.exec(containment.body.slice(match.index));
-      if (call === null) {
+    for (const macro of code.matchAll(MATCHES_MACRO)) {
+      const open = code.indexOf(OPENING_PAREN, macro.index + macro[0].length);
+      if (open === NOT_FOUND) {
         continue;
       }
-      const names = [...(call[1] ?? "").matchAll(QUOTED_IDENTIFIER)];
-      actual += names.length;
-      offenders.push({
-        path: UNSAFE_FILE,
-        line: lineAt(text, containment.offset + match.index),
-      });
+      const close = matchingDelimiter(code, open, OPENING_PAREN, CLOSING_PAREN);
+      if (close === NOT_FOUND) {
+        continue;
+      }
+      const counted = countContainmentSome(
+        text,
+        containment.body,
+        code,
+        containment.offset,
+        open + 1,
+        close,
+      );
+      actual += counted.actual;
+      offenders.push(...counted.offenders);
     }
   }
   return { actual, offenders };
@@ -234,8 +265,24 @@ function entriesInBlock(
   if (ignored === null) {
     return EMPTY;
   }
-  const body = ignored[1] ?? "";
-  const actual = countTopLevelEntries(body);
+  let open = section + ignored.index + ignored[0].length;
+  while (open < end && /\s/.test(text.charAt(open))) {
+    open += 1;
+  }
+  if (text.charAt(open) !== OPENING_BRACKET) {
+    return EMPTY;
+  }
+  const close = matchingDelimiter(
+    text,
+    open,
+    OPENING_BRACKET,
+    CLOSING_BRACKET,
+    true,
+  );
+  if (close === NOT_FOUND) {
+    return EMPTY;
+  }
+  const actual = countTopLevelEntries(text.slice(open + 1, close));
   if (actual === 0) {
     return EMPTY;
   }
@@ -264,7 +311,10 @@ export function workspaceLintAllows(
       section = (header[1] ?? "").trim();
       continue;
     }
-    if (!section.startsWith(WORKSPACE_LINTS)) {
+    if (
+      section !== WORKSPACE_LINTS &&
+      !section.startsWith(`${WORKSPACE_LINTS}.`)
+    ) {
       continue;
     }
     if (ALLOW_ENTRY_PATTERN.test(trimmed)) {
@@ -307,90 +357,4 @@ export function denyExceptions(snapshot: RepositorySnapshot): MetricValue {
     }
   }
   return { actual, offenders };
-}
-
-export interface DuplicateCrates {
-  readonly names: MetricValue;
-  readonly extras: MetricValue;
-}
-
-function lineOffsets(text: string): number[] {
-  const offsets = [0];
-  for (let index = 0; index < text.length; index += 1) {
-    if (text.charAt(index) === NEWLINE) {
-      offsets.push(index + 1);
-    }
-  }
-  return offsets;
-}
-
-function lineNumberAt(offsets: readonly number[], index: number): number {
-  let low = 0;
-  let high = offsets.length - 1;
-  while (low <= high) {
-    const middle = Math.floor((low + high) / MIDPOINT_DIVISOR);
-    if ((offsets[middle] ?? 0) <= index) {
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  return low;
-}
-
-/// Crate names resolved to more than one version in Cargo.lock.
-export function duplicateCrates(snapshot: RepositorySnapshot): DuplicateCrates {
-  const cached = DUPLICATE_CRATES.get(snapshot);
-  if (cached !== undefined) {
-    return cached;
-  }
-  if (!snapshot.has(LOCKFILE)) {
-    return { names: EMPTY, extras: EMPTY };
-  }
-  const text = snapshot.readText(LOCKFILE);
-  const offsets = lineOffsets(text);
-  const starts = [...text.matchAll(/^\[\[package\]\]$/gm)].map(
-    (match) => match.index,
-  );
-  const versions = new Map<
-    string,
-    { values: Set<string>; nameOffset: number }
-  >();
-  for (const [index, start] of starts.entries()) {
-    const end = starts[index + 1] ?? text.length;
-    const block = text.slice(start, end);
-    const name = /^name = "([^"]+)"$/m.exec(block);
-    const version = /^version = "([^"]+)"$/m.exec(block);
-    if (name === null || version === null) {
-      continue;
-    }
-    const key = name[1] ?? "";
-    const entry = versions.get(key) ?? {
-      values: new Set<string>(),
-      nameOffset: start + name.index,
-    };
-    entry.values.add(version[1] ?? "");
-    versions.set(key, entry);
-  }
-  const offenders: Offender[] = [];
-  let names = 0;
-  let extras = 0;
-  for (const [name, entry] of versions) {
-    if (entry.values.size <= 1) {
-      continue;
-    }
-    names += 1;
-    extras += entry.values.size - 1;
-    offenders.push({
-      path: LOCKFILE,
-      line: lineNumberAt(offsets, entry.nameOffset),
-      detail: `${name} (${[...entry.values].sort(compareUtf16).join(", ")})`,
-    });
-  }
-  const result = {
-    names: { actual: names, offenders },
-    extras: { actual: extras, offenders },
-  };
-  DUPLICATE_CRATES.set(snapshot, result);
-  return result;
 }
