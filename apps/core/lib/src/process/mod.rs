@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 
 use crate::Image;
 
@@ -23,12 +23,13 @@ impl Process {
         image: Image,
         executable: &Path,
         path: &Path,
+        logs: &Path,
     ) -> io::Result<(Self, io::Result<()>)> {
         let mut tree = image
             .contains_writers()
             .then(containment::Tree::new)
             .transpose()?;
-        let child = image.spawn(executable, path)?;
+        let child = image.spawn(executable, path, logs)?;
         let setup = tree.as_mut().map_or(Ok(()), |tree| tree.attach(&child));
         Ok((Self { child, tree }, setup))
     }
@@ -55,10 +56,11 @@ impl Process {
         Ok(())
     }
 
-    pub fn open_pipes(&mut self) -> (ChildStdin, ChildStdout) {
+    pub fn open_pipes(&mut self) -> (ChildStdin, ChildStdout, ChildStderr) {
         let input = self.child.stdin.take().expect("piped worker input");
         let output = self.child.stdout.take().expect("piped worker output");
-        (input, output)
+        let diagnostics = self.child.stderr.take().expect("piped worker diagnostics");
+        (input, output, diagnostics)
     }
 
     pub fn id(&self) -> u32 {

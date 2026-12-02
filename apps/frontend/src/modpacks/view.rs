@@ -16,9 +16,9 @@ use axlauncher_ui::{
     Render, WeakEntity, Window, h_flex, v_flex,
 };
 
+use super::destination::Destination;
 use crate::file_picker::choose_file;
 use crate::i18n::tr;
-use crate::instance_destination::Destination;
 
 use super::service::PendingInstall;
 

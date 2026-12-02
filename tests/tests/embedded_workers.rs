@@ -21,16 +21,21 @@ mod installation;
 mod java_discovery;
 #[path = "embedded_workers/lifecycle.rs"]
 mod lifecycle;
+#[path = "embedded_workers/log_files.rs"]
+mod log_files;
 #[path = "embedded_workers/modrinth.rs"]
 mod modrinth;
 #[path = "embedded_workers/native_minecraft.rs"]
 mod native_minecraft;
+#[path = "embedded_workers/process_control.rs"]
+mod process_control;
 #[path = "embedded_workers/settings.rs"]
 mod settings;
 #[path = "../apps/core/lib/installation/tests/stand_in.rs"]
 mod stand_in;
 
 use accounts::{account_snapshot, assert_account, assert_added};
+use process_control::kill;
 
 const DEADLINE: Duration = Duration::from_secs(15);
 static IMAGES: OnceLock<Images> = OnceLock::new();
@@ -318,7 +323,12 @@ fn downloads_share_a_worker_and_cancel_without_publishing() {
     run(finish(&mut first)).unwrap();
     assert_eq!(fs::read(destination).unwrap(), b"abc");
     assert_eq!(fs::read(cancelled).unwrap(), b"previous");
-    assert_eq!(fs::read_dir(root).unwrap().count(), 3);
+    let data_entries = fs::read_dir(root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name() != std::ffi::OsStr::new("logs"))
+        .count();
+    assert_eq!(data_entries, 3);
     drop(hold);
     drop((server, stalled));
     fixture.wait_for_cleanup();
@@ -372,22 +382,6 @@ fn worker_shutdown_reaps_a_live_download_before_removing_its_library() {
     assert!(!fixture.has_extracted_libraries());
     assert!(!destination.exists());
     assert!(run(finish(&mut request)).is_err());
-}
-
-fn kill(pid: u32) {
-    let pid = pid.to_string();
-    let mut command;
-    #[cfg(windows)]
-    {
-        command = std::process::Command::new("taskkill");
-        command.args(["/F", "/PID", &pid]);
-    }
-    #[cfg(unix)]
-    {
-        command = std::process::Command::new("kill");
-        command.args(["-KILL", &pid]);
-    }
-    assert!(command.status().unwrap().success());
 }
 
 fn transfer(url: &str, destination: &Path) -> Transfer {

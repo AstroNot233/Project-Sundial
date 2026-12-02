@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::ffi::OsStr;
 use std::fmt;
-use std::sync::{Mutex, OnceLock};
+use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::{Mutex, Once, OnceLock};
+use std::time::Duration;
 
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::EnvFilter;
@@ -17,11 +21,17 @@ use crate::file_sink::{
 };
 pub use crate::log_format::LogFormat;
 
+const FILE_ENABLED: &str = "AXLAUNCHER_LOG_FILE";
+const FILE_LEVEL: &str = "AXLAUNCHER_LOG_FILE_LEVEL";
+const DEFAULT_PANIC_FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Where the installed subscriber writes its events.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum LogOutput {
     #[default]
     Stderr,
+    /// Worker diagnostics reserved for the host's bounded stderr forwarder.
+    WorkerDiagnostics,
     File(FileSinkConfig),
     StderrAndFile(FileSinkConfig),
 }
@@ -72,6 +82,31 @@ impl LogConfig {
         }
         config
     }
+
+    fn with_file_output(mut self, mut sink: FileSinkConfig, file_only: bool) -> Self {
+        sink.format = self.format;
+        sink.level = file_level_from_environment();
+        if file_logging_enabled() {
+            self.output = file_output(sink, file_only);
+        } else if file_only {
+            use_worker_diagnostics(&mut self);
+        }
+        self
+    }
+}
+
+fn file_output(sink: FileSinkConfig, file_only: bool) -> LogOutput {
+    if file_only {
+        LogOutput::File(sink)
+    } else {
+        LogOutput::StderrAndFile(sink)
+    }
+}
+
+fn use_worker_diagnostics(config: &mut LogConfig) {
+    config.output = LogOutput::WorkerDiagnostics;
+    config.format = LogFormat::Text;
+    config.ansi = false;
 }
 
 fn format_from_environment() -> LogFormat {
@@ -109,7 +144,17 @@ static INIT: OnceLock<Result<InstalledLogging, String>> = OnceLock::new();
 /// Installs the process-wide subscriber once.
 pub fn init(config: LogConfig) -> Result<(), LogInitError> {
     match INIT.get_or_init(|| install(config)) {
-        Ok(_) => Ok(()),
+        Ok(installed) => {
+            if installed
+                .file
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some()
+            {
+                install_panic_hook();
+            }
+            Ok(())
+        }
         Err(error) => Err(LogInitError(error.clone())),
     }
 }
@@ -118,17 +163,95 @@ pub fn init_from_environment() -> Result<(), LogInitError> {
     init(LogConfig::from_environment())
 }
 
-fn install(config: LogConfig) -> Result<InstalledLogging, String> {
+/// Installs the bounded stderr subscriber used when worker handoff is unavailable.
+pub fn init_worker_diagnostics_from_environment() -> Result<(), LogInitError> {
+    let mut config = LogConfig::from_environment();
+    use_worker_diagnostics(&mut config);
+    init(config)
+}
+
+/// Starts the desktop sink under an already-resolved launcher logs root.
+pub fn init_main_from_environment(directory: impl Into<PathBuf>) -> Result<(), LogInitError> {
+    init(LogConfig::from_environment().with_file_output(FileSinkConfig::main(directory), false))
+}
+
+/// Starts a worker sink under the desktop-resolved logs root.
+pub fn init_worker_from_environment(
+    directory: impl Into<PathBuf>,
+    module: &'static str,
+    kind: impl Into<String>,
+) -> Result<(), LogInitError> {
+    init(
+        LogConfig::from_environment()
+            .with_file_output(FileSinkConfig::worker(directory, module, kind), true),
+    )
+}
+
+fn file_logging_enabled() -> bool {
+    match std::env::var_os(FILE_ENABLED) {
+        None => true,
+        Some(value) => parse_file_logging_enabled(&value).unwrap_or_else(|| {
+            eprintln!(
+                "axlauncher: ignoring invalid {FILE_ENABLED}={value:?}; file logging remains enabled"
+            );
+            true
+        }),
+    }
+}
+
+fn parse_file_logging_enabled(value: &OsStr) -> Option<bool> {
+    match value.to_str()?.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" | "enabled" => Some(true),
+        "0" | "false" | "off" | "no" | "disabled" => Some(false),
+        _ => None,
+    }
+}
+
+fn file_level_from_environment() -> LevelFilter {
+    match std::env::var(FILE_LEVEL) {
+        Ok(value) => parse_file_level(&value).unwrap_or_else(|| {
+            eprintln!(
+                "axlauncher: ignoring invalid {FILE_LEVEL}={value:?}; file logging uses INFO"
+            );
+            LevelFilter::INFO
+        }),
+        Err(std::env::VarError::NotPresent) => LevelFilter::INFO,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            eprintln!("axlauncher: {FILE_LEVEL} is not Unicode; file logging uses INFO");
+            LevelFilter::INFO
+        }
+    }
+}
+
+fn parse_file_level(value: &str) -> Option<LevelFilter> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" => Some(LevelFilter::OFF),
+        "error" => Some(LevelFilter::ERROR),
+        "warn" | "warning" => Some(LevelFilter::WARN),
+        "info" => Some(LevelFilter::INFO),
+        "debug" => Some(LevelFilter::DEBUG),
+        "trace" => Some(LevelFilter::TRACE),
+        _ => None,
+    }
+}
+
+fn install(mut config: LogConfig) -> Result<InstalledLogging, String> {
     let filter = EnvFilter::try_new(&config.filter).unwrap_or_else(|_| EnvFilter::new("warn"));
     let (reload_layer, reload_handle) = reload::Layer::<EnvFilter, Registry>::new(filter);
-    let (file_layer, file_handle) = build_file_layer_or_degrade(&config.output)?;
+    let (file_layer, file_handle) = build_file_layer_or_degrade(&mut config)?;
     let uses_stderr = !matches!(config.output, LogOutput::File(_));
+    let console_filter = if matches!(config.output, LogOutput::WorkerDiagnostics) {
+        LevelFilter::WARN
+    } else {
+        LevelFilter::TRACE
+    };
     let result = match config.format {
         LogFormat::Text => {
             let console = uses_stderr.then(|| {
                 tracing_fmt::layer()
                     .with_ansi(config.ansi)
                     .with_writer(std::io::stderr)
+                    .with_filter(console_filter)
             });
             tracing_subscriber::registry()
                 .with(reload_layer)
@@ -142,6 +265,7 @@ fn install(config: LogConfig) -> Result<InstalledLogging, String> {
                     .with_ansi(config.ansi)
                     .with_writer(std::io::stderr)
                     .json()
+                    .with_filter(console_filter)
             });
             tracing_subscriber::registry()
                 .with(reload_layer)
@@ -171,7 +295,7 @@ fn build_file_layer(
     output: &LogOutput,
 ) -> Result<(Option<FileSinkLayer>, Option<FileSinkHandle>), String> {
     let sink = match output {
-        LogOutput::Stderr => return Ok((None, None)),
+        LogOutput::Stderr | LogOutput::WorkerDiagnostics => return Ok((None, None)),
         LogOutput::File(sink) | LogOutput::StderrAndFile(sink) => sink,
     };
     let (layer, handle) =
@@ -180,23 +304,29 @@ fn build_file_layer(
 }
 
 fn build_file_layer_or_degrade(
-    output: &LogOutput,
+    config: &mut LogConfig,
 ) -> Result<(Option<FileSinkLayer>, Option<FileSinkHandle>), String> {
-    match build_file_layer(output) {
+    match build_file_layer(&config.output) {
         Ok(parts) => Ok(parts),
-        Err(error) => match output {
-            LogOutput::StderrAndFile(_) => {
-                eprintln!("axlauncher file logging unavailable: {error}");
-                Ok((None, None))
-            }
-            _ => Err(error),
-        },
+        Err(error) if matches!(config.output, LogOutput::StderrAndFile(_)) => {
+            eprintln!("axlauncher file logging unavailable: {error}");
+            Ok((None, None))
+        }
+        Err(error) if matches!(config.output, LogOutput::File(_)) => {
+            eprintln!("axlauncher file logging unavailable: {error}");
+            use_worker_diagnostics(config);
+            Ok((None, None))
+        }
+        Err(error) => Err(error),
     }
 }
 
 fn shutdown_file(handle: Option<FileSinkHandle>) {
     if let Some(handle) = handle {
-        handle.shutdown(DEFAULT_SHUTDOWN_TIMEOUT);
+        let report = handle.shutdown(DEFAULT_SHUTDOWN_TIMEOUT);
+        if report.timed_out {
+            eprintln!("axlauncher file logging: shutdown timed out");
+        }
     }
 }
 
@@ -204,7 +334,10 @@ fn existing_subscriber_result(
     config: &LogConfig,
     reload: reload::Handle<EnvFilter, Registry>,
 ) -> Result<InstalledLogging, String> {
-    if matches!(config.output, LogOutput::Stderr) {
+    if matches!(
+        config.output,
+        LogOutput::Stderr | LogOutput::WorkerDiagnostics
+    ) {
         return Ok(InstalledLogging {
             reload,
             file: Mutex::new(None),
@@ -278,10 +411,74 @@ pub fn shutdown() -> Option<ShutdownReport> {
     Some(handle.shutdown(DEFAULT_SHUTDOWN_TIMEOUT))
 }
 
+/// Best-effort flush called from the panic hook before unwinding starts.
+pub(crate) fn flush_after_panic() -> bool {
+    if crate::file_sink::on_writer_thread() {
+        return false;
+    }
+    let Some(logging) = installed() else {
+        return false;
+    };
+    let Ok(file) = logging.file.try_lock() else {
+        return false;
+    };
+    file.as_ref()
+        .is_some_and(|handle| handle.flush_after_panic(DEFAULT_PANIC_FLUSH_TIMEOUT))
+}
+
 fn installed() -> Option<&'static InstalledLogging> {
     match INIT.get() {
         Some(Ok(installed)) => Some(installed),
         _ => None,
+    }
+}
+
+static PANIC_HOOK: Once = Once::new();
+
+fn install_panic_hook() {
+    PANIC_HOOK.call_once(|| {
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            record_panic(info);
+            flush_before_panic();
+            previous(info);
+        }));
+    });
+}
+
+fn record_panic(info: &panic::PanicHookInfo<'_>) {
+    if crate::file_sink::on_writer_thread() {
+        return;
+    }
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        let location = info
+            .location()
+            .map_or_else(|| "unknown".to_owned(), ToString::to_string);
+        tracing::error!(
+            target: "axlauncher::panic",
+            location = %location,
+            "panic: {}",
+            panic_payload(info.payload())
+        );
+    }));
+    if result.is_err() {
+        eprintln!("axlauncher file logging: panic record failed");
+    }
+}
+
+fn panic_payload(payload: &(dyn std::any::Any + Send)) -> &str {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        return message;
+    }
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return message.as_str();
+    }
+    "non-string panic payload"
+}
+
+fn flush_before_panic() {
+    if panic::catch_unwind(AssertUnwindSafe(flush_after_panic)).is_err() {
+        eprintln!("axlauncher file logging: panic flush failed");
     }
 }
 
@@ -294,3 +491,7 @@ pub fn fatal(message: &str) {
 #[cfg(test)]
 #[path = "../../../../tests/apps/core/observability/src/logs.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/core/observability/src/logs/lifecycle.rs"]
+mod lifecycle_tests;

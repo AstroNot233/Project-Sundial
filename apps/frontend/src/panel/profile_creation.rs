@@ -15,7 +15,7 @@ use axlauncher_ui::{
 };
 
 use crate::i18n::{language, text};
-use crate::instance_destination::Destination;
+use crate::modpacks::destination::Destination;
 
 mod destination;
 mod minecraft;

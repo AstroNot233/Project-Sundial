@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use axlauncher_storage::DataDir;
+use axlauncher_storage::{DataDir, DataPath};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::{mpsc::unbounded_channel, watch};
 
@@ -16,6 +16,7 @@ use crate::protocol::{self, Event, Input, Output};
 use axlauncher_observability::TraceContext;
 
 mod cancellation;
+mod diagnostics;
 mod handshake;
 mod lifecycle;
 mod lifetime;
@@ -285,12 +286,14 @@ impl<Reply> Drop for Service<Reply> {
 
 struct Running<Reply> {
     pid: u32,
+    kind: lifecycle::WorkerKind,
     writer: mpsc::Sender<WriteFrame>,
     state: Mutex<State<Reply>>,
     lifecycle: Mutex<lifecycle::LifecycleMachine>,
     reaped: Mutex<Option<Result<(), String>>>,
     exited: watch::Sender<bool>,
     finished: std::sync::Condvar,
+    diagnostics: Arc<diagnostics::Drain>,
 }
 
 struct State<Reply> {
@@ -318,16 +321,20 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
                 "could not extract the bundled library to the launcher cache: {error}"
             ))
         })?;
-        let (mut process, setup) = Process::start(image, executable, &path)?;
-        let (input, output) = process.open_pipes();
+        let (mut process, setup) =
+            Process::start(image, executable, &path, data.path(DataPath::Logs))?;
+        let (input, output, diagnostics) = process.open_pipes();
+        let pid = process.id();
         let (writer, outgoing) = mpsc::channel();
         let running = Arc::new(Self {
-            pid: process.id(),
+            pid,
+            kind: slot.kind,
             writer,
             lifecycle: Mutex::new(lifecycle::LifecycleMachine::new(slot.kind, slot.worker)),
             reaped: Mutex::new(None),
             exited: watch::Sender::new(false),
             finished: std::sync::Condvar::new(),
+            diagnostics: diagnostics::Drain::spawn(diagnostics, slot.kind, pid),
             state: Mutex::new(State {
                 requests: HashMap::new(),
                 abandoned: Vec::new(),
@@ -338,7 +345,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
                 stopping: None,
             }),
         });
-        running.observe(|machine| machine.spawned(process.id()));
+        running.observe(|machine| machine.spawned(pid));
         let (ready, handshake) = mpsc::sync_channel(1);
         let reader = Arc::clone(&running);
         std::thread::spawn(move || reader.read_process(output, ready, setup));

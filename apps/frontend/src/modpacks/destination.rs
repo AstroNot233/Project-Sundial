@@ -115,5 +115,5 @@ fn choices(roots: &[MinecraftRoot], cx: &App) -> SearchableVec<Choice> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/apps/frontend/src/instance_destination.rs"]
+#[path = "../../../../tests/apps/frontend/src/modpacks/destination.rs"]
 mod tests;

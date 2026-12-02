@@ -32,6 +32,17 @@ impl WorkerLibrary {
         }
     }
 
+    pub fn log_module(self) -> &'static str {
+        match self {
+            Self::Downloads => "downloads",
+            Self::Accounts => "accounts",
+            Self::JavaDiscovery => "java",
+            Self::InstanceSettings => "settings",
+            Self::Install => "install",
+            Self::Modrinth => "content",
+        }
+    }
+
     pub fn path(self, scratch: &Path) -> PathBuf {
         scratch.join(
             std::env::consts::DLL_PREFIX.to_owned() + self.name() + std::env::consts::DLL_SUFFIX,

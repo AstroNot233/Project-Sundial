@@ -15,7 +15,7 @@ use super::FileSinkConfig;
 use super::counters::SinkCounters;
 use super::record::{LogRecord, render};
 use super::throttle::Throttle;
-use crate::cleanup::{ActiveFiles, CleanerTrigger};
+use crate::cleanup::{ActiveFiles, CleanerTrigger, LogMetrics};
 use crate::log_fs::{FileIdentity, LogRoot, open_log_file};
 use crate::log_name::daily_file_name;
 
@@ -40,6 +40,7 @@ pub(super) struct WriterTask {
     pid: u32,
     active: Arc<ActiveFiles>,
     counters: Arc<SinkCounters>,
+    metrics: LogMetrics,
     trigger: CleanerTrigger,
     root: Option<LogRoot>,
     files: HashMap<&'static str, OpenFile>,
@@ -56,12 +57,14 @@ impl WriterTask {
         active: Arc<ActiveFiles>,
         counters: Arc<SinkCounters>,
         trigger: CleanerTrigger,
+        metrics: LogMetrics,
     ) -> Self {
         Self {
             config,
             pid,
             active,
             counters,
+            metrics,
             trigger,
             root: None,
             files: HashMap::new(),
@@ -81,7 +84,7 @@ impl WriterTask {
                 self.dropped_since_flush = reply.send(clean).is_err() && !clean;
             }
             WriterCommand::Shutdown(reply) => {
-                self.flush_records();
+                self.flush_on_shutdown();
                 self.close_all();
                 let _ = reply.send(());
                 return false;
@@ -101,6 +104,7 @@ impl WriterTask {
         }
         let Some(record) = admission.record else {
             self.counters.throttled.fetch_add(1, Ordering::Relaxed);
+            self.metrics.record_throttled();
             return;
         };
         self.write(record);
@@ -135,6 +139,7 @@ impl WriterTask {
         match open.file.write_all(line.as_bytes()) {
             Ok(()) => {
                 self.counters.written.fetch_add(1, Ordering::Relaxed);
+                self.metrics.record_written();
             }
             Err(error) => {
                 self.report_error(&error);
@@ -196,6 +201,12 @@ impl WriterTask {
         flushed && !self.dropped_since_flush
     }
 
+    fn flush_on_shutdown(&mut self) {
+        if !self.flush_records() {
+            self.metrics.record_flush_failure();
+        }
+    }
+
     fn flush_files(&mut self) -> bool {
         let errors: Vec<_> = self
             .files
@@ -214,6 +225,7 @@ impl WriterTask {
     fn record_io_drop(&mut self) {
         self.dropped_since_flush = true;
         self.counters.dropped_io.fetch_add(1, Ordering::Relaxed);
+        self.metrics.record_io_drop();
     }
 
     fn report_error(&mut self, error: &io::Error) {
@@ -236,6 +248,7 @@ impl Drop for WriterTask {
 }
 
 pub(super) fn run(receiver: Receiver<WriterCommand>, mut task: WriterTask) {
+    super::mark_writer_thread();
     loop {
         let Ok(command) = receiver.recv() else {
             task.flush_records();

@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use cap_std::fs::{Dir, Metadata, ReadDir};
 
-use super::{ActiveFiles, RetentionPolicy};
+use super::{ActiveFiles, LogMetrics, RetentionPolicy};
 use crate::log_fs::{FileIdentity, LogRoot, ModuleDir, is_link};
 use crate::log_modules::KNOWN_LOG_MODULES;
 use crate::log_name::parse_log_file_name;
@@ -30,6 +30,28 @@ pub struct SweepReport {
     pub skipped_changed: usize,
     pub errors: usize,
     pub root_rejected: bool,
+}
+
+impl LogMetrics {
+    pub(crate) fn record_sweep(&self, report: &SweepReport) {
+        let cleanup = &self.cleanup;
+        cleanup.sweeps.inc();
+        cleanup.scanned.add(report.scanned as u64);
+        cleanup.deleted.add(report.deleted as u64);
+        cleanup.bytes_deleted.add(report.bytes_deleted);
+        cleanup.errors.add(report.errors as u64);
+        cleanup.skipped_active.add(report.skipped_active as u64);
+        cleanup.skipped_locked.add(report.skipped_locked as u64);
+        cleanup.skipped_symlink.add(report.skipped_symlink as u64);
+        cleanup.skipped_nested.add(report.skipped_nested as u64);
+        cleanup.skipped_unknown.add(report.skipped_unknown as u64);
+        cleanup.skipped_recent.add(report.skipped_recent as u64);
+        cleanup.skipped_future.add(report.skipped_future as u64);
+        cleanup.skipped_changed.add(report.skipped_changed as u64);
+        if report.root_rejected {
+            cleanup.root_rejected.inc();
+        }
+    }
 }
 
 /// The rotating position of a long-lived cleaner across bounded sweeps.
