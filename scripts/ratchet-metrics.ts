@@ -56,7 +56,7 @@ import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
 import type { Direction, MetricValue } from "./ratchet-types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const COUNTER_VERSION = 2;
+export const COUNTER_VERSION = 3;
 
 export interface MetricDefinition {
   readonly name: string;
@@ -156,7 +156,7 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
   metric(
     "deny_exceptions",
     "ceiling",
-    "Entries in deny.toml ignore, deny, skip, skip-tree, allow-git and exception arrays.",
+    "Entries in deny.toml ignore, skip, skip-tree, allow-git and exception arrays.",
     denyExceptions,
   ),
   metric(

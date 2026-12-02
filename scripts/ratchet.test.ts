@@ -377,3 +377,16 @@ void test("skip-tree and allow-git exceptions are counted", () => {
     removeRepository(root);
   }
 });
+
+void test("banning crates does not count as exception debt", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "deny.toml": '[bans]\ndeny = ["alpha", "beta"]\n',
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("deny_exceptions")?.actual, 0);
+  } finally {
+    removeRepository(root);
+  }
+});

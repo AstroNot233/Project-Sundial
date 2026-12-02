@@ -31,7 +31,7 @@ const LOCKFILE = "Cargo.lock";
 const DENY_FILE = "deny.toml";
 const CARGO_SHEAR_SECTION = "[package.metadata.cargo-shear]";
 const WORKSPACE_LINTS = "workspace.lints";
-const EXCEPTION_KEY = "ignore|deny|skip-tree|skip|exceptions|allow-git";
+const EXCEPTION_KEY = "ignore|skip-tree|skip|exceptions|allow-git";
 const DENY_KEY_PATTERN = new RegExp(
   String.raw`^\s*(?:"(${EXCEPTION_KEY})"|'(${EXCEPTION_KEY})'|(${EXCEPTION_KEY}))\s*=`,
   "gm",
