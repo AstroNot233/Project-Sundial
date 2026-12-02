@@ -37,7 +37,7 @@ const UNSAFE_LINE = 11;
 const SHEAR_IGNORED_ENTRIES = 2;
 const UNSAFE_ALLOWLIST_ENTRIES = 3;
 const TS_ANY_ANNOTATIONS = 1;
-const EXPLICIT_ANY_FORMS = 5;
+const EXPLICIT_ANY_FORMS = 6;
 const DUPLICATE_CRATES = 1;
 const DUPLICATE_CRATE_LINE = 2;
 const SHEAR_HEADER_ENTRIES = 2;
@@ -112,6 +112,7 @@ void test("ts_any counts explicit any in types and assertions", () => {
       "const asserted = input as any;",
       "const promised: Promise<any> = load();",
       "const boxed = <any>input;",
+      "type Pair = [any];",
       "const annotated: any = input;",
       "const anything = value;",
       "",

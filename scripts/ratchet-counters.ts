@@ -47,7 +47,7 @@ export const TS_EXPECT_ERROR = "@" + "ts-" + "expect-error";
 export const TS_IGNORE = "@" + "ts-" + "ignore";
 export const TS_ANY =
   "(?:\\btype\\s+[A-Za-z_$][A-Za-z0-9_$]*\\s*=\\s*any\\b" +
-  "|(?::|\\bas\\b|\\bsatisfies\\b|\\bextends\\b|[<,|&>])\\s*any\\b)";
+  "|(?::|\\bas\\b|\\bsatisfies\\b|\\bextends\\b|[\\[<,|&>])\\s*any\\b)";
 export const DEBT_MARKERS =
   "\\b(?:" +
   ["TO" + "DO", "FIX" + "ME", "HA" + "CK", "X" + "XX"].join("|") +
