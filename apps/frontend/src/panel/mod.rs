@@ -187,6 +187,9 @@ impl RootView {
         let form = cx.new(|cx| {
             profile_creation::ProfileCreation::new(loaded.paths.is_some(), options, window, cx)
         });
+        form.update(cx, |form, cx| {
+            form.configure_roots(loaded.settings.as_ref(), window, cx)
+        });
         cx.subscribe(&form, Self::create_profile).detach();
         form
     }
@@ -293,14 +296,18 @@ impl RootView {
     fn create_profile(
         &mut self,
         _: Entity<profile_creation::ProfileCreation>,
-        profile_creation::ProfileRequested(name, game): &profile_creation::ProfileRequested,
+        request: &profile_creation::ProfileRequested,
         cx: &mut Context<'_, Self>,
     ) {
+        if let Some(root) = &request.root {
+            self.install_new_minecraft(root.clone(), request.name.clone(), &request.game, cx);
+            return;
+        }
         let Some(instances) = self.desktop_instances() else {
             return;
         };
-        let name = name.clone();
-        let game = game.clone();
+        let name = request.name.clone();
+        let game = request.game.clone();
         let input = name.clone();
         let task = cx.background_spawn(async move {
             instances
@@ -378,6 +385,9 @@ impl RootView {
             .map(|settings| settings.launcher_language())
             .unwrap_or_default();
         self.set_settings(loaded.settings, cx);
+        self.profile_creation.update(cx, |form, cx| {
+            form.configure_roots(self.settings.as_ref(), window, cx)
+        });
         self.bind_instance_events(cx);
         self.apply_launcher_language(language, window, cx);
         self.accounts.update(cx, |accounts, cx| {

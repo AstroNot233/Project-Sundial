@@ -45,7 +45,7 @@ impl LoaderCatalog {
 
 impl Render for ProfileCreation {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let disabled = !self.enabled;
+        let disabled = !self.enabled || self.install_progress.is_some();
         let has_loader = self.loader_kind(cx).is_some();
         let name = Input::new(&self.name)
             .id("new-profile-name")
@@ -65,6 +65,16 @@ impl Render for ProfileCreation {
                     .child(
                         field("profile-name-label", tr(cx, "instances.create.name"), name).w_40(),
                     )
+                    .when(self.destination.has_minecraft(), |row| {
+                        row.child(
+                            field(
+                                "profile-destination-label",
+                                tr(cx, "instances.create.destination"),
+                                self.destination.render(disabled, cx),
+                            )
+                            .w_48(),
+                        )
+                    })
                     .child(
                         field(
                             "profile-minecraft-label",
@@ -102,6 +112,11 @@ impl Render for ProfileCreation {
             .when(!self.manual, |column| {
                 column.child(self.catalog_feedback(cx))
             })
+            .children(self.install_progress.map(|progress| {
+                Label::new(crate::installation_progress::progress_message(progress, cx))
+                    .id("new-minecraft-instance-progress")
+                    .text_sm()
+            }))
             .child(self.version_mode_button(disabled, cx))
     }
 }
