@@ -46,6 +46,10 @@ impl ModpackImport {
         let local = preview.manual.read(cx).selected_paths();
         let policy = preview.policy;
         let pending = preview.pending.take();
+        let minecraft = self
+            .destination
+            .selected(cx)
+            .map(|root| (root, self.folder_name.read(cx).value().to_string()));
         self.state = State::Installing(preview, *updates.borrow());
         self.error = None;
         let task = cx.background_spawn(async move {
@@ -55,7 +59,10 @@ impl ModpackImport {
                 None => service::install(
                     paths,
                     &pack,
-                    &folder,
+                    (
+                        &folder,
+                        minecraft.as_ref().map(|(root, name)| (root, name.as_str())),
+                    ),
                     (&selected, policy),
                     options,
                     events,
@@ -100,7 +107,7 @@ impl ModpackImport {
             Ok(Outcome::Installed { root_data_packs }) => {
                 self.root_data_packs = root_data_packs;
             }
-            Err(error) => {
+            Err(error) | Ok(Outcome::Failed(error)) => {
                 ManualDownloads::replace_pending(&preview.manual, Vec::new(), cx);
                 self.error = Some(error);
                 self.state = State::Preview(preview);

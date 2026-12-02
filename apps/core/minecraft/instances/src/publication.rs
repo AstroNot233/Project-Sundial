@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use axlauncher_storage::{
-    GameAccess, GameDir, GameLayout, ManagedFile, MinecraftStaging, is_real_directory,
+    GameDir, GameLayout, ManagedFile, MinecraftStaging, VersionPath, is_real_directory,
     move_instance_folder, write_atomic,
 };
 
@@ -19,16 +19,8 @@ pub struct StagedInstance {
 }
 
 impl StagedInstance {
-    /// A new stage and the tree lock that must survive its publication.
-    pub fn begin(game: GameDir, name: &str) -> io::Result<(Self, fs::File)> {
-        check_writable_tree(&game)?;
-        let lock = game.lock(GameAccess::Install).map_err(io::Error::other)?;
-        let stage = Self::new(game, name)?;
-        Ok((stage, lock))
-    }
-
-    /// The install lock stays held by the caller through staging and publication.
-    fn new(game: GameDir, name: &str) -> io::Result<Self> {
+    /// Reserves a private stage independently of the shared game files.
+    pub fn new(game: GameDir, name: &str) -> io::Result<Self> {
         if !axlauncher_domain::is_version_id(name) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -49,19 +41,47 @@ impl StagedInstance {
         self.staging.path()
     }
 
+    pub fn check_destination(&self) -> io::Result<()> {
+        check_writable_tree(&self.game)?;
+        require_vacant(&self.game.versions().join(&self.name))
+    }
+
     pub fn directory(&self) -> PathBuf {
         ManagedFile::MinecraftStagedFolder(&self.name).path(self.staging())
     }
 
     /// The completed instance becomes discoverable with one no-replace move.
     pub fn publish(self, base: &str) -> io::Result<PathBuf> {
-        check_writable_tree(&self.game)?;
+        self.check_destination()?;
         let destination = self.game.versions().join(&self.name);
-        require_vacant(&destination)?;
         self.write_document(base)?;
         fs::create_dir_all(self.game.versions())?;
         move_instance_folder(&self.directory(), &destination)?;
         Ok(destination)
+    }
+
+    pub fn set_source(&self, source: crate::Source) -> io::Result<()> {
+        crate::sidecar::set_source(&self.directory(), source)
+    }
+
+    pub fn accepts_pack_path(&self, relative: &str) -> bool {
+        let Some(first) = relative.split('/').next() else {
+            return false;
+        };
+        let first = first.to_lowercase();
+        [
+            VersionPath::Document,
+            VersionPath::ClientJar,
+            VersionPath::LocalNatives,
+        ]
+        .into_iter()
+        .all(|kind| {
+            self.game
+                .version_path(&self.name, kind)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.to_lowercase() != first)
+        })
     }
 
     fn write_document(&self, base: &str) -> io::Result<()> {

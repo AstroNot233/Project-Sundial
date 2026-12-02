@@ -3,32 +3,33 @@
 
 //! Desktop orchestration for vanilla and mod-loader installations.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
 use axlauncher_install::prepare::Progress;
-use axlauncher_minecraft_instances::{StagedInstance, check_writable_tree};
+use axlauncher_minecraft_instances::check_writable_tree;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
+use axlauncher_state::load_settings;
 use axlauncher_state::profile::{self, Game};
-use axlauncher_state::{MinecraftRoot, load_settings};
-use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir, GameLayout, ManagedFile};
+use axlauncher_storage::{DataDir, DataPath, GameAccess};
 use axlauncher_worker::installation as worker;
 use uuid::Uuid;
 
 use super::{
     events::DesktopEvents,
-    instance_model::{Instance, InstanceId, InstanceKey},
-    instances::{CommitSelection, DesktopInstances, InstanceChange, InstanceCreation},
+    instance_model::{Instance, InstanceId},
     java, on_worker,
     sources::DownloadOptions,
 };
 
 pub mod catalog;
+mod minecraft;
 mod observe;
 
 pub use axlauncher_worker::Cancellation as InstallCancellation;
+pub use minecraft::{MinecraftPackSource, StagedMinecraftPack};
 use observe::Observation;
 pub use observe::{
     InstallEvent, InstallOutcome, InstallPurpose, InstallRetry, InstallState, InstallTerminal,
@@ -187,75 +188,6 @@ impl InstallRequest {
             report,
             Ok,
             std::convert::identity,
-        )
-    }
-
-    /// Installs and publishes a named version in a registered root.
-    pub fn install_minecraft(
-        self,
-        root: &MinecraftRoot,
-        name: &str,
-        report: impl FnMut(Progress),
-    ) -> Result<PathBuf, String> {
-        let current =
-            load_settings(self.data.path(DataPath::Root)).map_err(|error| error.to_string())?;
-        if !current
-            .data
-            .minecraft_roots()
-            .any(|registered| registered == root)
-        {
-            return Err("This Minecraft root is no longer registered.".into());
-        }
-        let instances = DesktopInstances::bind(self.data.clone(), &self.events, root.path());
-        let commit = instances
-            .begin_change(CommitSelection::MayChange)
-            .map_err(|error| error.to_string())?;
-        let tree = GameDir::new(
-            root.path(),
-            GameLayout::Minecraft {
-                launcher_cache: self.data.path(DataPath::Cache).to_path_buf(),
-            },
-        );
-        let instance = InstanceKey::Minecraft {
-            root: root.id(),
-            folder: name.to_owned(),
-        }
-        .id();
-        let (stage, lock) =
-            StagedInstance::begin(tree.clone(), name).map_err(|error| error.to_string())?;
-        let lock = Arc::new(lock);
-        let staging = stage.staging().to_path_buf();
-        let base = self.target.0.game_version().to_owned();
-        let loader_expected = self.target.is_loader();
-        let cancellation = self.cancellation.clone();
-        self.with_instance(Some(instance)).run(
-            InstallPurpose::NewInstance,
-            report,
-            |command| {
-                Ok(command.with_minecraft(
-                    worker::MinecraftInstall::staged(&tree, name.to_owned(), staging),
-                    Arc::clone(&lock),
-                ))
-            },
-            |installed| {
-                installed?;
-                if loader_expected
-                    && !ManagedFile::MinecraftLoaderInput
-                        .path(stage.staging())
-                        .is_file()
-                {
-                    return Err("The loader did not produce a staged version document.".into());
-                }
-                if !cancellation.begin_commit() {
-                    return Err("Installation cancelled.".into());
-                }
-                let path = stage.publish(&base).map_err(|error| error.to_string())?;
-                commit.publish(
-                    Some(instance),
-                    InstanceChange::Created(InstanceCreation::New),
-                );
-                Ok(path)
-            },
         )
     }
 

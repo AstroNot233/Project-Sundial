@@ -8,14 +8,17 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use axlauncher_core::install::prepare::Progress as GameProgress;
-use axlauncher_core::state::profile::{Game, ProfileFolderName};
+use axlauncher_core::state::{
+    MinecraftRoot,
+    profile::{Game, ProfileFolderName},
+};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_modpack::{ModpackPlugin, OptionId, Pack, PlanOptions};
 
 use axlauncher_core::desktop::{
     curseforge::DesktopCurseForge,
     events::DesktopEvents,
-    installation::{InstallRequest, InstallTarget},
+    installation::{InstallRequest, InstallTarget, MinecraftPackSource},
     sources::DownloadOptions,
 };
 
@@ -24,6 +27,7 @@ pub(super) use acquisition::ManualFile;
 use acquisition::StagedPack;
 
 pub(super) enum Outcome {
+    Failed(String),
     Installed {
         root_data_packs: bool,
     },
@@ -85,15 +89,17 @@ pub(super) fn inspect(path: &Path) -> Result<Pack, String> {
 pub(super) fn install(
     data: DataDir,
     pack: &Pack,
-    folder: &ProfileFolderName,
+    (folder, minecraft): (&ProfileFolderName, Option<(&MinecraftRoot, &str)>),
     (selected, policy): (&BTreeSet<OptionId>, PlanOptions),
     options: DownloadOptions,
     events: DesktopEvents,
     report: impl Fn(ProgressUpdate) + Sync,
 ) -> Result<Outcome, String> {
-    folder
-        .check_available(data.path(DataPath::Profiles))
-        .map_err(|error| error.to_string())?;
+    if minecraft.is_none() {
+        folder
+            .check_available(data.path(DataPath::Profiles))
+            .map_err(|error| error.to_string())?;
+    }
     report(ProgressUpdate::Pack(PackState::Planning));
     let plan = install_runtime()?
         .block_on(pack.plan(selected, policy, &DesktopCurseForge))
@@ -102,7 +108,19 @@ pub(super) fn install(
     if let Some((kind, version)) = plan.game().loader() {
         game = game.with_loader(kind.as_str(), Some(version.to_owned()));
     }
-    let staged = StagedPack::new(plan, &data, &events)?;
+    let minecraft = minecraft.map(|(root, name)| {
+        (
+            root,
+            name,
+            MinecraftPackSource {
+                provider: pack.source().label().to_owned(),
+                project_id: None,
+                version_id: pack.version().to_owned(),
+                file_name: pack.file_name().map(str::to_owned),
+            },
+        )
+    });
+    let staged = StagedPack::new(plan, &data, &events, minecraft)?;
     Ok(Box::new(PendingInstall {
         data,
         events,
@@ -115,6 +133,10 @@ pub(super) fn install(
 }
 
 impl PendingInstall {
+    pub(in crate::modpacks) fn minecraft_destination(&self) -> bool {
+        self.pack.is_minecraft()
+    }
+
     pub(in crate::modpacks) fn resume(
         mut self: Box<Self>,
         folder: &ProfileFolderName,
@@ -122,6 +144,9 @@ impl PendingInstall {
         options: DownloadOptions,
         report: impl Fn(ProgressUpdate) + Sync,
     ) -> Outcome {
+        if self.pack.is_minecraft() {
+            return self.resume_minecraft(local, options, report);
+        }
         if let Err(error) = folder.check_available(self.data.path(DataPath::Profiles)) {
             return self.pending(Some(error.to_string()));
         }
@@ -137,6 +162,47 @@ impl PendingInstall {
             (files, game) => files.or(game),
         };
         self.pending(error)
+    }
+
+    fn resume_minecraft(
+        mut self: Box<Self>,
+        local: &BTreeMap<String, PathBuf>,
+        options: DownloadOptions,
+        report: impl Fn(ProgressUpdate),
+    ) -> Outcome {
+        let prepared = self.pack.prepare(local, options.concurrency(), &|state| {
+            report(ProgressUpdate::Pack(state))
+        });
+        if let Err(error) = prepared {
+            return Outcome::Failed(error);
+        }
+        if !self.pack.is_ready() {
+            return self.pending(None);
+        }
+        let root_data_packs = self.pack.has_root_data_packs();
+        let installed = (|| {
+            let target = InstallTarget::for_game(&self.game)
+                .ok_or("No supported installer for this game.")?;
+            let request = InstallRequest::new(&self.data, target, options, &self.events)
+                .map_err(|error| error.to_string())?;
+            let stage = self
+                .pack
+                .into_minecraft()
+                .ok_or("Expected a Minecraft pack stage.")?;
+            stage.install(request, |progress| {
+                report(ProgressUpdate::Game(GameState::Preparing(progress)))
+            })
+        })();
+        match installed {
+            Ok(_) => {
+                report(ProgressUpdate::Game(GameState::Ready));
+                Outcome::Installed { root_data_packs }
+            }
+            Err(error) => {
+                report(ProgressUpdate::Game(GameState::Failed));
+                Outcome::Failed(error)
+            }
+        }
     }
 
     fn publish(mut self: Box<Self>, folder: &ProfileFolderName, version: String) -> Outcome {

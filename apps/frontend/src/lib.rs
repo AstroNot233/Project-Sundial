@@ -30,6 +30,7 @@ mod file_picker;
 mod i18n;
 mod installation_progress;
 mod installations;
+mod instance_destination;
 mod launches;
 mod modpacks;
 mod panel;

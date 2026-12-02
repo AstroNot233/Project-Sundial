@@ -7,76 +7,11 @@ use axlauncher_core::desktop::{
 };
 use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::state::{MinecraftRoot, SettingsData, profile::Game};
-use axlauncher_ui::component::IndexPath;
-use axlauncher_ui::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, SearchableVec, Select, SelectState,
-    Window, rems,
-};
+use axlauncher_ui::{AppContext, Context, Window};
 use tokio::sync::watch;
 
-use super::{super::RootView, Choice, Picker, ProfileCreation};
+use super::{super::RootView, ProfileCreation};
 use crate::i18n::tr;
-
-const WORKSPACE: &str = "";
-
-pub(super) struct Destination {
-    picker: Entity<Picker>,
-    roots: Vec<MinecraftRoot>,
-}
-
-impl Destination {
-    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
-        let picker =
-            cx.new(|cx| SelectState::new(choices(&[], cx), Some(IndexPath::default()), window, cx));
-        Self {
-            picker,
-            roots: Vec::new(),
-        }
-    }
-
-    pub(super) fn render(&self, disabled: bool, cx: &App) -> AnyElement {
-        Select::new(&self.picker)
-            .accessibility_label(tr(cx, "instances.create.destination"))
-            .menu_width(rems(24.))
-            .disabled(disabled)
-            .into_any_element()
-    }
-    pub(super) fn has_minecraft(&self) -> bool {
-        !self.roots.is_empty()
-    }
-
-    pub(super) fn selected(&self, cx: &App) -> Option<MinecraftRoot> {
-        let selected = self.picker.read(cx).selected_value()?;
-        self.roots
-            .iter()
-            .find(|root| selected.as_ref() == root.id().to_string())
-            .cloned()
-    }
-
-    fn configure(&mut self, roots: Vec<MinecraftRoot>, window: &mut Window, cx: &mut App) {
-        let old = self.selected(cx);
-        self.picker.update(cx, |picker, cx| {
-            picker.set_items(choices(&roots, cx), window, cx);
-            let selected = old
-                .filter(|root| roots.contains(root))
-                .map_or_else(|| WORKSPACE.into(), |root| root.id().to_string().into());
-            picker.set_selected_value(&selected, window, cx);
-        });
-        self.roots = roots;
-    }
-}
-
-fn choices(roots: &[MinecraftRoot], cx: &App) -> SearchableVec<Choice> {
-    let workspace = Choice::new(WORKSPACE, tr(cx, "settings.workspace.label"));
-    let registered = roots
-        .iter()
-        .map(|root| Choice::new(root.id().to_string(), root.path().display().to_string()));
-    SearchableVec::new(
-        std::iter::once(workspace)
-            .chain(registered)
-            .collect::<Vec<_>>(),
-    )
-}
 
 impl ProfileCreation {
     pub(in crate::panel) fn configure_roots(
@@ -85,12 +20,7 @@ impl ProfileCreation {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let roots = settings
-            .into_iter()
-            .flat_map(SettingsData::minecraft_roots)
-            .cloned()
-            .collect();
-        self.destination.configure(roots, window, cx);
+        self.destination.configure(settings, window, cx);
         cx.notify();
     }
 
@@ -154,7 +84,3 @@ impl RootView {
         }).detach();
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/apps/frontend/src/panel/profile_creation/destination.rs"]
-mod tests;

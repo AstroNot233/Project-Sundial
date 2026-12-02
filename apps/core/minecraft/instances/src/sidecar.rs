@@ -78,7 +78,7 @@ pub struct Playtime {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Source {
     pub provider: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub version_id: String,
     pub file_name: Option<String>,
 }
@@ -157,4 +157,10 @@ fn write(directory: &Path, settings: &Settings) -> io::Result<()> {
         .file()
         .write_all(&serde_json::to_vec_pretty(settings)?)?;
     staging.commit(&path)
+}
+
+pub(super) fn set_source(directory: &Path, source: Source) -> io::Result<()> {
+    let mut settings = read(directory)?;
+    settings.source = Some(source);
+    write(directory, &settings)
 }

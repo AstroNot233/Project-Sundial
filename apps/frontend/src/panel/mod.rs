@@ -94,7 +94,7 @@ impl RootView {
                 (settings.theme(), settings.default_game_language())
             });
         let game_language = Self::new_game_language_field(game_language, window, cx);
-        let modpack = Self::new_modpack_import(loaded.paths.is_some(), window, cx);
+        let modpack = Self::new_modpack_import(&loaded, window, cx);
         let download_debug =
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
         let content_index = Self::new_content_index(events.clone(), window, cx);
@@ -195,12 +195,15 @@ impl RootView {
     }
 
     fn new_modpack_import(
-        enabled: bool,
+        loaded: &Loaded,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<ModpackImport> {
         let modpack = cx.new(|cx| ModpackImport::new(window, cx));
-        modpack.update(cx, |view, cx| view.set_enabled(enabled, cx));
+        modpack.update(cx, |view, cx| {
+            view.set_enabled(loaded.paths.is_some(), cx);
+            view.configure_roots(loaded.settings.as_ref(), window, cx);
+        });
         cx.subscribe_in(&modpack, window, Self::modpack_event)
             .detach();
         cx.observe(&modpack, Self::modpack_download_changed)
@@ -385,6 +388,9 @@ impl RootView {
             .map(|settings| settings.launcher_language())
             .unwrap_or_default();
         self.set_settings(loaded.settings, cx);
+        self.modpack.update(cx, |view, cx| {
+            view.configure_roots(self.settings.as_ref(), window, cx)
+        });
         self.profile_creation.update(cx, |form, cx| {
             form.configure_roots(self.settings.as_ref(), window, cx)
         });

@@ -15,6 +15,7 @@ use axlauncher_ui::{
 };
 
 use crate::i18n::{language, text};
+use crate::instance_destination::Destination;
 
 mod destination;
 mod minecraft;
@@ -129,7 +130,7 @@ pub(super) struct ProfileCreation {
     minecraft_status: CatalogStatus,
     minecraft_catalog: Option<MinecraftCatalog>,
     loader_catalog: LoaderCatalog,
-    destination: destination::Destination,
+    destination: Destination,
     install_progress: Option<Progress>,
     enabled: bool,
     options: DownloadOptions,
@@ -164,7 +165,7 @@ impl ProfileCreation {
         let loader_version = cx.new(|cx| {
             SelectState::new(SearchableVec::new(vec![]), None, window, cx).searchable(true)
         });
-        let destination = destination::Destination::new(window, cx);
+        let destination = Destination::new(window, cx);
         for input in [&name, &manual_build] {
             cx.subscribe(input, Self::profile_text_changed).detach();
         }

@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::io;
 
+use axlauncher_core::state::SettingsData;
 use axlauncher_core::state::profile::ProfileFolderName;
 use std::sync::Arc;
 
@@ -17,6 +18,7 @@ use axlauncher_ui::{
 
 use crate::file_picker::choose_file;
 use crate::i18n::tr;
+use crate::instance_destination::Destination;
 
 use super::service::PendingInstall;
 
@@ -41,6 +43,7 @@ pub(crate) struct ModpackImport {
     trigger: FocusHandle,
     preview_focus: FocusHandle,
     folder_name: Entity<InputState>,
+    destination: Destination,
     state: State,
     error: Option<String>,
     root_data_packs: bool,
@@ -86,6 +89,7 @@ impl ModpackImport {
             trigger: cx.focus_handle(),
             preview_focus: cx.focus_handle(),
             folder_name,
+            destination: Destination::new(window, cx),
             state: State::Idle,
             error: None,
             root_data_packs: false,
@@ -165,10 +169,23 @@ impl ModpackImport {
             )
             .child(controls::folder_field(
                 &self.folder_name,
-                progress.is_some() || !self.enabled,
+                progress.is_some()
+                    || !self.enabled
+                    || preview
+                        .pending
+                        .as_ref()
+                        .is_some_and(|install| install.minecraft_destination()),
                 invalid_name.as_ref(),
                 cx,
             ))
+            .when(self.destination.has_minecraft(), |column| {
+                column.child(
+                    v_flex()
+                        .gap_1()
+                        .child(Label::new(tr(cx, "instances.create.destination")).text_sm())
+                        .child(self.destination.render(locked || !self.enabled, cx)),
+                )
+            })
             .when(!pack.optional_files().is_empty(), |column| {
                 column.child(self.render_modpack_options(preview, locked, cx))
             })
@@ -387,6 +404,16 @@ impl ModpackImport {
     }
     pub(crate) fn set_enabled(&mut self, enabled: bool, cx: &mut Context<'_, Self>) {
         self.enabled = enabled;
+        cx.notify();
+    }
+
+    pub(crate) fn configure_roots(
+        &mut self,
+        settings: Option<&SettingsData>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.destination.configure(settings, window, cx);
         cx.notify();
     }
     fn set_automatic(&mut self, enabled: &bool, _: &mut Window, cx: &mut Context<'_, Self>) {

@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 use super::{PackState, install_runtime};
 use axlauncher_core::desktop::downloads::{self, Downloads};
 use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::installation::{MinecraftPackSource, StagedMinecraftPack};
 use axlauncher_core::desktop::instances::{DesktopInstances, StagedInstance};
 use axlauncher_core::download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_core::network::verify_reader;
+use axlauncher_core::state::MinecraftRoot;
 use axlauncher_core::state::profile::{Game, Profile, ProfileFolderName};
 use axlauncher_core::storage::{AtomicFile, DataDir, open_for_read};
 use axlauncher_modpack::{Download, InstallPlan};
@@ -20,10 +22,31 @@ use futures::{StreamExt, stream};
 pub(super) struct StagedPack {
     plan: InstallPlan,
     downloads: Downloads,
-    staging: StagedInstance,
+    staging: PackStage,
     remaining: Vec<usize>,
     manual: Vec<ManualFile>,
     ready: bool,
+}
+
+pub(super) enum PackStage {
+    Profile(StagedInstance),
+    Minecraft(StagedMinecraftPack),
+}
+
+impl PackStage {
+    fn directory(&self) -> &Path {
+        match self {
+            Self::Profile(stage) => stage.directory(),
+            Self::Minecraft(stage) => stage.directory(),
+        }
+    }
+
+    fn check_path(&self, relative: &str) -> io::Result<()> {
+        match self {
+            Self::Profile(_) => Ok(()),
+            Self::Minecraft(stage) => stage.check_pack_path(relative),
+        }
+    }
 }
 
 impl StagedPack {
@@ -31,15 +54,29 @@ impl StagedPack {
         plan: InstallPlan,
         data: &DataDir,
         events: &DesktopEvents,
+        minecraft: Option<(&MinecraftRoot, &str, MinecraftPackSource)>,
     ) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
         let downloads = downloads::for_pack(data.clone(), plan.download_origins());
+        let staging = match minecraft {
+            Some((root, name, source)) => {
+                PackStage::Minecraft(StagedMinecraftPack::new(data, root, name, source)?)
+            }
+            None => PackStage::Profile(
+                DesktopInstances::new(data.clone(), events)
+                    .stage()
+                    .map_err(|error| error.to_string())?,
+            ),
+        };
+        for file in plan.downloads() {
+            staging
+                .check_path(file.path())
+                .map_err(|error| error.to_string())?;
+        }
         Ok(Self {
             plan,
             downloads,
-            staging: DesktopInstances::new(data.clone(), events)
-                .stage()
-                .map_err(|error| error.to_string())?,
+            staging,
             remaining,
             manual: Vec::new(),
             ready: false,
@@ -107,6 +144,7 @@ impl StagedPack {
     fn write_bundled(&self) -> Result<(), String> {
         self.plan
             .write_bundled_files(|path, input| {
+                self.staging.check_path(path)?;
                 let destination = self.staging.directory().join(path);
                 let mut file = AtomicFile::new(&destination)?;
                 io::copy(input, file.file())?;
@@ -119,6 +157,17 @@ impl StagedPack {
         self.plan.has_root_data_packs()
     }
 
+    pub(super) fn is_minecraft(&self) -> bool {
+        matches!(self.staging, PackStage::Minecraft(_))
+    }
+
+    pub(super) fn into_minecraft(self) -> Option<StagedMinecraftPack> {
+        match self.staging {
+            PackStage::Minecraft(stage) => Some(stage),
+            PackStage::Profile(_) => None,
+        }
+    }
+
     pub(super) fn publish(
         &self,
         game: &Game,
@@ -126,7 +175,10 @@ impl StagedPack {
         folder: &ProfileFolderName,
     ) -> Result<PathBuf, String> {
         let profile = Profile::new(self.plan.name(), Some(game.clone()));
-        self.staging
+        let PackStage::Profile(stage) = &self.staging else {
+            return Err("Expected an Axolotl workspace stage.".into());
+        };
+        stage
             .publish_named(profile, version, folder)
             .map_err(|error| error.to_string())
     }

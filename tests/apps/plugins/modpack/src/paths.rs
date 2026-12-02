@@ -30,5 +30,6 @@ fn reserved_destinations_are_refused_at_the_root() {
     assert!(validate("config/.axlcache").is_ok());
     assert!(validate(".AXL-STAGING/mods/file.jar").is_err());
     assert!(validate("config/.axl-staging").is_ok());
+    assert!(validate(".AXOLOTL/instance.json").is_err());
     assert!(validate("files.json").is_ok());
 }

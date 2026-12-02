@@ -35,6 +35,12 @@ fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
         "dependencies":{{"minecraft":"1.20.1"}},"files":[{files}]}}"#
     )
     .unwrap();
+    zip.start_file(
+        "overrides/config/bundled.txt",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(b"pack override").unwrap();
     zip.finish().unwrap();
     let pack = ModpackPlugin::builtin().inspect(&archive).unwrap();
     futures::executor::block_on(pack.plan(
@@ -43,6 +49,50 @@ fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
         &DesktopCurseForge,
     ))
     .unwrap()
+}
+
+#[test]
+fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
+    use axlauncher_core::desktop::installation::MinecraftPackSource;
+    use axlauncher_core::desktop::instance_model::registrations::RootSettings;
+    use axlauncher_core::storage::{GameDir, GameLayout};
+
+    let temp = tempfile::tempdir().unwrap();
+    let plan = fixture(temp.path(), &[]);
+    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
+    let directory = temp.path().join("minecraft");
+    fs::create_dir(&directory).unwrap();
+    let settings = RootSettings::new(&data).register(&directory).unwrap();
+    let root = settings.minecraft_roots().next().unwrap();
+    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let source = MinecraftPackSource {
+        provider: "Modrinth".into(),
+        project_id: None,
+        version_id: "1".into(),
+        file_name: Some("fixture.mrpack".into()),
+    };
+    let mut pack = StagedPack::new(
+        plan,
+        &data,
+        &lifecycle.events(),
+        Some((root, "Fixture", source)),
+    )
+    .unwrap();
+    pack.prepare(&BTreeMap::new(), 1, &|_| {}).unwrap();
+    let staged = pack.staging.directory().to_owned();
+    assert_eq!(
+        fs::read(staged.join("config/bundled.txt")).unwrap(),
+        b"pack override"
+    );
+    let game = GameDir::new(
+        root.path(),
+        GameLayout::Minecraft {
+            launcher_cache: data.path(DataPath::Cache).to_owned(),
+        },
+    );
+    assert!(!game.versions().join("Fixture").exists());
+    drop(pack);
+    assert!(!staged.exists());
 }
 
 #[test]
@@ -83,7 +133,7 @@ fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_dire
     let data = DataDir::isolated(root.path()).unwrap();
     let instances = data.path(DataPath::Profiles);
     let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
-    let pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
     let collision = instances.join("Fixture");
     fs::create_dir(&collision).unwrap();
     let folder = ProfileFolderName::new("Fixture").unwrap();
@@ -148,7 +198,7 @@ fn retry_only_requests_failed_pack_downloads() {
     let plan = fixture(temp.path(), &[("first.jar", 3), ("second.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
     let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
     let first = FileServer {
         unreachable: Some("first.jar"),
         calls: RefCell::default(),
@@ -194,7 +244,7 @@ fn downloads_largest_first_and_reports_processed_bytes() {
     );
     let data = DataDir::isolated(temp.path()).unwrap();
     let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
     let server = FileServer {
         unreachable: Some("medium.jar"),
         calls: RefCell::default(),
@@ -242,7 +292,7 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
     let plan = fixture(temp.path(), &[("failed.jar", 10), ("success.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
     let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
     let server = FileServer {
         unreachable: Some("failed.jar"),
         calls: RefCell::default(),
