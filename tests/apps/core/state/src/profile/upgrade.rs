@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::fs;
+
 use axlauncher_storage::DataPath;
 
 use super::*;
@@ -118,8 +120,8 @@ fn a_replacement_collision_keeps_both_staged_mods() {
 
     assert!(
         staged
-            .replace_upgrade_mod("mods/old.jar", "current.jar", &new)
-            .is_err()
+            .replace_upgrade_mod("mods/old.jar", "CURRENT.jar", &new)
+            .is_err_and(|error| matches!(error, ContentFileError::TargetExists))
     );
     assert!(staged.upgrade_mod_path("mods/../old.jar").is_err());
     assert_eq!(

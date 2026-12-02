@@ -28,8 +28,8 @@ mod update;
 mod upgrade;
 pub use content_files::{
     BackupOutcome, ContentFileError, ContentFileStamp, ContentRemoval, ContentReplacement,
-    ContentStage, RemovedContent, ReplacedContent, content_location, remove_content,
-    replace_content, set_content_enabled, stage_content,
+    ContentStage, RemovedContent, ReplacedContent, content_location, is_enabled_mod_filename,
+    remove_content, replace_content, set_content_enabled, stage_content,
 };
 pub use create::create;
 pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover};
@@ -44,7 +44,7 @@ pub use staged::StagedProfile;
 pub use update::{
     ProfileUpdateError, rename_if_current, rename_with_folder_if_current, set_memory_if_current,
 };
-pub use upgrade::{InstanceUpgradeSnapshot, is_enabled_mod_filename};
+pub use upgrade::InstanceUpgradeSnapshot;
 
 const SCHEMA_VERSION: u32 = 1;
 

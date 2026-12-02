@@ -4,21 +4,21 @@
 //! Copies and edits private instance staging before an upgrade is published.
 
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
-use axlauncher_domain::is_portable_directory_name;
 use axlauncher_storage::{
-    DataDir, Document, InstanceFolderSnapshot, ManagedFile, copy_instance_folder, move_file,
+    DataDir, Document, InstanceFolderSnapshot, ManagedFile, copy_instance_folder,
     move_instance_folder, reserve_instance_move, write_atomic,
 };
 
 use super::{
-    Game, Profile, ResourceKind, StagedProfile,
+    ContentFileError, Game, Profile, StagedProfile,
+    content_files::{ModsDirectory, promote},
     folders::{current_directory, restore_after_move_failure},
     installation::set_ready,
-    read, read_marker, save, toggle_state,
+    read, read_marker, save,
 };
 
 /// The source data read into private staging.
@@ -91,41 +91,20 @@ impl StagedProfile {
     }
 
     /// Only a portable archive in the staged mods directory can be edited.
-    pub fn upgrade_mod_path(&self, relative_path: &str) -> io::Result<PathBuf> {
-        let mods = ManagedFile::InstanceMods.path(self.directory());
-        let relative = Path::new(relative_path);
-        let path = self.directory().join(relative);
-        let name = path.file_name().and_then(|name| name.to_str());
-        if relative.is_absolute()
-            || path.parent() != Some(mods.as_path())
-            || !name.is_some_and(is_portable_directory_name)
-            || toggle_state(ResourceKind::Mod, relative_path).is_none()
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Invalid mod path.",
-            ));
-        }
-        Ok(path)
+    pub fn upgrade_mod_path(&self, relative_path: &str) -> Result<PathBuf, ContentFileError> {
+        let mods = ModsDirectory::new(self.directory())?;
+        let (name, _) = mods.mod_file(relative_path)?;
+        Ok(mods.file_path(name))
     }
 
     /// Renames a staged mod to its disabled name, preserving both files on conflict.
-    pub fn disable_upgrade_mod(&self, relative_path: &str) -> io::Result<()> {
-        let state = toggle_state(ResourceKind::Mod, relative_path)
-            .filter(|state| state.enabled)
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "Expected an enabled mod.")
-            })?;
-        let path = self.upgrade_mod_path(relative_path)?;
-        let disabled = self.upgrade_mod_path(&state.counterpart)?;
-        // An existing disabled copy with the same name remains available in the source.
-        // Refuse to overwrite it when preparing an upgraded copy.
-        move_file(&path, &disabled)
-    }
-
-    /// Uses a same-filesystem temporary directory for verified replacement downloads.
-    pub fn stage_upgrade_download(&self) -> io::Result<tempfile::TempDir> {
-        tempfile::tempdir_in(self.directory())
+    pub fn disable_upgrade_mod(&self, relative_path: &str) -> Result<(), ContentFileError> {
+        let mods = ModsDirectory::new(self.directory())?;
+        let (name, state) = mods.mod_file(relative_path)?;
+        if !state.enabled {
+            return Err(ContentFileError::InvalidPath);
+        }
+        mods.toggle(name, state)
     }
 
     /// Replaces only the staged copy, and never overwrites a different mod.
@@ -134,30 +113,21 @@ impl StagedProfile {
         previous: &str,
         new_name: &str,
         verified: &Path,
-    ) -> io::Result<()> {
-        let previous = self.upgrade_mod_path(previous)?;
-        if !is_enabled_mod_filename(new_name) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Invalid replacement file name.",
-            ));
-        }
-        let destination = ManagedFile::InstanceMods
-            .path(self.directory())
-            .join(new_name);
-        if previous == destination {
-            fs::remove_file(&previous)?;
-            return move_file(verified, &destination);
-        }
-        move_file(verified, &destination)?;
-        fs::remove_file(previous)
+    ) -> Result<(), ContentFileError> {
+        let mods = ModsDirectory::new(self.directory())?;
+        let (old, state) = mods.mod_file(previous)?;
+        let new_path = mods.replacement_path(new_name, state.enabled)?;
+        let (new, _) = mods.mod_file(&new_path)?;
+        mods.check_collision(old, new)?;
+        let download_directory = verified.parent().ok_or(ContentFileError::InvalidPath)?;
+        let backup = ManagedFile::ReplacedContent { file_name: old }.path(download_directory);
+        promote(
+            &mods.file_path(old),
+            verified,
+            &mods.file_path(new),
+            &backup,
+        )
     }
-}
-
-/// A replacement must be a portable filename for an enabled mod archive.
-pub fn is_enabled_mod_filename(name: &str) -> bool {
-    is_portable_directory_name(name)
-        && toggle_state(ResourceKind::Mod, name).is_some_and(|state| state.enabled)
 }
 
 impl InstanceUpgradeSnapshot {

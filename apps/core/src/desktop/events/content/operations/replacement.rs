@@ -2,13 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
+use super::super::{transfers::StagedModFile, versions::cache_verified_versions};
 use super::{ContentInstance, ContentSelection, OperationError};
 use crate::desktop::content::{ContentTasks, ProjectRef, SwitchOutcome, VersionRef};
-use axlauncher_content_index::{
-    Cache, ContentIndex, IndexError, IndexSession, Lookup, VersionRecord,
-};
+use axlauncher_content_index::{Cache, IndexError, IndexSession, VersionRecord};
 use axlauncher_domain::is_portable_directory_name;
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_instance_content::{
@@ -67,8 +65,7 @@ impl Installed {
 }
 
 pub(super) struct StagedReplacement {
-    _directory: profile::ContentStage,
-    path: PathBuf,
+    file: StagedModFile,
     stamp: ContentFileStamp,
     old_path: String,
     new_name: String,
@@ -93,12 +90,12 @@ impl StagedReplacement {
         let request = ContentReplacement {
             old_relative_path: &self.old_path,
             expected: self.stamp,
-            staged: &self.path,
+            staged: self.file.path(),
             new_file_name: &self.new_name,
         };
         let replaced = profile::replace_content(data, instance.directory(), &instance.id, request)
             .map_err(SwitchOutcome::from_file)?;
-        seed_version(data, self.record, self.source);
+        cache_verified_versions(data, [(self.record, self.source)]);
         Ok((replaced, self.missing_required))
     }
 }
@@ -128,15 +125,12 @@ pub(super) async fn stage_download(
     let new_name = replacement_name(old_name, installed.file_name.as_deref(), &file_name);
     let directory = profile::stage_content(data, instance.directory(), &instance.id)
         .map_err(SwitchOutcome::from_file)?;
-    let path = directory.path().join(file_name);
-    source
-        .download(downloader, &path)
+    let file = StagedModFile::download(directory, &file_name, &source, downloader)
         .await
         .map_err(|error| SwitchOutcome::DownloadFailed(error.to_string()))?;
     let missing_required = missing_required(enabled, &VersionSummary::from(&record));
     Ok(StagedReplacement {
-        _directory: directory,
-        path,
+        file,
         stamp: installed.stamp,
         old_path,
         new_name,
@@ -144,19 +138,6 @@ pub(super) async fn stage_download(
         source,
         missing_required,
     })
-}
-
-fn seed_version(data: &DataDir, record: VersionRecord, source: DownloadSource) {
-    let lookup = source.verified_sha1().and_then(|sha1| {
-        Some(Lookup {
-            sha1,
-            platform: record.reference.platform()?,
-            version: Some(record.reference.clone()),
-        })
-    });
-    let _ = ContentIndex::new(data)
-        .session()
-        .and_then(|session| session.store(&[record], &[], lookup.as_slice(), &[]));
 }
 
 #[cfg(test)]

@@ -12,6 +12,8 @@ use axlauncher_content_index::{
 
 use crate::{ContentEntry, targets};
 
+use super::replacement_name;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceUpgradeModReason {
     Vanilla,
@@ -41,7 +43,10 @@ pub struct InstanceUpgradeMod {
 #[derive(Clone)]
 enum Change {
     Keep(Option<Box<VersionRecord>>),
-    Replace(Box<VersionRecord>),
+    Replace {
+        candidate: Box<VersionRecord>,
+        installed_name: Option<String>,
+    },
     Disable(InstanceUpgradeModReason),
 }
 
@@ -59,7 +64,9 @@ impl InstanceUpgradeMod {
         }
         match &self.change {
             Change::Keep(_) => InstanceUpgradeModAction::Keep,
-            Change::Replace(candidate) => InstanceUpgradeModAction::Replace(&candidate.label),
+            Change::Replace { candidate, .. } => {
+                InstanceUpgradeModAction::Replace(&candidate.label)
+            }
             Change::Disable(reason) => InstanceUpgradeModAction::Disable(*reason),
         }
     }
@@ -78,16 +85,30 @@ impl InstanceUpgradeMod {
         }
         match &self.change {
             Change::Keep(version) => version.as_deref(),
-            Change::Replace(candidate) => Some(candidate),
+            Change::Replace { candidate, .. } => Some(candidate),
             Change::Disable(_) => None,
         }
     }
 
     pub fn replacement(&self) -> Option<&VersionRecord> {
         match &self.change {
-            Change::Replace(candidate) if !self.blocked && !self.force_keep => Some(candidate),
+            Change::Replace { candidate, .. } if !self.blocked && !self.force_keep => {
+                Some(candidate)
+            }
             _ => None,
         }
+    }
+
+    pub fn replacement_file_name(&self, published_name: &str) -> Option<String> {
+        let Change::Replace { installed_name, .. } = &self.change else {
+            return None;
+        };
+        let (_, current) = self.path.rsplit_once('/')?;
+        Some(replacement_name(
+            current,
+            installed_name.as_deref(),
+            published_name,
+        ))
     }
 }
 
@@ -160,7 +181,10 @@ fn plan_mod(
                 .candidate
                 .filter(|candidate| candidate.file_name.as_deref().is_some_and(valid_mod_name))
             {
-                Change::Replace(Box::new(candidate))
+                Change::Replace {
+                    candidate: Box::new(candidate),
+                    installed_name: installed.file_name,
+                }
             } else if versions.checked {
                 Change::Disable(NoCompatibleDownload)
             } else {
@@ -210,9 +234,28 @@ fn check_dependencies(actions: &mut [InstanceUpgradeMod]) {
     let mut dependents = HashMap::<ProjectRef, Vec<usize>>::new();
     for (index, action) in actions.iter().enumerate() {
         if let Some(version) = action.planned_version() {
-            collect_conflicts(index, version, &enabled, &mut dependents, &mut pending);
+            collect_requirements(index, version, &enabled, &mut dependents, &mut pending);
         }
     }
+    disable_pending(actions, &mut enabled, &mut dependents, &mut pending);
+
+    // Mods with missing requirements cannot conflict with the remaining mods.
+    pending.extend(actions.iter().enumerate().filter_map(|(index, action)| {
+        (!action.blocked
+            && action
+                .planned_version()
+                .is_some_and(|version| conflicts_with_enabled(version, &enabled)))
+        .then_some(index)
+    }));
+    disable_pending(actions, &mut enabled, &mut dependents, &mut pending);
+}
+
+fn disable_pending(
+    actions: &mut [InstanceUpgradeMod],
+    enabled: &mut HashMap<ProjectRef, usize>,
+    dependents: &mut HashMap<ProjectRef, Vec<usize>>,
+    pending: &mut VecDeque<usize>,
+) {
     while let Some(index) = pending.pop_front() {
         let action = &mut actions[index];
         if action.blocked {
@@ -234,26 +277,38 @@ fn check_dependencies(actions: &mut [InstanceUpgradeMod]) {
     }
 }
 
-fn collect_conflicts(
+fn collect_requirements(
     index: usize,
     version: &VersionRecord,
     enabled: &HashMap<ProjectRef, usize>,
     dependents: &mut HashMap<ProjectRef, Vec<usize>>,
     pending: &mut VecDeque<usize>,
 ) {
-    for dependency in &version.dependencies {
-        let project = dependency.project.as_ref();
-        let present = project.is_some_and(|project| enabled.contains_key(project));
-        match (dependency.kind, project, present) {
-            (DependencyKind::Required, Some(project), true) => {
-                dependents.entry(project.clone()).or_default().push(index);
-            }
-            (DependencyKind::Required, _, false) | (DependencyKind::Incompatible, _, true) => {
-                pending.push_back(index);
-            }
-            _ => {}
+    for dependency in version
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.kind == DependencyKind::Required)
+    {
+        match dependency
+            .project
+            .as_ref()
+            .filter(|project| enabled.contains_key(*project))
+        {
+            Some(project) => dependents.entry(project.clone()).or_default().push(index),
+            None => pending.push_back(index),
         }
     }
+}
+
+fn conflicts_with_enabled(version: &VersionRecord, enabled: &HashMap<ProjectRef, usize>) -> bool {
+    version.dependencies.iter().any(|dependency| {
+        dependency.kind == DependencyKind::Incompatible
+            && dependency
+                .project
+                .as_ref()
+                .and_then(|project| enabled.get(project))
+                .is_some_and(|count| *count > 0)
+    })
 }
 
 #[cfg(test)]

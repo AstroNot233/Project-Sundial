@@ -13,8 +13,8 @@ use uuid::Uuid;
 
 use crate::desktop::{
     content::{
-        ContentInstance, DesktopContent, InstanceUpgradeMod,
-        instance_upgrade::{apply_upgrade_mods, verify_upgrade_mods},
+        ContentInstance, DesktopContent, InstanceUpgradeMod, instance_upgrade::verify_upgrade_mods,
+        transfers::apply_upgrade_mods,
     },
     events::DesktopEvents,
     instances::{DesktopInstances, InstanceChange, InstanceCreation},

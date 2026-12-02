@@ -24,6 +24,7 @@ mod project;
 mod round;
 mod selection;
 mod tasks;
+pub(in crate::desktop) mod transfers;
 mod versions;
 
 pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};

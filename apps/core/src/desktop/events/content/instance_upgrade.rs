@@ -6,19 +6,16 @@
 use std::collections::HashSet;
 use std::io;
 
-use axlauncher_content_index::{ContentIndex, VersionRecord, hash_file};
+use axlauncher_content_index::{ContentIndex, hash_file};
 use axlauncher_instance_content::{
-    operations::{PublishedVersion, plan_upgrade_mods},
+    operations::plan_upgrade_mods,
     targets::{self, GameTarget},
 };
 use axlauncher_state::profile::{self, Game, ResourceKind, StagedProfile};
 
-use crate::desktop::downloads::for_pack;
-
 use super::{
     ContentError, ContentInstance, DesktopContent, DirectoryHold, InstanceUpgradeMod,
-    InstanceUpgradeModAction, OperationError, VersionRef, listing::read_profile, round,
-    versions::fetch_versions,
+    OperationError, listing::read_profile, round,
 };
 
 impl DesktopContent {
@@ -82,7 +79,9 @@ pub(in crate::desktop) fn verify_upgrade_mods(
         return Err(changed_inventory());
     }
     for item in mods {
-        let path = staged.upgrade_mod_path(item.path())?;
+        let path = staged
+            .upgrade_mod_path(item.path())
+            .map_err(io::Error::other)?;
         let actual = hash_file(&path, || false).map_err(io::Error::other)?;
         if item.sha1() != Some(&actual.sha1) {
             return Err(changed_inventory());
@@ -93,74 +92,6 @@ pub(in crate::desktop) fn verify_upgrade_mods(
 
 fn changed_inventory() -> io::Error {
     io::Error::other("The source mods changed or could not be read. Preview the upgrade again.")
-}
-
-/// Prepares the selected files in staging. Errors leave the source intact.
-pub(in crate::desktop) async fn apply_upgrade_mods(
-    data: &axlauncher_storage::DataDir,
-    staged: &StagedProfile,
-    mods: &[InstanceUpgradeMod],
-) -> Result<(), String> {
-    let references: Vec<_> = mods
-        .iter()
-        .filter_map(InstanceUpgradeMod::replacement)
-        .map(|candidate| candidate.reference.clone())
-        .collect();
-    let versions = fetch_versions(data, &references).await;
-    for item in mods {
-        if let Some(candidate) = item.replacement() {
-            let published = replacement(&versions, candidate)?;
-            replace(data, staged, item.path(), published).await?;
-        } else if matches!(item.action(), InstanceUpgradeModAction::Disable(_)) {
-            staged
-                .disable_upgrade_mod(item.path())
-                .map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
-}
-
-fn replacement<'a>(
-    versions: &'a std::collections::BTreeMap<VersionRef, Result<PublishedVersion, String>>,
-    candidate: &VersionRecord,
-) -> Result<&'a PublishedVersion, String> {
-    let published = versions
-        .get(&candidate.reference)
-        .ok_or_else(|| format!("The provider did not return {}.", candidate.label))?
-        .as_ref()
-        .map_err(Clone::clone)?;
-    if !published.belongs_to(&candidate.project)
-        || !profile::is_enabled_mod_filename(&published.file_name)
-    {
-        return Err(format!(
-            "The provider returned an invalid mod file for {}.",
-            candidate.label
-        ));
-    }
-    Ok(published)
-}
-
-async fn replace(
-    data: &axlauncher_storage::DataDir,
-    staged: &StagedProfile,
-    previous: &str,
-    published: &PublishedVersion,
-) -> Result<(), String> {
-    let source = published
-        .download
-        .as_ref()
-        .ok_or_else(|| format!("No verified download for {}.", published.record.label))?;
-    let temporary = staged
-        .stage_upgrade_download()
-        .map_err(|error| error.to_string())?;
-    let path = temporary.path().join(&published.file_name);
-    source
-        .download(&for_pack(data.clone(), source.origins), &path)
-        .await
-        .map_err(|error| error.to_string())?;
-    staged
-        .replace_upgrade_mod(previous, &published.file_name, &path)
-        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

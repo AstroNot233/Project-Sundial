@@ -37,6 +37,48 @@ fn requires(name: &str) -> Vec<Dependency> {
 }
 
 #[test]
+fn an_upgrade_uses_the_same_replacement_name_as_a_mod_switch() {
+    let mut old = installed("example", Vec::new())
+        .planned_version()
+        .unwrap()
+        .clone();
+    old.file_name = Some("example-1.jar".into());
+    old.game_versions = vec!["1.20.1".into()];
+    let mut latest = installed("example", Vec::new())
+        .planned_version()
+        .unwrap()
+        .clone();
+    latest.file_name = Some("example-2.jar".into());
+    let entry = ContentEntry::local(
+        "mods/custom-example-1-client.jar",
+        0,
+        None,
+        true,
+        crate::UpdateState::Unchecked,
+    );
+    let target = targets::target(&targets::GameTarget {
+        minecraft: "1.21.1".into(),
+        loader: Some("fabric".into()),
+    })
+    .unwrap();
+    let action = plan_mod(
+        entry,
+        UpgradeVersions {
+            installed: Some(old),
+            candidate: Some(latest),
+            checked: true,
+        },
+        Some(&target),
+        false,
+        |_| true,
+    );
+    assert_eq!(
+        action.replacement_file_name("example-2.jar").as_deref(),
+        Some("custom-example-2-client.jar")
+    );
+}
+
+#[test]
 fn dependencies_are_evaluated_against_the_final_enabled_set() {
     let mut actions = [
         installed("consumer", requires("dependent")),
@@ -68,6 +110,37 @@ fn dependencies_are_evaluated_against_the_final_enabled_set() {
         actions[0].action(),
         InstanceUpgradeModAction::Disable(_)
     ));
+}
+
+#[test]
+fn an_unavailable_mod_cannot_block_an_incompatible_mod() {
+    let mut actions = [
+        installed(
+            "consumer",
+            vec![Dependency {
+                project: Some(ProjectRef::new(Platform::Modrinth, "incompatible")),
+                kind: DependencyKind::Incompatible,
+            }],
+        ),
+        installed("incompatible", requires("dependency")),
+        installed("dependency", requires("absent")),
+    ];
+    check_dependencies(&mut actions);
+    assert_eq!(actions[0].action(), InstanceUpgradeModAction::Keep);
+    assert_eq!(
+        actions[1].action(),
+        InstanceUpgradeModAction::Disable(InstanceUpgradeModReason::DependencyConflict),
+    );
+
+    assert!(override_upgrade_blocker(
+        &mut actions,
+        "mods/dependency.jar",
+        true,
+    ));
+    assert_eq!(
+        actions[0].action(),
+        InstanceUpgradeModAction::Disable(InstanceUpgradeModReason::DependencyConflict),
+    );
 }
 
 #[test]
