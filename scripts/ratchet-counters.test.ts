@@ -40,6 +40,7 @@ const TS_ANY_ANNOTATIONS = 1;
 const EXPLICIT_ANY_FORMS = 5;
 const DUPLICATE_CRATES = 1;
 const DUPLICATE_CRATE_LINE = 2;
+const SHEAR_HEADER_ENTRIES = 2;
 
 void test("blanks comments and strings while preserving real code lines", () => {
   const stripped = stripRust(RUST_SOURCE);
@@ -146,6 +147,81 @@ void test("duplicate crate metrics are computed once per snapshot", () => {
     assert.equal(first, second);
     assert.equal(first.names.actual, DUPLICATE_CRATES);
     assert.equal(first.names.offenders[0]?.line, DUPLICATE_CRATE_LINE);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("native loading counts raw string values", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "tests/tests/unsafe_boundaries.rs": 'const NATIVE: &str = r#"native.rs"#;\n',
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("unsafe_allowlist_entries")?.actual, 1);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("containment comments and strings do not add allowlist entries", () => {
+  const source = [
+    'const EXPORTS: &[(&str, &str)] = &[];',
+    "fn permits_containment() {",
+    '    // Some("comment")',
+    '    let text = "Some(\\"string\\")";',
+    '    matches!(("a", Some("one")))',
+    "}",
+    "",
+  ].join("\n");
+  const root = createRepository({
+    ...baseFiles(),
+    "tests/tests/unsafe_boundaries.rs": source,
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("unsafe_allowlist_entries")?.actual, 1);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("ts_any does not count a value variable named any", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "scripts/sample.ts":
+      "declare const any: number;\nconst value = any;\n",
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("ts_any")?.actual, 0);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("TOML headers may contain spaces and trailing comments", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "Cargo.toml": [
+      "[workspace]",
+      "[ package.metadata.cargo-shear ] # package ignores",
+      "ignored = ['package_one']",
+      "[ workspace.metadata.cargo-shear ] # workspace ignores",
+      "ignored = ['workspace_one']",
+      "[ workspace.lints.clippy ] # lint policy",
+      'new.rule = "allow"',
+      "",
+    ].join("\n"),
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(
+      metrics.get("cargo_shear_ignored_deps")?.actual,
+      SHEAR_HEADER_ENTRIES,
+    );
+    assert.equal(metrics.get("workspace_lint_allows")?.actual, 1);
   } finally {
     removeRepository(root);
   }

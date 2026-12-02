@@ -46,7 +46,8 @@ export const ESLINT_DISABLE = "eslint" + "-disable(?:-next-line|-line)?";
 export const TS_EXPECT_ERROR = "@" + "ts-" + "expect-error";
 export const TS_IGNORE = "@" + "ts-" + "ignore";
 export const TS_ANY =
-  "(?::" + "|\\bas\\b|\\bsatisfies\\b|\\bextends\\b|[<,|&=])\\s*any\\b";
+  "(?:\\btype\\s+[A-Za-z_$][A-Za-z0-9_$]*\\s*=\\s*any\\b" +
+  "|(?::|\\bas\\b|\\bsatisfies\\b|\\bextends\\b|[<,|&>])\\s*any\\b)";
 export const DEBT_MARKERS =
   "\\b(?:" +
   ["TO" + "DO", "FIX" + "ME", "HA" + "CK", "X" + "XX"].join("|") +
@@ -82,7 +83,7 @@ export function testRust(snapshot: RepositorySnapshot): readonly string[] {
   return allRust(snapshot).filter((file) => file.startsWith("tests/"));
 }
 
-export function rustMetric(
+export function scanMetric(
   selector: (snapshot: RepositorySnapshot) => readonly string[],
   source: string,
   stripped: boolean,

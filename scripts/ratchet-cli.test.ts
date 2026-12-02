@@ -207,6 +207,23 @@ void test("update upgrades a counter-version baseline", () => {
   }
 });
 
+void test("update leaves a current baseline untouched", () => {
+  const root = updatedRepository();
+  try {
+    const stale = readFixture(root, BASELINE).replace(
+      /measured_at = "[^"]+"/,
+      'measured_at = "previous"',
+    );
+    writeFixture(root, BASELINE, stale);
+    const result = runRatchet(root, ["update"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Baseline is already current/);
+    assert.equal(readFixture(root, BASELINE), stale);
+  } finally {
+    removeRepository(root);
+  }
+});
+
 void test("update refuses to accept more debt without an explicit approval", () => {
   const root = updatedRepository({ [SOURCE]: sourceWithUnwraps(1) });
   try {

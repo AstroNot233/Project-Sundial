@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { parseBaseline, rewriteBaseline } from "./ratchet-baseline.ts";
+import { isBaselineCurrent, parseBaseline, rewriteBaseline } from "./ratchet-baseline.ts";
 import type { Baseline } from "./ratchet-baseline.ts";
 import {
   COUNTER_VERSION,
@@ -320,6 +320,10 @@ function update(root: string, options: UpdateOptions): number {
   const values = new Map(
     [...metrics].map(([name, value]) => [name, value.actual]),
   );
+  if (isBaselineCurrent(baseline, values)) {
+    process.stdout.write("Baseline is already current.\n");
+    return EXIT_OK;
+  }
   const worsening = METRIC_DEFINITIONS.filter((definition) => {
     const base = baseline.numbers.get(definition.name);
     const next = values.get(definition.name);

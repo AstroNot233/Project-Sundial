@@ -44,8 +44,8 @@ import {
   nodeTests,
   panicFamily,
   productMetric,
-  rustMetric,
   rustTestsUnder,
+  scanMetric,
   testRust,
   todoMarkers,
   tsAny,
@@ -56,7 +56,7 @@ import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
 import type { Direction, MetricValue } from "./ratchet-types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const COUNTER_VERSION = 3;
+export const COUNTER_VERSION = 4;
 
 export interface MetricDefinition {
   readonly name: string;
@@ -79,25 +79,25 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
     "allow_expect_total",
     "ceiling",
     "Raw `#[allow]` and `#[expect]` attributes in tracked Rust files.",
-    rustMetric(allRust, ALLOW_EXPECT, false),
+    scanMetric(allRust, ALLOW_EXPECT, false),
   ),
   metric(
     "allow_expect_prod",
     "ceiling",
     "The same attributes outside `tests/`.",
-    rustMetric(productionRustFiles, ALLOW_EXPECT, false),
+    scanMetric(productionRustFiles, ALLOW_EXPECT, false),
   ),
   metric(
     "allow_expect_test",
     "ceiling",
     "The same attributes under `tests/`.",
-    rustMetric(testRust, ALLOW_EXPECT, false),
+    scanMetric(testRust, ALLOW_EXPECT, false),
   ),
   metric(
     "expect_total",
     "ceiling",
     "Raw `#[expect]` attributes; the repository currently allows none.",
-    rustMetric(allRust, EXPECT_ATTRIBUTE, false),
+    scanMetric(allRust, EXPECT_ATTRIBUTE, false),
   ),
   metric(
     "unsafe_code_tokens",
@@ -205,7 +205,7 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
     "ignored_tests",
     "ceiling",
     "Raw Rust ignore attributes across the repository.",
-    rustMetric(allRust, IGNORE_ATTRIBUTE, false),
+    scanMetric(allRust, IGNORE_ATTRIBUTE, false),
   ),
   metric(
     "todo_markers",
@@ -253,19 +253,19 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
     "ts_eslint_disable",
     "ceiling",
     "ESLint disable directives in tracked TypeScript and JavaScript.",
-    rustMetric(tsFiles, ESLINT_DISABLE, false),
+    scanMetric(tsFiles, ESLINT_DISABLE, false),
   ),
   metric(
     "ts_expect_error",
     "ceiling",
     "TypeScript expect-error suppressions in tracked sources.",
-    rustMetric(tsFiles, TS_EXPECT_ERROR, false),
+    scanMetric(tsFiles, TS_EXPECT_ERROR, false),
   ),
   metric(
     "ts_ignore",
     "ceiling",
     "TypeScript ignore suppressions in tracked sources.",
-    rustMetric(tsFiles, TS_IGNORE, false),
+    scanMetric(tsFiles, TS_IGNORE, false),
   ),
   metric(
     "ts_any",
@@ -277,7 +277,7 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
     "rust_test_count",
     "floor",
     "Code-only Rust test attributes across tracked source and test files.",
-    rustMetric(allRust, TEST_ATTRIBUTE, true),
+    scanMetric(allRust, TEST_ATTRIBUTE, true),
   ),
   metric(
     "node_test_count",

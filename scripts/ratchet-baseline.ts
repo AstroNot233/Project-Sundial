@@ -7,6 +7,8 @@
 // the baseline review harder. The file is deliberately flat, so rewriting only
 // the numeric value keeps SPDX headers, comments and key ordering intact.
 
+import { COUNTER_VERSION, METRIC_DEFINITIONS } from "./ratchet-metrics.ts";
+
 const NEWLINE = "\n";
 const EMPTY = "";
 const COMMENT = "#";
@@ -36,6 +38,18 @@ export interface BaselineChange {
 export interface BaselineRewrite {
   readonly text: string;
   readonly changes: readonly BaselineChange[];
+}
+
+/// True when no metric or counter version differs from the baseline.
+export function isBaselineCurrent(
+  baseline: Baseline,
+  values: ReadonlyMap<string, number>,
+): boolean {
+  const metricsChanged = METRIC_DEFINITIONS.some(
+    (definition) =>
+      baseline.numbers.get(definition.name) !== values.get(definition.name),
+  );
+  return !metricsChanged && baseline.counterVersion === COUNTER_VERSION;
 }
 
 interface LineEntry {

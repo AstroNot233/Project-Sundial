@@ -21,7 +21,6 @@ const CLOSING_BRACE = "}";
 const OPENING_PAREN = "(";
 const CLOSING_PAREN = ")";
 const NEWLINE = "\n";
-const SECTION_PREFIX = "\n[";
 const NOT_FOUND = -1;
 const MIDPOINT_DIVISOR = 2;
 const UNSAFE_FILE = "tests/tests/unsafe_boundaries.rs";
@@ -29,23 +28,26 @@ const PATH_POLICY_FILE = "tests/tests/filesystem_paths/rules.rs";
 const ROOT_MANIFEST = "Cargo.toml";
 const LOCKFILE = "Cargo.lock";
 const DENY_FILE = "deny.toml";
-const CARGO_SHEAR_SECTION = "[package.metadata.cargo-shear]";
 const WORKSPACE_LINTS = "workspace.lints";
 const EXCEPTION_KEY = "ignore|skip-tree|skip|exceptions|allow-git";
 const DENY_KEY_PATTERN = new RegExp(
   String.raw`^\s*(?:"(${EXCEPTION_KEY})"|'(${EXCEPTION_KEY})'|(${EXCEPTION_KEY}))\s*=`,
   "gm",
 );
-const TOML_KEY =
-  String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)`;
+const TOML_KEY = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+(?:\s*\.\s*[A-Za-z0-9_-]+)*)`;
 const ALLOW_ENTRY_PATTERN = new RegExp(
   String.raw`^${TOML_KEY}\s*=\s*(?:["']allow["']|\{[^}]*\blevel\s*=\s*["']allow["'][^}]*\})\s*(?:#.*)?$`,
 );
 const SHEAR_IGNORED_PATTERN =
   /^[ \t]*(?:"ignored"|'ignored'|ignored)\s*=\s*\[([^\]]*)\]/m;
-const SECTION_HEADER = /^\[([^\]]+)\]$/;
-const NATIVE_PATTERN = /const\s+NATIVE\s*:\s*&(?:'static\s+)?str\s*=\s*"[^"]*"/g;
-const SOME_PATTERN = /Some\s*\(([^)]*)\)/g;
+const CARGO_SHEAR_SECTION =
+  /^[ \t]*\[\s*(?:package|workspace)\.metadata\.cargo-shear\s*\][ \t]*(?:#.*)?$/gm;
+const NEXT_TABLE = /^[ \t]*\[/gm;
+const SECTION_HEADER =
+  /^\[\[?\s*([^\]\n]+?)\s*\]\]?\s*(?:#.*)?$/;
+const NATIVE_PATTERN = /const\s+NATIVE\s*:\s*&(?:'static\s+)?str\s*=/g;
+const SOME_TOKEN = /\bSome\b/g;
+const SOME_CALL = /^Some\s*\(([^)]*)\)/;
 const QUOTED_IDENTIFIER = /"([A-Za-z_][A-Za-z0-9_]*)"/g;
 const DUPLICATE_CRATES = new WeakMap<RepositorySnapshot, DuplicateCrates>();
 
@@ -147,14 +149,20 @@ export function unsafeAllowlistEntries(
   offenders.push(
     ...exports.lines.map((line) => ({ path: UNSAFE_FILE, line })),
   );
-  for (const match of text.matchAll(NATIVE_PATTERN)) {
+  const code = stripRust(text);
+  for (const match of code.matchAll(NATIVE_PATTERN)) {
     actual += 1;
     offenders.push({ path: UNSAFE_FILE, line: lineAt(text, match.index) });
   }
   const containment = functionBodyAfter(text, "permits_containment");
   if (containment !== null) {
-    for (const match of containment.body.matchAll(SOME_PATTERN)) {
-      const names = [...(match[1] ?? "").matchAll(QUOTED_IDENTIFIER)];
+    const code = stripRust(containment.body);
+    for (const match of code.matchAll(SOME_TOKEN)) {
+      const call = SOME_CALL.exec(containment.body.slice(match.index));
+      if (call === null) {
+        continue;
+      }
+      const names = [...(call[1] ?? "").matchAll(QUOTED_IDENTIFIER)];
       actual += names.length;
       offenders.push({
         path: UNSAFE_FILE,
@@ -203,21 +211,14 @@ function cargoShearEntries(
   const text = snapshot.readText(file);
   const offenders: Offender[] = [];
   let actual = 0;
-  let search = 0;
-  while (search < text.length) {
-    const section = text.indexOf(CARGO_SHEAR_SECTION, search);
-    if (section === NOT_FOUND) {
-      break;
-    }
-    const next = text.indexOf(
-      SECTION_PREFIX,
-      section + CARGO_SHEAR_SECTION.length,
-    );
-    const end = next === NOT_FOUND ? text.length : next;
-    const result = entriesInBlock(text, file, section, end);
+  for (const section of text.matchAll(CARGO_SHEAR_SECTION)) {
+    const start = section.index;
+    NEXT_TABLE.lastIndex = start + section[0].length;
+    const next = NEXT_TABLE.exec(text);
+    const end = next === null ? text.length : next.index;
+    const result = entriesInBlock(text, file, start, end);
     actual += result.actual;
     offenders.push(...result.offenders);
-    search = end;
   }
   return { actual, offenders };
 }
@@ -260,7 +261,7 @@ export function workspaceLintAllows(
     const trimmed = line.trim();
     const header = SECTION_HEADER.exec(trimmed);
     if (header !== null) {
-      section = header[1] ?? "";
+      section = (header[1] ?? "").trim();
       continue;
     }
     if (!section.startsWith(WORKSPACE_LINTS)) {
