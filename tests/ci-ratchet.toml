@@ -4,8 +4,8 @@
 # Ratchet baseline. Run `pnpm ratchet:update` after an intentional improvement.
 # Never edit a number by hand without the matching code change.
 schema_version = 1
-counter_version = 4
-measured_at = "354f1431c5c8952ebd7730e19b74f69f10deca98"
+counter_version = 5
+measured_at = "e146d4341447b69d6bf757a1959e23f9dea9a9a9"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
