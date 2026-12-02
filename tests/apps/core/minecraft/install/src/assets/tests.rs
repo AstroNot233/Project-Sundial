@@ -9,6 +9,9 @@ use axlauncher_launch::version::{Artifact, LibraryDownloads, OsRule, Rule};
 
 use crate::test_tempfile as tempfile;
 
+#[path = "library_formats.rs"]
+mod library_formats;
+
 /// SHA-1 of `abc`, as `sha1sum` reports it.
 const ABC_SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const ABC: &[u8] = b"abc";
@@ -146,6 +149,10 @@ fn a_maven_copy_does_not_satisfy_a_shared_classifier_download() {
 
     assert_eq!(files.len(), 2);
     assert_eq!(
+        files[0].path,
+        game_root.libraries().join("org/example/example-1.0.jar")
+    );
+    assert_eq!(
         files[1].path,
         workspace
             .join("cache/minecraft-natives")
@@ -271,6 +278,24 @@ fn asset_index_parses_the_objects_map() {
     let object = &document.objects["minecraft/sounds/a.ogg"];
     assert_eq!(object.hash, "0123");
     assert_eq!(object.size, 7);
+}
+
+#[test]
+fn a_flat_asset_index_rejects_paths_outside_its_destination() {
+    for path in [
+        "../outside",
+        "sound/../../outside",
+        "sound\\..\\outside",
+        "C:/outside",
+        "/outside",
+    ] {
+        let index = serde_json::json!({
+            "map_to_resources": true,
+            "objects": {path: {"hash": ABC_SHA1, "size": ABC.len()}}
+        });
+        let error = AssetIndexDocument::parse(index.to_string().as_bytes()).unwrap_err();
+        assert!(error.to_string().contains("invalid flat asset path"));
+    }
 }
 
 #[test]

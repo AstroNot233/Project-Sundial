@@ -123,7 +123,7 @@ pub fn entries(libraries: &[Library], target: &Target) -> Vec<NativeEntry> {
             classpath_native(library, target).or_else(|| classifier_download(library, target))
         })
         .map(|artifact| NativeEntry {
-            path: artifact.path.clone(),
+            path: artifact.path,
         })
         .collect()
 }
@@ -210,25 +210,22 @@ fn extract_archives(
 }
 
 /// The artifact of a native coordinate that goes on the classpath.
-fn classpath_native<'a>(library: &'a Library, target: &Target) -> Option<&'a Artifact> {
+fn classpath_native(library: &Library, target: &Target) -> Option<Artifact> {
     if !library.is_classified_native() || !rules::library_applies(library, target) {
         return None;
     }
-    library.downloads.as_ref()?.artifact.as_ref()
+    library.downloads.as_ref()?.artifact.as_ref()?;
+    library.download()
 }
 
 /// The artifact selected from the older platform-to-classifier map.
-pub fn classifier_download<'a>(library: &'a Library, target: &Target) -> Option<&'a Artifact> {
+pub fn classifier_download(library: &Library, target: &Target) -> Option<Artifact> {
     if library.is_classified_native() || !rules::library_applies(library, target) {
         return None;
     }
     let classifier = library.natives.as_ref()?.get(target.os.as_str())?;
     let classifier = classifier.replace(ARCH_PLACEHOLDER, classifier_arch(&target.arch));
-    library
-        .downloads
-        .as_ref()
-        .and_then(|downloads| downloads.classifiers.as_ref())
-        .and_then(|classifiers| classifiers.get(&classifier))
+    library.classifier_artifact(&classifier)
 }
 
 /// The classifier spelling of `arch`, which the game writes as `64` or `32`.

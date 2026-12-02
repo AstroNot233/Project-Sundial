@@ -68,12 +68,29 @@ fn rules_that_match_nothing_exclude_the_item() {
 fn feature_conditions_and_platform_conditions_must_both_match() {
     let windows = target("windows", "x86_64");
     let mut condition = rule("allow", Some("windows"), None);
-    condition.features.insert("is_demo_user".into(), true);
+    condition.features.insert("is_demo_user".into(), Some(true));
     assert!(!allows(Some(std::slice::from_ref(&condition)), &windows));
 
-    condition.features.insert("is_demo_user".into(), false);
+    condition
+        .features
+        .insert("is_demo_user".into(), Some(false));
     assert!(allows(Some(std::slice::from_ref(&condition)), &windows));
     assert!(!allows(Some(&[condition]), &target("linux", "x86_64")));
+}
+
+#[test]
+fn null_feature_conditions_are_unspecified() {
+    let arguments: Vec<Argument> = serde_json::from_str(
+        r#"["base",
+            {"rules":[{"action":"allow","features":{"is_quick_play_realms":null,"is_demo_user":true}}],"value":"demo"},
+            {"rules":[{"action":"allow","features":{"is_quick_play_realms":null,"is_demo_user":false}}],"value":"regular"}]"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        applicable(&arguments, &target("windows", "x86_64")),
+        ["base", "regular"]
+    );
 }
 
 #[test]

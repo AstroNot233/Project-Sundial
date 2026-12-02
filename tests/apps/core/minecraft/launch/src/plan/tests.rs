@@ -158,6 +158,39 @@ fn old_clients_receive_the_flat_asset_directory_selected_by_the_index() {
     }
 }
 
+#[test]
+fn a_wrapper_receives_the_resolved_client_jar() {
+    let root = TempDir::new();
+    let (mut version, layout) = fixture(&root.0, "base");
+    version.id = "profile".into();
+    version.jar = Some("base".into());
+    version
+        .arguments
+        .as_mut()
+        .unwrap()
+        .jvm
+        .push(Argument::Plain(
+            "-Dforgewrapper.minecraft=${primary_jar}".into(),
+        ));
+    let command = build(
+        Path::new("java"),
+        &version,
+        &layout,
+        &Session::offline("Player"),
+        &Target::host(),
+        None,
+    )
+    .unwrap();
+    let client = layout
+        .game_root
+        .version_path("base", VersionPath::ClientJar);
+    assert!(
+        command
+            .args
+            .contains(&format!("-Dforgewrapper.minecraft={}", client.display()))
+    );
+}
+
 fn layout(root: &Path) -> Layout {
     Layout {
         game_root: GameDir::new(root, GameLayout::Axolotl),

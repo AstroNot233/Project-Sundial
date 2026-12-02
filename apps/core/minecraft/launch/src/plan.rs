@@ -247,7 +247,8 @@ pub fn build(
         return Err(PlanError::NoLibrary { path });
     }
     let classpath = classpath::build(libraries, &version.libraries, &client_jar, target);
-    let values = version_values(version, layout, &classpath, target);
+    let values = version_values(version, layout, &classpath, target)
+        .with("primary_jar", client_jar.display().to_string());
     let values = account_values(values, session);
     let arguments = version.arguments.clone().unwrap_or_default();
 

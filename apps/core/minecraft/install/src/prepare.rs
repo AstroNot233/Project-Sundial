@@ -75,6 +75,19 @@ pub fn parse_index(index: &AssetIndex, bytes: &[u8]) -> Result<AssetIndexDocumen
     AssetIndexDocument::parse(bytes).map_err(|error| index_error(index, error))
 }
 
+/// Reads the index Minecraft will use from a shared tree, where modpacks can
+/// replace an index under the same ID. Axolotl's own cache verifies the digest.
+pub fn parse_local_index(
+    game_root: &GameDir,
+    index: &AssetIndex,
+    bytes: &[u8],
+) -> Result<AssetIndexDocument, PrepareError> {
+    if matches!(game_root.layout(), GameLayout::Minecraft { .. }) {
+        return AssetIndexDocument::parse(bytes).map_err(|error| index_error(index, error));
+    }
+    parse_index(index, bytes)
+}
+
 pub fn index_error(index: &AssetIndex, reason: impl ToString) -> PrepareError {
     PrepareError::AssetIndexUnreadable {
         id: index.id.clone(),
@@ -193,5 +206,5 @@ fn local_index(
     let path = game_root.asset_path(AssetPath::Index(&index.id));
     let bytes =
         std::fs::read(&path).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-    parse_index(index, &bytes).map_err(|error| error.to_string())
+    parse_local_index(game_root, index, &bytes).map_err(|error| error.to_string())
 }

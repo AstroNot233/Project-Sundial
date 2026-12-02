@@ -13,7 +13,10 @@ use std::path::Path;
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_install::{
     assets::{AssetIndexDocument, missing_flat_copies},
-    prepare::{PrepareError, Prepared, Progress, index_error, outstanding, parse_index, summarise},
+    prepare::{
+        PrepareError, Prepared, Progress, index_error, outstanding, parse_index, parse_local_index,
+        summarise,
+    },
 };
 use axlauncher_launch::Target;
 use axlauncher_launch::version::Version;
@@ -23,8 +26,7 @@ use futures::StreamExt;
 
 /// Ensures the asset index document exists under `game_root`.
 ///
-/// An index already on disk is read as it is: it is content-addressed by the
-/// version document, so a second copy could only be the same bytes.
+/// A shared tree may already hold a modpack's index under the same ID.
 pub async fn ensure_asset_index(
     network: &impl Network,
     game_root: &GameDir,
@@ -36,7 +38,7 @@ pub async fn ensure_asset_index(
 
     let path = game_root.asset_path(AssetPath::Index(&index.id));
     match std::fs::read(&path) {
-        Ok(bytes) => return parse_index(&index, &bytes),
+        Ok(bytes) => return parse_local_index(game_root, &index, &bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
         Err(error) => return Err(index_error(&index, error)),
     }

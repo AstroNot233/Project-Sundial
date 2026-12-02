@@ -224,6 +224,47 @@ fn an_index_already_on_disk_is_not_fetched_again() {
 }
 
 #[test]
+fn a_shared_tree_uses_the_local_index_with_its_replaced_assets() {
+    use axlauncher_storage::VersionPath;
+
+    let temp = TempDir::new();
+    let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    let version: Version = serde_json::from_value(serde_json::json!({
+        "id": "named", "assetIndex": {"id": "34", "url": "https://example.test/assets.json", "sha1": hash}
+    })).unwrap();
+    let game = GameDir::new(
+        &temp.0,
+        GameLayout::Minecraft {
+            launcher_cache: temp.0.join("cache"),
+        },
+    );
+    let path = game.asset_path(AssetPath::Index("34"));
+    let cached = format!(r#"{{"objects":{{"sound/a.ogg":{{"hash":"{hash}","size":3}}}}}}"#);
+    let client = game.version_path("named", VersionPath::ClientJar);
+    let object = game.asset_object(hash).unwrap();
+    for (path, bytes) in [
+        (&path, cached.as_bytes()),
+        (&client, b"client"),
+        (&object, b"abc"),
+    ] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let network = FakeNetwork {
+        bodies: BTreeMap::new(),
+    };
+    let index = block_on(ensure_asset_index(&network, &game, &version)).unwrap();
+    assert_eq!(index, AssetIndexDocument::parse(cached.as_bytes()).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), cached.as_bytes());
+    axlauncher_install::prepare::check_local_files(&game, game.root(), &version, &Target::host())
+        .unwrap();
+
+    let managed = GameDir::new(&temp.0, GameLayout::Axolotl);
+    let error = block_on(ensure_asset_index(&network, &managed, &version)).unwrap_err();
+    assert!(error.to_string().contains("SHA-1 mismatch"));
+}
+
+#[test]
 fn a_failed_fetch_names_the_index() {
     let temp = TempDir::new();
     let network = FakeNetwork {

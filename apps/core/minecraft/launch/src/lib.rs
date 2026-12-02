@@ -15,6 +15,7 @@ pub mod plan;
 mod platform;
 mod process;
 pub mod rules;
+#[path = "version/document.rs"]
 pub mod version;
 
 pub use arguments::Values;

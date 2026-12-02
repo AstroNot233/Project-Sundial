@@ -71,7 +71,18 @@ struct AssetObject {
 impl AssetIndexDocument {
     /// The document encoded in `bytes`, as Mojang publishes it.
     pub fn parse(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        serde_json::from_slice(bytes)
+        let index: Self = serde_json::from_slice(bytes)?;
+        if (index.virtual_map || index.map_to_resources)
+            && let Some(name) = index
+                .objects
+                .keys()
+                .find(|name| name.contains(['\\', ':']) || relative_file_path(name).is_none())
+        {
+            return Err(serde::de::Error::custom(format!(
+                "invalid flat asset path {name:?}"
+            )));
+        }
+        Ok(index)
     }
 
     /// Each asset name and the object it maps to.
@@ -109,14 +120,14 @@ pub(crate) fn missing_library_files(
         .filter(|library| rules::library_applies(library, target))
         .flat_map(|library| {
             let regular = library.download().and_then(|artifact| {
-                let relative = library_path(&artifact.path)?;
+                let relative = relative_file_path(&artifact.path)?;
                 Some((root.join(relative), artifact))
             });
             let classifier = classifier_download(library, target).and_then(|artifact| {
-                let relative = library_path(&artifact.path)?;
+                let relative = relative_file_path(&artifact.path)?;
                 let archive =
                     game_root.native_classifier_archive(relative, artifact.sha1.as_deref());
-                Some((archive, artifact.clone()))
+                Some((archive, artifact))
             });
             regular.into_iter().chain(classifier)
         })
@@ -160,16 +171,14 @@ fn missing_artifact(path: &Path, artifact: &Artifact) -> bool {
         .unwrap_or(false)
 }
 
-/// A manifest path that stays inside the libraries root.
-///
-/// A library path comes from a network answer — a loader document can write
-/// anywhere it likes — so a path with a parent component or a root is dropped
-/// rather than joined into the game tree.
-fn library_path(relative: &str) -> Option<&Path> {
+/// A manifest file path that stays inside its destination directory.
+fn relative_file_path(relative: &str) -> Option<&Path> {
     let path = Path::new(relative);
-    path.components()
-        .all(|part| matches!(part, Component::Normal(_)))
-        .then_some(path)
+    (!relative.is_empty()
+        && path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_))))
+    .then_some(path)
 }
 
 /// The client jar a version downloads, when its document names one.
