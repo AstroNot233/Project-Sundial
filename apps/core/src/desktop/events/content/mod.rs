@@ -4,18 +4,18 @@
 //! Background refresh and cached reads for instance content.
 
 use std::io;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axlauncher_event::{EventBus, EventId, EventScope};
-use axlauncher_state::profile::{DiscoveredProfile, DiscoveryError};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_state::profile::DiscoveryError;
+use axlauncher_storage::DataDir;
 use tokio::runtime::{Builder, Runtime};
 
 use super::DesktopEvents;
 
 mod adapters;
+mod instance;
 mod listing;
 mod observe;
 mod operations;
@@ -32,6 +32,7 @@ pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
     VersionSummary,
 };
+pub use instance::ContentInstance;
 pub use listing::ContentList;
 pub use observe::{
     ContentOperationKind, ContentOperationTerminal, ContentRefreshEvent, ContentRefreshTerminal,
@@ -43,34 +44,6 @@ pub use operations::{
 };
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
 pub(super) const FOLDER_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// A discovered instance directory and the portable identity observed there.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContentInstance {
-    directory: PathBuf,
-    id: String,
-}
-
-impl ContentInstance {
-    pub fn new(entry: &DiscoveredProfile) -> Self {
-        Self {
-            directory: entry.directory.clone(),
-            id: entry.profile.id().to_owned(),
-        }
-    }
-
-    pub fn directory(&self) -> &Path {
-        &self.directory
-    }
-
-    fn matches(&self, profile: &axlauncher_state::profile::Profile) -> bool {
-        self.id == profile.id()
-    }
-
-    fn belongs_to(&self, data: &DataDir) -> bool {
-        self.directory.parent() == Some(data.path(DataPath::Profiles))
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RefreshMode {

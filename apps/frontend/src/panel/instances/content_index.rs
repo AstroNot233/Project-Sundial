@@ -63,12 +63,13 @@ pub(in crate::panel) fn discover_project(project: &ProjectRef) -> Option<(Provid
 
 impl Choice {
     fn from_entry(entry: &Instance, files_busy: bool) -> Option<Self> {
+        let instance = entry.content_instance()?;
         Some(Self {
             label: entry.name().to_owned().into(),
             directory: entry.location().directory().to_path_buf(),
-            instance: entry.content_instance()?,
+            modpack: instance.is_modpack(),
+            instance,
             files_busy,
-            modpack: entry.profile()?.source.is_some(),
         })
     }
 }

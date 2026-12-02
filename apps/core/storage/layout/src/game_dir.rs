@@ -16,6 +16,7 @@ pub enum GameAccess<'id> {
     Install,
     Launch,
     PlayVersion(&'id str),
+    PlayContent(&'id Path),
     EditVersion(&'id str),
     ExtractNatives(&'id str),
 }
@@ -151,23 +152,17 @@ impl GameDir {
 
     /// Install and launch try the whole tree; extraction waits for its version.
     pub fn lock(&self, access: GameAccess<'_>) -> Result<File, LockError> {
-        let path = self.lock_path(access);
-        let mode = match access {
-            GameAccess::Install | GameAccess::EditVersion(_) => Mode::TryExclusive,
-            GameAccess::Launch | GameAccess::PlayVersion(_) => Mode::TryShared,
-            GameAccess::ExtractNatives(_) => Mode::WaitExclusive,
+        let (path, mode) = match access {
+            GameAccess::PlayContent(directory) => {
+                return file_lock::lock_content_game(self.root(), directory, Mode::TryShared);
+            }
+            GameAccess::Install => (self.install_lock_path(), Mode::TryExclusive),
+            GameAccess::Launch => (self.install_lock_path(), Mode::TryShared),
+            GameAccess::PlayVersion(id) => (self.version_lock_path(id, "play"), Mode::TryShared),
+            GameAccess::EditVersion(id) => (self.version_lock_path(id, "play"), Mode::TryExclusive),
+            GameAccess::ExtractNatives(id) => (self.native_lock_path(id), Mode::WaitExclusive),
         };
         file_lock::with_parents(&path, mode)
-    }
-
-    fn lock_path(&self, access: GameAccess<'_>) -> PathBuf {
-        match access {
-            GameAccess::Install | GameAccess::Launch => self.install_lock_path(),
-            GameAccess::PlayVersion(id) | GameAccess::EditVersion(id) => {
-                self.version_lock_path(id, "play")
-            }
-            GameAccess::ExtractNatives(id) => self.native_lock_path(id),
-        }
     }
 
     fn install_lock_path(&self) -> PathBuf {

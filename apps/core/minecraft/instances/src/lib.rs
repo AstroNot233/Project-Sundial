@@ -3,6 +3,7 @@
 
 //! Native instances and launcher-private data in a registered Minecraft tree.
 
+mod content;
 mod discovery;
 mod identification;
 mod mutations;
@@ -10,6 +11,7 @@ mod publication;
 mod root;
 mod sidecar;
 
+pub use content::ContentLocation;
 pub use discovery::{Instance, discover};
 pub use identification::{Game, Loader, LoaderKind};
 pub use mutations::{FolderEdits, record_playtime};

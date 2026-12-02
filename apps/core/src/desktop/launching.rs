@@ -148,19 +148,22 @@ impl LaunchJob {
         &self.request.version_id
     }
 
-    fn lock_version(&self) -> Result<Option<std::fs::File>, LaunchFailure> {
+    fn lock_version(&self) -> Result<Option<[std::fs::File; 2]>, LaunchFailure> {
         if !matches!(self.preference, JavaPreference::Minecraft(_)) {
             return Ok(None);
         }
         axlauncher_minecraft_instances::check_writable_tree(&self.request.game_root)
             .map_err(|error| LaunchFailure::Failed(error.to_string()))?;
-        self.request
-            .game_root
-            .lock(GameAccess::PlayVersion(self.version_id()))
-            .map(Some)
-            .map_err(|error| {
+        let game = &self.request.game_root;
+        let lock = |access| {
+            game.lock(access).map_err(|error| {
                 LaunchFailure::Failed(format!("Cannot reserve this Minecraft version: {error}"))
             })
+        };
+        Ok(Some([
+            lock(GameAccess::PlayVersion(self.version_id()))?,
+            lock(GameAccess::PlayContent(self.instance_directory()))?,
+        ]))
     }
 
     fn record_playtime(&self, started: &OnceLock<Instant>) {

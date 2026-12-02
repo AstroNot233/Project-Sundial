@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Cache, ContentIndex, Platform, ProjectRef};
+use axlauncher_content_index::{ContentIndex, Platform, ProjectRef};
 use axlauncher_instance_content::{ProjectRefresh, refresh_with_ports};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
@@ -13,7 +13,7 @@ use crate::desktop::curseforge::DesktopCurseForge;
 use super::{
     ContentFailure, ContentInstance, RefreshOutcome, RemoteCoverage,
     adapters::{ModrinthPort, ProjectImages, spawn_remote},
-    listing::{cached_mods, content_target, read_profile},
+    listing::cached_mods,
 };
 
 pub(super) fn start(
@@ -37,9 +37,8 @@ async fn refresh_on_worker(
     stop: &CancellationToken,
 ) -> Option<RemoteCoverage> {
     let index = ContentIndex::new(&data);
-    let profile = read_profile(&instance).ok()?;
-    let target = content_target(&profile);
-    let cache = Cache::read(instance.directory()).ok()?;
+    let target = instance.target().ok()?;
+    let cache = instance.read_cache().ok()?;
     let hashes = cached_mods(&cache)
         .filter_map(|(_, row, _)| row.sha1.clone())
         .collect();

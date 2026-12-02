@@ -50,6 +50,7 @@ struct State {
 }
 
 struct ActiveProject {
+    scope: EventScope,
     ticket: RefreshTicket,
     stop: CancellationToken,
 }
@@ -159,7 +160,7 @@ impl ContentTasks {
         let state = self.state.lock().expect("content tasks");
         state
             .refreshes
-            .get(instance.directory())
+            .get(instance.game_directory())
             .filter(|active| active.instance == *instance)
             .map(|active| Arc::clone(&active.slot))
     }
@@ -185,10 +186,10 @@ impl ContentTasks {
         if state.closed {
             return Err(RefreshError::Closed);
         }
-        if !state.allows_refresh(instance.directory()) {
+        if !state.allows_refresh(instance.game_directory()) {
             return Err(RefreshError::Busy);
         }
-        if let Some(active) = state.refreshes.get_mut(instance.directory()) {
+        if let Some(active) = state.refreshes.get_mut(instance.game_directory()) {
             return active.coalesce(instance, mode);
         }
         if state.full() {
@@ -206,7 +207,7 @@ impl ContentTasks {
             snapshot: Mutex::default(),
         });
         state.refreshes.insert(
-            instance.directory().to_owned(),
+            instance.game_directory().to_owned(),
             Active {
                 instance: instance.clone(),
                 slot: Arc::clone(&slot),
@@ -342,7 +343,7 @@ impl Job {
         let mut state = self.tasks.state.lock().expect("content tasks");
         let active = state
             .refreshes
-            .get_mut(self.instance.directory())
+            .get_mut(self.instance.game_directory())
             .expect("active content task");
         let canceled = self.slot.stop().is_cancelled();
         if !canceled && let Some(pending) = active.pending.take() {
@@ -353,7 +354,7 @@ impl Job {
         } else {
             outcome
         });
-        state.refreshes.remove(self.instance.directory());
+        state.refreshes.remove(self.instance.game_directory());
         self.tasks.idle.notify_all();
         None
     }
@@ -362,7 +363,7 @@ impl Job {
 impl Drop for Job {
     fn drop(&mut self) {
         let mut state = self.tasks.state.lock().expect("content tasks");
-        let path = self.instance.directory();
+        let path = self.instance.game_directory();
         if state
             .refreshes
             .get(path)

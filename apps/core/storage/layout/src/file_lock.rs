@@ -13,22 +13,54 @@ use crate::minecraft::{locks, path_digest};
 /// A retained writer lock for the directory that contains a game's content.
 pub struct ContentWriterLock {
     _file: File,
+    _game: Option<File>,
 }
 
 impl ContentWriterLock {
     pub fn for_profile(directory: &Path) -> Result<Self, LockError> {
-        profile(directory, Mode::WaitExclusive).map(|file| Self { _file: file })
+        profile(directory, Mode::WaitExclusive).map(Self::unaccompanied)
     }
 
     pub fn for_minecraft(root: &Path, directory: &Path) -> Result<Self, LockError> {
-        let canonical = fs::canonicalize(directory).map_err(|source| LockError {
-            path: directory.to_path_buf(),
-            source,
-        })?;
-        let digest = path_digest(&canonical);
-        let path = locks(root).join(format!("content-{digest}.lock"));
-        with_parents(&path, Mode::WaitExclusive).map(|file| Self { _file: file })
+        let path = content_lock_path(root, directory, "content")?;
+        with_parents(&path, Mode::WaitExclusive).map(Self::unaccompanied)
     }
+
+    pub fn for_minecraft_edit(root: &Path, directory: &Path) -> Result<Self, LockError> {
+        let game = lock_content_game(root, directory, Mode::TryExclusive)?;
+        let mut writer = Self::for_minecraft(root, directory)?;
+        writer._game = Some(game);
+        Ok(writer)
+    }
+
+    fn unaccompanied(file: File) -> Self {
+        Self {
+            _file: file,
+            _game: None,
+        }
+    }
+}
+
+pub(super) fn lock_content_game(
+    root: &Path,
+    directory: &Path,
+    mode: Mode,
+) -> Result<File, LockError> {
+    let path = content_lock_path(root, directory, "content-play")?;
+    with_parents(&path, mode)
+}
+
+fn content_lock_path(root: &Path, directory: &Path, purpose: &str) -> Result<PathBuf, LockError> {
+    let canonical = canonical_directory(directory)?;
+    let digest = path_digest(&canonical);
+    Ok(locks(root).join(format!("{purpose}-{digest}.lock")))
+}
+
+fn canonical_directory(directory: &Path) -> Result<PathBuf, LockError> {
+    fs::canonicalize(directory).map_err(|source| LockError {
+        path: directory.to_path_buf(),
+        source,
+    })
 }
 
 #[derive(Debug)]
@@ -86,7 +118,7 @@ pub(super) fn profile(directory: &Path, mode: Mode) -> Result<File, LockError> {
     {
         return Err(directory_error(io::ErrorKind::NotADirectory.into()));
     }
-    let canonical = fs::canonicalize(directory).map_err(directory_error)?;
+    let canonical = canonical_directory(directory)?;
     let name = canonical
         .file_name()
         .ok_or_else(|| directory_error(io::ErrorKind::InvalidInput.into()))?;

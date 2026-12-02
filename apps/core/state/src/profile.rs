@@ -26,9 +26,10 @@ mod resources;
 mod staged;
 mod update;
 pub use content_files::{
-    BackupOutcome, ContentFileError, ContentFileStamp, ContentRemoval, ContentReplacement,
-    ContentStage, RemovedContent, ReplacedContent, content_location, remove_content,
-    replace_content, set_content_enabled, stage_content,
+    BackupOutcome, ContentFileError, ContentFileStamp, ContentFiles, ContentRemoval,
+    ContentReplacement, ContentStage, RemovedContent, ReplacedContent, content_file_location,
+    content_location, lock_content_files, remove_content, replace_content, set_content_enabled,
+    stage_content,
 };
 pub use create::create;
 pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover};

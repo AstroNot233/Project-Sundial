@@ -54,7 +54,12 @@ impl InstanceTarget {
             name: entry.name().to_owned(),
             data_root: data.path(DataPath::Root).to_owned(),
             profile_root: data.path(DataPath::Profiles).to_owned(),
-            native: Some(native::Target::new(root, location.tree().clone(), folder)),
+            native: Some(native::Target::new(
+                root,
+                location.tree().clone(),
+                folder,
+                location.working_directory().to_owned(),
+            )),
         })
     }
 

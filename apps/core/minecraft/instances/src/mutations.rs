@@ -20,6 +20,7 @@ pub struct FolderEdits<'a> {
     folder: &'a str,
     directory: PathBuf,
     _content: ContentWriterLock,
+    _shared_content: Option<ContentWriterLock>,
     _install: fs::File,
     _version: fs::File,
 }
@@ -34,11 +35,21 @@ impl<'a> FolderEdits<'a> {
             .map_err(io::Error::other)?;
         let content =
             ContentWriterLock::for_minecraft(game.root(), &directory).map_err(io::Error::other)?;
+        let shared_content = if sidecar::read(&directory).is_ok_and(|settings| !settings.isolated())
+        {
+            Some(
+                ContentWriterLock::for_minecraft(game.root(), game.root())
+                    .map_err(io::Error::other)?,
+            )
+        } else {
+            None
+        };
         Ok(Self {
             game,
             folder,
             directory,
             _content: content,
+            _shared_content: shared_content,
             _install: install,
             _version: version,
         })

@@ -16,10 +16,11 @@ fn revision_list(revision: u64) -> ReadResult {
 }
 
 fn source(data: &DataDir) -> ListSource {
-    let instance = ContentInstance {
-        directory: data.path(DataPath::Profiles).join("example"),
-        id: "test".into(),
-    };
+    let instance = ContentInstance::profile_entry(
+        data.path(DataPath::Profiles).join("example"),
+        "test".into(),
+        false,
+    );
     ListSource::new(&instance, data)
 }
 

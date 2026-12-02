@@ -167,9 +167,28 @@ impl Instance {
     }
 
     pub fn content_instance(&self) -> Option<crate::desktop::content::ContentInstance> {
-        Some(crate::desktop::content::ContentInstance::new(
-            self.profile_entry()?,
-        ))
+        use crate::desktop::content::ContentInstance;
+        use axlauncher_instance_content::targets::GameTarget;
+
+        match &self.data {
+            InstanceData::Profile(entry) => Some(ContentInstance::new(entry)),
+            InstanceData::Minecraft(entry) => {
+                let location = self.location();
+                let game = self.game().and_then(|game| {
+                    Some(GameTarget {
+                        minecraft: game.base()?.to_owned(),
+                        loader: game.loader().map(|loader| loader.kind().to_owned()),
+                    })
+                });
+                Some(ContentInstance::minecraft(
+                    entry.directory().to_owned(),
+                    location.minecraft_root_id()?,
+                    entry.content(&self.tree),
+                    game,
+                    entry.settings().source().is_some(),
+                ))
+            }
+        }
     }
 
     pub fn game(&self) -> Option<GameDescriptor<'_>> {

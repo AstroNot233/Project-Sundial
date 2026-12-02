@@ -31,7 +31,7 @@ fn cached(written_at: i64, entries: &[(&str, u64, i64, &str)]) -> Cache {
         document,
     )
     .unwrap();
-    Cache::read(root.path()).unwrap()
+    Cache::read(&ManagedFile::InstanceContentCache.path(root.path())).unwrap()
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn racy_hashes_are_queued_then_reused_after_verification_outside_the_window() {
     assert!(
         initial
             .save(
-                root.path(),
+                &ManagedFile::InstanceContentCache.path(root.path()),
                 &initial
                     .entries()
                     .map(|(path, row)| (path.clone(), row.clone()))
@@ -140,6 +140,6 @@ fn racy_hashes_are_queued_then_reused_after_verification_outside_the_window() {
             )
             .unwrap()
     );
-    let verified = Cache::read(root.path()).unwrap();
+    let verified = Cache::read(&ManagedFile::InstanceContentCache.path(root.path())).unwrap();
     assert!(plan(&verified, [recent]).needs_hash.is_empty());
 }

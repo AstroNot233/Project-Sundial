@@ -13,11 +13,22 @@ pub(super) struct Target {
     root: Uuid,
     game: GameDir,
     folder: String,
+    working_directory: PathBuf,
 }
 
 impl Target {
-    pub(super) fn new(root: Uuid, game: GameDir, folder: String) -> Self {
-        Self { root, game, folder }
+    pub(super) fn new(
+        root: Uuid,
+        game: GameDir,
+        folder: String,
+        working_directory: PathBuf,
+    ) -> Self {
+        Self {
+            root,
+            game,
+            folder,
+            working_directory,
+        }
     }
 
     fn id(&self, folder: &str) -> InstanceId {
@@ -83,7 +94,7 @@ impl Target {
         isolated: bool,
     ) -> Result<(), EditError> {
         let _released = events
-            .release_content(&self.directory())
+            .release_content(&self.working_directory)
             .map_err(EditError::ContentBusy)?;
         let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
         let commits = instances
@@ -108,7 +119,7 @@ impl Target {
         cancel: &EditCancellation,
     ) -> Result<PathBuf, EditError> {
         let _released = events
-            .release_content(&self.directory())
+            .release_content(&self.working_directory)
             .map_err(EditError::ContentBusy)?;
         let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
         let commits = instances
@@ -181,7 +192,7 @@ impl Target {
         events: &DesktopEvents,
     ) -> Result<FolderRemoval, EditError> {
         let _released = events
-            .release_content(&self.directory())
+            .release_content(&self.working_directory)
             .map_err(EditError::ContentBusy)?;
         let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
         let commits = instances

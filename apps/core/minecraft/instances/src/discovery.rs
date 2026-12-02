@@ -7,7 +7,7 @@ use std::{fs, io};
 use axlauncher_launch::version::{self, VersionError};
 use axlauncher_storage::{GameDir, GameLayout, is_real_directory};
 
-use crate::{Game, Settings, identification, sidecar};
+use crate::{ContentLocation, Game, Settings, identification, sidecar};
 
 /// An entry in a Minecraft root, including local issues that affect its use.
 #[derive(Debug, Clone)]
@@ -46,6 +46,14 @@ impl Instance {
 
     pub fn issues(&self) -> &[String] {
         &self.issues
+    }
+
+    pub fn content(&self, root: &GameDir) -> ContentLocation {
+        ContentLocation::new(
+            root.clone(),
+            self.folder.clone(),
+            self.working_directory(root).to_owned(),
+        )
     }
 }
 
