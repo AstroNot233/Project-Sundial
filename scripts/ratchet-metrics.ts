@@ -56,7 +56,7 @@ import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
 import type { Direction, MetricValue } from "./ratchet-types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const COUNTER_VERSION = 6;
+export const COUNTER_VERSION = 7;
 
 export interface MetricDefinition {
   readonly name: string;

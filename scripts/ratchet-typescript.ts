@@ -59,6 +59,7 @@ const REGEX_PRECEDERS = new Set([
   ">",
 ]);
 const CONTROL_FLOW_KEYWORDS = new Set(["for", "if", "while", "with"]);
+const LESS_THAN = "<";
 const SINGLE_QUOTE = "'";
 const SLASH = "/";
 const SPACE = " ";
@@ -99,6 +100,9 @@ function blockCommentEnd(text: string, start: number): number {
 }
 
 function regexCanStart(text: string, start: number): boolean {
+  if (text.charAt(start - NEXT_CHARACTER) === LESS_THAN) {
+    return false;
+  }
   let cursor = start - NEXT_CHARACTER;
   while (cursor >= 0 && /\s/.test(text.charAt(cursor))) {
     cursor -= NEXT_CHARACTER;

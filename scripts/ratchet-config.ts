@@ -44,9 +44,10 @@ const SECTION_HEADER =
   /^\[\[?\s*([^\]\n]+?)\s*\]\]?\s*(?:#.*)?$/;
 const NATIVE_PATTERN = /const\s+NATIVE\s*:\s*&(?:'static\s+)?str\s*=/g;
 const SOME_TOKEN = /\bSome\b/g;
-const SOME_CALL = /^Some\s*\(([^)]*)\)/;
 const MATCHES_MACRO = /\bmatches!\s*/g;
 const QUOTED_IDENTIFIER = /"([A-Za-z_][A-Za-z0-9_]*)"/g;
+const WILDCARD = /(^|[^A-Za-z0-9_$])(_|\.\.\.?)(?![A-Za-z0-9_$])/g;
+const SPACE = " ";
 
 interface LocatedBody {
   readonly body: string;
@@ -141,17 +142,37 @@ function countContainmentSome(
 ): MetricValue {
   const offenders: Offender[] = [];
   let actual = 0;
-  for (const match of code.slice(from, to).matchAll(SOME_TOKEN)) {
+  const visible = code.slice(from, to).split("");
+  for (const match of visible.join("").matchAll(SOME_TOKEN)) {
     const bodyIndex = from + match.index;
-    const call = SOME_CALL.exec(body.slice(bodyIndex));
-    if (call === null) {
+    const open = code.indexOf(OPENING_PAREN, bodyIndex + match[0].length);
+    const close =
+      open === NOT_FOUND
+        ? NOT_FOUND
+        : matchingDelimiter(code, open, OPENING_PAREN, CLOSING_PAREN);
+    if (close === NOT_FOUND) {
       continue;
     }
-    const names = [...(call[1] ?? "").matchAll(QUOTED_IDENTIFIER)];
-    actual += names.length;
+    const names = [
+      ...body.slice(open + 1, close).matchAll(QUOTED_IDENTIFIER),
+    ];
+    actual += Math.max(names.length, 1);
     offenders.push({
       path: UNSAFE_FILE,
       line: lineAt(text, offset + bodyIndex),
+    });
+    for (let index = match.index; index <= close - from; index += 1) {
+      visible[index] = SPACE;
+    }
+  }
+  for (const match of visible.join("").matchAll(WILDCARD)) {
+    actual += 1;
+    offenders.push({
+      path: UNSAFE_FILE,
+      line: lineAt(
+        text,
+        offset + from + match.index + (match[1] ?? "").length,
+      ),
     });
   }
   return { actual, offenders };

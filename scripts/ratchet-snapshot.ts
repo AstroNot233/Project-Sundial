@@ -24,14 +24,6 @@ const BACKSLASH = "\\";
 const FORWARD_SLASH = "/";
 const BYTE_ZERO = 0;
 
-const EXCLUDED_SEGMENTS = [
-  "node_modules",
-  "target",
-  "dist",
-  ".turbo",
-  ".git",
-] as const;
-
 export function normalizePath(file: string): string {
   return file.replaceAll(BACKSLASH, FORWARD_SLASH);
 }
@@ -49,11 +41,6 @@ export function compareUtf16(left: string, right: string): number {
     return 1;
   }
   return 0;
-}
-
-function isExcluded(file: string): boolean {
-  const segments = file.split(FORWARD_SLASH);
-  return EXCLUDED_SEGMENTS.some((excluded) => segments.includes(excluded));
 }
 
 function isRegularFile(path: string): boolean {
@@ -78,7 +65,7 @@ function trackedFiles(root: string): TrackedFiles {
   const sources = new Map<string, string>();
   for (const source of entries) {
     const file = normalizePath(source);
-    if (isExcluded(file) || !isRegularFile(join(root, source))) {
+    if (!isRegularFile(join(root, source))) {
       continue;
     }
     const existing = sources.get(file);

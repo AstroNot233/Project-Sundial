@@ -44,6 +44,7 @@ const SHEAR_HEADER_ENTRIES = 2;
 const CONFIGURED_LINT_ALLOWS = 2;
 const CONFIGURED_EXPECT_ATTRIBUTES = 1;
 const SHEAR_COMMENTED_ENTRIES = 2;
+const TWO_CONTAINMENT_ENTRIES = 2;
 
 void test("blanks comments and strings while preserving real code lines", () => {
   const stripped = stripRust(RUST_SOURCE);
@@ -290,6 +291,55 @@ void test("cargo-shear comments may contain closing brackets", () => {
       metrics.get("cargo_shear_ignored_deps")?.actual,
       SHEAR_COMMENTED_ENTRIES,
     );
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("tsx closing tags do not hide a later explicit any", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "scripts/sample.tsx":
+      "const element = <Widget></Widget>; const value: any = input;\n",
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("ts_any")?.actual, TS_ANY_ANNOTATIONS);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("wildcard containment arms add an allowlist entry", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "tests/tests/unsafe_boundaries.rs": [
+      "fn permits_containment() {",
+      '    matches!(("x.rs", Some(_)))',
+      "    matches!((file, function), _)",
+      "}",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(
+      metrics.get("unsafe_allowlist_entries")?.actual,
+      TWO_CONTAINMENT_ENTRIES,
+    );
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("tracked source below a target directory stays in the ratchet", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "apps/example/src/target/mod.rs": "fn covered() { value.unwrap(); }\n",
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("prod_unwrap")?.actual, 1);
   } finally {
     removeRepository(root);
   }
