@@ -24,6 +24,11 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 
 type Sample = Option<(Vec<ContentEntry>, usize, usize)>;
 
+enum Request {
+    Refresh(RefreshMode),
+    Preview(Option<Target>),
+}
+
 struct Round {
     cache: Cache,
     inventory: Inventory,
@@ -40,7 +45,7 @@ pub(super) async fn run(
     mut publish: impl FnMut(ContentStage, Sample) + Send,
 ) -> RefreshOutcome {
     publish(ContentStage::Scanning, None);
-    match refresh(data, instance, stop, mode, &mut publish).await {
+    match refresh(data, instance, stop, Request::Refresh(mode), &mut publish).await {
         Ok(_) if stop.is_cancelled() => RefreshOutcome::Canceled,
         Ok(coverage) => RefreshOutcome::Completed(coverage),
         Err(error) => RefreshOutcome::Failed(error.into()),
@@ -51,7 +56,7 @@ async fn refresh(
     data: &DataDir,
     instance: &ContentInstance,
     stop: &CancellationToken,
-    mode: RefreshMode,
+    request: Request,
     publish: &mut (impl FnMut(ContentStage, Sample) + Send),
 ) -> Result<RemoteCoverage, ContentError> {
     let target = instance.clone();
@@ -62,14 +67,30 @@ async fn refresh(
     let (send_hash, hashes) = mpsc::unbounded_channel();
     let (send_progress, mut progress) = mpsc::unbounded_channel();
     round.send_cached(instance.directory(), &send_hash);
-    let remote = adapters::start_desktop(
-        data.clone(),
-        hashes,
-        send_progress,
-        mode,
-        round.target(),
-        stop.clone(),
-    );
+    let remote = match request {
+        Request::Refresh(mode) => Some(adapters::start_desktop(
+            data.clone(),
+            hashes,
+            send_progress,
+            mode,
+            round.target(),
+            stop.clone(),
+            false,
+        )),
+        Request::Preview(Some(target)) => Some(adapters::start_desktop(
+            data.clone(),
+            hashes,
+            send_progress,
+            RefreshMode::Normal,
+            Some(target),
+            stop.clone(),
+            true,
+        )),
+        Request::Preview(None) => {
+            drop((hashes, send_progress));
+            None
+        }
+    };
     let mut work = HashWork {
         stop,
         send: send_hash,
@@ -87,7 +108,10 @@ async fn refresh(
     }
     publish(ContentStage::Finishing, round.sample());
     save.await.map_err(|_| ContentError::Runtime)??;
-    Ok(remote.await.unwrap_or(RemoteCoverage::Offline))
+    match remote {
+        Some(remote) => Ok(remote.await.unwrap_or(RemoteCoverage::Offline)),
+        None => Ok(RemoteCoverage::Offline),
+    }
 }
 
 struct HashWork<'a> {
@@ -106,6 +130,29 @@ struct CacheWrite {
 pub(super) fn sync_inventory(instance: &ContentInstance) -> Result<(), ContentError> {
     let (mut round, _) = Round::scan(instance)?;
     round.stage_cache().save(instance)
+}
+
+/// Reads a current, hashed inventory for a target-version preview.
+pub(super) async fn upgrade_entries(
+    data: &DataDir,
+    instance: &ContentInstance,
+    target: Option<Target>,
+) -> Result<Vec<ContentEntry>, ContentError> {
+    let mut entries = Vec::new();
+    let stop = CancellationToken::new();
+    refresh(
+        data,
+        instance,
+        &stop,
+        Request::Preview(target),
+        &mut |_, sample| {
+            if let Some((sample, _, _)) = sample {
+                entries = sample;
+            }
+        },
+    )
+    .await?;
+    Ok(entries)
 }
 
 impl Round {

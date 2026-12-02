@@ -28,6 +28,7 @@ use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceChange {
     Created(InstanceCreation),
+    Upgraded,
     Renamed {
         display_name_changed: bool,
         folder: Option<InstanceFolderMove>,
@@ -44,6 +45,7 @@ pub enum InstanceChange {
 pub enum InstanceCreation {
     New,
     Modpack,
+    Upgrade,
 }
 
 /// Opaque folder identities distinguish rows that share a profile UUID.
@@ -429,6 +431,7 @@ fn record_storage_write(events: &DesktopEvents, started: Instant, success: bool)
 const fn change_kind(change: InstanceChange) -> &'static str {
     match change {
         InstanceChange::Created(_) => "created",
+        InstanceChange::Upgraded => "upgraded",
         InstanceChange::Renamed { .. } => "renamed",
         InstanceChange::HeapChanged(_) => "heap",
         InstanceChange::JavaPreferenceChanged { .. } => "java-preference",

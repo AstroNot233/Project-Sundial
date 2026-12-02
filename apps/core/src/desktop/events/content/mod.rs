@@ -16,17 +16,20 @@ use tokio::runtime::{Builder, Runtime};
 use super::DesktopEvents;
 
 mod adapters;
+pub(in crate::desktop) mod instance_upgrade;
 mod listing;
 mod observe;
 mod operations;
 mod project;
 mod round;
+mod selection;
 mod tasks;
 mod versions;
 
 pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};
 pub use axlauncher_instance_content::operations::{
-    CandidateScope, DownloadSource, VersionCandidate, VersionCursor, VersionPage, VersionQuery,
+    CandidateScope, DownloadSource, InstanceUpgradeMod, InstanceUpgradeModAction,
+    InstanceUpgradeModReason, VersionCandidate, VersionCursor, VersionPage, VersionQuery,
 };
 pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
@@ -38,9 +41,10 @@ pub use observe::{
     ContentStage, OperationOutcome, RefreshKind, RefreshOutcome,
 };
 pub use operations::{
-    BackupOutcome, ContentOperation, ContentRemoval, ContentSelection, RemovalItem, RemovalOutcome,
-    RemovalReport, RemovedContent,
+    BackupOutcome, ContentOperation, ContentRemoval, RemovalItem, RemovalOutcome, RemovalReport,
+    RemovedContent,
 };
+pub use selection::ContentSelection;
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
 pub(super) const FOLDER_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
 

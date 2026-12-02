@@ -77,6 +77,14 @@ pub struct InstalledMatch {
     pub file_name: Option<String>,
 }
 
+/// Cached compatibility results for a game target, including older releases.
+#[derive(Default)]
+pub struct UpgradeVersions {
+    pub installed: Option<VersionRecord>,
+    pub candidate: Option<VersionRecord>,
+    pub checked: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UpdateKey {
     pub project: ProjectRef,

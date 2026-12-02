@@ -107,6 +107,10 @@ pub struct CatalogDetails<'a> {
 }
 
 impl ContentEntry {
+    pub(crate) fn enabled_sha1(&self) -> Option<&Sha1> {
+        self.sha1.as_ref().filter(|_| self.enabled)
+    }
+
     pub fn catalog_details(&self) -> CatalogDetails<'_> {
         CatalogDetails {
             project: self.project.as_ref().map(|project| &project.reference),

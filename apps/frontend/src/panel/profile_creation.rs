@@ -124,6 +124,7 @@ pub(super) struct ProfileCreation {
     minecraft_catalog: Option<MinecraftCatalog>,
     loader_catalog: LoaderCatalog,
     enabled: bool,
+    upgrading: bool,
     options: DownloadOptions,
 }
 
@@ -179,10 +180,37 @@ impl ProfileCreation {
             minecraft_catalog: None,
             loader_catalog: LoaderCatalog::default(),
             enabled,
+            upgrading: false,
             options,
         };
         form.load_minecraft_versions(window, cx);
         form
+    }
+
+    pub(super) fn configure_upgrade(
+        &mut self,
+        name: String,
+        game: &Game,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.upgrading = true;
+        self.name
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        self.manual_game.update(cx, |input, cx| {
+            input.set_value(game.minecraft.clone(), window, cx);
+        });
+        let Some(kind) = game
+            .loader
+            .as_ref()
+            .and_then(|loader| LoaderKind::parse(&loader.kind))
+        else {
+            return;
+        };
+        let kind = SharedString::from(kind.as_str());
+        self.loader.update(cx, |picker, cx| {
+            picker.set_selected_value(&kind, window, cx)
+        });
     }
 
     pub(super) fn configure(

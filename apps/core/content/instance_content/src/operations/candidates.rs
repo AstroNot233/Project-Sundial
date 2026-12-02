@@ -217,11 +217,7 @@ fn modrinth_version(
     let download = file.and_then(DownloadSource::modrinth);
     let record = modrinth::version(version)?;
     let compatible = target.is_some_and(|target| {
-        matches_target(&record, target)
-            && record
-                .loaders
-                .iter()
-                .any(|loader| target.loaders().contains(loader))
+        record.channel <= target.channel() && targets::matches_mod_target(&record, target, false)
     });
     Ok(Published {
         record,
@@ -316,14 +312,8 @@ fn curseforge_version(
 ) -> Result<Published, cf::CatalogError> {
     let record = curseforge::version(&file)?;
     let compatible = target.is_some_and(|target| {
-        matches_target(&record, target)
-            && (loader.is_some()
-                || target.loaders().iter().any(|loader| {
-                    record
-                        .game_versions
-                        .iter()
-                        .any(|tag| tag.eq_ignore_ascii_case(loader))
-                }))
+        record.channel <= target.channel()
+            && targets::matches_mod_target(&record, target, loader.is_some())
     });
     Ok(Published {
         record,
@@ -331,14 +321,6 @@ fn curseforge_version(
         name: file.file_name.clone(),
         download: DownloadSource::curseforge(&file),
     })
-}
-
-fn matches_target(record: &VersionRecord, target: &Target) -> bool {
-    record.channel <= target.channel()
-        && record
-            .game_versions
-            .iter()
-            .any(|game| game == target.minecraft())
 }
 
 #[cfg(test)]

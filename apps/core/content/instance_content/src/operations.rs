@@ -3,6 +3,7 @@
 
 mod candidates;
 mod downloads;
+mod instance_upgrade;
 mod naming;
 mod published;
 
@@ -13,5 +14,9 @@ pub use candidates::{
     candidates,
 };
 pub use downloads::DownloadSource;
+pub use instance_upgrade::{
+    InstanceUpgradeMod, InstanceUpgradeModAction, InstanceUpgradeModReason,
+    override_upgrade_blocker, plan_upgrade_mods,
+};
 pub use naming::replacement_name;
 pub use published::{PublishedVersion, published_versions};

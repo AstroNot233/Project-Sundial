@@ -4,7 +4,8 @@
 use std::{fs, path::Path, time::SystemTime};
 
 use axlauncher_content_index::{
-    CacheRow, Channel, ContentPath, Dependency, DependencyKind, FileStamp, Sha1, unix_nanos,
+    CacheRow, Channel, ContentPath, Dependency, DependencyKind, FileStamp, Platform, Sha1,
+    unix_nanos,
 };
 use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest};
 use axlauncher_spi::curseforge::{File, FileHash, FileReleaseType};

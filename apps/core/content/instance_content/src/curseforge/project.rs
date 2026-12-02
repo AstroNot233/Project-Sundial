@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::{ProjectRef, Target};
+use std::collections::BTreeMap;
 
 use super::{Batch, CurseForgeCatalog, project_id};
 use crate::ProjectReplacement;
@@ -20,7 +21,7 @@ pub(crate) async fn fetch_project(
         .find(|project| project.id == id)?;
     let mut batch = Batch::default();
     batch
-        .add_project(catalog, project, reference, targets)
+        .add_projects(catalog, BTreeMap::from([(id, targets)]), vec![project])
         .await
         .ok()?;
     batch.into_replacement()

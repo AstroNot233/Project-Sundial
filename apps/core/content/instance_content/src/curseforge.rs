@@ -268,24 +268,44 @@ impl Batch {
             .into_iter()
             .map(|project| (project.id, project))
             .collect();
+        let mut all_ids = BTreeSet::new();
+        let mut checks = Vec::new();
         for (id, targets) in requested {
             let project = projects.remove(&id).ok_or(CatalogError::InvalidResponse)?;
-            let reference = ProjectRef::new(PLATFORM, id);
-            self.add_project(catalog, project, reference, targets)
-                .await?;
+            let candidates = target_file_ids(&project, targets);
+            all_ids.extend(candidates.iter().flat_map(|(_, ids)| ids.iter().copied()));
+            checks.push((project, candidates));
+        }
+        let files = if all_ids.is_empty() {
+            BTreeMap::new()
+        } else {
+            let ids: Vec<_> = all_ids.into_iter().collect();
+            catalog
+                .files(&ids)
+                .await?
+                .into_iter()
+                .map(|file| (file.id, file))
+                .collect()
+        };
+        for (project, candidates) in checks {
+            self.add_project(project, candidates, &files)?;
         }
         Ok(())
     }
 
-    async fn add_project(
+    fn add_project(
         &mut self,
-        catalog: &impl CurseForgeCatalog,
         project: Mod,
-        reference: ProjectRef,
-        targets: Vec<Target>,
+        candidates: Vec<(Target, Vec<u32>)>,
+        files: &BTreeMap<u32, File>,
     ) -> Result<(), Error> {
-        for target in targets {
-            let candidate = compatible(catalog, &project, &target).await?;
+        let reference = ProjectRef::new(PLATFORM, project.id);
+        for (target, ids) in candidates {
+            let candidate = newest(
+                ids.iter()
+                    .filter_map(|id| files.get(id))
+                    .filter(|file| file.is_available && file.mod_id == project.id),
+            )?;
             self.updates.push(UpdateRecord {
                 key: UpdateKey {
                     project: reference.clone(),
@@ -431,23 +451,6 @@ fn channel(release_type: Option<FileReleaseType>) -> Option<Channel> {
     }
 }
 
-async fn compatible(
-    catalog: &impl CurseForgeCatalog,
-    project: &Mod,
-    target: &Target,
-) -> Result<Option<VersionRecord>, Error> {
-    let loaders = super::targets::curseforge(target);
-    let ids = compatible_ids(project, target, &loaders);
-    if ids.is_empty() {
-        return Ok(None);
-    }
-    let candidates = catalog.files(&ids).await?;
-    newest(candidates.iter().filter(|file| {
-        file.is_available && file.mod_id == project.id && ids.binary_search(&file.id).is_ok()
-    }))
-    .map_err(Into::into)
-}
-
 fn compatible_ids(project: &Mod, target: &Target, loaders: &[ModLoaderType]) -> Vec<u32> {
     project
         .latest_files_indexes
@@ -463,6 +466,16 @@ fn compatible_ids(project: &Mod, target: &Target, loaders: &[ModLoaderType]) -> 
         .map(|entry| entry.file_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .collect()
+}
+
+fn target_file_ids(project: &Mod, targets: Vec<Target>) -> Vec<(Target, Vec<u32>)> {
+    targets
+        .into_iter()
+        .map(|target| {
+            let ids = compatible_ids(project, &target, &super::targets::curseforge(&target));
+            (target, ids)
+        })
         .collect()
 }
 

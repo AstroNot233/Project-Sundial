@@ -17,11 +17,15 @@ use uuid::Uuid;
 use super::{events::DesktopEvents, java, on_worker, sources::DownloadOptions};
 
 mod observe;
+mod upgrade;
 
 pub use axlauncher_worker::Cancellation as InstallCancellation;
 use observe::Observation;
 pub use observe::{
     InstallEvent, InstallOutcome, InstallPurpose, InstallRetry, InstallState, InstallTerminal,
+};
+pub use upgrade::{
+    DesktopInstanceUpgrade, InstanceUpgradeMode, InstanceUpgradePlan, InstanceUpgradeProgress,
 };
 
 /// What a profile asks to install, independent of the version ID produced by a loader.

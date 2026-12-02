@@ -2,19 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
-use axlauncher_content_index::{Cache, ContentPath};
 use axlauncher_event::{Delivery, EventId, EventOrigin, EventScope, Reservation, ReserveError};
-use axlauncher_state::profile::ContentFileStamp;
 use tokio::sync::oneshot;
 
 use crate::desktop::events::publish_reserved;
 
 use super::{
-    ContentEntry, ContentError, ContentFailure, ContentInstance, ContentOperationKind,
-    ContentOperationTerminal, DesktopContent, OperationError, OperationOutcome, RefreshMode, Sha1,
-    round, runtime, tasks::DirectoryHold,
+    ContentError, ContentFailure, ContentInstance, ContentOperationKind, ContentOperationTerminal,
+    ContentSelection, DesktopContent, OperationError, OperationOutcome, RefreshMode, round,
+    runtime, tasks::DirectoryHold,
 };
 
 mod remove;
@@ -24,38 +22,6 @@ mod switch;
 mod upgrade;
 pub use axlauncher_state::profile::{BackupOutcome, ContentRemoval, RemovedContent};
 pub use remove::{RemovalItem, RemovalOutcome, RemovalReport};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContentSelection {
-    pub relative_path: String,
-    pub sha1: Option<Sha1>,
-}
-
-impl From<&ContentEntry> for ContentSelection {
-    fn from(entry: &ContentEntry) -> Self {
-        Self {
-            relative_path: entry.relative_path.clone(),
-            sha1: entry.sha1.clone(),
-        }
-    }
-}
-
-impl ContentSelection {
-    fn stamp(&self, cache: &Cache) -> Option<ContentFileStamp> {
-        let path = ContentPath::new(self.relative_path.clone()).ok()?;
-        let row = cache.get(&path).filter(|row| row.sha1 == self.sha1)?;
-        let duration = Duration::from_nanos(row.stamp.mtime_ns.unsigned_abs());
-        let modified = if row.stamp.mtime_ns < 0 {
-            UNIX_EPOCH.checked_sub(duration)
-        } else {
-            UNIX_EPOCH.checked_add(duration)
-        }?;
-        Some(ContentFileStamp {
-            size: row.stamp.size,
-            modified,
-        })
-    }
-}
 
 /// The public terminal identity and private result of an admitted mutation.
 pub struct ContentOperation<R> {

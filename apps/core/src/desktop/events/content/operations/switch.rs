@@ -12,10 +12,12 @@ use crate::desktop::content::{
 };
 use crate::desktop::downloads::for_pack;
 
+use super::super::versions::fetch_versions;
+
 use super::{
     ContentInstance, ContentOperation, ContentOperationKind, ContentSelection, DesktopContent,
     OperationError, OperationOutcome, operation_error,
-    replacement::{Installed, StagedReplacement, fetch_versions, stage_download},
+    replacement::{Installed, StagedReplacement, stage_download},
 };
 
 impl SwitchReport {

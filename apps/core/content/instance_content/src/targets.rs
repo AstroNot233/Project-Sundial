@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Channel, Target};
+use axlauncher_content_index::{Channel, Platform, Target, VersionRecord};
 use axlauncher_spi::curseforge::ModLoaderType;
 use axlauncher_spi::modrinth::{UpdateFilters, VersionType};
 
@@ -53,6 +53,37 @@ pub fn curseforge(target: &Target) -> Vec<ModLoaderType> {
             _ => None,
         })
         .collect()
+}
+
+/// A filtered CurseForge result can establish loader support without a loader tag.
+pub(crate) fn matches_mod_target(
+    record: &VersionRecord,
+    target: &Target,
+    curseforge_loader_filtered: bool,
+) -> bool {
+    if !record
+        .game_versions
+        .iter()
+        .any(|game| game == target.minecraft())
+    {
+        return false;
+    }
+    match record.reference.platform() {
+        Some(Platform::Modrinth) => record
+            .loaders
+            .iter()
+            .any(|loader| target.loaders().contains(loader)),
+        Some(Platform::CurseForge) => {
+            curseforge_loader_filtered
+                || target.loaders().iter().any(|loader| {
+                    record
+                        .game_versions
+                        .iter()
+                        .any(|tag| tag.eq_ignore_ascii_case(loader))
+                })
+        }
+        None => false,
+    }
 }
 
 #[cfg(test)]

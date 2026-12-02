@@ -309,6 +309,7 @@ async fn run_target(
         catalog,
         forge: None::<&UnusedCurseForge>,
         icons: &UnusedIcons,
+        include_icons: true,
         progress: &progress,
         mode,
         target,

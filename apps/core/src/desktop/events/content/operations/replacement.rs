@@ -1,28 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use super::{ContentInstance, ContentSelection, OperationError};
+use crate::desktop::content::{ContentTasks, ProjectRef, SwitchOutcome, VersionRef};
 use axlauncher_content_index::{
-    Cache, ContentIndex, IndexError, IndexSession, Lookup, Platform, VersionRecord,
+    Cache, ContentIndex, IndexError, IndexSession, Lookup, VersionRecord,
 };
 use axlauncher_domain::is_portable_directory_name;
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_instance_content::{
     VersionSummary, missing_required,
-    operations::{DownloadSource, PublishedVersion, published_versions, replacement_name},
+    operations::{DownloadSource, PublishedVersion, replacement_name},
 };
 use axlauncher_state::profile::{
     self, ContentFileError, ContentFileStamp, ContentReplacement, ReplacedContent,
 };
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
-
-use crate::desktop::{content::adapters::ModrinthPort, curseforge::DesktopCurseForge};
-
-use super::{ContentInstance, ContentSelection, OperationError};
-use crate::desktop::content::{ContentTasks, ProjectRef, SwitchOutcome, VersionRef};
 
 impl SwitchOutcome {
     fn from_file(error: ContentFileError) -> Self {
@@ -105,31 +101,6 @@ impl StagedReplacement {
         seed_version(data, self.record, self.source);
         Ok((replaced, self.missing_required))
     }
-}
-
-pub(super) async fn fetch_versions(
-    data: &DataDir,
-    versions: &[VersionRef],
-) -> BTreeMap<VersionRef, Result<PublishedVersion, String>> {
-    let references: BTreeSet<_> = versions.iter().cloned().collect();
-    let modern = references
-        .iter()
-        .any(|version| version.platform() == Some(Platform::Modrinth))
-        .then(|| DesktopModrinth::new(data.clone()))
-        .transpose();
-    let client = modern.as_ref().ok().and_then(Option::as_ref);
-    let _lease = client.map(DesktopModrinth::hold);
-    let port = client.map(ModrinthPort);
-    let mut result = published_versions(port.as_ref(), &DesktopCurseForge, &references).await;
-    if let Err(error) = &modern {
-        for (_, value) in result
-            .iter_mut()
-            .filter(|(reference, _)| reference.platform() == Some(Platform::Modrinth))
-        {
-            *value = Err(error.to_string());
-        }
-    }
-    result
 }
 
 pub(super) async fn stage_download(

@@ -12,6 +12,8 @@ use super::{
     ProjectRecord, UpdateKey, VersionRecord,
 };
 
+mod upgrade;
+
 impl IndexSession<'_> {
     /// The preferred cached version for each input hash, in input order.
     pub fn installed_matches(

@@ -13,6 +13,8 @@ license.workspace = true
 [dependencies]
 axlauncher_spi = { workspace = true }
 axlauncher_storage_layout = { workspace = true }
+cap-fs-ext = { workspace = true }
+cap-std = { workspace = true }
 dirs = { workspace = true }
 hex = { workspace = true }
 keyring = { workspace = true }

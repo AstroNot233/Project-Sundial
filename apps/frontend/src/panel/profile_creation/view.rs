@@ -56,6 +56,11 @@ impl Render for ProfileCreation {
             .accessibility_label(tr(cx, "instances.create.loader"))
             .disabled(disabled);
         v_flex()
+            .id(if self.upgrading {
+                "upgrade-profile-form"
+            } else {
+                "create-profile-form"
+            })
             .gap_2()
             .child(
                 h_flex()
@@ -91,13 +96,7 @@ impl Render for ProfileCreation {
                             .w_48(),
                         )
                     })
-                    .child(
-                        Button::new("new-profile-create")
-                            .label(tr(cx, "instances.create.submit"))
-                            .primary()
-                            .disabled(disabled || self.profile(cx).is_none())
-                            .on_click(cx.listener(|form, _, _, cx| form.submit(cx))),
-                    ),
+                    .child(self.submit_button(disabled, cx)),
             )
             .when(!self.manual, |column| {
                 column.child(self.catalog_feedback(cx))
@@ -107,6 +106,19 @@ impl Render for ProfileCreation {
 }
 
 impl ProfileCreation {
+    fn submit_button(&self, disabled: bool, cx: &mut Context<'_, Self>) -> Button {
+        let label = if self.upgrading {
+            "instances.upgrade.preview"
+        } else {
+            "instances.create.submit"
+        };
+        Button::new("new-profile-create")
+            .label(tr(cx, label))
+            .primary()
+            .disabled(disabled || self.profile(cx).is_none())
+            .on_click(cx.listener(|form, _, _, cx| form.submit(cx)))
+    }
+
     fn version_mode_button(&self, disabled: bool, cx: &mut Context<'_, Self>) -> Button {
         let label = if self.manual {
             tr(cx, "instances.create.browse")

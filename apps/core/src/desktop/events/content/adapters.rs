@@ -132,9 +132,17 @@ pub(super) fn start_desktop(
     mode: RefreshMode,
     target: Option<Target>,
     stop: CancellationToken,
+    preview: bool,
 ) -> oneshot::Receiver<RemoteCoverage> {
-    spawn_remote(RemoteCoverage::Offline, move || {
-        resolve_desktop(data, hashes, progress, mode, target, stop)
+    spawn_remote(RemoteCoverage::Offline, move || async move {
+        let resolve = resolve_desktop(data, hashes, progress, mode, target, stop, preview);
+        if preview {
+            tokio::time::timeout(std::time::Duration::from_millis(4400), resolve)
+                .await
+                .unwrap_or(RemoteCoverage::Offline)
+        } else {
+            resolve.await
+        }
     })
 }
 
@@ -190,6 +198,7 @@ async fn resolve_desktop(
     mode: RefreshMode,
     target: Option<Target>,
     stop: CancellationToken,
+    preview: bool,
 ) -> RemoteCoverage {
     let index = ContentIndex::new(&data);
     let Ok(catalog) = DesktopModrinth::new(data) else {
@@ -208,6 +217,7 @@ async fn resolve_desktop(
         mode,
         target: target.as_ref(),
         stop: &stop,
+        include_icons: !preview,
     };
     resolve(index, hashes, context).await
 }
