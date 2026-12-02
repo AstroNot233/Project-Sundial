@@ -46,12 +46,9 @@ pub fn route_module(target: &str) -> &'static str {
     }
     match head {
         "axlauncher" => "app",
-        "axlauncher_core"
-        | "axlauncher_domain"
-        | "axlauncher_observability"
-        | "axlauncher_spi"
-        | "axlauncher_scheduler"
-        | "axlauncher_telemetry" => "app",
+        "axlauncher_core" | "axlauncher_domain" | "axlauncher_observability" | "axlauncher_spi" => {
+            "app"
+        }
         "axlauncher_platform_linux"
         | "axlauncher_platform_macos"
         | "axlauncher_platform_windows"
@@ -69,11 +66,11 @@ pub fn route_module(target: &str) -> &'static str {
         "axlauncher_launch" => "launch",
         "axlauncher_java_discovery" => "java",
         "axlauncher_instance_settings" => "settings",
-        "axlauncher_content"
-        | "axlauncher_content_catalog"
+        "axlauncher_content_catalog"
+        | "axlauncher_content_index"
+        | "axlauncher_instance_content"
         | "axlauncher_mod_metadata"
-        | "axlauncher_modrinth"
-        | "axlauncher_resources" => "content",
+        | "axlauncher_modrinth" => "content",
         "axlauncher_network" | "axlauncher_network_spi" => "network",
         "axlauncher_worker" => "worker",
         _ => "app",

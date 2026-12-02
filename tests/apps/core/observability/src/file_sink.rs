@@ -46,6 +46,11 @@ fn routing_covers_every_known_module_and_falls_back_to_app() {
         route_module("axlauncher_instance_settings::heap"),
         "settings"
     );
+    assert_eq!(route_module("axlauncher_content_index::index"), "content");
+    assert_eq!(
+        route_module("axlauncher_instance_content::identify"),
+        "content"
+    );
     assert_eq!(route_module("axlauncher_modrinth::lookup"), "content");
     assert_eq!(route_module("axlauncher_worker::ipc"), "worker");
     assert_eq!(route_module("hyper::proto"), "app");

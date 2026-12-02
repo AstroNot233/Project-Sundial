@@ -624,14 +624,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axlauncher_content"
-version = "0.1.0"
-dependencies = [
- "axlauncher_network_spi",
- "axlauncher_spi",
-]
-
-[[package]]
 name = "axlauncher_content_catalog"
 version = "0.1.0"
 dependencies = [
@@ -683,7 +675,6 @@ dependencies = [
 name = "axlauncher_core"
 version = "0.1.0"
 dependencies = [
- "axlauncher_content",
  "axlauncher_content_catalog",
  "axlauncher_content_index",
  "axlauncher_domain",
@@ -699,12 +690,9 @@ dependencies = [
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_observability",
- "axlauncher_resources",
- "axlauncher_scheduler",
  "axlauncher_spi",
  "axlauncher_state",
  "axlauncher_storage",
- "axlauncher_telemetry",
  "axlauncher_worker",
  "futures",
  "tempfile",
@@ -1022,7 +1010,6 @@ dependencies = [
 name = "axlauncher_policy_tests"
 version = "0.1.0"
 dependencies = [
- "axlauncher_content",
  "axlauncher_core",
  "axlauncher_domain",
  "axlauncher_download_spi",
@@ -1042,17 +1029,6 @@ dependencies = [
  "tempfile",
  "tokio",
 ]
-
-[[package]]
-name = "axlauncher_resources"
-version = "0.1.0"
-dependencies = [
- "axlauncher_domain",
-]
-
-[[package]]
-name = "axlauncher_scheduler"
-version = "0.1.0"
 
 [[package]]
 name = "axlauncher_spi"
@@ -1113,14 +1089,6 @@ dependencies = [
  "hex",
  "sha2 0.11.3",
  "tempfile",
-]
-
-[[package]]
-name = "axlauncher_telemetry"
-version = "0.1.0"
-dependencies = [
- "axlauncher_spi",
- "tracing",
 ]
 
 [[package]]

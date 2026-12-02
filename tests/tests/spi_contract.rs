@@ -42,6 +42,14 @@ impl Telemetry for CountingTelemetry {
     fn record(&self, _event: axlauncher_spi::Event) {}
 }
 
+struct StaticContentProvider(Vec<ContentSummary>);
+
+impl ContentProvider for StaticContentProvider {
+    async fn list(&self) -> Result<Vec<ContentSummary>, FetchError> {
+        Ok(self.0.clone())
+    }
+}
+
 /// Written against the port, not against a provider.
 async fn fetch_title(network: &impl Network, url: &str) -> Result<String, FetchError> {
     let body = network.fetch(url).await?;
@@ -104,9 +112,7 @@ fn the_state_provider_satisfies_the_state_port() {
 
 #[test]
 fn a_content_provider_lists_through_the_port() {
-    use axlauncher_content::StaticProvider;
-
-    let provider = StaticProvider::with_items(vec![ContentSummary {
+    let provider = StaticContentProvider(vec![ContentSummary {
         id: axlauncher_spi::Id::new(7),
         name: "Example Mod".into(),
     }]);

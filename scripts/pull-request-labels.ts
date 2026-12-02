@@ -18,7 +18,6 @@ export interface ModuleRoute {
 export const MODULE_ROUTES: readonly ModuleRoute[] = [
   { prefix: "apps/content_catalog/", module: "content" },
   { prefix: "apps/core/domain/", module: "domain" },
-  { prefix: "apps/core/content/resources/", module: "resources" },
   { prefix: "apps/core/content/mod_metadata/", module: "mod-metadata" },
   { prefix: "apps/core/content/", module: "content" },
   { prefix: "apps/core/install/", module: "install" },
@@ -26,8 +25,6 @@ export const MODULE_ROUTES: readonly ModuleRoute[] = [
   { prefix: "apps/core/state/", module: "state" },
   { prefix: "apps/core/storage/", module: "storage" },
   { prefix: "apps/core/network/", module: "network" },
-  { prefix: "apps/core/telemetry/", module: "telemetry" },
-  { prefix: "apps/core/scheduler/", module: "scheduler" },
   { prefix: "apps/core/observability/", module: "observability" },
   { prefix: "apps/core/spi/", module: "domain" },
   { prefix: "apps/core/", module: "domain" },
