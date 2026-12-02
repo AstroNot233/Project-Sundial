@@ -30,10 +30,18 @@ const LOCKFILE = "Cargo.lock";
 const DENY_FILE = "deny.toml";
 const CARGO_SHEAR_SECTION = "[package.metadata.cargo-shear]";
 const WORKSPACE_LINTS = "workspace.lints";
-const EXCEPTION_KEYS = new Set(["ignore", "deny", "skip", "exceptions"]);
-const DENY_KEY_PATTERN = /^\s*(ignore|deny|skip|exceptions)\s*=/gm;
-const ALLOW_ENTRY_PATTERN =
-  /^[A-Za-z0-9_-]+\s*=\s*(?:["']allow["']|\{[^}]*\blevel\s*=\s*["']allow["'][^}]*\})\s*(?:#.*)?$/;
+const EXCEPTION_KEY = "ignore|deny|skip|exceptions";
+const DENY_KEY_PATTERN = new RegExp(
+  String.raw`^\s*(?:"(${EXCEPTION_KEY})"|'(${EXCEPTION_KEY})'|(${EXCEPTION_KEY}))\s*=`,
+  "gm",
+);
+const TOML_KEY =
+  String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)`;
+const ALLOW_ENTRY_PATTERN = new RegExp(
+  String.raw`^${TOML_KEY}\s*=\s*(?:["']allow["']|\{[^}]*\blevel\s*=\s*["']allow["'][^}]*\})\s*(?:#.*)?$`,
+);
+const SHEAR_IGNORED_PATTERN =
+  /^[ \t]*(?:"ignored"|'ignored'|ignored)\s*=\s*\[([^\]]*)\]/m;
 const SECTION_HEADER = /^\[([^\]]+)\]$/;
 const NATIVE_PATTERN = /const\s+NATIVE\s*:\s*&(?:'static\s+)?str\s*=\s*"[^"]*"/g;
 const SOME_PATTERN = /Some\s*\(([^)]*)\)/g;
@@ -219,7 +227,7 @@ function entriesInBlock(
   end: number,
 ): MetricValue {
   const block = text.slice(section, end);
-  const ignored = /^[ \t]*ignored\s*=\s*\[([^\]]*)\]/m.exec(block);
+  const ignored = SHEAR_IGNORED_PATTERN.exec(block);
   if (ignored === null) {
     return EMPTY;
   }
@@ -272,10 +280,6 @@ export function denyExceptions(snapshot: RepositorySnapshot): MetricValue {
   const offenders: Offender[] = [];
   let actual = 0;
   for (const match of text.matchAll(DENY_KEY_PATTERN)) {
-    const key = match[1] ?? "";
-    if (!EXCEPTION_KEYS.has(key)) {
-      continue;
-    }
     const equals = text.indexOf("=", match.index);
     const open = text.indexOf(OPENING_BRACKET, equals);
     if (open === NOT_FOUND) {

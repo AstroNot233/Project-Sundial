@@ -17,8 +17,10 @@ const NEWLINE = "\n";
 const NEXT_CHARACTER = 1;
 const NO_MATCH = -1;
 const OPENING_BRACE = "{";
+const OPENING_PAREN = "(";
 const REGEX_CLOSE = "]";
 const REGEX_OPEN = "[";
+const CLOSING_PAREN = ")";
 const REGEX_KEYWORDS = new Set([
   "await",
   "case",
@@ -56,6 +58,7 @@ const REGEX_PRECEDERS = new Set([
   "<",
   ">",
 ]);
+const CONTROL_FLOW_KEYWORDS = new Set(["for", "if", "while", "with"]);
 const SINGLE_QUOTE = "'";
 const SLASH = "/";
 const SPACE = " ";
@@ -103,6 +106,12 @@ function regexCanStart(text: string, start: number): boolean {
   if (cursor < 0) {
     return true;
   }
+  if (
+    text.charAt(cursor) === CLOSING_PAREN &&
+    closesControlFlowCondition(text, cursor)
+  ) {
+    return true;
+  }
   if (REGEX_PRECEDERS.has(text.charAt(cursor))) {
     return true;
   }
@@ -114,6 +123,36 @@ function regexCanStart(text: string, start: number): boolean {
     cursor -= NEXT_CHARACTER;
   }
   return REGEX_KEYWORDS.has(text.slice(cursor + NEXT_CHARACTER, end));
+}
+
+function closesControlFlowCondition(text: string, closeIndex: number): boolean {
+  let depth = 0;
+  let cursor = closeIndex;
+  while (cursor >= 0) {
+    const char = text.charAt(cursor);
+    if (char === CLOSING_PAREN) {
+      depth += 1;
+    } else if (char === OPENING_PAREN) {
+      depth -= 1;
+      if (depth === 0) {
+        return CONTROL_FLOW_KEYWORDS.has(wordBefore(text, cursor));
+      }
+    }
+    cursor -= NEXT_CHARACTER;
+  }
+  return false;
+}
+
+function wordBefore(text: string, index: number): string {
+  let cursor = index - NEXT_CHARACTER;
+  while (cursor >= 0 && /\s/.test(text.charAt(cursor))) {
+    cursor -= NEXT_CHARACTER;
+  }
+  const end = cursor + NEXT_CHARACTER;
+  while (cursor >= 0 && /[A-Za-z]/.test(text.charAt(cursor))) {
+    cursor -= NEXT_CHARACTER;
+  }
+  return text.slice(cursor + NEXT_CHARACTER, end);
 }
 
 function regexEnd(text: string, start: number): number {
@@ -143,31 +182,59 @@ function regexEnd(text: string, start: number): number {
   return text.length;
 }
 
-function interpolationEnd(text: string, start: number): number {
+function blankLineComment(output: string[], text: string, start: number): number {
+  const newline = text.indexOf(NEWLINE, start);
+  const end = newline === NO_MATCH ? text.length : newline;
+  blank(output, start, end);
+  return end;
+}
+
+function blankBlockComment(output: string[], text: string, start: number): number {
+  const end = blockCommentEnd(text, start);
+  blank(output, start, end);
+  return end;
+}
+
+function blankRegex(output: string[], text: string, start: number): number {
+  const end = regexEnd(text, start);
+  blank(output, start, end);
+  return end;
+}
+
+function blankQuoted(output: string[], text: string, start: number): number {
+  const end = quotedEnd(text, start);
+  blank(output, start, end);
+  return end;
+}
+
+function blankInterpolation(
+  output: string[],
+  text: string,
+  start: number,
+): number {
   let depth = 1;
   let cursor = start;
   while (cursor < text.length) {
     const char = text.charAt(cursor);
     const next = text.charAt(cursor + NEXT_CHARACTER);
     if (char === SLASH && next === SLASH) {
-      const newline = text.indexOf(NEWLINE, cursor);
-      cursor = newline === NO_MATCH ? text.length : newline;
+      cursor = blankLineComment(output, text, cursor);
       continue;
     }
     if (char === SLASH && next === STAR) {
-      cursor = blockCommentEnd(text, cursor);
+      cursor = blankBlockComment(output, text, cursor);
       continue;
     }
     if (char === SLASH && regexCanStart(text, cursor)) {
-      cursor = regexEnd(text, cursor);
+      cursor = blankRegex(output, text, cursor);
       continue;
     }
     if (char === SINGLE_QUOTE || char === DOUBLE_QUOTE) {
-      cursor = quotedEnd(text, cursor);
+      cursor = blankQuoted(output, text, cursor);
       continue;
     }
     if (char === BACKTICK) {
-      cursor = templateEnd(text, cursor);
+      cursor = blankTemplate(output, text, cursor);
       continue;
     }
     if (char === OPENING_BRACE) {
@@ -175,6 +242,7 @@ function interpolationEnd(text: string, start: number): number {
     } else if (char === CLOSING_BRACE) {
       depth -= 1;
       if (depth === 0) {
+        blank(output, cursor, cursor + NEXT_CHARACTER);
         return cursor + NEXT_CHARACTER;
       }
     }
@@ -183,8 +251,10 @@ function interpolationEnd(text: string, start: number): number {
   return text.length;
 }
 
-function templateEnd(text: string, start: number): number {
+function blankTemplate(output: string[], text: string, start: number): number {
+  blank(output, start, start + NEXT_CHARACTER);
   let cursor = start + NEXT_CHARACTER;
+  let literalStart = cursor;
   while (cursor < text.length) {
     const char = text.charAt(cursor);
     const next = text.charAt(cursor + NEXT_CHARACTER);
@@ -193,14 +263,19 @@ function templateEnd(text: string, start: number): number {
       continue;
     }
     if (char === BACKTICK) {
-      return cursor + NEXT_CHARACTER;
+      const end = cursor + NEXT_CHARACTER;
+      blank(output, literalStart, end);
+      return end;
     }
     if (char === "$" && next === OPENING_BRACE) {
-      cursor = interpolationEnd(text, cursor + TWO_CHARACTERS);
+      blank(output, literalStart, cursor + TWO_CHARACTERS);
+      cursor = blankInterpolation(output, text, cursor + TWO_CHARACTERS);
+      literalStart = cursor;
       continue;
     }
     cursor += NEXT_CHARACTER;
   }
+  blank(output, literalStart, text.length);
   return text.length;
 }
 
@@ -212,34 +287,23 @@ export function stripTypeScript(text: string): string {
     const char = text.charAt(cursor);
     const next = text.charAt(cursor + NEXT_CHARACTER);
     if (char === SLASH && next === SLASH) {
-      const newline = text.indexOf(NEWLINE, cursor);
-      const end = newline === NO_MATCH ? text.length : newline;
-      blank(output, cursor, end);
-      cursor = end;
+      cursor = blankLineComment(output, text, cursor);
       continue;
     }
     if (char === SLASH && next === STAR) {
-      const end = blockCommentEnd(text, cursor);
-      blank(output, cursor, end);
-      cursor = end;
+      cursor = blankBlockComment(output, text, cursor);
       continue;
     }
     if (char === SLASH && regexCanStart(text, cursor)) {
-      const end = regexEnd(text, cursor);
-      blank(output, cursor, end);
-      cursor = end;
+      cursor = blankRegex(output, text, cursor);
       continue;
     }
     if (char === SINGLE_QUOTE || char === DOUBLE_QUOTE) {
-      const end = quotedEnd(text, cursor);
-      blank(output, cursor, end);
-      cursor = end;
+      cursor = blankQuoted(output, text, cursor);
       continue;
     }
     if (char === BACKTICK) {
-      const end = templateEnd(text, cursor);
-      blank(output, cursor, end);
-      cursor = end;
+      cursor = blankTemplate(output, text, cursor);
       continue;
     }
     cursor += NEXT_CHARACTER;

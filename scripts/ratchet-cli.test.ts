@@ -158,6 +158,29 @@ void test("update --dry-run previews changes without writing", () => {
   }
 });
 
+void test("update rejects a baseline missing a coverage key", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    [SOURCE]: sourceWithUnwraps(1),
+  });
+  try {
+    const malformed = readFixture(root, BASELINE).replace(
+      "coverage_overall = 0\n",
+      "",
+    );
+    writeFixture(root, BASELINE, malformed);
+    const result = runRatchet(root, ["update", "--allow-debt"]);
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /coverage metric coverage_overall is missing/,
+    );
+    assert.equal(readFixture(root, BASELINE), malformed);
+  } finally {
+    removeRepository(root);
+  }
+});
+
 void test("update refuses to accept more debt without an explicit approval", () => {
   const root = updatedRepository({ [SOURCE]: sourceWithUnwraps(1) });
   try {

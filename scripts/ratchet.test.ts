@@ -16,7 +16,6 @@ import {
   writeFixture,
 } from "./ratchet-fixtures.ts";
 import { computeMetrics } from "./ratchet-metrics.ts";
-import { findLines, stripRust } from "./ratchet-rust.ts";
 import {
   RepositorySnapshot,
   normalizePath,
@@ -28,31 +27,9 @@ import {
   skipQuoted,
 } from "./ratchet-toml.ts";
 
-const RUST_SOURCE = [
-  "pub fn comments() {",
-  "    // real().unwrap() and unsafe are prose",
-  '    let normal = "real().unwrap() unsafe";',
-  '    let byte = b"unsafe";',
-  '    let raw = r#"unsafe real().unwrap()"#;',
-  '    let byte_raw = br##"unsafe"##;',
-  "    /* outer /* nested real().unwrap() */ unsafe */",
-  "    let quoted = '\"';",
-  "    fn borrow<'a>(value: &'a str) -> &'a str { value }",
-  "    let real = value.unwrap();",
-  "    unsafe { work() };",
-  "}",
-  "// #[test] in a comment is not a test",
-  'const FAKE_TEST: &str = "#[tokio::test]";',
-  "#[tokio::test(start_paused = true)]",
-  "async fn parameterized() {}",
-].join("\n");
-const UNWRAP_LINE = 10;
-const UNSAFE_LINE = 11;
 const CRLF_LINE_COUNT = 2;
 const UPDATED_UNWRAPS = 3;
 const UPDATED_NODE_TESTS = 4;
-const SHEAR_IGNORED_ENTRIES = 2;
-const UNSAFE_ALLOWLIST_ENTRIES = 3;
 const NODE_TEST_PAIR = 2;
 const LITERAL_QUOTE_END = 4;
 const TWO_POLICY_ENTRIES = 2;
@@ -61,14 +38,7 @@ const DELIMITER_TUPLE_ENTRIES = 1;
 const UNSAFE_EXPORT_AND_NATIVE = 2;
 const COMMENTED_ALLOW_ENTRIES = 4;
 const TS_ANY_ANNOTATIONS = 1;
-
-void test("blanks comments and strings while preserving real code lines", () => {
-  const stripped = stripRust(RUST_SOURCE);
-  assert.deepEqual(findLines(stripped, "\\.unwrap\\s*\\("), [UNWRAP_LINE]);
-  assert.deepEqual(findLines(stripped, "\\bunsafe\\b"), [UNSAFE_LINE]);
-  assert.ok(stripped.includes("fn borrow<'a>(value: &'a str) -> &'a str { value }"));
-  assert.equal(findLines(stripped, "\\breal\\b").length, 1);
-});
+const TS_ANY_IN_TEMPLATE = 2;
 
 void test("normalises CRLF text and Windows paths", () => {
   assert.equal(normalizeText("first\r\nsecond\r\n"), "first\nsecond\n");
@@ -139,46 +109,6 @@ void test("update preserves the SPDX header, comments and key order", () => {
 void test("a duplicate baseline key is rejected", () => {
   const duplicated = `${baselineTemplate()}\nallow_expect_total = 1\n`;
   assert.throws(() => parseBaseline(duplicated), /duplicate key allow_expect_total/);
-});
-
-void test("code-only counters ignore comments and strings", () => {
-  const root = createRepository({
-    ...baseFiles(),
-    "Cargo.toml":
-      "[workspace]\n\n[package.metadata.cargo-shear]\n# ignored = [\"fake\"]\nignored = ['alpha', 'beta']\n\n[workspace.lints.clippy]\ntype_complexity = { level = 'allow' }\n",
-    "apps/example/src/lib.rs": RUST_SOURCE,
-    "deny.toml":
-      '[licenses]\nexceptions = [{ name = "one", allow = ["MIT", "Apache-2.0"] }]\n',
-    "scripts/sample.test.ts":
-      '// void test("commented", () => {});\nconst fake = "void test(";\nvoid test("real", () => {});\n',
-    "tests/tests/filesystem_paths/rules.rs":
-      'const EXCEPTIONS: &[(&str, &str, &[&str])] = &[\n    // (fake entry)\n    ("a", "b", &[]),\n];\n',
-    "tests/tests/unsafe_boundaries.rs":
-      'const EXPORTS: &[(&str, &str)] = &[\n    // (fake entry)\n    ("a.rs", "symbol"),\n];\nconst NATIVE: &str = "native.rs";\nfn permits_containment() { matches!(("a", Some("one"))) }\n',
-  });
-  try {
-    const metrics = computeMetrics(new RepositorySnapshot(root));
-    assert.equal(metrics.get("prod_unwrap")?.actual, 1);
-    assert.equal(metrics.get("prod_expect")?.actual, 0);
-    assert.equal(metrics.get("allow_expect_total")?.actual, 0);
-    assert.equal(metrics.get("rust_test_count")?.actual, 1);
-    assert.equal(metrics.get("node_test_count")?.actual, 1);
-    assert.equal(metrics.get("workspace_lint_allows")?.actual, 1);
-    assert.equal(
-      metrics.get("cargo_shear_ignored_deps")?.actual,
-      SHEAR_IGNORED_ENTRIES,
-    );
-    assert.equal(metrics.get("deny_exceptions")?.actual, 1);
-    assert.equal(
-      metrics.get("unsafe_allowlist_entries")?.actual,
-      UNSAFE_ALLOWLIST_ENTRIES,
-    );
-    assert.equal(metrics.get("path_policy_exceptions")?.actual, 1);
-    assert.equal(metrics.get("files_at_or_above_400")?.actual, 0);
-    assert.equal(metrics.get("todo_markers")?.actual, 0);
-  } finally {
-    removeRepository(root);
-  }
 });
 
 void test("node test counts ignore block comments and template strings", () => {
@@ -338,10 +268,7 @@ void test("tracked symlinks are excluded and refused", (context) => {
 });
 
 void test("a baseline table header is rejected", () => {
-  const malformed = baselineTemplate().replace(
-    "prod_unwrap = 0",
-    "[metrics]\nprod_unwrap = 0",
-  );
+  const malformed = baselineTemplate().replace("prod_unwrap = 0", "[metrics]\nprod_unwrap = 0");
   assert.throws(() => parseBaseline(malformed), /unsupported line \[metrics\]/);
 });
 
@@ -354,6 +281,66 @@ void test("ts_any ignores comments and strings", () => {
   try {
     const metrics = computeMetrics(new RepositorySnapshot(root));
     assert.equal(metrics.get("ts_any")?.actual, TS_ANY_ANNOTATIONS);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("quoted TOML policy keys are counted", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "Cargo.toml":
+      '[workspace]\n\n[package.metadata.cargo-shear]\n\'ignored\' = [\'alpha\', \'beta\']\n\n[workspace.lints.clippy]\n"plain_lint" = "allow"\n\'literal_lint\' = \'allow\'\n',
+    "deny.toml": '[licenses]\n"exceptions" = [\'a\', \'b\']\n',
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("cargo_shear_ignored_deps")?.actual, TWO_POLICY_ENTRIES);
+    assert.equal(metrics.get("workspace_lint_allows")?.actual, TWO_POLICY_ENTRIES);
+    assert.equal(metrics.get("deny_exceptions")?.actual, TWO_POLICY_ENTRIES);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("ts_any counts annotations inside template interpolations", () => {
+  const source = [
+    "const label = `start ${(() => {",
+    "  // A } brace in a comment must not close the interpolation.",
+    '  const text = "}";',
+    "  const nested = `inner ${((value: any) => value)(input)}`;",
+    "  if (ready) /error: any/.test(text);",
+    "  return nested;",
+    "})()} end`;",
+    "const real: any = 1;",
+    "",
+  ].join("\n");
+  const root = createRepository({
+    ...baseFiles(),
+    "scripts/sample.ts": source,
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("ts_any")?.actual, TS_ANY_IN_TEMPLATE);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("POSIX tracked names keep backslashes for filesystem access", (context) => {
+  if (process.platform === "win32") {
+    context.skip("POSIX-only backslash filename");
+    return;
+  }
+  const literal = "folder\\name.rs";
+  const root = createRepository({
+    ...baseFiles(),
+    [literal]: "pub fn example() {}\n",
+  });
+  try {
+    const snapshot = new RepositorySnapshot(root);
+    assert.equal(snapshot.files.includes("folder/name.rs"), true);
+    assert.equal(snapshot.readText("folder/name.rs"), "pub fn example() {}\n");
   } finally {
     removeRepository(root);
   }

@@ -3,9 +3,9 @@
 
 // A deterministic view of the tracked tree.
 //
-// Files come from `git ls-files -z`, paths are normalised to `/`, and text is
-// normalised to LF. The snapshot is the only place that touches the working
-// tree, so counters share exactly the same inputs on every platform.
+// Files come from `git ls-files -z`, paths are normalised to `/` for matching,
+// and text is normalised to LF. Disk access keeps Git's literal spelling so a
+// POSIX filename containing a backslash is not turned into a directory.
 
 import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
@@ -60,19 +60,40 @@ function isRegularFile(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
-function trackedFiles(root: string): readonly string[] {
+interface TrackedFiles {
+  readonly files: readonly string[];
+  readonly sources: ReadonlyMap<string, string>;
+}
+
+function trackedFiles(root: string): TrackedFiles {
   const output = execFileSync("git", ["ls-files", "-z"], {
     cwd: root,
     maxBuffer: MAX_GIT_OUTPUT,
   });
-  const files = output
+  const entries = output
     .toString("utf8")
     .split(NUL)
-    .filter((file) => file.length > 0)
-    .map(normalizePath)
-    .filter((file) => !isExcluded(file))
-    .filter((file) => isRegularFile(join(root, file)));
-  return [...new Set(files)].sort(compareUtf16);
+    .filter((file) => file.length > 0);
+  const files: string[] = [];
+  const sources = new Map<string, string>();
+  for (const source of entries) {
+    const file = normalizePath(source);
+    if (isExcluded(file) || !isRegularFile(join(root, source))) {
+      continue;
+    }
+    const existing = sources.get(file);
+    if (existing !== undefined) {
+      if (existing === source) {
+        continue;
+      }
+      throw new Error(
+        `ratchet: tracked paths collide after normalisation: ${existing} and ${source}`,
+      );
+    }
+    files.push(file);
+    sources.set(file, source);
+  }
+  return { files: files.sort(compareUtf16), sources };
 }
 
 /// Tracked files and their normalised text, read lazily.
@@ -80,13 +101,16 @@ export class RepositorySnapshot {
   readonly root: string;
   readonly files: readonly string[];
   private readonly fileSet: ReadonlySet<string>;
+  private readonly sourcePaths: ReadonlyMap<string, string>;
   private readonly textCache = new Map<string, string>();
   private readonly byteCache = new Map<string, Buffer>();
   private readonly strippedCache = new Map<string, string>();
 
   constructor(root: string) {
     this.root = root;
-    this.files = trackedFiles(root);
+    const tracked = trackedFiles(root);
+    this.files = tracked.files;
+    this.sourcePaths = tracked.sources;
     this.fileSet = new Set(this.files);
   }
 
@@ -99,7 +123,7 @@ export class RepositorySnapshot {
     if (cached !== undefined) {
       return cached;
     }
-    const path = join(this.root, file);
+    const path = join(this.root, this.sourcePaths.get(file) ?? file);
     if (!isRegularFile(path)) {
       throw new Error(`ratchet: refusing to read non-regular file ${file}`);
     }

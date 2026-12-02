@@ -117,6 +117,19 @@ function validateBaseline(baseline: Baseline): void {
   }
 }
 
+function validateMetricKeys(baseline: Baseline): void {
+  for (const definition of METRIC_DEFINITIONS) {
+    if (!baseline.numbers.has(definition.name)) {
+      throw new Error(`metric ${definition.name} is missing from ${BASELINE_PATH}`);
+    }
+  }
+  for (const metric of COVERAGE_METRICS) {
+    if (!baseline.numbers.has(metric)) {
+      throw new Error(`coverage metric ${metric} is missing from ${BASELINE_PATH}`);
+    }
+  }
+}
+
 function classify(
   direction: "ceiling" | "floor",
   baseline: number,
@@ -132,6 +145,7 @@ function classify(
 function evaluate(snapshot: RepositorySnapshot): MetricResult[] {
   const baseline = loadBaseline(snapshot.root);
   validateBaseline(baseline);
+  validateMetricKeys(baseline);
   const metrics = computeMetrics(snapshot);
   const rows: MetricResult[] = [];
   for (const definition of METRIC_DEFINITIONS) {
@@ -295,11 +309,8 @@ function update(root: string, options: UpdateOptions): number {
   const path = join(root, BASELINE_PATH);
   const text = readFileSync(path, "utf8");
   const baseline = parseBaseline(text);
-  if (baseline.schemaVersion !== SCHEMA_VERSION) {
-    throw new Error(
-      `${BASELINE_PATH}: schema_version is ${String(baseline.schemaVersion)}, expected ${String(SCHEMA_VERSION)}`,
-    );
-  }
+  validateBaseline(baseline);
+  validateMetricKeys(baseline);
   const snapshot = new RepositorySnapshot(root);
   const metrics = computeMetrics(snapshot);
   const values = new Map(
