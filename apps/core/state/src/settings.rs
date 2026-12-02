@@ -66,6 +66,7 @@ pub enum SettingsChange {
     DefaultGameLanguage(String),
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
+    DownloadConcurrency(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -165,11 +166,12 @@ impl SettingsData {
     pub const fn theme(&self) -> ThemeChoice {
         self.theme
     }
-
     pub fn default_game_language(&self) -> &str {
         &self.default_game_language
     }
-
+    pub const fn max_concurrent_downloads(&self) -> u32 {
+        self.max_concurrent_downloads
+    }
     pub const fn download_source(&self, source: DownloadSource) -> SourcePreference {
         match source {
             DownloadSource::MinecraftMetadata => self.minecraft_metadata_source,
@@ -191,6 +193,7 @@ impl SettingsData {
                 self.set_download_source(source, preference);
             }
             SettingsChange::FallenProxy(enabled) => self.use_fallen_proxy = enabled,
+            SettingsChange::DownloadConcurrency(maximum) => self.max_concurrent_downloads = maximum,
         }
     }
 

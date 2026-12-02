@@ -12,6 +12,7 @@ use super::on_worker;
 
 mod curseforge;
 mod download;
+pub mod images;
 mod kind;
 mod modrinth;
 

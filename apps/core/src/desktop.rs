@@ -15,7 +15,8 @@ pub mod instance_settings;
 pub mod instances;
 pub mod java;
 pub mod launching;
-pub mod project_images;
+pub use content_catalog::images as project_images;
+pub mod settings;
 pub mod sources;
 
 pub use events::bootstrap;

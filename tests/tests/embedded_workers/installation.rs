@@ -268,7 +268,7 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
         InstallRequest::new(
             &fixture.data,
             InstallTarget::for_game(&Game::new(MINECRAFT)).unwrap(),
-            DownloadOptions::from_settings(None),
+            DownloadOptions::from_snapshot(None),
             &events,
         )
         .unwrap()

@@ -14,8 +14,10 @@ use std::thread::JoinHandle;
 use axlauncher_core::BRAND_NAME;
 use axlauncher_core::desktop::bootstrap::StartupSnapshot;
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
+use axlauncher_core::desktop::settings::{
+    SETTINGS_SCHEMA_VERSION, SettingsOriginView, ThemeChoice,
+};
 use axlauncher_core::state::profile::ProfileDiscovery;
-use axlauncher_core::state::{SettingsOrigin, ThemeChoice};
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOptions, kit, px, size};
@@ -198,36 +200,33 @@ pub(crate) fn palette_for(theme: ThemeChoice) -> Palette {
 }
 
 /// Text for the one settings outcome a user needs to know about at startup.
-pub(crate) fn settings_notice(origin: &SettingsOrigin, cx: &kit::App) -> Option<String> {
+pub(crate) fn settings_notice(origin: &SettingsOriginView, cx: &kit::App) -> Option<String> {
     match origin {
-        SettingsOrigin::Created | SettingsOrigin::Stored => None,
-        SettingsOrigin::Quarantined { path } => Some(i18n::interpolate(
+        SettingsOriginView::Created | SettingsOriginView::Stored => None,
+        SettingsOriginView::Quarantined { path } => Some(i18n::interpolate(
             tr(cx, "settings.notice.quarantined"),
             &[("path", &path.display().to_string())],
         )),
-        SettingsOrigin::ReadOnlyOtherSchema { found } => Some(i18n::interpolate(
+        SettingsOriginView::ReadOnlyOtherSchema { found } => Some(i18n::interpolate(
             tr(cx, "settings.notice.read-only"),
             &[
                 ("found", &found.to_string()),
-                (
-                    "supported",
-                    &axlauncher_core::state::SETTINGS_SCHEMA_VERSION.to_string(),
-                ),
+                ("supported", &SETTINGS_SCHEMA_VERSION.to_string()),
             ],
         )),
     }
 }
 
 /// A short description of where the loaded settings came from.
-pub(crate) fn describe_origin(origin: &SettingsOrigin, cx: &kit::App) -> String {
+pub(crate) fn describe_origin(origin: &SettingsOriginView, cx: &kit::App) -> String {
     match origin {
-        SettingsOrigin::Created => tr(cx, "settings.origin.created").to_string(),
-        SettingsOrigin::Stored => tr(cx, "settings.origin.stored").to_string(),
-        SettingsOrigin::Quarantined { path } => i18n::interpolate(
+        SettingsOriginView::Created => tr(cx, "settings.origin.created").to_string(),
+        SettingsOriginView::Stored => tr(cx, "settings.origin.stored").to_string(),
+        SettingsOriginView::Quarantined { path } => i18n::interpolate(
             tr(cx, "settings.origin.quarantined"),
             &[("path", &path.display().to_string())],
         ),
-        SettingsOrigin::ReadOnlyOtherSchema { found } => i18n::interpolate(
+        SettingsOriginView::ReadOnlyOtherSchema { found } => i18n::interpolate(
             tr(cx, "settings.origin.read-only"),
             &[("schema", &found.to_string())],
         ),

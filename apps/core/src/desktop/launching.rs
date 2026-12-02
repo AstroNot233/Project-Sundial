@@ -22,7 +22,7 @@ use axlauncher_network_spi::ServiceHost;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::{
-    SettingsData, javas,
+    javas,
     profile::{DiscoveredProfile, count_enabled_mods},
 };
 use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir};
@@ -34,6 +34,7 @@ use super::{
     content::DirectoryHold,
     events::DesktopEvents,
     java, on_worker,
+    settings::SettingsSnapshot,
     sources::DownloadOptions,
 };
 
@@ -83,7 +84,7 @@ pub struct LaunchJob {
     vanilla: bool,
 }
 
-fn preferred_game_language(settings: Option<&SettingsData>) -> String {
+fn preferred_game_language(settings: Option<&SettingsSnapshot>) -> String {
     settings
         .and_then(|settings| normalize_game_language(settings.default_game_language()))
         .filter(|language| !language.is_empty())
@@ -95,7 +96,7 @@ impl LaunchJob {
         data: &DataDir,
         profile: &DiscoveredProfile,
         player_name: String,
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
     ) -> Option<Self> {
         let game = profile.profile.game()?;
         let version = game.effective_version()?;
@@ -334,9 +335,9 @@ impl LaunchAttempt {
     }
 }
 
-fn heap_policy(profile: &DiscoveredProfile, settings: Option<&SettingsData>) -> HeapPolicy {
+fn heap_policy(profile: &DiscoveredProfile, settings: Option<&SettingsSnapshot>) -> HeapPolicy {
     let preference = profile.profile.memory().map_or_else(
-        || settings.map(SettingsData::memory).unwrap_or_default(),
+        || settings.map(SettingsSnapshot::memory).unwrap_or_default(),
         MemoryAllocation::Manual,
     );
     let loader = profile.profile.game().and_then(|game| game.loader.as_ref());
