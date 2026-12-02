@@ -69,6 +69,9 @@ explain which fields select each launch path.
 These rules decide what gets built and what gets deleted. They outrank a
 habit carried over from another project.
 
+See the [engineering principles spec](docs/engineering-principles.md) for
+first-principles redesign, subtract-before-add, and premise-checking.
+
 1. **No backward compatibility.** Delete what is obsolete. Do not add a
    compatibility layer, a migration script or a fallback path.
 2. **Simplest implementation that meets the need.** No preventive abstraction
