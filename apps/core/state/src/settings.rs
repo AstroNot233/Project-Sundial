@@ -24,7 +24,11 @@ use axlauncher_storage::{Document, ManagedFile, write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::document::{self, Existing, Schema};
+use crate::document::{self, Schema};
+
+mod update;
+
+pub use update::{SettingsWrite, save_settings, update_settings};
 
 /// The only settings schema this build writes.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
@@ -373,43 +377,6 @@ fn quarantine(path: PathBuf, invalid: PathBuf) -> Result<LoadedSettings, Setting
         data,
         origin: SettingsOrigin::Quarantined { path: invalid },
     })
-}
-
-/// Writes `data`, refusing to replace a document this build does not own.
-pub fn save_settings(root: &Path, data: &SettingsData) -> Result<(), SettingsError> {
-    update_settings(root, |current| current.clone_from(data)).map(|_| ())
-}
-
-/// A settings update sees the latest document while holding the writer lock.
-pub fn update_settings(
-    root: &Path,
-    update: impl FnOnce(&mut SettingsData),
-) -> Result<SettingsData, SettingsError> {
-    let _guard = lock_settings(root)?;
-    let path = Document::Settings.path(root);
-    let existing = document::inspect(&path).map_err(|source| SettingsError::Read {
-        path: path.clone(),
-        source,
-    })?;
-    let mut data = match existing {
-        Existing::Missing => SettingsData::default(),
-        Existing::Schema(SETTINGS_SCHEMA_VERSION) => {
-            let bytes = fs::read(&path).map_err(|source| SettingsError::Read {
-                path: path.clone(),
-                source,
-            })?;
-            serde_json::from_slice::<SettingsDocument>(&bytes)
-                .map_err(|_| SettingsError::RefusedUnreadable { path: path.clone() })?
-                .data
-        }
-        Existing::Schema(found) => {
-            return Err(SettingsError::RefusedSchema { path, found });
-        }
-        Existing::Unreadable => return Err(SettingsError::RefusedUnreadable { path }),
-    };
-    update(&mut data);
-    write_settings(&path, &data)?;
-    Ok(data)
 }
 
 /// A memory edit preserves the latest unrelated settings and envelope fields.

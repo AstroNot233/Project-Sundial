@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The read-only settings view shared by startup and the settings service.
+//! The read-only settings configuration shared by startup and the settings service.
 
 use std::path::{Path, PathBuf};
 

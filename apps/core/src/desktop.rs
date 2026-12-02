@@ -7,8 +7,9 @@ use std::future::Future;
 
 pub mod accounts;
 pub mod catalog;
+pub mod configuration;
 pub mod content_catalog;
-pub mod curseforge;
+pub use content_catalog::desktop_service as curseforge;
 pub mod events;
 pub mod installation;
 pub mod instance_settings;

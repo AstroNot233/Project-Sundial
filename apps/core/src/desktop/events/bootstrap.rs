@@ -9,8 +9,8 @@ use axlauncher_observability::ShutdownReport;
 use axlauncher_state::profile::{ProfileDiscovery, discover};
 use axlauncher_storage::{DataDir, DataPath};
 
-use super::settings_view::{SettingsOriginView, SettingsSnapshot, load};
 use super::{DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus};
+use crate::desktop::configuration::{SettingsOriginView, SettingsSnapshot, load};
 
 /// The resolved launcher data directory passed through the bootstrap boundary.
 pub type DataDirectory = DataDir;

@@ -31,7 +31,6 @@ pub mod bootstrap;
 pub mod content;
 mod lifecycle;
 mod observability;
-pub(super) mod settings_view;
 mod workers;
 
 pub use lifecycle::{

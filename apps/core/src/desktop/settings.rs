@@ -20,10 +20,10 @@ use axlauncher_state::{
 };
 use axlauncher_storage::{DataDir, DataPath};
 
-use super::events::settings_view::summarize;
+use super::configuration::summarize;
 use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
 
-pub use super::events::settings_view::{
+pub use super::configuration::{
     DataDirectorySummary, ServiceSourceOptions, SettingsOriginView, SettingsSnapshot,
 };
 pub use axlauncher_state::{
@@ -133,7 +133,7 @@ impl DesktopSettings {
 
     /// Reads the document for a data directory without publishing a commit.
     pub fn load(data: &DataDir) -> Result<SettingsSnapshot, SettingsError> {
-        super::events::settings_view::load(data)
+        super::configuration::load(data)
     }
 
     pub fn scope(&self) -> EventScope {
@@ -233,8 +233,13 @@ impl DesktopSettings {
     ) -> Result<SettingsSnapshot, SettingsCommandError> {
         let slot = self.reserve()?;
         let _order = self.root.order_settings_commits();
-        let data = state::update_settings(self.data.path(DataPath::Root), update)?;
+        let state::SettingsWrite { data, changed } =
+            state::update_settings(self.data.path(DataPath::Root), update)?;
         let snapshot = SettingsSnapshot::from_state(data, SettingsOrigin::Stored);
+        if !changed {
+            drop(slot);
+            return Ok(snapshot);
+        }
         let event = slot.envelope(
             EventOrigin::User,
             SettingsCommitted {
@@ -251,7 +256,7 @@ impl DesktopSettings {
 
     fn reserve(&self) -> Result<Reservation, SettingsCommandError> {
         self.events
-            .reserve(self.scope())
+            .try_reserve(self.scope())
             .map_err(SettingsCommandError::Admission)
     }
 }

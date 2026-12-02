@@ -88,6 +88,30 @@ fn a_theme_command_writes_then_publishes_the_committed_snapshot() {
 }
 
 #[test]
+fn setting_the_current_theme_again_publishes_nothing() {
+    let fixture = fixture();
+    fixture.service.set_theme(ThemeChoice::Light).unwrap();
+    let event = fixture
+        .commits
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(event.revision(), 1);
+
+    let snapshot = fixture.service.set_theme(ThemeChoice::Light).unwrap();
+    assert_eq!(snapshot.theme(), ThemeChoice::Light);
+    assert!(
+        fixture
+            .commits
+            .recv_timeout(Duration::from_millis(250))
+            .is_err()
+    );
+    assert_eq!(
+        DesktopSettings::load(&fixture.data).unwrap().theme(),
+        ThemeChoice::Light
+    );
+}
+
+#[test]
 fn language_commands_commit_in_order() {
     let fixture = fixture();
     fixture

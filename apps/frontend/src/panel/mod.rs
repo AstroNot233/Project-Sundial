@@ -80,7 +80,7 @@ impl RootView {
             profiles,
             events,
         } = startup;
-        let settings_service = Self::settings_service(&loaded, &events);
+        let settings_service = Self::settings_service(loaded.paths.as_ref(), &events);
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(&loaded, window, cx);
@@ -137,11 +137,11 @@ impl RootView {
         view
     }
 
-    fn settings_service(loaded: &Loaded, events: &DesktopEvents) -> Option<DesktopSettings> {
-        loaded
-            .paths
-            .as_ref()
-            .map(|paths| DesktopSettings::new(paths.clone(), events))
+    fn settings_service(
+        paths: Option<&DataDir>,
+        events: &DesktopEvents,
+    ) -> Option<DesktopSettings> {
+        paths.map(|paths| DesktopSettings::new(paths.clone(), events))
     }
 
     fn initialize_events(&mut self, cx: &mut Context<'_, Self>) {
@@ -349,10 +349,6 @@ impl RootView {
     }
 
     fn set_settings(&mut self, settings: Option<SettingsSnapshot>, cx: &mut Context<'_, Self>) {
-        self.settings_service = self
-            .paths
-            .as_ref()
-            .map(|paths| DesktopSettings::new(paths.clone(), &self.events));
         let options = DownloadOptions::from_snapshot(settings.as_ref());
         self.profile_creation.update(cx, |form, cx| {
             form.configure(self.paths.is_some(), options.clone(), cx)
@@ -388,6 +384,7 @@ impl RootView {
             .then(|| self.selected_instance_id())
             .flatten();
         self.paths = loaded.paths;
+        self.settings_service = Self::settings_service(self.paths.as_ref(), &self.events);
         self.discover
             .update(cx, |view, cx| view.set_paths(self.paths.clone(), cx));
         if !same_data {
