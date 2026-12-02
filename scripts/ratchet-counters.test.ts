@@ -9,6 +9,7 @@ import {
   createRepository,
   removeRepository,
 } from "./ratchet-fixtures.ts";
+import { duplicateCrates } from "./ratchet-config.ts";
 import { computeMetrics } from "./ratchet-metrics.ts";
 import { findLines, stripRust } from "./ratchet-rust.ts";
 import { RepositorySnapshot } from "./ratchet-snapshot.ts";
@@ -36,6 +37,9 @@ const UNSAFE_LINE = 11;
 const SHEAR_IGNORED_ENTRIES = 2;
 const UNSAFE_ALLOWLIST_ENTRIES = 3;
 const TS_ANY_ANNOTATIONS = 1;
+const EXPLICIT_ANY_FORMS = 5;
+const DUPLICATE_CRATES = 1;
+const DUPLICATE_CRATE_LINE = 2;
 
 void test("blanks comments and strings while preserving real code lines", () => {
   const stripped = stripRust(RUST_SOURCE);
@@ -94,6 +98,54 @@ void test("ts_any ignores regexes after control-flow conditions", () => {
   try {
     const metrics = computeMetrics(new RepositorySnapshot(root));
     assert.equal(metrics.get("ts_any")?.actual, TS_ANY_ANNOTATIONS);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("ts_any counts explicit any in types and assertions", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "scripts/sample.ts": [
+      "type Value = any;",
+      "const asserted = input as any;",
+      "const promised: Promise<any> = load();",
+      "const boxed = <any>input;",
+      "const annotated: any = input;",
+      "const anything = value;",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("ts_any")?.actual, EXPLICIT_ANY_FORMS);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("duplicate crate metrics are computed once per snapshot", () => {
+  const lockfile = [
+    "[[package]]",
+    'name = "alpha"',
+    'version = "1.0.0"',
+    "",
+    "[[package]]",
+    'name = "alpha"',
+    'version = "2.0.0"',
+    "",
+  ].join("\n");
+  const root = createRepository({
+    ...baseFiles(),
+    "Cargo.lock": lockfile,
+  });
+  try {
+    const snapshot = new RepositorySnapshot(root);
+    const first = duplicateCrates(snapshot);
+    const second = duplicateCrates(snapshot);
+    assert.equal(first, second);
+    assert.equal(first.names.actual, DUPLICATE_CRATES);
+    assert.equal(first.names.offenders[0]?.line, DUPLICATE_CRATE_LINE);
   } finally {
     removeRepository(root);
   }

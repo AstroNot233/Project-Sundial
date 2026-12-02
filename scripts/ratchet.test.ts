@@ -15,7 +15,7 @@ import {
   removeRepository,
   writeFixture,
 } from "./ratchet-fixtures.ts";
-import { computeMetrics } from "./ratchet-metrics.ts";
+import { COUNTER_VERSION, computeMetrics } from "./ratchet-metrics.ts";
 import {
   RepositorySnapshot,
   normalizePath,
@@ -39,6 +39,7 @@ const UNSAFE_EXPORT_AND_NATIVE = 2;
 const COMMENTED_ALLOW_ENTRIES = 4;
 const TS_ANY_ANNOTATIONS = 1;
 const TS_ANY_IN_TEMPLATE = 2;
+const SKIP_TREE_AND_GIT_ENTRIES = 4;
 
 void test("normalises CRLF text and Windows paths", () => {
   assert.equal(normalizeText("first\r\nsecond\r\n"), "first\nsecond\n");
@@ -78,7 +79,7 @@ void test("update preserves the SPDX header, comments and key order", () => {
       ["node_test_count", UPDATED_NODE_TESTS],
     ]),
     "abc123",
-    1,
+    COUNTER_VERSION,
   );
   assert.ok(
     rewrite.text.startsWith("# SPDX" + "-FileCopyrightText: 2026 Axolotl Team"),
@@ -341,6 +342,37 @@ void test("POSIX tracked names keep backslashes for filesystem access", (context
     const snapshot = new RepositorySnapshot(root);
     assert.equal(snapshot.files.includes("folder/name.rs"), true);
     assert.equal(snapshot.readText("folder/name.rs"), "pub fn example() {}\n");
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("scalar deny options are not counted as exception arrays", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "deny.toml":
+      '[licenses.private]\nignore = true\n\n[bans]\nmultiple-versions = "warn"\n',
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(metrics.get("deny_exceptions")?.actual, 0);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("skip-tree and allow-git exceptions are counted", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    "deny.toml":
+      '[bans]\nskip-tree = [{ name = "alpha" }, { name = "beta" }]\n\n[sources]\nallow-git = ["https://example.com/one", "https://example.com/two"]\n',
+  });
+  try {
+    const metrics = computeMetrics(new RepositorySnapshot(root));
+    assert.equal(
+      metrics.get("deny_exceptions")?.actual,
+      SKIP_TREE_AND_GIT_ENTRIES,
+    );
   } finally {
     removeRepository(root);
   }

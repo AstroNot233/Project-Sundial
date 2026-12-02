@@ -15,7 +15,11 @@ import {
   updatedRepository,
   writeFixture,
 } from "./ratchet-fixtures.ts";
-import { COVERAGE_METRICS, METRIC_DEFINITIONS } from "./ratchet-metrics.ts";
+import {
+  COUNTER_VERSION,
+  COVERAGE_METRICS,
+  METRIC_DEFINITIONS,
+} from "./ratchet-metrics.ts";
 
 const UNWRAP = ".unwrap()";
 const BASELINE = "tests/ci-ratchet.toml";
@@ -176,6 +180,28 @@ void test("update rejects a baseline missing a coverage key", () => {
       /coverage metric coverage_overall is missing/,
     );
     assert.equal(readFixture(root, BASELINE), malformed);
+  } finally {
+    removeRepository(root);
+  }
+});
+
+void test("update upgrades a counter-version baseline", () => {
+  const root = createRepository({
+    ...baseFiles(),
+    [SOURCE]: sourceWithUnwraps(1),
+  });
+  try {
+    const stale = readFixture(root, BASELINE).replace(
+      "counter_version = 1",
+      `counter_version = ${String(COUNTER_VERSION - 1)}`,
+    );
+    writeFixture(root, BASELINE, stale);
+    const result = runRatchet(root, ["update", "--allow-debt"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      readFixture(root, BASELINE),
+      new RegExp(`counter_version = ${String(COUNTER_VERSION)}\\b`),
+    );
   } finally {
     removeRepository(root);
   }

@@ -23,6 +23,7 @@ const CLOSING_PAREN = ")";
 const NEWLINE = "\n";
 const SECTION_PREFIX = "\n[";
 const NOT_FOUND = -1;
+const MIDPOINT_DIVISOR = 2;
 const UNSAFE_FILE = "tests/tests/unsafe_boundaries.rs";
 const PATH_POLICY_FILE = "tests/tests/filesystem_paths/rules.rs";
 const ROOT_MANIFEST = "Cargo.toml";
@@ -30,7 +31,7 @@ const LOCKFILE = "Cargo.lock";
 const DENY_FILE = "deny.toml";
 const CARGO_SHEAR_SECTION = "[package.metadata.cargo-shear]";
 const WORKSPACE_LINTS = "workspace.lints";
-const EXCEPTION_KEY = "ignore|deny|skip|exceptions";
+const EXCEPTION_KEY = "ignore|deny|skip-tree|skip|exceptions|allow-git";
 const DENY_KEY_PATTERN = new RegExp(
   String.raw`^\s*(?:"(${EXCEPTION_KEY})"|'(${EXCEPTION_KEY})'|(${EXCEPTION_KEY}))\s*=`,
   "gm",
@@ -46,6 +47,7 @@ const SECTION_HEADER = /^\[([^\]]+)\]$/;
 const NATIVE_PATTERN = /const\s+NATIVE\s*:\s*&(?:'static\s+)?str\s*=\s*"[^"]*"/g;
 const SOME_PATTERN = /Some\s*\(([^)]*)\)/g;
 const QUOTED_IDENTIFIER = /"([A-Za-z_][A-Za-z0-9_]*)"/g;
+const DUPLICATE_CRATES = new WeakMap<RepositorySnapshot, DuplicateCrates>();
 
 interface LocatedBody {
   readonly body: string;
@@ -280,9 +282,11 @@ export function denyExceptions(snapshot: RepositorySnapshot): MetricValue {
   const offenders: Offender[] = [];
   let actual = 0;
   for (const match of text.matchAll(DENY_KEY_PATTERN)) {
-    const equals = text.indexOf("=", match.index);
-    const open = text.indexOf(OPENING_BRACKET, equals);
-    if (open === NOT_FOUND) {
+    let open = match.index + match[0].length;
+    while (open < text.length && /\s/.test(text.charAt(open))) {
+      open += 1;
+    }
+    if (text.charAt(open) !== OPENING_BRACKET) {
       continue;
     }
     const close = matchingDelimiter(
@@ -309,16 +313,48 @@ export interface DuplicateCrates {
   readonly extras: MetricValue;
 }
 
+function lineOffsets(text: string): number[] {
+  const offsets = [0];
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charAt(index) === NEWLINE) {
+      offsets.push(index + 1);
+    }
+  }
+  return offsets;
+}
+
+function lineNumberAt(offsets: readonly number[], index: number): number {
+  let low = 0;
+  let high = offsets.length - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / MIDPOINT_DIVISOR);
+    if ((offsets[middle] ?? 0) <= index) {
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return low;
+}
+
 /// Crate names resolved to more than one version in Cargo.lock.
 export function duplicateCrates(snapshot: RepositorySnapshot): DuplicateCrates {
+  const cached = DUPLICATE_CRATES.get(snapshot);
+  if (cached !== undefined) {
+    return cached;
+  }
   if (!snapshot.has(LOCKFILE)) {
     return { names: EMPTY, extras: EMPTY };
   }
   const text = snapshot.readText(LOCKFILE);
+  const offsets = lineOffsets(text);
   const starts = [...text.matchAll(/^\[\[package\]\]$/gm)].map(
     (match) => match.index,
   );
-  const versions = new Map<string, { values: Set<string>; line: number }>();
+  const versions = new Map<
+    string,
+    { values: Set<string>; nameOffset: number }
+  >();
   for (const [index, start] of starts.entries()) {
     const end = starts[index + 1] ?? text.length;
     const block = text.slice(start, end);
@@ -330,7 +366,7 @@ export function duplicateCrates(snapshot: RepositorySnapshot): DuplicateCrates {
     const key = name[1] ?? "";
     const entry = versions.get(key) ?? {
       values: new Set<string>(),
-      line: lineAt(text, start + name.index),
+      nameOffset: start + name.index,
     };
     entry.values.add(version[1] ?? "");
     versions.set(key, entry);
@@ -346,12 +382,14 @@ export function duplicateCrates(snapshot: RepositorySnapshot): DuplicateCrates {
     extras += entry.values.size - 1;
     offenders.push({
       path: LOCKFILE,
-      line: entry.line,
+      line: lineNumberAt(offsets, entry.nameOffset),
       detail: `${name} (${[...entry.values].sort(compareUtf16).join(", ")})`,
     });
   }
-  return {
+  const result = {
     names: { actual: names, offenders },
     extras: { actual: extras, offenders },
   };
+  DUPLICATE_CRATES.set(snapshot, result);
+  return result;
 }

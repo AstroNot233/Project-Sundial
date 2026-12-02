@@ -104,12 +104,15 @@ function loadBaseline(root: string): Baseline {
   return parseBaseline(text);
 }
 
-function validateBaseline(baseline: Baseline): void {
+function validateSchemaVersion(baseline: Baseline): void {
   if (baseline.schemaVersion !== SCHEMA_VERSION) {
     throw new Error(
       `${BASELINE_PATH}: schema_version is ${String(baseline.schemaVersion)}, expected ${String(SCHEMA_VERSION)}`,
     );
   }
+}
+
+function validateCounterVersion(baseline: Baseline): void {
   if (baseline.counterVersion !== COUNTER_VERSION) {
     throw new Error(
       `${BASELINE_PATH}: counter_version is ${String(baseline.counterVersion)}, expected ${String(COUNTER_VERSION)}; run \`pnpm ratchet:update\``,
@@ -144,7 +147,8 @@ function classify(
 
 function evaluate(snapshot: RepositorySnapshot): MetricResult[] {
   const baseline = loadBaseline(snapshot.root);
-  validateBaseline(baseline);
+  validateSchemaVersion(baseline);
+  validateCounterVersion(baseline);
   validateMetricKeys(baseline);
   const metrics = computeMetrics(snapshot);
   const rows: MetricResult[] = [];
@@ -309,7 +313,7 @@ function update(root: string, options: UpdateOptions): number {
   const path = join(root, BASELINE_PATH);
   const text = readFileSync(path, "utf8");
   const baseline = parseBaseline(text);
-  validateBaseline(baseline);
+  validateSchemaVersion(baseline);
   validateMetricKeys(baseline);
   const snapshot = new RepositorySnapshot(root);
   const metrics = computeMetrics(snapshot);

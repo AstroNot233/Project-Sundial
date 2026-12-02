@@ -14,7 +14,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { COVERAGE_METRICS, METRIC_DEFINITIONS } from "./ratchet-metrics.ts";
+import {
+  COUNTER_VERSION,
+  COVERAGE_METRICS,
+  METRIC_DEFINITIONS,
+} from "./ratchet-metrics.ts";
 
 const RATCHET = fileURLToPath(new URL("./ratchet.ts", import.meta.url));
 const FIXTURE_PREFIX = "ratchet-";
@@ -75,7 +79,7 @@ export function baselineTemplate(): string {
     "# Fixture ratchet baseline.",
     "# Keep this comment: update must preserve comments and key order.",
     "schema_version = 1",
-    "counter_version = 1",
+    `counter_version = ${String(COUNTER_VERSION)}`,
     'measured_at = "0000000000000000000000000000000000000000"',
     "",
     "# --- ceiling: must stay <= baseline ---",
