@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { MAX_LINES } from "./check-file-length.ts";
+
 import {
   baseFiles,
   createRepository,
@@ -371,13 +373,15 @@ void test("unsafe policy counts each path and function alternative", () => {
 });
 
 void test("tracked source below a target directory stays in the ratchet", () => {
+  const path = "apps/example/src/target/source.rs";
   const root = createRepository({
     ...baseFiles(),
-    "apps/example/src/target/mod.rs": "fn covered() { value.unwrap(); }\n",
+    [path]: "\n".repeat(MAX_LINES) + "fn covered() { value.unwrap(); }\n",
   });
   try {
     const metrics = computeMetrics(new RepositorySnapshot(root));
     assert.equal(metrics.get("prod_unwrap")?.actual, 1);
+    assert.deepEqual(metrics.get("files_over_500")?.offenders, [{ path }]);
   } finally {
     removeRepository(root);
   }

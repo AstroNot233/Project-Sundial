@@ -11,6 +11,7 @@ import { typeScriptMetric } from "./ratchet-typescript.ts";
 void test("TypeScript directives are measured only in comments", () => {
   const path = "scripts/sample.tsx";
   const ignore = "// @ts-ignore";
+  const ignoreWithSuffix = "// @ts-ignorefoo";
   const eslint = "const first = value; // eslint-disable-line fixture-rule";
   const expectError = "* @ts-expect-error */";
   const source = [
@@ -19,6 +20,9 @@ void test("TypeScript directives are measured only in comments", () => {
     'const template = `// @ts-expect-error`;',
     ignore,
     eslint,
+    "//// @ts-ignore",
+    ignoreWithSuffix,
+    "const suffix = value;",
     "/* Reason for the suppression.",
     expectError,
     "const second = value;",
@@ -26,14 +30,14 @@ void test("TypeScript directives are measured only in comments", () => {
   const root = createRepository({ ...baseFiles(), [path]: source.join("\n") });
   try {
     const snapshot = new RepositorySnapshot(root);
-    for (const [metric, text] of [
-      ["ts_ignore", ignore],
-      ["ts_eslint_disable", eslint],
-      ["ts_expect_error", expectError],
+    for (const [metric, commentLines] of [
+      ["ts_ignore", [ignore, ignoreWithSuffix]],
+      ["ts_eslint_disable", [eslint]],
+      ["ts_expect_error", [expectError]],
     ] as const) {
       assert.deepEqual(typeScriptMetric(metric)(snapshot), {
-        actual: 1,
-        offenders: [{ path, line: source.indexOf(text) + 1 }],
+        actual: commentLines.length,
+        offenders: commentLines.map((text) => ({ path, line: source.indexOf(text) + 1 })),
       });
     }
   } finally {

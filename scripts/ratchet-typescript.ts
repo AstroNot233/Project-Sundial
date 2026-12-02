@@ -10,7 +10,10 @@ const TS_FILE = /\.(?:[cm]?ts|tsx)$/;
 const JS_FILE = /\.(?:[cm]?js|jsx)$/;
 const ESLINT_DISABLE = /^\/[/*]\s*eslint-disable(?:-next-line|-line)?(?=\s|\*\/|$)/;
 const ESLINT_RULE_OVERRIDE = /^\/\*\s*eslint\s+\S/;
-const TS_DIRECTIVE = /^[/*]*\s*@ts-(expect-error|ignore)/;
+// TypeScript also accepts a directive name followed immediately by other text.
+const TS_LINE_DIRECTIVE = /^\/\/\/?\s*@ts-(expect-error|ignore)/;
+const TS_BLOCK_DIRECTIVE = /^[/*]*\s*@ts-(expect-error|ignore)/;
+const LAST_COMMENT_LINE = /[^\r\n\u2028\u2029]*$/;
 const TEST_FUNCTIONS = new Set(["test", "it"]);
 const TEST_MODIFIERS = new Set(["only", "skip", "todo"]);
 
@@ -81,11 +84,14 @@ function countDirective(
     addLocation(locations, "ts_eslint_disable", source, range.pos);
   }
   // TypeScript recognizes directives on the final line of a block comment.
-  const lastLine = comment.lastIndexOf("\n") + 1;
-  const directive = TS_DIRECTIVE.exec(comment.slice(lastLine));
+  const lastLine = LAST_COMMENT_LINE.exec(comment)?.[0] ?? comment;
+  const pattern = range.kind === ts.SyntaxKind.SingleLineCommentTrivia
+    ? TS_LINE_DIRECTIVE
+    : TS_BLOCK_DIRECTIVE;
+  const directive = pattern.exec(lastLine);
   if (directive !== null) {
     const metric = directive[1] === "ignore" ? "ts_ignore" : "ts_expect_error";
-    addLocation(locations, metric, source, range.pos + lastLine);
+    addLocation(locations, metric, source, range.end - lastLine.length);
   }
 }
 

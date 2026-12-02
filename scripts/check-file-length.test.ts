@@ -36,7 +36,11 @@ void test("recognises source files and skips data and generated paths", () => {
   assert.equal(isCodeFile("Cargo.toml"), false);
   assert.equal(isCodeFile("README.md"), false);
   assert.equal(isCodeFile("node_modules/pkg/index.js"), false);
-  assert.equal(isCodeFile("target/debug/build.rs"), false);
+  assert.equal(isCodeFile("target\\debug\\build.rs"), false);
+  assert.equal(isCodeFile("dist/bundle.js"), false);
+  assert.equal(isCodeFile("apps/example/src/target/source.rs"), true);
+  assert.equal(isCodeFile("apps/example/src/build_target/source.rs"), true);
+  assert.equal(isCodeFile("apps/example/src/dist/source.rs"), true);
 });
 
 void test("reports only files above the limit, longest first", () => {
