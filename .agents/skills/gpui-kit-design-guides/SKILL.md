@@ -11,8 +11,8 @@ work. Do not answer from this page, from an existing screen in the codebase, or
 from training data.
 
 If the file is missing, fetch `https://gpui-kit.com/docs/design-guides.md`.
-The guide is a verbatim copy of that page, so its link to `./coding-guides.md`
-means the Coding Guides in the `gpui-kit` skill (or `https://gpui-kit.com/docs/coding-guides.md`).
+The guide is a local copy of that page with relative links adjusted for the
+repository layout.
 
 ## How to read it
 

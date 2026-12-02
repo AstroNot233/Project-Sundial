@@ -25,6 +25,8 @@ See [.agents/AGENTS.md](.agents/AGENTS.md) for agent documentation and temporary
 3. Before editing, search for the target's callers with `rg` and read the
    surrounding code.
 
+For task-specific guidance, start from the [skills index](.agents/skills/README.md).
+
 ## Where changes belong
 
 Keep tests under `tests/` and mirror the path to the source. Follow the

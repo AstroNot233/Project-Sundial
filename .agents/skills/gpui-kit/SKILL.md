@@ -29,9 +29,9 @@ similar file in the codebase, or from training data.
 Read the Design Guides first when the change has a visible surface: code
 structure preserves product intent, it does not replace it. If the design
 skill is not installed, fetch `https://gpui-kit.com/docs/design-guides.md`.
-The coding guide is a verbatim copy of `https://gpui-kit.com/docs/coding-guides.md`,
-so its links to `./design-guides.md` and `./getting-started.md` mean the design
-skill and `https://gpui-kit.com/docs/getting-started.md`.
+The coding guide is a local copy of
+`https://gpui-kit.com/docs/coding-guides.md` with relative links adjusted for
+the repository layout.
 
 ### Coding Guides section map
 

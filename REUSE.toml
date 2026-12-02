@@ -144,3 +144,11 @@ SPDX-License-Identifier = "Apache-2.0"
 path = ".agents/skills/cargo-workflows/**"
 SPDX-FileCopyrightText = "2026 Nikita Pochaev"
 SPDX-License-Identifier = "BSD-3-Clause"
+
+# The turborepo skill comes from the owner's local library without a licence or
+# copyright-holder declaration. The repository owner approved its inclusion
+# under the repository licence in PR #85.
+[[annotations]]
+path = ".agents/skills/turborepo/**"
+SPDX-FileCopyrightText = "Copyright holder not stated"
+SPDX-License-Identifier = "GPL-3.0-only"
