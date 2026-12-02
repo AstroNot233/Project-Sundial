@@ -1,0 +1,132 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use axlauncher_storage::{
+    GameDir, GameLayout, ManagedFile, MinecraftStaging, is_real_directory, move_instance_folder,
+    write_atomic,
+};
+
+mod merge;
+
+/// A version directory prepared on the registered root's filesystem.
+pub struct StagedInstance {
+    game: GameDir,
+    staging: MinecraftStaging,
+    name: String,
+}
+
+impl StagedInstance {
+    /// The install lock stays held by the caller through staging and publication.
+    pub fn new(game: GameDir, name: &str) -> io::Result<Self> {
+        if !axlauncher_domain::is_version_id(name) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Enter a valid instance folder name.",
+            ));
+        }
+        check_writable_tree(&game)?;
+        require_vacant(&game.versions().join(name))?;
+        let staging = MinecraftStaging::new(game.root(), name)?;
+        Ok(Self {
+            game,
+            staging,
+            name: name.to_owned(),
+        })
+    }
+
+    pub fn staging(&self) -> &Path {
+        self.staging.path()
+    }
+
+    pub fn directory(&self) -> PathBuf {
+        ManagedFile::MinecraftStagedFolder(&self.name).path(self.staging())
+    }
+
+    /// The completed instance becomes discoverable with one no-replace move.
+    pub fn publish(self, base: &str) -> io::Result<PathBuf> {
+        check_writable_tree(&self.game)?;
+        let destination = self.game.versions().join(&self.name);
+        require_vacant(&destination)?;
+        self.write_document(base)?;
+        fs::create_dir_all(self.game.versions())?;
+        move_instance_folder(&self.directory(), &destination)?;
+        Ok(destination)
+    }
+
+    fn write_document(&self, base: &str) -> io::Result<()> {
+        let files = self.staging();
+        let jar = ManagedFile::MinecraftStagedClient(&self.name).path(files);
+        if !jar.symlink_metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The staged client is not a regular JAR file.",
+            ));
+        }
+        let vanilla = fs::read(ManagedFile::MinecraftVanillaInput.path(files))?;
+        let loader = optional_read(&ManagedFile::MinecraftLoaderInput.path(files))?;
+        let document = merge::version_document(&vanilla, loader.as_deref(), &self.name, base)
+            .map_err(io::Error::other)?;
+        write_atomic(
+            &ManagedFile::MinecraftStagedVersion(&self.name).path(files),
+            &document,
+        )
+    }
+}
+
+pub(crate) fn check_writable_tree(game: &GameDir) -> io::Result<()> {
+    if !matches!(game.layout(), GameLayout::Minecraft { .. })
+        || !is_real_directory(&game.root().symlink_metadata()?)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "A real Minecraft root directory is required.",
+        ));
+    }
+    let staging = ManagedFile::MinecraftStaging.path(game.root());
+    let private = staging.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    for path in [
+        private,
+        staging.as_path(),
+        game.versions(),
+        game.assets(),
+        game.libraries(),
+    ] {
+        match path.symlink_metadata() {
+            Ok(metadata) if is_real_directory(&metadata) => (),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} is not a regular directory.", path.display()),
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn optional_read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => result.map(Some),
+    }
+}
+
+fn require_vacant(path: &Path) -> io::Result<()> {
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists.", path.display()),
+        )),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/minecraft/instances/src/publication.rs"]
+mod tests;

@@ -59,6 +59,12 @@ pub enum ManagedFile<'name> {
     MinecraftInstallLock,
     MinecraftLocks,
     MinecraftStaging,
+    MinecraftStagedFolder(&'name str),
+    MinecraftStagedVersion(&'name str),
+    MinecraftStagedClient(&'name str),
+    MinecraftStagedInputs,
+    MinecraftVanillaInput,
+    MinecraftLoaderInput,
     MinecraftInstanceSettings,
     MinecraftProcessorIncomplete,
     MinecraftContentCache,
@@ -88,7 +94,17 @@ impl ManagedFile<'_> {
             Self::InstanceRuntime => directory.join(".axl-runtime"),
             Self::MinecraftInstallLock => minecraft::private_path(directory, "install.lock"),
             Self::MinecraftLocks => minecraft::locks(directory),
-            Self::MinecraftStaging => minecraft::private_path(directory, "staging"),
+            Self::MinecraftStaging => minecraft::staging(directory),
+            Self::MinecraftStagedFolder(name) => minecraft::staged_folder(directory, name),
+            Self::MinecraftStagedVersion(name) => {
+                minecraft::staged_folder(directory, name).join(format!("{name}.json"))
+            }
+            Self::MinecraftStagedClient(name) => {
+                minecraft::staged_folder(directory, name).join(format!("{name}.jar"))
+            }
+            Self::MinecraftStagedInputs => minecraft::inputs(directory),
+            Self::MinecraftVanillaInput => minecraft::inputs(directory).join("vanilla.json"),
+            Self::MinecraftLoaderInput => minecraft::inputs(directory).join("loader.json"),
             Self::MinecraftInstanceSettings => minecraft::private_path(directory, "instance.json"),
             Self::MinecraftProcessorIncomplete => {
                 minecraft::private_path(directory, "processors-incomplete")

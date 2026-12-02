@@ -3,8 +3,22 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use crate::instance_paths::STAGED_INSTANCE;
+
 pub(crate) const AXOLOTL_DIRECTORY: &str = ".axolotl";
 pub(crate) const NATIVE_ARCHIVE_CACHE: &str = "minecraft-natives";
+
+pub(super) fn staging(root: &Path) -> PathBuf {
+    private_path(root, "staging")
+}
+
+pub(super) fn staged_folder(staging: &Path, name: &str) -> PathBuf {
+    staging.join(STAGED_INSTANCE).join(name)
+}
+
+pub(super) fn inputs(staging: &Path) -> PathBuf {
+    staging.join("inputs")
+}
 
 pub(super) fn private_path(directory: &Path, name: &str) -> PathBuf {
     directory.join(AXOLOTL_DIRECTORY).join(name)
