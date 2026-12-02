@@ -35,7 +35,7 @@ use super::{
 
 mod actions;
 mod discovery;
-pub(super) use discovery::InstancesState;
+pub(super) use discovery::{DirectoryCheck, DirectoryUpdate, InstancesState};
 mod changes;
 mod content_index;
 pub(super) use content_index::{

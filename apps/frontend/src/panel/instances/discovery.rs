@@ -4,20 +4,50 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_core::desktop::instance_model::{
-    Instance, InstanceDiscovery, InstanceId, InstanceRoot, discover_root,
+    Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceId, InstanceRoot, discover_root,
 };
 use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_ui::Task;
 
 pub(in crate::panel) struct InstancesState {
     roots: Vec<(InstanceRoot, InstanceDiscovery)>,
     selected: Option<PathBuf>,
+    directory_check: Option<Task<()>>,
+    directory_check_pending: bool,
 }
 
 impl InstancesState {
+    pub(in crate::panel) fn begin_directory_check(
+        &mut self,
+        start: impl FnOnce(DirectoryCheck) -> Task<()>,
+    ) {
+        if self.directory_check.is_some() {
+            self.directory_check_pending = true;
+            return;
+        }
+        let roots = self
+            .roots
+            .iter()
+            .map(|(root, discovery)| (root.clone(), discovery.directory_snapshot().clone()))
+            .collect();
+        self.directory_check = Some(start(DirectoryCheck(roots)));
+    }
+
+    pub(in crate::panel) fn finish_directory_check(
+        &mut self,
+        updates: Vec<DirectoryUpdate>,
+    ) -> (bool, bool) {
+        self.directory_check = None;
+        let changed = self.apply_directory_updates(updates);
+        (changed, std::mem::take(&mut self.directory_check_pending))
+    }
+
     pub(in crate::panel) fn new(roots: Vec<(InstanceRoot, InstanceDiscovery)>) -> Self {
         let mut state = Self {
             roots,
             selected: None,
+            directory_check: None,
+            directory_check_pending: false,
         };
         state.restore(None);
         state
@@ -28,6 +58,8 @@ impl InstancesState {
         roots: Vec<(InstanceRoot, InstanceDiscovery)>,
         preserve_selection: bool,
     ) {
+        self.directory_check = None;
+        self.directory_check_pending = false;
         let previous = self
             .selected()
             .filter(|_| preserve_selection)
@@ -60,16 +92,9 @@ impl InstancesState {
         if current.map(|paths| paths.path(DataPath::Workspace)) != Some(workspace) {
             return false;
         }
-        let Some(entry) = self
-            .roots
+        self.roots
             .iter_mut()
-            .flat_map(|(_, snapshot)| &mut snapshot.instances)
-            .find(|entry| entry.location().directory() == directory)
-        else {
-            return false;
-        };
-        entry.refresh_profile();
-        true
+            .any(|(_, snapshot)| snapshot.refresh_installed_profile(directory))
     }
 
     pub(super) fn entries(&self) -> impl Iterator<Item = &Instance> {
@@ -124,5 +149,61 @@ impl InstancesState {
             return Some(first);
         }
         self.find(directory).filter(|entry| entry.id() == id)
+    }
+}
+
+pub(in crate::panel) struct DirectoryCheck(Vec<(InstanceRoot, InstanceDirectorySnapshot)>);
+
+impl DirectoryCheck {
+    pub(in crate::panel) fn run(self, paths: &DataDir) -> Vec<DirectoryUpdate> {
+        self.0
+            .into_iter()
+            .filter_map(|(root, previous)| {
+                let discovery = previous.discover_if_changed(paths, &root)?;
+                Some(DirectoryUpdate {
+                    root,
+                    previous,
+                    discovery,
+                })
+            })
+            .collect()
+    }
+}
+
+pub(in crate::panel) struct DirectoryUpdate {
+    root: InstanceRoot,
+    previous: InstanceDirectorySnapshot,
+    discovery: InstanceDiscovery,
+}
+
+impl InstancesState {
+    fn apply_directory_updates(&mut self, updates: Vec<DirectoryUpdate>) -> bool {
+        if updates.is_empty() {
+            return false;
+        }
+        let previous = self
+            .selected()
+            .map(|entry| (entry.id(), entry.location().directory().to_path_buf()));
+        let mut changed = false;
+        for update in updates {
+            changed |= self.apply_directory_update(update);
+        }
+        if changed {
+            self.restore(previous);
+        }
+        changed
+    }
+
+    fn apply_directory_update(&mut self, update: DirectoryUpdate) -> bool {
+        let Some((_, snapshot)) = self
+            .roots
+            .iter_mut()
+            .find(|(root, _)| *root == update.root)
+            .filter(|(_, snapshot)| snapshot.directory_snapshot().same_scan(&update.previous))
+        else {
+            return false;
+        };
+        *snapshot = update.discovery;
+        true
     }
 }

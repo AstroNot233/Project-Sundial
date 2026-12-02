@@ -13,15 +13,19 @@ use axlauncher_core::event::{
 };
 use axlauncher_core::state::profile::{self, Game};
 use axlauncher_core::storage::{DataDir, DataPath};
-use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
-use gpui::TestAppContext;
+use axlauncher_ui::{AnyWindowHandle, AppContext, Entity, Palette, WindowOptions, kit};
+use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::{Startup, load_at};
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
-fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<RootView> {
+fn desktop_window(
+    cx: &TestAppContext,
+    data: DataDir,
+    events: DesktopEvents,
+) -> (AnyWindowHandle, Entity<RootView>) {
     let loaded = load_at(data.clone());
     let startup = Startup {
         palette: Palette::Dark,
@@ -35,8 +39,42 @@ fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<
             cx.new(|cx| RootView::new(startup, window, cx))
         })
         .unwrap()
-        .1
     })
+}
+
+fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<RootView> {
+    desktop_window(cx, data, events).1
+}
+
+#[test]
+fn entering_instances_and_reactivating_the_window_discover_external_profiles() {
+    use crate::panel::shell::Page;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(fixture.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles).to_path_buf();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let cx = TestAppContext::single();
+    let (window, view) = desktop_window(&cx, data, lifecycle.events());
+    let mut visual = VisualTestContext::from_window(window, &cx);
+    visual.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let first = profile::create(&profiles, "External", Game::new("1.20.1")).unwrap();
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.instances.find(&first).is_none());
+            view.navigate(Page::Instances, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_selection(&cx, &view, Some(&first));
+    visual.deactivate_window();
+    let second = profile::create(&profiles, "Added while inactive", Game::new("1.20.1")).unwrap();
+    visual.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(cx.read(|cx| view.read(cx).instances.find(&second).is_some()));
+    assert_selection(&cx, &view, Some(&first));
+    cx.quit();
 }
 
 struct RetryRemoval;

@@ -3,18 +3,22 @@
 
 //! The navigation sidebar and scrollable page layout.
 
+use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
     GroupBox, Icon, IconName, IntoElement, Label, Render, ScrollableElement, Sidebar, SidebarMenu,
-    Sizable, StyledExt, Window, div, h_flex, v_flex,
+    Sizable, StyledExt, Task, Window, div, h_flex, v_flex,
 };
 
 use crate::i18n::tr;
 
 use crate::installations::Installation;
 
-use super::RootView;
+use super::{
+    RootView,
+    instances::{DirectoryCheck, DirectoryUpdate},
+};
 
 const MAX_VISIBLE_INSTALLATIONS: usize = 8;
 
@@ -141,11 +145,66 @@ impl RootView {
     }
 
     pub(super) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if page == Page::Instances && self.page != page {
+            self.check_instance_directories(cx);
+        }
         self.page = page;
         if page == Page::Debug {
             self.sync_content_index(window, cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn observe_instance_window(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        cx.observe_window_activation(window, Self::instance_window_activation)
+            .detach();
+    }
+
+    fn instance_window_activation(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.page == Page::Instances && window.is_window_active() {
+            self.check_instance_directories(cx);
+        }
+    }
+
+    fn check_instance_directories(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        self.instances
+            .begin_directory_check(|check| Self::run_directory_check(check, paths, cx));
+    }
+
+    fn run_directory_check(
+        check: DirectoryCheck,
+        paths: DataDir,
+        cx: &Context<'_, Self>,
+    ) -> Task<()> {
+        let work = cx.background_spawn(async move { check.run(&paths) });
+        cx.spawn(async move |view, cx| {
+            let updates = work.await;
+            view.update(cx, |view, cx| view.finish_directory_check(updates, cx))
+                .unwrap_or_else(
+                    |error| tracing::debug!(%error, "Instance directory check outlived the view"),
+                );
+        })
+    }
+
+    fn finish_directory_check(
+        &mut self,
+        updates: Vec<DirectoryUpdate>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let previous = self.selected_instance_id();
+        let (changed, pending) = self.instances.finish_directory_check(updates);
+        if changed {
+            self.record_loaded_selection(previous);
+            self.invalidate_inspection();
+            self.defer_content_index(cx);
+            cx.notify();
+        }
+        if pending && self.page == Page::Instances {
+            self.check_instance_directories(cx);
+        }
     }
 
     fn render_header(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {

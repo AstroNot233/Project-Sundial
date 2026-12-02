@@ -135,6 +135,7 @@ impl RootView {
         };
 
         view.initialize_events(cx);
+        view.observe_instance_window(window, cx);
         view
     }
 
