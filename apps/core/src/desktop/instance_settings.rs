@@ -16,7 +16,7 @@ use axlauncher_state::{self as state, SettingsError};
 use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::instance_settings::{self, Edit, InvalidEdit, Reply, ValidatedEdit};
 
-use super::instance_model::{Instance, InstanceId};
+use super::instance_model::{Instance, InstanceId, InstanceKey};
 use super::on_worker;
 use super::{
     events::DesktopEvents,
@@ -26,6 +26,8 @@ use super::{
 pub use axlauncher_worker::Cancellation as EditCancellation;
 pub use axlauncher_worker::instance_settings::{GlobalHeap, InstanceHeap};
 
+mod native;
+
 /// The instance viewed by the caller, including its stable identity and edit baselines.
 pub struct InstanceTarget {
     directory: PathBuf,
@@ -34,15 +36,26 @@ pub struct InstanceTarget {
     name: String,
     data_root: PathBuf,
     profile_root: PathBuf,
+    native: Option<native::Target>,
 }
 
 impl InstanceTarget {
     pub fn from_instance(entry: &Instance, data: &DataDir) -> Option<Self> {
-        Some(Self::for_profile(
-            entry.location().directory(),
-            entry.profile()?,
-            data,
-        ))
+        let location = entry.location();
+        if let Some(profile) = entry.profile() {
+            return Some(Self::for_profile(location.directory(), profile, data));
+        }
+        let root = location.minecraft_root_id()?;
+        let folder = entry.name().to_owned();
+        Some(Self {
+            directory: location.directory().to_owned(),
+            id: folder.clone(),
+            heap: entry.game().and_then(|game| game.memory()),
+            name: entry.name().to_owned(),
+            data_root: data.path(DataPath::Root).to_owned(),
+            profile_root: data.path(DataPath::Profiles).to_owned(),
+            native: Some(native::Target::new(root, location.tree().clone(), folder)),
+        })
     }
 
     pub fn new(entry: &DiscoveredProfile, data: &DataDir) -> Self {
@@ -57,6 +70,7 @@ impl InstanceTarget {
             name: profile.instance.name.clone(),
             data_root: data.path(DataPath::Root).to_owned(),
             profile_root: data.path(DataPath::Profiles).to_owned(),
+            native: None,
         }
     }
 
@@ -68,19 +82,88 @@ impl InstanceTarget {
         &self.id
     }
 
+    pub fn is_minecraft(&self) -> bool {
+        self.native.is_some()
+    }
+
+    pub fn matches(&self, entry: &Instance) -> bool {
+        self.directory == entry.location().directory() && self.event_id() == entry.id()
+    }
+
     fn event_id(&self) -> InstanceId {
+        if let Some(native) = &self.native {
+            return native.event_id();
+        }
         InstanceId::from_profile(self.id()).expect("validated profile UUID")
     }
 
     fn check_scope(&self, data: &DataDir) -> Result<(), EditError> {
-        if self.data_root != data.path(DataPath::Root)
-            || self.profile_root != data.path(DataPath::Profiles)
+        if self.data_root != data.path(DataPath::Root) {
+            return Err(EditError::ChangedScope);
+        }
+        if let Some(native) = &self.native {
+            return native.check_scope(data);
+        }
+        if self.profile_root != data.path(DataPath::Profiles)
             || self.directory.parent() != Some(&self.profile_root)
             || self.directory.file_name().is_none()
         {
             return Err(EditError::ChangedScope);
         }
         Ok(())
+    }
+
+    fn commit_heap(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+        memory: Option<MaximumHeap>,
+        cancel: &EditCancellation,
+    ) -> Result<Option<MaximumHeap>, EditError> {
+        if let Some(native) = &self.native {
+            return native.set_heap(data, events, self.heap, memory, cancel);
+        }
+        let instances = DesktopInstances::new(data.clone(), events);
+        commit_heap(&instances, self, memory, cancel)
+    }
+
+    pub fn rename_minecraft(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+        name: &str,
+        cancel: &EditCancellation,
+    ) -> Result<PathBuf, EditError> {
+        let native = self.native.as_ref().ok_or(EditError::ChangedScope)?;
+        let name = checked_name(data, self, name, cancel)?;
+        native.rename(data, events, &name, cancel)
+    }
+
+    pub fn set_isolation(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+        isolated: bool,
+    ) -> Result<(), EditError> {
+        let native = self.native.as_ref().ok_or(EditError::ChangedScope)?;
+        self.check_scope(data)?;
+        native.set_isolation(data, events, isolated)
+    }
+
+    pub fn delete(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+    ) -> Result<axlauncher_storage::FolderRemoval, String> {
+        self.check_scope(data).map_err(|error| error.to_string())?;
+        if let Some(native) = &self.native {
+            return native
+                .remove(data, events)
+                .map_err(|error| error.to_string());
+        }
+        DesktopInstances::new(data.clone(), events)
+            .delete(self.directory(), self.id())
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -94,6 +177,9 @@ pub enum EditError {
     Admission(ReserveError),
     Settings(SettingsError),
     Instance(ProfileUpdateError),
+    Native(std::io::Error),
+    Java(state::javas::JavasError),
+    Cancelled,
 }
 
 impl fmt::Display for EditError {
@@ -114,6 +200,9 @@ impl fmt::Display for EditError {
             Self::Admission(error) => error.fmt(formatter),
             Self::ContentBusy(error) => error.fmt(formatter),
             Self::Instance(error) => error.fmt(formatter),
+            Self::Native(error) => error.fmt(formatter),
+            Self::Java(error) => error.fmt(formatter),
+            Self::Cancelled => write!(formatter, "The settings edit was cancelled."),
         }
     }
 }
@@ -151,8 +240,7 @@ pub fn set_instance_heap(
     let ValidatedEdit::InstanceHeap(memory) = checked(data, &edit, cancel)? else {
         return Err(different_edit());
     };
-    let instances = DesktopInstances::new(data.clone(), events);
-    commit_heap(&instances, instance, memory, cancel)
+    instance.commit_heap(data, events, memory, cancel)
 }
 
 fn commit_heap(
@@ -190,6 +278,9 @@ pub fn rename(
     name: &str,
     cancel: &EditCancellation,
 ) -> Result<Profile, EditError> {
+    if instance.is_minecraft() {
+        return Err(EditError::ChangedScope);
+    }
     let name = checked_name(data, instance, name, cancel)?;
     let instances = DesktopInstances::new(data.clone(), events);
     commit_name(&instances, instance, &name, cancel)
@@ -233,6 +324,9 @@ pub fn rename_with_folder(
     folder: &ProfileFolderName,
     cancel: &EditCancellation,
 ) -> Result<PathBuf, EditError> {
+    if instance.is_minecraft() {
+        return Err(EditError::ChangedScope);
+    }
     let name = checked_name(data, instance, name, cancel)?;
     let _released = events
         .release_content(instance.directory())

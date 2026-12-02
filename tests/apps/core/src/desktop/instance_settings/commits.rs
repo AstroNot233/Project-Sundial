@@ -137,6 +137,71 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
     );
 }
 
+#[test]
+fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
+    use crate::desktop::instance_model::{
+        InstanceRoot, discover_root, registrations::RootSettings,
+    };
+    use axlauncher_storage::{GameDir, GameLayout, VersionPath};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
+    let directory = temp.path().join("minecraft");
+    std::fs::create_dir(&directory).unwrap();
+    let settings = RootSettings::new(&data).register(&directory).unwrap();
+    let root = settings.minecraft_roots().next().unwrap().clone();
+    let game = GameDir::new(
+        root.path(),
+        GameLayout::Minecraft {
+            launcher_cache: data.path(DataPath::Cache).to_owned(),
+        },
+    );
+    std::fs::create_dir_all(game.versions().join("Original")).unwrap();
+    std::fs::write(
+        game.version_path("Original", VersionPath::Document),
+        br#"{"id":"Original"}"#,
+    )
+    .unwrap();
+    let saved_root = data.path(DataPath::Root);
+    let java_path = temp.path().join("java");
+    state::javas::update(saved_root, |saved| {
+        saved.set_minecraft_preference(root.id(), "Original", Some(java_path.clone()))
+    })
+    .unwrap();
+    let registered = InstanceRoot::Minecraft(root.clone());
+    let entry = discover_root(&data, &registered).instances.remove(0);
+    let target = InstanceTarget::from_instance(&entry, &data).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let (sender, updates) = mpsc::channel();
+    let _observation = events
+        .register(
+            registered.scope(&data, &events),
+            Registration::post_hook(
+                CallbackOptions::new("minecraft-rename-test", 0, DEADLINE),
+                Commits(sender),
+            ),
+        )
+        .unwrap();
+    target.check_scope(&data).unwrap();
+    let renamed = target
+        .native
+        .as_ref()
+        .unwrap()
+        .rename(&data, &events, "New name", &EditCancellation::default())
+        .unwrap();
+    let commit = updates.recv_timeout(DEADLINE).unwrap();
+    let entry = discover_root(&data, &registered).instances.remove(0);
+    assert_eq!(renamed, entry.location().directory());
+    assert_eq!(commit.instance(), Some(entry.id()));
+    let java = state::javas::load(saved_root).unwrap();
+    assert_eq!(java.minecraft_preference(root.id(), "Original"), None);
+    assert_eq!(
+        java.minecraft_preference(root.id(), "New name"),
+        Some(java_path.as_path())
+    );
+}
+
 fn concurrent_rename(
     instances: &DesktopInstances,
     data: &DataDir,

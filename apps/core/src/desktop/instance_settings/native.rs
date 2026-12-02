@@ -1,0 +1,198 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{io, path::PathBuf};
+
+use axlauncher_minecraft_instances::{FolderEdits, SettingChange};
+use axlauncher_storage::{FolderRemoval, GameDir};
+use uuid::Uuid;
+
+use super::*;
+
+pub(super) struct Target {
+    root: Uuid,
+    game: GameDir,
+    folder: String,
+}
+
+impl Target {
+    pub(super) fn new(root: Uuid, game: GameDir, folder: String) -> Self {
+        Self { root, game, folder }
+    }
+
+    fn id(&self, folder: &str) -> InstanceId {
+        InstanceKey::Minecraft {
+            root: self.root,
+            folder: folder.to_owned(),
+        }
+        .id()
+    }
+
+    pub(super) fn event_id(&self) -> InstanceId {
+        self.id(&self.folder)
+    }
+
+    fn directory(&self) -> PathBuf {
+        self.game.versions().join(&self.folder)
+    }
+
+    pub(super) fn check_scope(&self, data: &DataDir) -> Result<(), EditError> {
+        let saved = state::load_settings(data.path(DataPath::Root)).map_err(EditError::Settings)?;
+        if saved
+            .data
+            .minecraft_roots()
+            .any(|root| root.id() == self.root && root.path() == self.game.root())
+        {
+            return Ok(());
+        }
+        Err(EditError::ChangedScope)
+    }
+
+    pub(super) fn set_heap(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+        expected: Option<MaximumHeap>,
+        memory: Option<MaximumHeap>,
+        cancel: &EditCancellation,
+    ) -> Result<Option<MaximumHeap>, EditError> {
+        let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
+        let commits = instances
+            .begin_change(CommitSelection::Preserve)
+            .map_err(EditError::Admission)?;
+        let edits = self.edits()?;
+        if !cancel.begin_commit() {
+            return Err(EditError::Cancelled);
+        }
+        edits
+            .configure(SettingChange::Heap {
+                expected,
+                value: memory,
+            })
+            .map_err(EditError::Native)?;
+        if memory != expected {
+            commits.publish(Some(self.event_id()), InstanceChange::HeapChanged(memory));
+        }
+        Ok(memory)
+    }
+
+    pub(super) fn set_isolation(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+        isolated: bool,
+    ) -> Result<(), EditError> {
+        let _released = events
+            .release_content(&self.directory())
+            .map_err(EditError::ContentBusy)?;
+        let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
+        let commits = instances
+            .begin_change(CommitSelection::Preserve)
+            .map_err(EditError::Admission)?;
+        let edits = self.edits()?;
+        edits
+            .configure(SettingChange::Isolation(isolated))
+            .map_err(EditError::Native)?;
+        commits.publish(
+            Some(self.event_id()),
+            InstanceChange::IsolationChanged(isolated),
+        );
+        Ok(())
+    }
+
+    pub(super) fn rename(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+        name: &str,
+        cancel: &EditCancellation,
+    ) -> Result<PathBuf, EditError> {
+        let _released = events
+            .release_content(&self.directory())
+            .map_err(EditError::ContentBusy)?;
+        let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
+        let commits = instances
+            .begin_change(CommitSelection::MayChange)
+            .map_err(EditError::Admission)?;
+        let edits = self.edits()?;
+        if !cancel.begin_commit() {
+            return Err(EditError::Cancelled);
+        }
+        if name == self.folder {
+            return Ok(self.directory());
+        }
+        let destination = self.rename_with_preference(data, &self.folder, &edits, name)?;
+        commits.publish(
+            Some(self.id(name)),
+            InstanceChange::Renamed {
+                display_name_changed: true,
+                folder: Some(InstanceFolderMove::new(&self.directory(), &destination)),
+            },
+        );
+        Ok(destination)
+    }
+
+    fn rename_with_preference(
+        &self,
+        data: &DataDir,
+        from: &str,
+        edits: &FolderEdits<'_>,
+        to: &str,
+    ) -> Result<PathBuf, EditError> {
+        let root = data.path(DataPath::Root);
+        let saved = state::javas::load(root).map_err(EditError::Java)?;
+        if saved.minecraft_preference(self.root, from).is_none()
+            && saved.minecraft_preference(self.root, to).is_none()
+        {
+            return edits.rename(to).map_err(EditError::Native);
+        }
+        let (previous, replaced) = state::javas::update(root, |saved| {
+            let previous = saved
+                .minecraft_preference(self.root, from)
+                .map(Path::to_owned);
+            let replaced = saved
+                .minecraft_preference(self.root, to)
+                .map(Path::to_owned);
+            saved.set_minecraft_preference(self.root, to, previous.clone());
+            saved.set_minecraft_preference(self.root, from, None);
+            (previous, replaced)
+        })
+        .map_err(EditError::Java)?;
+        match edits.rename(to) {
+            Ok(destination) => Ok(destination),
+            Err(error) => {
+                let restored = state::javas::update(root, |saved| {
+                    saved.set_minecraft_preference(self.root, from, previous);
+                    saved.set_minecraft_preference(self.root, to, replaced);
+                });
+                Err(EditError::Native(match restored {
+                    Ok(()) => error,
+                    Err(rollback) => io::Error::other(format!(
+                        "{error} Could not restore the Java preference: {rollback}"
+                    )),
+                }))
+            }
+        }
+    }
+
+    pub(super) fn remove(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+    ) -> Result<FolderRemoval, EditError> {
+        let _released = events
+            .release_content(&self.directory())
+            .map_err(EditError::ContentBusy)?;
+        let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
+        let commits = instances
+            .begin_change(CommitSelection::MayChange)
+            .map_err(EditError::Admission)?;
+        let removed = self.edits()?.remove().map_err(EditError::Native)?;
+        commits.publish(Some(self.event_id()), InstanceChange::Removed(removed));
+        Ok(removed)
+    }
+
+    fn edits(&self) -> Result<FolderEdits<'_>, EditError> {
+        FolderEdits::new(&self.game, &self.folder).map_err(EditError::Native)
+    }
+}

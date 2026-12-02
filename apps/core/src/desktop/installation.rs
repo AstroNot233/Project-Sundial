@@ -25,6 +25,7 @@ use super::{
     sources::DownloadOptions,
 };
 
+pub mod catalog;
 mod observe;
 
 pub use axlauncher_worker::Cancellation as InstallCancellation;

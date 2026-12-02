@@ -98,6 +98,7 @@ pub fn check_writable_tree(game: &GameDir) -> io::Result<()> {
     for path in [
         private,
         staging.as_path(),
+        &ManagedFile::MinecraftLocks.path(game.root()),
         game.versions(),
         game.assets(),
         game.libraries(),

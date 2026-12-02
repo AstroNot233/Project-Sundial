@@ -5,8 +5,9 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use axlauncher_core::desktop::{instance_model::Instance, instances::DesktopInstances};
+use axlauncher_core::desktop::{instance_model::Instance, instance_settings::InstanceTarget};
 use axlauncher_core::state::profile;
 use axlauncher_core::storage::{DataDir, DataPath, FolderRemoval};
 use axlauncher_ui::prelude::*;
@@ -21,11 +22,70 @@ use super::{InstanceOperation, RootView};
 struct InstanceFolder {
     paths: DataDir,
     directory: PathBuf,
-    id: String,
+    target: Arc<InstanceTarget>,
     name: String,
 }
 
 impl RootView {
+    pub(super) fn instance_isolation_button(
+        &self,
+        entry: &Instance,
+        cx: &Context<'_, Self>,
+    ) -> Option<Button> {
+        let location = entry.location();
+        let isolated = location.minecraft_isolated()?;
+        let paths = self.paths.clone()?;
+        let target = Arc::new(InstanceTarget::from_instance(entry, &paths)?);
+        let directory = location.directory();
+        Some(
+            Button::new(ElementId::Name(
+                format!("isolation:{}", directory.display()).into(),
+            ))
+            .small()
+            .label(if isolated {
+                "Use Shared Game Folder"
+            } else {
+                "Use Instance Game Folder"
+            })
+            .disabled(self.instance_files_busy(directory))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.change_isolation(paths.clone(), Arc::clone(&target), !isolated, window, cx);
+            })),
+        )
+    }
+
+    fn change_isolation(
+        &mut self,
+        paths: DataDir,
+        target: Arc<InstanceTarget>,
+        isolated: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let directory = target.directory().to_owned();
+        if self.instance_files_busy(&directory) {
+            return;
+        }
+        self.instance_operations
+            .begin(directory.clone(), InstanceOperation::Isolation);
+        let events = self.events.clone();
+        let task =
+            cx.background_spawn(async move { target.set_isolation(&paths, &events, isolated) });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = task.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.instance_operations
+                    .finish(&directory, InstanceOperation::Isolation);
+                if let Err(error) = result {
+                    window.push_notification(Notification::error(error.to_string()), cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(super) fn instance_folder_buttons(
         &self,
         entry: &Instance,
@@ -49,23 +109,20 @@ impl RootView {
         .on_click(cx.listener(move |view, _, window, cx| {
             view.open_instance_folder(&open_directory, window, cx);
         }));
-        let mut buttons = vec![open];
-        if entry.profile().is_some() {
-            buttons.push(
-                Button::new(ElementId::Name(
-                    format!("delete:{}", directory.display()).into(),
-                ))
-                .small()
-                .ghost()
-                .label(if deleting { "Deleting…" } else { "Delete…" })
-                .accessibility_label(format!("Delete {name}"))
-                .disabled(self.instance_files_busy(directory))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.confirm_instance_deletion(&delete_directory, window, cx);
-                })),
-            );
-        }
-        buttons
+        vec![
+            open,
+            Button::new(ElementId::Name(
+                format!("delete:{}", directory.display()).into(),
+            ))
+            .small()
+            .ghost()
+            .label(if deleting { "Deleting…" } else { "Delete…" })
+            .accessibility_label(format!("Delete {name}"))
+            .disabled(self.instance_files_busy(directory))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.confirm_instance_deletion(&delete_directory, window, cx);
+            })),
+        ]
     }
 
     pub(super) fn instance_files_busy(&self, directory: &Path) -> bool {
@@ -80,10 +137,11 @@ impl RootView {
 
     fn instance_folder(&self, directory: &Path) -> Option<InstanceFolder> {
         let entry = self.instances.find(directory)?;
+        let paths = self.paths.clone()?;
         Some(InstanceFolder {
-            paths: self.paths.clone()?,
+            target: Arc::new(InstanceTarget::from_instance(entry, &paths)?),
+            paths,
             directory: entry.location().directory().to_path_buf(),
-            id: entry.profile()?.id().to_owned(),
             name: entry.name().to_owned(),
         })
     }
@@ -101,8 +159,10 @@ impl RootView {
         let directory = entry.location().directory().to_path_buf();
         let task = cx.background_spawn(async move {
             match folder {
-                Some(folder) => profile::open_folder(&folder.paths, &folder.directory, &folder.id),
-                None => axlauncher_core::storage::open_folder(&directory),
+                Some(folder) if !folder.target.is_minecraft() => {
+                    profile::open_folder(&folder.paths, &folder.directory, folder.target.id())
+                }
+                _ => axlauncher_core::storage::open_folder(&directory),
             }
         });
         cx.spawn_in(window, async move |_, cx| {
@@ -140,11 +200,7 @@ impl RootView {
                 .on_click(move |_, window, cx| Self::submit_deletion(&view, &target, window, cx));
             dialog
                 .title(format!("Delete “{}”?", folder.name))
-                .description(concat!(
-                    "The instance folder and all its files will go to the recycle bin, ",
-                    "or be permanently deleted if the recycle bin is unavailable. ",
-                    "Restoring it from the recycle bin gives its folder a temporary name."
-                ))
+                .description(deletion_description(folder.target.is_minecraft()))
                 // Enter on the dialog itself must not commit a destructive action.
                 .on_ok(|_, _, _| false)
                 .footer(DialogFooter::new().child(cancel).child(delete))
@@ -173,12 +229,9 @@ impl RootView {
             .paths
             .as_ref()
             .map(|paths| paths.path(DataPath::Profiles));
-        let current_id = self
-            .instances
-            .find(&folder.directory)
-            .and_then(|entry| Some(entry.profile()?.id()));
+        let current = self.instances.find(&folder.directory);
         if current_root != Some(folder.paths.path(DataPath::Profiles))
-            || current_id != Some(&folder.id)
+            || current.is_none_or(|entry| !folder.target.matches(entry))
         {
             window.push_notification(
                 Notification::error("This instance changed. Reopen the confirmation to continue."),
@@ -197,13 +250,10 @@ impl RootView {
         }
         self.instance_operations
             .begin(folder.directory.clone(), InstanceOperation::Delete);
-        let instances = DesktopInstances::new(folder.paths.clone(), &self.events);
+        let events = self.events.clone();
         let target = folder.clone();
-        let deletion = cx.background_spawn(async move {
-            instances
-                .delete(&target.directory, &target.id)
-                .map_err(|error| error.to_string())
-        });
+        let deletion =
+            cx.background_spawn(async move { target.target.delete(&target.paths, &events) });
         cx.spawn_in(window, async move |view, cx| {
             Self::apply_deletion(view, &folder, deletion.await, cx);
         })
@@ -248,4 +298,15 @@ impl RootView {
         };
         self.activity.success(message);
     }
+}
+
+fn deletion_description(minecraft: bool) -> String {
+    let mut description = String::from(
+        "The instance folder and all its files will go to the recycle bin, or be permanently deleted if the recycle bin is unavailable.",
+    );
+    if !minecraft {
+        description
+            .push_str(" Restoring it from the recycle bin gives its folder a temporary name.");
+    }
+    description
 }

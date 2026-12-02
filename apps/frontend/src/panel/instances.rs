@@ -62,6 +62,7 @@ enum InstanceOperation {
     Install,
     Delete,
     Rename,
+    Isolation,
 }
 
 #[derive(Default)]
@@ -138,6 +139,9 @@ impl RootView {
             || self
                 .instance_operations
                 .is(directory, InstanceOperation::Rename)
+            || self
+                .instance_operations
+                .is(directory, InstanceOperation::Isolation)
     }
 
     pub(crate) fn select_instance(&mut self, directory: PathBuf, cx: &mut Context<'_, Self>) {
@@ -192,7 +196,7 @@ impl RootView {
         entry: &Instance,
         cx: &mut Context<'_, Self>,
     ) -> Option<Button> {
-        entry.profile()?.game()?;
+        entry.game()?;
         let directory = entry.location().directory().to_path_buf();
         let label = if entry.game().and_then(|game| game.memory()).is_some() {
             tr(cx, "instances.memory.manual")
@@ -267,11 +271,10 @@ impl RootView {
         } = edit;
         if self.instance_folder_is_busy(target.directory())
             || !scope.matches(&self.memory_edits.scope())
-            || self.instances.find(target.directory()).is_none_or(|entry| {
-                entry
-                    .profile()
-                    .is_none_or(|profile| profile.id() != target.id())
-            })
+            || self
+                .instances
+                .find(target.directory())
+                .is_none_or(|entry| !target.matches(entry))
         {
             return Err(tr(cx, "instances.memory.instance-changed").into());
         }
@@ -296,11 +299,7 @@ impl RootView {
     fn verify_instance_memory(&self, target: &InstanceTarget) -> Result<(), String> {
         self.instances
             .find(target.directory())
-            .filter(|entry| {
-                entry
-                    .profile()
-                    .is_some_and(|profile| profile.id() == target.id())
-            })
+            .filter(|entry| target.matches(entry))
             .map(|_| ())
             .ok_or_else(|| "This instance changed. Reopen the editor to continue.".into())
     }
@@ -395,6 +394,7 @@ impl RootView {
                     .gap_2()
                     .flex_wrap()
                     .children(self.instance_memory_button(entry, cx))
+                    .children(self.instance_isolation_button(entry, cx))
                     .children(self.rename_instance_button(entry, cx))
                     .children(self.instance_folder_buttons(entry, cx)),
             )

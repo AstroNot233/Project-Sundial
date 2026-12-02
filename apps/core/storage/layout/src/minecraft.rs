@@ -32,8 +32,11 @@ pub(super) fn path_digest(path: &Path) -> String {
     hex::encode(Sha256::digest(path.as_os_str().as_encoded_bytes()))
 }
 
-pub(super) fn native_directory(folder: &Path, name: &str, fallback: &Path) -> io::Result<PathBuf> {
-    let directory = folder.join(format!("{name}-natives"));
+pub(super) fn native_directory(
+    folder: &Path,
+    directory: PathBuf,
+    fallback: &Path,
+) -> io::Result<PathBuf> {
     if is_ascii(&directory) {
         return Ok(directory);
     }

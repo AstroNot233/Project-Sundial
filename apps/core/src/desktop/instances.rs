@@ -34,6 +34,7 @@ pub enum InstanceChange {
         folder: Option<InstanceFolderMove>,
     },
     HeapChanged(Option<MaximumHeap>),
+    IsolationChanged(bool),
     JavaPreferenceChanged {
         automatic: bool,
     },
@@ -422,6 +423,7 @@ const fn change_kind(change: InstanceChange) -> &'static str {
         InstanceChange::Created(_) => "created",
         InstanceChange::Renamed { .. } => "renamed",
         InstanceChange::HeapChanged(_) => "heap",
+        InstanceChange::IsolationChanged(_) => "isolation",
         InstanceChange::JavaPreferenceChanged { .. } => "java-preference",
         InstanceChange::JavaCatalogChanged => "java-catalog",
         InstanceChange::Removed(_) => "removed",

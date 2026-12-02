@@ -3,7 +3,7 @@
 
 //! Version selection and catalog queries for the instance creation form.
 
-use axlauncher_core::desktop::{catalog, sources::DownloadOptions};
+use axlauncher_core::desktop::{installation::catalog, sources::DownloadOptions};
 use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::install::vanilla::MinecraftCatalog;
 use axlauncher_core::spi::{LoaderKind, LoaderVersion};

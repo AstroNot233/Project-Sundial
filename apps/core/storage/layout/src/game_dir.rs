@@ -15,6 +15,8 @@ const SHA1_HEX_LENGTH: usize = 40;
 pub enum GameAccess<'id> {
     Install,
     Launch,
+    PlayVersion(&'id str),
+    EditVersion(&'id str),
     ExtractNatives(&'id str),
 }
 
@@ -23,6 +25,7 @@ pub enum GameAccess<'id> {
 pub enum VersionPath {
     Document,
     ClientJar,
+    LocalNatives,
     LogConfig,
     ProcessorIncomplete,
 }
@@ -90,19 +93,27 @@ impl GameDir {
         &self.versions
     }
 
+    fn version_folder(&self, id: &str) -> PathBuf {
+        self.versions().join(id)
+    }
+
     pub fn version_path(&self, id: &str, path: VersionPath) -> PathBuf {
         match path {
-            VersionPath::Document => self.versions.join(id).join(format!("{id}.json")),
-            VersionPath::ClientJar => self.versions.join(id).join(format!("{id}.jar")),
+            VersionPath::Document => self.version_folder(id).join(format!("{id}.json")),
+            VersionPath::ClientJar => self.version_folder(id).join(format!("{id}.jar")),
+            VersionPath::LocalNatives if self.is_minecraft() => {
+                self.version_folder(id).join(format!("{id}-natives"))
+            }
+            VersionPath::LocalNatives => self.root.join("natives").join(id),
             VersionPath::LogConfig if self.is_minecraft() => {
                 self.assets.join("log_configs").join(id)
             }
             VersionPath::LogConfig => self.root.join("log_configs").join(id),
             VersionPath::ProcessorIncomplete if self.is_minecraft() => {
-                ManagedFile::MinecraftProcessorIncomplete.path(&self.versions.join(id))
+                ManagedFile::MinecraftProcessorIncomplete.path(&self.version_folder(id))
             }
             VersionPath::ProcessorIncomplete => {
-                self.versions.join(id).join(".processors-incomplete")
+                self.version_folder(id).join(".processors-incomplete")
             }
         }
     }
@@ -142,8 +153,8 @@ impl GameDir {
     pub fn lock(&self, access: GameAccess<'_>) -> Result<File, LockError> {
         let path = self.lock_path(access);
         let mode = match access {
-            GameAccess::Install => Mode::TryExclusive,
-            GameAccess::Launch => Mode::TryShared,
+            GameAccess::Install | GameAccess::EditVersion(_) => Mode::TryExclusive,
+            GameAccess::Launch | GameAccess::PlayVersion(_) => Mode::TryShared,
             GameAccess::ExtractNatives(_) => Mode::WaitExclusive,
         };
         file_lock::with_parents(&path, mode)
@@ -151,31 +162,48 @@ impl GameDir {
 
     fn lock_path(&self, access: GameAccess<'_>) -> PathBuf {
         match access {
-            GameAccess::Install | GameAccess::Launch if self.is_minecraft() => {
-                ManagedFile::MinecraftInstallLock.path(self.root())
+            GameAccess::Install | GameAccess::Launch => self.install_lock_path(),
+            GameAccess::PlayVersion(id) | GameAccess::EditVersion(id) => {
+                self.version_lock_path(id, "play")
             }
-            GameAccess::Install | GameAccess::Launch => self.root.join(".install.lock"),
-            GameAccess::ExtractNatives(id) if self.is_minecraft() => {
-                let digest = minecraft::path_digest(&self.versions.join(id));
-                ManagedFile::MinecraftLocks
-                    .path(self.root())
-                    .join(format!("natives-{digest}.lock"))
-            }
-            GameAccess::ExtractNatives(id) => self
-                .root
-                .join("natives")
-                .join(".locks")
-                .join(format!("{id}.lock")),
+            GameAccess::ExtractNatives(id) => self.native_lock_path(id),
         }
     }
+
+    fn install_lock_path(&self) -> PathBuf {
+        if self.is_minecraft() {
+            ManagedFile::MinecraftInstallLock.path(self.root())
+        } else {
+            self.root.join(".install.lock")
+        }
+    }
+
+    fn native_lock_path(&self, id: &str) -> PathBuf {
+        if self.is_minecraft() {
+            self.version_lock_path(id, "natives")
+        } else {
+            self.root
+                .join("natives")
+                .join(".locks")
+                .join(format!("{id}.lock"))
+        }
+    }
+
+    fn version_lock_path(&self, id: &str, purpose: &str) -> PathBuf {
+        let folder = self.version_folder(id);
+        let canonical = folder.canonicalize().unwrap_or(folder);
+        let digest = minecraft::path_digest(&canonical);
+        minecraft::locks(self.root()).join(format!("{purpose}-{digest}.lock"))
+    }
+
     pub fn natives(&self, id: &str) -> io::Result<PathBuf> {
         match &self.layout {
             GameLayout::Axolotl | GameLayout::AxolotlShared { .. } => {
                 Ok(self.root.join("natives").join(id))
             }
             GameLayout::Minecraft { launcher_cache } => minecraft::native_directory(
-                &self.versions.join(id),
-                id,
+                &self.version_folder(id),
+                self.version_path(id, VersionPath::LocalNatives),
                 &launcher_cache.join(NATIVE_ARCHIVE_CACHE),
             ),
         }
@@ -192,13 +220,16 @@ impl GameDir {
             },
             Some(sha1),
         ) = (&self.layout, sha1)
-            && sha1.len() == SHA1_HEX_LENGTH
-            && sha1.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && is_sha1(sha1)
         {
             return cache.join(format!("{sha1}.jar"));
         }
         self.libraries().join(maven_relative)
     }
+}
+
+fn is_sha1(value: &str) -> bool {
+    value.len() == SHA1_HEX_LENGTH && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[cfg(test)]

@@ -5,9 +5,10 @@
 
 use std::path::Path;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Instant;
 
 use axlauncher_domain::{
     memory::{MaximumHeap, MemoryAllocation},
@@ -145,6 +146,34 @@ impl LaunchJob {
 
     pub fn version_id(&self) -> &str {
         &self.request.version_id
+    }
+
+    fn lock_version(&self) -> Result<Option<std::fs::File>, LaunchFailure> {
+        if !matches!(self.preference, JavaPreference::Minecraft(_)) {
+            return Ok(None);
+        }
+        axlauncher_minecraft_instances::check_writable_tree(&self.request.game_root)
+            .map_err(|error| LaunchFailure::Failed(error.to_string()))?;
+        self.request
+            .game_root
+            .lock(GameAccess::PlayVersion(self.version_id()))
+            .map(Some)
+            .map_err(|error| {
+                LaunchFailure::Failed(format!("Cannot reserve this Minecraft version: {error}"))
+            })
+    }
+
+    fn record_playtime(&self, started: &OnceLock<Instant>) {
+        if matches!(self.preference, JavaPreference::Minecraft(_))
+            && let Some(started) = started.get()
+            && let Err(error) = axlauncher_minecraft_instances::record_playtime(
+                &self.request.game_root,
+                self.version_id(),
+                started.elapsed(),
+            )
+        {
+            tracing::warn!(%error, "could not record Minecraft playtime");
+        }
     }
 
     pub fn inspect(&self) -> Result<VersionInspection, FlowError> {
@@ -290,6 +319,10 @@ impl LaunchAttempt {
                 .await;
             return Err(LaunchFailure::Canceled);
         }
+        self.start_game(&session).await
+    }
+
+    async fn start_game(&mut self, session: &Session) -> Result<(), LaunchFailure> {
         let lock = match self.job.request.game_root.lock(GameAccess::Launch) {
             Ok(lock) => lock,
             Err(error) => {
@@ -299,6 +332,10 @@ impl LaunchAttempt {
                     )))
                     .await;
             }
+        };
+        let _version = match self.job.lock_version() {
+            Ok(version) => version,
+            Err(failure) => return self.fail(failure).await,
         };
         if let Err(failure) = self.job.check_files() {
             return self.fail(failure).await;
@@ -323,11 +360,16 @@ impl LaunchAttempt {
             .expect("live launch attempt")
             .running_notice();
         let lock = Mutex::new(Some(lock));
+        let started = Arc::new(OnceLock::new());
+        let process_started = Arc::clone(&started);
         let launcher = ProcessLauncher::reporting(move || {
             drop(lock.lock().expect("launch guard").take());
+            process_started.get_or_init(Instant::now);
             running();
         });
-        match flow::launch_with_session(&java, &launcher, request, &session).await {
+        let result = flow::launch_with_session(&java, &launcher, request, session).await;
+        self.job.record_playtime(&started);
+        match result {
             Ok(_) => {
                 self.finish_after_dispatch(observe::LaunchOutcome::Exited, None)
                     .await;

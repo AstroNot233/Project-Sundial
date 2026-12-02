@@ -6,7 +6,6 @@
 use std::future::Future;
 
 pub mod accounts;
-pub mod catalog;
 pub mod content_catalog;
 pub mod curseforge;
 pub mod events;

@@ -3,7 +3,7 @@
 
 //! Minecraft version catalog loading and picker labels.
 
-use axlauncher_core::desktop::catalog;
+use axlauncher_core::desktop::installation::catalog;
 use axlauncher_core::install::vanilla::MinecraftCatalog;
 use axlauncher_core::mc_version::{JavaVersionKind, classify_java};
 use axlauncher_core::state::LauncherLanguage;

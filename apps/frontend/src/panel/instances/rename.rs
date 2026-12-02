@@ -25,7 +25,6 @@ impl RootView {
         entry: &Instance,
         cx: &Context<'_, Self>,
     ) -> Option<Button> {
-        entry.profile()?;
         let directory = entry.location().directory().to_path_buf();
         let id = ElementId::Name(format!("rename:{}", directory.display()).into());
         Some(
@@ -50,9 +49,15 @@ impl RootView {
         };
         let root = cx.weak_entity();
         let name = entry.name().to_owned();
-        dialog::open(name, window, cx, move |name, folder, cx| {
-            Self::request_rename(&root, paths.clone(), target.clone(), name, folder, cx)
-        });
+        dialog::open(
+            name,
+            target.is_minecraft(),
+            window,
+            cx,
+            move |name, folder, cx| {
+                Self::request_rename(&root, paths.clone(), target.clone(), name, folder, cx)
+            },
+        );
     }
 
     fn request_rename(
@@ -83,11 +88,10 @@ impl RootView {
                 && current.path(DataPath::Profiles) == paths.path(DataPath::Profiles)
         });
         if !same_paths
-            || self.instances.find(directory).is_none_or(|entry| {
-                entry
-                    .profile()
-                    .is_none_or(|profile| profile.id() != target.id())
-            })
+            || self
+                .instances
+                .find(directory)
+                .is_none_or(|entry| !target.matches(entry))
         {
             return Err("This instance changed. Reopen the dialog to continue.".into());
         }
@@ -148,6 +152,11 @@ fn save_rename(
     folder: Option<ProfileFolderName>,
 ) -> Result<PathBuf, String> {
     let cancel = EditCancellation::default();
+    if target.is_minecraft() {
+        return target
+            .rename_minecraft(paths, events, name, &cancel)
+            .map_err(|error| error.to_string());
+    }
     let renamed = match folder {
         Some(folder) => {
             instance_settings::rename_with_folder(paths, events, target, name, &folder, &cancel)

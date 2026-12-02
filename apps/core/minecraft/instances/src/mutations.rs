@@ -1,0 +1,139 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::time::Duration;
+use std::{fs, io, path::PathBuf};
+
+use axlauncher_launch::version;
+use axlauncher_storage::{
+    ContentWriterLock, FolderRemoval, GameAccess, GameDir, is_real_directory, remove_folder,
+};
+use serde::Deserialize;
+
+use crate::{SettingChange, check_writable_tree, sidecar};
+
+mod rename;
+
+/// A registered version reserved against installation, launch and conflicting writes.
+pub struct FolderEdits<'a> {
+    game: &'a GameDir,
+    folder: &'a str,
+    directory: PathBuf,
+    _content: ContentWriterLock,
+    _install: fs::File,
+    _version: fs::File,
+}
+
+impl<'a> FolderEdits<'a> {
+    pub fn new(game: &'a GameDir, folder: &'a str) -> io::Result<Self> {
+        check_writable_tree(game)?;
+        let install = game.lock(GameAccess::Install).map_err(io::Error::other)?;
+        let directory = version_directory(game, folder)?;
+        let version = game
+            .lock(GameAccess::EditVersion(folder))
+            .map_err(io::Error::other)?;
+        let content =
+            ContentWriterLock::for_minecraft(game.root(), &directory).map_err(io::Error::other)?;
+        Ok(Self {
+            game,
+            folder,
+            directory,
+            _content: content,
+            _install: install,
+            _version: version,
+        })
+    }
+
+    pub fn rename(&self, name: &str) -> io::Result<PathBuf> {
+        check_folder(name)?;
+        if self.folder == name {
+            return Ok(self.directory.clone());
+        }
+        reject_dependents(self.game, self.folder)?;
+        rename::rename(self.game, self.folder, &self.directory, name)
+    }
+
+    pub fn remove(&self) -> io::Result<FolderRemoval> {
+        reject_dependents(self.game, self.folder)?;
+        remove_folder(&self.directory)
+    }
+
+    pub fn configure(&self, change: SettingChange) -> io::Result<()> {
+        sidecar::change(&self.directory, change)
+    }
+}
+
+/// The session total is updated without holding the whole tree's install lock.
+pub fn record_playtime(game: &GameDir, folder: &str, duration: Duration) -> io::Result<()> {
+    check_writable_tree(game)?;
+    let directory = version_directory(game, folder)?;
+    let _writer =
+        ContentWriterLock::for_minecraft(game.root(), &directory).map_err(io::Error::other)?;
+    sidecar::record_playtime(&directory, duration)
+}
+
+fn version_directory(game: &GameDir, folder: &str) -> io::Result<PathBuf> {
+    check_folder(folder)?;
+    let directory = game.versions().join(folder);
+    if !is_real_directory(&directory.symlink_metadata()?) {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    Ok(directory)
+}
+
+fn check_folder(folder: &str) -> io::Result<()> {
+    if !axlauncher_domain::is_version_id(folder) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Enter a valid Minecraft version folder name.",
+        ));
+    }
+    Ok(())
+}
+
+fn reject_dependents(game: &GameDir, folder: &str) -> io::Result<()> {
+    for entry in fs::read_dir(game.versions())? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if same_folder(name, folder) || !is_real_directory(&entry.path().symlink_metadata()?) {
+            continue;
+        }
+        if let Ok(reference) = version::read_document::<References>(game, name)
+            && reference.points_to(folder)
+        {
+            return Err(io::Error::other(format!(
+                "Minecraft version {name} references {folder}."
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct References {
+    #[serde(rename = "inheritsFrom")]
+    inherits: Option<String>,
+    jar: Option<String>,
+}
+
+impl References {
+    fn points_to(&self, folder: &str) -> bool {
+        [self.inherits.as_deref(), self.jar.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|reference| same_folder(reference, folder))
+    }
+}
+
+fn same_folder(left: &str, right: &str) -> bool {
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/minecraft/instances/src/mutations.rs"]
+mod tests;

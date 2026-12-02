@@ -10,7 +10,7 @@ use axlauncher_install::vanilla;
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_spi::{LoaderError, LoaderKind, LoaderVersion, ModLoader};
 
-use super::{on_worker, sources::DownloadOptions};
+use crate::desktop::{on_worker, sources::DownloadOptions};
 
 pub use axlauncher_loader::supported_kinds as supported_loaders;
 

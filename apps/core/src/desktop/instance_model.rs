@@ -224,6 +224,13 @@ impl<'a> InstanceLocation<'a> {
             InstanceData::Minecraft(entry) => entry.working_directory(&self.instance.tree),
         }
     }
+
+    pub fn minecraft_isolated(&self) -> Option<bool> {
+        match &self.instance.data {
+            InstanceData::Profile(_) => None,
+            InstanceData::Minecraft(entry) => Some(entry.settings().isolated()),
+        }
+    }
 }
 
 /// Minecraft and loader versions known for an instance.
