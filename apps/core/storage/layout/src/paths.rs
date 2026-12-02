@@ -196,6 +196,31 @@ impl DataDir {
         }))
     }
 
+    /// Rebuilds a worker snapshot from roots already resolved by the host.
+    pub fn from_resolved_roots(
+        data: PathBuf,
+        cache: PathBuf,
+        workspace: PathBuf,
+        temp: PathBuf,
+    ) -> io::Result<Self> {
+        if [&data, &cache, &workspace, &temp]
+            .iter()
+            .any(|path| !path.is_absolute())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "A worker path is not absolute.",
+            ));
+        }
+        let mut snapshot = Self::new(Defaults {
+            data,
+            cache: Some(cache),
+            temp: Some(temp),
+        });
+        snapshot.set_override(Directory::Workspace, Some(workspace));
+        Ok(snapshot)
+    }
+
     fn new(defaults: Defaults) -> Self {
         let overrides = Overrides::default();
         let paths = ResolvedPaths::new(&defaults, &overrides);
@@ -211,6 +236,11 @@ impl DataDir {
     /// `None` restores the default. Invalid input leaves the snapshot unchanged.
     pub fn set_directory(&mut self, directory: Directory, path: Option<&Path>) -> io::Result<()> {
         let path = path.map(absolute_directory).transpose()?;
+        self.set_override(directory, path);
+        Ok(())
+    }
+
+    fn set_override(&mut self, directory: Directory, path: Option<PathBuf>) {
         let config = Arc::make_mut(&mut self.config);
         match directory {
             Directory::AppData => config.overrides.data = path,
@@ -219,7 +249,6 @@ impl DataDir {
             Directory::AppTemp => config.overrides.temp = path,
         }
         config.paths = ResolvedPaths::new(&config.defaults, &config.overrides);
-        Ok(())
     }
 
     pub fn path(&self, location: DataPath) -> &Path {

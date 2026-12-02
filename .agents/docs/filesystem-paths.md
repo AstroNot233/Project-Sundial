@@ -44,6 +44,10 @@ are rejected. An override does not change system settings, create or move
 data, or persist across restarts. Work that has already started keeps the
 snapshot it received. Callers must not rebuild one from the app data path:
 that would discard other overrides.
+Workers reconstruct the host's resolved roots without probing them again.
+An unavailable directory is reported when an operation accesses it. For
+example, a disconnected task scratch directory does not prevent the use of
+worker scratch under the cache.
 
 Changing app data also changes the default workspace. The desktop app reads
 the workspace preference from settings at startup and whenever it changes the

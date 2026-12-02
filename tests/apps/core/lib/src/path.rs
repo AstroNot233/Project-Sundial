@@ -7,6 +7,7 @@ use crate::{
     installation::{self, JavaPaths, Target},
 };
 use axlauncher_network::MirrorSettings;
+use axlauncher_storage::{Directory, ScratchSpace};
 
 #[test]
 fn installation_and_accounts_rebuild_the_captured_roots() {
@@ -38,6 +39,22 @@ fn installation_and_accounts_rebuild_the_captured_roots() {
     let bytes = serde_json::to_vec(&accounts).unwrap();
     let accounts: accounts::Command = serde_json::from_slice(&bytes).unwrap();
     assert!(snapshot.matches(&accounts.into_parts().unwrap().0));
+}
+
+#[test]
+fn a_disconnected_scratch_directory_does_not_invalidate_a_worker_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut data = DataDir::isolated(temp.path()).unwrap();
+    let scratch = temp.path().join("scratch");
+    data.set_directory(Directory::AppTemp, Some(&scratch))
+        .unwrap();
+    let snapshot = DataRoots::capture(&data);
+    std::fs::write(&scratch, b"path is no longer a directory").unwrap();
+
+    let rebuilt = snapshot.rebuild().unwrap();
+    assert_eq!(rebuilt.path(DataPath::Temp), scratch);
+    assert!(rebuilt.scratch(ScratchSpace::Task).is_err());
+    assert!(rebuilt.scratch(ScratchSpace::Worker).is_ok());
 }
 
 #[test]

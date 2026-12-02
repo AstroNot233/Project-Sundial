@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_storage::{DataDir, DataPath, Directory};
+use axlauncher_storage::{DataDir, DataPath};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The resolved roots captured for one worker request.
@@ -28,20 +28,7 @@ impl DataRoots {
     }
 
     pub(crate) fn rebuild(self) -> io::Result<DataDir> {
-        if [&self.data, &self.cache, &self.workspace, &self.temp]
-            .iter()
-            .any(|path| !path.is_absolute())
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "A worker path is not absolute.",
-            ));
-        }
-        let mut data = DataDir::isolated(self.data)?;
-        data.set_directory(Directory::AppCache, Some(&self.cache))?;
-        data.set_directory(Directory::Workspace, Some(&self.workspace))?;
-        data.set_directory(Directory::AppTemp, Some(&self.temp))?;
-        Ok(data)
+        DataDir::from_resolved_roots(self.data, self.cache, self.workspace, self.temp)
     }
 
     pub(crate) fn matches(&self, data: &DataDir) -> bool {
