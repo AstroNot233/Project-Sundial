@@ -22,7 +22,8 @@ use axlauncher_worker::downloads::{Downloads, Route};
 use axlauncher_worker::installation::{Command, JavaPaths, Reply, Target, Update, install};
 use axlauncher_worker::{Cancellation, Event, Service, WorkerKind};
 
-use super::{DEADLINE, Fixture, LocalFile, finish, kill, local_file, run, stand_in};
+use super::process_control::kill;
+use super::{DEADLINE, Fixture, LocalFile, finish, local_file, run, stand_in};
 
 const MINECRAFT: &str = "fixture-vanilla";
 const CLIENT_HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";

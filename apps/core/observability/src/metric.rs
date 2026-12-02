@@ -82,5 +82,27 @@ pub const HOOK_FAILURES: &str = "observability.hook.failures";
 pub const HOOK_SINK_FAILURES: &str = "observability.hook.sink_failures";
 pub const DIAGNOSTICS_DROPPED: &str = "observability.diagnostics.dropped";
 
+pub const LOG_RECORDS_WRITTEN: &str = "log.records.written";
+pub const LOG_RECORDS_DROPPED_QUEUE_FULL: &str = "log.records.dropped.queue_full";
+pub const LOG_RECORDS_DROPPED_IO: &str = "log.records.dropped.io";
+pub const LOG_RECORDS_THROTTLED: &str = "log.records.throttled";
+pub const LOG_RECORDS_REJECTED_AFTER_SHUTDOWN: &str = "log.records.rejected_after_shutdown";
+pub const LOG_FLUSH_FAILURES: &str = "log.flush.failures";
+pub const LOG_SHUTDOWN_TIMEOUTS: &str = "log.shutdown.timeouts";
+pub const LOG_CLEANUP_SWEEPS: &str = "log.cleanup.sweeps";
+pub const LOG_CLEANUP_SCANNED: &str = "log.cleanup.scanned";
+pub const LOG_CLEANUP_DELETED: &str = "log.cleanup.deleted";
+pub const LOG_CLEANUP_BYTES_DELETED: &str = "log.cleanup.bytes_deleted";
+pub const LOG_CLEANUP_ERRORS: &str = "log.cleanup.errors";
+pub const LOG_CLEANUP_SKIPPED_ACTIVE: &str = "log.cleanup.skipped_active";
+pub const LOG_CLEANUP_SKIPPED_LOCKED: &str = "log.cleanup.skipped_locked";
+pub const LOG_CLEANUP_SKIPPED_SYMLINK: &str = "log.cleanup.skipped_symlink";
+pub const LOG_CLEANUP_SKIPPED_NESTED: &str = "log.cleanup.skipped_nested";
+pub const LOG_CLEANUP_SKIPPED_UNKNOWN: &str = "log.cleanup.skipped_unknown";
+pub const LOG_CLEANUP_SKIPPED_RECENT: &str = "log.cleanup.skipped_recent";
+pub const LOG_CLEANUP_SKIPPED_FUTURE: &str = "log.cleanup.skipped_future";
+pub const LOG_CLEANUP_SKIPPED_CHANGED: &str = "log.cleanup.skipped_changed";
+pub const LOG_CLEANUP_ROOT_REJECTED: &str = "log.cleanup.root_rejected";
+
 pub const DESKTOP_LIFECYCLE: &str = "desktop.lifecycle.stage";
 pub const DESKTOP_SHUTDOWN: &str = "desktop.shutdown";

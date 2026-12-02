@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::scan::{SweepCursor, sweep_root_with_cursor};
-use super::{ActiveFiles, RetentionPolicy, SweepReport};
+use super::{ActiveFiles, LogMetrics, RetentionPolicy, SweepReport};
 
 struct CleanerShared {
     trigger: CleanerTrigger,
@@ -56,6 +56,7 @@ impl CleanerHandle {
         root: PathBuf,
         policy: RetentionPolicy,
         active: Arc<ActiveFiles>,
+        metrics: LogMetrics,
     ) -> std::io::Result<Self> {
         let (wake, receiver) = mpsc::sync_channel(1);
         let (exit_signal, exited) = mpsc::sync_channel(0);
@@ -73,9 +74,12 @@ impl CleanerHandle {
                     &root,
                     &policy,
                     &active,
-                    &thread_report,
-                    &thread_initial,
-                    &thread_stopping,
+                    CleanerLoopContext {
+                        last_report: &thread_report,
+                        initial: &thread_initial,
+                        stopping: &thread_stopping,
+                        metrics: &metrics,
+                    },
                 );
                 drop(exit_signal);
             })?;
@@ -138,31 +142,50 @@ impl CleanerHandle {
     }
 }
 
+struct CleanerLoopContext<'a> {
+    last_report: &'a Mutex<SweepReport>,
+    initial: &'a (Mutex<bool>, Condvar),
+    stopping: &'a AtomicBool,
+    metrics: &'a LogMetrics,
+}
+
 fn cleaner_loop(
     receiver: Receiver<()>,
     root: &Path,
     policy: &RetentionPolicy,
     active: &ActiveFiles,
-    last_report: &Mutex<SweepReport>,
-    initial: &(Mutex<bool>, Condvar),
-    stopping: &AtomicBool,
+    context: CleanerLoopContext<'_>,
 ) {
     let mut cursor = SweepCursor::default();
-    sweep(root, policy, active, last_report, &mut cursor);
+    sweep(
+        root,
+        policy,
+        active,
+        context.last_report,
+        &mut cursor,
+        context.metrics,
+    );
     {
-        let (done, wake) = initial;
+        let (done, wake) = context.initial;
         *done
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         wake.notify_all();
     }
-    while !stopping.load(Ordering::Acquire) {
+    while !context.stopping.load(Ordering::Acquire) {
         if receiver.recv_timeout(policy.sweep_interval) == Err(RecvTimeoutError::Disconnected)
-            || stopping.load(Ordering::Acquire)
+            || context.stopping.load(Ordering::Acquire)
         {
             return;
         }
-        sweep(root, policy, active, last_report, &mut cursor);
+        sweep(
+            root,
+            policy,
+            active,
+            context.last_report,
+            &mut cursor,
+            context.metrics,
+        );
     }
 }
 
@@ -172,8 +195,10 @@ fn sweep(
     active: &ActiveFiles,
     last_report: &Mutex<SweepReport>,
     cursor: &mut SweepCursor,
+    metrics: &LogMetrics,
 ) {
     let report = sweep_root_with_cursor(root, policy, SystemTime::now(), active, cursor);
+    metrics.record_sweep(&report);
     *last_report
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = report;

@@ -10,6 +10,9 @@ description = "macOS executable shell for Axolotl Launcher"
 repository.workspace = true
 license.workspace = true
 
+[features]
+logging-smoke = ["axlauncher_frontend/logging-smoke"]
+
 [[bin]]
 name = "axlauncher"
 path = "src/main.rs"

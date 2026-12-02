@@ -128,7 +128,10 @@ async function main(args: string[]): Promise<number> {
     }
     if (mode === "smoke") {
       const executable = await cargoArtifact(
-        ["build", "--locked", "--profile", profile, "-p", desktop, "--bin", "axlauncher"],
+        [
+          "build", "--locked", "--profile", profile, "-p", desktop, "--bin", "axlauncher",
+          "--features", "logging-smoke",
+        ],
         "axlauncher",
         ({ executable }) => executable,
         env,

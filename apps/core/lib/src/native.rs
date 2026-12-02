@@ -6,6 +6,9 @@ use std::process::{Child, Command, Stdio};
 use axlauncher_storage::{DataDir, ScratchSpace, WorkerLibrary, sanitize_child_environment};
 
 pub(crate) const WORKER_ARGUMENT: &str = "--axlauncher-worker";
+pub(crate) const LOG_ROOT_VARIABLE: &str = "AXLAUNCHER_LOG_ROOT";
+pub(crate) const LOG_KIND_VARIABLE: &str = "AXLAUNCHER_LOG_KIND";
+pub(crate) const LOG_MODULE_VARIABLE: &str = "AXLAUNCHER_LOG_MODULE";
 
 #[derive(Clone, Copy)]
 pub struct Image {
@@ -39,6 +42,10 @@ impl Image {
         matches!(self.kind, WorkerLibrary::Install)
     }
 
+    pub(crate) fn log_kind(self) -> &'static str {
+        self.kind.name()
+    }
+
     pub(super) fn extract(self, data: &DataDir) -> io::Result<(tempfile::TempDir, PathBuf)> {
         let scratch = data.scratch(ScratchSpace::Worker)?;
         let path = self.kind.path(scratch.path());
@@ -47,7 +54,7 @@ impl Image {
         Ok((scratch, path))
     }
 
-    pub(super) fn spawn(self, executable: &Path, path: &Path) -> io::Result<Child> {
+    pub(super) fn command(self, executable: &Path, path: &Path, logs: &Path) -> Command {
         let mut command = Command::new(executable);
         command.args([
             OsStr::new(WORKER_ARGUMENT),
@@ -66,9 +73,17 @@ impl Image {
             command.process_group(0);
         }
         sanitize_child_environment(&mut command)
+            .env(LOG_ROOT_VARIABLE, logs)
+            .env(LOG_KIND_VARIABLE, self.log_kind())
+            .env(LOG_MODULE_VARIABLE, self.kind.log_module());
+        command
+    }
+
+    pub(super) fn spawn(self, executable: &Path, path: &Path, logs: &Path) -> io::Result<Child> {
+        self.command(executable, path, logs)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| {
                 io::Error::other(format!(
@@ -133,6 +148,10 @@ fn invalid_worker_image() -> io::Error {
         "worker library does not match the embedded image; restart the launcher",
     )
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/core/lib/src/native.rs"]
+mod tests;
 
 #[allow(
     unsafe_code,

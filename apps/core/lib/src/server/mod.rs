@@ -11,8 +11,10 @@ use crate::protocol::{self, Input, Output};
 use axlauncher_observability::TraceContext;
 
 mod callbacks;
+mod logging;
 use crate::Cancellation;
 pub use callbacks::Callbacks;
+use logging::WorkerLogging;
 
 type Active = Arc<Mutex<HashMap<u64, Context>>>;
 type Job<Command> = (u64, Command, Context);
@@ -98,6 +100,7 @@ where
     Handler: Fn(Command, Responder<Reply>, Cancellation, Callbacks) -> Work + 'static,
     Work: Future<Output = Result<(), String>> + 'static,
 {
+    let logging = WorkerLogging::start();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -113,7 +116,9 @@ where
     let reader_active = Arc::clone(&active);
     let reader = std::thread::spawn(move || read_requests(reader_active, sender));
     LocalSet::new().block_on(&runtime, dispatch(incoming, active, handle));
-    reader.join().unwrap_or(1)
+    let status = reader.join().unwrap_or(1);
+    drop(logging);
+    status
 }
 
 fn read_requests<Command: DeserializeOwned>(
@@ -193,6 +198,11 @@ async fn dispatch<Command, Reply, Handler, Work>(
         tokio::select! {
             job = incoming.recv() => {
                 let Some((id, command, context)) = job else { break };
+                tracing::info!(
+                    target: "axlauncher_worker::request",
+                    request_id = id,
+                    "worker request started"
+                );
                 let trace = context.trace;
                 let reply = Responder {
                     id,

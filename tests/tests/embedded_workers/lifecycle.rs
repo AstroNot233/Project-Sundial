@@ -6,6 +6,7 @@ use axlauncher_worker::{
     subscribe_lifecycle,
 };
 
+use super::process_control::kill;
 use super::*;
 
 #[test]

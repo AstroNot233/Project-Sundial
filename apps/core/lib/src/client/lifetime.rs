@@ -11,6 +11,7 @@ use super::{Running, State, WriteFrame};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(1);
+const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(1);
 const WAIT_INTERVAL: Duration = Duration::from_millis(20);
 
 impl<Reply> Running<Reply> {
@@ -22,6 +23,14 @@ impl<Reply> Running<Reply> {
         writer_lock: Option<Arc<File>>,
     ) {
         self.wait_process(&mut process, closed);
+        if !self.diagnostics.wait(DIAGNOSTICS_TIMEOUT) {
+            tracing::warn!(
+                target: "axlauncher_worker::stderr",
+                worker_kind = ?self.kind,
+                worker_pid = self.pid,
+                "embedded worker diagnostics did not close before the drain timeout"
+            );
+        }
         let cleanup = scratch.close().and_then(|()| process.check_exit());
         let result = cleanup.map_err(|error| error.to_string());
         let clean = result.is_ok();
@@ -89,9 +98,11 @@ impl<Reply> Running<Reply> {
         let reaped = self.reaped.lock().expect("worker reaper");
         let (reaped, _) = self
             .finished
-            .wait_timeout_while(reaped, STOP_TIMEOUT + CLEANUP_TIMEOUT, |reaped| {
-                reaped.is_none()
-            })
+            .wait_timeout_while(
+                reaped,
+                STOP_TIMEOUT + CLEANUP_TIMEOUT + DIAGNOSTICS_TIMEOUT,
+                |reaped| reaped.is_none(),
+            )
             .expect("wait for worker");
         if let Some(result) = &*reaped {
             result.clone().map_err(io::Error::other)

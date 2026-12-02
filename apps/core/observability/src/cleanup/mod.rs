@@ -9,12 +9,14 @@
 
 mod active;
 mod cleaner;
+mod metrics;
 mod scan;
 
 use std::time::Duration;
 
 pub use active::ActiveFiles;
 pub use cleaner::{CleanerHandle, CleanerTrigger};
+pub(crate) use metrics::LogMetrics;
 pub use scan::{SweepReport, sweep_root};
 
 /// The age used when the launcher does not override file log retention.
