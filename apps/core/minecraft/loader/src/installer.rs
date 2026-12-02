@@ -14,12 +14,9 @@
 //! - `data/`: inputs a data entry names by path inside the jar.
 //!
 //! Older Forge installers instead carry `versionInfo` and a universal JAR.
-//! The modern profile this module returns is the installer's `version.json` with
-//! the other three folded in, so one document describes everything an install
-//! has to do. Path-valued data entries are rewritten to coordinates under an
-//! `axlauncher.embedded` group whose files travel with the profile, which keeps
-//! the document free of absolute paths: the caller decides where the game root
-//! is, not the installer.
+//! Modern installers supply an unmodified launch document and a separate
+//! recipe. Path-valued recipe entries use the archive files carried with the
+//! profile, addressed under the axlauncher.embedded Maven group.
 
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -60,31 +57,44 @@ pub(crate) fn parse(
         remaining: MAX_INSTALLER_CONTENTS,
     };
 
-    let install: Value = read_json(&mut archive, INSTALL_PROFILE, kind)?;
+    let mut install: Value = read_json(&mut archive, INSTALL_PROFILE, kind)?;
     if kind == LoaderKind::Forge && install.get("versionInfo").is_some() {
         return forge_inline::parse(&mut archive, &install, game_version);
     }
-    let profile_path = install
+    let (version_id, document) = read_profile(kind, &mut archive, &install, game_version)?;
+    let mut files = resolve_recipe_data(kind, &mut archive, &mut install, &version_id)?;
+    files.extend(embedded_maven(kind, &mut archive)?);
+    let recipe =
+        serde_json::to_vec(&install).map_err(|error| malformed(kind, error.to_string()))?;
+    Ok(LoaderProfile {
+        version_id,
+        document,
+        installer_recipe: Some(recipe),
+        files,
+    })
+}
+
+fn read_profile(
+    kind: LoaderKind,
+    archive: &mut InstallerArchive<'_>,
+    install: &Value,
+    game_version: &str,
+) -> Result<(String, Vec<u8>), LoaderError> {
+    let name = install
         .get("json")
         .and_then(Value::as_str)
-        .unwrap_or(DEFAULT_PROFILE);
-    let document: Value = read_json(&mut archive, profile_path.trim_start_matches('/'), kind)?;
-
-    let mut object = document
+        .unwrap_or(DEFAULT_PROFILE)
+        .trim_start_matches('/');
+    let bytes = read_entry(archive, name, kind)?;
+    let document: Value = decode(&bytes, name, kind)?;
+    let object = document
         .as_object()
-        .cloned()
         .ok_or_else(|| malformed(kind, "the installer's version profile is not an object"))?;
     let stated = object
         .get("id")
         .and_then(Value::as_str)
         .or_else(|| install.get("version").and_then(Value::as_str))
         .ok_or_else(|| malformed(kind, "the installer names no version id"))?;
-    // Forge and NeoForge's 1.20.1 line both call their profile
-    // `1.20.1-forge-<build>`, so the installer's own id is not unique across
-    // loaders. It becomes a directory that an install of the other loader would
-    // overwrite; naming the loader keeps every provider's ids its own.
-    let version_id = managed_id(kind, stated);
-
     let inherits = object
         .get("inheritsFrom")
         .and_then(Value::as_str)
@@ -95,23 +105,7 @@ pub(crate) fn parse(
             format!("the installer extends {inherits:?}, not Minecraft {game_version}"),
         ));
     }
-
-    // The document carries the id a launch asks for, so it names the same
-    // managed directory the caller writes.
-    object.insert("id".into(), Value::String(version_id.clone()));
-
-    fold_processors(&mut object, &install);
-    fold_libraries(&mut object, &install);
-    let mut files = fold_data(kind, &mut archive, &mut object, &install, &version_id)?;
-    files.extend(embedded_maven(kind, &mut archive)?);
-
-    let document = serde_json::to_vec(&Value::Object(object))
-        .map_err(|error| malformed(kind, error.to_string()))?;
-    Ok(LoaderProfile {
-        version_id,
-        document,
-        files,
-    })
+    Ok((managed_id(kind, stated), bytes))
 }
 
 /// The version id this build manages for one installer's stated id.
@@ -128,81 +122,23 @@ fn managed_id(kind: LoaderKind, stated: &str) -> String {
     stated.to_string()
 }
 
-/// Copies the installer's processors onto the profile.
-fn fold_processors(object: &mut Map<String, Value>, install: &Value) {
-    let processors = install.get("processors").cloned().unwrap_or(Value::Null);
-    let empty = processors.as_array().is_none_or(Vec::is_empty);
-    if !empty {
-        object.insert("processors".into(), processors);
-    }
-}
-
-/// Appends the installer's tools to the profile's libraries.
-///
-/// They are not game libraries: the processors run them, so they must be on
-/// disk but never on the game's classpath. A library the profile already names
-/// is left as the profile stated it.
-fn fold_libraries(object: &mut Map<String, Value>, install: &Value) {
-    let Some(tools) = install.get("libraries").and_then(Value::as_array) else {
-        return;
-    };
-    let mut libraries = object
-        .get("libraries")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let named: Vec<String> = libraries
-        .iter()
-        .filter_map(|library| library.get("name").and_then(Value::as_str))
-        .map(str::to_string)
-        .collect();
-
-    for tool in tools {
-        let Some(name) = tool.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        if named.iter().any(|named| named == name) {
-            continue;
-        }
-        let mut tool = tool.clone();
-        if let Some(fields) = tool.as_object_mut() {
-            fields.insert("include_in_classpath".into(), Value::Bool(false));
-        }
-        libraries.push(tool);
-    }
-    object.insert("libraries".into(), Value::Array(libraries));
-}
-
-/// Merges the installer's data entries, materialising path-shaped values.
-fn fold_data(
+/// The embedded client inputs travel beside the recipe as Maven files.
+fn resolve_recipe_data(
     kind: LoaderKind,
     archive: &mut InstallerArchive<'_>,
-    object: &mut Map<String, Value>,
-    install: &Value,
+    install: &mut Value,
     version_id: &str,
 ) -> Result<Vec<LoaderFile>, LoaderError> {
-    let Some(entries) = install.get("data").and_then(Value::as_object) else {
+    let Some(entries) = install.get_mut("data").and_then(Value::as_object_mut) else {
         return Ok(Vec::new());
     };
-    let mut data = object
-        .get("data")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
     let mut files = Vec::new();
-
-    for (name, entry) in entries {
-        let mut entry = entry.as_object().cloned().unwrap_or_default();
-        // Only the client side is materialised: this launcher installs and runs
-        // the client, so a server input would be downloaded, written and never
-        // used, and an installer that omits one would abort a client install.
+    for (name, value) in entries {
+        let mut entry = value.as_object().cloned().unwrap_or_default();
         fold_side(
             kind, archive, &mut entry, name, CLIENT, version_id, &mut files,
         )?;
-        data.insert(name.clone(), Value::Object(entry));
-    }
-    if !data.is_empty() {
-        object.insert("data".into(), Value::Object(data));
+        *value = Value::Object(entry);
     }
     Ok(files)
 }
@@ -297,7 +233,11 @@ fn read_json(
     kind: LoaderKind,
 ) -> Result<Value, LoaderError> {
     let bytes = read_entry(archive, name, kind)?;
-    serde_json::from_slice(&bytes)
+    decode(&bytes, name, kind)
+}
+
+fn decode(bytes: &[u8], name: &str, kind: LoaderKind) -> Result<Value, LoaderError> {
+    serde_json::from_slice(bytes)
         .map_err(|error| malformed(kind, format!("{name} does not parse: {error}")))
 }
 

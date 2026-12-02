@@ -248,6 +248,7 @@ impl<N: Network> ModLoader for LoaderApi<N> {
             (format!("{}-{chosen}", request.game_version), bytes)
         };
         Ok(LoaderResolution::Profile(LoaderProfile {
+            installer_recipe: None,
             version_id,
             document,
             files: Vec::new(),

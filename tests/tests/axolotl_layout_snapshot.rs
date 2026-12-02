@@ -134,6 +134,7 @@ async fn record_placement(rows: &mut Vec<String>, game: &GameDir) {
     .expect("vanilla installation");
     assert!(installed.is_complete());
     let fabric = LoaderProfile {
+        installer_recipe: None,
         version_id: FABRIC.into(),
         document: br#"{"id":"fabric","inheritsFrom":"26.3","mainClass":"net.example.Fabric"}"#
             .to_vec(),
@@ -146,7 +147,7 @@ async fn record_placement(rows: &mut Vec<String>, game: &GameDir) {
     assert_eq!(forge.version_id, FORGE);
     rows.push(format!(
         "forge-provider/document {}",
-        fingerprint(&forge.document)
+        fingerprint(&loader::axolotl_document(&forge).expect("Axolotl Forge document"))
     ));
     for file in &forge.files {
         rows.push(format!(

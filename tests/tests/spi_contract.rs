@@ -188,6 +188,7 @@ impl axlauncher_spi::ModLoader for FixedLoader {
     ) -> Result<axlauncher_spi::LoaderResolution, axlauncher_spi::LoaderError> {
         Ok(axlauncher_spi::LoaderResolution::Profile(
             axlauncher_spi::LoaderProfile {
+                installer_recipe: None,
                 version_id: format!("{}-0.20.1", request.game_version),
                 document: serde_json::to_vec(&serde_json::json!({
                     "id": "fabric-loader-0.20.1-1.21.11",

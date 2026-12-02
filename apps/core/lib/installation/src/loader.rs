@@ -18,7 +18,10 @@ use axlauncher_spi::{LoaderProfile, LoaderResolution};
 use axlauncher_storage::{GameDir, VersionPath, processor_marker::ProcessorMarker, write_atomic};
 use axlauncher_worker::Cancellation;
 
+mod document;
 mod installer;
+
+pub use document::axolotl_document;
 
 /// Longest version id accepted; long enough for any loader's own scheme.
 const MAX_ID_LEN: usize = 120;
@@ -122,13 +125,14 @@ fn resolve_document(game_root: &GameDir, profile: &LoaderProfile) -> Result<Vec<
         id: profile.version_id.clone(),
         source,
     };
-    let mut version: Version = serde_json::from_slice(&profile.document).map_err(document_error)?;
+    let bytes = axolotl_document(profile).map_err(document_error)?;
+    let mut version: Version = serde_json::from_slice(&bytes).map_err(document_error)?;
     if version.id == profile.version_id && version.inherits_from.is_none() {
         // A profile that is already self-contained still needs a jar id: with
         // none it would run from a jar named after itself, and a document that
         // never declares one has no parent to borrow it from.
         if version.jar.is_some() {
-            return Ok(profile.document.clone());
+            return Ok(bytes.into_owned());
         }
         version.jar = Some(version.id.clone());
         return serde_json::to_vec(&version).map_err(document_error);

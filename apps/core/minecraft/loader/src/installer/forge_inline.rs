@@ -68,6 +68,7 @@ pub(super) fn parse(
     let document = serde_json::to_vec(&version)
         .map_err(|error| malformed(FORGE, format!("an invalid version profile: {error}")))?;
     Ok(LoaderProfile {
+        installer_recipe: None,
         version_id,
         document,
         files: vec![LoaderFile {

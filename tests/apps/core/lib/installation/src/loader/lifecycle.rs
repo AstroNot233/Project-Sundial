@@ -49,6 +49,7 @@ impl Fixture {
         fs::write(game.version_path(VANILLA, VersionPath::ClientJar), CLIENT).unwrap();
         let java = stand_in::compile(scratch.path());
         let profile = LoaderProfile {
+            installer_recipe: None,
             version_id: LOADER.into(),
             document: serde_json::to_vec(&serde_json::json!({
                 "id": LOADER,

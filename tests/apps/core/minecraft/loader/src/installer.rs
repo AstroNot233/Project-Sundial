@@ -70,7 +70,7 @@ fn installer(game_version: &str) -> Vec<u8> {
 }
 
 #[test]
-fn an_installer_becomes_one_self_contained_profile() {
+fn a_modern_installer_keeps_its_launch_document_and_recipe_separate() {
     let bytes = installer("1.20.1");
 
     let profile = parse(LoaderKind::Forge, &bytes, "1.20.1").expect("profile");
@@ -78,17 +78,25 @@ fn an_installer_becomes_one_self_contained_profile() {
     assert_eq!(profile.version_id, "1.20.1-forge-1");
     let document: Value = serde_json::from_slice(&profile.document).expect("document");
     assert_eq!(document["id"], "1.20.1-forge-1");
-    assert_eq!(document["processors"].as_array().map(Vec::len), Some(1));
-    let libraries = document["libraries"].as_array().expect("libraries");
+    assert!(document.get("processors").is_none());
+    assert_eq!(document["libraries"], serde_json::json!([]));
+    let recipe: Value =
+        serde_json::from_slice(profile.installer_recipe.as_deref().expect("recipe"))
+            .expect("installer recipe");
+    assert_eq!(recipe["processors"].as_array().map(Vec::len), Some(1));
+    let libraries = recipe["libraries"].as_array().expect("tools");
     assert_eq!(libraries.len(), 1);
-    assert_eq!(libraries[0]["include_in_classpath"], false);
+    assert_eq!(
+        libraries[0]["name"],
+        "net.minecraftforge:installertools:1.0"
+    );
 
-    let binpatch = document["data"]["BINPATCH"]["client"]
+    let binpatch = recipe["data"]["BINPATCH"]["client"]
         .as_str()
         .expect("client data");
     assert!(binpatch.starts_with("[axlauncher.embedded:"), "{binpatch}");
     assert_eq!(
-        document["data"]["MAPPINGS"]["client"], "[de.oceanlabs.mcp:mcp_config:1:mappings@txt]",
+        recipe["data"]["MAPPINGS"]["client"], "[de.oceanlabs.mcp:mcp_config:1:mappings@txt]",
         "a coordinate is already one"
     );
 }
@@ -104,7 +112,7 @@ fn a_neoforge_legacy_installer_gets_its_own_version_id() {
 
     assert_eq!(profile.version_id, "1.20.1-neoforge-1");
     let document: Value = serde_json::from_slice(&profile.document).expect("document");
-    assert_eq!(document["id"], "1.20.1-neoforge-1");
+    assert_eq!(document["id"], "1.20.1-forge-1");
 }
 
 #[test]

@@ -68,6 +68,7 @@ impl ModLoader for InstallerLoader {
         assert_eq!(game, GAME);
         self.bytes.borrow_mut().push(installer.to_vec());
         Ok(LoaderProfile {
+            installer_recipe: None,
             version_id: GAME.into(),
             document: Vec::new(),
             files: Vec::new(),

@@ -9,6 +9,7 @@ use axlauncher_storage::GameLayout;
 
 fn profile(id: &str) -> LoaderProfile {
     LoaderProfile {
+        installer_recipe: None,
         version_id: id.into(),
         document: format!(r#"{{"id":"{id}"}}"#).into_bytes(),
         files: Vec::new(),
@@ -219,6 +220,7 @@ impl axlauncher_spi::ModLoader for FakeLoader {
             ""
         };
         Ok(LoaderResolution::Profile(LoaderProfile {
+            installer_recipe: None,
             version_id: format!("fabric-loader-0.20.1-{}", request.game_version),
             document: format!(
                 r#"{{"id":"fabric-loader-0.20.1-{}","inheritsFrom":"{}","mainClass":"net.example.Fabric"{processors}}}"#,
