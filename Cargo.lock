@@ -773,6 +773,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "axlauncher_host"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_core",
+ "axlauncher_frontend",
+ "tracing",
+]
+
+[[package]]
 name = "axlauncher_install"
 version = "0.1.0"
 dependencies = [
@@ -988,21 +997,21 @@ dependencies = [
 name = "axlauncher_platform_linux"
 version = "0.1.0"
 dependencies = [
- "axlauncher_frontend",
+ "axlauncher_host",
 ]
 
 [[package]]
 name = "axlauncher_platform_macos"
 version = "0.1.0"
 dependencies = [
- "axlauncher_frontend",
+ "axlauncher_host",
 ]
 
 [[package]]
 name = "axlauncher_platform_windows"
 version = "0.1.0"
 dependencies = [
- "axlauncher_frontend",
+ "axlauncher_host",
  "embed-resource",
 ]
 

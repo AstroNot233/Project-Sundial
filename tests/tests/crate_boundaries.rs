@@ -80,6 +80,9 @@ fn core_system(package: &str, directory: &Path) -> bool {
 }
 
 fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
+    if let Some(required) = platform_dependency(owner) {
+        return dependency == required;
+    }
     match owner {
         "axlauncher_domain"
         | "axlauncher_event"
@@ -133,11 +136,17 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
                 | "axlauncher_download_engine"
                 | "axlauncher_install_runtime"
         ),
-        "axlauncher_platform_windows"
-        | "axlauncher_platform_linux"
-        | "axlauncher_platform_macos" => dependency == "axlauncher_frontend",
+        "axlauncher_host" => matches!(dependency, "axlauncher_core" | "axlauncher_frontend"),
         _ => implementation_edge(owner, dependency),
     }
+}
+
+fn platform_dependency(owner: &str) -> Option<&'static str> {
+    matches!(
+        owner,
+        "axlauncher_platform_windows" | "axlauncher_platform_linux" | "axlauncher_platform_macos"
+    )
+    .then_some("axlauncher_host")
 }
 
 fn implementation_edge(owner: &str, dependency: &str) -> bool {

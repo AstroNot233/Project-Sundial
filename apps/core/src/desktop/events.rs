@@ -27,6 +27,7 @@ use uuid::Uuid;
 use self::content::{ContentTasks, DesktopContent, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
 use axlauncher_storage::DataDir;
 
+pub mod bootstrap;
 pub mod content;
 mod lifecycle;
 mod observability;

@@ -53,7 +53,7 @@ path = [
   "apps/core/spi/network/Cargo.toml",
   "apps/core/spi/network/src/lib.rs",
   "apps/core/spi/src/credentials.rs",
-  "platforms/entry.rs",
+  "host/entry/**",
   "scripts/desktop.ts",
   "tests/apps/core/lib/**",
   "apps/core/src/desktop/instance_settings.rs",
