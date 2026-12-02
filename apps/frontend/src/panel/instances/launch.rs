@@ -65,10 +65,7 @@ impl RootView {
         let Some(entry) = self.instances.selected() else {
             return;
         };
-        if entry
-            .profile()
-            .is_some_and(|profile| self.java_write_pending(profile.id(), cx))
-        {
+        if self.java_write_pending(entry, cx) {
             return;
         }
         let Some(job) = self.launch_job(entry, self.player_name(cx)) else {

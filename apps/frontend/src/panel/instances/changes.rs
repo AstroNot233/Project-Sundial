@@ -106,6 +106,16 @@ impl RootView {
             }
             _ => {
                 self.project_root_commit(&root, commit, selection, select_created);
+                if matches!(
+                    commit.change(),
+                    InstanceChange::Renamed {
+                        folder: Some(_),
+                        ..
+                    }
+                ) && matches!(root, InstanceRoot::Minecraft(_))
+                {
+                    self.java.update(cx, |panel, cx| panel.refresh(cx));
+                }
                 self.defer_content_index(cx);
             }
         }

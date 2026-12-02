@@ -94,3 +94,54 @@ fn java_fixture(root: &std::path::Path) -> std::path::PathBuf {
     }
     executable
 }
+
+#[test]
+fn java_panel_saves_a_preference_for_only_the_selected_native_root() {
+    use axlauncher_core::desktop::instance_model::{
+        InstanceRoot, discover_root, registrations::RootSettings,
+    };
+    use axlauncher_core::storage::{GameDir, GameLayout, VersionPath};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(fixture.path().join("launcher")).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let catalog = Operation::Add(java_fixture(fixture.path()))
+        .run(&data, &events)
+        .unwrap();
+    let java = catalog.paths().next().unwrap().to_owned();
+    let make_instance = |name| {
+        let path = fixture.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        let settings = RootSettings::new(&data).register(&path).unwrap();
+        let root = settings
+            .minecraft_roots()
+            .find(|root| root.path().ends_with(name))
+            .unwrap();
+        let game = GameDir::new(
+            root.path(),
+            GameLayout::Minecraft {
+                launcher_cache: data.path(DataPath::Cache).to_owned(),
+            },
+        );
+        let version = game.version_path("Same folder", VersionPath::Document);
+        std::fs::create_dir_all(version.parent().unwrap()).unwrap();
+        std::fs::write(version, br#"{"id":"Same folder"}"#).unwrap();
+        discover_root(&data, &InstanceRoot::Minecraft(root.clone()))
+            .instances
+            .remove(0)
+    };
+    let preferred = make_instance("left");
+    let other = make_instance("right");
+    let catalog = Operation::SelectMinecraft {
+        instance: Box::new(preferred.clone()),
+        path: Some(java.clone()),
+    }
+    .run(&data, &events)
+    .unwrap();
+    assert_eq!(
+        catalog.instance_preference(&preferred),
+        Some(java.as_path())
+    );
+    assert_eq!(catalog.instance_preference(&other), None);
+}

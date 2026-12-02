@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{fmt, num::NonZeroU16};
 
-use super::instance_model::InstanceId;
+use super::instance_model::{Instance, InstanceId};
 use axlauncher_event::{EventCategory, EventPayload, LifecyclePhase, ReserveError};
 use axlauncher_launch::{JavaRuntime, SystemJava};
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
@@ -132,6 +132,14 @@ impl JavaCatalog {
         let path = self.profile_preference(profile_id)?;
         self.available.iter().find(|runtime| runtime.path() == path)
     }
+
+    pub fn instance_preference(&self, instance: &Instance) -> Option<&Path> {
+        if let Some(root) = instance.location().minecraft_root_id() {
+            self.saved.minecraft_preference(root, instance.name())
+        } else {
+            self.profile_preference(instance.profile()?.id())
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -139,6 +147,7 @@ pub enum JavaCatalogError {
     State(JavasError),
     Admission(ReserveError),
     Discovery(String),
+    InstanceChanged,
     InvalidRuntime {
         path: PathBuf,
         required: Option<u32>,
@@ -152,6 +161,7 @@ impl fmt::Display for JavaCatalogError {
             Self::State(error) => error.fmt(formatter),
             Self::Admission(error) => error.fmt(formatter),
             Self::Discovery(error) => write!(formatter, "Could not discover Java: {error}"),
+            Self::InstanceChanged => write!(formatter, "The selected Minecraft instance changed."),
             Self::Unregistered(path) => {
                 write!(formatter, "{} is not in the Java list", path.display())
             }
@@ -184,7 +194,10 @@ impl std::error::Error for JavaCatalogError {
         match self {
             Self::State(error) => Some(error),
             Self::Admission(error) => Some(error),
-            Self::Discovery(_) | Self::InvalidRuntime { .. } | Self::Unregistered(_) => None,
+            Self::Discovery(_)
+            | Self::InstanceChanged
+            | Self::InvalidRuntime { .. }
+            | Self::Unregistered(_) => None,
         }
     }
 }
@@ -366,6 +379,53 @@ pub fn set_profile_preference(
     if changed && let Some(instance) = InstanceId::from_profile(profile_id) {
         commits.publish(
             Some(instance),
+            InstanceChange::JavaPreferenceChanged { automatic },
+        );
+    }
+    Ok(())
+}
+
+/// Saves a Java preference for a registered Minecraft version.
+pub fn set_minecraft_preference(
+    data: &DataDir,
+    events: &DesktopEvents,
+    instance: &Instance,
+    path: Option<&Path>,
+) -> Result<(), JavaCatalogError> {
+    let location = instance.location();
+    let root = location
+        .minecraft_root_id()
+        .ok_or(JavaCatalogError::InstanceChanged)?;
+    let folder = instance.name();
+    let tree = location.tree();
+    let path = validated_path(data, path, None)?;
+    let automatic = path.is_none();
+    let instances = DesktopInstances::bind(data.clone(), events, tree.root());
+    let commits = instances
+        .begin_change(CommitSelection::Preserve)
+        .map_err(JavaCatalogError::Admission)?;
+    let saved = axlauncher_state::load_settings(data.path(DataPath::Root))
+        .map_err(|error| JavaCatalogError::Discovery(error.to_string()))?;
+    if !saved
+        .data
+        .minecraft_roots()
+        .any(|entry| entry.id() == root && entry.path() == tree.root())
+        || !location
+            .directory()
+            .symlink_metadata()
+            .is_ok_and(|metadata| axlauncher_storage::is_real_directory(&metadata))
+    {
+        return Err(JavaCatalogError::InstanceChanged);
+    }
+    let changed = javas::update(data.path(DataPath::Root), |saved| {
+        require_registered(saved, path.as_deref())?;
+        let changed = path.as_deref() != saved.minecraft_preference(root, folder);
+        saved.set_minecraft_preference(root, folder, path);
+        Ok::<_, JavaCatalogError>(changed)
+    })??;
+    if changed {
+        commits.publish(
+            Some(instance.id()),
             InstanceChange::JavaPreferenceChanged { automatic },
         );
     }

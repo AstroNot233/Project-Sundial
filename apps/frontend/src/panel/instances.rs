@@ -89,6 +89,12 @@ impl InstanceOperations {
 mod tests;
 
 impl RootView {
+    fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
+        self.java
+            .read(cx)
+            .write_pending(&super::java::preference_owner(instance))
+    }
+
     pub(super) fn desktop_instances(&self) -> Option<DesktopInstances> {
         Some(DesktopInstances::new(self.paths.clone()?, &self.events))
     }
@@ -378,9 +384,7 @@ impl RootView {
             instance_row::Availability {
                 changing_folder: self.instance_folder_is_busy(directory),
                 launch_pending: self.account_selection_pending(cx)
-                    || entry
-                        .profile()
-                        .is_some_and(|profile| self.java_write_pending(profile.id(), cx)),
+                    || self.java_write_pending(entry, cx),
             },
             cx,
             Self::row_listener(entry.location().directory().to_path_buf(), cx),
@@ -388,7 +392,7 @@ impl RootView {
         v_flex()
             .gap_2()
             .child(row)
-            .children(InstancePicker::new(self.java.clone(), entry))
+            .child(InstancePicker::new(self.java.clone(), entry))
             .child(
                 h_flex()
                     .gap_2()

@@ -15,38 +15,35 @@ use axlauncher_ui::{
     Window, h_flex, v_flex,
 };
 
+use super::operation::preference_owner;
 use super::{JavaPanel, Operation, java_feedback, java_id, java_path_label, runtime_title};
 
 #[derive(IntoElement)]
 pub(in crate::panel) struct InstancePicker {
     panel: Entity<JavaPanel>,
-    profile: String,
-    name: String,
-    directory: PathBuf,
+    instance: Instance,
 }
 
 impl InstancePicker {
-    pub(in crate::panel) fn new(panel: Entity<JavaPanel>, entry: &Instance) -> Option<Self> {
-        Some(Self {
+    pub(in crate::panel) fn new(panel: Entity<JavaPanel>, entry: &Instance) -> Self {
+        Self {
             panel,
-            profile: entry.profile()?.id().to_owned(),
-            name: entry.name().to_owned(),
-            directory: entry.location().directory().to_path_buf(),
-        })
+            instance: entry.clone(),
+        }
     }
 
     fn render_control(&self, panel: &JavaPanel, label: String, cx: &App) -> AnyElement {
         let Some(catalog) = panel.snapshot() else {
             return java_picker_placeholder(panel.busy(), cx);
         };
-        let selected = catalog.profile_preference(&self.profile);
-        let title = selection_title(&catalog, &self.profile);
+        let selected = catalog.instance_preference(&self.instance);
+        let title = selection_title(&catalog, selected);
         let target = InstanceChoice {
             panel: self.panel.downgrade(),
             scope: panel.scope,
-            profile: self.profile.clone(),
+            instance: self.instance.clone(),
         };
-        let id = java_id("instance-java-menu", &self.directory);
+        let id = java_id("instance-java-menu", self.instance.location().directory());
         let trigger = Button::new(id)
             .label(title)
             .accessibility_label(label)
@@ -68,13 +65,20 @@ impl InstancePicker {
 impl RenderOnce for InstancePicker {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let panel = self.panel.read(cx);
-        let label = format!("Java for {}", self.name);
+        let label = format!("Java for {}", self.instance.name());
         v_flex()
-            .id(java_id("instance-java-picker", &self.directory))
+            .id(java_id(
+                "instance-java-picker",
+                self.instance.location().directory(),
+            ))
             .gap_1()
             .child(Label::new(label.clone()).text_sm().truncate())
             .child(h_flex().child(self.render_control(panel, label, cx)))
-            .children(java_feedback(panel, Some(&self.profile), cx))
+            .children(java_feedback(
+                panel,
+                Some(&preference_owner(&self.instance)),
+                cx,
+            ))
     }
 }
 
@@ -90,26 +94,30 @@ fn java_picker_placeholder(busy: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn selection_title(catalog: &JavaCatalog, profile: &str) -> String {
-    if catalog.profile_preference(profile).is_none() {
+fn selection_title(catalog: &JavaCatalog, selected: Option<&Path>) -> String {
+    let Some(selected) = selected else {
         return "Automatic".into();
-    }
-    catalog.profile_runtime(profile).map_or_else(
-        || "Automatic (saved Java unavailable)".into(),
-        runtime_title,
-    )
+    };
+    catalog
+        .available()
+        .iter()
+        .find(|runtime| runtime.path() == selected)
+        .map_or_else(
+            || "Automatic (saved Java unavailable)".into(),
+            runtime_title,
+        )
 }
 
 #[derive(Clone)]
 struct InstanceChoice {
     panel: WeakEntity<JavaPanel>,
     scope: u64,
-    profile: String,
+    instance: Instance,
 }
 
 impl InstanceChoice {
     fn menu(&self, menu: PopupMenu, catalog: &JavaCatalog) -> PopupMenu {
-        let selected = catalog.profile_preference(&self.profile);
+        let selected = catalog.instance_preference(&self.instance);
         let mut menu = menu
             .scrollable(true)
             .item(self.item("Automatic".into(), None, selected));
@@ -145,12 +153,16 @@ impl InstanceChoice {
         if self.scope != view.scope {
             return;
         }
-        view.run(
-            Operation::Select {
-                profile: self.profile.clone(),
+        let operation = match self.instance.profile() {
+            Some(profile) => Operation::Select {
+                profile: profile.id().to_owned(),
                 path,
             },
-            cx,
-        );
+            None => Operation::SelectMinecraft {
+                instance: Box::new(self.instance.clone()),
+                path,
+            },
+        };
+        view.run(operation, cx);
     }
 }

@@ -262,10 +262,6 @@ impl RootView {
         cx.notify();
     }
 
-    fn java_write_pending(&self, profile: &str, cx: &Context<'_, Self>) -> bool {
-        self.java.read(cx).write_pending(profile)
-    }
-
     fn player_changed(
         &mut self,
         _: Entity<InputState>,
