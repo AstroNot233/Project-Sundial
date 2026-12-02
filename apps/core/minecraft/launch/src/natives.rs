@@ -220,7 +220,7 @@ fn classpath_native(library: &Library, target: &Target) -> Option<Artifact> {
 
 /// The artifact selected from the older platform-to-classifier map.
 pub fn classifier_download(library: &Library, target: &Target) -> Option<Artifact> {
-    if library.is_classified_native() || !rules::library_applies(library, target) {
+    if !rules::library_applies(library, target) {
         return None;
     }
     let classifier = library.natives.as_ref()?.get(target.os.as_str())?;

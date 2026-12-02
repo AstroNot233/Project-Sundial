@@ -39,8 +39,8 @@ pub fn separator(os: &str) -> char {
 /// the classpath first, so leaving it out starts the game and fails inside it
 /// with `Failed to locate library: lwjgl.dll`.
 ///
-/// Legacy declarations with only native classifiers or an empty Java jar are
-/// excluded from the classpath. Their native files arrive by extraction.
+/// Legacy `natives` maps select archives for extraction. The Java libraries
+/// they accompany enter the classpath through their own declarations.
 pub fn artifact_path(library: &Library, target: &Target) -> Option<PathBuf> {
     if !rules::library_applies(library, target) || !library.include_in_classpath {
         return None;

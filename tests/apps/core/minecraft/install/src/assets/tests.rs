@@ -147,13 +147,9 @@ fn a_maven_copy_does_not_satisfy_a_shared_classifier_download() {
 
     let files = missing_libraries(game_root, &[library], &target());
 
-    assert_eq!(files.len(), 2);
+    assert_eq!(files.len(), 1);
     assert_eq!(
         files[0].path,
-        game_root.libraries().join("org/example/example-1.0.jar")
-    );
-    assert_eq!(
-        files[1].path,
         workspace
             .join("cache/minecraft-natives")
             .join(format!("{ABC_SHA1}.jar"))

@@ -7,9 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::Rule;
 
-/// SHA-1 of the 22-byte empty ZIP published for legacy native-only libraries.
-const EMPTY_ZIP_SHA1: &str = "b04f3ee8f5e43fa3b162981b50bb72fe1acabb33";
-const EMPTY_ZIP_SIZE: u64 = 22;
+/// Mojang's repository for legacy native classifiers with no stated URL.
+const MOJANG_MAVEN: &str = "https://libraries.minecraft.net";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Library {
@@ -74,38 +73,45 @@ impl Library {
     }
 
     pub(crate) fn classifier_artifact(&self, classifier: &str) -> Option<Artifact> {
-        let artifact = self
-            .downloads
-            .as_ref()?
-            .classifiers
-            .as_ref()?
-            .get(classifier)?;
-        artifact.clone().with_derived_path(|| {
+        let derive_path = || {
             let (coordinate, extension) = self.name.split_once('@').unwrap_or((&self.name, "jar"));
             maven_path(&format!("{coordinate}:{classifier}@{extension}"))
-        })
+        };
+        let artifact = self
+            .downloads
+            .as_ref()
+            .and_then(|downloads| downloads.classifiers.as_ref())
+            .and_then(|classifiers| classifiers.get(classifier));
+        let mut artifact = match artifact {
+            Some(artifact) => artifact.clone().with_derived_path(derive_path)?,
+            None => Artifact {
+                path: derive_path()?.to_str()?.replace('\\', "/"),
+                url: None,
+                sha1: None,
+                sha1_alternatives: Vec::new(),
+                size: None,
+            },
+        };
+        if artifact.url.is_none() {
+            let root = self.maven_root().unwrap_or(MOJANG_MAVEN);
+            let path = artifact.path.replace('\\', "/");
+            artifact.url = Some(format!("{}/{path}", root.trim_end_matches('/')));
+        }
+        Some(artifact)
     }
 
     /// Whether this library declares natives rather than Java classes.
     ///
-    /// Legacy declarations can publish an empty placeholder jar alongside
-    /// the native classifiers. Only the selected classifier carries files.
+    /// A legacy `natives` map selects a platform archive in place of the
+    /// ordinary artifact. Java libraries are listed separately.
     pub fn is_native_only(&self) -> bool {
-        let artifact = self
-            .downloads
-            .as_ref()
-            .and_then(|downloads| downloads.artifact.as_ref());
-        let has_java_jar =
-            artifact.is_some_and(|jar| self.natives.is_none() || !jar.is_empty_zip());
-        !has_java_jar
-            && (self.natives.is_some()
-                || self
-                    .downloads
-                    .as_ref()
-                    .and_then(|downloads| downloads.classifiers.as_ref())
-                    .is_some_and(|classifiers| {
-                        classifiers.keys().any(|key| key.starts_with("native"))
-                    }))
+        self.natives.is_some()
+            || self
+                .downloads
+                .as_ref()
+                .filter(|downloads| downloads.artifact.is_none())
+                .and_then(|downloads| downloads.classifiers.as_ref())
+                .is_some_and(|classifiers| classifiers.keys().any(|key| key.starts_with("native")))
     }
 
     /// Whether a four-part coordinate marks this as a native archive.
@@ -156,15 +162,6 @@ pub struct Artifact {
 }
 
 impl Artifact {
-    fn is_empty_zip(&self) -> bool {
-        self.size == Some(EMPTY_ZIP_SIZE)
-            && self
-                .sha1
-                .as_deref()
-                .is_some_and(|hash| hash.eq_ignore_ascii_case(EMPTY_ZIP_SHA1))
-            && self.sha1_alternatives.is_empty()
-    }
-
     fn with_derived_path(mut self, fallback: impl FnOnce() -> Option<PathBuf>) -> Option<Self> {
         if self.path.is_empty() {
             self.path = fallback()?.to_str()?.replace('\\', "/");
