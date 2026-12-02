@@ -9,6 +9,7 @@ const TEST_FILE = /^scripts\/[^/]+\.test\.ts$/;
 const TS_FILE = /\.(?:[cm]?ts|tsx)$/;
 const JS_FILE = /\.(?:[cm]?js|jsx)$/;
 const ESLINT_DISABLE = /^\/[/*]\s*eslint-disable(?:-next-line|-line)?(?=\s|\*\/|$)/;
+const ESLINT_RULE_OVERRIDE = /^\/\*\s*eslint\s+\S/;
 const TS_DIRECTIVE = /^[/*]*\s*@ts-(expect-error|ignore)/;
 
 type TypeScriptMetric =
@@ -67,7 +68,7 @@ function countDirective(
   range: ts.CommentRange,
 ): void {
   const comment = source.text.slice(range.pos, range.end);
-  if (ESLINT_DISABLE.test(comment)) {
+  if (ESLINT_DISABLE.test(comment) || ESLINT_RULE_OVERRIDE.test(comment)) {
     addLocation(locations, "ts_eslint_disable", source, range.pos);
   }
   // TypeScript recognizes directives on the final line of a block comment.

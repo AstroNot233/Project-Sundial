@@ -12,8 +12,8 @@ import {
   denyExceptions,
   pathPolicyExceptions,
   unsafeAllowlistEntries,
-  workspaceLintAllows,
 } from "./ratchet-config.ts";
+import { cargoLintInheritanceExceptions, workspaceLintAllows } from "./ratchet-lints.ts";
 import { duplicateCrates } from "./ratchet-lockfile.ts";
 import {
   ALLOW_EXPECT,
@@ -51,7 +51,7 @@ import { typeScriptMetric } from "./ratchet-typescript.ts";
 import type { Direction, MetricValue } from "./ratchet-types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const COUNTER_VERSION = 8;
+export const COUNTER_VERSION = 9;
 
 export interface MetricDefinition {
   readonly name: string;
@@ -145,8 +145,14 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
   metric(
     "workspace_lint_allows",
     "ceiling",
-    "Entries set to allow under `[workspace.lints.*]`.",
+    "Entries set to allow in workspace or package Cargo lint tables.",
     workspaceLintAllows,
+  ),
+  metric(
+    "cargo_lint_inheritance_exceptions",
+    "ceiling",
+    "Cargo packages that do not inherit the workspace lint policy.",
+    cargoLintInheritanceExceptions,
   ),
   metric(
     "deny_exceptions",
@@ -247,7 +253,7 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
   metric(
     "ts_eslint_disable",
     "ceiling",
-    "ESLint disable directives in tracked TypeScript and JavaScript.",
+    "ESLint disable directives and inline rule overrides in tracked TypeScript and JavaScript.",
     typeScriptMetric("ts_eslint_disable"),
   ),
   metric(

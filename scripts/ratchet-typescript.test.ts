@@ -40,3 +40,22 @@ void test("TypeScript directives are measured only in comments", () => {
     removeRepository(root);
   }
 });
+
+void test("inline ESLint rule configuration counts as an override", () => {
+  const path = "scripts/sample.ts";
+  const overrides = [
+    '/* eslint fixture-rule: "off" */',
+    '/* eslint "another-rule": [0] */',
+  ];
+  const source = [...overrides, 'const prose = "/* eslint fixture-rule: 0 */";'];
+  const root = createRepository({ ...baseFiles(), [path]: source.join("\n") });
+  try {
+    const offenders = overrides.map((_, index) => ({ path, line: index + 1 }));
+    assert.deepEqual(typeScriptMetric("ts_eslint_disable")(new RepositorySnapshot(root)), {
+      actual: offenders.length,
+      offenders,
+    });
+  } finally {
+    removeRepository(root);
+  }
+});

@@ -19,29 +19,20 @@ const OPENING_BRACE = "{";
 const CLOSING_BRACE = "}";
 const OPENING_PAREN = "(";
 const CLOSING_PAREN = ")";
-const NEWLINE = "\n";
 const NOT_FOUND = -1;
 const UNSAFE_FILE = "tests/tests/unsafe_boundaries.rs";
 const PATH_POLICY_FILE = "tests/tests/filesystem_paths/rules.rs";
-const ROOT_MANIFEST = "Cargo.toml";
 const DENY_FILE = "deny.toml";
-const WORKSPACE_LINTS = "workspace.lints";
 const EXCEPTION_KEY = "ignore|skip-tree|skip|exceptions|allow-git|allow-registry";
 const DENY_KEY_PATTERN = new RegExp(
   String.raw`^\s*(?:"(${EXCEPTION_KEY})"|'(${EXCEPTION_KEY})'|(${EXCEPTION_KEY}))\s*=`,
   "gm",
-);
-const TOML_KEY = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+(?:\s*\.\s*[A-Za-z0-9_-]+)*)`;
-const ALLOW_ENTRY_PATTERN = new RegExp(
-  String.raw`^${TOML_KEY}\s*=\s*(?:["']allow["']|\{[^}]*\blevel\s*=\s*["']allow["'][^}]*\})\s*(?:#.*)?$`,
 );
 const SHEAR_IGNORED_PATTERN =
   /^[ \t]*(?:"ignored"|'ignored'|ignored)\s*=\s*/m;
 const CARGO_SHEAR_SECTION =
   /^[ \t]*\[\s*(?:package|workspace)\.metadata\.cargo-shear\s*\][ \t]*(?:#.*)?$/gm;
 const NEXT_TABLE = /^[ \t]*\[/gm;
-const SECTION_HEADER =
-  /^\[\[?\s*([^\]\n]+?)\s*\]\]?\s*(?:#.*)?$/;
 const NATIVE_PATTERN = /const\s+NATIVE\s*:\s*&(?:'static\s+)?str\s*=/g;
 const CONTAINMENT_PATTERN = /\bmatches!\s*\(\s*\(\s*self\.file\s*,\s*self\.function\.as_deref\(\)\s*,?\s*\)\s*,/g;
 const LOADING_COMPARISON = /\bself\.function\.as_deref\(\)\s*==\s*Some\s*\(/g;
@@ -322,36 +313,6 @@ function entriesInBlock(
       { path: file, line: lineAt(text, section + ignored.index) },
     ],
   };
-}
-
-/// Entries set to `"allow"` under `[workspace.lints.*]`.
-export function workspaceLintAllows(
-  snapshot: RepositorySnapshot,
-): MetricValue {
-  if (!snapshot.has(ROOT_MANIFEST)) {
-    return EMPTY;
-  }
-  const lines = snapshot.readText(ROOT_MANIFEST).split(NEWLINE);
-  const offenders: Offender[] = [];
-  let section = "";
-  for (const [index, line] of lines.entries()) {
-    const trimmed = line.trim();
-    const header = SECTION_HEADER.exec(trimmed);
-    if (header !== null) {
-      section = (header[1] ?? "").trim();
-      continue;
-    }
-    if (
-      section !== WORKSPACE_LINTS &&
-      !section.startsWith(`${WORKSPACE_LINTS}.`)
-    ) {
-      continue;
-    }
-    if (ALLOW_ENTRY_PATTERN.test(trimmed)) {
-      offenders.push({ path: ROOT_MANIFEST, line: index + 1 });
-    }
-  }
-  return { actual: offenders.length, offenders };
 }
 
 /// Entries in deny.toml exception arrays.
