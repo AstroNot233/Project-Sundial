@@ -19,6 +19,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallPurpose {
     Profile,
+    NewInstance,
     GamePreparation,
 }
 

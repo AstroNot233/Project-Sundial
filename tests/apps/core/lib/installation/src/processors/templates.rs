@@ -61,14 +61,11 @@ fn a_bracketed_argument_becomes_a_library_path() {
 
 #[test]
 fn launcher_values_are_available_to_a_step() {
-    let mut version = version(BTreeMap::new());
-    version.jar = None;
     let values = launcher_data(
-        &version,
-        Path::new("data/meta"),
         Path::new("data/profiles/NeoForge"),
         "1.20.2",
         Path::new("data/meta/libraries"),
+        Path::new("data/meta/versions/1.20.2-neoforge/1.20.2-neoforge.jar"),
     );
     let value = |name| {
         values

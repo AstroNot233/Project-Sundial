@@ -12,7 +12,6 @@
 //! Resolution fills every name from one place, which keeps a processor from
 //! needing to know whether a value came from its profile or from the launcher.
 
-use axlauncher_storage::GameLayout;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -37,17 +36,14 @@ pub(super) const LIBRARY_DIR: &str = "LIBRARY_DIR";
 
 /// The values the launcher itself supplies, which no profile states.
 pub(super) fn launcher_data(
-    version: &Version,
-    game_root: &Path,
     instance_directory: &Path,
     game_version: &str,
     libraries: &Path,
+    client: &Path,
 ) -> Vec<(&'static str, OsString)> {
-    let jar = axlauncher_storage::GameDir::new(game_root, GameLayout::Axolotl)
-        .version_path(version.jar_id(), axlauncher_storage::VersionPath::ClientJar);
     vec![
         (SIDE, CLIENT.into()),
-        (MINECRAFT_JAR, jar.into_os_string()),
+        (MINECRAFT_JAR, client.as_os_str().to_owned()),
         (MINECRAFT_VERSION, game_version.into()),
         (ROOT, instance_directory.as_os_str().to_owned()),
         (LIBRARY_DIR, libraries.as_os_str().to_owned()),

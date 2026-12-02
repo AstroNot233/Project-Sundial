@@ -180,9 +180,13 @@ fn library_path(relative: &str) -> Option<&Path> {
 pub fn client_jar(
     game_root: &GameDir,
     version: &axlauncher_launch::version::Version,
+    staged_client: Option<&Path>,
 ) -> Option<MissingFile> {
     let download = version.downloads.as_ref()?.client.as_ref()?;
-    let path = game_root.version_path(version.jar_id(), VersionPath::ClientJar);
+    let path = staged_client.map_or_else(
+        || game_root.version_path(version.jar_id(), VersionPath::ClientJar),
+        Path::to_path_buf,
+    );
     needs_download(&path, download.size).then(|| MissingFile {
         url: download.url.clone(),
         path,

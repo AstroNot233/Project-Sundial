@@ -100,6 +100,59 @@ fn an_absent_index_is_fetched_and_written() {
 }
 
 #[test]
+fn native_preparation_writes_the_client_and_flat_assets_into_staging() {
+    use axlauncher_storage::ManagedFile;
+
+    let temp = TempDir::new();
+    let game = GameDir::new(
+        &temp.0,
+        GameLayout::Minecraft {
+            launcher_cache: temp.0.clone(),
+        },
+    );
+    let staged = axlauncher_storage::MinecraftStaging::new(game.root(), "named").unwrap();
+    let client = ManagedFile::MinecraftStagedClient("named").path(staged.path());
+    let directory = ManagedFile::MinecraftStagedFolder("named").path(staged.path());
+    let url = "https://example.test/client.jar";
+    let index_url = "https://example.test/assets.json";
+    let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    let version: Version = serde_json::from_value(serde_json::json!({
+        "id":"named",
+        "assetIndex":{"id":"old","url":index_url},
+        "downloads":{"client":{"size":3,"sha1":hash,"url":url}}
+    }))
+    .unwrap();
+    let network = FakeNetwork { bodies: BTreeMap::from([
+        (url.to_owned(), b"abc".to_vec()),
+        (index_url.to_owned(), format!(r#"{{"map_to_resources":true,"objects":{{"sound/a.ogg":{{"hash":"{hash}","size":3}}}}}}"#).into_bytes()),
+        (format!("https://resources.download.minecraft.net/a9/{hash}"), b"abc".to_vec()),
+    ]) };
+    let prepared = block_on(prepare_reporting(
+        &network,
+        &axlauncher_download_engine::Direct(&network),
+        Placement {
+            tree: &game,
+            directory: &directory,
+            staged_client: Some(&client),
+        },
+        &version,
+        &Target::host(),
+        1,
+        |_| {},
+    ))
+    .unwrap();
+    assert!(prepared.is_complete());
+    assert_eq!(fs::read(client).unwrap(), b"abc");
+    assert_eq!(
+        fs::read(directory.join("resources/sound/a.ogg")).unwrap(),
+        b"abc"
+    );
+    assert_eq!(fs::read(game.asset_object(hash).unwrap()).unwrap(), b"abc");
+    assert!(!game.versions().exists());
+    assert!(!game.root().join("resources").exists());
+}
+
+#[test]
 fn a_virtual_index_does_not_overwrite_a_pre_1_6_resource() {
     let temp = TempDir::new();
     let game_root = temp.0.join("meta");

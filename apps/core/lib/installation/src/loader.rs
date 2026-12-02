@@ -96,21 +96,9 @@ impl std::error::Error for PlaceError {
 pub fn place(game_root: &GameDir, profile: &LoaderProfile) -> Result<Placed, PlaceError> {
     check_id(&profile.version_id)?;
     let document = game_root.version_path(&profile.version_id, VersionPath::Document);
-    let files = profile
-        .files
-        .iter()
-        .map(|file| {
-            safe_relative(&file.path)
-                .map(|path| (path, &file.bytes))
-                .ok_or_else(|| PlaceError::InvalidPath {
-                    path: file.path.clone(),
-                })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let files = embedded_paths(profile)?;
     let bytes = resolve_document(game_root, profile)?;
-    for (relative, bytes) in files {
-        write(&game_root.root().join(relative), bytes)?;
-    }
+    write_embedded(game_root, files)?;
     write(&document, &bytes)?;
 
     Ok(Placed {
@@ -118,6 +106,30 @@ pub fn place(game_root: &GameDir, profile: &LoaderProfile) -> Result<Placed, Pla
         document,
         files: profile.files.len(),
     })
+}
+
+pub(crate) fn embedded_paths(profile: &LoaderProfile) -> Result<Vec<(PathBuf, &[u8])>, PlaceError> {
+    profile
+        .files
+        .iter()
+        .map(|file| {
+            safe_relative(&file.path)
+                .map(|path| (path, file.bytes.as_slice()))
+                .ok_or_else(|| PlaceError::InvalidPath {
+                    path: file.path.clone(),
+                })
+        })
+        .collect()
+}
+
+pub(crate) fn write_embedded(
+    game_root: &GameDir,
+    files: Vec<(PathBuf, &[u8])>,
+) -> Result<(), PlaceError> {
+    for (relative, bytes) in files {
+        write(&game_root.root().join(relative), bytes)?;
+    }
+    Ok(())
 }
 
 fn resolve_document(game_root: &GameDir, profile: &LoaderProfile) -> Result<Vec<u8>, PlaceError> {
@@ -371,7 +383,7 @@ where
         let prepared = crate::prepare::prepare_reporting(
             self.network,
             self.downloader,
-            self.game_root,
+            crate::prepare::Placement::shared(self.game_root),
             &version,
             self.target,
             self.concurrency,
@@ -383,7 +395,7 @@ where
         Ok((version, prepared))
     }
 
-    async fn profile(
+    pub(crate) async fn profile(
         &self,
         resolution: LoaderResolution,
     ) -> Result<LoaderProfile, LoaderInstallError> {
@@ -436,7 +448,10 @@ where
         crate::processors::run(
             &java,
             self.game_root,
-            &self.request.game_version,
+            crate::processors::ProcessorSource {
+                minecraft: &self.request.game_version,
+                client: None,
+            },
             version,
             self.target,
             retry,
@@ -460,7 +475,7 @@ where
 /// processors — Fabric and Quilt — never asks for one, which keeps a loader
 /// install working on a machine whose only Java is the one the game itself
 /// will need.
-fn processor_java(
+pub(crate) fn processor_java(
     java: &impl axlauncher_spi::Java,
     version: &Version,
 ) -> Result<PathBuf, LoaderInstallError> {

@@ -2,11 +2,12 @@
 //! needs, and answers through correlated host callbacks.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use axlauncher_install::prepare::Progress;
 use axlauncher_network::MirrorSettings;
 use axlauncher_spi::LoaderKind;
-use axlauncher_storage::DataDir;
+use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir, GameLayout};
 use serde::{Deserialize, Serialize};
 
 use crate::downloads::File;
@@ -92,6 +93,36 @@ pub struct Command {
     mirrors: MirrorSettings,
     concurrency: usize,
     java: JavaPaths,
+    minecraft: Option<MinecraftInstall>,
+    #[serde(skip)]
+    host_lock: Option<Arc<std::fs::File>>,
+}
+
+/// The version folder and same-filesystem staging chosen by the host.
+#[derive(Deserialize, Serialize)]
+pub struct MinecraftInstall {
+    root: NativePath,
+    staging: NativePath,
+    name: String,
+}
+
+impl MinecraftInstall {
+    pub fn tree(&self, data: &DataDir) -> GameDir {
+        GameDir::new(
+            &self.root.0,
+            GameLayout::Minecraft {
+                launcher_cache: data.path(DataPath::Cache).to_path_buf(),
+            },
+        )
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn staging(&self) -> &std::path::Path {
+        &self.staging.0
+    }
 }
 
 impl Command {
@@ -108,14 +139,59 @@ impl Command {
             mirrors,
             concurrency,
             java,
+            minecraft: None,
+            host_lock: None,
         }
+    }
+
+    pub fn with_minecraft(
+        mut self,
+        game: &GameDir,
+        staging: PathBuf,
+        name: String,
+        lock: Arc<std::fs::File>,
+    ) -> Self {
+        self.minecraft = Some(MinecraftInstall {
+            root: game.root().to_path_buf().into(),
+            staging: staging.into(),
+            name,
+        });
+        self.host_lock = Some(lock);
+        self
     }
 
     pub fn into_install(
         self,
-    ) -> std::io::Result<(DataDir, Target, MirrorSettings, usize, JavaPaths)> {
+    ) -> std::io::Result<(
+        DataDir,
+        Target,
+        MirrorSettings,
+        usize,
+        JavaPaths,
+        Option<MinecraftInstall>,
+    )> {
         let data = self.roots.rebuild()?;
-        Ok((data, self.target, self.mirrors, self.concurrency, self.java))
+        Ok((
+            data,
+            self.target,
+            self.mirrors,
+            self.concurrency,
+            self.java,
+            self.minecraft,
+        ))
+    }
+
+    pub(crate) fn lock(&self, data: &DataDir) -> Result<Arc<std::fs::File>, String> {
+        if let Some(lock) = &self.host_lock {
+            return Ok(Arc::clone(lock));
+        }
+        if self.minecraft.is_some() {
+            return Err("The host did not lock the Minecraft tree.".into());
+        }
+        data.game()
+            .lock(GameAccess::Install)
+            .map(Arc::new)
+            .map_err(|error| format!("Cannot lock shared game files: {error}"))
     }
 
     pub(crate) fn uses_data(&self, data: &DataDir) -> bool {
@@ -123,7 +199,10 @@ impl Command {
     }
 
     pub(crate) fn accepts(&self, version: &str) -> bool {
-        self.target.accepts(version)
+        self.minecraft.as_ref().map_or_else(
+            || self.target.accepts(version),
+            |staged| staged.name == version,
+        )
     }
 }
 

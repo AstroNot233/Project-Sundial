@@ -38,3 +38,43 @@ fn installation_and_accounts_rebuild_the_captured_roots() {
     let accounts: accounts::Command = serde_json::from_slice(&bytes).unwrap();
     assert!(snapshot.matches(&accounts.into_parts().unwrap().0));
 }
+
+#[test]
+fn a_registered_tree_is_serialized_without_exporting_the_host_lock() {
+    use axlauncher_storage::{GameAccess, GameDir, GameLayout, MinecraftStaging};
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path()).unwrap();
+    let game = GameDir::new(
+        temp.path(),
+        GameLayout::Minecraft {
+            launcher_cache: data.path(DataPath::Cache).to_path_buf(),
+        },
+    );
+    let guard = Arc::new(game.lock(GameAccess::Install).unwrap());
+    let stage = MinecraftStaging::new(game.root(), "name").unwrap();
+    let command = installation::Command::new(
+        &data,
+        Target::new("1.20.1".into(), None),
+        Default::default(),
+        1,
+        JavaPaths::new(Vec::new(), Vec::new()),
+    )
+    .with_minecraft(
+        &game,
+        stage.path().to_owned(),
+        "name".into(),
+        Arc::clone(&guard),
+    );
+    assert!(Arc::ptr_eq(&guard, &command.lock(&data).unwrap()));
+    assert!(command.accepts("name"));
+    assert!(!command.accepts("1.20.1"));
+    let bytes = serde_json::to_vec(&command).unwrap();
+    let worker: installation::Command = serde_json::from_slice(&bytes).unwrap();
+    assert!(worker.lock(&data).is_err());
+    let (rebuilt, _, _, _, _, native) = worker.into_install().unwrap();
+    let native = native.unwrap();
+    assert_eq!(native.tree(&rebuilt), game);
+    assert_eq!(native.staging(), stage.path());
+}

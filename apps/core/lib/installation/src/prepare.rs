@@ -8,6 +8,8 @@
 //! landed. Starting the game is a separate call, so a caller can show progress
 //! between the two.
 
+use std::path::Path;
+
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_install::{
     assets::{AssetIndexDocument, missing_flat_copies},
@@ -63,7 +65,7 @@ pub async fn prepare(
     prepare_reporting(
         network,
         downloader,
-        game_root,
+        Placement::shared(game_root),
         version,
         target,
         concurrency,
@@ -72,18 +74,40 @@ pub async fn prepare(
     .await
 }
 
+pub(crate) struct Placement<'a> {
+    pub(crate) tree: &'a GameDir,
+    pub(crate) directory: &'a Path,
+    pub(crate) staged_client: Option<&'a Path>,
+}
+
+impl<'a> Placement<'a> {
+    pub(crate) fn shared(tree: &'a GameDir) -> Self {
+        Self {
+            tree,
+            directory: tree.root(),
+            staged_client: None,
+        }
+    }
+}
+
 pub(crate) async fn prepare_reporting(
     network: &impl Network,
     downloader: &impl FileDownloader,
-    game_root: &GameDir,
+    placement: Placement<'_>,
     version: &Version,
     target: &Target,
     concurrency: usize,
     mut report: impl FnMut(Progress),
 ) -> Result<Prepared, PrepareError> {
     report(Progress::CheckingFiles);
-    let index = ensure_asset_index(network, game_root, version).await?;
-    let files = outstanding(game_root, version, &index, target);
+    let index = ensure_asset_index(network, placement.tree, version).await?;
+    let files = outstanding(
+        placement.tree,
+        version,
+        &index,
+        target,
+        placement.staged_client,
+    );
     let total = files.len();
     if total > 0 {
         report(Progress::Downloading {
@@ -106,17 +130,25 @@ pub(crate) async fn prepare_reporting(
     // The flat tree copies from the object store, so it is built after the
     // objects land. A version whose index asks for none does nothing here.
     if let Some(index_id) = version.asset_index.as_ref().map(|index| index.id.as_str()) {
-        prepared
-            .failures
-            .extend(materialise_flat(game_root, index_id, &index));
+        prepared.failures.extend(materialise_flat(
+            placement.tree,
+            placement.directory,
+            index_id,
+            &index,
+        ));
     }
     Ok(prepared)
 }
 
-fn materialise_flat(game: &GameDir, id: &str, index: &AssetIndexDocument) -> Vec<String> {
+fn materialise_flat(
+    game: &GameDir,
+    directory: &Path,
+    id: &str,
+    index: &AssetIndexDocument,
+) -> Vec<String> {
     const MAX_FLAT_FAILURES: usize = 8;
     let mut failures = Vec::new();
-    for (destination, hash) in missing_flat_copies(game, game.root(), id, index) {
+    for (destination, hash) in missing_flat_copies(game, directory, id, index) {
         let Some(source) = game.asset_object(hash) else {
             continue;
         };

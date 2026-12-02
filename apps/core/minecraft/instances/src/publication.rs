@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use axlauncher_storage::{
-    GameDir, GameLayout, ManagedFile, MinecraftStaging, is_real_directory, move_instance_folder,
-    write_atomic,
+    GameAccess, GameDir, GameLayout, ManagedFile, MinecraftStaging, is_real_directory,
+    move_instance_folder, write_atomic,
 };
 
 mod merge;
@@ -19,8 +19,16 @@ pub struct StagedInstance {
 }
 
 impl StagedInstance {
+    /// A new stage and the tree lock that must survive its publication.
+    pub fn begin(game: GameDir, name: &str) -> io::Result<(Self, fs::File)> {
+        check_writable_tree(&game)?;
+        let lock = game.lock(GameAccess::Install).map_err(io::Error::other)?;
+        let stage = Self::new(game, name)?;
+        Ok((stage, lock))
+    }
+
     /// The install lock stays held by the caller through staging and publication.
-    pub fn new(game: GameDir, name: &str) -> io::Result<Self> {
+    fn new(game: GameDir, name: &str) -> io::Result<Self> {
         if !axlauncher_domain::is_version_id(name) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

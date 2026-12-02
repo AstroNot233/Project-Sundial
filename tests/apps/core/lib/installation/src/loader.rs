@@ -53,7 +53,7 @@ fn a_profile_lands_where_a_launch_looks_for_it() {
         "the parent's client jar runs"
     );
     let client =
-        axlauncher_install::assets::client_jar(&game, &installed).expect("client download");
+        axlauncher_install::assets::client_jar(&game, &installed, None).expect("client download");
     assert_eq!(client.path, root.join("versions/1.21.11/1.21.11.jar"));
     let _ = std::fs::remove_dir_all(&root);
 }

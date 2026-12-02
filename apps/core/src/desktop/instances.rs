@@ -157,8 +157,13 @@ pub struct DesktopInstances {
 
 impl DesktopInstances {
     pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
+        let workspace = data.path(DataPath::Workspace).to_path_buf();
+        Self::bind(data, events, &workspace)
+    }
+
+    pub(super) fn bind(data: DataDir, events: &DesktopEvents, root: &Path) -> Self {
         Self {
-            root: events.root_events(data.path(DataPath::Workspace)),
+            root: events.root_events(root),
             data_root: events.root_events(data.path(DataPath::Root)).scope(),
             data,
             events: events.clone(),

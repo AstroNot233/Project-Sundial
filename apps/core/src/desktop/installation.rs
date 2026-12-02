@@ -3,20 +3,24 @@
 
 //! Desktop orchestration for vanilla and mod-loader installations.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
 use axlauncher_install::prepare::Progress;
+use axlauncher_minecraft_instances::StagedInstance;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
-use axlauncher_storage::DataDir;
+use axlauncher_state::{MinecraftRoot, load_settings};
+use axlauncher_storage::{DataDir, DataPath, GameDir, GameLayout, ManagedFile};
 use axlauncher_worker::installation as worker;
 use uuid::Uuid;
 
 use super::{
     events::DesktopEvents,
-    instance_model::{Instance, InstanceId},
+    instance_model::{Instance, InstanceId, InstanceKey},
+    instances::{CommitSelection, DesktopInstances, InstanceChange, InstanceCreation},
     java, on_worker,
     sources::DownloadOptions,
 };
@@ -153,21 +157,90 @@ impl InstallRequest {
         self.run(
             InstallPurpose::Profile,
             |_| {},
+            std::convert::identity,
             |installed| finish_profile(directory, is_loader, installed),
         )
     }
 
     /// Prepares a shared game version for a staged modpack before it can publish.
     pub fn prepare(self, report: impl FnMut(Progress)) -> Result<String, String> {
-        self.run(InstallPurpose::GamePreparation, report, |installed| {
-            installed
-        })
+        self.run(
+            InstallPurpose::GamePreparation,
+            report,
+            std::convert::identity,
+            std::convert::identity,
+        )
+    }
+
+    /// Installs and publishes a named version in a registered root.
+    pub fn install_minecraft(
+        self,
+        root: &MinecraftRoot,
+        name: &str,
+        report: impl FnMut(Progress),
+    ) -> Result<PathBuf, String> {
+        let current =
+            load_settings(self.data.path(DataPath::Root)).map_err(|error| error.to_string())?;
+        if !current
+            .data
+            .minecraft_roots()
+            .any(|registered| registered == root)
+        {
+            return Err("This Minecraft root is no longer registered.".into());
+        }
+        let instances = DesktopInstances::bind(self.data.clone(), &self.events, root.path());
+        let commit = instances
+            .begin_change(CommitSelection::MayChange)
+            .map_err(|error| error.to_string())?;
+        let tree = GameDir::new(
+            root.path(),
+            GameLayout::Minecraft {
+                launcher_cache: self.data.path(DataPath::Cache).to_path_buf(),
+            },
+        );
+        let instance = InstanceKey::Minecraft {
+            root: root.id(),
+            folder: name.to_owned(),
+        }
+        .id();
+        let (stage, lock) =
+            StagedInstance::begin(tree.clone(), name).map_err(|error| error.to_string())?;
+        let lock = Arc::new(lock);
+        let staging = stage.staging().to_path_buf();
+        let base = self.target.0.game_version().to_owned();
+        let loader_expected = self.target.is_loader();
+        let cancellation = self.cancellation.clone();
+        self.with_instance(Some(instance)).run(
+            InstallPurpose::NewInstance,
+            report,
+            |command| command.with_minecraft(&tree, staging, name.to_owned(), Arc::clone(&lock)),
+            |installed| {
+                installed?;
+                if loader_expected
+                    && !ManagedFile::MinecraftLoaderInput
+                        .path(stage.staging())
+                        .is_file()
+                {
+                    return Err("The loader did not produce a staged version document.".into());
+                }
+                if !cancellation.begin_commit() {
+                    return Err("Installation cancelled.".into());
+                }
+                let path = stage.publish(&base).map_err(|error| error.to_string())?;
+                commit.publish(
+                    Some(instance),
+                    InstanceChange::Created(InstanceCreation::New),
+                );
+                Ok(path)
+            },
+        )
     }
 
     fn run<T>(
         mut self,
         purpose: InstallPurpose,
         mut report: impl FnMut(Progress),
+        configure: impl FnOnce(worker::Command) -> worker::Command,
         finish: impl FnOnce(Result<String, String>) -> Result<T, String>,
     ) -> Result<T, String> {
         let terminal = self.terminal.take().expect("install terminal reservation");
@@ -180,13 +253,13 @@ impl InstallRequest {
             self.retry,
         );
         let _span = operation_span("install", observation.trace()).entered();
-        let command = worker::Command::new(
+        let command = configure(worker::Command::new(
             &self.data,
             self.target.0,
             self.options.mirrors(),
             self.options.concurrency(),
             java::install_snapshot(&self.data),
-        );
+        ));
         let cancellation = self.cancellation.clone();
         let trace = observation.trace();
         let trace = axlauncher_observability::TraceContext::from_parts(
@@ -205,11 +278,16 @@ impl InstallRequest {
             |update| observation.update(update, &mut report),
         ))
         .unwrap_or_else(|error| Err(error.to_string()));
-        let resolved = installed.as_ref().ok().cloned();
+        let resolved = match purpose {
+            InstallPurpose::NewInstance => None,
+            _ => installed.as_ref().ok().cloned(),
+        };
         let result = finish(installed);
         let outcome = if result.is_ok() {
             InstallOutcome::Ready
-        } else if !self.cancellation.is_pending() || observation.was_cancelled() {
+        } else if (!self.cancellation.is_pending() && !self.cancellation.is_saving())
+            || observation.was_cancelled()
+        {
             InstallOutcome::Canceled
         } else {
             InstallOutcome::Failed

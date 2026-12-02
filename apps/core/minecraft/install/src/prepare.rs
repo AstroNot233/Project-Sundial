@@ -104,8 +104,9 @@ pub fn outstanding(
     version: &Version,
     index: &AssetIndexDocument,
     target: &Target,
+    staged_client: Option<&Path>,
 ) -> Vec<MissingFile> {
-    missing_files(game_root, version, index, target, false)
+    missing_files(game_root, version, index, target, false, staged_client)
 }
 
 fn missing_files(
@@ -114,9 +115,10 @@ fn missing_files(
     index: &AssetIndexDocument,
     target: &Target,
     include_local: bool,
+    staged_client: Option<&Path>,
 ) -> Vec<MissingFile> {
     let mut files: Vec<_> = [
-        assets::client_jar(game_root, version),
+        assets::client_jar(game_root, version, staged_client),
         assets::log_config(game_root, version),
     ]
     .into_iter()
@@ -144,7 +146,7 @@ pub fn check_local_files(
         check_minecraft_classpath(game_root, version, target)?;
     }
     let index = local_index(game_root, version.asset_index.as_ref())?;
-    let missing = missing_files(game_root, version, &index, target, true);
+    let missing = missing_files(game_root, version, &index, target, true, None);
     if let Some(file) = missing.first() {
         return Err(format!(
             "{} required game file(s) are missing or incomplete. First: {}",

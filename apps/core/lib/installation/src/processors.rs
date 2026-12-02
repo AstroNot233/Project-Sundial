@@ -32,7 +32,7 @@ use std::time::Duration;
 use axlauncher_launch::classpath;
 use axlauncher_launch::rules::Target;
 use axlauncher_launch::version::{Processor, Version};
-use axlauncher_storage::{GameDir, sanitize_child_environment};
+use axlauncher_storage::{GameDir, VersionPath, sanitize_child_environment};
 use axlauncher_worker::Cancellation;
 
 mod outputs;
@@ -123,14 +123,25 @@ struct Step {
     outputs: Vec<Output>,
 }
 
+pub(crate) struct ProcessorSource<'a> {
+    pub(crate) minecraft: &'a str,
+    pub(crate) client: Option<&'a Path>,
+}
+
 fn plan(
     game: &GameDir,
-    game_version: &str,
+    source: &ProcessorSource<'_>,
     version: &Version,
     target: &Target,
 ) -> Result<Vec<Step>, ProcessorError> {
     let libraries = game.libraries();
-    let values = launcher_data(version, game.root(), game.root(), game_version, libraries);
+    let client = game.version_path(version.jar_id(), VersionPath::ClientJar);
+    let values = launcher_data(
+        game.root(),
+        source.minecraft,
+        libraries,
+        source.client.unwrap_or(&client),
+    );
     let mut steps = Vec::new();
     for processor in &version.processors {
         if !applies(processor) {
@@ -155,16 +166,16 @@ fn plan(
 /// `java` is the executable the game itself will run on: a tool and the game
 /// share the runtime, and a version whose tools need a newer Java than the game
 /// states is a manifest error, not something to paper over.
-pub async fn run(
+pub(crate) async fn run(
     java: &Path,
     game: &GameDir,
-    game_version: &str,
+    source: ProcessorSource<'_>,
     version: &Version,
     target: &Target,
     retry: bool,
     cancel: &Cancellation,
 ) -> Result<(), ProcessorError> {
-    for step in plan(game, game_version, version, target)? {
+    for step in plan(game, &source, version, target)? {
         if !cancel.is_pending() {
             return Err(ProcessorError::Cancelled);
         }
