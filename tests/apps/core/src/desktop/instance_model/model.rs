@@ -4,8 +4,9 @@
 use axlauncher_storage::GameLayout;
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
-use axlauncher_storage::VersionPath;
+use axlauncher_storage::{Document, VersionPath};
 
 use super::*;
 use crate::desktop::{events::DesktopLifecycle, launching::LaunchJob};
@@ -79,12 +80,7 @@ fn directory_checks_rescan_only_the_changed_roots() {
     let data = DataDir::isolated(temp.path().join("data")).unwrap();
     let root = InstanceRoot::Workspace;
     let before = discover_root(&data, &root);
-    assert!(
-        before
-            .directory_snapshot()
-            .discover_if_changed(&data, &root)
-            .is_none()
-    );
+    assert!(discover_changed_root(&data, &root, before.directory_snapshot()).is_none());
     let native = minecraft_root(&data, temp.path().join("minecraft"), r#"{"id":"same"}"#);
     let native_before = discover_root(&data, &native);
     profile::create(
@@ -93,37 +89,25 @@ fn directory_checks_rescan_only_the_changed_roots() {
         profile::Game::new("1.20.1"),
     )
     .unwrap();
-    let after = before
-        .directory_snapshot()
-        .discover_if_changed(&data, &root)
-        .unwrap();
+    let after = discover_changed_root(&data, &root, before.directory_snapshot()).unwrap();
     assert_eq!(after.instances.len(), 1);
     assert!(
         !before
             .directory_snapshot()
             .same_scan(after.directory_snapshot())
     );
+    assert!(discover_changed_root(&data, &root, after.directory_snapshot()).is_none());
     assert!(
-        after
-            .directory_snapshot()
-            .discover_if_changed(&data, &root)
-            .is_none()
-    );
-    assert!(
-        native_before
-            .directory_snapshot()
-            .discover_if_changed(&data, &native)
-            .is_none(),
+        discover_changed_root(&data, &native, native_before.directory_snapshot()).is_none(),
         "initial: {:?}, current: {:?}",
         native_before.directory_snapshot(),
-        InstanceDirectorySnapshot::read(&data, &native),
+        read_snapshot(&data, &native),
     );
 }
 
 #[test]
 fn a_change_inside_an_existing_instance_directory_triggers_discovery() {
     use std::fs::{File, FileTimes};
-    use std::time::Duration;
 
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path().join("data")).unwrap();
@@ -135,10 +119,7 @@ fn a_change_inside_an_existing_instance_directory_triggers_discovery() {
     let previous = entry.directory().metadata().unwrap().modified().unwrap();
     fs::write(document, r#"{"id":"same","clientVersion":"1.20.1"}"#).unwrap();
     set_directory_time(entry.directory(), previous - Duration::from_secs(5));
-    let after = before
-        .directory_snapshot()
-        .discover_if_changed(&data, &root)
-        .unwrap();
+    let after = discover_changed_root(&data, &root, before.directory_snapshot()).unwrap();
     assert_eq!(after.instances[0].game().unwrap().base(), Some("1.20.1"));
 
     fn set_directory_time(path: &Path, modified: SystemTime) {
@@ -159,4 +140,85 @@ fn a_change_inside_an_existing_instance_directory_triggers_discovery() {
             .set_times(FileTimes::new().set_modified(modified))
             .unwrap();
     }
+}
+
+#[test]
+fn in_place_version_edits_refresh_canonical_and_renamed_documents() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path().join("data")).unwrap();
+    let original = r#"{"id":"same","clientVersion":"1.20.1"}"#;
+    for folder in ["canonical", "renamed"] {
+        let root = minecraft_root(&data, temp.path().join(folder), original);
+        let InstanceRoot::Minecraft(registration) = &root else {
+            unreachable!()
+        };
+        let tree = minecraft_tree(&data, registration);
+        let mut document = tree.version_path("same", VersionPath::Document);
+        if folder == "renamed" {
+            let renamed = document.with_file_name("alternate.json");
+            fs::rename(&document, &renamed).unwrap();
+            document = renamed;
+        }
+        let before = discover_root(&data, &root);
+        assert!(discover_changed_root(&data, &root, before.directory_snapshot()).is_none());
+        rewrite_in_place(&document, &original.replace("1.20.1", "1.21.1"));
+        let after = discover_changed_root(&data, &root, before.directory_snapshot()).unwrap();
+        assert_eq!(after.instances[0].game().unwrap().base(), Some("1.21.1"));
+    }
+}
+
+#[test]
+fn in_place_settings_edits_refresh_the_native_working_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path().join("data")).unwrap();
+    let root = minecraft_root(&data, temp.path().join("minecraft"), r#"{"id":"same"}"#);
+    let first = discover_root(&data, &root);
+    let directory = first.instances[0].location().directory();
+    let sidecar = ManagedFile::MinecraftInstanceSettings.path(directory);
+    fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+    fs::write(&sidecar, r#"{"isolated":true }"#).unwrap();
+    let before = discover_root(&data, &root);
+    let previous = directory.metadata().unwrap().modified().unwrap();
+    rewrite_in_place(&sidecar, r#"{"isolated":false}"#);
+    assert_eq!(directory.metadata().unwrap().modified().unwrap(), previous);
+    let after = discover_changed_root(&data, &root, before.directory_snapshot()).unwrap();
+    assert_eq!(
+        after.instances[0].location().working_directory(),
+        root.path(&data)
+    );
+}
+
+#[test]
+fn in_place_workspace_profile_edits_refresh_the_display_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path().join("data")).unwrap();
+    let root = InstanceRoot::Workspace;
+    let directory = profile::create(
+        data.path(DataPath::Profiles),
+        "Before",
+        profile::Game::new("1.20.1"),
+    )
+    .unwrap();
+    let document = Document::Profile.path(&directory);
+    let before = discover_root(&data, &root);
+    let edited = fs::read_to_string(&document)
+        .unwrap()
+        .replace("Before", "Edited");
+    rewrite_in_place(&document, &edited);
+    let after = discover_changed_root(&data, &root, before.directory_snapshot()).unwrap();
+    assert_eq!(after.instances[0].name(), "Edited");
+}
+
+fn rewrite_in_place(path: &Path, contents: &str) {
+    let parent = path.parent().unwrap();
+    let unchanged = parent.metadata().unwrap().modified().unwrap();
+    let previous = path.metadata().unwrap().modified().unwrap();
+    fs::write(path, contents).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(previous - Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(parent.metadata().unwrap().modified().unwrap(), unchanged);
 }

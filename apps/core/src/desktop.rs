@@ -10,6 +10,7 @@ pub mod content_catalog;
 pub mod curseforge;
 pub mod events;
 pub mod installation;
+#[path = "desktop/instance_model/model.rs"]
 pub mod instance_model;
 pub mod instance_settings;
 pub mod instances;

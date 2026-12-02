@@ -2,13 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_storage::GameLayout;
-use std::collections::HashMap;
-use std::ffi::OsString;
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
-use std::{fs, io};
+use std::sync::OnceLock;
 
 use axlauncher_domain::memory::MaximumHeap;
 use axlauncher_event::EventScope;
@@ -18,10 +14,14 @@ use axlauncher_state::{
     MinecraftRoot,
     profile::{self, DiscoveredProfile, Profile},
 };
-use axlauncher_storage::{DataDir, DataPath, GameDir, ManagedFile, is_real_directory};
+use axlauncher_storage::{DataDir, DataPath, GameDir, ManagedFile};
 use uuid::Uuid;
 
 use crate::desktop::events::DesktopEvents;
+
+#[path = "snapshot.rs"]
+mod snapshot;
+pub use snapshot::InstanceDirectorySnapshot;
 
 /// The stable identity of an instance within the launcher's settings.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -357,82 +357,29 @@ impl InstanceDiscovery {
     }
 }
 
-/// The directory metadata captured before one root scan.
-#[derive(Clone, Debug, Default)]
-pub struct InstanceDirectorySnapshot(Arc<Option<DirectoryStamp>>);
-
-impl InstanceDirectorySnapshot {
-    /// Whether a background result still belongs to the published scan.
-    pub fn same_scan(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-
-    /// Scans a root only when its directory metadata differs or is unavailable.
-    pub fn discover_if_changed(
-        &self,
-        data: &DataDir,
-        root: &InstanceRoot,
-    ) -> Option<InstanceDiscovery> {
-        let current = Self::read(data, root);
-        if current.0.is_some() && self.0 == current.0 {
-            return None;
-        }
-        Some(discover_with_directories(data, root, current))
-    }
-
-    fn read(data: &DataDir, root: &InstanceRoot) -> Self {
-        let stamp = match root {
-            InstanceRoot::Workspace => DirectoryStamp::read(data.path(DataPath::Profiles)),
-            InstanceRoot::Minecraft(root) => DirectoryStamp::minecraft(&minecraft_tree(data, root)),
-        };
-        Self(Arc::new(stamp.ok()))
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum DirectoryStamp {
-    Missing,
-    Present(SystemTime, HashMap<OsString, SystemTime>),
-}
-
-impl DirectoryStamp {
-    fn minecraft(tree: &GameDir) -> io::Result<Self> {
-        let stamp = Self::read(tree.versions())?;
-        if stamp == Self::Missing && !tree.root().metadata()?.is_dir() {
-            return Err(io::ErrorKind::NotADirectory.into());
-        }
-        Ok(stamp)
-    }
-
-    fn read(path: &Path) -> io::Result<Self> {
-        let metadata = match path.symlink_metadata() {
-            Ok(metadata) if is_real_directory(&metadata) => metadata,
-            Ok(_) => return Err(io::ErrorKind::NotADirectory.into()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::Missing),
-            Err(error) => return Err(error),
-        };
-        let children = fs::read_dir(path)?
-            .filter_map(|entry| Self::child_stamp(entry).transpose())
-            .collect::<io::Result<_>>()?;
-        Ok(Self::Present(metadata.modified()?, children))
-    }
-
-    fn child_stamp(entry: io::Result<fs::DirEntry>) -> io::Result<Option<(OsString, SystemTime)>> {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() {
-            return Ok(None);
-        }
-        // Windows directory enumeration can return a cached write time.
-        let metadata = entry.path().symlink_metadata()?;
-        if !is_real_directory(&metadata) {
-            return Ok(None);
-        }
-        Ok(Some((entry.file_name(), metadata.modified()?)))
-    }
-}
-
 pub fn discover_root(data: &DataDir, root: &InstanceRoot) -> InstanceDiscovery {
-    discover_with_directories(data, root, InstanceDirectorySnapshot::read(data, root))
+    discover_with_directories(data, root, read_snapshot(data, root))
+}
+
+/// Scans a root when its instance metadata differs or is unavailable.
+pub fn discover_changed_root(
+    data: &DataDir,
+    root: &InstanceRoot,
+    previous: &InstanceDirectorySnapshot,
+) -> Option<InstanceDiscovery> {
+    let current = read_snapshot(data, root);
+    (!current.matches(previous)).then(|| discover_with_directories(data, root, current))
+}
+
+fn read_snapshot(data: &DataDir, root: &InstanceRoot) -> InstanceDirectorySnapshot {
+    match root {
+        InstanceRoot::Workspace => {
+            InstanceDirectorySnapshot::workspace(data.path(DataPath::Profiles))
+        }
+        InstanceRoot::Minecraft(root) => {
+            InstanceDirectorySnapshot::minecraft(&minecraft_tree(data, root))
+        }
+    }
 }
 
 fn discover_with_directories(
@@ -493,5 +440,5 @@ fn minecraft_tree(data: &DataDir, root: &MinecraftRoot) -> GameDir {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/apps/core/src/desktop/instance_model.rs"]
+#[path = "../../../../../tests/apps/core/src/desktop/instance_model/model.rs"]
 mod tests;

@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_core::desktop::instance_model::{
-    Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceId, InstanceRoot, discover_root,
+    Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceId, InstanceRoot,
+    discover_changed_root, discover_root,
 };
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::Task;
@@ -159,7 +160,7 @@ impl DirectoryCheck {
         self.0
             .into_iter()
             .filter_map(|(root, previous)| {
-                let discovery = previous.discover_if_changed(paths, &root)?;
+                let discovery = discover_changed_root(paths, &root, &previous)?;
                 Some(DirectoryUpdate {
                     root,
                     previous,
