@@ -51,6 +51,21 @@ function declarationOffset(text: string, kind: "const" | "fn", name: string): nu
   return declaration.exec(text)?.index ?? NOT_FOUND;
 }
 
+function rustDelimiter(
+  code: string,
+  open: number,
+  opening: string,
+  closing: string,
+): number {
+  if (code.charAt(open) === opening) {
+    const close = matchingDelimiter(code, open, opening, closing, "rust");
+    if (close !== NOT_FOUND) {
+      return close;
+    }
+  }
+  throw new Error(`cannot locate ${opening}${closing} in a Rust policy declaration`);
+}
+
 function arrayBodyAfter(text: string, name: string): LocatedBody | null {
   text = stripRust(text);
   const declaration = declarationOffset(text, "const", name);
@@ -58,22 +73,17 @@ function arrayBodyAfter(text: string, name: string): LocatedBody | null {
     return null;
   }
   const equals = text.indexOf("=", declaration);
-  if (equals === NOT_FOUND) {
-    return null;
+  const arrayStart = /^\s*&?\s*\[/.exec(text.slice(equals + 1));
+  if (equals === NOT_FOUND || arrayStart === null) {
+    throw new Error(`cannot locate the array literal for Rust policy ${name}`);
   }
-  const open = text.indexOf(OPENING_BRACKET, equals);
-  if (open === NOT_FOUND) {
-    return null;
-  }
-  const close = matchingDelimiter(
+  const open = equals + arrayStart[0].length;
+  const close = rustDelimiter(
     text,
     open,
     OPENING_BRACKET,
     CLOSING_BRACKET,
   );
-  if (close === NOT_FOUND) {
-    return null;
-  }
   return { body: text.slice(open + 1, close), offset: open + 1 };
 }
 
@@ -83,13 +93,7 @@ function functionBodyAfter(text: string, name: string): LocatedBody | null {
     return null;
   }
   const open = text.indexOf(OPENING_BRACE, declaration);
-  if (open === NOT_FOUND) {
-    return null;
-  }
-  const close = matchingDelimiter(text, open, OPENING_BRACE, CLOSING_BRACE);
-  if (close === NOT_FOUND) {
-    return null;
-  }
+  const close = rustDelimiter(text, open, OPENING_BRACE, CLOSING_BRACE);
   return { body: text.slice(open + 1, close), offset: open + 1 };
 }
 
@@ -136,11 +140,8 @@ function splitPatterns(code: string, delimiter: string): LocatedBody[] {
   while (cursor < code.length) {
     const char = code.charAt(cursor);
     if (char === OPENING_PAREN) {
-      const close = matchingDelimiter(code, cursor, OPENING_PAREN, CLOSING_PAREN);
-      if (close !== NOT_FOUND) {
-        cursor = close + 1;
-        continue;
-      }
+      cursor = rustDelimiter(code, cursor, OPENING_PAREN, CLOSING_PAREN) + 1;
+      continue;
     }
     if (char === delimiter) {
       parts.push({ body: code.slice(start, cursor), offset: start });
@@ -173,7 +174,7 @@ function containmentEntries(code: string, text: string): Offender[] {
   }
   return [...containment.body.matchAll(CONTAINMENT_PATTERN)].flatMap((match) => {
     const open = containment.body.indexOf(OPENING_PAREN, match.index);
-    const close = matchingDelimiter(
+    const close = rustDelimiter(
       containment.body, open, OPENING_PAREN, CLOSING_PAREN,
     );
     const start = match.index + match[0].length;
@@ -202,7 +203,7 @@ function loadingEntries(code: string, text: string): Offender[] {
   ];
   return comparisons.flatMap((match) => {
     const start = match.index + match[0].length;
-    const close = matchingDelimiter(
+    const close = rustDelimiter(
       loading.body, start - 1, OPENING_PAREN, CLOSING_PAREN,
     );
     const evidence = { path: UNSAFE_FILE, line: lineAt(text, loading.offset + match.index) };
@@ -306,7 +307,6 @@ function entriesInBlock(
     open,
     OPENING_BRACKET,
     CLOSING_BRACKET,
-    true,
   );
   if (close === NOT_FOUND) {
     return EMPTY;
@@ -344,7 +344,6 @@ export function denyExceptions(snapshot: RepositorySnapshot): MetricValue {
       open,
       OPENING_BRACKET,
       CLOSING_BRACKET,
-      true,
     );
     if (close === NOT_FOUND) {
       continue;
