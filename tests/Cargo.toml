@@ -19,7 +19,6 @@ name = "real_manifest"
 path = "apps/core/launch/tests/real_manifest.rs"
 
 [dev-dependencies]
-axlauncher_content = { workspace = true }
 axlauncher_core = { workspace = true }
 axlauncher_domain = { workspace = true }
 axlauncher_download_spi = { workspace = true }
