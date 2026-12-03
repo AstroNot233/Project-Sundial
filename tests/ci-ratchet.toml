@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Ratchet baseline. Run `pnpm ratchet:update` after an intentional improvement.
+# Never edit a number by hand without the matching code change.
+schema_version = 1
+counter_version = 13
+measured_at = "56a6b851cc92b7edaf82f35d9c2b52b60a01844d"
+
+# --- ceiling: must stay <= baseline ---
+allow_expect_total = 14
+allow_expect_prod = 14
+allow_expect_test = 0
+expect_total = 0
+unsafe_code_tokens = 19
+unsafe_attributes = 6
+unsafe_blocks = 13
+unsafe_fn_impl_trait = 0
+unsafe_allowlist_entries = 15
+deslop_allow_entries = 0
+path_policy_exceptions = 13
+cargo_shear_ignored_deps = 16
+workspace_lint_allows = 1
+cargo_lint_inheritance_exceptions = 0
+deny_exceptions = 1
+prod_unwrap = 16
+prod_expect = 230
+prod_panic = 1
+prod_todo = 0
+prod_unimplemented = 0
+panic_family_total = 247
+prod_unreachable = 4
+ignored_tests = 24
+todo_markers = 0
+files_at_or_above_400 = 59
+files_at_or_above_450 = 33
+files_at_or_above_480 = 19
+files_over_500 = 0
+duplicate_crate_names = 114
+duplicate_extra_versions = 151
+ts_eslint_disable = 0
+ts_expect_error = 0
+ts_ignore = 0
+ts_any = 0
+
+# --- floor: must stay >= baseline ---
+rust_test_count = 1126
+node_test_count = 139
+policy_test_count = 68
+frontend_test_count = 66
+ui_component_test_count = 44
+
+# --- coverage: disabled until the first measured run ---
+coverage_measured = false
+coverage_overall = 0
+coverage_event = 0
+coverage_storage = 0
+coverage_storage_layout = 0
+coverage_state = 0
+coverage_core = 0
+coverage_worker = 0
+coverage_observability = 0
+coverage_install = 0
+coverage_launch = 0
+coverage_accounts = 0
+coverage_download_engine = 0
+coverage_install_runtime = 0
+coverage_network = 0
+coverage_content_catalog = 0
+coverage_frontend = 0
+coverage_ui = 0
