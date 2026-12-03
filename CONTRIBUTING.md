@@ -253,7 +253,9 @@ approves the current PR head in GitHub.
 
 The weekly audit runs Monday at 06:00 UTC and checks the previous ISO week.
 The first configured week is for reporting. After that, the quota check in
-`CI result` blocks ordinary PRs for a shortfall. A catch-up PR can use
+`Weekly debt quota` blocks ordinary PRs for a shortfall once it is required
+by the main ruleset. During setup, `CI result` verifies the quota until that
+rule is active. A catch-up PR can use
 `settles_week` to fill the previous week's outstanding quota. A closing record
 from an earlier week also needs `settles_week` to claim that quota. Use
 `node scripts/tech-debt.ts select` to list three open entries by severity and

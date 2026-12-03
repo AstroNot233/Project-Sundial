@@ -16,6 +16,7 @@ const REQUEST_TRIES = 3;
 const MERGE_RETRY_MS = 2000;
 const REQUEST_TIMEOUT_MS = 15000;
 const STATUS_CONTEXT = "Weekly debt quota";
+const GITHUB_ACTIONS_APP_ID = 15368;
 type JsonObject = Record<string, unknown>;
 type Status = "success" | "failure" | "pending" | "error";
 
@@ -122,6 +123,18 @@ class GitHub {
     }
     const data = object(await response.json());
     return data.role_name === "admin" || data.role_name === "maintain";
+  }
+
+  async quotaRequired(): Promise<boolean> {
+    const rules = await this.list("/rules/branches/main");
+    return rules.some((rule) => {
+      if (rule.type !== "required_status_checks") {
+        return false;
+      }
+      const checks = object(rule.parameters).required_status_checks;
+      return Array.isArray(checks) && checks.map(object).some((check) =>
+        check.context === STATUS_CONTEXT && check.integration_id === GITHUB_ACTIONS_APP_ID);
+    });
   }
 
   async publish(head: string, state: Status, details: string, verify?: () => Promise<void>): Promise<void> {
@@ -336,6 +349,10 @@ async function main(): Promise<void> {
   }
   if (command !== "refresh" && command !== "verify") {
     throw new Error("Expected discover, refresh or verify");
+  }
+  if (command === "verify" && await api.quotaRequired()) {
+    process.stdout.write("The main ruleset requires the live weekly debt status.\n");
+    return;
   }
   await refresh(api, process.cwd(), prNumber(Number(process.env.DEBT_PR_NUMBER)),
     sha(process.env.DEBT_HEAD_SHA), command === "refresh");

@@ -24,7 +24,7 @@ const DISCOVERY_SOURCE = `
   };
 `;
 
-function run(command: "discover" | "refresh", source: string, env: NodeJS.ProcessEnv): SpawnSyncReturns<string> {
+function run(command: "discover" | "refresh" | "verify", source: string, env: NodeJS.ProcessEnv): SpawnSyncReturns<string> {
   return spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(source)}`,
     ENTRY, command], {
     encoding: "utf8",
@@ -64,6 +64,25 @@ void test("an unresolved merge tree publishes pending", () => {
   const result = refresh("merge-pending");
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /"state":"pending"/);
+});
+
+void test("aggregate CI delegates approval checks only when the live status is required", () => {
+  const source = (context: string): string => `
+    globalThis.fetch = async (url) => {
+      if (url.includes('/rules/branches/main?')) return Response.json([{
+        type: 'required_status_checks', parameters: {required_status_checks: [{context: ${JSON.stringify(context)}, integration_id: 15368}]},
+      }]);
+      if (url.endsWith('/pulls/92')) return new Response(null, {status: 403});
+      throw new Error('Unexpected GitHub request');
+    };
+  `;
+  const env = { DEBT_PR_NUMBER: "92", DEBT_HEAD_SHA: HEAD };
+  const active = run("verify", source("Weekly debt quota"), env);
+  assert.equal(active.status, 0, active.stderr);
+  assert.match(active.stdout, /ruleset requires the live weekly debt status/);
+  const bootstrap = run("verify", source("CI result"), env);
+  assert.equal(bootstrap.status, 1);
+  assert.match(bootstrap.stderr, /GitHub returned 403 for \/pulls\/92/);
 });
 
 void test("discovery uses the PR head and scopes fork signals to the source repository", () => {
