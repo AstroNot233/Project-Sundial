@@ -13,7 +13,7 @@ use axlauncher_storage::{DataPath, Document};
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
-use crate::desktop::sources::DownloadOptions;
+use crate::desktop::settings::DownloadOptions;
 
 struct Commits(mpsc::Sender<SettingsCommitted>);
 

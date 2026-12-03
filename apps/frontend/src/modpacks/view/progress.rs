@@ -7,8 +7,6 @@ use axlauncher_core::desktop::modpacks::{
 
 use crate::i18n::tr;
 
-const PROGRESS_UPDATES: usize = 100;
-
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Progress {
     event: ModpackProgressEvent,
@@ -16,19 +14,10 @@ pub(crate) struct Progress {
 
 impl Progress {
     pub(super) fn update(&mut self, event: ModpackProgressEvent) -> bool {
-        let game_changed = event.game != self.event.game;
-        let game_filtered = matches!(
-            event.game,
-            ModpackGameState::Preparing(stage) if !should_report(stage)
-        );
-        let pack_changed = event.pack != self.event.pack;
-        if !pack_changed && (!game_changed || game_filtered) {
+        if event == self.event {
             return false;
         }
-        self.event.pack = event.pack;
-        if !game_filtered {
-            self.event.game = event.game;
-        }
+        self.event = event;
         true
     }
 
@@ -60,15 +49,6 @@ impl Progress {
                 format!("{pack} · {}", tr(cx, "modpacks.progress.game-failed"))
             }
         }
-    }
-}
-
-fn should_report(stage: ModpackGameStage) -> bool {
-    match stage {
-        ModpackGameStage::Downloading { processed, total } => {
-            processed == total || processed.is_multiple_of((total / PROGRESS_UPDATES).max(1))
-        }
-        _ => true,
     }
 }
 

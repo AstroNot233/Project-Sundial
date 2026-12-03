@@ -280,6 +280,7 @@
   "modpacks.progress.failed": "Pack file error",
   "modpacks.progress.game-failed": "Minecraft preparation failed",
   "modpacks.progress.game-ready": "Minecraft ready",
+  "modpacks.progress.interrupted": "The modpack import stopped before it reported a result.",
   "modpacks.progress.manual": "Manual files required",
   "modpacks.progress.planning": "Resolving pack files",
   "modpacks.progress.publishing": "Publishing instance",

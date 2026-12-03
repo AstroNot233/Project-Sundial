@@ -16,7 +16,7 @@ use super::observation::Attempt;
 use super::state::{Completed, InstallInputs, PendingInstall, RunContext};
 use super::types::{Cancellation, ModpackGameState, ModpackPackState};
 use crate::desktop::installation::{InstallRequest, InstallTarget};
-use crate::desktop::sources::DownloadOptions;
+use crate::desktop::settings::DownloadOptions;
 
 pub(super) fn install_new(
     context: &RunContext,
@@ -30,21 +30,25 @@ pub(super) fn install_new(
     if cancellation.is_cancelled() {
         return Completed::Cancelled;
     }
-    if let Err(error) = context
+    if let Err(error) = inputs
         .folder
         .check_available(context.data.path(DataPath::Profiles))
     {
         return Completed::Failed(error.to_string());
     }
     lock(attempt).pack(ModpackPackState::Planning);
-    let plan = match crate::desktop::on_worker(async {
+    let planning = crate::desktop::on_worker(async {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err("Modpack installation cancelled.".to_owned()),
             result = pack.plan(&selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
                 result.map_err(|error| error.to_string()),
         }
-    }) {
+    });
+    if cancellation.is_cancelled() {
+        return Completed::Cancelled;
+    }
+    let plan = match planning {
         Ok(Ok(plan)) => plan,
         Ok(Err(error)) => return Completed::Failed(error),
         Err(error) => return Completed::Failed(error.to_string()),
@@ -84,17 +88,22 @@ pub(super) fn install_pending(
     if cancellation.is_cancelled() {
         return Completed::Cancelled;
     }
-    if let Err(error) = context
+    if let Err(error) = inputs
         .folder
         .check_available(context.data.path(DataPath::Profiles))
     {
-        return Completed::Failed(error.to_string());
+        return pending_outcome(pending, Some(error.to_string()));
     }
+    let InstallInputs {
+        folder,
+        local,
+        options,
+    } = inputs;
     let (pack_result, game_error) = prepare(
         context,
         &mut pending,
-        &inputs.local,
-        inputs.options,
+        &local,
+        options,
         attempt,
         cancellation,
     );
@@ -108,10 +117,7 @@ pub(super) fn install_pending(
         if cancellation.is_cancelled() {
             return Completed::Cancelled;
         }
-        return match pending
-            .pack
-            .publish(&pending.game, &version, &context.folder)
-        {
+        return match pending.pack.publish(&pending.game, &version, &folder) {
             Ok(_) => Completed::Installed {
                 root_data_packs: pending.pack.has_root_data_packs(),
             },

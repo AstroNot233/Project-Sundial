@@ -280,6 +280,7 @@
   "modpacks.progress.failed": "整合包文件出错",
   "modpacks.progress.game-failed": "Minecraft 准备失败",
   "modpacks.progress.game-ready": "Minecraft 已就绪",
+  "modpacks.progress.interrupted": "整合包导入在报告结果前停止。",
   "modpacks.progress.manual": "需要手动下载文件",
   "modpacks.progress.planning": "正在解析整合包文件",
   "modpacks.progress.publishing": "正在完成实例安装",

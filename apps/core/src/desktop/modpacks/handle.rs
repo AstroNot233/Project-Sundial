@@ -22,7 +22,7 @@ use super::types::{
     ModpackRunError, ModpackTerminalOutcome,
 };
 use crate::desktop::events::DesktopEvents;
-use crate::desktop::sources::DownloadOptions;
+use crate::desktop::settings::DownloadOptions;
 
 /// The desktop-facing modpack acquisition service.
 #[derive(Clone)]
@@ -67,6 +67,7 @@ impl DesktopModpacks {
                 policy: PlanOptions::default()
                     .with_auto_download_restricted(auto_download_restricted),
             },
+            folder,
             local,
             options,
             &self.events,
@@ -75,7 +76,6 @@ impl DesktopModpacks {
             RunContext {
                 data: self.data.clone(),
                 events: self.events.clone(),
-                folder,
             },
             HandleState::Active(Box::new(active)),
         ))
@@ -102,6 +102,7 @@ enum HandleState {
 
 struct Active {
     source: Source,
+    folder: ProfileFolderName,
     local: BTreeMap<String, PathBuf>,
     options: DownloadOptions,
     scope: EventScope,
@@ -121,6 +122,7 @@ enum Source {
 impl Active {
     fn new(
         source: Source,
+        folder: ProfileFolderName,
         local: BTreeMap<String, PathBuf>,
         options: DownloadOptions,
         events: &DesktopEvents,
@@ -129,6 +131,7 @@ impl Active {
         let terminal = events.try_reserve(EventScope::System)?;
         Ok(Self {
             source,
+            folder,
             local,
             options,
             scope,
@@ -190,9 +193,11 @@ impl ModpackInstallHandle {
     /// Arms a suspended handle with a fresh terminal reservation.
     pub fn resume(
         &self,
+        folder: &str,
         options: DownloadOptions,
         local: BTreeMap<String, PathBuf>,
     ) -> Result<(), ModpackInstallError> {
+        let folder = ProfileFolderName::new(folder)?;
         let mut state = self.lock();
         if !matches!(&*state, HandleState::Suspended(_)) {
             return Err(ModpackInstallError::Folder(io::Error::new(
@@ -210,6 +215,7 @@ impl ModpackInstallHandle {
         };
         *state = HandleState::Active(Box::new(Active {
             source: Source::Pending(pending),
+            folder,
             local,
             options,
             scope: EventScope::Installation(Uuid::new_v4()),
@@ -278,6 +284,7 @@ impl ModpackInstallHandle {
     fn execute(&self, active: Active) -> (Completed, Mutex<Attempt>) {
         let Active {
             source,
+            folder,
             local,
             options,
             scope,
@@ -295,14 +302,22 @@ impl ModpackInstallHandle {
                 pack,
                 selected,
                 policy,
-                InstallInputs { local, options },
+                InstallInputs {
+                    folder,
+                    local,
+                    options,
+                },
                 &attempt,
                 &cancellation,
             ),
             Source::Pending(pending) => install_pending(
                 &self.inner.run,
                 pending,
-                InstallInputs { local, options },
+                InstallInputs {
+                    folder,
+                    local,
+                    options,
+                },
                 &attempt,
                 &cancellation,
             ),

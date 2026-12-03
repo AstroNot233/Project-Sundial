@@ -11,7 +11,7 @@ use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_spi::{LoaderError, LoaderKind, LoaderVersion, ModLoader};
 
 use crate::desktop::on_worker;
-use crate::desktop::sources::DownloadOptions;
+use crate::desktop::settings::DownloadOptions;
 
 pub use axlauncher_loader::supported_kinds as supported_loaders;
 

@@ -34,8 +34,7 @@ use super::{
     content::DirectoryHold,
     events::DesktopEvents,
     java, on_worker,
-    settings::SettingsSnapshot,
-    sources::DownloadOptions,
+    settings::{DownloadOptions, SettingsSnapshot},
 };
 
 mod observe;

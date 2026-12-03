@@ -14,7 +14,7 @@ use axlauncher_storage::DataDir;
 use axlauncher_worker::installation as worker;
 use uuid::Uuid;
 
-use super::{events::DesktopEvents, java, on_worker, sources::DownloadOptions};
+use super::{events::DesktopEvents, java, on_worker, settings::DownloadOptions};
 
 mod observe;
 

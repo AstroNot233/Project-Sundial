@@ -4,7 +4,7 @@ use axlauncher_core::desktop::{
     java,
     launching::{LaunchEvent, LaunchFailure, LaunchJob, LaunchState, Player},
     settings::DesktopSettings,
-    sources::DownloadOptions,
+    settings::DownloadOptions,
 };
 use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
 use axlauncher_launch::plan::Session;

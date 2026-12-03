@@ -255,8 +255,8 @@ impl ModpackImport {
                 Button::new("cancel-modpack")
                     .label(tr(cx, "modpacks.cancel"))
                     .ghost()
-                    .disabled(progress.is_some() || picking)
-                    .on_click(cx.listener(|view, _, window, cx| view.close_modpack(window, cx))),
+                    .disabled(picking)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_or_close(window, cx))),
             )
             .child(
                 Button::new("install-modpack")
@@ -268,7 +268,7 @@ impl ModpackImport {
                     .primary()
                     .track_focus(&self.preview_focus)
                     .loading(progress.is_some())
-                    .disabled(!self.enabled || picking || !valid_name)
+                    .disabled(!self.enabled || progress.is_some() || picking || !valid_name)
                     .on_click(cx.listener(|view, _, window, cx| view.request_install(window, cx))),
             )
             .when_some(status, |row, status| {
@@ -367,6 +367,13 @@ impl ModpackImport {
         self.state = State::Idle;
         self.error = None;
         self.focus_modpack(window, cx);
+    }
+    fn cancel_or_close(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let State::Installing(_, _, handle) = &self.state {
+            handle.cancel();
+            return;
+        }
+        self.close_modpack(window, cx);
     }
     fn manual_picker_open(&self, cx: &App) -> bool {
         matches!(&self.state, State::Preview(preview) if preview.manual.read(cx).picking())

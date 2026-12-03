@@ -132,6 +132,11 @@ impl StagedPack {
         self.plan.has_root_data_packs()
     }
 
+    #[cfg(test)]
+    pub(super) fn staging_directory(&self) -> &Path {
+        self.staging.directory()
+    }
+
     pub(super) fn publish(
         &self,
         game: &Game,

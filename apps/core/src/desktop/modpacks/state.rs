@@ -13,12 +13,11 @@ use axlauncher_storage::DataDir;
 use super::acquisition::StagedPack;
 use super::types::ManualFilePrompt;
 use crate::desktop::events::DesktopEvents;
-use crate::desktop::sources::DownloadOptions;
+use crate::desktop::settings::DownloadOptions;
 
 pub(super) struct RunContext {
     pub(super) data: DataDir,
     pub(super) events: DesktopEvents,
-    pub(super) folder: ProfileFolderName,
 }
 
 pub(super) struct PendingInstall {
@@ -29,6 +28,7 @@ pub(super) struct PendingInstall {
 }
 
 pub(super) struct InstallInputs {
+    pub(super) folder: ProfileFolderName,
     pub(super) local: BTreeMap<String, PathBuf>,
     pub(super) options: DownloadOptions,
 }

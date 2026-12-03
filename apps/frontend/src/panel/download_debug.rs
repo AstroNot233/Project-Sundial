@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use axlauncher_core::desktop::downloads;
-use axlauncher_core::desktop::sources::DownloadOptions;
+use axlauncher_core::desktop::settings::DownloadOptions;
 use axlauncher_core::download_spi::{DownloadJob, FileDownloader, TransferStats};
 use axlauncher_core::network_spi::DownloadProtocol;
 use axlauncher_core::storage::{DataDir, DataPath};

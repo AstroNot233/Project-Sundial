@@ -10,13 +10,25 @@ use axlauncher_core::desktop::{
         DesktopModpacks, ModpackInstallError, ModpackInstallHandle, ModpackInstallTerminal,
         ModpackProgressEvent, ModpackTerminalOutcome,
     },
-    sources::DownloadOptions,
+    settings::DownloadOptions,
 };
+use axlauncher_core::event::EventEnvelope;
 use axlauncher_ui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
 
 use super::{ManualDownloads, ModpackImport, Preview, Progress, State};
-use crate::event_subscriptions::{subscribe_event, subscribe_latest};
+use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_latest};
 use crate::i18n::tr;
+
+enum InstallSignal {
+    Progress(ModpackProgressEvent),
+    Terminal(EventEnvelope<ModpackInstallTerminal>),
+    Closed,
+}
+
+struct InstallStep {
+    terminal: Option<EventEnvelope<ModpackInstallTerminal>>,
+    stop: bool,
+}
 
 impl ModpackImport {
     pub(crate) fn install_progress(&self) -> Option<(&str, Progress)> {
@@ -77,7 +89,7 @@ impl ModpackImport {
                 local,
             );
         };
-        if let Err(error) = handle.resume(options, local) {
+        if let Err(error) = handle.resume(folder, options, local) {
             preview.pending = Some(handle);
             return Err(error);
         }
@@ -120,33 +132,21 @@ impl ModpackImport {
     async fn observe_install(
         view: WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
-        mut updates: crate::event_subscriptions::LatestSubscription<
-            axlauncher_core::event::EventEnvelope<ModpackProgressEvent>,
-        >,
-        mut terminal: tokio::sync::mpsc::Receiver<
-            axlauncher_core::event::EventEnvelope<ModpackInstallTerminal>,
-        >,
+        mut updates: LatestSubscription<EventEnvelope<ModpackProgressEvent>>,
+        mut terminal: tokio::sync::mpsc::Receiver<EventEnvelope<ModpackInstallTerminal>>,
         registration: axlauncher_core::event::ScopedRegistration,
     ) {
+        let mut updates_open = true;
         let terminal_event = loop {
-            tokio::select! {
-                changed = updates.changed() => {
-                    if !changed {
-                        return;
-                    }
-                    let Some(event) = updates.latest() else {
-                        continue;
-                    };
-                    if !Self::project_progress(&view, cx, *event.payload()) {
-                        return;
-                    }
-                }
-                event = terminal.recv() => {
-                    let Some(event) = event else {
-                        return;
-                    };
-                    break event;
-                }
+            let step = Self::handle_install_signal(
+                &view,
+                cx,
+                next_install_signal(&mut updates, &mut updates_open, &mut terminal).await,
+            );
+            match (step.terminal, step.stop) {
+                (Some(event), _) => break event,
+                (None, true) => return,
+                (None, false) => continue,
             }
         };
         if let Some(event) = updates.try_latest() {
@@ -156,6 +156,49 @@ impl ModpackImport {
         let _ = view.update_in(cx, |view, window, cx| {
             view.finish_modpack(terminal_event.payload(), window, cx)
         });
+    }
+
+    fn handle_install_signal(
+        view: &WeakEntity<Self>,
+        cx: &mut AsyncWindowContext,
+        signal: InstallSignal,
+    ) -> InstallStep {
+        match signal {
+            InstallSignal::Progress(event) => {
+                let keep_open = Self::project_progress(view, cx, event);
+                InstallStep {
+                    terminal: None,
+                    stop: !keep_open,
+                }
+            }
+            InstallSignal::Terminal(event) => InstallStep {
+                terminal: Some(event),
+                stop: false,
+            },
+            InstallSignal::Closed => {
+                Self::interrupt_install(view, cx);
+                InstallStep {
+                    terminal: None,
+                    stop: true,
+                }
+            }
+        }
+    }
+
+    fn interrupt_install(view: &WeakEntity<Self>, cx: &mut AsyncWindowContext) {
+        let _ = view.update_in(cx, |view, _, cx| view.abort_modpack(cx));
+    }
+
+    fn abort_modpack(&mut self, cx: &mut Context<'_, Self>) {
+        let State::Installing(preview, _, handle) = std::mem::replace(&mut self.state, State::Idle)
+        else {
+            return;
+        };
+        handle.cancel();
+        ManualDownloads::replace_pending(&preview.manual, Vec::new(), cx);
+        self.error = Some(tr(cx, "modpacks.progress.interrupted").to_owned());
+        self.state = State::Preview(preview);
+        cx.notify();
     }
 
     fn project_progress(
@@ -209,6 +252,36 @@ impl ModpackImport {
             && progress.update(event)
         {
             cx.notify();
+        }
+    }
+}
+
+async fn next_install_signal(
+    updates: &mut LatestSubscription<EventEnvelope<ModpackProgressEvent>>,
+    updates_open: &mut bool,
+    terminal: &mut tokio::sync::mpsc::Receiver<EventEnvelope<ModpackInstallTerminal>>,
+) -> InstallSignal {
+    loop {
+        if !*updates_open {
+            return terminal
+                .recv()
+                .await
+                .map_or(InstallSignal::Closed, InstallSignal::Terminal);
+        }
+        tokio::select! {
+            changed = updates.changed() => {
+                if !changed {
+                    *updates_open = false;
+                    continue;
+                }
+                let Some(event) = updates.latest() else {
+                    continue;
+                };
+                return InstallSignal::Progress(*event.payload());
+            }
+            event = terminal.recv() => {
+                return event.map_or(InstallSignal::Closed, InstallSignal::Terminal);
+            }
         }
     }
 }

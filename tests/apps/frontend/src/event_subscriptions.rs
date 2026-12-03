@@ -13,7 +13,7 @@ use axlauncher_core::desktop::{
     events::{DesktopEvents, DesktopLifecycle},
     instances::{DesktopInstances, InstanceCommitted, InstanceSessionApplied},
     launching::{LaunchFailureKind, LaunchJob, LaunchOutcome, Player},
-    sources::DownloadOptions,
+    settings::DownloadOptions,
 };
 use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventOrigin, EventScope,

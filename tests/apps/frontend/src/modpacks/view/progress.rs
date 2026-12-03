@@ -27,41 +27,42 @@ fn named_game_stages_are_applied() {
 }
 
 #[test]
-fn intermediate_game_download_ticks_are_filtered() {
-    let mut progress = Progress::default();
-    assert!(!progress.update(event(
-        ModpackPackState::Planning,
-        ModpackGameState::Preparing(ModpackGameStage::Downloading {
-            processed: 5,
-            total: 1_000,
-        }),
-    )));
-}
-
-#[test]
-fn the_final_game_download_tick_is_applied() {
+fn a_game_download_update_is_applied() {
     let mut progress = Progress::default();
     assert!(progress.update(event(
         ModpackPackState::Planning,
         ModpackGameState::Preparing(ModpackGameStage::Downloading {
-            processed: 1_000,
+            processed: 10,
             total: 1_000,
         }),
     )));
+    assert_eq!(
+        progress.event.game,
+        ModpackGameState::Preparing(ModpackGameStage::Downloading {
+            processed: 10,
+            total: 1_000,
+        })
+    );
 }
 
 #[test]
-fn a_pack_change_is_not_lost_when_the_game_tick_is_filtered() {
+fn a_pack_and_game_change_are_applied_together() {
     let mut progress = Progress::default();
     assert!(progress.update(event(
         ModpackPackState::Ready,
         ModpackGameState::Preparing(ModpackGameStage::Downloading {
-            processed: 5,
+            processed: 10,
             total: 1_000,
         }),
     )));
     assert_eq!(progress.event.pack, ModpackPackState::Ready);
-    assert_eq!(progress.event.game, ModpackGameState::Pending);
+    assert_eq!(
+        progress.event.game,
+        ModpackGameState::Preparing(ModpackGameStage::Downloading {
+            processed: 10,
+            total: 1_000,
+        })
+    );
 }
 
 #[test]
@@ -72,15 +73,23 @@ fn a_pack_only_change_is_applied() {
 }
 
 #[test]
-fn the_game_ready_sample_is_applied_after_filtered_ticks() {
+fn the_game_ready_sample_is_applied_after_download_updates() {
     let mut progress = Progress::default();
-    assert!(!progress.update(event(
+    assert!(progress.update(event(
         ModpackPackState::Planning,
         ModpackGameState::Preparing(ModpackGameStage::Downloading {
-            processed: 5,
+            processed: 10,
             total: 1_000,
         }),
     )));
     assert!(progress.update(event(ModpackPackState::Planning, ModpackGameState::Ready,)));
     assert_eq!(progress.event.game, ModpackGameState::Ready);
+}
+
+#[test]
+fn an_unchanged_sample_is_ignored_after_a_change() {
+    let mut progress = Progress::default();
+    let sample = event(ModpackPackState::Copying, ModpackGameState::Ready);
+    assert!(progress.update(sample));
+    assert!(!progress.update(sample));
 }

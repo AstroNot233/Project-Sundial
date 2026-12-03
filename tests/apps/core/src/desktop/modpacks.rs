@@ -2,23 +2,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use axlauncher_event::{
-    CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
+    CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
+    Registration,
 };
 use axlauncher_loader as loader;
+use axlauncher_modpack::{ModpackPlugin, PlanOptions};
 use axlauncher_network_spi::{FetchError, Network};
 use axlauncher_spi::{LoaderKind, LoaderRequest, LoaderResolution, ModLoader};
+use axlauncher_state::profile::{Game, ProfileFolderName};
 use axlauncher_storage::{DataDir, DataPath};
 
+use super::acquisition::StagedPack;
+use super::install::install_pending;
+use super::observation::Attempt;
+use super::state::{Completed, InstallInputs, PendingInstall, RunContext};
 use super::*;
-use crate::desktop::events::DesktopLifecycle;
-use crate::desktop::sources::DownloadOptions;
+use crate::desktop::events::{DesktopEvents, DesktopLifecycle};
+use crate::desktop::settings::DownloadOptions;
 
 const MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
 const COORDINATE: &str = "1.20.1-47.1.5";
@@ -227,4 +234,132 @@ fn cancellation_publishes_latest_progress_and_one_reserved_terminal() {
             .join("Cancelled pack")
             .exists()
     );
+}
+
+#[test]
+fn unreported_game_download_ticks_do_not_replace_named_stages() {
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let scope = EventScope::Installation(uuid::Uuid::new_v4());
+    let (progresses, progress) = mpsc::channel();
+    let _progress_registration = events
+        .register(
+            scope,
+            Registration::post_hook(
+                CallbackOptions::new("modpack-progress-test", 0, Duration::from_secs(5)),
+                ProgressHook(progresses),
+            ),
+        )
+        .unwrap();
+    let terminal = events.try_reserve(EventScope::System).unwrap();
+    let mut attempt = Attempt::new(&events, scope, terminal);
+
+    attempt.game(ModpackGameState::Preparing(ModpackGameStage::Version));
+    attempt.game(ModpackGameState::Preparing(ModpackGameStage::Downloading {
+        processed: 5,
+        total: 1_000,
+    }));
+    attempt.game(ModpackGameState::Preparing(ModpackGameStage::Loader));
+
+    let expected = [
+        ModpackProgressEvent::default(),
+        ModpackProgressEvent {
+            pack: ModpackPackState::Planning,
+            game: ModpackGameState::Preparing(ModpackGameStage::Version),
+        },
+        ModpackProgressEvent {
+            pack: ModpackPackState::Planning,
+            game: ModpackGameState::Preparing(ModpackGameStage::Loader),
+        },
+    ];
+    for event in expected {
+        assert_eq!(
+            progress.recv_timeout(Duration::from_secs(5)).unwrap(),
+            event
+        );
+    }
+    attempt.finish(ModpackTerminalOutcome::Cancelled);
+}
+
+fn staged_pending(root: &Path, data: &DataDir, events: &DesktopEvents) -> Box<PendingInstall> {
+    let archive = root.join("empty.mrpack");
+    modrinth_pack(
+        &archive,
+        r#"{
+            "formatVersion": 1, "game": "minecraft", "name": "Recovered",
+            "versionId": "1", "dependencies": {"minecraft": "1.20.1"}, "files": []
+        }"#,
+    );
+    let pack = ModpackPlugin::builtin().inspect(&archive).unwrap();
+    let plan = futures::executor::block_on(pack.plan(
+        &BTreeSet::new(),
+        PlanOptions::default(),
+        &crate::desktop::curseforge::DesktopCurseForge,
+    ))
+    .unwrap();
+    let staged = StagedPack::new(plan, data, events).unwrap();
+    fs::write(staged.staging_directory().join("marker"), b"staged").unwrap();
+    Box::new(PendingInstall {
+        pack: staged,
+        game: Game::new("1.20.1"),
+        version: Some("1.20.1".into()),
+        game_attempted: false,
+    })
+}
+
+fn install_inputs(folder: &str) -> InstallInputs {
+    InstallInputs {
+        folder: ProfileFolderName::new(folder).unwrap(),
+        local: BTreeMap::new(),
+        options: DownloadOptions::from_snapshot(None),
+    }
+}
+
+#[test]
+fn a_folder_conflict_keeps_the_staged_pack_for_a_later_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let pending = staged_pending(root.path(), &data, &events);
+    fs::create_dir(data.path(DataPath::Profiles).join("Blocked")).unwrap();
+    let scope = EventScope::Installation(uuid::Uuid::new_v4());
+    let terminal = events.try_reserve(EventScope::System).unwrap();
+    let attempt = Mutex::new(Attempt::new(&events, scope, terminal));
+    let context = RunContext {
+        data: data.clone(),
+        events,
+    };
+
+    let completed = install_pending(
+        &context,
+        pending,
+        install_inputs("Blocked"),
+        &attempt,
+        &Cancellation::default(),
+    );
+    let Completed::NeedsFiles {
+        pending,
+        files,
+        error,
+    } = completed
+    else {
+        panic!("expected a resumable pending install");
+    };
+    assert!(files.is_empty());
+    assert!(error.is_some());
+    assert_eq!(
+        fs::read(pending.pack.staging_directory().join("marker")).unwrap(),
+        b"staged"
+    );
+
+    let completed = install_pending(
+        &context,
+        pending,
+        install_inputs("Recovered"),
+        &attempt,
+        &Cancellation::default(),
+    );
+    assert!(matches!(completed, Completed::Installed { .. }));
+    assert!(data.path(DataPath::Profiles).join("Recovered").exists());
 }

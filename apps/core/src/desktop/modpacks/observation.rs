@@ -6,10 +6,12 @@
 use axlauncher_event::{EventEnvelope, EventOrigin, EventScope, Reservation};
 
 use super::types::{
-    ModpackGameState, ModpackInstallTerminal, ModpackPackState, ModpackProgressEvent,
-    ModpackTerminalOutcome,
+    ModpackGameStage, ModpackGameState, ModpackInstallTerminal, ModpackPackState,
+    ModpackProgressEvent, ModpackTerminalOutcome,
 };
 use crate::desktop::events::{DesktopEvents, publish_reserved};
+
+const GAME_PROGRESS_STEPS: usize = 100;
 
 pub(super) struct Attempt {
     events: DesktopEvents,
@@ -41,7 +43,7 @@ impl Attempt {
     }
 
     pub(super) fn game(&mut self, game: ModpackGameState) {
-        if self.finished || self.progress.game == game {
+        if self.finished || self.progress.game == game || !should_publish(game) {
             return;
         }
         self.progress.game = game;
@@ -69,6 +71,15 @@ impl Attempt {
             None,
         );
         publish_reserved(terminal, event);
+    }
+}
+
+fn should_publish(game: ModpackGameState) -> bool {
+    match game {
+        ModpackGameState::Preparing(ModpackGameStage::Downloading { processed, total }) => {
+            processed == total || processed.is_multiple_of((total / GAME_PROGRESS_STEPS).max(1))
+        }
+        _ => true,
     }
 }
 

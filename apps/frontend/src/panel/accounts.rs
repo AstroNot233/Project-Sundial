@@ -12,7 +12,7 @@ use axlauncher_core::desktop::accounts::{
 };
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::settings::SettingsSnapshot;
-use axlauncher_core::desktop::{launching::Player, sources::fallen_proxy};
+use axlauncher_core::desktop::{launching::Player, settings::fallen_proxy};
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::launch_accounts;
 use axlauncher_core::network_spi::ServiceHost;

@@ -22,14 +22,6 @@ pub mod settings;
 pub use events::bootstrap;
 pub use events::content;
 
-pub mod catalog {
-    pub use super::launching::{loader_versions, minecraft_versions, supported_loaders};
-}
-
-pub mod sources {
-    pub use super::settings::{DownloadOptions, fallen_proxy};
-}
-
 pub mod downloads {
     use axlauncher_download_spi::PackOrigins;
     use axlauncher_storage::DataDir;
