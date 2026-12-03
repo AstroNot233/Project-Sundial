@@ -60,7 +60,7 @@ impl EventHandler<InstanceCommitted> for RetryRemoval {
     }
 }
 
-type Change = (EventScope, InstanceCommit);
+type Change = (EventScope, NonZeroU64, InstanceCommit);
 
 struct Commits(mpsc::Sender<Change>);
 
@@ -71,7 +71,11 @@ impl PostHook<InstanceCommitted> for Commits {
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
         self.0
-            .send((event.metadata().scope, event.payload().commit()))
+            .send((
+                event.metadata().scope,
+                event.metadata().state_version.unwrap(),
+                event.payload().commit(),
+            ))
             .unwrap();
         Ok(())
     }
@@ -125,7 +129,7 @@ fn committed_removal_refreshes_the_list_once_and_ignores_older_delivery() {
     cx.run_until_parked();
     assert_selection(&cx, &view, None);
     let unrelated = instances.create("Unrelated", Game::new("1.21.11")).unwrap();
-    let foreign = (foreign.scope(), recent.1);
+    let foreign = (foreign.scope(), NonZeroU64::MAX, recent.2);
     assert_ignores_deliveries(&cx, &view, &unrelated, [recent, old, foreign]);
     cx.quit();
 }
@@ -141,7 +145,8 @@ fn assert_ignores_deliveries(
             // A second discovery would load the unrelated profile from disk.
             deliveries
                 .into_iter()
-                .for_each(|(scope, commit)| view.instance_committed((scope, commit, None), cx));
+                .map(|(scope, version, commit)| (scope, version, commit, None))
+                .for_each(|delivery| view.instance_committed(delivery, cx));
             assert!(view.instances.find(unrelated).is_none());
             assert!(view.instances.selected().is_none());
         })
@@ -165,7 +170,7 @@ fn remove(
     let removal = instances.delete(directory, id(directory)).unwrap();
     loop {
         let event = received.recv_timeout(DEADLINE).unwrap();
-        if event.1.change() == InstanceChange::Removed(removal) {
+        if event.2.change() == InstanceChange::Removed(removal) {
             return event;
         }
     }

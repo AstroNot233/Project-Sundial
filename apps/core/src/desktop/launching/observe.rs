@@ -70,13 +70,13 @@ impl LaunchTerminal {
 impl EventPayload for LaunchEvent {
     const CATEGORY: EventCategory = EventCategory::Launch;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 }
 
 impl EventPayload for LaunchTerminal {
     const CATEGORY: EventCategory = EventCategory::Launch;
     const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 }
 
 pub(super) struct Observation {

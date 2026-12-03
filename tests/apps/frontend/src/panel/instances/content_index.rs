@@ -159,6 +159,7 @@ fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentI
     assert!(matches!(panel.error, Some(PanelError::List)));
     panel.apply_list(generation, Ok(list), cx);
     assert!(panel.error.is_none());
+    assert_late_progress_does_not_replace_loaded_content(panel, cx);
     assert_eq!(panel.selected.len(), 1);
     assert!(panel.selected.contains("mods/example-1.jar"));
     panel.files_busy = true;
@@ -169,6 +170,40 @@ fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentI
     panel.working = false;
     panel.select_all(false, cx);
     assert!(panel.selected.is_empty());
+}
+
+#[cfg(debug_assertions)]
+fn assert_late_progress_does_not_replace_loaded_content(
+    panel: &mut ContentIndexDebug,
+    cx: &mut Context<'_, ContentIndexDebug>,
+) {
+    use axlauncher_core::desktop::content::{ContentStage, RefreshKind};
+    use axlauncher_core::event::EventOrigin;
+
+    let scope = EventScope::System;
+    let canceled = ContentRefreshTerminal {
+        subject: scope,
+        kind: RefreshKind::Instance,
+        outcome: RefreshOutcome::Canceled,
+        revision: 1,
+    };
+    let canceled = EventEnvelope::new(scope, EventOrigin::System, canceled);
+    let terminal = canceled.metadata().id;
+    let sample = ContentRefreshEvent {
+        terminal,
+        stage: ContentStage::Hashing,
+        files: 2,
+        hashed: 1,
+        resolved: 0,
+        revision: 0,
+    };
+    let progress = EventEnvelope::new(scope, EventOrigin::System, sample);
+    panel.scope = Some(scope);
+    panel.active = Some(RefreshTicket { terminal });
+    panel.sample(&progress, cx);
+    assert_eq!(progress.metadata().state_version, None);
+    assert_eq!(panel.revision.requested(), 1);
+    assert!(panel.progress.is_none());
 }
 
 #[test]

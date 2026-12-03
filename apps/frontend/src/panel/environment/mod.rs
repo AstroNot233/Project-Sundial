@@ -7,9 +7,9 @@ use std::path::Path;
 
 use axlauncher_core::desktop::launching::DEFAULT_GAME_LANGUAGE;
 use axlauncher_core::desktop::settings::{
-    SettingsClient, SettingsCommandError, SettingsRequest, SettingsSnapshot, ThemeChoice,
+    SettingsClient, SettingsCommandError, SettingsRequest, ThemeChoice,
 };
-use axlauncher_core::storage::{DataDir, Directory};
+use axlauncher_core::storage::{DataDir, DataPath, Directory};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
@@ -218,6 +218,27 @@ impl RootView {
             .unwrap_or_else(|| tr(cx, "settings.origin.not-loaded").to_string())
     }
 
+    pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        self.memory_edits.invalidate();
+        let (loaded, settings_client) = load_at(paths, &self.events);
+        self.apply_loaded(loaded, settings_client, window, cx);
+        self.activity.info("Reloaded settings and instances");
+        cx.notify();
+    }
+
+    pub(super) fn record_data_root(&mut self) {
+        match &self.paths {
+            Some(paths) => self.activity.info(format!(
+                "Data root: {}",
+                paths.path(DataPath::Root).display()
+            )),
+            None => self.activity.error("Data root unknown"),
+        }
+    }
+
     pub(super) fn apply_root(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let text = self.root_input.read(cx).value().trim().to_string();
         self.memory_edits.invalidate();
@@ -287,20 +308,18 @@ impl RootView {
 
     fn apply_environment_save(
         &mut self,
-        result: Result<SettingsSnapshot, SettingsCommandError>,
+        result: Result<(), SettingsCommandError>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         match result {
-            Ok(saved) => {
-                let launcher_language = saved.launcher_language();
+            Ok(()) => {
+                let language = self
+                    .settings
+                    .as_ref()
+                    .map_or("", |saved| saved.default_game_language());
                 self.game_language
-                    .set_value(saved.default_game_language().to_owned(), window, cx);
-                self.theme = saved.theme();
-                palette_for(self.theme).apply(cx);
-                self.set_settings(Some(saved), cx);
-                self.apply_launcher_language(launcher_language, window, cx);
-                self.reload_sources(window, cx);
+                    .sync_saved(language, language, window, cx);
                 self.environment_feedback.show_saved(cx);
                 self.activity.success("Saved settings");
             }

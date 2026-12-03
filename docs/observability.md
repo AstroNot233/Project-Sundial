@@ -22,7 +22,7 @@ library's `serve` entry initializes its own subscriber and file sink from
 Structured fields use stable names: `event_id`, `event_kind`, `event_phase`,
 `event_scope`, `trace_id`, `span_id`, `parent_span_id`, `operation`,
 `outcome`, `duration_ms`, `worker_kind`, `worker_id`, `worker_state`,
-`instance_revision`, `instance_change` and `error_kind`.
+`state_version`, `instance_change` and `error_kind`.
 
 `Secret`, `Redacted` and `UrlSummary` are the only approved wrappers for values
 that could carry credentials. `UrlSummary` retains scheme, host and port only;

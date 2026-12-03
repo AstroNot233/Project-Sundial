@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::settings::{
-    DownloadOptions, DownloadSource, SettingsCommandError, SettingsReply, SettingsRequest,
-    SettingsSnapshot, SourcePreference,
+    DownloadOptions, DownloadSource, SettingsCommandError, SettingsRequest, SettingsSnapshot,
+    SourcePreference,
 };
 use axlauncher_scheduler::UiKey;
 use axlauncher_ui::prelude::*;
@@ -139,9 +139,6 @@ fn sync_select(select: &SourceSelect, value: SourcePreference, window: &mut Wind
     });
 }
 
-type ApplySettings<R> =
-    fn(&mut R, Result<SettingsSnapshot, SettingsCommandError>, &mut Window, &mut Context<'_, R>);
-
 impl RootView {
     pub(in crate::panel) fn new_download_sources(
         settings: Option<&SettingsSnapshot>,
@@ -229,7 +226,7 @@ impl RootView {
         self.submit_settings(
             FALLEN_PROXY,
             service.submit(SettingsRequest::FallenProxy(enabled)),
-            Self::apply_proxy_save,
+            Self::apply_source_save,
             window,
             cx,
         );
@@ -237,56 +234,16 @@ impl RootView {
 
     fn apply_source_save(
         &mut self,
-        saved: Result<SettingsSnapshot, SettingsCommandError>,
+        result: Result<(), SettingsCommandError>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.finish_source_save(saved, window, cx);
-    }
-
-    fn apply_proxy_save(
-        &mut self,
-        saved: Result<SettingsSnapshot, SettingsCommandError>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if saved.is_ok() {
-            self.invalidate_inspection();
-        }
-        self.finish_source_save(saved, window, cx);
-    }
-
-    fn finish_source_save(
-        &mut self,
-        saved: Result<SettingsSnapshot, SettingsCommandError>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let error = match saved {
-            Ok(settings) => {
-                self.set_settings(Some(settings), cx);
-                None
-            }
-            Err(error) => Some(format!("Could not save the source preference. {error}")),
-        };
+        let error = result
+            .err()
+            .map(|error| format!("Could not save the source preference. {error}"));
         self.download_sources
             .sync(self.settings.as_ref(), error, window, cx);
         cx.notify();
-    }
-
-    pub(in crate::panel) fn submit_settings(
-        &self,
-        key: UiKey,
-        reply: SettingsReply,
-        apply: ApplySettings<Self>,
-        window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let view = cx.entity().downgrade();
-        let mut async_window = window.to_async(cx);
-        self.ui.submit_reliable(key, reply, move |result| {
-            apply_reply(view, &mut async_window, key, result, apply);
-        });
     }
 
     pub(in crate::panel) fn set_settings(
@@ -305,22 +262,6 @@ impl RootView {
             accounts.configure_sign_in(settings.as_ref())
         });
         self.settings = settings;
-    }
-}
-
-fn apply_reply<R: 'static>(
-    view: axlauncher_ui::WeakEntity<R>,
-    window: &mut axlauncher_ui::AsyncWindowContext,
-    key: UiKey,
-    result: Result<SettingsSnapshot, SettingsCommandError>,
-    apply: ApplySettings<R>,
-) {
-    let rendered = view.update_in(window, |view, window, cx| {
-        apply(view, result, window, cx);
-        cx.notify();
-    });
-    if rendered.is_err() {
-        tracing::debug!(key, "settings reply arrived after its view closed");
     }
 }
 

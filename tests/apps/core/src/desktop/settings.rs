@@ -23,7 +23,7 @@ use axlauncher_scheduler_backend::SchedulerError;
 const DEADLINE: Duration = Duration::from_secs(5);
 
 struct Commits {
-    sender: mpsc::Sender<SettingsCommitted>,
+    sender: mpsc::Sender<EventEnvelope<SettingsCommitted>>,
     order: Arc<Mutex<Vec<&'static str>>>,
 }
 
@@ -38,13 +38,13 @@ impl PostHook<SettingsCommitted> for Commits {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push("committed");
         self.sender
-            .send(event.payload().clone())
+            .send(event.clone())
             .map_err(|_| CallbackError::Permanent)
     }
 }
 
 struct Settled {
-    sender: mpsc::Sender<SettingsRequestSettled>,
+    sender: mpsc::Sender<EventEnvelope<SettingsRequestSettled>>,
     order: Arc<Mutex<Vec<&'static str>>>,
 }
 
@@ -59,7 +59,7 @@ impl PostHook<SettingsRequestSettled> for Settled {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push("settled");
         self.sender
-            .send(*event.payload())
+            .send(event.clone())
             .map_err(|_| CallbackError::Permanent)
     }
 }
@@ -69,8 +69,8 @@ struct Fixture {
     _settled_registration: ScopedRegistration,
     service: DesktopSettings,
     lifecycle: DesktopLifecycle,
-    commits: mpsc::Receiver<SettingsCommitted>,
-    settled: mpsc::Receiver<SettingsRequestSettled>,
+    commits: mpsc::Receiver<EventEnvelope<SettingsCommitted>>,
+    settled: mpsc::Receiver<EventEnvelope<SettingsRequestSettled>>,
     order: Arc<Mutex<Vec<&'static str>>>,
     data: DataDir,
     _root: tempfile::TempDir,
@@ -123,7 +123,9 @@ fn fixture() -> Fixture {
     }
 }
 
-fn reply(reply: SettingsReply) -> Result<SettingsSnapshot, SettingsCommandError> {
+fn reply(
+    reply: SettingsReply,
+) -> Result<Option<EventEnvelope<SettingsCommitted>>, SettingsCommandError> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -134,25 +136,33 @@ fn reply(reply: SettingsReply) -> Result<SettingsSnapshot, SettingsCommandError>
 #[test]
 fn a_theme_command_writes_then_publishes_the_committed_snapshot() {
     let fixture = fixture();
-    let snapshot = reply(
+    let returned = reply(
         fixture
             .service
             .submit(SettingsRequest::Theme(ThemeChoice::Light)),
     )
+    .unwrap()
     .unwrap();
+    let snapshot = returned.payload().snapshot();
     assert_eq!(snapshot.theme(), ThemeChoice::Light);
     assert_eq!(snapshot.origin(), &SettingsOriginView::Stored);
 
     let event = fixture.commits.recv_timeout(DEADLINE).unwrap();
-    assert_eq!(event.revision(), 1);
+    assert_eq!(event.metadata(), returned.metadata());
+    assert_eq!(event.metadata().state_version.unwrap().get(), 1);
+    assert_eq!(event.metadata().schema_version.get(), 2);
     assert!(matches!(
-        event.change(),
+        event.payload().change(),
         SettingsChangeView::Theme(ThemeChoice::Light)
     ));
-    assert_eq!(
-        fixture.settled.recv_timeout(DEADLINE).unwrap().outcome(),
-        SettingsOutcome::Committed
-    );
+    let settled = fixture.settled.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(settled.payload().outcome(), SettingsOutcome::Committed);
+    let (terminal, state) = (settled.metadata(), event.metadata());
+    assert_eq!(terminal.schema_version.get(), 2);
+    assert_eq!(terminal.state_version, state.state_version);
+    assert_eq!(terminal.causation_id, state.causation_id);
+    assert_eq!(terminal.correlation_id, state.correlation_id);
+    assert_ne!(terminal.id, state.id);
     assert_eq!(
         *fixture
             .order
@@ -179,17 +189,22 @@ fn setting_the_current_theme_again_publishes_only_a_settled_terminal() {
     let _ = fixture.commits.recv_timeout(DEADLINE).unwrap();
     let _ = fixture.settled.recv_timeout(DEADLINE).unwrap();
 
-    reply(
+    let unchanged = reply(
         fixture
             .service
             .submit(SettingsRequest::Theme(ThemeChoice::Light)),
     )
     .unwrap();
-    assert!(fixture.commits.try_recv().is_err());
-    assert_eq!(
-        fixture.settled.recv_timeout(DEADLINE).unwrap().outcome(),
-        SettingsOutcome::Unchanged
-    );
+    assert!(unchanged.is_none());
+    assert_unversioned_terminal(&fixture, SettingsOutcome::Unchanged);
+    let changed = reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Theme(ThemeChoice::Dark)),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(changed.metadata().state_version.unwrap().get(), 2);
 }
 
 #[test]
@@ -203,16 +218,13 @@ fn an_empty_environment_save_publishes_only_an_unchanged_terminal() {
     .unwrap();
     let _ = fixture.commits.recv_timeout(DEADLINE).unwrap();
     let _ = fixture.settled.recv_timeout(DEADLINE).unwrap();
-    reply(fixture.service.submit(SettingsRequest::Environment {
+    let unchanged = reply(fixture.service.submit(SettingsRequest::Environment {
         theme: None,
         default_game_language: None,
     }))
     .unwrap();
-    assert!(fixture.commits.try_recv().is_err());
-    assert_eq!(
-        fixture.settled.recv_timeout(DEADLINE).unwrap().outcome(),
-        SettingsOutcome::Unchanged
-    );
+    assert!(unchanged.is_none());
+    assert_unversioned_terminal(&fixture, SettingsOutcome::Unchanged);
 }
 
 #[test]
@@ -225,11 +237,7 @@ fn an_invalid_language_publishes_one_failed_terminal() {
     )
     .unwrap_err();
     assert!(matches!(error, SettingsCommandError::InvalidGameLanguage));
-    assert!(fixture.commits.try_recv().is_err());
-    assert_eq!(
-        fixture.settled.recv_timeout(DEADLINE).unwrap().outcome(),
-        SettingsOutcome::Failed
-    );
+    assert_unversioned_terminal(&fixture, SettingsOutcome::Failed);
     assert_eq!(
         SettingsClient::load(&fixture.data)
             .unwrap()
@@ -238,15 +246,24 @@ fn an_invalid_language_publishes_one_failed_terminal() {
     );
 }
 
+fn assert_unversioned_terminal(fixture: &Fixture, outcome: SettingsOutcome) {
+    let terminal = fixture.settled.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(terminal.payload().outcome(), outcome);
+    assert_eq!(terminal.metadata().state_version, None);
+    assert!(fixture.settled.try_recv().is_err());
+    assert!(fixture.commits.try_recv().is_err());
+}
+
 #[test]
 fn environment_and_source_commands_commit_once() {
     let fixture = fixture();
-    let snapshot = reply(fixture.service.submit(SettingsRequest::Environment {
+    let commit = reply(fixture.service.submit(SettingsRequest::Environment {
         theme: Some(ThemeChoice::Light),
         default_game_language: Some("ja_jp".into()),
     }))
+    .unwrap()
     .unwrap();
-    assert_eq!(snapshot.default_game_language(), "ja_jp");
+    assert_eq!(commit.payload().snapshot().default_game_language(), "ja_jp");
     let _ = fixture.commits.recv_timeout(DEADLINE).unwrap();
     let _ = fixture.settled.recv_timeout(DEADLINE).unwrap();
 
@@ -331,18 +348,21 @@ fn shutdown_drains_queued_settings_while_the_terminal_bus_is_open() {
     let reaper = fixture.lifecycle.begin_shutdown().unwrap();
     drop(lock);
     reaper.join().unwrap();
-    assert_eq!(reply(first).unwrap().theme(), ThemeChoice::Light);
-    assert_eq!(reply(second).unwrap().theme(), ThemeChoice::Dark);
-    assert_eq!(
-        fixture.settled.recv_timeout(DEADLINE).unwrap().outcome(),
-        SettingsOutcome::Committed
-    );
-    assert_eq!(
-        fixture.settled.recv_timeout(DEADLINE).unwrap().outcome(),
-        SettingsOutcome::Committed
-    );
+    let second = reply(second).unwrap().unwrap();
+    let first = reply(first).unwrap().unwrap();
+    for (version, theme, commit) in [
+        (1, ThemeChoice::Light, first),
+        (2, ThemeChoice::Dark, second),
+    ] {
+        let published = fixture.commits.recv_timeout(DEADLINE).unwrap();
+        let terminal = fixture.settled.recv_timeout(DEADLINE).unwrap();
+        let metadata = commit.metadata();
+        assert_eq!(commit.payload().snapshot().theme(), theme);
+        assert_eq!(metadata.state_version.unwrap().get(), version);
+        assert_eq!(metadata, published.metadata());
+        assert_eq!(terminal.metadata().state_version, metadata.state_version);
+    }
 }
-
 #[test]
 fn the_data_directory_summary_matches_the_bound_directory() {
     let fixture = fixture();

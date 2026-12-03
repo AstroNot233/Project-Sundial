@@ -12,7 +12,7 @@ terminal events, or the UI thread waited for backend work.
 the independent library family `axlauncher_scheduler`; the Rust types
 implementing these roles may use different names. `AppFacade` names the
 collective typed command/query surface currently composed of services such as
-`DesktopSettings`; it is not a requirement for a new wrapper type.
+`SettingsClient`; it is not a requirement for a new wrapper type.
 `DesktopEvents` is the existing event-bus boundary. The library family lives at
 `shared/scheduler` and is not a backend owner. Phase 3D starts directly in the
 final location; there is no interim `core::desktop::scheduler` implementation.
@@ -207,15 +207,20 @@ subscriptions. It:
 | `State` | Pipeline finalizer -> subscribers | A committed snapshot for one correlation and scope. Never published by a handler. |
 | `Terminal` | Pipeline finalizer -> subscribers | Exactly one final success, failure or cancellation outcome. Never dropped and never published by a handler. |
 
-The target `EventEnvelope` carries event id, schema version, scope, correlation
-id, causation id, trace context and a top-level committed `state_version`.
-Adding `state_version` changes the envelope schema: Phase 3D bumps the affected
-event schema versions (the `EventPayload::SCHEMA_VERSION` values that populate
-the envelope) and updates every publisher, handler and subscriber in the same
-change. There is no dual encoding or fallback decoder. PR2 removes
-`InstanceCommitted.revision` and `SettingsCommitted.revision`; only the
-content read model keeps its own revision. Cross-module ordering reads only
-the envelope field.
+`EventEnvelope` carries event id, schema version, scope, correlation id,
+causation id, trace context and the optional committed `state_version` in its
+metadata. Phase 3D PR2 changes the envelope schema and bumps each desktop
+`EventPayload::SCHEMA_VERSION` to 2. The settings and profile scopes assign a
+positive state version after a successful change inside their serialized
+commit and publication sequences. Versions are session-local and comparable
+within an exact scope. Commands, failed or unchanged terminals, and progress
+that carries no committed state leave the field empty. Causation preserves
+tracing and correlation identity. It leaves the new version to the publisher,
+even within the same scope.
+
+Settings and instance consumers order committed state by `state_version`.
+Both payloads use the same envelope representation for ordering. Content
+refreshes and reads retain their separate content read-model revision.
 
 Delivery rules:
 

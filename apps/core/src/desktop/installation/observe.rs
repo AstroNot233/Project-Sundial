@@ -96,13 +96,13 @@ impl InstallTerminal {
 impl EventPayload for InstallTerminal {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 }
 
 impl EventPayload for InstallEvent {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 }
 
 pub(super) struct Observation<'a> {

@@ -71,11 +71,10 @@ impl DesktopSettings {
     }
 }
 
-/// The frontend-facing settings command surface.
+/// The frontend-facing settings command surface bound to one data root.
 ///
-/// Core constructs this client when it starts or changes the data root. The
-/// frontend submits typed commands and renders asynchronous replies; it never
-/// owns the settings pipeline or the owner's document.
+/// Core constructs this client and installs its handlers and finalizer. The
+/// frontend submits typed commands and receives their asynchronous replies.
 #[derive(Clone)]
 pub struct SettingsClient {
     inner: DesktopSettings,

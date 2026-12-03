@@ -20,7 +20,6 @@ use super::{DownloadSource, LauncherLanguage, SettingsSnapshot, SourcePreference
 #[derive(Debug, Clone)]
 pub struct SettingsCommitted {
     pub(super) data_root: RootScope,
-    pub(super) revision: u64,
     pub(super) change: SettingsChangeView,
     pub(super) snapshot: SettingsSnapshot,
 }
@@ -28,10 +27,6 @@ pub struct SettingsCommitted {
 impl SettingsCommitted {
     pub const fn data_root(&self) -> RootScope {
         self.data_root
-    }
-
-    pub const fn revision(&self) -> u64 {
-        self.revision
     }
 
     pub fn change(&self) -> &SettingsChangeView {
@@ -46,7 +41,7 @@ impl SettingsCommitted {
 impl EventPayload for SettingsCommitted {
     const CATEGORY: EventCategory = EventCategory::System;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 }
 
 /// The one terminal outcome of a settings request.
@@ -72,7 +67,7 @@ impl SettingsRequestSettled {
 impl EventPayload for SettingsRequestSettled {
     const CATEGORY: EventCategory = EventCategory::System;
     const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 }
 
 /// A settings command that did not commit.
@@ -139,8 +134,8 @@ pub enum SettingsRequest {
     },
 }
 
-/// A request-private settings reply.
-pub type SettingsReply = Reply<SettingsSnapshot, SettingsCommandError>;
+/// A request-private reply with the published commit, if the write changed the document.
+pub type SettingsReply = Reply<Option<EventEnvelope<SettingsCommitted>>, SettingsCommandError>;
 
 /// The staging result produced by the settings handler.
 #[derive(Debug, Clone)]
@@ -158,12 +153,12 @@ pub struct SettingsCommand {
 impl EventPayload for SettingsCommand {
     const CATEGORY: EventCategory = EventCategory::System;
     const PHASE: LifecyclePhase = LifecyclePhase::Requested;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 }
 
 impl Command for SettingsCommand {
     type Prepared = PreparedSettings;
-    type Output = SettingsSnapshot;
+    type Output = Option<EventEnvelope<SettingsCommitted>>;
     type Error = SettingsCommandError;
 }
 

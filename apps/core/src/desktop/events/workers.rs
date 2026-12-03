@@ -29,7 +29,7 @@ pub struct WorkerEvent {
 impl EventPayload for WorkerEvent {
     const CATEGORY: EventCategory = EventCategory::Worker;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 }
 
 impl WorkerEvent {

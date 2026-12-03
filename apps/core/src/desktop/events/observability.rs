@@ -34,7 +34,7 @@ pub struct InstrumentationEvent {
 impl EventPayload for InstrumentationEvent {
     const CATEGORY: EventCategory = EventCategory::System;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

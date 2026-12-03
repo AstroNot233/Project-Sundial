@@ -110,6 +110,29 @@ is applied in order; a data-root change cancels pending callbacks. The four
 existing settings submission sites submit through it, so the window does not
 wait for the document lock or disk I/O.
 
+## PR2: committed-state ordering
+
+The backend scheduler's FIFO lane already serializes writes and publication
+for each settings root. The profile writer's existing per-root commit guard
+does the same for instances. These scopes have distinct identities even when
+they resolve to the same path. Core advances each scope's version only for a
+successful state change. Instance selection reads that same version as a
+watermark so a delayed creation cannot replace a newer explicit selection.
+
+PR1 settings already use the private reply as the UI projection path. PR2
+returns a clone of the published `SettingsCommitted` envelope in that reply,
+after reliable terminal delivery. The window projects only increasing versions
+for the scope bound by its client, so a late reply cannot replace a newer
+snapshot. Changing the data root cancels callbacks from the previous client
+and clears the watermark.
+The committed terminal carries the same version, and unchanged requests
+return an empty successful reply and an unversioned terminal. Failed requests
+retain their error reply and unversioned terminal.
+
+All desktop event schemas advance for the header change. Existing progress
+observations carry no committed settings or profile version. The content
+index still uses its own revision to reject late refresh samples.
+
 ## Known gaps
 
 - The main-thread `load_at` reads in `panel/mod.rs` and
@@ -119,8 +142,6 @@ wait for the document lock or disk I/O.
   `state::update_settings` uses an unbounded cross-process lock. PR1 moves that
   wait from the UI thread to the backend drain; adding a lock deadline is a
   separate change.
-- PR2 deletes the settings and instance payload revision counters. PR1 retains
-  them only because the envelope does not have `state_version` yet.
 
 ## Verification
 
