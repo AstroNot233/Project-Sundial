@@ -53,7 +53,7 @@ impl RootView {
             .ghost()
             .disabled(self.instance_files_busy(&entry.directory))
             .on_click(cx.listener(move |view, _, window, cx| {
-                let options = DownloadOptions::from_settings(view.settings.as_ref());
+                let options = DownloadOptions::from_snapshot(view.settings.as_ref());
                 open(
                     service.clone(),
                     source.clone(),
