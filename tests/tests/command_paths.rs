@@ -122,8 +122,8 @@ fn desktop_payloads_use_the_state_version_envelope() {
                 .find(|line| line.contains("const SCHEMA_VERSION"))
                 .expect("desktop payload declares its envelope schema");
             assert!(
-                !schema.ends_with("= NonZeroU16::MIN;"),
-                "{path:?} still declares the original envelope schema"
+                schema.ends_with("= crate::desktop::EVENT_SCHEMA_VERSION;"),
+                "{path:?} does not use the desktop envelope schema"
             );
         }
         if source.contains(".with_state_version(") {

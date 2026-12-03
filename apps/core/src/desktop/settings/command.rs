@@ -41,7 +41,7 @@ impl SettingsCommitted {
 impl EventPayload for SettingsCommitted {
     const CATEGORY: EventCategory = EventCategory::System;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 /// The one terminal outcome of a settings request.
@@ -67,7 +67,7 @@ impl SettingsRequestSettled {
 impl EventPayload for SettingsRequestSettled {
     const CATEGORY: EventCategory = EventCategory::System;
     const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 /// A settings command that did not commit.
@@ -153,7 +153,7 @@ pub struct SettingsCommand {
 impl EventPayload for SettingsCommand {
     const CATEGORY: EventCategory = EventCategory::System;
     const PHASE: LifecyclePhase = LifecyclePhase::Requested;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 impl Command for SettingsCommand {

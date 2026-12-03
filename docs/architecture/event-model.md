@@ -210,9 +210,10 @@ subscriptions. It:
 `EventEnvelope` carries event id, schema version, scope, correlation id,
 causation id, trace context and the optional committed `state_version` in its
 metadata. Phase 3D PR2 changes the envelope schema and bumps each desktop
-`EventPayload::SCHEMA_VERSION` to 2. The settings and profile scopes assign a
-positive state version after a successful change inside their serialized
-commit and publication sequences. Versions are session-local and comparable
+`EventPayload::SCHEMA_VERSION` to 2 through Core's shared schema constant.
+The settings and profile scopes assign a positive state version after a
+successful change inside their serialized commit and publication sequences.
+Versions are session-local and comparable
 within an exact scope. Commands, failed or unchanged terminals, and progress
 that carries no committed state leave the field empty. Causation preserves
 tracing and correlation identity. It leaves the new version to the publisher,
