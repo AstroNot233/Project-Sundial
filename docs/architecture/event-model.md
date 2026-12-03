@@ -8,39 +8,49 @@ finalization and frontend-subscription architecture. It supersedes designs in
 which the frontend held backend service handles, services published their own
 terminal events, or the UI thread waited for backend work.
 
-`Scheduler`, `Pipeline` and `Handler` are working architectural names. They do
-not require crates or public Rust types with those names. `AppFacade` names the
-collective typed command/query surface currently composed of services such as
-`DesktopSettings`; it is not a requirement for a new wrapper type.
-`DesktopEvents` is the existing event-bus boundary. The first implementation
-placement for the scheduler is `core::desktop::scheduler`; Phase 6 records the
-final package placement.
+`Scheduler`, `Pipeline` and `Handler` are working roles. The scheduler ships as
+the independent `axlauncher_scheduler` crate; the Rust types implementing these
+roles may use different names. `AppFacade` names the collective typed
+command/query surface currently composed of services such as `DesktopSettings`;
+it is not a requirement for a new wrapper type. `DesktopEvents` is the existing
+event-bus boundary. The scheduler package is a shared pure library at
+`shared/scheduler`; it is not a backend owner. Phase 3D may start the
+implementation inside `core::desktop::scheduler`; Phase 6 moves that
+implementation into `shared/scheduler` without changing this model.
 
 ## Requirement
 
-The frontend and backend are separated by one asynchronous scheduler. Each
-backend module declares one event handler. A pipeline identifies and dispatches
-messages in explicit priority order, honours handler stops, and finalizes the
-chain by committing once and publishing one terminal event. Host owns process
-lifecycle only. The UI thread never blocks on backend work.
+The frontend and backend share one asynchronous scheduler library but run
+isolated role instances. Each backend module declares one event handler. A
+backend-role pipeline identifies and dispatches messages in explicit priority
+order, honours handler stops, and finalizes the chain by committing once and
+publishing one terminal event. Host owns process lifecycle only. The UI thread
+never blocks on backend work.
 
 ## Topology
 
 ```text
 OS
 └─ Host (process boot shell: lifecycle, mode dispatch, wiring, drain)
-   ├─ Scheduler (the only frontend/backend boundary: command entry and async scheduling)
-   │  └─ Pipeline (event identification, priority dispatch, stop, finalization)
-   │     └─ Handlers (one module-level handle per backend module)
-   └─ Frontend (sends Command/Query only; subscribes to committed events only)
+   ├─ shared library: axlauncher_scheduler (queue, priority, backpressure, timers)
+   ├─ Frontend
+   │  ├─ Scheduler instance (SchedulerRole::Frontend): UI admission, command submission, render callbacks
+   │  └─ core::desktop AppFacade -> typed Command/Query
+   └─ Backend
+      ├─ Scheduler instance (SchedulerRole::Backend)
+      │  └─ Pipeline
+      │     └─ Handlers (one module-level handle per backend module)
+      └─ DesktopEvents -> EventBus
 ```
 
 The data path is:
 
 ```text
 Frontend
+  -> Scheduler instance (SchedulerRole::Frontend) for UI admission
+  -> core::desktop AppFacade
   -> Command/Query envelope
-  -> Scheduler
+  -> Scheduler instance (SchedulerRole::Backend)
   -> Pipeline
   -> Handler chain in priority order
   -> Pipeline finalizer
@@ -56,20 +66,38 @@ business behaviour.
 ### Host
 
 The host is the process boot shell. It initializes observability, dispatches
-worker mode before creating a GUI, starts the desktop event lifecycle,
-scheduler and pipeline, injects the scheduler surface and subscription handles
-into the frontend, and drains them on exit. It may decide process mode and
+worker mode before creating a GUI, starts the desktop event lifecycle, backend
+scheduler instance and pipeline, injects the core facade and subscription
+handles into the frontend, and drains the backend instance on exit. The
+frontend constructs its own role instance. Host may decide process mode and
 startup order; it must not implement domain rules or mutate launcher state.
 
 ### Scheduler
 
-The scheduler is the only backend boundary the frontend may call. It:
+`axlauncher_scheduler` is one pure scheduling library with two isolated runtime
+instances. It has no global or static mutable state. The role type or handle must
+make the isolation explicit, for example `SchedulerRole::Frontend` and
+`SchedulerRole::Backend`. Each instance owns its queues, priority domains,
+cancellation scopes and execution context.
+
+The frontend instance schedules only UI-side admission, command submission and
+rendering callbacks. It never receives, constructs or calls the backend instance,
+backend handlers or the pipeline. The backend instance schedules only command
+handling, the handler chain and pipeline finalization. The backend never
+schedules UI tasks. Cross-boundary traffic is limited to typed Command/Query
+envelopes and subscribed events.
+
+The backend scheduler instance is the only asynchronous dispatch entry behind
+the core `AppFacade` surface. The frontend still calls `core::desktop`; that
+facade delegates to the backend instance and keeps the frontend contract
+unchanged. It:
 
 - accepts typed `Command` and `Query` envelopes from `AppFacade`, with
   read-only DTOs;
 - assigns or propagates a correlation id for every envelope;
-- schedules asynchronous work with concurrency limits, backpressure,
-  cancellation and timeouts;
+- owns queue admission, priority ordering, backpressure, cancellation, timers
+  and asynchronous task spawning;
+- schedules asynchronous work with concurrency limits and timeouts;
 - returns asynchronous replies through a future, one-shot channel or an
   equivalent callback;
 - owns admission of long-running work.
@@ -79,8 +107,13 @@ or publish state and terminal events. It must not expose backend owners,
 workers, transaction objects, event-bus registrations or transport types to the
 frontend.
 
-`AppFacade` remains the public command/query surface. The scheduler is its
-entry and asynchronous dispatcher, not a second parallel API.
+`AppFacade` remains the public backend command/query surface. The backend
+scheduler instance is its entry and asynchronous dispatcher, not a second
+parallel API. The shared `axlauncher_scheduler` library depends only on
+`axlauncher_event` and contract handler/envelope traits. It never depends on
+`axlauncher_core`, a business owner, the frontend application or a worker. Core
+installs the concrete module handlers and the finalization callbacks that commit
+through owner APIs and publish through `DesktopEvents`.
 
 ### Pipeline
 
@@ -102,10 +135,16 @@ Finalization means one linearized transition for a correlation:
 3. publish exactly one terminal event through `DesktopEvents`;
 4. bridge dispatch diagnostics and metrics to observability.
 
+Steps 2 and 3 run through the finalization callbacks installed by core. The
+scheduler package owns the sequence and failure semantics; core owns the
+concrete owner commit and the only production event-bus boundary.
+
 Only the pipeline may publish state, progress and terminal events for a
-command. `DesktopEvents` remains the only production event-bus linker and
-publisher; the pipeline calls it rather than bypassing it. Diagnostic lifecycle
-events remain on the same controlled boundary.
+command. `DesktopEvents` remains the only production owner and publisher of the
+event bus; the scheduler may link `axlauncher_event` for envelope and handler
+types, but it never creates, owns or publishes through a production bus. The
+pipeline calls the core-owned boundary rather than bypassing it. Diagnostic
+lifecycle events remain on the same controlled boundary.
 
 ### Handlers
 
@@ -134,7 +173,12 @@ themselves never receive event-bus handles and never publish events.
 The frontend owns UI state, input handling, view rendering and panel-scoped
 subscriptions. It:
 
-- sends `Command` and `Query` envelopes only through the scheduler surface;
+- may depend on the pure `axlauncher_scheduler` library and construct only its
+  own frontend-role instance;
+- sends Command/Query envelopes only through the `core::desktop` facade, which
+  delegates to the backend-role instance;
+- never receives, constructs or calls the backend instance, backend handlers or
+  pipeline;
 - holds no backend owner, worker, transaction or event-bus handles;
 - renders only DTOs and committed event payloads;
 - uses reliable delivery for terminals and latest-value delivery for progress;
@@ -145,17 +189,19 @@ subscriptions. It:
 
 | Kind | Direction | Contract |
 | --- | --- | --- |
-| `Command` | Frontend -> scheduler | Requests a mutation. Carries a correlation id and returns an asynchronous reply. |
-| `Query` | Frontend -> scheduler | Reads a committed snapshot. It is read-only, may not mutate state or publish events. |
-| `Event` | Pipeline -> handlers/subscribers | Typed envelope with event id, correlation id, scope, schema version, committed state version and payload. |
+| `Command` | Frontend -> core facade -> backend scheduler instance | Requests a mutation. Carries a correlation id and returns an asynchronous reply. |
+| `Query` | Frontend -> core facade -> backend scheduler instance | Reads a committed snapshot. It is read-only, may not mutate state or publish events. |
+| `Event` | Pipeline -> handlers/subscribers | Typed envelope with event id, correlation id, scope, schema version, top-level committed state version and payload. |
 | `State` | Pipeline finalizer -> subscribers | A committed snapshot for one correlation and scope. Never published by a handler. |
 | `Terminal` | Pipeline finalizer -> subscribers | Exactly one final success, failure or cancellation outcome. Never dropped and never published by a handler. |
 
-The current `EventEnvelope` already carries event id, schema version, scope,
-correlation id, causation id and trace context. A committed-state version is
-carried by payloads such as `SettingsCommitted`; adding it directly to the
-envelope is a Phase 3D implementation decision, not a reason to create a
-second event model.
+The target `EventEnvelope` carries event id, schema version, scope, correlation
+id, causation id, trace context and a top-level committed `state_version`.
+Adding `state_version` changes the envelope schema: Phase 3D bumps the affected
+event schema versions (the `EventPayload::SCHEMA_VERSION` values that populate
+the envelope) and updates every publisher, handler and subscriber in the same
+change. There is no dual encoding or fallback decoder. Payload revisions may
+remain for domain detail but are not the cross-module ordering key.
 
 Delivery rules:
 
@@ -227,13 +273,14 @@ failure terminal when the operation has been admitted.
 | Model role | Current or initial placement | Migration rule |
 | --- | --- | --- |
 | Host | `host/entry` after Phase 2 | Keep boot, worker dispatch, lifecycle and drain only; add scheduler/pipeline start and stop. |
-| Scheduler | `core::desktop::scheduler` (working placement) | Wrap `AppFacade` operations and own task admission. Phase 6 records the final directory/package placement. |
-| Pipeline | Scheduler-owned module around the existing event bus | Add type/scope identification, handler priority and stop, then move commit/publication into one finalizer. |
+| Scheduler library | `axlauncher_scheduler` at `shared/scheduler` (initial module: `core::desktop::scheduler`) | Shared pure package depends only on `axlauncher_event` and contract handler/envelope traits. No global or static mutable state. |
+| Scheduler instances | Frontend role in `frontend/app`; backend role wired by `axlauncher_core` | Separate queues, priority domains, cancellation scopes and execution contexts. Frontend cannot access backend handlers or pipeline; backend cannot schedule UI. |
+| Pipeline | Backend scheduler instance in `axlauncher_scheduler` | Add type/scope identification, handler priority and stop, then delegate commit/publication to core-supplied finalization callbacks. The frontend instance never runs it. |
 | Handlers | One per backend module | Migrate settings, modpacks, instances/java/catalog, accounts/install/launch, then remaining owners. |
-| AppFacade | `core::desktop` public typed surface | Keep read-only DTOs; make every mutation enter through the scheduler. |
-| DesktopEvents | `core::desktop::events` | Keep sole event-bus linkage, reservation before commit, controlled subscriptions, diagnostics and shutdown drain. |
+| AppFacade | `core::desktop` public typed surface | Keep read-only DTOs; make every mutation enter the backend-role scheduler instance. |
+| DesktopEvents | `core::desktop::events` | Keep sole event-bus ownership and publication, reservation before commit, controlled subscriptions, diagnostics and shutdown drain. |
 | EventBus | `axlauncher_event` | Keep zero workspace dependencies and its priority, stop, dedupe and reservation primitives. |
-| Frontend | `frontend/app` | Replace direct service handles and calls with scheduler commands/queries and scoped subscriptions. |
+| Frontend | `frontend/app` | Replace direct service handles and calls with core facade commands/queries and scoped subscriptions. It may depend on `axlauncher_scheduler` only for its isolated frontend-role instance; never obtain backend handlers, pipeline or instance. |
 
 The existing event substrate in `apps/event` already provides typed envelopes,
 priority callbacks, `StopPropagation`, bounded deduplication, reservations and
@@ -260,7 +307,7 @@ adjustment is planned for Phase 3D; the Phase 3B branch is not modified here.
   plans.
 - `axlauncher_event` has zero workspace dependencies.
 - Only the host bootstraps the desktop process, and only the controlled event
-  boundary links the production event bus.
+  boundary owns and publishes through the production event bus.
 - No `mod.rs` files are introduced.
 
 ## Non-goals
@@ -269,5 +316,7 @@ adjustment is planned for Phase 3D; the Phase 3B branch is not modified here.
   fallback direct-call path.
 - It does not move worker implementations into the main process or allow
   workers to publish events.
-- It does not prescribe a crate split for the scheduler before its ownership
-  boundary is proven.
+- It does not allow `axlauncher_scheduler` to depend on `axlauncher_core`,
+  business owners or `DesktopEvents`; those are wired by core through contracts.
+- It does not share scheduler queues, cancellation scopes, execution contexts or
+  mutable scheduling state between frontend and backend roles.
