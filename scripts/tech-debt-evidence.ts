@@ -38,13 +38,52 @@ function evidenceLocation(value: string): { path: string; line: number; side: "b
   return { path, line, side: deletion ? "base" : "candidate" };
 }
 
-function touches(offenders: readonly Offender[], path: string, range: LineRange): boolean {
-  return offenders.some((offender) => offender.path === path
-    && (offender.line === undefined ? range.length > 0 : includes(range, offender.line)));
+function locationsIn(value: MetricValue | undefined, path: string): readonly Offender[] {
+  return value?.offenders.filter((offender) => offender.path === path) ?? [];
 }
 
-function countAtPath(value: MetricValue | undefined, path: string): number {
-  return value?.offenders.filter((offender) => offender.path === path).length ?? 0;
+interface Hunk {
+  readonly before: LineRange;
+  readonly after: LineRange;
+}
+
+type Location = ReturnType<typeof evidenceLocation>;
+
+function claim(hunk: Hunk, location: Location, before: readonly Offender[], after: readonly Offender[], ceiling: boolean): string | undefined {
+  const removed = before.filter(({ line }) => line !== undefined && includes(hunk.before, line));
+  const added = after.filter(({ line }) => line !== undefined && includes(hunk.after, line));
+  if (before.some(({ line }) => line === undefined)) {
+    return ceiling && after.length === 0 && hunk.before.length > hunk.after.length ? "" : undefined;
+  }
+  if (!ceiling) {
+    return location.side === "candidate" && added.length > removed.length
+      && added.some(({ line }) => line === location.line) ? "" : undefined;
+  }
+  if (location.side === "candidate" && (hunk.before.length !== 1 || hunk.after.length !== 1)) {
+    return undefined;
+  }
+  const oldLine = location.side === "base" ? location.line : hunk.before.start + location.line - hunk.after.start;
+  const offender = removed.find(({ line }) => line === oldLine);
+  if (!offender || added.some(({ line, subject }) => line === hunk.after.start + oldLine - hunk.before.start
+      && subject === offender.subject)) {
+    return undefined;
+  }
+  const subject = offender.subject;
+  const sameSubject = (item: Offender): boolean => item.subject === subject;
+  return removed.filter(sameSubject).length > added.filter(sameSubject).length ? subject ?? "" : undefined;
+}
+
+function matchingClaim(patch: string, location: Location, before: readonly Offender[], after: readonly Offender[], ceiling: boolean): string | undefined {
+  for (const hunk of patch.matchAll(HUNK)) {
+    const ranges = {
+      before: { start: Number(hunk[1]), length: Number(hunk[2] ?? 1) },
+      after: { start: Number(hunk[3]), length: Number(hunk[4] ?? 1) },
+    };
+    if (includes(location.side === "base" ? ranges.before : ranges.after, location.line)) {
+      return claim(ranges, location, before, after, ceiling);
+    }
+  }
+  return undefined;
 }
 
 export interface EvidenceComparison {
@@ -60,7 +99,8 @@ export function verifyEvidence(comparison: EvidenceComparison, entries: readonly
   const locations = new Set<string>();
   const pathCredits = new Map<string, number>();
   for (const entry of entries) {
-    const { path, line, side } = evidenceLocation(entry.evidence);
+    const location = evidenceLocation(entry.evidence);
+    const { path, line, side } = location;
     if (locations.has(entry.evidence)) {
       throw new Error(`Debt credit requires a separate evidence location for ${entry.id}`);
     }
@@ -73,23 +113,32 @@ export function verifyEvidence(comparison: EvidenceComparison, entries: readonly
       "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
       "--unified=0", comparison.base, comparison.candidate, "--", path,
     ]);
-    const metric = comparison.oldMetrics.get(entry.metric);
-    const current = comparison.newMetrics.get(entry.metric);
-    const pathBefore = countAtPath(metric, path);
-    const pathAfter = countAtPath(current, path);
-    const pathImprovement = entry.before > entry.after ? pathBefore - pathAfter : pathAfter - pathBefore;
-    const metricGroup = entry.metric.startsWith("files_") ? "file_length" : entry.metric;
-    const key = `${path}:${metricGroup}`;
+    const before = locationsIn(comparison.oldMetrics.get(entry.metric), path);
+    const after = locationsIn(comparison.newMetrics.get(entry.metric), path);
+    const ceiling = entry.before > entry.after;
+    const subject = matchingClaim(patch, location, before, after, ceiling);
+    const units = pathImprovement(before, after, subject, ceiling);
+    const group = evidenceGroup(entry.metric, subject);
+    const key = `${path}:${group}`;
     const credit = pathCredits.get(key) ?? 0;
-    const linked = [...patch.matchAll(HUNK)].some((hunk) => {
-      const before = { start: Number(hunk[1]), length: Number(hunk[2] ?? 1) };
-      const after = { start: Number(hunk[3]), length: Number(hunk[4] ?? 1) };
-      return pathImprovement > credit && includes(side === "base" ? before : after, line)
-        && (touches(metric?.offenders ?? [], path, before) || touches(current?.offenders ?? [], path, after));
-    });
-    if (!linked) {
+    if (subject === undefined || units <= credit || (entry.metric === "duplicate_crate_names" && after.some((item) => item.subject === subject))) {
       throw new Error(`${entry.id} evidence must cite a changed line linked to ${entry.metric} at ${entry.evidence}`);
     }
     pathCredits.set(key, credit + 1);
   }
+}
+
+function pathImprovement(before: readonly Offender[], after: readonly Offender[], subject: string | undefined, ceiling: boolean): number {
+  if (subject) {
+    const extras = (items: readonly Offender[]): number => Math.max(0, items.filter((item) => item.subject === subject).length - 1);
+    return extras(before) - extras(after);
+  }
+  return ceiling ? before.length - after.length : after.length - before.length;
+}
+
+function evidenceGroup(metric: string, subject: string | undefined): string {
+  if (subject) {
+    return `duplicate:${subject}`;
+  }
+  return metric.startsWith("files_") ? "file_length" : metric;
 }

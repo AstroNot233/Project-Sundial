@@ -118,6 +118,12 @@ function validateApprovals(base: Ledger, candidate: Ledger, pr: PullRequest): Ex
     if (exemption.week === pr.currentWeek && !pr.approvedByMaintainers.has(exemption.approvedBy)) {
       throw new Error("An exemption requires an approving review from the named maintainer on the designated PR");
     }
+    if (exemption.week === pr.currentWeek && !pr.labels.includes(exemption.label)) {
+      throw new Error("A new current-week exemption requires its matching GitHub label");
+    }
+    if (exemption.week < pr.currentWeek && exemption.label === "hotfix") {
+      throw new Error("Remove the expired hotfix record before merging or renew it for the current week");
+    }
   }
   for (const week of new Set(exemptions.map((exemption) => exemption.week))) {
     if (hotfixes(candidate, week) > MAX_HOTFIXES) {
@@ -143,6 +149,9 @@ export function pullRequestChanges(base: Ledger, candidate: Ledger, pr: PullRequ
     throw new Error("Late credit can only settle the outstanding quota from the previous week");
   }
   for (const closure of closures) {
+    if (closure.closedWeek < pr.currentWeek && closure.settlesWeek === undefined) {
+      throw new Error(`${closure.id} requires settles_week to credit a previous week`);
+    }
     if (closure.verifiedBy === pr.author || !pr.approvedBy.has(closure.verifiedBy)) {
       throw new Error(`${closure.id} requires an approving review from the named independent verifier`);
     }
@@ -179,7 +188,8 @@ export function validateRatchetCredit(
     if (entry.before !== number(base, metric) || entry.after !== number(candidate, metric)) {
       throw new Error(`${entry.id} values must match the base and candidate ratchet baselines`);
     }
-    for (const key of new Set([metric, aggregate(metric)])) {
+    const creditMetric = metric === "duplicate_crate_names" ? "duplicate_extra_versions" : aggregate(metric);
+    for (const key of new Set([metric, creditMetric])) {
       const remaining = (delta.get(key) ?? 0) - 1;
       if (remaining < 0) {
         throw new Error(`${entry.id} has insufficient net improvement in ${key}`);

@@ -89,7 +89,7 @@ export function duplicateCrates(snapshot: RepositorySnapshot): DuplicateCrates {
     extras += entry.size - 1;
     const detail = `${name} (${[...entry.keys()].sort(compareUtf16).join(", ")})`;
     offenders.push(...[...entry.values()].map((offset) => ({
-      path: LOCKFILE, line: lineNumberAt(offsets, offset), detail,
+      path: LOCKFILE, line: lineNumberAt(offsets, offset), detail, subject: name,
     })));
   }
   const result = {

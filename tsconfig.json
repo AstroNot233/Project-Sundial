@@ -18,5 +18,5 @@
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true
   },
-  "include": ["scripts/**/*.ts", "packaging/**/*.ts"]
+  "include": ["scripts/**/*.ts", "packaging/**/*.ts", "tests/scripts/**/*.ts"]
 }

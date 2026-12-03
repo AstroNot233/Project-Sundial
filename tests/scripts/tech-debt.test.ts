@@ -5,14 +5,14 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { test } from "node:test";
-import { computeMetrics } from "./ratchet-metrics.ts";
-import { RepositorySnapshot } from "./ratchet-snapshot.ts";
-import { approvalLogins } from "./tech-debt-github.ts";
-import { baseFiles, createRepository, removeRepository, writeFixture } from "./ratchet-fixtures.ts";
-import { adjacentWeek, isoWeek, LEDGER_PATH, parseLedger } from "./tech-debt-ledger.ts";
-import type { ClosedEntry, Exemption, Ledger, OpenEntry } from "./tech-debt-ledger.ts";
-import { audit, pullRequestChanges, validateRatchetCredit } from "./tech-debt-policy.ts";
-import type { PullRequest } from "./tech-debt-policy.ts";
+import { computeMetrics } from "../../scripts/ratchet-metrics.ts";
+import { RepositorySnapshot } from "../../scripts/ratchet-snapshot.ts";
+import { approvalLogins } from "../../scripts/tech-debt-github.ts";
+import { baseFiles, createRepository, removeRepository, writeFixture } from "../../scripts/ratchet-fixtures.ts";
+import { adjacentWeek, isoWeek, LEDGER_PATH, parseLedger } from "../../scripts/tech-debt-ledger.ts";
+import type { ClosedEntry, Exemption, Ledger, OpenEntry } from "../../scripts/tech-debt-ledger.ts";
+import { audit, pullRequestChanges, validateRatchetCredit } from "../../scripts/tech-debt-policy.ts";
+import type { PullRequest } from "../../scripts/tech-debt-policy.ts";
 
 const FIRST_WEEK = "2026-W50";
 const ENFORCED_WEEK = "2026-W51";
@@ -84,8 +84,11 @@ void test("registrations and closures recorded during an open pull request survi
   const earlier = { ...PR, openedWeek: ENFORCED_WEEK };
   const item = opened("TD-1");
   const recorded = closed(item, { closedWeek: ENFORCED_WEEK });
-  const result = pullRequestChanges(ledger({ entries: [item] }), ledger({ entries: [recorded] }), earlier);
-  assert.deepEqual(result.result.closures, [recorded]);
+  const base = ledger({ entries: [item] });
+  assert.throws(() => pullRequestChanges(base, ledger({ entries: [recorded] }), earlier), /requires settles_week/);
+  const settlement = { ...recorded, settlesWeek: ENFORCED_WEEK };
+  const result = pullRequestChanges(base, ledger({ entries: [settlement] }), earlier);
+  assert.deepEqual(result.result.closures, [settlement]);
   const registration = { ...opened("TD-2"), openedWeek: ENFORCED_WEEK };
   assert.deepEqual(pullRequestChanges(ledger(), ledger({ entries: [registration] }), earlier).closures, []);
 });
@@ -95,7 +98,7 @@ void test("hotfix records carry capped quota and an expired label gives no exemp
   const candidate = ledger({ exemptions: [hotfix(OTHER_PR), hotfix(PR_NUMBER)] });
   const labelled = { ...PR, labels: ["hotfix"] };
   assert.equal(pullRequestChanges(base, candidate, labelled).exemption?.pr, PR_NUMBER);
-  assert.equal(pullRequestChanges(base, candidate, PR).exemption, undefined);
+  assert.throws(() => pullRequestChanges(base, candidate, PR), /matching GitHub label/);
   assert.equal(pullRequestChanges(candidate, candidate, labelled).exemption?.pr, PR_NUMBER);
   assert.throws(() => pullRequestChanges(base, candidate, { ...labelled, approvedByMaintainers: new Set() }), /named maintainer/);
   assert.equal(audit(candidate, adjacentWeek(CURRENT_WEEK, "next")).carryOver, TWO_HOTFIXES);
@@ -136,6 +139,10 @@ void test("credit spends both the claimed metric and its aggregate and rejects o
     const subsetBefore = new Map(after).set(metric, { actual: 1, offenders: [] });
     assert.doesNotThrow(() => { validateRatchetCredit([closed(opened("TD-1", metric))], subsetBefore, after); });
   }
+  const duplicates = new Map(after).set("duplicate_crate_names", { actual: 1, offenders: [] })
+    .set("duplicate_extra_versions", { actual: 1, offenders: [] });
+  const claims = [closed(opened("TD-1", "duplicate_crate_names")), closed(opened("TD-2", "duplicate_extra_versions"))];
+  assert.throws(() => { validateRatchetCredit(claims, duplicates, after); }, /insufficient net improvement/);
 });
 
 void test("only current-head approvals from human accounts qualify", () => {
@@ -145,8 +152,10 @@ void test("only current-head approvals from human accounts qualify", () => {
     { user: user("Maintainer"), state: "APPROVED", commit_id: head },
     { user: user("Maintainer"), state: "COMMENTED", commit_id: head },
     { user: user("old"), state: "APPROVED", commit_id: "previous" },
-    { user: user("dismissed"), state: "APPROVED", commit_id: head },
-    { user: user("dismissed"), state: "DISMISSED", commit_id: head },
+    { user: user("dismissed"), state: "DISMISSED", commit_id: head, submitted_at: "2026-12-02T02:00:00Z" },
+    { user: user("dismissed"), state: "APPROVED", commit_id: head, submitted_at: "2026-12-02T01:00:00Z" },
+    { user: user("changes"), state: "CHANGES_REQUESTED", commit_id: head, submitted_at: "2026-12-02T02:00:00Z" },
+    { user: user("changes"), state: "APPROVED", commit_id: head, submitted_at: "2026-12-02T01:00:00Z" },
     { user: { login: "bot", type: "Bot" }, state: "APPROVED", commit_id: head },
   ];
   assert.deepEqual([...approvalLogins(reviews, head)], ["maintainer"]);
@@ -177,7 +186,7 @@ effort = 1
 
 function fixtureRun(root: string, command: string, env?: NodeJS.ProcessEnv): SpawnSyncReturns<string> {
   return spawnSync(process.execPath, ["--input-type=module", "--eval", `
-    import { checkPullRequest, run } from ${JSON.stringify(new URL("./tech-debt.ts", import.meta.url).href)};
+    import { checkPullRequest, run } from ${JSON.stringify(new URL("../../scripts/tech-debt.ts", import.meta.url).href)};
     if (${JSON.stringify(command)} === "check-pr") {
       process.exitCode = checkPullRequest(process.cwd(), process.env.DEBT_BASE_SHA, process.env.DEBT_CANDIDATE, {
         ...${JSON.stringify(PR)}, approvedBy: new Set(["maintainer"]), approvedByMaintainers: new Set(["maintainer"]),
@@ -237,7 +246,7 @@ evidence = "${evidence}"
 void test("PR check passes a verified catch-up and rejects evidence outside the changed lines", () => {
   const entries = Array.from({ length: QUOTA }, (_, index) => index + 1);
   const registrations = MANIFEST + entries.map((index) => registration(index, "open")).join("\n");
-  const rust = "fn example() {\n  a.unwrap();\n  b.unwrap();\n  c.unwrap();\n}\n";
+  const rust = "fn example() {\n  a.unwrap();\n  b.unwrap();\n  c.unwrap();\n  unrelated();\n}\n";
   const root = createRepository({
     ...baseFiles(),
     [LEDGER_PATH]: registrations,
@@ -261,9 +270,9 @@ void test("PR check passes a verified catch-up and rejects evidence outside the 
     assert.equal(historical.status, 0, historical.stderr);
     assert.match(historical.stdout, /Missing: 0/);
     writeFixture(root, FILE, "fn example() {\n}\n");
-    writeFixture(root, "README.md", "unrelated documentation change\n");
+    const unrelatedLine = rust.split("\n").findIndex((line) => line.includes("unrelated")) + 1;
     writeFixture(root, LEDGER_PATH, MANIFEST + entries.map((index) => closingRecord(index,
-      index === 1 ? "README.md:1" : `base:${FILE}:${String(index + 1)}`)).join("\n"));
+      index === 1 ? `base:${FILE}:${String(unrelatedLine)}` : `base:${FILE}:${String(index + 1)}`)).join("\n"));
     commitFixtures(root);
     const invalid = fixtureRun(root, "check-pr", env);
     assert.equal(invalid.status, 1);

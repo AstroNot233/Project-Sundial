@@ -247,20 +247,23 @@ Register debt in [the ledger](docs/tech-debt-ledger.toml) during one UTC ISO wee
 and close it in a later week. Each closure needs evidence in a changed hunk
 associated with its metric, a second reviewer's GitHub login, and before and
 after values from the ratchet. Use `path:line` for a line in the candidate
-and `base:path:line` for a removed line. Run `pnpm ratchet:update` after the
-improvement. The named reviewer approves the current PR head in GitHub.
+and `base:path:line` for a removed line or a replacement hunk spanning several
+lines. Run `pnpm ratchet:update` after the improvement. The named reviewer
+approves the current PR head in GitHub.
 
 The weekly audit runs Monday at 06:00 UTC and checks the previous ISO week.
-The first configured week is for reporting. After that, `Weekly debt quota` blocks
-ordinary PRs for a shortfall. A catch-up PR can use `settles_week` to fill the
-previous week's outstanding quota. Those closures count once, toward that
-week. Use `node scripts/tech-debt.ts select` to list three open entries by
-severity and effort.
+The first configured week is for reporting. After that, the quota check in
+`CI result` blocks ordinary PRs for a shortfall. A catch-up PR can use
+`settles_week` to fill the previous week's outstanding quota. A closing record
+from an earlier week also needs `settles_week` to claim that quota. Use
+`node scripts/tech-debt.ts select` to list three open entries by severity and
+effort.
 
 Record pauses in advance. A PR exemption needs a matching label, a current-week
 ledger entry and approval on the current PR head from the named maintainer.
 Each `hotfix` record links its incident and
-adds one unit to the following week's quota, with at most two per week.
+adds one unit to the following week's quota, with at most two per week. Remove
+an expired hotfix record from an open PR or renew it for the current week.
 `debt-exempt` records expire at the end of their recorded week.
 
 ## Architecture check
