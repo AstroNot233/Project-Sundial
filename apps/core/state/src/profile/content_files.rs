@@ -109,11 +109,9 @@ pub fn content_location(
     let Some(relative) = relative else {
         return Ok(ModsDirectory::new(&directory)?.path);
     };
-    if !relative_path(relative) || content_kind(relative).is_none() {
-        return Err(ContentFileError::InvalidPath);
-    }
     let (parent, name) = relative
         .rsplit_once('/')
+        .filter(|_| relative_path(relative) && content_kind(relative).is_some())
         .ok_or(ContentFileError::InvalidPath)?;
     let mut path = directory;
     for part in parent.split('/') {

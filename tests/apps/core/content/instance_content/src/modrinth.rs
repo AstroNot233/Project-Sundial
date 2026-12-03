@@ -335,58 +335,6 @@ async fn run_hashes(
 }
 
 #[tokio::test]
-async fn compatible_updates_use_primary_files_and_cache_absence() {
-    let (_root, index) = index();
-    let hashes = [hash(2)];
-    let target = Target::new(
-        vec!["quilt".into(), "fabric".into()],
-        "1.21.11".into(),
-        Channel::Release,
-    );
-    let catalog = Fake {
-        matched: Some(hashes[0].clone()),
-        ..Fake::default()
-    };
-    for _ in 0..2 {
-        assert_eq!(
-            run_target(&index, &catalog, &hashes, Freshen::Expired, Some(&target)).await,
-            RemoteCoverage::Modrinth
-        );
-    }
-    {
-        let requests = catalog.compatible_requests.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].loaders.as_deref().unwrap(), ["quilt", "fabric"]);
-    }
-    let updated = index
-        .session()
-        .unwrap()
-        .describe(&hashes, Some(&target))
-        .unwrap()
-        .remove(0);
-    let update = updated.update.unwrap();
-    assert_eq!(update.label, "primary");
-    assert_eq!(update.file_name.as_deref(), Some("test.jar"));
-    assert_eq!(update.primary_sha1, Some(WRONG_HASH.parse().unwrap()));
-    let catalog = Fake {
-        omit_compatible: true,
-        ..Fake::default()
-    };
-    assert_eq!(
-        run_target(&index, &catalog, &hashes, Freshen::All, Some(&target)).await,
-        RemoteCoverage::Modrinth
-    );
-    let checked = index
-        .session()
-        .unwrap()
-        .describe(&hashes, Some(&target))
-        .unwrap()
-        .remove(0);
-    assert!(checked.update_checked);
-    assert!(checked.update.is_none());
-}
-
-#[tokio::test]
 async fn progressive_batches_cache_definite_omissions() {
     let (_root, index) = index();
     let catalog = Fake::default();

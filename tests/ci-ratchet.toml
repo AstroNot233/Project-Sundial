@@ -5,7 +5,7 @@
 # Never edit a number by hand without the matching code change.
 schema_version = 1
 counter_version = 13
-measured_at = "262c75ad80cbdf6ad2e8a464ed228e78d9f363c6"
+measured_at = "054e034cbbdd1a98ed30846a3341d5812e3904b9"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
@@ -33,7 +33,7 @@ prod_unreachable = 4
 ignored_tests = 24
 todo_markers = 0
 files_at_or_above_400 = 61
-files_at_or_above_450 = 35
+files_at_or_above_450 = 34
 files_at_or_above_480 = 21
 files_over_500 = 0
 duplicate_crate_names = 114
@@ -44,10 +44,10 @@ ts_ignore = 0
 ts_any = 0
 
 # --- floor: must stay >= baseline ---
-rust_test_count = 1140
+rust_test_count = 1143
 node_test_count = 162
 policy_test_count = 70
-frontend_test_count = 66
+frontend_test_count = 67
 ui_component_test_count = 44
 
 # --- coverage: disabled until the first measured run ---

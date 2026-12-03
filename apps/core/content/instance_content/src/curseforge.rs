@@ -10,9 +10,7 @@ use axlauncher_content_index::{
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;
 
-use axlauncher_spi::curseforge::{
-    CatalogError, File, FileHash, FileReleaseType, Mod, ModLoaderType,
-};
+use axlauncher_spi::curseforge::{CatalogError, File, FileHash, FileReleaseType, Mod};
 
 use super::{RemoteCoverage, database, file_reads::LocalHash, ports::CurseForgeCatalog};
 
@@ -301,7 +299,7 @@ impl Batch {
         targets: Vec<Target>,
     ) -> Result<(), Error> {
         for target in targets {
-            let candidate = compatible(catalog, &project, &target).await?;
+            let candidate = project::compatible(catalog, &project, &target).await?;
             self.updates.push(UpdateRecord {
                 key: UpdateKey {
                     project: reference.clone(),
@@ -445,41 +443,6 @@ fn channel(release_type: Option<FileReleaseType>) -> Option<Channel> {
         FileReleaseType::Alpha => Some(Channel::Alpha),
         FileReleaseType::Unknown(_) => None,
     }
-}
-
-async fn compatible(
-    catalog: &impl CurseForgeCatalog,
-    project: &Mod,
-    target: &Target,
-) -> Result<Option<VersionRecord>, Error> {
-    let loaders = super::targets::curseforge(target);
-    let ids = compatible_ids(project, target, &loaders);
-    if ids.is_empty() {
-        return Ok(None);
-    }
-    let candidates = catalog.files(&ids).await?;
-    newest(candidates.iter().filter(|file| {
-        file.is_available && file.mod_id == project.id && ids.binary_search(&file.id).is_ok()
-    }))
-    .map_err(Into::into)
-}
-
-fn compatible_ids(project: &Mod, target: &Target, loaders: &[ModLoaderType]) -> Vec<u32> {
-    project
-        .latest_files_indexes
-        .iter()
-        .filter(|entry| {
-            entry.game_version == target.minecraft()
-                && entry
-                    .mod_loader
-                    .is_some_and(|loader| loaders.iter().any(|kind| *kind as u8 == loader))
-                && channel(Some(entry.release_type))
-                    .is_some_and(|channel| channel <= target.channel())
-        })
-        .map(|entry| entry.file_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
 }
 
 #[cfg(test)]
