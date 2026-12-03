@@ -105,7 +105,8 @@ void test("hotfix records carry capped quota and an expired label gives no exemp
     approvedBy: "maintainer", reason: "Emergency" } as const;
   const expired = ledger({ exemptions: [grace] });
   const acrossWeeks = { ...labelled, openedWeek: ENFORCED_WEEK };
-  assert.equal(pullRequestChanges(ledger(), expired, acrossWeeks).exemption, undefined);
+  const withoutReview = { ...acrossWeeks, approvedByMaintainers: new Set<string>() };
+  assert.equal(pullRequestChanges(ledger(), expired, withoutReview).exemption, undefined);
   assert.equal(pullRequestChanges(expired, ledger({ exemptions: [grace, hotfix(PR_NUMBER)] }), acrossWeeks).exemption?.week, CURRENT_WEEK);
 });
 

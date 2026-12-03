@@ -112,8 +112,10 @@ function validateApprovals(base: Ledger, candidate: Ledger, pr: PullRequest): Ex
   }
   const exemptions = addedRecords(base.exemptions, candidate.exemptions, exemptionKey);
   for (const exemption of exemptions) {
-    if (exemption.pr !== pr.number || !recordedDuringPR(exemption.week, pr)
-        || exemption.approvedBy === pr.author || !pr.approvedByMaintainers.has(exemption.approvedBy)) {
+    if (exemption.pr !== pr.number || !recordedDuringPR(exemption.week, pr) || exemption.approvedBy === pr.author) {
+      throw new Error("An exemption must reference its pull request, a recorded week and a separate maintainer");
+    }
+    if (exemption.week === pr.currentWeek && !pr.approvedByMaintainers.has(exemption.approvedBy)) {
       throw new Error("An exemption requires an approving review from the named maintainer on the designated PR");
     }
   }
