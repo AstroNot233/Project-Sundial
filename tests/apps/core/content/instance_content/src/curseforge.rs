@@ -8,7 +8,7 @@ use axlauncher_storage::DataDir;
 
 use super::*;
 use crate::ports::FingerprintMatches;
-use axlauncher_spi::curseforge::{FileFilters, Page, PageRequest};
+use axlauncher_spi::curseforge::{FileFilters, ModLoaderType, Page, PageRequest};
 
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const FINGERPRINT: u32 = 1_621_425_345;
@@ -215,7 +215,7 @@ fn compatible_indexes_match_the_exact_game_loader_and_channel() {
         Channel::Beta,
     );
     assert_eq!(
-        compatible_ids(
+        project::compatible_ids(
             &project,
             &target,
             &[ModLoaderType::NeoForge, ModLoaderType::Forge]
