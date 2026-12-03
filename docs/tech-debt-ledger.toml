@@ -10,7 +10,7 @@ enforcement_start_week = "2026-W50"
 #
 # To close it in a later UTC week, change status to "closed" and add
 # closed_week, before, after, verified_by (a different GitHub login), and
-# evidence (a changed repository path and line). Add settles_week to credit
+# evidence (path:line or base:path:line for a deletion). Add settles_week to credit
 # a closure only toward an outstanding quota from the preceding ISO week.
 #
 # [[pause]] records include week, approved_week, approved_by and reason.

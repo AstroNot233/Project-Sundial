@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { test } from "node:test";
-import { parseBaseline } from "./ratchet-baseline.ts";
+import { computeMetrics } from "./ratchet-metrics.ts";
+import { RepositorySnapshot } from "./ratchet-snapshot.ts";
+import { approvalLogins } from "./tech-debt-github.ts";
 import { baseFiles, createRepository, removeRepository, writeFixture } from "./ratchet-fixtures.ts";
 import { adjacentWeek, isoWeek, LEDGER_PATH, parseLedger } from "./tech-debt-ledger.ts";
 import type { ClosedEntry, Exemption, Ledger, OpenEntry } from "./tech-debt-ledger.ts";
@@ -23,7 +25,8 @@ const OTHER_PR = 102;
 const THIRD_PR = 103;
 const QUOTA = 3;
 const TWO_HOTFIXES = 2;
-const PR: PullRequest = { number: PR_NUMBER, author: "contributor", labels: [], currentWeek: CURRENT_WEEK };
+const PR: PullRequest = { number: PR_NUMBER, author: "contributor", labels: [], openedWeek: CURRENT_WEEK,
+  currentWeek: CURRENT_WEEK, approvedBy: new Set(["maintainer"]), approvedByMaintainers: new Set(["maintainer"]) };
 
 function ledger(parts: Partial<Ledger> = {}): Ledger {
   return { startWeek: FIRST_WEEK, entries: [], pauses: [], exemptions: [], ...parts };
@@ -71,9 +74,20 @@ void test("late closures settle a shortfall once and cannot be backdated", () =>
   assert.throws(() => pullRequestChanges(ledger(), candidate, PR), /registered open/);
   assert.throws(() => pullRequestChanges(base, ledger(), PR), /remove registered/);
   const backdated = entries.map((entry) => closed(entry, { closedWeek: ENFORCED_WEEK }));
-  assert.throws(() => pullRequestChanges(base, ledger({ entries: backdated }), PR), /close in the current week/);
+  assert.throws(() => pullRequestChanges(base, ledger({ entries: backdated }), PR), /close during the pull request/);
   const selfVerified = entries.map((entry) => closed(entry, { verifiedBy: PR.author }));
-  assert.throws(() => pullRequestChanges(base, ledger({ entries: selfVerified }), PR), /other than the PR author/);
+  assert.throws(() => pullRequestChanges(base, ledger({ entries: selfVerified }), PR), /named independent verifier/);
+  assert.throws(() => pullRequestChanges(base, candidate, { ...PR, approvedBy: new Set() }), /named independent verifier/);
+});
+
+void test("registrations and closures recorded during an open pull request survive a week change", () => {
+  const earlier = { ...PR, openedWeek: ENFORCED_WEEK };
+  const item = opened("TD-1");
+  const recorded = closed(item, { closedWeek: ENFORCED_WEEK });
+  const result = pullRequestChanges(ledger({ entries: [item] }), ledger({ entries: [recorded] }), earlier);
+  assert.deepEqual(result.result.closures, [recorded]);
+  const registration = { ...opened("TD-2"), openedWeek: ENFORCED_WEEK };
+  assert.deepEqual(pullRequestChanges(ledger(), ledger({ entries: [registration] }), earlier).closures, []);
 });
 
 void test("hotfix records carry capped quota and an expired label gives no exemption", () => {
@@ -81,14 +95,18 @@ void test("hotfix records carry capped quota and an expired label gives no exemp
   const candidate = ledger({ exemptions: [hotfix(OTHER_PR), hotfix(PR_NUMBER)] });
   const labelled = { ...PR, labels: ["hotfix"] };
   assert.equal(pullRequestChanges(base, candidate, labelled).exemption?.pr, PR_NUMBER);
-  assert.throws(() => pullRequestChanges(base, candidate, PR), /matching PR label/);
+  assert.equal(pullRequestChanges(base, candidate, PR).exemption, undefined);
+  assert.equal(pullRequestChanges(candidate, candidate, labelled).exemption?.pr, PR_NUMBER);
+  assert.throws(() => pullRequestChanges(base, candidate, { ...labelled, approvedByMaintainers: new Set() }), /named maintainer/);
   assert.equal(audit(candidate, adjacentWeek(CURRENT_WEEK, "next")).carryOver, TWO_HOTFIXES);
   const third = ledger({ exemptions: [...candidate.exemptions, hotfix(THIRD_PR)] });
   assert.throws(() => pullRequestChanges(candidate, third, { ...labelled, number: THIRD_PR }), /At most 2/);
   const grace = { pr: PR_NUMBER, week: ENFORCED_WEEK, label: "debt-exempt",
     approvedBy: "maintainer", reason: "Emergency" } as const;
   const expired = ledger({ exemptions: [grace] });
-  assert.equal(pullRequestChanges(expired, expired, { ...PR, labels: [grace.label] }).exemption, undefined);
+  const acrossWeeks = { ...labelled, openedWeek: ENFORCED_WEEK };
+  assert.equal(pullRequestChanges(ledger(), expired, acrossWeeks).exemption, undefined);
+  assert.equal(pullRequestChanges(expired, ledger({ exemptions: [grace, hotfix(PR_NUMBER)] }), acrossWeeks).exemption?.week, CURRENT_WEEK);
 });
 
 function baseline(changes: Readonly<Record<string, number>>): string {
@@ -100,16 +118,37 @@ function baseline(changes: Readonly<Record<string, number>>): string {
 }
 
 void test("credit spends both the claimed metric and its aggregate and rejects other regressions", () => {
-  const before = parseBaseline(baseline({ prod_unwrap: 1, panic_family_total: 1 }));
-  const after = parseBaseline(baseline({}));
+  const root = createRepository(baseFiles());
+  const after = new Map(computeMetrics(new RepositorySnapshot(root)));
+  removeRepository(root);
+  const before = new Map(after).set("prod_unwrap", { actual: 1, offenders: [] })
+    .set("panic_family_total", { actual: 1, offenders: [] });
   const item = closed(opened("TD-1"));
   assert.doesNotThrow(() => { validateRatchetCredit([item], before, after); });
   assert.throws(() => { validateRatchetCredit([item, { ...item, id: "TD-2", metric: "panic_family_total" }], before, after); }, /insufficient net improvement/);
-  const moved = parseBaseline(baseline({ panic_family_total: 1 }));
+  const moved = new Map(after).set("panic_family_total", { actual: 1, offenders: [] });
   assert.throws(() => { validateRatchetCredit([item], before, moved); }, /panic_family_total/);
-  const regressed = parseBaseline(baseline({ prod_unreachable: 1 }));
+  const regressed = new Map(after).set("prod_unreachable", { actual: 1, offenders: [] });
   assert.throws(() => { validateRatchetCredit([item], before, regressed); }, /prod_unreachable regressed/);
   assert.throws(() => { validateRatchetCredit([{ ...item, before: QUOTA }], before, after); }, /match the base/);
+  for (const metric of ["files_at_or_above_480", "duplicate_extra_versions"]) {
+    const subsetBefore = new Map(after).set(metric, { actual: 1, offenders: [] });
+    assert.doesNotThrow(() => { validateRatchetCredit([closed(opened("TD-1", metric))], subsetBefore, after); });
+  }
+});
+
+void test("only current-head approvals from human accounts qualify", () => {
+  const head = "current";
+  const user = (login: string): object => ({ login, type: "User" });
+  const reviews = [
+    { user: user("Maintainer"), state: "APPROVED", commit_id: head },
+    { user: user("Maintainer"), state: "COMMENTED", commit_id: head },
+    { user: user("old"), state: "APPROVED", commit_id: "previous" },
+    { user: user("dismissed"), state: "APPROVED", commit_id: head },
+    { user: user("dismissed"), state: "DISMISSED", commit_id: head },
+    { user: { login: "bot", type: "Bot" }, state: "APPROVED", commit_id: head },
+  ];
+  assert.deepEqual([...approvalLogins(reviews, head)], ["maintainer"]);
 });
 
 void test("ledger validation rejects same-week and self-verified closures", () => {
@@ -137,8 +176,14 @@ effort = 1
 
 function fixtureRun(root: string, command: string, env?: NodeJS.ProcessEnv): SpawnSyncReturns<string> {
   return spawnSync(process.execPath, ["--input-type=module", "--eval", `
-    import { run } from ${JSON.stringify(new URL("./tech-debt.ts", import.meta.url).href)};
-    process.exitCode = run(${JSON.stringify(command)}, process.cwd(), new Date("2026-12-21T06:00:00Z"));
+    import { checkPullRequest, run } from ${JSON.stringify(new URL("./tech-debt.ts", import.meta.url).href)};
+    if (${JSON.stringify(command)} === "check-pr") {
+      process.exitCode = checkPullRequest(process.cwd(), process.env.DEBT_BASE_SHA, process.env.DEBT_CANDIDATE, {
+        ...${JSON.stringify(PR)}, approvedBy: new Set(["maintainer"]), approvedByMaintainers: new Set(["maintainer"]),
+      }) ? 0 : 1;
+    } else {
+      process.exitCode = run(${JSON.stringify(command)}, process.cwd(), new Date("2026-12-21T06:00:00Z"));
+    }
   `], { cwd: root, env, encoding: "utf8" });
 }
 
@@ -178,41 +223,52 @@ effort = 1
 `;
 }
 
-function closingRecord(index: number, line: number): string {
+function closingRecord(index: number, evidence: string): string {
   return `${registration(index, "closed")}closed_week = "${CURRENT_WEEK}"
 settles_week = "${ENFORCED_WEEK}"
 before = ${String(QUOTA)}
 after = 0
 verified_by = "maintainer"
-evidence = "${FILE}:${String(line)}"
+evidence = "${evidence}"
 `;
 }
 
 void test("PR check passes a verified catch-up and rejects evidence outside the changed lines", () => {
   const entries = Array.from({ length: QUOTA }, (_, index) => index + 1);
   const registrations = MANIFEST + entries.map((index) => registration(index, "open")).join("\n");
+  const rust = "fn example() {\n  a.unwrap();\n  b.unwrap();\n  c.unwrap();\n}\n";
   const root = createRepository({
     ...baseFiles(),
     [LEDGER_PATH]: registrations,
     [BASELINE]: baseline({ prod_unwrap: QUOTA, panic_family_total: QUOTA }),
-    [FILE]: "keep();\na.unwrap();\nb.unwrap();\nc.unwrap();\n",
+    [FILE]: rust,
   });
   try {
     const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-    const env = { ...process.env, DEBT_BASE_SHA: base, DEBT_PR_NUMBER: String(PR_NUMBER),
-      DEBT_PR_AUTHOR: PR.author };
-    writeFixture(root, FILE, "keep();\na?;\nb?;\nc?;\n");
+    const env = { ...process.env, DEBT_BASE_SHA: base, DEBT_CANDIDATE: "HEAD" };
+    writeFixture(root, FILE, "fn example() {\n}\n");
     writeFixture(root, BASELINE, baseline({}));
-    writeFixture(root, LEDGER_PATH, MANIFEST + entries.map((index) => closingRecord(index, index + 1)).join("\n"));
+    writeFixture(root, LEDGER_PATH, MANIFEST + entries.map((index) => closingRecord(index, `base:${FILE}:${String(index + 1)}`)).join("\n"));
     commitFixtures(root);
     const result = fixtureRun(root, "check-pr", env);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Missing: 0/);
-    writeFixture(root, LEDGER_PATH, MANIFEST + entries.map((index) => closingRecord(index, index)).join("\n"));
+    const accepted = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    writeFixture(root, FILE, "");
+    commitFixtures(root);
+    const historical = fixtureRun(root, "check-pr", { ...env, DEBT_BASE_SHA: accepted });
+    assert.equal(historical.status, 0, historical.stderr);
+    assert.match(historical.stdout, /Missing: 0/);
+    writeFixture(root, FILE, "fn example() {\n}\n");
+    writeFixture(root, "README.md", "unrelated documentation change\n");
+    writeFixture(root, LEDGER_PATH, MANIFEST + entries.map((index) => closingRecord(index,
+      index === 1 ? "README.md:1" : `base:${FILE}:${String(index + 1)}`)).join("\n"));
+    commitFixtures(root);
     const invalid = fixtureRun(root, "check-pr", env);
     assert.equal(invalid.status, 1);
-    assert.match(invalid.stderr, /must be on a changed line/);
+    assert.match(invalid.stderr, /changed line linked to prod_unwrap/);
     writeFixture(root, LEDGER_PATH, registrations);
+    commitFixtures(root);
     const missing = fixtureRun(root, "check-pr", env);
     assert.equal(missing.status, 1);
     assert.match(missing.stdout, /Missing: 3/);

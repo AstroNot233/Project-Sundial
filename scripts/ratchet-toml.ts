@@ -140,8 +140,8 @@ function consumeTomlEntry(state: TomlEntryState, char: string): void {
   }
 }
 
-/// Split a TOML array or inline table at its top-level commas.
-export function topLevelEntries(body: string): string[] {
+/// Locate top-level TOML entries outside comments and nested values.
+export function locatedEntries(body: string): { readonly text: string; readonly offset: number }[] {
   const state: TomlEntryState = {
     depth: 0,
     count: 0,
@@ -150,22 +150,29 @@ export function topLevelEntries(body: string): string[] {
     escaped: false,
     comment: false,
   };
-  const entries: string[] = [];
+  const entries: { text: string; offset: number }[] = [];
   let start = 0;
   for (let index = 0; index < body.length; index += 1) {
+    const wasEmpty = !state.hasValue;
     consumeTomlEntry(state, body.charAt(index));
+    if (wasEmpty && state.hasValue) {
+      start = index;
+    }
     if (state.count > entries.length) {
-      entries.push(body.slice(start, index).trim());
-      start = index + 1;
+      entries.push({ text: body.slice(start, index).trim(), offset: start });
     }
   }
   if (state.hasValue) {
-    entries.push(body.slice(start).trim());
+    entries.push({ text: body.slice(start).trim(), offset: start });
   }
   return entries;
 }
 
+export function topLevelEntries(body: string): string[] {
+  return locatedEntries(body).map(({ text }) => text);
+}
+
 /// Count each top-level array value once, including inline tables.
 export function countTopLevelEntries(body: string): number {
-  return topLevelEntries(body).length;
+  return locatedEntries(body).length;
 }

@@ -61,7 +61,7 @@ export function duplicateCrates(snapshot: RepositorySnapshot): DuplicateCrates {
   );
   const versions = new Map<
     string,
-    { values: Set<string>; nameOffset: number }
+    Map<string, number>
   >();
   for (const [index, start] of starts.entries()) {
     const end = starts[index + 1] ?? text.length;
@@ -72,27 +72,25 @@ export function duplicateCrates(snapshot: RepositorySnapshot): DuplicateCrates {
       continue;
     }
     const key = name[1] ?? "";
-    const entry = versions.get(key) ?? {
-      values: new Set<string>(),
-      nameOffset: start + name.index,
-    };
-    entry.values.add(version[1] ?? "");
+    const entry = versions.get(key) ?? new Map<string, number>();
+    if (!entry.has(version[1] ?? "")) {
+      entry.set(version[1] ?? "", start + name.index);
+    }
     versions.set(key, entry);
   }
   const offenders: Offender[] = [];
   let names = 0;
   let extras = 0;
   for (const [name, entry] of versions) {
-    if (entry.values.size <= 1) {
+    if (entry.size <= 1) {
       continue;
     }
     names += 1;
-    extras += entry.values.size - 1;
-    offenders.push({
-      path: LOCKFILE,
-      line: lineNumberAt(offsets, entry.nameOffset),
-      detail: `${name} (${[...entry.values].sort(compareUtf16).join(", ")})`,
-    });
+    extras += entry.size - 1;
+    const detail = `${name} (${[...entry.keys()].sort(compareUtf16).join(", ")})`;
+    offenders.push(...[...entry.values()].map((offset) => ({
+      path: LOCKFILE, line: lineNumberAt(offsets, offset), detail,
+    })));
   }
   const result = {
     names: { actual: names, offenders },
