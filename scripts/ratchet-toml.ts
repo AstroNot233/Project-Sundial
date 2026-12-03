@@ -140,11 +140,8 @@ function consumeTomlEntry(state: TomlEntryState, char: string): void {
   }
 }
 
-/// Count top-level values in a TOML array body.
-///
-/// Quoted strings, comments and nested arrays/tables are skipped so one inline
-/// table contributes one entry, not one entry per quoted field.
-export function countTopLevelEntries(body: string): number {
+/// Split a TOML array or inline table at its top-level commas.
+export function topLevelEntries(body: string): string[] {
   const state: TomlEntryState = {
     depth: 0,
     count: 0,
@@ -153,11 +150,22 @@ export function countTopLevelEntries(body: string): number {
     escaped: false,
     comment: false,
   };
+  const entries: string[] = [];
+  let start = 0;
   for (let index = 0; index < body.length; index += 1) {
     consumeTomlEntry(state, body.charAt(index));
+    if (state.count > entries.length) {
+      entries.push(body.slice(start, index).trim());
+      start = index + 1;
+    }
   }
   if (state.hasValue) {
-    state.count += 1;
+    entries.push(body.slice(start).trim());
   }
-  return state.count;
+  return entries;
+}
+
+/// Count each top-level array value once, including inline tables.
+export function countTopLevelEntries(body: string): number {
+  return topLevelEntries(body).length;
 }

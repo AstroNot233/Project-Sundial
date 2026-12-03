@@ -66,18 +66,30 @@ void test("inline ESLint rule configuration counts as an override", () => {
 
 void test("Node test declarations include only, skip and todo calls", () => {
   const path = "scripts/sample.test.ts";
+  const imports = [
+    'import test, { it as spec } from "node:test";',
+    'import * as node from "node:test";',
+    'import { it } from "./helper.ts";',
+  ];
   const tests = [
     'void test("normal", () => {});',
-    'void test.only("focused", () => {});',
-    'void it.skip("skipped", () => {});',
-    'void test.todo("planned");',
+    'void test["only"]("focused", () => {});',
+    'void spec.skip("skipped", () => {});',
+    'void node["test"].todo("planned");',
   ];
-  const unrelated = ['other.skip("unrelated");', 'test.custom("unrelated");'];
-  const root = createRepository({ ...baseFiles(), [path]: [...tests, ...unrelated].join("\n") });
+  const unrelated = [
+    'other.skip("unrelated");',
+    'test.custom("unrelated");',
+    'it("external helper");',
+    'function wrapper(test) { test("parameter"); }',
+    '{ const spec = helper; spec("local helper"); }',
+  ];
+  const source = [...imports, ...tests, ...unrelated].join("\n");
+  const root = createRepository({ ...baseFiles(), [path]: source });
   try {
     assert.deepEqual(typeScriptMetric("node_test_count")(new RepositorySnapshot(root)), {
       actual: tests.length,
-      offenders: tests.map((_, index) => ({ path, line: index + 1 })),
+      offenders: tests.map((_, index) => ({ path, line: imports.length + index + 1 })),
     });
   } finally {
     removeRepository(root);

@@ -65,7 +65,7 @@ void test("code-only counters ignore comments and strings", () => {
     "deny.toml":
       '[licenses]\nexceptions = [{ name = "one", allow = ["MIT", "Apache-2.0"] }]\n',
     "scripts/sample.test.ts":
-      '// void test("commented", () => {});\nconst fake = "void test(";\nvoid test("real", () => {});\n',
+      'import { test } from "node:test";\n// void test("commented", () => {});\nconst fake = "void test(";\nvoid test("real", () => {});\n',
     "tests/tests/filesystem_paths/rules.rs":
       'const EXCEPTIONS: &[(&str, &str, &[&str])] = &[\n    // (fake entry)\n    ("a", "b", &[]),\n];\n',
     "tests/tests/unsafe_boundaries.rs":
@@ -220,8 +220,8 @@ void test("TOML headers may contain spaces and trailing comments", () => {
       "ignored = ['package_one']",
       "[ workspace.metadata.cargo-shear ] # workspace ignores",
       "ignored = ['workspace_one']",
-      "[ workspace.lints.clippy ] # lint policy",
-      'new.rule = "allow"',
+      "[ workspace.lints ] # lint policy",
+      'clippy.new_rule = "allow"',
       "",
     ].join("\n"),
   });

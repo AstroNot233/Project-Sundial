@@ -201,12 +201,8 @@ export function lineAt(text: string, index: number): number {
 }
 
 /// The line numbers of every match of `source` in `text`.
-export function findLines(
-  text: string,
-  source: string,
-  flags = "g",
-): number[] {
-  const pattern = new RegExp(source, flags.includes("g") ? flags : `${flags}g`);
+export function findLines(text: string, source: string): number[] {
+  const pattern = new RegExp(source, "g");
   const lines: number[] = [];
   for (const match of text.matchAll(pattern)) {
     lines.push(lineAt(text, match.index));

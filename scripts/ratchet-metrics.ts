@@ -51,7 +51,7 @@ import { typeScriptMetric } from "./ratchet-typescript.ts";
 import type { Direction, MetricValue } from "./ratchet-types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const COUNTER_VERSION = 12;
+export const COUNTER_VERSION = 13;
 
 export interface MetricDefinition {
   readonly name: string;
@@ -283,7 +283,7 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
   metric(
     "node_test_count",
     "floor",
-    "Node test declarations in direct `scripts/*.test.ts` files.",
+    "Calls to imported Node test functions in direct `scripts/*.test.ts` files.",
     typeScriptMetric("node_test_count"),
   ),
   metric(

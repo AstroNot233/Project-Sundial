@@ -46,18 +46,17 @@ export const FILE_THRESHOLD_400 = 400;
 export const FILE_THRESHOLD_450 = 450;
 export const FILE_THRESHOLD_480 = 480;
 
-export function scan(
+function scan(
   snapshot: RepositorySnapshot,
   files: readonly string[],
   source: string,
   stripped: boolean,
-  flags = "g",
 ): MetricValue {
   const offenders: Offender[] = [];
   let actual = 0;
   for (const file of files) {
     const text = stripped ? snapshot.strippedRust(file) : snapshot.readText(file);
-    const lines = findLines(text, source, flags);
+    const lines = findLines(text, source);
     actual += lines.length;
     offenders.push(...lines.map((line) => ({ path: file, line })));
   }

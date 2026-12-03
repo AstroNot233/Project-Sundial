@@ -114,6 +114,7 @@ void test("a duplicate baseline key is rejected", () => {
 
 void test("node test counts ignore block comments and template strings", () => {
   const sample = [
+    'import { test, it } from "node:test";',
     '// test("line comment", () => {});',
     '/* it("block comment", () => {});',
     'test("multi-line block test", () => {});',
@@ -224,6 +225,7 @@ void test("workspace lint allows accept trailing comments", () => {
 
 void test("node test counts include calls split after the name", () => {
   const sample = [
+    'import { test, it } from "node:test";',
     "test",
     '("split", () => {});',
     "void it",

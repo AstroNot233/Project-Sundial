@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import ts from "typescript";
+import { NODE_TEST_FILE, nodeTestLocations } from "./ratchet-node-tests.ts";
 import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
 import type { MetricValue, Offender } from "./ratchet-types.ts";
 
-const TEST_FILE = /^scripts\/[^/]+\.test\.ts$/;
 const TS_FILE = /\.(?:[cm]?ts|tsx)$/;
 const JS_FILE = /\.(?:[cm]?js|jsx)$/;
 const ESLINT_DISABLE = /^\/[/*]\s*eslint-disable(?:-next-line|-line)?(?=\s|\*\/|$)/;
@@ -14,8 +14,6 @@ const ESLINT_RULE_OVERRIDE = /^\/\*\s*eslint\s+\S/;
 const TS_LINE_DIRECTIVE = /^\/\/\/?\s*@ts-(expect-error|ignore)/;
 const TS_BLOCK_DIRECTIVE = /^[/*]*\s*@ts-(expect-error|ignore)/;
 const LAST_COMMENT_LINE = /[^\r\n\u2028\u2029]*$/;
-const TEST_FUNCTIONS = new Set(["test", "it"]);
-const TEST_MODIFIERS = new Set(["only", "skip", "todo"]);
 
 type TypeScriptMetric =
   | "node_test_count"
@@ -27,20 +25,6 @@ type TypeScriptMetric =
 type Locations = Map<TypeScriptMetric, Offender[]>;
 
 const COUNTS = new WeakMap<RepositorySnapshot, Locations>();
-
-function isTestCall(node: ts.Node): node is ts.CallExpression {
-  if (!ts.isCallExpression(node)) {
-    return false;
-  }
-  const callee = node.expression;
-  if (ts.isIdentifier(callee)) {
-    return TEST_FUNCTIONS.has(callee.text);
-  }
-  return ts.isPropertyAccessExpression(callee)
-    && ts.isIdentifier(callee.expression)
-    && TEST_FUNCTIONS.has(callee.expression.text)
-    && TEST_MODIFIERS.has(callee.name.text);
-}
 
 function addLocation(
   locations: Locations,
@@ -55,19 +39,9 @@ function addLocation(
 }
 
 function scanSyntax(source: ts.SourceFile, locations: Locations): void {
-  const testFile = TEST_FILE.test(source.fileName);
-  const typedFile = TS_FILE.test(source.fileName);
   function visit(node: ts.Node): void {
-    if (typedFile && node.kind === ts.SyntaxKind.AnyKeyword) {
+    if (node.kind === ts.SyntaxKind.AnyKeyword) {
       addLocation(locations, "ts_any", source, node.getStart(source));
-    }
-    if (testFile && isTestCall(node)) {
-      addLocation(
-        locations,
-        "node_test_count",
-        source,
-        node.expression.getStart(source),
-      );
     }
     node.forEachChild(visit);
   }
@@ -128,6 +102,7 @@ function scanComments(source: ts.SourceFile, locations: Locations): void {
 
 function scanTypeScript(snapshot: RepositorySnapshot): Locations {
   const locations: Locations = new Map();
+  const tests = new Map<string, ts.SourceFile>();
   for (const file of snapshot.files) {
     if (!TS_FILE.test(file) && !JS_FILE.test(file)) {
       continue;
@@ -136,10 +111,17 @@ function scanTypeScript(snapshot: RepositorySnapshot): Locations {
       file,
       snapshot.readText(file),
       ts.ScriptTarget.Latest,
+      true,
     );
-    scanSyntax(source, locations);
+    if (TS_FILE.test(file)) {
+      scanSyntax(source, locations);
+    }
+    if (NODE_TEST_FILE.test(file)) {
+      tests.set(file, source);
+    }
     scanComments(source, locations);
   }
+  locations.set("node_test_count", nodeTestLocations(tests));
   return locations;
 }
 

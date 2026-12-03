@@ -15,7 +15,8 @@ void test("Cargo lint inheritance and individual allows have separate ceilings",
   const localAllowLine = 4;
   const root = createRepository({
     ...baseFiles(),
-    [local]: `${packageSection}[lints."clippy"]\nfixture_rule = { level = "allow" } # rationale\n`,
+    "Cargo.toml": '[workspace.lints]\nrust = { unsafe_code = "allow", unused = { level = "allow", priority = 0 }, warnings = "deny" }\n',
+    [local]: `${packageSection}[lints]\n"clippy" = { fixture_rule = { level = "allow" } } # rationale\n`,
     [missing]: `${packageSection}[package.metadata.lints]\nworkspace = true\nfixture_rule = "allow"\n`,
     "apps/inherited/Cargo.toml": `${packageSection}[lints]\n"workspace" = true # rationale\n`,
     "apps/dotted/Cargo.toml": `lints . workspace = true\n${packageSection}`,
@@ -23,7 +24,12 @@ void test("Cargo lint inheritance and individual allows have separate ceilings",
   });
   try {
     const snapshot = new RepositorySnapshot(root);
-    assert.deepEqual(workspaceLintAllows(snapshot).offenders, [{ path: local, line: localAllowLine }]);
+    const workspaceLintLine = 2;
+    assert.deepEqual(workspaceLintAllows(snapshot).offenders, [
+      { path: "Cargo.toml", line: workspaceLintLine },
+      { path: "Cargo.toml", line: workspaceLintLine },
+      { path: local, line: localAllowLine },
+    ]);
     assert.deepEqual(cargoLintInheritanceExceptions(snapshot).offenders, [
       { path: local, line: 1 },
       { path: missing, line: 1 },

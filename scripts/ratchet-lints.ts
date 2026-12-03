@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
+import { matchingDelimiter, topLevelEntries } from "./ratchet-toml.ts";
 import type { MetricValue, Offender } from "./ratchet-types.ts";
 
 const KEY_PART = String.raw`"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+`;
@@ -9,11 +10,13 @@ const DOTTED_KEY = String.raw`(?:${KEY_PART})(?:\s*\.\s*(?:${KEY_PART}))*`;
 const KEY_PARTS = new RegExp(KEY_PART, "g");
 const HEADER = new RegExp(String.raw`^\[\[?\s*(${DOTTED_KEY})\s*\]\]?\s*(?:#.*)?$`);
 const ASSIGNMENT = new RegExp(String.raw`^(${DOTTED_KEY})\s*=\s*(.*)$`);
-const ALLOW = /^(?:["']allow["']|\{[^}]*\blevel\s*=\s*["']allow["'][^}]*\})\s*(?:#.*)?$/;
+const ALLOW = /^(?:"allow"|'allow')\s*(?:#.*)?$/;
 const INHERITS = /^true\s*(?:#.*)?$/;
 const INLINE_INHERITS = /^\{\s*(?:"workspace"|'workspace'|workspace)\s*=\s*true\s*\}\s*(?:#.*)?$/;
 const KEY_QUOTE = /^["']|["']$/g;
 const INHERITANCE_KEY_PARTS = 2;
+const PACKAGE_LINT_LEVEL = 4;
+const WORKSPACE_LINT_LEVEL = 5;
 
 interface LintEvidence {
   readonly allows: Offender[];
@@ -26,8 +29,41 @@ function keyParts(key: string): string[] {
   return [...key.matchAll(KEY_PARTS)].map(([part]) => part.replace(KEY_QUOTE, ""));
 }
 
-function isLintEntry(keys: readonly string[]): boolean {
-  return keys[0] === "lints" || (keys[0] === "workspace" && keys[1] === "lints");
+function lintLevelDepth(keys: readonly string[]): number | undefined {
+  if (keys[0] === "lints") {
+    return PACKAGE_LINT_LEVEL;
+  }
+  if (keys[0] === "workspace" && (keys.length === 1 || keys[1] === "lints")) {
+    return WORKSPACE_LINT_LEVEL;
+  }
+  return undefined;
+}
+
+function countLintAllows(keys: readonly string[], value: string): number {
+  const levelDepth = lintLevelDepth(keys);
+  if (levelDepth === undefined) {
+    return 0;
+  }
+  const isLint = keys.length === levelDepth - 1;
+  const isLevel = keys.length === levelDepth && keys[keys.length - 1] === "level";
+  if ((isLint || isLevel) && ALLOW.test(value)) {
+    return 1;
+  }
+  if (keys.length >= levelDepth || !value.startsWith("{")) {
+    return 0;
+  }
+  const end = matchingDelimiter(value, 0, "{", "}");
+  if (end < 0) {
+    return 0;
+  }
+  return topLevelEntries(value.slice(1, end)).reduce((total, entry) => {
+    const match = ASSIGNMENT.exec(entry);
+    const key = match?.[1];
+    const field = match?.[2];
+    return key === undefined || field === undefined
+      ? total
+      : total + countLintAllows([...keys, ...keyParts(key)], field);
+  }, 0);
 }
 
 function inheritsWorkspace(keys: readonly string[], value: string): boolean {
@@ -64,7 +100,8 @@ function collectManifestEvidence(path: string, text: string, evidence: LintEvide
       packageLine ??= index + 1;
     }
     inherits ||= inheritsWorkspace(keys, value);
-    if (isLintEntry(keys) && ALLOW.test(value)) {
+    const allowCount = countLintAllows(keys, value);
+    for (let count = 0; count < allowCount; count += 1) {
       evidence.allows.push({ path, line: index + 1 });
     }
   }
