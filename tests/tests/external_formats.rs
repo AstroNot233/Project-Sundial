@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const WORKSPACE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-const SOURCE_ROOTS: [&str; 2] = ["apps", "platforms"];
+const SOURCE_ROOTS: [&str; 3] = ["apps", "platforms", "shared"];
 
 /// Name fragments that appear only when a foreign format is read or converted
 /// inside this codebase.

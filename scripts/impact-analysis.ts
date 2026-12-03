@@ -33,6 +33,7 @@ const TESTS_DIRECTORY = "tests";
 const TEST_ROOT = `${TESTS_DIRECTORY}/`;
 const APPS_ROOT = "apps";
 const HOST_ROOT = "host";
+const SHARED_ROOT = "shared";
 const CORE_GROUP = "core";
 const LIB_DIRECTORY = "lib";
 const SOURCE_DIRECTORY = "src";
@@ -133,6 +134,9 @@ export function crateDirectory(path: string): string | undefined {
   if (segments[prefixLength] === HOST_ROOT) {
     return hostCrateDirectory(segments, prefixLength);
   }
+  if (segments[prefixLength] === SHARED_ROOT) {
+    return sharedCrateDirectory(segments, prefixLength);
+  }
   if (segments[prefixLength] !== APPS_ROOT) {
     return undefined;
   }
@@ -150,6 +154,22 @@ export function crateDirectory(path: string): string | undefined {
 /// A host crate is one directory below `host/`, with no grouping level.
 function hostCrateDirectory(segments: readonly string[], hostIndex: number): string | undefined {
   const crateIndex = hostIndex + SEGMENT.first;
+  if (segments[crateIndex] === undefined) {
+    return undefined;
+  }
+  const end = segments.findIndex(
+    (segment, index) => index > crateIndex && CRATE_TREE_MARKERS.has(segment),
+  );
+  const last = end < 0 ? segments.length : end;
+  return segments.slice(0, last).join("/");
+}
+
+/// A shared crate is one directory below `shared/`.
+function sharedCrateDirectory(
+  segments: readonly string[],
+  sharedIndex: number,
+): string | undefined {
+  const crateIndex = sharedIndex + SEGMENT.first;
   if (segments[crateIndex] === undefined) {
     return undefined;
   }
@@ -194,7 +214,11 @@ export function mirroredCrate(path: string): string | undefined {
   return sourcePath === undefined ? undefined : crateDirectory(sourcePath);
 }
 
-const MIRRORED_SOURCE_ROOTS = [`${TEST_ROOT}${APPS_ROOT}/`, `${TEST_ROOT}${HOST_ROOT}/`] as const;
+const MIRRORED_SOURCE_ROOTS = [
+  `${TEST_ROOT}${APPS_ROOT}/`,
+  `${TEST_ROOT}${HOST_ROOT}/`,
+  `${TEST_ROOT}${SHARED_ROOT}/`,
+] as const;
 
 function mirroredSourcePath(path: string): string | undefined {
   return MIRRORED_SOURCE_ROOTS.some((root) => path.startsWith(root))

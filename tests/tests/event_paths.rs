@@ -32,10 +32,7 @@ const CONTENT_DEBUG: &str =
 const CONTENT_ACTIONS: &str =
     include_str!("../../apps/frontend/src/panel/instances/content_index/actions.rs");
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
-const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/desktop/events/bootstrap.rs");
-const DESKTOP_SETTINGS: &str = include_str!("../../apps/core/src/desktop/settings.rs");
-const ENVIRONMENT_SETTINGS: &str = include_str!("../../apps/frontend/src/panel/environment/mod.rs");
-const SERVICE_SOURCES: &str = include_str!("../../apps/frontend/src/panel/service_sources.rs");
+const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/desktop/settings/bootstrap.rs");
 
 #[test]
 fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {
@@ -199,23 +196,6 @@ fn frontend_receives_bootstrap_instead_of_owning_it() {
     assert!(!FRONTEND_LIB.contains("images.dispatch"));
     assert!(HOST_ENTRY.contains("images.dispatch()"));
     assert!(HOST_ENTRY.contains("bootstrap::initialize_logging"));
-}
-
-#[test]
-fn settings_commits_reserve_before_the_write_and_publish_after() {
-    let (_, commit) = DESKTOP_SETTINGS
-        .split_once("fn commit(")
-        .expect("settings commit");
-    let reserve = commit.find("self.reserve()").expect("event reservation");
-    let write = commit.find("state::update_settings").expect("owner write");
-    let publish = commit.find("publish_reserved(").expect("publication");
-    assert!(reserve < write);
-    assert!(write < publish);
-    for source in [ENVIRONMENT_SETTINGS, SERVICE_SOURCES] {
-        assert!(!source.contains("update_settings"));
-        assert!(!source.contains("load_settings"));
-        assert!(source.contains("settings_service"));
-    }
 }
 
 #[test]

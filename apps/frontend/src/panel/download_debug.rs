@@ -23,6 +23,7 @@ use tokio::sync::oneshot;
 use crate::i18n::tr;
 
 mod batch;
+mod state;
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(300);
 const MIB: f64 = (1024 * 1024) as f64;

@@ -31,6 +31,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Event output | Core's desktop lifecycle implements the `spi::Telemetry` event sink. | Recording remains behind `Telemetry::record(Event)`. Command metrics belong to `observability`. |
 | Structured logs, spans, metrics, hooks and file logging | `observability` owns the shared vocabulary, secret-redaction wrappers, process-local metric registry and the thin file-logging engine: a bounded writer thread, functional-module routing, local-date file slicing, capability-handle filesystem access and a retention cleaner. | Use `axlauncher_observability` directly. Network and worker crates may record the same metrics; event dispatch still belongs to `event` and Core. The file sink and cleaner accept a caller-supplied `&Path`/`PathBuf` log root, so **there is no `axlauncher_observability -> axlauncher_storage_layout` dependency edge**; callers pass `DataPath::Logs`. |
 | In-process lifecycle dispatch | `event` owns typed envelopes, scoped queues, runtime callbacks and dispatch diagnostics. Core owns the desktop event context and is the only production publisher. | Use `core::desktop::events` for application composition and `core::event` for scoped registrations. There is no compile-time registration inventory. Core's `spi::Telemetry` adapter remains the output sink. |
+| Scheduler library family | `axlauncher_scheduler` owns the frontend-facing `FrontendScheduler`, `Reply`, `UiKey` and `SchedulerError`; `axlauncher_scheduler_backend` owns the backend `BackendScheduler`, lanes, `Pipeline`, `Command`, `Handler` and `Finalizer`. Both are pure libraries at `shared/scheduler` and `shared/scheduler-backend`. | Use the frontend package from UI code and the backend package from `axlauncher_core`. The frontend package exposes no backend type, so a UI build cannot name a queue, handler, finalizer or pipeline. Neither package owns state or publishes events. |
 | Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and owns panel-scoped event subscriptions. | Frontend code imports components through `axlauncher_ui`, calls system APIs through `core`, and keeps each panel's event handles in its `PanelSubscriptions` owner. |
 | Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | Use `core::desktop::modpacks` for inspection and installation. Core invokes the built-in plugin with a catalog capability, executes its credential-free plan, downloads and verifies files, writes bundled files atomically, and publishes the staged profile through `core::desktop::instances`. The frontend receives only facade views and an install handle, subscribes to latest-value progress, and renders the reserved terminal outcome. |
 
@@ -203,11 +204,13 @@ queueing and transfer.
    Instance content uses launcher SPI, download SPI and the content index, with Core supplying the desktop adapters.
    App-facing code accesses the contracts through `core`, without an edge to
    another provider implementation.
-   Only Core links to `axlauncher_event` in production and only Core composes
-   or publishes the desktop bus. Frontend passes its Core event context to
-   desktop services, reserves request completion slots and registers scoped
-   subscriptions; it cannot name `EventBus` or publish. Workers can report
-   only their versioned typed replies and cannot publish into the desktop bus.
+   Only Core, the scheduler backend package and the scheduler frontend package
+   link to `axlauncher_event` in production, and only Core composes or
+   publishes the desktop bus. Frontend
+   passes its Core event context to desktop services, reserves request
+   completion slots and registers scoped subscriptions; it cannot name
+   `EventBus` or publish. Workers can report only their versioned typed replies
+   and cannot publish into the desktop bus.
    No production crate outside Core may hold an optional bus or a second
    callback path for event-covered state.
    State and launch may depend on storage for managed paths and atomic writes. Only

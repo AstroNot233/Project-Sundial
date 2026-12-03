@@ -15,7 +15,7 @@ use axlauncher_core::BRAND_NAME;
 use axlauncher_core::desktop::bootstrap::StartupSnapshot;
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
 use axlauncher_core::desktop::settings::{
-    SETTINGS_SCHEMA_VERSION, SettingsOriginView, ThemeChoice,
+    SETTINGS_SCHEMA_VERSION, SettingsClient, SettingsOriginView, ThemeChoice,
 };
 use axlauncher_core::state::profile::ProfileDiscovery;
 use axlauncher_core::storage::DataDir;
@@ -35,6 +35,7 @@ mod launches;
 mod modpacks;
 mod panel;
 mod project_content;
+mod ui_scheduler;
 
 use panel::RootView;
 
@@ -55,6 +56,7 @@ pub(crate) struct Startup {
     pub(crate) loaded: Loaded,
     pub(crate) profiles: ProfileDiscovery,
     pub(crate) events: DesktopEvents,
+    pub(crate) settings: Option<SettingsClient>,
 }
 
 impl Startup {
@@ -70,6 +72,7 @@ impl Startup {
             loaded: snapshot.state,
             profiles: snapshot.profiles,
             events: snapshot.events,
+            settings: snapshot.settings,
         }
     }
 }
@@ -187,9 +190,10 @@ fn open_main_window(
     window.expect("failed to open the Axolotl Launcher window");
 }
 
-/// Reads settings before the view adopts the selected directories.
-pub(crate) fn load_at(paths: DataDir) -> Loaded {
-    axlauncher_core::desktop::bootstrap::load_startup(paths)
+/// Reads settings and binds their command client before the view adopts the
+/// selected directories.
+pub(crate) fn load_at(paths: DataDir, events: &DesktopEvents) -> (Loaded, Option<SettingsClient>) {
+    axlauncher_core::desktop::bootstrap::load_startup_with_events(paths, events)
 }
 
 pub(crate) fn palette_for(theme: ThemeChoice) -> Palette {

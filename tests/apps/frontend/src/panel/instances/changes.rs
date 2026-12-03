@@ -17,16 +17,19 @@ use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
 use gpui::TestAppContext;
 
 use super::*;
-use crate::{Startup, load_at};
+use crate::Startup;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
 fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<RootView> {
+    let (loaded, settings) =
+        axlauncher_core::desktop::bootstrap::load_startup_with_events(data.clone(), &events);
     let startup = Startup {
         palette: Palette::Dark,
         profiles: discover(data.path(DataPath::Profiles)),
-        loaded: load_at(data),
+        loaded,
         events,
+        settings,
     };
     cx.update(|cx| {
         Palette::Dark.install(cx);

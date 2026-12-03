@@ -15,7 +15,7 @@ use rules::{
     imports_directory_api_glob, reads_environment,
 };
 
-const SOURCE_ROOTS: [&str; 3] = ["apps", "platforms", "tools"];
+const SOURCE_ROOTS: [&str; 4] = ["apps", "platforms", "shared", "tools"];
 const STORAGE: [&str; 2] = ["apps/core/storage/src/", "apps/core/storage/layout/src/"];
 const MAX_LITERAL_RESOLUTION_DEPTH: usize = 16;
 

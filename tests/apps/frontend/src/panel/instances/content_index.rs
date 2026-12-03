@@ -26,13 +26,17 @@ fn the_content_project_event_navigates_to_discover() {
     let profiles = data.path(DataPath::Profiles);
     profile::create(profiles, "Instance", Game::new("1.21.11")).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let mut loaded = crate::load_at(data.clone());
+    let (mut loaded, _) = axlauncher_core::desktop::bootstrap::load_startup_with_events(
+        data.clone(),
+        &lifecycle.events(),
+    );
     loaded.paths = None;
     let startup = crate::Startup {
         palette: Palette::Dark,
         profiles: profile::discover(profiles),
         loaded,
         events: lifecycle.events(),
+        settings: None,
     };
     let app = TestAppContext::single();
     let (_, view) = app.update(|cx| {
@@ -217,11 +221,16 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
     let profiles = data.path(DataPath::Profiles);
     profile::create(profiles, "Fabulously Optimized", Game::new("1.21.11")).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
+    let (loaded, settings) = axlauncher_core::desktop::bootstrap::load_startup_with_events(
+        data.clone(),
+        &lifecycle.events(),
+    );
     let startup = crate::Startup {
         palette: Palette::Dark,
         profiles: profile::discover(profiles),
-        loaded: crate::load_at(data),
+        loaded,
         events: lifecycle.events(),
+        settings,
     };
     let app = TestAppContext::single();
     let (handle, _) = app.update(|cx| {

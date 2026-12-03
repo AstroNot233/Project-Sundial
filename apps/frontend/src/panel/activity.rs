@@ -16,7 +16,7 @@ use axlauncher_ui::{
 use crate::i18n::{interpolate, language, tr};
 use crate::launches::Launch;
 
-use super::RootView;
+use super::super::RootView;
 
 const MAX_ENTRIES: usize = 100;
 
@@ -62,32 +62,37 @@ impl Message {
     }
 }
 
-pub(super) struct ActivityLog {
+pub(in crate::panel) struct ActivityLog {
     start: Instant,
     entries: VecDeque<Entry>,
 }
 
 impl ActivityLog {
-    pub(super) fn new() -> Self {
+    pub(in crate::panel) fn new() -> Self {
         Self {
             start: Instant::now(),
             entries: VecDeque::new(),
         }
     }
 
-    pub(super) fn info(&mut self, message: impl Into<String>) {
+    pub(in crate::panel) fn info(&mut self, message: impl Into<String>) {
         self.push(Level::Info, Message::Diagnostic(message.into()));
     }
 
-    pub(super) fn success(&mut self, message: impl Into<String>) {
+    pub(in crate::panel) fn success(&mut self, message: impl Into<String>) {
         self.push(Level::Success, Message::Diagnostic(message.into()));
     }
 
-    pub(super) fn error(&mut self, message: impl Into<String>) {
+    pub(in crate::panel) fn error(&mut self, message: impl Into<String>) {
         self.push(Level::Error, Message::Diagnostic(message.into()));
     }
 
-    pub(super) fn record_launch(&mut self, directory: &Path, version: &str, status: &Launch) {
+    pub(in crate::panel) fn record_launch(
+        &mut self,
+        directory: &Path,
+        version: &str,
+        status: &Launch,
+    ) {
         let level = match status {
             Launch::Starting | Launch::Running | Launch::Canceled => Level::Info,
             Launch::Exited => Level::Success,
@@ -147,7 +152,7 @@ impl ActivityLog {
 }
 
 impl RootView {
-    pub(super) fn render_activity(&self, cx: &Context<'_, Self>) -> AnyElement {
+    pub(in crate::panel) fn render_activity(&self, cx: &Context<'_, Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let rows = self.activity.rows(cx);
         GroupBox::new()
