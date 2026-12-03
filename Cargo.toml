@@ -38,6 +38,8 @@ members = [
   "platforms/linux",
   "platforms/macos",
   "platforms/windows",
+  "shared/scheduler",
+  "shared/scheduler-backend",
   "tests",
   "tools/mmc-convert",
 ]
@@ -146,6 +148,8 @@ axlauncher_modpack = { path = "apps/plugins/modpack" }
 axlauncher_network = { path = "apps/core/network" }
 axlauncher_network_spi = { path = "apps/core/spi/network" }
 axlauncher_observability = { path = "apps/core/observability" }
+axlauncher_scheduler = { path = "shared/scheduler" }
+axlauncher_scheduler_backend = { path = "shared/scheduler-backend" }
 axlauncher_spi = { path = "apps/core/spi" }
 axlauncher_state = { path = "apps/core/state" }
 axlauncher_storage = { path = "apps/core/storage" }

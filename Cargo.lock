@@ -691,6 +691,7 @@ dependencies = [
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_observability",
+ "axlauncher_scheduler_backend",
  "axlauncher_spi",
  "axlauncher_state",
  "axlauncher_storage",
@@ -760,6 +761,7 @@ dependencies = [
  "axlauncher_content_render",
  "axlauncher_core",
  "axlauncher_download_engine",
+ "axlauncher_scheduler",
  "axlauncher_ui",
  "futures",
  "gpui-pre",
@@ -1036,6 +1038,29 @@ dependencies = [
  "syn 3.0.10",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "axlauncher_scheduler"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_event",
+ "futures",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "axlauncher_scheduler_backend"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_event",
+ "axlauncher_scheduler",
+ "futures",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
