@@ -86,5 +86,5 @@ fn image_runtime() -> Result<Runtime, String> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/src/desktop/content_catalog/project_images.rs"]
+#[path = "../../../../../tests/apps/core/src/desktop/content_catalog/images.rs"]
 mod tests;

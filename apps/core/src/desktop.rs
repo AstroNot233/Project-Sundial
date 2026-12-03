@@ -6,8 +6,12 @@
 use std::future::Future;
 
 pub mod accounts;
+#[path = "desktop/events/bootstrap.rs"]
+pub mod bootstrap;
+#[path = "desktop/settings/configuration.rs"]
+pub mod configuration;
 pub mod content_catalog;
-pub mod curseforge;
+pub use content_catalog::desktop_service as curseforge;
 pub mod events;
 pub mod installation;
 #[path = "desktop/instance_model/model.rs"]
@@ -16,6 +20,8 @@ pub mod instance_settings;
 pub mod instances;
 pub mod java;
 pub mod launching;
+#[path = "desktop/settings/service.rs"]
+pub mod settings;
 pub mod sources;
 
 pub use events::content;

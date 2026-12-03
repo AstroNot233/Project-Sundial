@@ -5,16 +5,17 @@ use std::fs;
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::{
-    events::DesktopLifecycle,
-    installation::{InstallRequest, InstallTarget, registrations::RootSettings},
+    events::{DesktopEvents, DesktopLifecycle},
+    installation::{InstallRequest, InstallTarget},
     instance_model::{Instance, InstanceRoot, discover_root},
     instance_settings::{EditCancellation, InstanceTarget},
     launching::{LaunchFailure, LaunchJob, Player},
+    settings::{DesktopSettings, SettingsSnapshot},
     sources::DownloadOptions,
 };
 use axlauncher_install::prepare::Progress;
 use axlauncher_launch::{Session, version};
-use axlauncher_state::{DownloadSource, SettingsChange, SourcePreference, profile::Game};
+use axlauncher_state::{DownloadSource, SourcePreference, profile::Game};
 use axlauncher_storage::{DataDir, DataPath, VersionPath};
 
 use super::Fixture;
@@ -34,21 +35,15 @@ fn native_minecraft_forge_install_and_repair() {
         .images
         .configure_for_executable(fixture.source_executable.clone());
     let data = DataDir::isolated(fixture.root.path().join("launcher")).unwrap();
-    let directory = fixture.root.path().join("minecraft");
-    fs::create_dir(&directory).unwrap();
-    let mut catalog = RootSettings::new(&data).register(&directory).unwrap();
-    catalog.apply_change(SettingsChange::DownloadSource(
-        DownloadSource::MinecraftFiles,
-        SourcePreference::OfficialOnly,
-    ));
-    let root = catalog.minecraft_roots().next().unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
+    let catalog = register_minecraft(&data, fixture.root.path(), &events);
+    let root = catalog.minecraft_roots().next().unwrap();
     if let Some(java) = std::env::var_os("AXLAUNCHER_FORGE_SMOKE_JAVA") {
         axlauncher_core::desktop::java::add(&data, &PathBuf::from(java)).unwrap();
     }
     let game = Game::new(BASE).with_loader("forge", Some(BUILD.into()));
-    let options = DownloadOptions::from_settings(Some(&catalog));
+    let options = DownloadOptions::from_snapshot(Some(&catalog));
     let install = InstallRequest::new(
         &data,
         InstallTarget::for_game(&game).unwrap(),
@@ -90,6 +85,26 @@ fn native_minecraft_forge_install_and_repair() {
     verify_renamed(&data, &registered, &entry, &events, &catalog, &session);
 }
 
+fn register_minecraft(
+    data: &DataDir,
+    parent: &std::path::Path,
+    events: &DesktopEvents,
+) -> SettingsSnapshot {
+    let directory = parent.join("minecraft");
+    fs::create_dir(&directory).unwrap();
+    let settings = DesktopSettings::new(data.clone(), events);
+    settings
+        .roots()
+        .register_minecraft_root(&directory)
+        .unwrap();
+    settings
+        .set_download_source(
+            DownloadSource::MinecraftFiles,
+            SourcePreference::OfficialOnly,
+        )
+        .unwrap()
+}
+
 fn report(phase: &str, progress: Progress) {
     if let Progress::Downloading { processed, total } = progress
         && processed % 500 != 0
@@ -105,7 +120,7 @@ fn verify_renamed(
     registered: &InstanceRoot,
     entry: &Instance,
     events: &axlauncher_core::desktop::events::DesktopEvents,
-    catalog: &axlauncher_state::SettingsData,
+    catalog: &SettingsSnapshot,
     session: &Session,
 ) {
     let new_name = "雪 Forge smoke";

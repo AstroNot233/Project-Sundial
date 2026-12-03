@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::state::{MinecraftRoot, SettingsData};
+use axlauncher_core::desktop::settings::{MinecraftRoot, SettingsSnapshot};
 use axlauncher_ui::component::IndexPath;
 use axlauncher_ui::{
     AnyElement, App, AppContext, Entity, IntoElement, SearchableVec, Select, SelectItem,
@@ -77,13 +77,13 @@ impl Destination {
 
     pub(crate) fn configure(
         &mut self,
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
         window: &mut Window,
         cx: &mut App,
     ) {
         let roots: Vec<_> = settings
             .into_iter()
-            .flat_map(SettingsData::minecraft_roots)
+            .flat_map(SettingsSnapshot::minecraft_roots)
             .cloned()
             .collect();
         self.configure_choices(roots, window, cx);

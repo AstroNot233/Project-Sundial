@@ -1,4 +1,4 @@
-//! Application entry point for CurseForge catalog lookups and pinned imports.
+//! Desktop entry point for CurseForge catalog lookups and pinned imports.
 
 use std::future::Future;
 use std::sync::{Arc, Mutex};

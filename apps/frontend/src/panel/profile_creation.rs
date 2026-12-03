@@ -3,11 +3,12 @@
 
 //! Version selection and catalog queries for the instance creation form.
 
+use axlauncher_core::desktop::settings::{LauncherLanguage, MinecraftRoot};
 use axlauncher_core::desktop::{installation::catalog, sources::DownloadOptions};
 use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::install::vanilla::MinecraftCatalog;
 use axlauncher_core::spi::{LoaderKind, LoaderVersion};
-use axlauncher_core::state::{LauncherLanguage, MinecraftRoot, profile::Game};
+use axlauncher_core::state::profile::Game;
 use axlauncher_ui::component::IndexPath;
 use axlauncher_ui::{
     App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter, InputEvent, InputState,

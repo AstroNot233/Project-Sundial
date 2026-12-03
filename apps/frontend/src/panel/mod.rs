@@ -7,11 +7,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::settings::{DesktopSettings, SettingsSnapshot, ThemeChoice};
 use axlauncher_core::desktop::sources::{DownloadOptions, fallen_proxy};
 use axlauncher_core::event::EventOrigin;
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::network_spi::ServiceHost;
-use axlauncher_core::state::{SettingsData, SettingsOrigin, ThemeChoice};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Task, Window};
@@ -43,8 +43,8 @@ pub(crate) struct RootView {
     events: DesktopEvents,
     paths: Option<DataDir>,
     notice: Option<String>,
-    settings: Option<SettingsData>,
-    origin: Option<SettingsOrigin>,
+    settings: Option<SettingsSnapshot>,
+    settings_service: Option<DesktopSettings>,
     theme: ThemeChoice,
     root_input: Entity<InputState>,
     workspace_input: Entity<InputState>,
@@ -83,11 +83,12 @@ impl RootView {
             instances,
             events,
         } = startup;
+        let settings_service = environment::settings_service(loaded.paths.as_ref(), &events);
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
         let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(&loaded, window, cx);
-        let (theme, game_language) = settings_appearance(loaded.settings.as_ref());
+        let (theme, game_language) = environment::settings_appearance(loaded.settings.as_ref());
         let modpack = Self::new_modpack_import(&loaded, window, cx);
         let download_debug =
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
@@ -105,7 +106,7 @@ impl RootView {
             paths: loaded.paths,
             notice: loaded.notice,
             settings: loaded.settings,
-            origin: loaded.origin,
+            settings_service,
             theme,
             root_input,
             workspace_input,
@@ -178,7 +179,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<profile_creation::ProfileCreation> {
-        let options = DownloadOptions::from_settings(loaded.settings.as_ref());
+        let options = DownloadOptions::from_snapshot(loaded.settings.as_ref());
         let form = cx.new(|cx| {
             profile_creation::ProfileCreation::new(loaded.paths.is_some(), options, window, cx)
         });
@@ -208,11 +209,11 @@ impl RootView {
 
     fn new_download_debug(
         paths: Option<DataDir>,
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<download_debug::DownloadDebug> {
-        let options = DownloadOptions::from_settings(settings);
+        let options = DownloadOptions::from_snapshot(settings);
         cx.new(|cx| download_debug::DownloadDebug::new(paths, options, window, cx))
     }
 
@@ -330,8 +331,8 @@ impl RootView {
         cx.notify();
     }
 
-    fn set_settings(&mut self, settings: Option<SettingsData>, cx: &mut Context<'_, Self>) {
-        let options = DownloadOptions::from_settings(settings.as_ref());
+    fn set_settings(&mut self, settings: Option<SettingsSnapshot>, cx: &mut Context<'_, Self>) {
+        let options = DownloadOptions::from_snapshot(settings.as_ref());
         self.profile_creation.update(cx, |form, cx| {
             form.configure(self.paths.is_some(), options.clone(), cx)
         });
@@ -366,6 +367,7 @@ impl RootView {
             .then(|| self.selected_instance_id())
             .flatten();
         self.paths = loaded.paths;
+        self.settings_service = environment::settings_service(self.paths.as_ref(), &self.events);
         self.discover
             .update(cx, |view, cx| view.set_paths(self.paths.clone(), cx));
         if !same_data {
@@ -385,7 +387,6 @@ impl RootView {
         self.accounts.update(cx, |accounts, cx| {
             accounts.reload(self.paths.as_ref(), same_data, window, cx)
         });
-        self.origin = loaded.origin;
         self.reload_sources(window, cx);
         self.notice = loaded.notice;
         self.theme = self
@@ -449,7 +450,7 @@ impl RootView {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        let options = axlauncher_core::desktop::sources::DownloadOptions::from_settings(
+        let options = axlauncher_core::desktop::sources::DownloadOptions::from_snapshot(
             self.settings.as_ref(),
         );
         let events = self.events.clone();
@@ -478,21 +479,13 @@ impl RootView {
     }
 
     fn settings_readonly(&self) -> bool {
-        self.settings.is_none()
-            || self.paths.is_none()
-            || matches!(
-                self.origin,
-                Some(SettingsOrigin::ReadOnlyOtherSchema { .. })
-            )
+        let read_only = self
+            .settings
+            .as_ref()
+            .is_none_or(SettingsSnapshot::is_read_only);
+        self.paths.is_none() || read_only
     }
-
     fn fallen_proxy(&self) -> Option<ServiceHost> {
         fallen_proxy(self.settings.as_ref())
     }
-}
-
-fn settings_appearance(settings: Option<&SettingsData>) -> (ThemeChoice, &str) {
-    settings.map_or((ThemeChoice::default(), ""), |settings| {
-        (settings.theme(), settings.default_game_language())
-    })
 }

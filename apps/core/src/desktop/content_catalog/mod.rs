@@ -10,10 +10,10 @@ use url::Url;
 
 use super::on_worker;
 
-pub mod project_images;
-
 mod curseforge;
+pub mod desktop_service;
 mod download;
+pub mod images;
 mod kind;
 mod modrinth;
 

@@ -139,28 +139,13 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
 
 #[test]
 fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
-    use crate::desktop::installation::registrations::RootSettings;
     use crate::desktop::instance_model::{InstanceRoot, discover_root};
-    use axlauncher_storage::{GameDir, GameLayout, VersionPath};
 
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
-    let directory = temp.path().join("minecraft");
-    std::fs::create_dir(&directory).unwrap();
-    let settings = RootSettings::new(&data).register(&directory).unwrap();
-    let root = settings.minecraft_roots().next().unwrap().clone();
-    let game = GameDir::new(
-        root.path(),
-        GameLayout::Minecraft {
-            launcher_cache: data.path(DataPath::Cache).to_owned(),
-        },
-    );
-    std::fs::create_dir_all(game.versions().join("Original")).unwrap();
-    std::fs::write(
-        game.version_path("Original", VersionPath::Document),
-        br#"{"id":"Original"}"#,
-    )
-    .unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let (root, game) = register_minecraft(&data, temp.path(), &lifecycle);
+    write_version(&game, "Original", r#"{"id":"Original"}"#);
     let saved_root = data.path(DataPath::Root);
     let java_path = temp.path().join("java");
     state::javas::update(saved_root, |saved| {
@@ -170,7 +155,6 @@ fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
     let registered = InstanceRoot::Minecraft(root.clone());
     let entry = discover_root(&data, &registered).instances.remove(0);
     let target = InstanceTarget::from_instance(&entry, &data).unwrap();
-    let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let (sender, updates) = mpsc::channel();
     let _observation = events
@@ -203,22 +187,12 @@ fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
 
 #[test]
 fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
-    use crate::desktop::installation::registrations::RootSettings;
     use crate::desktop::instance_model::{InstanceRoot, discover_root};
-    use axlauncher_storage::{GameDir, GameLayout, VersionPath};
 
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
-    let directory = temp.path().join("minecraft");
-    std::fs::create_dir(&directory).unwrap();
-    let settings = RootSettings::new(&data).register(&directory).unwrap();
-    let root = settings.minecraft_roots().next().unwrap();
-    let game = GameDir::new(
-        root.path(),
-        GameLayout::Minecraft {
-            launcher_cache: data.path(DataPath::Cache).to_owned(),
-        },
-    );
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let (root, game) = register_minecraft(&data, temp.path(), &lifecycle);
     for (name, json) in [
         ("base", r#"{"id":"base"}"#),
         ("dependent", r#"{"id":"dependent","inheritsFrom":"base"}"#),
@@ -237,7 +211,6 @@ fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
         .instances
         .remove(0);
     let target = InstanceTarget::from_instance(&entry, &data).unwrap();
-    let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     assert!(
         target
@@ -252,11 +225,7 @@ fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
         Some(java_path.as_path())
     );
 
-    std::fs::write(
-        game.version_path("dependent", VersionPath::Document),
-        br#"{"id":"dependent"}"#,
-    )
-    .unwrap();
+    write_version(&game, "dependent", r#"{"id":"dependent"}"#);
     target.delete(&data, &events).unwrap();
     assert!(!entry.location().directory().exists());
     let saved = state::javas::load(data_root).unwrap();
@@ -265,6 +234,30 @@ fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
         saved.minecraft_preference(root.id(), "dependent"),
         Some(java_path.as_path())
     );
+}
+
+fn register_minecraft(
+    data: &DataDir,
+    parent: &Path,
+    lifecycle: &DesktopLifecycle,
+) -> (axlauncher_state::MinecraftRoot, axlauncher_storage::GameDir) {
+    use crate::desktop::settings::DesktopSettings;
+    use axlauncher_storage::{GameDir, GameLayout};
+
+    let directory = parent.join("minecraft");
+    std::fs::create_dir(&directory).unwrap();
+    let settings = DesktopSettings::new(data.clone(), &lifecycle.events())
+        .roots()
+        .register_minecraft_root(&directory)
+        .unwrap();
+    let root = settings.minecraft_roots().next().unwrap().clone();
+    let tree = GameDir::new(
+        root.path(),
+        GameLayout::Minecraft {
+            launcher_cache: data.path(DataPath::Cache).to_owned(),
+        },
+    );
+    (root, tree)
 }
 
 fn write_version(game: &axlauncher_storage::GameDir, name: &str, json: &str) {

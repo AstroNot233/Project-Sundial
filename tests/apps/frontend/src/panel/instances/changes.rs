@@ -186,16 +186,18 @@ fn assert_ignores_deliveries(
 
 #[test]
 fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection() {
-    use axlauncher_core::desktop::installation::registrations::RootSettings;
+    use axlauncher_core::desktop::settings::DesktopSettings;
     use axlauncher_core::storage::{GameDir, GameLayout, VersionPath, canonical_game_path};
 
     let fixture = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(fixture.path().join("data")).unwrap();
     let first = fixture.path().join("first");
     let second = fixture.path().join("second");
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let settings = DesktopSettings::new(data.clone(), &lifecycle.events());
     for root in [&first, &second] {
         std::fs::create_dir(root).unwrap();
-        RootSettings::new(&data).register(root).unwrap();
+        settings.roots().register_minecraft_root(root).unwrap();
     }
     let put = |root: &Path, name: &str| {
         let tree = GameDir::new(
@@ -211,7 +213,6 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
     };
     let left = put(&first, "same");
     let right = put(&second, "same");
-    let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let workspace = DesktopInstances::new(data.clone(), &events);
     let (sent, received) = mpsc::channel();
@@ -258,16 +259,19 @@ fn assert_selection(cx: &TestAppContext, view: &Entity<RootView>, directory: Opt
 #[test]
 fn failed_native_repairs_settle_the_registered_root_slot() {
     use crate::installations::Installation;
-    use axlauncher_core::desktop::installation::{
-        InstallState, InstallTarget, registrations::RootSettings,
-    };
+    use axlauncher_core::desktop::installation::{InstallState, InstallTarget};
     use axlauncher_core::storage::{GameAccess, GameDir, GameLayout, VersionPath};
 
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
     let root = temp.path().join("native");
     std::fs::create_dir(&root).unwrap();
-    let settings = RootSettings::new(&data).register(&root).unwrap();
+    use axlauncher_core::desktop::settings::DesktopSettings;
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let settings = DesktopSettings::new(data.clone(), &lifecycle.events())
+        .roots()
+        .register_minecraft_root(&root)
+        .unwrap();
     let tree = GameDir::new(
         settings.minecraft_roots().next().unwrap().path(),
         GameLayout::Minecraft {
@@ -279,7 +283,6 @@ fn failed_native_repairs_settle_the_registered_root_slot() {
     std::fs::create_dir_all(directory).unwrap();
     std::fs::write(&document, br#"{"id":"fixture","clientVersion":"1.21.11"}"#).unwrap();
     let _lock = tree.lock(GameAccess::Install).unwrap();
-    let lifecycle = DesktopLifecycle::start().unwrap();
     let cx = TestAppContext::single();
     let view = desktop(&cx, data.clone(), lifecycle.events());
     let key = cx.update(|cx| {

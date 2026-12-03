@@ -25,7 +25,7 @@ use axlauncher_launch::{
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
-use axlauncher_state::{SettingsData, javas, profile::count_enabled_mods};
+use axlauncher_state::{javas, profile::count_enabled_mods};
 use axlauncher_storage::{DataDir, DataPath, GameAccess};
 
 use crate::launch_accounts;
@@ -36,6 +36,7 @@ use super::{
     events::DesktopEvents,
     instance_model::{Instance, LoaderDescriptor},
     java, on_worker,
+    settings::SettingsSnapshot,
     sources::DownloadOptions,
 };
 
@@ -92,7 +93,7 @@ enum JavaPreference {
     Minecraft(uuid::Uuid),
 }
 
-fn preferred_game_language(settings: Option<&SettingsData>) -> String {
+fn preferred_game_language(settings: Option<&SettingsSnapshot>) -> String {
     settings
         .and_then(|settings| normalize_game_language(settings.default_game_language()))
         .filter(|language| !language.is_empty())
@@ -104,7 +105,7 @@ impl LaunchJob {
         data: &DataDir,
         instance: &Instance,
         player_name: String,
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
     ) -> Option<Self> {
         let game = instance.game()?;
         let version = game.version()?;
@@ -408,10 +409,10 @@ impl LaunchAttempt {
 fn heap_policy(
     heap: Option<MaximumHeap>,
     loader: Option<&LoaderDescriptor<'_>>,
-    settings: Option<&SettingsData>,
+    settings: Option<&SettingsSnapshot>,
 ) -> HeapPolicy {
     let preference = heap.map_or_else(
-        || settings.map(SettingsData::memory).unwrap_or_default(),
+        || settings.map(SettingsSnapshot::memory).unwrap_or_default(),
         MemoryAllocation::Manual,
     );
     let supports_mods = loader

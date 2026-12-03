@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::io;
 
-use axlauncher_core::state::SettingsData;
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::state::profile::ProfileFolderName;
 use std::sync::Arc;
 
@@ -412,7 +412,7 @@ impl ModpackImport {
 
     pub(crate) fn configure_roots(
         &mut self,
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {

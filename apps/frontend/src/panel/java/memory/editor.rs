@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use axlauncher_core::desktop::instance_settings::EditCancellation;
+use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_core::domain::memory::MaximumHeap;
-use axlauncher_core::state::LauncherLanguage;
 use axlauncher_core::storage::PhysicalMemory;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{

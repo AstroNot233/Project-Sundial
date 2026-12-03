@@ -7,8 +7,8 @@ use axlauncher_storage::VersionPath;
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
-use crate::desktop::installation::registrations::RootSettings;
 use crate::desktop::instance_model::{InstanceRoot, discover_root};
+use crate::desktop::settings::DesktopSettings;
 
 #[test]
 fn native_pack_publishes_overrides_and_game_files_together_or_drops_the_stage() {
@@ -57,7 +57,11 @@ fn native_pack_publication_takes_the_root_install_lock_again() {
 fn register_root(data: &DataDir, parent: &Path) -> MinecraftRoot {
     let directory = parent.join("minecraft");
     fs::create_dir(&directory).unwrap();
-    let settings = RootSettings::new(data).register(&directory).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let settings = DesktopSettings::new(data.clone(), &lifecycle.events())
+        .roots()
+        .register_minecraft_root(&directory)
+        .unwrap();
     settings.minecraft_roots().next().unwrap().clone()
 }
 

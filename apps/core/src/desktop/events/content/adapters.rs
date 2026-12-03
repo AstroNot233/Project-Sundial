@@ -26,7 +26,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::desktop::{
-    content_catalog::project_images::{ProjectImageError, project_image},
+    content_catalog::images::{ProjectImageError, project_image},
     curseforge::DesktopCurseForge,
 };
 

@@ -17,6 +17,7 @@ use axlauncher_state::{
 use axlauncher_storage::{DataDir, DataPath, GameDir, ManagedFile};
 use uuid::Uuid;
 
+use crate::desktop::configuration::SettingsSnapshot;
 use crate::desktop::events::DesktopEvents;
 
 #[path = "snapshot.rs"]
@@ -72,12 +73,10 @@ impl InstanceRoot {
         events.root_events(self.path(data)).instance_revision()
     }
 
-    pub fn registered(
-        settings: Option<&axlauncher_state::SettingsData>,
-    ) -> impl Iterator<Item = Self> + '_ {
+    pub fn registered(settings: Option<&SettingsSnapshot>) -> impl Iterator<Item = Self> + '_ {
         let registered = settings
             .into_iter()
-            .flat_map(axlauncher_state::SettingsData::minecraft_roots);
+            .flat_map(SettingsSnapshot::minecraft_roots);
         std::iter::once(Self::Workspace).chain(registered.cloned().map(Self::Minecraft))
     }
 }

@@ -111,7 +111,7 @@ impl RootView {
         let game_root = destination.tree(&paths).to_path_buf();
         let key = target.key();
         let observation = self.observe_installation(&directory, &game_root, &key);
-        let options = DownloadOptions::from_settings(self.settings.as_ref());
+        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
         let job = match installations::start(paths, destination, target, options, observation, cx) {
             Ok(job) => job,
             Err(error) => {
@@ -346,7 +346,7 @@ impl RootView {
         }
         let player = self.accounts.read(cx).player(cx);
         self.set_launch(directory, job.version_id(), Launch::Starting, cx);
-        let options = DownloadOptions::from_settings(self.settings.as_ref());
+        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
         let version = job.version_id().to_owned();
         let launch = match launches::start(
             job,

@@ -32,6 +32,7 @@ const MAX_CHANGED_FILES = 40;
 const TESTS_DIRECTORY = "tests";
 const TEST_ROOT = `${TESTS_DIRECTORY}/`;
 const APPS_ROOT = "apps";
+const HOST_ROOT = "host";
 const CORE_GROUP = "core";
 const LIB_DIRECTORY = "lib";
 const SOURCE_DIRECTORY = "src";
@@ -122,17 +123,33 @@ export function changedFileKind(path: string): ChangedFileKind {
   return path.startsWith(TEST_ROOT) ? "test" : "source";
 }
 
-/// The crate directory a file under `apps/` or `tests/apps/` belongs to, such
-/// as `apps/core/state`. `lib` only groups the crate sources, so it is not part
-/// of the directory; `src`, `tests`, `examples` and `benches` mark where the
-/// crate's own tree begins.
+/// The crate directory a file under `apps/`, `host/` or their mirrored tests
+/// belongs to, such as `apps/core/state` or `host/entry`. `lib` only groups the
+/// crate sources, so it is not part of the directory; `src`, `tests`,
+/// `examples` and `benches` mark where the crate's own tree begins.
 export function crateDirectory(path: string): string | undefined {
   const segments = path.split("/");
   const prefixLength = segments[SEGMENT.root] === TESTS_DIRECTORY ? SEGMENT.first : 0;
+  if (segments[prefixLength] === HOST_ROOT) {
+    return hostCrateDirectory(segments, prefixLength);
+  }
   if (segments[prefixLength] !== APPS_ROOT) {
     return undefined;
   }
   const crateIndex = prefixLength + crateOffset(segments, prefixLength);
+  if (segments[crateIndex] === undefined) {
+    return undefined;
+  }
+  const end = segments.findIndex(
+    (segment, index) => index > crateIndex && CRATE_TREE_MARKERS.has(segment),
+  );
+  const last = end < 0 ? segments.length : end;
+  return segments.slice(0, last).join("/");
+}
+
+/// A host crate is one directory below `host/`, with no grouping level.
+function hostCrateDirectory(segments: readonly string[], hostIndex: number): string | undefined {
+  const crateIndex = hostIndex + SEGMENT.first;
   if (segments[crateIndex] === undefined) {
     return undefined;
   }
@@ -167,16 +184,21 @@ const CRATE_TREE_MARKERS = new Set(["src", "tests", "examples", "benches"]);
 
 /// The `module:` label from `scripts/pull-request-labels.ts` for a path.
 export function moduleOf(path: string): string {
-  const sourcePath = path.startsWith(`${TEST_ROOT}${APPS_ROOT}/`)
-    ? path.slice(TEST_ROOT.length)
-    : path;
+  const sourcePath = mirroredSourcePath(path) ?? path;
   return modulesForPaths([sourcePath])[0] ?? "repository";
 }
 
 /// The crate a mirrored test belongs to, such as `apps/core/state`.
 export function mirroredCrate(path: string): string | undefined {
-  return path.startsWith(`${TEST_ROOT}${APPS_ROOT}/`)
-    ? crateDirectory(path.slice(TEST_ROOT.length))
+  const sourcePath = mirroredSourcePath(path);
+  return sourcePath === undefined ? undefined : crateDirectory(sourcePath);
+}
+
+const MIRRORED_SOURCE_ROOTS = [`${TEST_ROOT}${APPS_ROOT}/`, `${TEST_ROOT}${HOST_ROOT}/`] as const;
+
+function mirroredSourcePath(path: string): string | undefined {
+  return MIRRORED_SOURCE_ROOTS.some((root) => path.startsWith(root))
+    ? path.slice(TEST_ROOT.length)
     : undefined;
 }
 

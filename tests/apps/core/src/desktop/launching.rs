@@ -10,12 +10,13 @@ use axlauncher_storage::{Directory, Document, GameDir, ManagedFile, VersionPath}
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
+use crate::desktop::settings::SettingsSnapshot;
 
 fn launch_profile(
     data: &DataDir,
     profile: &DiscoveredProfile,
     player: String,
-    settings: Option<&SettingsData>,
+    settings: Option<&SettingsSnapshot>,
 ) -> Option<LaunchJob> {
     let instance = Instance::workspace(data, profile.clone())?;
     LaunchJob::for_instance(data, &instance, player, settings)
@@ -81,7 +82,7 @@ fn a_saved_offline_player_does_not_bypass_account_resolution() {
     };
     let session = on_worker(resolve_session(
         player,
-        DownloadOptions::from_settings(None),
+        DownloadOptions::from_snapshot(None),
     ))
     .unwrap();
     assert!(
@@ -96,17 +97,21 @@ fn a_saved_offline_player_does_not_bypass_account_resolution() {
 
 #[test]
 fn launcher_language_does_not_change_minecraft_language() {
-    let mut settings = SettingsData::default();
+    let mut settings = SettingsSnapshot::default();
     assert_eq!(preferred_game_language(Some(&settings)), "en_us");
 
-    settings.apply_change(axlauncher_state::SettingsChange::LauncherLanguage(
-        axlauncher_state::LauncherLanguage::SimplifiedChinese,
-    ));
+    settings
+        .data_mut()
+        .apply_change(axlauncher_state::SettingsChange::LauncherLanguage(
+            axlauncher_state::LauncherLanguage::SimplifiedChinese,
+        ));
     assert_eq!(preferred_game_language(Some(&settings)), "en_us");
 
-    settings.apply_change(axlauncher_state::SettingsChange::DefaultGameLanguage(
-        "ja_jp".into(),
-    ));
+    settings
+        .data_mut()
+        .apply_change(axlauncher_state::SettingsChange::DefaultGameLanguage(
+            "ja_jp".into(),
+        ));
     assert_eq!(preferred_game_language(Some(&settings)), "ja_jp");
 }
 
@@ -205,7 +210,7 @@ fn a_profile_without_game_files_needs_install_and_starts_nothing() {
     let failure = attempt
         .run(
             Player::Offline(Session::offline("Player")),
-            DownloadOptions::from_settings(None),
+            DownloadOptions::from_snapshot(None),
         )
         .unwrap_err();
     assert!(!events.content_tasks().is_running(&directory));
@@ -258,7 +263,7 @@ fn cancelling_before_the_child_starts_keeps_one_canceled_terminal() {
         .with_cancellation(cancellation)
         .run(
             Player::Offline(Session::offline("Player")),
-            DownloadOptions::from_settings(None),
+            DownloadOptions::from_snapshot(None),
         )
         .unwrap_err();
     assert!(matches!(failure, LaunchFailure::Canceled));
@@ -334,13 +339,11 @@ fn desktop_preview_applies_profile_then_manifest_heap_settings() {
     let fixture = java_profile_job(&data);
     let runtime = java::test_runtime(&root.path().join("runtime-fixture"), 42);
     java::add(&data, &runtime).unwrap();
-    let mut settings = SettingsData::default();
-    assert!(
-        settings.apply_change(axlauncher_state::SettingsChange::MemoryIfCurrent {
-            expected: MemoryAllocation::Automatic,
-            memory: MemoryAllocation::Manual(MaximumHeap::new(4096).unwrap()),
-        })
-    );
+    let mut settings = SettingsSnapshot::default();
+    assert!(settings.data_mut().replace_memory_if_current(
+        MemoryAllocation::Automatic,
+        MemoryAllocation::Manual(MaximumHeap::new(4096).unwrap()),
+    ));
     let preview = || {
         let discovered = profile::discover(data.path(DataPath::Profiles));
         let job = launch_profile(

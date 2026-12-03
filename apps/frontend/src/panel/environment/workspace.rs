@@ -3,8 +3,7 @@
 
 use std::path::Path;
 
-use axlauncher_core::desktop::installation::registrations::RootSettings;
-use axlauncher_core::state::{SettingsData, SettingsOrigin};
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, Button, Context, Disableable, Entity, Input, InputState, IntoElement, Label,
@@ -13,15 +12,15 @@ use axlauncher_ui::{
 
 use crate::{Loaded, i18n::tr, panel::RootView};
 
-fn workspace_text(settings: Option<&SettingsData>) -> String {
+fn workspace_text(settings: Option<&SettingsSnapshot>) -> String {
     settings
-        .and_then(SettingsData::workspace)
+        .and_then(SettingsSnapshot::workspace)
         .map_or_else(String::new, |path| path.display().to_string())
 }
 
 impl RootView {
     pub(in crate::panel) fn new_workspace_input(
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<InputState> {
@@ -48,7 +47,7 @@ impl RootView {
         let using_default = self
             .settings
             .as_ref()
-            .and_then(SettingsData::workspace)
+            .and_then(SettingsSnapshot::workspace)
             .is_none();
         v_flex()
             .gap_1()
@@ -91,17 +90,20 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(paths) = self.paths.as_ref().filter(|_| !self.settings_readonly()) else {
+        let Some(service) = self
+            .settings_service
+            .as_ref()
+            .filter(|_| !self.settings_readonly())
+        else {
             return;
         };
-        match RootSettings::new(paths).set_workspace(selected) {
+        match service.roots().set_workspace(selected) {
             Ok((paths, data)) => {
                 self.memory_edits.invalidate();
                 self.apply_loaded(
                     Loaded {
                         paths: Some(paths),
                         settings: Some(data),
-                        origin: Some(SettingsOrigin::Stored),
                         notice: None,
                     },
                     window,

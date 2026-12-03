@@ -12,11 +12,9 @@ fn concurrent_updates_keep_both_language_and_theme() {
     let start = std::sync::Barrier::new(2);
     let language = |settings: &mut SettingsData| {
         settings.default_game_language = "zh_cn".into();
-        Ok(())
     };
     let theme = |settings: &mut SettingsData| {
         settings.theme = ThemeChoice::Light;
-        Ok(())
     };
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -61,7 +59,6 @@ fn minecraft_root_registration_keeps_its_id_when_settings_reopen() {
     let id = registration.id();
     update_settings(temp.path(), |settings| {
         settings.apply_change(SettingsChange::AddMinecraftRoot(registration));
-        Ok(())
     })
     .unwrap();
     let reloaded = load_settings(temp.path()).unwrap().data;
@@ -70,10 +67,9 @@ fn minecraft_root_registration_keeps_its_id_when_settings_reopen() {
     assert_eq!(stored.path(), path);
     let removed = update_settings(temp.path(), |settings| {
         settings.apply_change(SettingsChange::RemoveMinecraftRoot(id));
-        Ok(())
     })
     .unwrap();
-    assert!(removed.minecraft_roots().next().is_none());
+    assert!(removed.data.minecraft_roots().next().is_none());
 }
 
 #[test]
@@ -102,7 +98,6 @@ fn fallen_proxy_defaults_to_off_and_can_be_enabled_in_existing_settings() {
     assert!(!load_settings(temp.path()).unwrap().data.use_fallen_proxy);
     update_settings(temp.path(), |settings| {
         settings.use_fallen_proxy = true;
-        Ok(())
     })
     .unwrap();
     let loaded = load_settings(temp.path()).unwrap();
@@ -124,7 +119,6 @@ fn memory_defaults_to_automatic_and_manual_settings_roundtrip() {
             MemoryAllocation::Automatic,
             MemoryAllocation::Manual(heap),
         ));
-        Ok(())
     })
     .unwrap();
     assert_eq!(
@@ -309,7 +303,6 @@ fn the_launcher_language_defaults_and_persists_independently_of_minecraft() {
         data.apply_change(SettingsChange::LauncherLanguage(
             LauncherLanguage::SimplifiedChinese,
         ));
-        Ok(())
     })
     .unwrap();
 
@@ -343,11 +336,10 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
 
         let saved = update_settings(root, |data| {
             data.apply_change(SettingsChange::Theme(ThemeChoice::Dark));
-            Ok(())
         })
         .unwrap();
-        assert_eq!(saved.theme, ThemeChoice::Dark);
-        assert_eq!(saved.default_game_language, "ja_jp");
+        assert_eq!(saved.data.theme, ThemeChoice::Dark);
+        assert_eq!(saved.data.default_game_language, "ja_jp");
         let document: Value = serde_json::from_slice(
             &fs::read(Document::Settings.path(root)).expect("read settings"),
         )
@@ -359,10 +351,9 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
 
         let saved = update_settings(root, |data| {
             data.apply_change(SettingsChange::LauncherLanguage(LauncherLanguage::English));
-            Ok(())
         })
         .unwrap();
-        assert_eq!(saved.launcher_language(), LauncherLanguage::English);
+        assert_eq!(saved.data.launcher_language(), LauncherLanguage::English);
         let document: Value = serde_json::from_slice(
             &fs::read(Document::Settings.path(root)).expect("read settings"),
         )

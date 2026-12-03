@@ -8,8 +8,8 @@ use axlauncher_state::profile::{ContentFileStamp, ContentRemoval, ContentReplace
 use axlauncher_storage::{GameAccess, GameDir, GameLayout, VersionPath};
 
 use super::*;
-use crate::desktop::installation::registrations::RootSettings;
 use crate::desktop::instance_model::{InstanceRoot, discover_root};
+use crate::desktop::settings::DesktopSettings;
 
 struct Minecraft {
     _temp: tempfile::TempDir,
@@ -24,7 +24,11 @@ impl Minecraft {
         let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
         let directory = temp.path().join("minecraft");
         fs::create_dir(&directory).unwrap();
-        let settings = RootSettings::new(&data).register(&directory).unwrap();
+        let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
+        let settings = DesktopSettings::new(data.clone(), &lifecycle.events())
+            .roots()
+            .register_minecraft_root(&directory)
+            .unwrap();
         let root = settings.minecraft_roots().next().unwrap().clone();
         let tree = GameDir::new(
             root.path(),

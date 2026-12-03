@@ -24,7 +24,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::document::{self, Existing, Schema};
+use crate::document::{self, Schema};
+
+mod update;
+
+pub use update::{SettingsWrite, save_settings, try_update_settings, update_settings};
 
 mod error;
 mod minecraft_root;
@@ -79,6 +83,7 @@ pub enum SettingsChange {
     RemoveMinecraftRoot(Uuid),
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
+    DownloadConcurrency(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,7 +168,7 @@ impl SettingsData {
     }
 
     /// Applies the validated memory choice only if the snapshot still matches.
-    fn replace_memory_if_current(
+    pub fn replace_memory_if_current(
         &mut self,
         expected: MemoryAllocation,
         memory: MemoryAllocation,
@@ -178,7 +183,6 @@ impl SettingsData {
     pub const fn theme(&self) -> ThemeChoice {
         self.theme
     }
-
     pub fn default_game_language(&self) -> &str {
         &self.default_game_language
     }
@@ -191,6 +195,9 @@ impl SettingsData {
         self.minecraft_roots.iter()
     }
 
+    pub const fn max_concurrent_downloads(&self) -> u32 {
+        self.max_concurrent_downloads
+    }
     pub const fn download_source(&self, source: DownloadSource) -> SourcePreference {
         match source {
             DownloadSource::MinecraftMetadata => self.minecraft_metadata_source,
@@ -223,6 +230,7 @@ impl SettingsData {
                 self.set_download_source(source, preference);
             }
             SettingsChange::FallenProxy(enabled) => self.use_fallen_proxy = enabled,
+            SettingsChange::DownloadConcurrency(maximum) => self.max_concurrent_downloads = maximum,
         }
         true
     }
@@ -350,47 +358,6 @@ fn quarantine(path: PathBuf, invalid: PathBuf) -> Result<LoadedSettings, Setting
         data,
         origin: SettingsOrigin::Quarantined { path: invalid },
     })
-}
-
-/// Writes `data`, refusing to replace a document this build does not own.
-pub fn save_settings(root: &Path, data: &SettingsData) -> Result<(), SettingsError> {
-    update_settings(root, |current| {
-        current.clone_from(data);
-        Ok(())
-    })
-    .map(|_| ())
-}
-
-/// A validated update holds the same lock through the check and write.
-pub fn update_settings(
-    root: &Path,
-    update: impl FnOnce(&mut SettingsData) -> Result<(), SettingsError>,
-) -> Result<SettingsData, SettingsError> {
-    let _guard = lock_settings(root)?;
-    let path = Document::Settings.path(root);
-    let existing = document::inspect(&path).map_err(|source| SettingsError::Read {
-        path: path.clone(),
-        source,
-    })?;
-    let mut data = match existing {
-        Existing::Missing => SettingsData::default(),
-        Existing::Schema(SETTINGS_SCHEMA_VERSION) => {
-            let bytes = fs::read(&path).map_err(|source| SettingsError::Read {
-                path: path.clone(),
-                source,
-            })?;
-            serde_json::from_slice::<SettingsDocument>(&bytes)
-                .map_err(|_| SettingsError::RefusedUnreadable { path: path.clone() })?
-                .data
-        }
-        Existing::Schema(found) => {
-            return Err(SettingsError::RefusedSchema { path, found });
-        }
-        Existing::Unreadable => return Err(SettingsError::RefusedUnreadable { path }),
-    };
-    update(&mut data)?;
-    write_settings(&path, &data)?;
-    Ok(data)
 }
 
 /// A memory edit preserves the latest unrelated settings and envelope fields.

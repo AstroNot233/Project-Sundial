@@ -108,8 +108,8 @@ in
 
       # include_bytes! does not fingerprint the image contents, so a cached
       # platform binary can retain an older worker image. Invalidate the
-      # platform output before relinking.
-      touch platforms/entry.rs
+      # platform entry that embeds them before relinking.
+      touch platforms/linux/src/main.rs
       rm -f target/release/axlauncher
       cargo build --locked --offline --release -p axlauncher_platform_linux --bin axlauncher
 

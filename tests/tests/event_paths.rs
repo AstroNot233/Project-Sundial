@@ -7,6 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+#[path = "event_paths/settings.rs"]
+mod settings;
+
 const LAUNCHES: &str = include_str!("../../apps/frontend/src/launches.rs");
 const INSTALLS: &str = include_str!("../../apps/frontend/src/installations.rs");
 const ACTIONS: &str = include_str!("../../apps/frontend/src/panel/instances/actions.rs");
@@ -20,7 +23,6 @@ const WORKER_LIFECYCLE: &str = include_str!("../../apps/core/lib/src/client/life
 const EVENT_MANIFEST: &str = include_str!("../../apps/event/Cargo.toml");
 const EVENT_LIB: &str = include_str!("../../apps/event/src/lib.rs");
 const FRONTEND_LIB: &str = include_str!("../../apps/frontend/src/lib.rs");
-const PLATFORM_ENTRY: &str = include_str!("../../platforms/entry.rs");
 const CRATE_GUIDE: &str = include_str!("../../.agents/docs/crates.md");
 const EVENT_README: &str = include_str!("../../apps/event/README.md");
 const CONTENT_TASKS: &str = include_str!("../../apps/core/src/desktop/events/content/tasks.rs");
@@ -32,6 +34,8 @@ const CONTENT_DEBUG: &str =
     include_str!("../../apps/frontend/src/panel/instances/content_index.rs");
 const CONTENT_ACTIONS: &str =
     include_str!("../../apps/frontend/src/panel/instances/content_index/actions.rs");
+const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
+const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/desktop/events/bootstrap.rs");
 
 #[test]
 fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {
@@ -140,6 +144,7 @@ fn only_core_composes_and_publishes_the_desktop_bus() {
         "apps/frontend/src",
         "apps/core/lib",
         "apps/plugins",
+        "host",
         "platforms",
         "tools",
     ] {
@@ -163,10 +168,11 @@ fn only_core_composes_and_publishes_the_desktop_bus() {
 
 #[test]
 fn desktop_startup_requires_the_event_bus() {
-    assert!(FRONTEND_LIB.contains("DesktopLifecycle::start()?"));
-    assert!(PLATFORM_ENTRY.contains("frontend::run(IMAGES)"));
-    assert!(PLATFORM_ENTRY.contains("std::process::ExitCode::FAILURE"));
-    for source in [FRONTEND_LIB, PLATFORM_ENTRY] {
+    assert!(CORE_BOOTSTRAP.contains("DesktopLifecycle::start()?"));
+    assert!(HOST_ENTRY.contains("bootstrap::start(paths)?"));
+    assert!(HOST_ENTRY.contains("axlauncher_frontend::run("));
+    assert!(HOST_ENTRY.contains("std::process::ExitCode::FAILURE"));
+    for source in [CORE_BOOTSTRAP, HOST_ENTRY] {
         assert_text_absent(
             source,
             &[
@@ -182,6 +188,17 @@ fn desktop_startup_requires_the_event_bus() {
             "desktop startup has a no-bus fallback",
         );
     }
+}
+
+#[test]
+fn frontend_receives_bootstrap_instead_of_owning_it() {
+    assert!(!FRONTEND_LIB.contains("pub use axlauncher_core::WorkerImages"));
+    assert!(!FRONTEND_LIB.contains("pub use axlauncher_core::observability"));
+    assert!(!FRONTEND_LIB.contains("DesktopLifecycle::start"));
+    assert!(!FRONTEND_LIB.contains("init_from_environment"));
+    assert!(!FRONTEND_LIB.contains("images.dispatch"));
+    assert!(HOST_ENTRY.contains("images.dispatch()"));
+    assert!(HOST_ENTRY.contains("bootstrap::initialize_logging"));
 }
 
 #[test]

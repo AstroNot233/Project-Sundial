@@ -11,7 +11,6 @@ use axlauncher_install::prepare::Progress;
 use axlauncher_minecraft_instances::check_writable_tree;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
-use axlauncher_state::load_settings;
 use axlauncher_state::profile::{self, Game};
 use axlauncher_storage::{DataDir, DataPath, GameAccess};
 use axlauncher_worker::installation as worker;
@@ -21,13 +20,13 @@ use super::{
     events::DesktopEvents,
     instance_model::{Instance, InstanceId},
     java, on_worker,
+    settings::DesktopSettings,
     sources::DownloadOptions,
 };
 
 pub mod catalog;
 mod minecraft;
 mod observe;
-pub mod registrations;
 
 pub use axlauncher_worker::Cancellation as InstallCancellation;
 pub use minecraft::{MinecraftPackSource, StagedMinecraftPack};
@@ -283,10 +282,8 @@ fn repair_command(
         .minecraft_root_id()
         .ok_or("A Minecraft instance is required.")?;
     let tree = location.tree();
-    let current =
-        load_settings(request.data.path(DataPath::Root)).map_err(|error| error.to_string())?;
+    let current = DesktopSettings::load(&request.data).map_err(|error| error.to_string())?;
     if !current
-        .data
         .minecraft_roots()
         .any(|entry| entry.id() == root && entry.path() == tree.root())
     {

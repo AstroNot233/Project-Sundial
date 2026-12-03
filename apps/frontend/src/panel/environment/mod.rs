@@ -5,12 +5,12 @@
 
 use std::path::Path;
 
+use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::launching::DEFAULT_GAME_LANGUAGE;
-use axlauncher_core::domain::normalize_game_language;
-use axlauncher_core::state::{
-    SettingsChange, SettingsData, SettingsOrigin, ThemeChoice, update_settings,
+use axlauncher_core::desktop::settings::{
+    DesktopSettings, SettingsCommandError, SettingsSnapshot, ThemeChoice,
 };
-use axlauncher_core::storage::{DataDir, DataPath, Directory, Document};
+use axlauncher_core::storage::{DataDir, DataPath, Directory};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
@@ -53,6 +53,56 @@ fn path_row(index: usize, label: &str, path: &std::path::Path, muted: Hsla) -> A
         .into_any_element()
 }
 
+pub(super) fn settings_service(
+    paths: Option<&DataDir>,
+    events: &DesktopEvents,
+) -> Option<DesktopSettings> {
+    paths.map(|paths| DesktopSettings::new(paths.clone(), events))
+}
+
+pub(super) fn settings_appearance(settings: Option<&SettingsSnapshot>) -> (ThemeChoice, &str) {
+    settings.map_or((ThemeChoice::default(), ""), |settings| {
+        (settings.theme(), settings.default_game_language())
+    })
+}
+
+fn environment_paths(service: Option<&DesktopSettings>, muted: Hsla, cx: &App) -> Vec<AnyElement> {
+    let Some(summary) = service.map(DesktopSettings::data_directory_summary) else {
+        return Vec::new();
+    };
+    [
+        (tr(cx, "settings.paths.root"), summary.root()),
+        (tr(cx, "settings.workspace.label"), summary.workspace()),
+        (tr(cx, "settings.paths.profiles"), summary.profiles()),
+        (tr(cx, "settings.paths.game"), summary.game_root()),
+        (tr(cx, "settings.paths.versions"), summary.versions()),
+        (tr(cx, "settings.paths.libraries"), summary.libraries()),
+        (tr(cx, "settings.paths.assets"), summary.assets()),
+        (tr(cx, "settings.paths.settings"), summary.settings_file()),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (label, path))| path_row(index, label, path, muted))
+    .collect()
+}
+
+fn load_selected_root(paths: Option<DataDir>, root: &Path) -> Result<crate::Loaded, String> {
+    let paths = match paths {
+        Some(mut paths) => paths
+            .set_directory(Directory::AppData, Some(root))
+            .map(|()| paths),
+        None => DataDir::isolated(root),
+    }
+    .map_err(|error| error.to_string())?;
+    let loaded = load_at(paths);
+    if loaded.settings.is_none() {
+        return Err(loaded
+            .notice
+            .expect("failed settings load reports an error"));
+    }
+    Ok(loaded)
+}
+
 impl RootView {
     pub(super) fn data_root_text(paths: Option<&DataDir>) -> String {
         paths.map_or_else(String::new, |paths| {
@@ -83,20 +133,14 @@ impl RootView {
                 .placeholder(DEFAULT_GAME_LANGUAGE)
                 .default_value(game_language.to_owned())
         });
-        cx.subscribe(&input, Self::game_language_changed).detach();
+        cx.subscribe(&input, |view, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                view.environment_feedback.clear();
+                cx.notify();
+            }
+        })
+        .detach();
         GameLanguageField::new(input)
-    }
-
-    fn game_language_changed(
-        &mut self,
-        _: Entity<InputState>,
-        event: &InputEvent,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if matches!(event, InputEvent::Change) {
-            self.environment_feedback.clear();
-            cx.notify();
-        }
     }
 
     pub(super) fn render_environment(
@@ -105,7 +149,7 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let paths = self.environment_paths(muted, cx);
+        let paths = environment_paths(self.settings_service.as_ref(), muted, cx);
         let read_only = self.settings_readonly();
         let language = self.game_language.value(cx);
         let save_disabled = read_only
@@ -168,36 +212,6 @@ impl RootView {
             .into_any_element()
     }
 
-    fn environment_paths(&self, muted: Hsla, cx: &App) -> Vec<AnyElement> {
-        let Some(data) = &self.paths else {
-            return Vec::new();
-        };
-        let game = data.game();
-        [
-            (tr(cx, "settings.paths.root"), data.path(DataPath::Root)),
-            (
-                tr(cx, "settings.workspace.label"),
-                data.path(DataPath::Workspace),
-            ),
-            (
-                tr(cx, "settings.paths.profiles"),
-                data.path(DataPath::Profiles),
-            ),
-            (tr(cx, "settings.paths.game"), game.root()),
-            (tr(cx, "settings.paths.versions"), game.versions()),
-            (tr(cx, "settings.paths.libraries"), game.libraries()),
-            (tr(cx, "settings.paths.assets"), game.assets()),
-            (
-                tr(cx, "settings.paths.settings"),
-                &Document::Settings.path(data.path(DataPath::Root)),
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, (label, path))| path_row(index, label, path, muted))
-        .collect()
-    }
-
     fn settings_controls(
         &self,
         cx: &mut Context<'_, Self>,
@@ -240,16 +254,16 @@ impl RootView {
     }
 
     fn settings_origin(&self, cx: &App) -> String {
-        self.origin
+        self.settings
             .as_ref()
-            .map(|origin| describe_origin(origin, cx))
+            .map(|settings| describe_origin(settings.origin(), cx))
             .unwrap_or_else(|| tr(cx, "settings.origin.not-loaded").to_string())
     }
 
     pub(super) fn apply_root(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let text = self.root_input.read(cx).value().trim().to_string();
         self.memory_edits.invalidate();
-        let loaded = match self.load_selected_root(Path::new(&text)) {
+        let loaded = match load_selected_root(self.paths.clone(), Path::new(&text)) {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.environment_feedback.show_error(error);
@@ -262,25 +276,8 @@ impl RootView {
         cx.notify();
     }
 
-    fn load_selected_root(&self, root: &Path) -> Result<crate::Loaded, String> {
-        let paths = match self.paths.clone() {
-            Some(mut paths) => paths
-                .set_directory(Directory::AppData, Some(root))
-                .map(|()| paths),
-            None => DataDir::isolated(root),
-        }
-        .map_err(|error| error.to_string())?;
-        let loaded = load_at(paths);
-        if loaded.settings.is_none() {
-            return Err(loaded
-                .notice
-                .expect("failed settings load reports an error"));
-        }
-        Ok(loaded)
-    }
-
     pub(super) fn save_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(paths) = self.paths.as_ref() else {
+        let Some(service) = self.settings_service.clone() else {
             self.environment_feedback
                 .show_error(tr(cx, "settings.data-directory.required"));
             cx.notify();
@@ -295,38 +292,25 @@ impl RootView {
 
         let raw_language = self.game_language.value(cx);
         let language_changed = raw_language.trim() != settings.default_game_language();
-        let language = normalize_game_language(&raw_language);
-        if language_changed && language.is_none() {
-            self.environment_feedback.clear();
-            self.environment_feedback
-                .show_error(tr(cx, "settings.game-language.invalid"));
-            cx.notify();
-            return;
-        }
         let theme = (settings.theme() != self.theme).then_some(self.theme);
-        let changes = [
-            theme.map(SettingsChange::Theme),
-            language
-                .filter(|_| language_changed)
-                .map(SettingsChange::DefaultGameLanguage),
-        ];
-        let saved = update_settings(paths.path(DataPath::Root), |data| {
-            apply_changes(data, changes);
-            Ok(())
-        });
-        match saved {
-            Ok(data) => {
-                let launcher_language = data.launcher_language();
+        let language = language_changed.then(|| raw_language.to_string());
+        match service.save_environment(theme, language) {
+            Ok(saved) => {
+                let launcher_language = saved.launcher_language();
                 self.game_language
-                    .set_value(data.default_game_language().to_owned(), window, cx);
-                self.theme = data.theme();
+                    .set_value(saved.default_game_language().to_owned(), window, cx);
+                self.theme = saved.theme();
                 palette_for(self.theme).apply(cx);
-                self.set_settings(Some(data), cx);
-                self.origin = Some(SettingsOrigin::Stored);
+                self.set_settings(Some(saved), cx);
                 self.apply_launcher_language(launcher_language, window, cx);
                 self.reload_sources(window, cx);
                 self.environment_feedback.show_saved(cx);
                 self.activity.success("Saved settings");
+            }
+            Err(SettingsCommandError::InvalidGameLanguage) => {
+                self.environment_feedback.clear();
+                self.environment_feedback
+                    .show_error(tr(cx, "settings.game-language.invalid"));
             }
             Err(error) => {
                 let message = error.to_string();
@@ -347,11 +331,5 @@ impl RootView {
         palette_for(self.theme).apply(cx);
         self.environment_feedback.clear();
         cx.notify();
-    }
-}
-
-fn apply_changes(settings: &mut SettingsData, changes: [Option<SettingsChange>; 2]) {
-    for change in changes.into_iter().flatten() {
-        settings.apply_change(change);
     }
 }

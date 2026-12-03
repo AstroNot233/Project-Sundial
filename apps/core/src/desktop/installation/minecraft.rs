@@ -250,9 +250,8 @@ impl InstallRequest {
 }
 
 fn require_registration(data: &DataDir, root: &MinecraftRoot) -> Result<(), String> {
-    let current = load_settings(data.path(DataPath::Root)).map_err(|error| error.to_string())?;
+    let current = DesktopSettings::load(data).map_err(|error| error.to_string())?;
     if current
-        .data
         .minecraft_roots()
         .any(|registered| registered == root)
     {

@@ -1,13 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::path::Path;
-
-use axlauncher_core::state::{
-    DownloadSource, SettingsChange, SettingsData, SettingsError, SettingsOrigin, SourcePreference,
-    update_settings,
+use axlauncher_core::desktop::settings::{
+    DownloadSource, SettingsCommandError, SettingsSnapshot, SourcePreference,
 };
-use axlauncher_core::storage::DataPath;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Context, Disableable, Entity, GroupBox, IndexPath, IntoElement,
@@ -50,26 +46,15 @@ fn source_options(cx: &App) -> Vec<SourceOption> {
 
 type SourceSelect = Entity<SelectState<Vec<SourceOption>>>;
 
-fn current_source(source: DownloadSource, settings: Option<&SettingsData>) -> SourcePreference {
+fn current_source(source: DownloadSource, settings: Option<&SettingsSnapshot>) -> SourcePreference {
     settings.map_or(SourcePreference::default(), |settings| {
-        settings.download_source(source)
-    })
-}
-
-fn save_source(
-    root: &Path,
-    source: DownloadSource,
-    preference: SourcePreference,
-) -> Result<SettingsData, SettingsError> {
-    update_settings(root, |settings| {
-        settings.apply_change(SettingsChange::DownloadSource(source, preference));
-        Ok(())
+        settings.service_sources().preference(source)
     })
 }
 
 fn new_source_select(
     source: DownloadSource,
-    settings: Option<&SettingsData>,
+    settings: Option<&SettingsSnapshot>,
     window: &mut Window,
     cx: &mut App,
 ) -> SourceSelect {
@@ -87,7 +72,7 @@ pub(in crate::panel) struct DownloadSources {
 }
 
 impl DownloadSources {
-    fn new(settings: Option<&SettingsData>, window: &mut Window, cx: &mut App) -> Self {
+    fn new(settings: Option<&SettingsSnapshot>, window: &mut Window, cx: &mut App) -> Self {
         Self {
             metadata: new_source_select(DownloadSource::MinecraftMetadata, settings, window, cx),
             files: new_source_select(DownloadSource::MinecraftFiles, settings, window, cx),
@@ -104,7 +89,7 @@ impl DownloadSources {
 
     fn sync(
         &mut self,
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
         error: Option<String>,
         window: &mut Window,
         cx: &mut App,
@@ -142,7 +127,7 @@ fn sync_select(select: &SourceSelect, value: SourcePreference, window: &mut Wind
 
 impl RootView {
     pub(in crate::panel) fn new_download_sources(
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> DownloadSources {
@@ -188,7 +173,11 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(paths) = self.paths.as_ref().filter(|_| !self.settings_readonly()) else {
+        let Some(service) = self
+            .settings_service
+            .clone()
+            .filter(|_| !self.settings_readonly())
+        else {
             self.reload_sources(window, cx);
             return;
         };
@@ -198,7 +187,7 @@ impl RootView {
             return;
         }
 
-        let saved = save_source(paths.path(DataPath::Root), field, value);
+        let saved = service.set_download_source(field, value);
         self.finish_source_save(saved, window, cx);
     }
 
@@ -208,13 +197,14 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(paths) = self.paths.as_ref().filter(|_| !self.settings_readonly()) else {
+        let Some(service) = self
+            .settings_service
+            .clone()
+            .filter(|_| !self.settings_readonly())
+        else {
             return;
         };
-        let saved = update_settings(paths.path(DataPath::Root), |settings| {
-            settings.apply_change(SettingsChange::FallenProxy(enabled));
-            Ok(())
-        });
+        let saved = service.set_fallen_proxy(enabled);
         if saved.is_ok() {
             self.invalidate_inspection();
         }
@@ -223,14 +213,13 @@ impl RootView {
 
     fn finish_source_save(
         &mut self,
-        saved: Result<SettingsData, SettingsError>,
+        saved: Result<SettingsSnapshot, SettingsCommandError>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         let error = match saved {
             Ok(settings) => {
                 self.set_settings(Some(settings), cx);
-                self.origin = Some(SettingsOrigin::Stored);
                 None
             }
             Err(error) => Some(format!("Could not save the source preference. {error}")),

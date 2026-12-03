@@ -54,7 +54,7 @@ fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
 #[test]
 fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
     use axlauncher_core::desktop::installation::MinecraftPackSource;
-    use axlauncher_core::desktop::installation::registrations::RootSettings;
+    use axlauncher_core::desktop::settings::DesktopSettings;
     use axlauncher_core::storage::{GameDir, GameLayout};
 
     let temp = tempfile::tempdir().unwrap();
@@ -62,9 +62,12 @@ fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
     let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
     let directory = temp.path().join("minecraft");
     fs::create_dir(&directory).unwrap();
-    let settings = RootSettings::new(&data).register(&directory).unwrap();
-    let root = settings.minecraft_roots().next().unwrap();
     let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let settings = DesktopSettings::new(data.clone(), &lifecycle.events())
+        .roots()
+        .register_minecraft_root(&directory)
+        .unwrap();
+    let root = settings.minecraft_roots().next().unwrap();
     let source = MinecraftPackSource {
         provider: "Modrinth".into(),
         project_id: None,

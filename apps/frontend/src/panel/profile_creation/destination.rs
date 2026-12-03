@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_core::desktop::settings::{MinecraftRoot, SettingsSnapshot};
 use axlauncher_core::desktop::{
     installation::{InstallRequest, InstallTarget},
     sources::DownloadOptions,
 };
 use axlauncher_core::install::prepare::Progress;
-use axlauncher_core::state::{MinecraftRoot, SettingsData, profile::Game};
+use axlauncher_core::state::profile::Game;
 use axlauncher_ui::{AppContext, Context, Window};
 use tokio::sync::watch;
 
@@ -16,7 +17,7 @@ use crate::i18n::tr;
 impl ProfileCreation {
     pub(in crate::panel) fn configure_roots(
         &mut self,
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -44,7 +45,7 @@ impl RootView {
             cx.notify();
             return;
         };
-        let options = DownloadOptions::from_settings(self.settings.as_ref());
+        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
         let request = match InstallRequest::new(data, target, options, &self.events) {
             Ok(request) => request,
             Err(error) => {

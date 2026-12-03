@@ -315,7 +315,7 @@ fn a_launch_terminal_keeps_its_own_reliable_channel() {
                 job,
                 directory,
                 Player::Offline(Session::offline("Player")),
-                DownloadOptions::from_settings(None),
+                DownloadOptions::from_snapshot(None),
                 &events,
                 cx,
             )
