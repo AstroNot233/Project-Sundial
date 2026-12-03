@@ -11,7 +11,9 @@ use url::Url;
 use super::on_worker;
 
 mod curseforge;
+pub mod desktop_service;
 mod download;
+pub mod images;
 mod kind;
 mod modrinth;
 

@@ -81,7 +81,7 @@ impl RootView {
             return;
         }
         let observation = self.observe_installation(directory, game_root, &key);
-        let options = DownloadOptions::from_settings(self.settings.as_ref());
+        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
         let job = match installations::start(
             paths.clone(),
             directory.to_owned(),
@@ -322,7 +322,7 @@ impl RootView {
         }
         let player = self.accounts.read(cx).player(cx);
         self.set_launch(directory, job.version_id(), Launch::Starting, cx);
-        let options = DownloadOptions::from_settings(self.settings.as_ref());
+        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
         let version = job.version_id().to_owned();
         let launch = match launches::start(job, player, options, &self.events, cx) {
             Ok(launch) => launch,

@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::instance_settings::{self, EditCancellation, GlobalHeap};
 use axlauncher_core::domain::memory::{MaximumHeap, MemoryAllocation};
-use axlauncher_core::state::SettingsOrigin;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -117,7 +116,6 @@ impl RootView {
             .as_mut()
             .is_some_and(|data| data.replace_memory_if_current(expected, memory))
         {
-            self.origin = Some(SettingsOrigin::Stored);
             self.invalidate_inspection();
             cx.notify();
         }

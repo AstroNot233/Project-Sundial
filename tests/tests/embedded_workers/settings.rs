@@ -3,6 +3,7 @@ use axlauncher_core::desktop::{
     instance_settings::{self, EditCancellation, EditError, InstanceTarget},
     java,
     launching::{LaunchEvent, LaunchFailure, LaunchJob, LaunchState, Player},
+    settings::DesktopSettings,
     sources::DownloadOptions,
 };
 use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
@@ -346,7 +347,7 @@ fn startup_inspection_preview_and_offline_launch_do_not_start_settings(
     instance: &InstanceTarget,
     events: &DesktopEvents,
 ) {
-    let settings = state::load_settings(fixture.data.path(DataPath::Root)).unwrap();
+    let settings = DesktopSettings::load(&fixture.data).unwrap();
     let game = fixture.data.game();
     let manifest = game.version_path("1.21.11", VersionPath::Document);
     fs::create_dir_all(manifest.parent().unwrap()).unwrap();
@@ -371,7 +372,7 @@ fn startup_inspection_preview_and_offline_launch_do_not_start_settings(
         &fixture.data,
         &profiles.instances[0],
         "Player".into(),
-        Some(&settings.data),
+        Some(&settings),
     )
     .unwrap();
     assert_eq!(job.instance_directory(), instance.directory());
@@ -428,7 +429,7 @@ fn assert_launch_starts(job: LaunchJob, session: Session, events: &DesktopEvents
         .unwrap();
     let outcome = attempt.run(
         Player::Offline(session),
-        DownloadOptions::from_settings(None),
+        DownloadOptions::from_snapshot(None),
     );
     assert!(received.recv_timeout(DEADLINE).is_ok(), "{outcome:?}");
     assert!(matches!(outcome, Err(LaunchFailure::Failed(_))));

@@ -2,13 +2,21 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 [package]
-name = "axlauncher_scheduler"
+name = "axlauncher_host"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Background work scheduling: queues, budgets, fairness, and eviction for downloads and verification."
+description = "Axolotl Launcher process bootstrap host"
 repository.workspace = true
 license.workspace = true
+
+[features]
+logging-smoke = []
+
+[dependencies]
+axlauncher_core = { workspace = true }
+axlauncher_frontend = { workspace = true }
+tracing = { workspace = true }
 
 [lints]
 workspace = true

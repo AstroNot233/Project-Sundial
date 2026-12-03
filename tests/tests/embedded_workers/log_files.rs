@@ -59,6 +59,24 @@ fn packaged_main_writes_module_split_flat_files_and_flushes() {
 
 #[test]
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
+fn packaged_logging_smoke_requires_an_active_file_sink() {
+    let fixture = Fixture::new();
+    let output = Command::new(&fixture.executable)
+        .env("AXLAUNCHER_LOG_SMOKE", "1")
+        .env("AXLAUNCHER_DATA_DIR", fixture.data.path(DataPath::Root))
+        .env("AXLAUNCHER_LOG_FILE", "off")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "smoke passed without a file sink");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("started no file sink"),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn packaged_worker_writes_an_isolated_worker_log_and_flushes() {
     let fixture = Fixture::new();
     let worker = fixture.accounts();

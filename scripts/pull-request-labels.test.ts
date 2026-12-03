@@ -13,10 +13,9 @@ void test("a system crate maps to its module", () => {
   assert.deepEqual(modulesForPaths(["apps/core/content/mod_metadata/src/lib.rs"]), [
     "mod-metadata",
   ]);
-  assert.deepEqual(modulesForPaths(["apps/core/content/resources/src/lib.rs"]), [
-    "resources",
+  assert.deepEqual(modulesForPaths(["apps/core/content/content_index/src/lib.rs"]), [
+    "content",
   ]);
-  assert.deepEqual(modulesForPaths(["apps/core/content/src/lib.rs"]), ["content"]);
   assert.deepEqual(modulesForPaths(["apps/content_catalog/src/modrinth.rs"]), ["content"]);
 });
 
@@ -33,6 +32,10 @@ void test("platform shells map to platforms", () => {
   assert.deepEqual(modulesForPaths(["platforms/windows/src/main.rs"]), [
     "platforms",
   ]);
+});
+
+void test("the host entry maps to platforms", () => {
+  assert.deepEqual(modulesForPaths(["host/entry/src/lib.rs"]), ["platforms"]);
 });
 
 void test("tests, scripts and CI map to repository", () => {

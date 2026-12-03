@@ -23,7 +23,11 @@ fn workers_and_catalog_do_not_load_curseforge_credentials() {
 #[test]
 fn frontend_and_plugin_do_not_receive_or_resolve_the_key() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for directory in ["apps/frontend/src", "apps/plugins/modpack"] {
+    for directory in [
+        "apps/frontend/src",
+        "apps/plugins/modpack",
+        "host/entry/src",
+    ] {
         for_rust_file(&root.join(directory), &assert_credential_free);
     }
     let operations = include_str!("../../apps/core/spi/src/desktop/operations/content.rs");

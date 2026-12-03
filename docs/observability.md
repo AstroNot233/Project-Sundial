@@ -11,8 +11,8 @@ without taking ownership of another resource.
 
 ## Logs
 
-`frontend::run` installs one `tracing-subscriber` with an `EnvFilter` before
-desktop lifecycle startup. Local defaults are `info,axlauncher=debug`; CI
+`axlauncher_host::run` installs one `tracing-subscriber` with an `EnvFilter`
+before desktop lifecycle startup. Local defaults are `info,axlauncher=debug`; CI
 defaults are `warn,axlauncher=info`. `AXLAUNCHER_LOG` overrides the filter and
 `AXLAUNCHER_LOG_FORMAT=json` selects JSON for both console and file output.
 In worker mode the host executable installs no subscriber; the loaded
@@ -66,7 +66,7 @@ allowlist and routing table are:
 
 | Module | Targets |
 | --- | --- |
-| `app` | `axlauncher_core`, `axlauncher_domain`, `axlauncher_spi`, `axlauncher_observability`, `axlauncher_telemetry`, `axlauncher_scheduler`, platform crates, `axlauncher_mmc_convert`, and the fallback for third-party or unknown targets |
+| `app` | `axlauncher_core`, `axlauncher_domain`, `axlauncher_spi`, `axlauncher_observability`, `axlauncher_host`, platform crates, `axlauncher_mmc_convert`, and the fallback for third-party or unknown targets |
 | `ui` | `axlauncher_ui`, `axlauncher_frontend`, `axlauncher_content_render` |
 | `event` | `axlauncher_event` |
 | `storage` | `axlauncher_storage`, `axlauncher_storage_layout`, `axlauncher_state` |
@@ -76,7 +76,7 @@ allowlist and routing table are:
 | `launch` | `axlauncher_launch` |
 | `java` | `axlauncher_java_discovery` |
 | `settings` | `axlauncher_instance_settings` |
-| `content` | `axlauncher_content`, `axlauncher_content_catalog`, `axlauncher_mod_metadata`, `axlauncher_resources`, `axlauncher_modrinth` |
+| `content` | `axlauncher_content_catalog`, `axlauncher_content_index`, `axlauncher_instance_content`, `axlauncher_mod_metadata`, `axlauncher_modrinth` |
 | `network` | `axlauncher_network`, `axlauncher_network_spi` |
 | `worker` | `axlauncher_worker` |
 
@@ -135,11 +135,11 @@ equivalent, while `on`, `true`, `1`, `yes` and `enabled` explicitly enable it.
 `debug` or `trace`. Invalid values are reported on stderr and leave the
 documented default in place. File logging has no UI setting in v1.
 
-The desktop resolves one `DataDir::from_environment()` snapshot, so
+The host resolves one `DataDir::from_environment()` snapshot, so
 `AXLAUNCHER_DATA_DIR` and the storage layout determine `DataPath::Logs` before
 startup stages are observed. The sink uses `StderrAndFile`; a file failure
 degrades to stderr without preventing the window from opening. If the data
-root itself cannot be resolved, the desktop keeps stderr logging and reports
+root itself cannot be resolved, the host keeps stderr logging and reports
 the path error through the normal startup notice.
 
 The host passes the resolved `DataPath::Logs` root as `AXLAUNCHER_LOG_ROOT`, the
@@ -283,7 +283,7 @@ operation, not an inventory of callbacks.
 | Java discovery | Existing Java request events | `java.discovery` | runs, failures, candidates, duration, provisioned runtimes | Candidate paths are not logged. |
 | Frontend subscriptions | Existing committed events | Callback spans | delivered, coalesced, dropped | Rendering and pure UI state are not instrumented. |
 | File logging | None | Flat daily files under `DataPath::Logs` | written, dropped, throttled, flush timeout, shutdown timeout and cleaner counters | No UI controls, compression, size cap or recursive scan. |
-| Platform entry | None | Main/worker initialization, worker reap ordering and panic-hook flush | logging metrics above | A logging initialization failure is reported to stderr and does not prevent startup. |
+| Host entry | None | Main/worker initialization, worker reap ordering and panic-hook flush | logging metrics above | A logging initialization failure is reported to stderr and does not prevent startup. |
 
 ## Failure isolation
 

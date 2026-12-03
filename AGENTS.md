@@ -25,6 +25,8 @@ See [.agents/AGENTS.md](.agents/AGENTS.md) for agent documentation and temporary
 3. Before editing, search for the target's callers with `rg` and read the
    surrounding code.
 
+For task-specific guidance, start from the [skills index](.agents/skills/README.md).
+
 ## Where changes belong
 
 Keep tests under `tests/` and mirror the path to the source. Follow the
@@ -68,6 +70,9 @@ explain which fields select each launch path.
 
 These rules decide what gets built and what gets deleted. They outrank a
 habit carried over from another project.
+
+See the [engineering principles spec](docs/engineering-principles.md) for
+first-principles redesign, subtract-before-add, and premise-checking.
 
 1. **No backward compatibility.** Delete what is obsolete. Do not add a
    compatibility layer, a migration script or a fallback path.

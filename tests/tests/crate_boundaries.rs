@@ -75,14 +75,14 @@ fn core_system(package: &str, directory: &Path) -> bool {
         || directory.parent() == Some(Path::new("apps/core"))
         || (matches!(
             package,
-            "axlauncher_content_index"
-                | "axlauncher_instance_content"
-                | "axlauncher_mod_metadata"
-                | "axlauncher_resources"
+            "axlauncher_content_index" | "axlauncher_instance_content" | "axlauncher_mod_metadata"
         ) && directory.parent() == Some(Path::new("apps/core/content")))
 }
 
 fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
+    if let Some(required) = platform_dependency(owner) {
+        return dependency == required;
+    }
     match owner {
         "axlauncher_domain"
         | "axlauncher_event"
@@ -136,11 +136,17 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
                 | "axlauncher_download_engine"
                 | "axlauncher_install_runtime"
         ),
-        "axlauncher_platform_windows"
-        | "axlauncher_platform_linux"
-        | "axlauncher_platform_macos" => dependency == "axlauncher_frontend",
+        "axlauncher_host" => matches!(dependency, "axlauncher_core" | "axlauncher_frontend"),
         _ => implementation_edge(owner, dependency),
     }
+}
+
+fn platform_dependency(owner: &str) -> Option<&'static str> {
+    matches!(
+        owner,
+        "axlauncher_platform_windows" | "axlauncher_platform_linux" | "axlauncher_platform_macos"
+    )
+    .then_some("axlauncher_host")
 }
 
 fn implementation_edge(owner: &str, dependency: &str) -> bool {
@@ -308,7 +314,7 @@ fn production_crates_do_not_link_worker_implementations() {
 }
 
 #[test]
-fn desktop_profile_writes_enter_through_the_observing_core_services() {
+fn desktop_writes_enter_through_the_observing_core_services() {
     let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
     verify_desktop_event_paths(&frontend, &frontend);
 }
@@ -326,7 +332,7 @@ fn verify_desktop_event_paths(root: &Path, directory: &Path) {
 }
 
 fn verify_desktop_source(root: &Path, path: &Path) {
-    const DIRECT_PATHS: [&str; 25] = [
+    const DIRECT_PATHS: [&str; 28] = [
         "profile::create",
         "StagedProfile",
         "delete_folder",
@@ -352,6 +358,9 @@ fn verify_desktop_source(root: &Path, path: &Path) {
         "publish_reserved",
         "subscribe_lossy",
         "AccountCommitted",
+        "update_settings",
+        "load_settings",
+        "SettingsData",
     ];
     let source = fs::read_to_string(path).unwrap();
     for bypass in DIRECT_PATHS {

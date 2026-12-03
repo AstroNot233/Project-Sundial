@@ -6,11 +6,9 @@ resolver = "3"
 members = [
   "apps/content_catalog",
   "apps/core",
-  "apps/core/content",
   "apps/core/content/content_index",
   "apps/core/content/instance_content",
   "apps/core/content/mod_metadata",
-  "apps/core/content/resources",
   "apps/core/domain",
   "apps/core/install",
   "apps/core/launch",
@@ -25,19 +23,18 @@ members = [
   "apps/core/mc_version",
   "apps/core/network",
   "apps/core/observability",
-  "apps/core/scheduler",
   "apps/core/spi",
   "apps/core/spi/download",
   "apps/core/spi/network",
   "apps/core/state",
   "apps/core/storage",
   "apps/core/storage/layout",
-  "apps/core/telemetry",
   "apps/event",
   "apps/frontend",
   "apps/plugins/modpack",
   "apps/ui",
   "apps/ui/content-render",
+  "host/entry",
   "platforms/linux",
   "platforms/macos",
   "platforms/windows",
@@ -82,7 +79,7 @@ tracing-subscriber = { version = "0.3.20", features = ["ansi", "env-filter", "fm
 async-lock = "3.4.2"
 fastrand = "2.5.0"
 futures = "0.3.34"
-# Async runtime and tasks: network, install, scheduler.
+# Async runtime and tasks: network and install.
 tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
 
@@ -128,7 +125,6 @@ uuid = { version = "1.29.3", features = ["serde", "v4"] }
 # Credentials in the platform store, for accounts.
 keyring = "4.2.0"
 
-axlauncher_content = { path = "apps/core/content" }
 axlauncher_content_catalog = { path = "apps/content_catalog" }
 axlauncher_content_index = { path = "apps/core/content/content_index" }
 axlauncher_content_render = { path = "apps/ui/content-render" }
@@ -138,6 +134,7 @@ axlauncher_download_engine = { path = "apps/core/lib/download_engine" }
 axlauncher_download_spi = { path = "apps/core/spi/download" }
 axlauncher_event = { path = "apps/event" }
 axlauncher_frontend = { path = "apps/frontend" }
+axlauncher_host = { path = "host/entry" }
 axlauncher_install = { path = "apps/core/install" }
 axlauncher_install_runtime = { path = "apps/core/lib/installation" }
 axlauncher_instance_content = { path = "apps/core/content/instance_content" }
@@ -149,13 +146,10 @@ axlauncher_modpack = { path = "apps/plugins/modpack" }
 axlauncher_network = { path = "apps/core/network" }
 axlauncher_network_spi = { path = "apps/core/spi/network" }
 axlauncher_observability = { path = "apps/core/observability" }
-axlauncher_resources = { path = "apps/core/content/resources" }
-axlauncher_scheduler = { path = "apps/core/scheduler" }
 axlauncher_spi = { path = "apps/core/spi" }
 axlauncher_state = { path = "apps/core/state" }
 axlauncher_storage = { path = "apps/core/storage" }
 axlauncher_storage_layout = { path = "apps/core/storage/layout" }
-axlauncher_telemetry = { path = "apps/core/telemetry" }
 axlauncher_ui = { path = "apps/ui" }
 axlauncher_worker = { path = "apps/core/lib" }
 jiff = { version = "=1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }

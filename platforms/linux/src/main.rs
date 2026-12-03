@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Linux entry point. All UI construction lives in `axlauncher_frontend`.
+//! Linux entry point. The host owns process bootstrap and the frontend owns UI.
 
-use axlauncher_frontend as frontend;
-
-#[path = "../../entry.rs"]
-mod entry;
+const IMAGES: axlauncher_host::WorkerImages = axlauncher_host::worker_images!();
 
 fn main() -> std::process::ExitCode {
-    entry::run()
+    axlauncher_host::run(IMAGES)
 }

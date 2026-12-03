@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn desktop_downloads_can_route_to_each_built_in_mirror() {
-    let network = DownloadOptions::from_settings(None).network().unwrap();
+    let network = DownloadOptions::from_snapshot(None).network().unwrap();
     for (official, expected) in [
         (
             "https://libraries.minecraft.net/test/artifact.jar",

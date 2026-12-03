@@ -11,11 +11,11 @@ use axlauncher_core::desktop::accounts::{
     LaunchAccountSettled, LauncherId, SignInCommit, for_root,
 };
 use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::desktop::{launching::Player, sources::fallen_proxy};
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::launch_accounts;
 use axlauncher_core::network_spi::ServiceHost;
-use axlauncher_core::state::SettingsData;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -74,7 +74,7 @@ impl AccountsPanel {
     pub(super) fn new(
         paths: Option<&DataDir>,
         offline_player: Entity<InputState>,
-        settings: Option<&SettingsData>,
+        settings: Option<&SettingsSnapshot>,
         events: DesktopEvents,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -157,7 +157,7 @@ impl AccountsPanel {
         }
     }
 
-    pub(super) fn configure_sign_in(&mut self, settings: Option<&SettingsData>) {
+    pub(super) fn configure_sign_in(&mut self, settings: Option<&SettingsSnapshot>) {
         self.proxy = fallen_proxy(settings);
         self.root_loaded = settings.is_some();
     }

@@ -31,6 +31,7 @@ fn routing_covers_every_known_module_and_falls_back_to_app() {
     assert_eq!(crate::known_log_module("unknown"), None);
     assert!(KNOWN_LOG_MODULES.contains(&"app"));
     assert_eq!(route_module("axlauncher_core::boot"), "app");
+    assert_eq!(route_module("axlauncher_host::run"), "app");
     assert_eq!(route_module("axlauncher_network::client"), "network");
     assert_eq!(route_module("axlauncher_storage::commit"), "storage");
     assert_eq!(route_module("axlauncher_state::settings"), "storage");
@@ -45,6 +46,11 @@ fn routing_covers_every_known_module_and_falls_back_to_app() {
     assert_eq!(
         route_module("axlauncher_instance_settings::heap"),
         "settings"
+    );
+    assert_eq!(route_module("axlauncher_content_index::index"), "content");
+    assert_eq!(
+        route_module("axlauncher_instance_content::identify"),
+        "content"
     );
     assert_eq!(route_module("axlauncher_modrinth::lookup"), "content");
     assert_eq!(route_module("axlauncher_worker::ipc"), "worker");

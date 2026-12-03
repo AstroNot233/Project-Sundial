@@ -8,7 +8,7 @@ order: -13
 
 This guide describes the application architecture and code patterns that have
 proved durable in GPUI Kit. It is written for both engineers and coding
-agents. Read [Design Guides](./design-guides.md) first: code structure should
+agents. Read [Design Guides](../../gpui-kit-design-guides/references/design-guides.md) first: code structure should
 preserve product intent, not replace it.
 
 This is a normative guide. **Must** marks lifecycle, correctness, or ecosystem
@@ -17,9 +17,6 @@ reason to depart from it. Current source and API docs remain authoritative for
 exact signatures.
 
 ## Architecture at a glance
-
-<img class="architecture-light" src="/application-layers-light.svg?v=20260822-16" alt="GPUI application architecture layers">
-<img class="architecture-dark" src="/application-layers-dark.svg?v=20260822-16" alt="GPUI application architecture layers">
 
 Dependencies point downward. Higher layers own domain meaning and orchestration;
 lower layers own reusable presentation or behavior. Do not make a reusable
@@ -802,7 +799,7 @@ must use current, compilable APIs and show stable IDs. Document defaults,
 platform limitations, focus behavior, callback ordering, and any requirement
 to call `notify`, `emit`, or a theme synchronization method.
 
-Follow the [interface-language rules](./design-guides.md#interface-language) for
+Follow the [interface-language rules](../../gpui-kit-design-guides/references/design-guides.md#interface-language) for
 labels, commands, confirmation dialogs, capitalization, and ellipses. Keep one
 canonical term for each domain object, command, and state.
 
@@ -907,5 +904,5 @@ Before opening a change for review, confirm that:
 - tests prove behavior at the appropriate layer;
 - formatting, Clippy, targeted tests, and relevant examples pass.
 
-See [Getting Started](./getting-started.md) for application setup and the
+See [the usage guide](./usage.md) for application setup and the
 component pages for current API details.

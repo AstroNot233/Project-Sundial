@@ -12,12 +12,13 @@ use std::rc::Rc;
 use std::thread::JoinHandle;
 
 use axlauncher_core::BRAND_NAME;
-use axlauncher_core::desktop::events::{
-    DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
+use axlauncher_core::desktop::bootstrap::StartupSnapshot;
+use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
+use axlauncher_core::desktop::settings::{
+    SETTINGS_SCHEMA_VERSION, SettingsOriginView, ThemeChoice,
 };
-use axlauncher_core::state::profile::{ProfileDiscovery, discover};
-use axlauncher_core::state::{SettingsData, SettingsOrigin, ThemeChoice, load_settings};
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::state::profile::ProfileDiscovery;
+use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOptions, kit, px, size};
 
@@ -31,7 +32,6 @@ mod i18n;
 mod installation_progress;
 mod installations;
 mod launches;
-mod logging;
 mod modpacks;
 mod panel;
 mod project_content;
@@ -48,13 +48,7 @@ const WINDOW_MIN_WIDTH: f32 = 720.;
 const WINDOW_MIN_HEIGHT: f32 = 560.;
 const APP_ID: &str = "com.axolotl.axlauncher";
 
-/// Settings and their origin for the selected data directory.
-pub(crate) struct Loaded {
-    pub(crate) paths: Option<DataDir>,
-    pub(crate) settings: Option<SettingsData>,
-    pub(crate) origin: Option<SettingsOrigin>,
-    pub(crate) notice: Option<String>,
-}
+pub(crate) use axlauncher_core::desktop::bootstrap::StartupState as Loaded;
 
 pub(crate) struct Startup {
     pub(crate) palette: Palette,
@@ -63,107 +57,45 @@ pub(crate) struct Startup {
     pub(crate) events: DesktopEvents,
 }
 
-pub use axlauncher_core::WorkerImages;
-pub use axlauncher_core::observability;
-
 impl Startup {
-    fn load_from(paths: std::io::Result<DataDir>, lifecycle: &mut DesktopLifecycle) -> Self {
-        let loaded = match paths {
-            Ok(paths) => load_paths(paths, |configured| observe_config(lifecycle, configured)),
-            Err(error) => {
-                observe_config(lifecycle, StageStatus::Failed);
-                Loaded {
-                    paths: None,
-                    settings: None,
-                    origin: None,
-                    notice: Some(error.to_string()),
-                }
-            }
-        };
-        let profiles = loaded
-            .paths
-            .as_ref()
-            .map_or_else(ProfileDiscovery::default, |paths| {
-                discover(paths.path(DataPath::Profiles))
-            });
-        let (storage, account) = match loaded.paths {
-            None => (StageStatus::Failed, StageStatus::Unavailable),
-            Some(_) if !profiles.issues.is_empty() => (StageStatus::Partial, StageStatus::Deferred),
-            Some(_) => (StageStatus::Ready, StageStatus::Deferred),
-        };
-        lifecycle.observe(Stage::Storage, storage);
-        lifecycle.observe(Stage::Identity, account);
-        lifecycle.observe(Stage::Accounts, account);
-        lifecycle.observe(Stage::ContentProviders, StageStatus::Deferred);
-        let palette = loaded
+    fn from_snapshot(snapshot: StartupSnapshot) -> Self {
+        let palette = snapshot
+            .state
             .settings
             .as_ref()
             .map(|settings| palette_for(settings.theme()))
             .unwrap_or(Palette::Dark);
         Self {
             palette,
-            loaded,
-            profiles,
-            events: lifecycle.events(),
+            loaded: snapshot.state,
+            profiles: snapshot.profiles,
+            events: snapshot.events,
         }
     }
 }
 
-fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {
-    lifecycle.observe(Stage::Config, status);
-    lifecycle.observe(Stage::Secrets, StageStatus::Deferred);
-}
-
-/// Opens the Axolotl Launcher window and runs the GPUI event loop.
+/// Opens the Axolotl Launcher window for an already-bootstrapped desktop.
 ///
-/// A platform shell calls this after ruling out worker mode.
-pub fn run(images: WorkerImages) -> Result<(), DesktopEventStartupError> {
-    let paths = DataDir::from_environment();
-    logging::initialize(&paths);
-    let result = run_with_paths(images, paths);
-    if let Err(error) = &result {
-        tracing::error!(error = %error, "launcher startup failed");
-    }
-    logging::shutdown();
-    result
-}
-
-/// Runs the packaged main-process logging path without opening a window.
-#[cfg(feature = "logging-smoke")]
-pub fn run_logging_smoke() -> std::process::ExitCode {
-    let paths = DataDir::from_environment();
-    logging::initialize(&paths);
-    tracing::info!(target: "axlauncher_core::smoke", "main file logging smoke started");
-    tracing::info!(
-        target: "axlauncher_frontend::smoke",
-        "desktop module split is active"
-    );
-    tracing::info!(target: "axlauncher_core::smoke", "main file logging smoke stopped");
-    let report = observability::shutdown();
-    if report.is_some_and(|report| !report.timed_out) {
-        std::process::ExitCode::SUCCESS
-    } else {
-        std::process::ExitCode::FAILURE
-    }
-}
-
-fn run_with_paths(
-    images: WorkerImages,
-    paths: std::io::Result<DataDir>,
-) -> Result<(), DesktopEventStartupError> {
-    images.configure();
-    let mut desktop = DesktopLifecycle::start()?;
-    let startup = Startup::load_from(paths, &mut desktop);
-    let lifecycle = Rc::new(RefCell::new(desktop));
+/// The host initializes logging, the event bus and the startup snapshot. This
+/// function owns GPUI state and window execution only.
+pub fn run(
+    snapshot: StartupSnapshot,
+    lifecycle: Rc<RefCell<DesktopLifecycle>>,
+    shutdown: Rc<Cell<Option<JoinHandle<()>>>>,
+    flush_logs: impl Fn() + 'static,
+) {
+    let startup = Startup::from_snapshot(snapshot);
+    let flush_logs: Rc<dyn Fn()> = Rc::new(flush_logs);
     let running = Rc::clone(&lifecycle);
-    let shutdown = Rc::new(Cell::new(None));
     let on_quit = Rc::clone(&shutdown);
+    let window_flush = Rc::clone(&flush_logs);
 
     kit::application()
         .with_assets(kit::assets::Assets)
         .run(move |cx| {
             let stopping = Rc::clone(&running);
-            cx.on_app_quit(move |cx| stop_workers(cx, &stopping, &on_quit))
+            let quit_flush = Rc::clone(&flush_logs);
+            cx.on_app_quit(move |cx| stop_workers(cx, &stopping, &on_quit, &quit_flush))
                 .detach();
             startup.palette.install(cx);
             i18n::set_language(
@@ -175,13 +107,8 @@ fn run_with_paths(
                     .unwrap_or_default(),
                 cx,
             );
-            open_main_window(cx, startup, &running);
+            open_main_window(cx, startup, &running, &window_flush);
         });
-    let reaper = shutdown
-        .take()
-        .or_else(|| lifecycle.borrow_mut().begin_shutdown());
-    finish_app_exit(reaper, logging::shutdown);
-    Ok(())
 }
 
 /// AppKit may exit without returning from the event loop. Hide the UI before its final wait.
@@ -189,6 +116,7 @@ fn stop_workers(
     cx: &kit::App,
     lifecycle: &RefCell<DesktopLifecycle>,
     shutdown: &Cell<Option<JoinHandle<()>>>,
+    flush_logs: &Rc<dyn Fn()>,
 ) -> impl Future<Output = ()> + use<> {
     let reaper = lifecycle.borrow_mut().begin_shutdown();
     let native_quit = if cfg!(target_os = "macos") {
@@ -200,15 +128,18 @@ fn stop_workers(
         }
         None
     };
+    let flush_logs = Rc::clone(flush_logs);
     async move {
         if let Some(reaper) = native_quit {
-            finish_app_exit(Some(reaper), logging::shutdown);
+            finish_app_exit(Some(reaper), || flush_logs());
         }
     }
 }
 
 fn wait_for_workers(reaper: JoinHandle<()>) {
-    reaper.join().expect("finish desktop shutdown");
+    if reaper.join().is_err() {
+        tracing::error!("desktop shutdown reaper panicked");
+    }
 }
 
 fn finish_app_exit(reaper: Option<JoinHandle<()>>, shutdown_logs: impl FnOnce()) {
@@ -219,7 +150,12 @@ fn finish_app_exit(reaper: Option<JoinHandle<()>>, shutdown_logs: impl FnOnce())
     shutdown_logs();
 }
 
-fn open_main_window(cx: &mut kit::App, startup: Startup, lifecycle: &RefCell<DesktopLifecycle>) {
+fn open_main_window(
+    cx: &mut kit::App,
+    startup: Startup,
+    lifecycle: &RefCell<DesktopLifecycle>,
+    flush_logs: &Rc<dyn Fn()>,
+) {
     let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
 
     let window = kit::open_window(
@@ -245,7 +181,7 @@ fn open_main_window(cx: &mut kit::App, startup: Startup, lifecycle: &RefCell<Des
         lifecycle.observe(Stage::Ready, StageStatus::Failed);
         if let Some(reaper) = lifecycle.begin_shutdown() {
             tracing::error!("failed to open the Axolotl Launcher window");
-            finish_app_exit(Some(reaper), logging::shutdown);
+            finish_app_exit(Some(reaper), || flush_logs());
         }
     }
     window.expect("failed to open the Axolotl Launcher window");
@@ -253,28 +189,7 @@ fn open_main_window(cx: &mut kit::App, startup: Startup, lifecycle: &RefCell<Des
 
 /// Reads settings before the view adopts the selected directories.
 pub(crate) fn load_at(paths: DataDir) -> Loaded {
-    load_paths(paths, |_| ())
-}
-
-fn load_paths(paths: DataDir, configured: impl FnOnce(StageStatus)) -> Loaded {
-    let (settings, origin, notice) = match load_settings(paths.path(DataPath::Root)) {
-        Ok(loaded) => (Some(loaded.data), Some(loaded.origin), None),
-        Err(error) => (None, None, Some(error.to_string())),
-    };
-    configured(match &origin {
-        None => StageStatus::Failed,
-        Some(SettingsOrigin::Quarantined { .. } | SettingsOrigin::ReadOnlyOtherSchema { .. }) => {
-            StageStatus::Partial
-        }
-        Some(SettingsOrigin::Created | SettingsOrigin::Stored) => StageStatus::Ready,
-    });
-
-    Loaded {
-        paths: Some(paths),
-        settings,
-        origin,
-        notice,
-    }
+    axlauncher_core::desktop::bootstrap::load_startup(paths)
 }
 
 pub(crate) fn palette_for(theme: ThemeChoice) -> Palette {
@@ -285,36 +200,33 @@ pub(crate) fn palette_for(theme: ThemeChoice) -> Palette {
 }
 
 /// Text for the one settings outcome a user needs to know about at startup.
-pub(crate) fn settings_notice(origin: &SettingsOrigin, cx: &kit::App) -> Option<String> {
+pub(crate) fn settings_notice(origin: &SettingsOriginView, cx: &kit::App) -> Option<String> {
     match origin {
-        SettingsOrigin::Created | SettingsOrigin::Stored => None,
-        SettingsOrigin::Quarantined { path } => Some(i18n::interpolate(
+        SettingsOriginView::Created | SettingsOriginView::Stored => None,
+        SettingsOriginView::Quarantined { path } => Some(i18n::interpolate(
             tr(cx, "settings.notice.quarantined"),
             &[("path", &path.display().to_string())],
         )),
-        SettingsOrigin::ReadOnlyOtherSchema { found } => Some(i18n::interpolate(
+        SettingsOriginView::ReadOnlyOtherSchema { found } => Some(i18n::interpolate(
             tr(cx, "settings.notice.read-only"),
             &[
                 ("found", &found.to_string()),
-                (
-                    "supported",
-                    &axlauncher_core::state::SETTINGS_SCHEMA_VERSION.to_string(),
-                ),
+                ("supported", &SETTINGS_SCHEMA_VERSION.to_string()),
             ],
         )),
     }
 }
 
 /// A short description of where the loaded settings came from.
-pub(crate) fn describe_origin(origin: &SettingsOrigin, cx: &kit::App) -> String {
+pub(crate) fn describe_origin(origin: &SettingsOriginView, cx: &kit::App) -> String {
     match origin {
-        SettingsOrigin::Created => tr(cx, "settings.origin.created").to_string(),
-        SettingsOrigin::Stored => tr(cx, "settings.origin.stored").to_string(),
-        SettingsOrigin::Quarantined { path } => i18n::interpolate(
+        SettingsOriginView::Created => tr(cx, "settings.origin.created").to_string(),
+        SettingsOriginView::Stored => tr(cx, "settings.origin.stored").to_string(),
+        SettingsOriginView::Quarantined { path } => i18n::interpolate(
             tr(cx, "settings.origin.quarantined"),
             &[("path", &path.display().to_string())],
         ),
-        SettingsOrigin::ReadOnlyOtherSchema { found } => i18n::interpolate(
+        SettingsOriginView::ReadOnlyOtherSchema { found } => i18n::interpolate(
             tr(cx, "settings.origin.read-only"),
             &[("schema", &found.to_string())],
         ),
