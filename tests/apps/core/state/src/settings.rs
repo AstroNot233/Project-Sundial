@@ -308,8 +308,8 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
             data.apply_change(SettingsChange::Theme(ThemeChoice::Dark));
         })
         .unwrap();
-        assert_eq!(saved.theme, ThemeChoice::Dark);
-        assert_eq!(saved.default_game_language, "ja_jp");
+        assert_eq!(saved.data.theme, ThemeChoice::Dark);
+        assert_eq!(saved.data.default_game_language, "ja_jp");
         let document: Value = serde_json::from_slice(
             &fs::read(Document::Settings.path(root)).expect("read settings"),
         )
@@ -323,7 +323,7 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
             data.set_launcher_language(LauncherLanguage::English);
         })
         .unwrap();
-        assert_eq!(saved.launcher_language(), LauncherLanguage::English);
+        assert_eq!(saved.data.launcher_language(), LauncherLanguage::English);
         let document: Value = serde_json::from_slice(
             &fs::read(Document::Settings.path(root)).expect("read settings"),
         )

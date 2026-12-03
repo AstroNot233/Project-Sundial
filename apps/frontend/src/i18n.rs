@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use axlauncher_core::state::LauncherLanguage;
+use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_ui::{App, kit::Global, set_component_locale};
 use rust_embed::RustEmbed;
 

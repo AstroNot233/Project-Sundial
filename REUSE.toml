@@ -104,7 +104,7 @@ path = [
   "apps/core/spi/src/curseforge.rs",
   "apps/core/spi/src/modrinth.rs",
   "apps/core/spi/src/modrinth/**",
-  "apps/core/src/desktop/curseforge.rs",
+  "apps/core/src/desktop/content_catalog/desktop_service.rs",
   "apps/core/src/secrets.rs",
   "tests/apps/content_catalog/**",
   "tests/apps/core/spi/src/modrinth.rs",

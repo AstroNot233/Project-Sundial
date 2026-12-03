@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+//! Desktop project-image request tests.
+
 use std::{
     future::{Future as _, pending},
     io::{BufRead as _, BufReader, Read as _, Write as _},

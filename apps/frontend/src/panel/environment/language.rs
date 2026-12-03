@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::state::{LauncherLanguage, SettingsData, SettingsOrigin, update_settings};
-use axlauncher_core::storage::DataPath;
+use axlauncher_core::desktop::settings::{LauncherLanguage, SettingsSnapshot};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, Context, Entity, IndexPath, IntoElement, Label, Select, SelectEvent, SelectItem,
@@ -87,12 +86,10 @@ impl RootView {
         if self.settings_readonly() || language(cx) == selected {
             return;
         }
-        let Some(paths) = self.paths.as_ref() else {
+        let Some(service) = self.settings_service.clone() else {
             return;
         };
-        match update_settings(paths.path(DataPath::Root), |data| {
-            data.set_launcher_language(selected)
-        }) {
+        match service.set_launcher_language(selected) {
             Ok(saved) => self.apply_language_save(saved, window, cx),
             Err(error) => {
                 self.apply_launcher_language(language(cx), window, cx);
@@ -107,7 +104,7 @@ impl RootView {
 
     fn apply_language_save(
         &mut self,
-        saved: SettingsData,
+        saved: SettingsSnapshot,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -125,13 +122,12 @@ impl RootView {
             palette_for(self.theme).apply(cx);
         }
         if previous.memory() != saved.memory()
-            || previous.use_fallen_proxy() != saved.use_fallen_proxy()
+            || previous.service_sources().fallen_proxy() != saved.service_sources().fallen_proxy()
         {
             self.invalidate_inspection();
         }
         let selected = saved.launcher_language();
         self.set_settings(Some(saved), cx);
-        self.origin = Some(SettingsOrigin::Stored);
         self.environment_feedback.clear();
         self.apply_launcher_language(selected, window, cx);
         self.reload_sources(window, cx);

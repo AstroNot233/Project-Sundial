@@ -5,10 +5,10 @@
 
 use axlauncher_network::{MirrorHosts, MirrorPreference, MirrorSettings, ReqwestNetwork};
 use axlauncher_network_spi::{Network, ServiceHost};
-use axlauncher_state::{DownloadSource, SettingsData, SourcePreference};
 use axlauncher_storage::DataDir;
 
 use super::downloads::{DownloadRoute, Downloads};
+use super::settings::{DownloadSource, SettingsSnapshot, SourcePreference};
 
 #[derive(Clone)]
 pub struct DownloadOptions {
@@ -17,7 +17,7 @@ pub struct DownloadOptions {
 }
 
 impl DownloadOptions {
-    pub fn from_settings(settings: Option<&SettingsData>) -> Self {
+    pub fn from_snapshot(settings: Option<&SettingsSnapshot>) -> Self {
         let mut mirrors = MirrorSettings {
             hosts: MirrorHosts {
                 bmclapi: Some(service_host("bmclapi2.bangbang93.com")),
@@ -27,13 +27,13 @@ impl DownloadOptions {
             ..MirrorSettings::default()
         };
         let concurrency = settings.map_or(0, |settings| {
+            let sources = settings.service_sources();
             mirrors.metadata =
-                mirror_preference(settings.download_source(DownloadSource::MinecraftMetadata));
-            mirrors.files =
-                mirror_preference(settings.download_source(DownloadSource::MinecraftFiles));
+                mirror_preference(sources.preference(DownloadSource::MinecraftMetadata));
+            mirrors.files = mirror_preference(sources.preference(DownloadSource::MinecraftFiles));
             mirrors.maven_central =
-                mirror_preference(settings.download_source(DownloadSource::MavenCentral));
-            settings.max_concurrent_downloads as usize
+                mirror_preference(sources.preference(DownloadSource::MavenCentral));
+            settings.max_concurrent_downloads() as usize
         });
         Self {
             concurrency,
@@ -60,9 +60,9 @@ impl DownloadOptions {
 }
 
 /// The configured third-party sign-in proxy, or a direct connection.
-pub fn fallen_proxy(settings: Option<&SettingsData>) -> Option<ServiceHost> {
+pub fn fallen_proxy(settings: Option<&SettingsSnapshot>) -> Option<ServiceHost> {
     settings
-        .filter(|settings| settings.use_fallen_proxy())
+        .filter(|settings| settings.service_sources().fallen_proxy())
         .map(|_| service_host("msp.fallenbreath.me"))
 }
 

@@ -64,6 +64,8 @@ pub(super) struct RootEvents {
     scope: RootScope,
     instance_commit: Mutex<()>,
     instance_revision: AtomicU64,
+    settings_commit: Mutex<()>,
+    settings_revision: AtomicU64,
     account_commit: Arc<AsyncMutex<()>>,
 }
 
@@ -84,6 +86,16 @@ impl RootEvents {
 
     pub(super) fn next_instance_revision(&self) -> u64 {
         self.instance_revision.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub(super) fn order_settings_commits(&self) -> MutexGuard<'_, ()> {
+        self.settings_commit
+            .lock()
+            .expect("desktop settings commits")
+    }
+
+    pub(super) fn next_settings_revision(&self) -> u64 {
+        self.settings_revision.fetch_add(1, Ordering::AcqRel) + 1
     }
 }
 
@@ -146,6 +158,8 @@ impl DesktopEvents {
                 scope: RootScope(Uuid::new_v4()),
                 instance_commit: Mutex::new(()),
                 instance_revision: AtomicU64::new(0),
+                settings_commit: Mutex::new(()),
+                settings_revision: AtomicU64::new(0),
                 account_commit: Arc::default(),
             })
         }))

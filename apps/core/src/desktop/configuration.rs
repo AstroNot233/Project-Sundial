@@ -1,0 +1,204 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The read-only settings configuration shared by startup and the settings service.
+
+use std::path::{Path, PathBuf};
+
+use axlauncher_domain::memory::MemoryAllocation;
+use axlauncher_state::{
+    self as state, DownloadSource, LauncherLanguage, SettingsData, SettingsError, SettingsOrigin,
+    SourcePreference, ThemeChoice,
+};
+use axlauncher_storage::{DataDir, DataPath, Document};
+
+/// Where the loaded settings came from, without the owner's private types.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SettingsOriginView {
+    Created,
+    #[default]
+    Stored,
+    Quarantined {
+        path: PathBuf,
+    },
+    ReadOnlyOtherSchema {
+        found: u32,
+    },
+}
+
+impl SettingsOriginView {
+    pub const fn is_read_only(&self) -> bool {
+        matches!(self, Self::ReadOnlyOtherSchema { .. })
+    }
+}
+
+impl From<SettingsOrigin> for SettingsOriginView {
+    fn from(origin: SettingsOrigin) -> Self {
+        match origin {
+            SettingsOrigin::Created => Self::Created,
+            SettingsOrigin::Stored => Self::Stored,
+            SettingsOrigin::Quarantined { path } => Self::Quarantined { path },
+            SettingsOrigin::ReadOnlyOtherSchema { found } => Self::ReadOnlyOtherSchema { found },
+        }
+    }
+}
+
+/// The three download categories and the account proxy preference.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServiceSourceOptions {
+    metadata: SourcePreference,
+    files: SourcePreference,
+    maven_central: SourcePreference,
+    fallen_proxy: bool,
+}
+
+impl ServiceSourceOptions {
+    pub const fn preference(&self, source: DownloadSource) -> SourcePreference {
+        match source {
+            DownloadSource::MinecraftMetadata => self.metadata,
+            DownloadSource::MinecraftFiles => self.files,
+            DownloadSource::MavenCentral => self.maven_central,
+        }
+    }
+
+    pub const fn fallen_proxy(&self) -> bool {
+        self.fallen_proxy
+    }
+}
+
+/// The resolved launcher paths shown by the settings environment panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataDirectorySummary {
+    root: PathBuf,
+    profiles: PathBuf,
+    game_root: PathBuf,
+    versions: PathBuf,
+    libraries: PathBuf,
+    assets: PathBuf,
+    settings_file: PathBuf,
+}
+
+impl DataDirectorySummary {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn profiles(&self) -> &Path {
+        &self.profiles
+    }
+
+    pub fn game_root(&self) -> &Path {
+        &self.game_root
+    }
+
+    pub fn versions(&self) -> &Path {
+        &self.versions
+    }
+
+    pub fn libraries(&self) -> &Path {
+        &self.libraries
+    }
+
+    pub fn assets(&self) -> &Path {
+        &self.assets
+    }
+
+    pub fn settings_file(&self) -> &Path {
+        &self.settings_file
+    }
+}
+
+/// A read-only projection of the persisted settings document.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SettingsSnapshot {
+    data: SettingsData,
+    origin: SettingsOriginView,
+}
+
+impl SettingsSnapshot {
+    pub fn theme(&self) -> ThemeChoice {
+        self.data.theme()
+    }
+
+    pub fn launcher_language(&self) -> LauncherLanguage {
+        self.data.launcher_language()
+    }
+
+    pub fn default_game_language(&self) -> &str {
+        self.data.default_game_language()
+    }
+
+    pub fn memory(&self) -> MemoryAllocation {
+        self.data.memory()
+    }
+
+    pub fn max_concurrent_downloads(&self) -> u32 {
+        self.data.max_concurrent_downloads()
+    }
+
+    pub fn download_source(&self, source: DownloadSource) -> SourcePreference {
+        self.data.download_source(source)
+    }
+
+    pub fn service_sources(&self) -> ServiceSourceOptions {
+        ServiceSourceOptions {
+            metadata: self.download_source(DownloadSource::MinecraftMetadata),
+            files: self.download_source(DownloadSource::MinecraftFiles),
+            maven_central: self.download_source(DownloadSource::MavenCentral),
+            fallen_proxy: self.data.use_fallen_proxy(),
+        }
+    }
+
+    pub fn origin(&self) -> &SettingsOriginView {
+        &self.origin
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.origin.is_read_only()
+    }
+
+    /// Reflects a memory edit that the instance settings service already committed.
+    pub fn replace_memory_if_current(
+        &mut self,
+        expected: MemoryAllocation,
+        memory: MemoryAllocation,
+    ) -> bool {
+        if !self.data.replace_memory_if_current(expected, memory) {
+            return false;
+        }
+        self.origin = SettingsOriginView::Stored;
+        true
+    }
+
+    pub(crate) fn from_state(data: SettingsData, origin: SettingsOrigin) -> Self {
+        Self {
+            data,
+            origin: origin.into(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn data_mut(&mut self) -> &mut SettingsData {
+        &mut self.data
+    }
+}
+
+/// Reads the settings document for a data directory.
+pub fn load(data: &DataDir) -> Result<SettingsSnapshot, SettingsError> {
+    let loaded = state::load_settings(data.path(DataPath::Root))?;
+    Ok(SettingsSnapshot::from_state(loaded.data, loaded.origin))
+}
+
+/// Resolves the paths the settings environment panel displays.
+pub(crate) fn summarize(data: &DataDir) -> DataDirectorySummary {
+    let game = data.game();
+    DataDirectorySummary {
+        root: data.path(DataPath::Root).to_owned(),
+        profiles: data.path(DataPath::Profiles).to_owned(),
+        game_root: game.root().to_owned(),
+        versions: game.versions().to_owned(),
+        libraries: game.libraries().to_owned(),
+        assets: game.assets().to_owned(),
+        settings_file: Document::Settings.path(data.path(DataPath::Root)),
+    }
+}

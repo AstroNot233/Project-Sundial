@@ -56,7 +56,7 @@ fn desktop_does_not_fall_back_to_in_process_installation() {
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let request =
-        InstallRequest::new(&data, target, DownloadOptions::from_settings(None), &events).unwrap();
+        InstallRequest::new(&data, target, DownloadOptions::from_snapshot(None), &events).unwrap();
     let (sent, received) = mpsc::channel();
     let _terminal = events
         .register_event(

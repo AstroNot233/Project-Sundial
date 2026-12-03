@@ -314,7 +314,7 @@ fn production_crates_do_not_link_worker_implementations() {
 }
 
 #[test]
-fn desktop_profile_writes_enter_through_the_observing_core_services() {
+fn desktop_writes_enter_through_the_observing_core_services() {
     let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
     verify_desktop_event_paths(&frontend, &frontend);
 }
@@ -332,7 +332,7 @@ fn verify_desktop_event_paths(root: &Path, directory: &Path) {
 }
 
 fn verify_desktop_source(root: &Path, path: &Path) {
-    const DIRECT_PATHS: [&str; 25] = [
+    const DIRECT_PATHS: [&str; 28] = [
         "profile::create",
         "StagedProfile",
         "delete_folder",
@@ -358,6 +358,9 @@ fn verify_desktop_source(root: &Path, path: &Path) {
         "publish_reserved",
         "subscribe_lossy",
         "AccountCommitted",
+        "update_settings",
+        "load_settings",
+        "SettingsData",
     ];
     let source = fs::read_to_string(path).unwrap();
     for bypass in DIRECT_PATHS {

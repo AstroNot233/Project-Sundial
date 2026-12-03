@@ -165,9 +165,9 @@ impl RootView {
             )
             .when_some(
                 self.notice.clone().or_else(|| {
-                    self.origin
+                    self.settings
                         .as_ref()
-                        .and_then(|origin| crate::settings_notice(origin, cx))
+                        .and_then(|settings| crate::settings_notice(settings.origin(), cx))
                 }),
                 |header, notice| {
                     header.child(

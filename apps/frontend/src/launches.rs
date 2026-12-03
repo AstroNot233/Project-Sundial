@@ -10,13 +10,13 @@ use crate::i18n::text;
 
 use std::path::PathBuf;
 
+use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_core::desktop::{
     events::DesktopEvents,
     launching::{LaunchEvent, LaunchJob, LaunchTerminal, Player},
     sources::DownloadOptions,
 };
 use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
-use axlauncher_core::state::LauncherLanguage;
 use axlauncher_ui::AppContext;
 use tokio::sync::mpsc;
 

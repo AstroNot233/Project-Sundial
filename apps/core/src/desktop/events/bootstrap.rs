@@ -7,10 +7,10 @@ use std::io;
 
 use axlauncher_observability::ShutdownReport;
 use axlauncher_state::profile::{ProfileDiscovery, discover};
-use axlauncher_state::{SettingsData, SettingsOrigin, load_settings};
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::{DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus};
+use crate::desktop::configuration::{SettingsOriginView, SettingsSnapshot, load};
 
 /// The resolved launcher data directory passed through the bootstrap boundary.
 pub type DataDirectory = DataDir;
@@ -18,8 +18,7 @@ pub type DataDirectory = DataDir;
 /// Settings, paths and the event context resolved before the window opens.
 pub struct StartupState {
     pub paths: Option<DataDir>,
-    pub settings: Option<SettingsData>,
-    pub origin: Option<SettingsOrigin>,
+    pub settings: Option<SettingsSnapshot>,
     pub notice: Option<String>,
 }
 
@@ -80,14 +79,13 @@ fn finish_logging(report: Option<ShutdownReport>, require_sink: bool) -> bool {
 
 /// Reads settings for a selected data root without observing lifecycle stages.
 pub fn load_startup(paths: DataDir) -> StartupState {
-    let (settings, origin, notice) = match load_settings(paths.path(DataPath::Root)) {
-        Ok(loaded) => (Some(loaded.data), Some(loaded.origin), None),
-        Err(error) => (None, None, Some(error.to_string())),
+    let (settings, notice) = match load(&paths) {
+        Ok(loaded) => (Some(loaded), None),
+        Err(error) => (None, Some(error.to_string())),
     };
     StartupState {
         paths: Some(paths),
         settings,
-        origin,
         notice,
     }
 }
@@ -105,7 +103,10 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
     let state = match paths {
         Ok(paths) => {
             let state = load_startup(paths);
-            observe_config(lifecycle, settings_status(state.origin.as_ref()));
+            observe_config(
+                lifecycle,
+                settings_status(state.settings.as_ref().map(SettingsSnapshot::origin)),
+            );
             state
         }
         Err(error) => {
@@ -113,7 +114,6 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
             StartupState {
                 paths: None,
                 settings: None,
-                origin: None,
                 notice: Some(error.to_string()),
             }
         }
@@ -145,13 +145,13 @@ fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {
     lifecycle.observe(Stage::Secrets, StageStatus::Deferred);
 }
 
-fn settings_status(origin: Option<&SettingsOrigin>) -> StageStatus {
+fn settings_status(origin: Option<&SettingsOriginView>) -> StageStatus {
     match origin {
         None => StageStatus::Failed,
-        Some(SettingsOrigin::Quarantined { .. } | SettingsOrigin::ReadOnlyOtherSchema { .. }) => {
-            StageStatus::Partial
-        }
-        Some(SettingsOrigin::Created | SettingsOrigin::Stored) => StageStatus::Ready,
+        Some(
+            SettingsOriginView::Quarantined { .. } | SettingsOriginView::ReadOnlyOtherSchema { .. },
+        ) => StageStatus::Partial,
+        Some(SettingsOriginView::Created | SettingsOriginView::Stored) => StageStatus::Ready,
     }
 }
 
