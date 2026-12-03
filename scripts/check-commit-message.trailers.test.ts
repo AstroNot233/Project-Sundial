@@ -467,11 +467,12 @@ void test("keeps the DCO job's bot exemptions and the trailer job independent", 
   assert.ok(dcoSteps.some(({ env }) => env?.BOT_EVENT?.includes("github.event.sender.type == 'Bot'")));
 
   const trailerSteps = parsed.jobs.trailers.steps ?? [];
-  assert.ok(trailerSteps.some(({ run }) => run?.includes("--supports co-author-range")));
+  assert.ok(trailerSteps.every(({ run }) => !run?.includes("--supports co-author-range")));
   assert.ok(trailerSteps.every(({ env }) => env?.BOT_EVENT === undefined));
   for (const event of ["pull_request", "push"] as const) {
     const step = markerStep(event);
     assert.match(step.run, /--co-author-range/);
+    assert.doesNotMatch(step.if ?? "", /steps\.checker/);
   }
 
   const prepare = dcoSteps.find(({ name }) => name === "Prepare the pinned commit checker");

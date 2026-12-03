@@ -382,6 +382,7 @@ are deliberately absent so people with similar names or addresses still pass.
 
 Both CI jobs run `scripts/check-commit-message.ts` from the `CHECKER_BLOB` pin
 in [`ci.yml`](.github/workflows/ci.yml), not from the pull request checkout.
+The pin currently points at the checker merged with the co-author gate.
 Do not update that pin in the same pull request that changes the checker:
 doing so would execute pull-request-controlled code. Merge the checker change
 first, then update the pin from `main` in a separate trusted commit:
@@ -392,10 +393,9 @@ git pull --ff-only
 git hash-object scripts/check-commit-message.ts
 ```
 
-Put that hash in `CHECKER_BLOB` and commit the workflow change. Until the pin
-advances, the `Commit trailer identities` job warns that the pinned checker
-predates the gate and skips enforcement; the script tests still exercise the
-new checker directly.
+Put that hash in `CHECKER_BLOB` and commit the workflow change. The pinned
+checker must support `--co-author-range`; an unsupported pin fails the
+`Commit trailer identities` job instead of skipping enforcement.
 
 On your pull request branch, run `git commit --amend -s` if only the latest
 commit needs a sign-off. If several commits or an earlier commit need one,

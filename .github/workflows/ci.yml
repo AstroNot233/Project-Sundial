@@ -20,9 +20,11 @@ env:
   # Pin the checker independently of the pull request checkout. Never update
   # this hash in the same pull request that changes the checker: that would run
   # pull-request-controlled code. Merge the checker change first, then update
-  # this pin from main in a separate trusted commit:
+  # this pin from main in a separate trusted commit. The pinned checker must
+  # support --co-author-range; an unsupported pin fails the job instead of
+  # skipping enforcement.
   #   git hash-object scripts/check-commit-message.ts
-  CHECKER_BLOB: 5fc5851b440c04fdaf54d36a0130cda490d0c920
+  CHECKER_BLOB: 6cd3fecd397c0a882e95ecff2e94d49b364a1865
 
 jobs:
   repository:
@@ -113,26 +115,15 @@ jobs:
         with:
           node-version-file: package.json
 
-      - name: Check the pinned checker capability
-        id: checker
-        shell: bash
-        run: |
-          if node "$RUNNER_TEMP/check-commit-message.mts" --supports co-author-range >/dev/null 2>&1; then
-            echo "supported=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "supported=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::The pinned checker predates the co-author identity gate. Merge the checker change, then update CHECKER_BLOB from main in a separate trusted commit to activate it."
-          fi
-
       - name: Check pull request co-authors
-        if: steps.checker.outputs.supported == 'true' && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         shell: bash
         run: |
           base="$(git merge-base origin/main HEAD)"
           node "$RUNNER_TEMP/check-commit-message.mts" --co-author-range "$base" HEAD
 
       - name: Check pushed co-authors
-        if: steps.checker.outputs.supported == 'true' && github.event_name == 'push'
+        if: github.event_name == 'push'
         shell: bash
         env:
           BEFORE: ${{ github.event.before }}
