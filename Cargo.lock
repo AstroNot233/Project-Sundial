@@ -678,6 +678,7 @@ dependencies = [
  "axlauncher_content_catalog",
  "axlauncher_content_index",
  "axlauncher_domain",
+ "axlauncher_download_engine",
  "axlauncher_download_spi",
  "axlauncher_event",
  "axlauncher_install",
@@ -759,7 +760,6 @@ dependencies = [
  "axlauncher_content_render",
  "axlauncher_core",
  "axlauncher_download_engine",
- "axlauncher_modpack",
  "axlauncher_ui",
  "futures",
  "gpui-pre",
@@ -769,7 +769,6 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "zip",
 ]
 
 [[package]]

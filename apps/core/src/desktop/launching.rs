@@ -44,6 +44,9 @@ pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, La
 
 pub const DEFAULT_GAME_LANGUAGE: &str = "en_us";
 
+mod catalog;
+pub use catalog::{loader_versions, minecraft_versions, supported_loaders};
+
 pub enum Player {
     Offline(Session),
     Saved {

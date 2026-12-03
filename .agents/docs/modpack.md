@@ -307,9 +307,10 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
 
 - The registered readers expose one `Pack` preview with a source tag and
   reader-owned optional item IDs. The selected items produce one `InstallPlan`
-  for the modpack service to execute. The plan carries game requirements, downloads,
-  bundled files, and a redirect policy. The frontend uses the source tag for
-  presentation. Modrinth, CurseForge, and MultiMC have registered readers.
+  for `core::desktop::modpacks` to execute. The plan carries game requirements,
+  downloads, bundled files, and a redirect policy. Core maps the preview to
+  facade views; the frontend never links the parsing crate. Modrinth,
+  CurseForge, and MultiMC have registered readers.
   CurseForge planning resolves the selected file pins through its API. The
   import preview enables official CDN URL derivation by default for files
   whose metadata omits a direct URL. When automatic acquisition is unavailable
@@ -320,14 +321,14 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
   Vanilla Minecraft loads data packs from a world or through the new-world
   Data Packs screen. [CurseForge data pack guide][cf-datapacks]
   [Plugin entry point](../../apps/plugins/modpack/src/lib.rs)
-- The modpack service prepares pack files and the game concurrently after
+- The desktop modpack service prepares pack files and the game concurrently after
   planning. The pack batch writes to private staging, and the game installer
   holds the existing shared game-root lock. Each batch applies the configured
   file concurrency independently and uses the shared download engine. The
   service publishes after both branches succeed. Import and Download debug
   display the same task progress. Download debug samples the engine's global
   transfer statistics while an import is running.
-  [Modpack service](../../apps/frontend/src/modpacks/service.rs) ·
+  [Desktop modpack service](../../apps/core/src/desktop/modpacks.rs) ·
   [Download debug](../../apps/frontend/src/panel/download_debug.rs)
 - Keep Modrinth, CurseForge, and MultiMC exports as distribution inputs to a
   new profile. MultiMC exports contribute bundled files and game requirements

@@ -10,10 +10,6 @@ description = "Axolotl Launcher domain logic (UI-independent)"
 repository.workspace = true
 license.workspace = true
 
-# cargo-shear does not find these dependencies in the mirrored tests/ tree.
-[package.metadata.cargo-shear]
-ignored = ["axlauncher_modpack", "tempfile", "zip"]
-
 [dependencies]
 axlauncher_content_catalog = { workspace = true }
 axlauncher_content_index = { workspace = true }
@@ -26,6 +22,7 @@ axlauncher_launch = { workspace = true }
 axlauncher_loader = { workspace = true }
 axlauncher_mc_version = { workspace = true }
 axlauncher_mod_metadata = { workspace = true }
+axlauncher_modpack = { workspace = true }
 axlauncher_network = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 axlauncher_observability = { workspace = true }
@@ -42,7 +39,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-axlauncher_modpack = { workspace = true }
+axlauncher_download_engine = { workspace = true }
 tempfile = { workspace = true }
 zip = { workspace = true }
 

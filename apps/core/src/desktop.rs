@@ -6,7 +6,6 @@
 use std::future::Future;
 
 pub mod accounts;
-pub mod catalog;
 pub mod configuration;
 pub mod content_catalog;
 pub use content_catalog::desktop_service as curseforge;
@@ -16,12 +15,20 @@ pub mod instance_settings;
 pub mod instances;
 pub mod java;
 pub mod launching;
+pub mod modpacks;
 pub use content_catalog::images as project_images;
 pub mod settings;
-pub mod sources;
 
 pub use events::bootstrap;
 pub use events::content;
+
+pub mod catalog {
+    pub use super::launching::{loader_versions, minecraft_versions, supported_loaders};
+}
+
+pub mod sources {
+    pub use super::settings::{DownloadOptions, fallen_proxy};
+}
 
 pub mod downloads {
     use axlauncher_download_spi::PackOrigins;

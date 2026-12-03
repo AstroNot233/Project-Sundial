@@ -119,14 +119,13 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_storage" => {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }
-        "axlauncher_core" => core_system(dependency, target_dir),
+        "axlauncher_core" => {
+            dependency == "axlauncher_modpack" || core_system(dependency, target_dir)
+        }
         "axlauncher_content_render" => dependency == "axlauncher_ui",
         "axlauncher_frontend" => matches!(
             dependency,
-            "axlauncher_ui"
-                | "axlauncher_core"
-                | "axlauncher_content_render"
-                | "axlauncher_modpack"
+            "axlauncher_ui" | "axlauncher_core" | "axlauncher_content_render"
         ),
         "axlauncher_modpack" => provider_contract(dependency),
         "axlauncher_mmc_convert" => matches!(
@@ -258,6 +257,23 @@ fn production_dependencies_respect_crate_boundaries() {
             );
         }
     }
+}
+
+#[test]
+fn the_frontend_does_not_link_modpack_acquisition() {
+    let workspace = workspace();
+    let frontend = workspace
+        .packages
+        .iter()
+        .find(|package| package.name == "axlauncher_frontend")
+        .expect("frontend package");
+    assert!(
+        frontend
+            .dependencies
+            .iter()
+            .all(|dependency| dependency.name != "axlauncher_modpack"),
+        "axlauncher_frontend -> axlauncher_modpack must go through axlauncher_core"
+    );
 }
 
 #[test]
