@@ -6,7 +6,6 @@
 use std::future::Future;
 
 pub mod accounts;
-pub mod configuration;
 pub mod content_catalog;
 pub use content_catalog::desktop_service as curseforge;
 pub mod events;
@@ -19,8 +18,8 @@ pub mod modpacks;
 pub use content_catalog::images as project_images;
 pub mod settings;
 
-pub use events::bootstrap;
 pub use events::content;
+pub use settings::bootstrap;
 
 pub mod downloads {
     use axlauncher_download_spi::PackOrigins;

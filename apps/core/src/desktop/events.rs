@@ -18,6 +18,7 @@ use axlauncher_event::{
     ScopedRegistration, TraceRecord,
 };
 use axlauncher_observability::{HookRegistry, Metrics};
+use axlauncher_scheduler_backend::{BackendScheduler, Limits};
 use tokio::{
     runtime::Handle,
     sync::{Mutex as AsyncMutex, OwnedMutexGuard},
@@ -25,12 +26,13 @@ use tokio::{
 use uuid::Uuid;
 
 use self::content::{ContentTasks, DesktopContent, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
+use self::pipeline::command_pipeline;
 use axlauncher_storage::DataDir;
 
-pub mod bootstrap;
 pub mod content;
 mod lifecycle;
 mod observability;
+mod pipeline;
 mod workers;
 
 pub use lifecycle::{
@@ -48,6 +50,7 @@ pub struct DesktopEvents {
     roots: Arc<Mutex<HashMap<PathBuf, Arc<RootEvents>>>>,
     content: Arc<ContentTasks>,
     instrumentation: Arc<Instrumentation>,
+    commands: BackendScheduler,
 }
 
 /// Opaque identity of a managed root for the lifetime of a desktop session.
@@ -64,7 +67,6 @@ pub(super) struct RootEvents {
     scope: RootScope,
     instance_commit: Mutex<()>,
     instance_revision: AtomicU64,
-    settings_commit: Mutex<()>,
     settings_revision: AtomicU64,
     account_commit: Arc<AsyncMutex<()>>,
 }
@@ -86,12 +88,6 @@ impl RootEvents {
 
     pub(super) fn next_instance_revision(&self) -> u64 {
         self.instance_revision.fetch_add(1, Ordering::AcqRel) + 1
-    }
-
-    pub(super) fn order_settings_commits(&self) -> MutexGuard<'_, ()> {
-        self.settings_commit
-            .lock()
-            .expect("desktop settings commits")
     }
 
     pub(super) fn next_settings_revision(&self) -> u64 {
@@ -118,12 +114,34 @@ impl DesktopEvents {
         instrumentation: Arc<Instrumentation>,
     ) -> Self {
         Self {
+            commands: BackendScheduler::new(runtime.clone(), Limits::default()),
             bus,
             runtime: runtime.clone(),
             roots: Arc::default(),
             content: Arc::new(ContentTasks::new()),
             instrumentation,
         }
+    }
+
+    pub(in crate::desktop) fn command_pipeline<C, F>(
+        &self,
+        finalizer: F,
+        options: axlauncher_event::CallbackOptions,
+        handler: impl axlauncher_scheduler_backend::Handler<C>,
+    ) -> axlauncher_scheduler_backend::Pipeline<C, F>
+    where
+        C: axlauncher_scheduler_backend::Command,
+        F: axlauncher_scheduler_backend::Finalizer<C>,
+    {
+        command_pipeline(&self.commands, finalizer, options, handler)
+    }
+
+    pub(in crate::desktop) fn close_commands(&self) {
+        self.commands.close();
+    }
+
+    pub(in crate::desktop) async fn drain_commands(&self) {
+        self.commands.drained().await;
     }
 
     pub(super) fn content_service(&self, data: DataDir) -> DesktopContent {
@@ -158,7 +176,6 @@ impl DesktopEvents {
                 scope: RootScope(Uuid::new_v4()),
                 instance_commit: Mutex::new(()),
                 instance_revision: AtomicU64::new(0),
-                settings_commit: Mutex::new(()),
                 settings_revision: AtomicU64::new(0),
                 account_commit: Arc::default(),
             })
@@ -211,6 +228,13 @@ impl DesktopEvents {
 
     pub(super) fn try_reserve(&self, scope: EventScope) -> Result<Reservation, ReserveError> {
         self.bus.reserve(scope, Duration::ZERO)
+    }
+
+    pub(super) fn try_reserve_pair(
+        &self,
+        scope: EventScope,
+    ) -> Result<[Reservation; 2], ReserveError> {
+        self.bus.reserve_pair(scope, Duration::ZERO)
     }
 
     fn instrument(&self, registration: Registration) -> Registration {
