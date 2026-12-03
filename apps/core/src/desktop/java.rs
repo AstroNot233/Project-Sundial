@@ -14,7 +14,7 @@ use axlauncher_event::{EventCategory, EventPayload, LifecyclePhase, ReserveError
 use axlauncher_launch::{JavaRuntime, SystemJava};
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_state::javas::{self, Javas, JavasError};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, DataPath, GameAccess, LockError};
 use axlauncher_worker::installation::JavaPaths;
 use axlauncher_worker::java_discovery;
 
@@ -148,6 +148,7 @@ pub enum JavaCatalogError {
     Admission(ReserveError),
     Discovery(String),
     InstanceChanged,
+    InstanceLock(LockError),
     InvalidRuntime {
         path: PathBuf,
         required: Option<u32>,
@@ -162,6 +163,9 @@ impl fmt::Display for JavaCatalogError {
             Self::Admission(error) => error.fmt(formatter),
             Self::Discovery(error) => write!(formatter, "Could not discover Java: {error}"),
             Self::InstanceChanged => write!(formatter, "The selected Minecraft instance changed."),
+            Self::InstanceLock(error) => {
+                write!(formatter, "Cannot reserve the Minecraft instance: {error}")
+            }
             Self::Unregistered(path) => {
                 write!(formatter, "{} is not in the Java list", path.display())
             }
@@ -194,6 +198,7 @@ impl std::error::Error for JavaCatalogError {
         match self {
             Self::State(error) => Some(error),
             Self::Admission(error) => Some(error),
+            Self::InstanceLock(error) => Some(error),
             Self::Discovery(_)
             | Self::InstanceChanged
             | Self::InvalidRuntime { .. }
@@ -395,6 +400,7 @@ pub fn set_minecraft_preference(
     let location = instance.location();
     let root = location
         .minecraft_root_id()
+        .filter(|_| location.directory().is_dir())
         .ok_or(JavaCatalogError::InstanceChanged)?;
     let folder = instance.name();
     let tree = location.tree();
@@ -406,6 +412,9 @@ pub fn set_minecraft_preference(
         .map_err(JavaCatalogError::Admission)?;
     let saved = axlauncher_state::load_settings(data.path(DataPath::Root))
         .map_err(|error| JavaCatalogError::Discovery(error.to_string()))?;
+    let _version = tree
+        .lock(GameAccess::EditVersion(folder))
+        .map_err(JavaCatalogError::InstanceLock)?;
     if !saved
         .data
         .minecraft_roots()

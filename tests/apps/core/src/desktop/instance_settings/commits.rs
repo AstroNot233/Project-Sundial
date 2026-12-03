@@ -236,6 +236,48 @@ fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
     );
 }
 
+#[test]
+fn minecraft_java_writes_refuse_a_folder_edit_and_a_deleted_instance() {
+    use crate::desktop::instance_model::{InstanceRoot, discover_root};
+    use axlauncher_storage::GameAccess;
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let (root, game) = register_minecraft(&data, temp.path(), &lifecycle);
+    write_version(&game, "Original", r#"{"id":"Original"}"#);
+    let entry = discover_root(&data, &InstanceRoot::Minecraft(root))
+        .instances
+        .remove(0);
+    let runtime = java::test_runtime(&temp.path().join("test-java"), 21);
+    let runtime = java::add(&data, &runtime).unwrap();
+    let select = || java::set_minecraft_preference(&data, &events, &entry, Some(runtime.path()));
+
+    let edits = game.lock(GameAccess::EditVersion("Original")).unwrap();
+    assert!(matches!(
+        select(),
+        Err(java::JavaCatalogError::InstanceLock(_))
+    ));
+    assert_eq!(java::list(&data).unwrap().instance_preference(&entry), None);
+    drop(edits);
+    select().unwrap();
+    assert_eq!(
+        java::list(&data).unwrap().instance_preference(&entry),
+        Some(runtime.path())
+    );
+
+    InstanceTarget::from_instance(&entry, &data)
+        .unwrap()
+        .delete(&data, &events)
+        .unwrap();
+    assert!(matches!(
+        select(),
+        Err(java::JavaCatalogError::InstanceChanged)
+    ));
+    assert_eq!(java::list(&data).unwrap().instance_preference(&entry), None);
+}
+
 fn register_minecraft(
     data: &DataDir,
     parent: &Path,
