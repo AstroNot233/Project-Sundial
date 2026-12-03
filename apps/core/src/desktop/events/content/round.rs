@@ -111,7 +111,7 @@ pub(super) fn sync_inventory(instance: &ContentInstance) -> Result<(), ContentEr
 impl Round {
     fn scan(instance: &ContentInstance) -> Result<(Self, Vec<ContentPath>), ContentError> {
         let profile = read_profile(instance)?;
-        let resources = profile::scan_kind(instance.directory(), ResourceKind::Mod)?;
+        let resources = profile::scan_content(instance.directory())?;
         let cache = Cache::read(instance.directory())?;
         let (inventory, queue) =
             Inventory::from_scan(&cache, resources.into_iter().filter_map(scan_file));
@@ -228,8 +228,8 @@ fn cache_lock_error(error: axlauncher_storage::LockError) -> ContentError {
     }
 }
 
-fn scan_file(resource: Resource) -> Option<(ScanFile, bool)> {
-    let toggle = profile::toggle_state(ResourceKind::Mod, &resource.relative_path)?;
+fn scan_file(resource: Resource) -> Option<(ScanFile, ResourceKind, bool)> {
+    let toggle = profile::toggle_state(resource.kind, &resource.relative_path)?;
     let counterpart = ContentPath::new(toggle.counterpart).ok();
     let scan = ScanFile::new(
         ContentPath::new(resource.relative_path).ok()?,
@@ -237,5 +237,5 @@ fn scan_file(resource: Resource) -> Option<(ScanFile, bool)> {
         resource.modified.and_then(unix_nanos),
         counterpart,
     );
-    Some((scan, toggle.enabled))
+    Some((scan, resource.kind, toggle.enabled))
 }

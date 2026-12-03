@@ -6,7 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use axlauncher_content_index::{Cache, ContentPath};
 use axlauncher_event::{Delivery, EventId, EventOrigin, EventScope, Reservation, ReserveError};
-use axlauncher_state::profile::ContentFileStamp;
+use axlauncher_state::profile::{self, ContentFileStamp, ResourceKind};
 use tokio::sync::oneshot;
 
 use crate::desktop::events::publish_reserved;
@@ -42,6 +42,9 @@ impl From<&ContentEntry> for ContentSelection {
 
 impl ContentSelection {
     fn stamp(&self, cache: &Cache) -> Option<ContentFileStamp> {
+        if profile::content_kind(&self.relative_path) != Some(ResourceKind::Mod) {
+            return None;
+        }
         let path = ContentPath::new(self.relative_path.clone()).ok()?;
         let row = cache.get(&path).filter(|row| row.sha1 == self.sha1)?;
         let duration = Duration::from_nanos(row.stamp.mtime_ns.unsigned_abs());

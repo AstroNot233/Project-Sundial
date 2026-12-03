@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use axlauncher_domain::ResourceKind;
 
 #[tokio::test]
 async fn authors_and_project_wide_latest_replace_together_after_success() {
@@ -54,4 +55,36 @@ async fn authors_and_project_wide_latest_replace_together_after_success() {
             .authors,
         ["Studio"]
     );
+}
+
+#[tokio::test]
+async fn resource_packs_are_identified_without_a_mod_loader_check() {
+    let (_root, index) = index();
+    let digest = hash(2);
+    let catalog = Fake {
+        matched: Some(digest.clone()),
+        ..Fake::default()
+    };
+    let target = Target::new(vec!["fabric".into()], "1.21.11".into(), Channel::Release);
+    let pack = LocalHash::new(
+        digest.clone(),
+        ResourceKind::ResourcePack,
+        "textures.zip".into(),
+        None,
+        None,
+    );
+    assert_eq!(
+        run_hashes(&index, &catalog, [pack], Freshen::Expired, Some(&target)).await,
+        RemoteCoverage::Modrinth
+    );
+    assert!(catalog.compatible_requests.lock().unwrap().is_empty());
+    let entry = index
+        .session()
+        .unwrap()
+        .describe(&[digest], Some(&target))
+        .unwrap()
+        .remove(0);
+    assert_eq!(entry.platform, Some(Platform::Modrinth));
+    assert_eq!(entry.installed.unwrap().label, "installed");
+    assert!(!entry.update_checked);
 }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use axlauncher_content_index::{ContentIndex, Freshen, Target};
@@ -70,14 +70,15 @@ async fn resolve_batches(
     context: ResolveContext<'_, impl ModrinthCatalog, impl CurseForgeCatalog, impl IconSource>,
 ) -> Result<RemoteCoverage, ResolveError> {
     let mut batcher = Batcher::new();
-    let mut seen = BTreeSet::new();
+    let mut seen = BTreeMap::new();
     let mut forge = curseforge::Fallback::new(context.forge);
     loop {
         let mut batch = batcher.receive(hashes).await;
         if batch.is_empty() {
             break;
         }
-        batch.retain(|hash| seen.insert(hash.sha1().clone()));
+        batch.sort_by_key(|hash| !hash.is_mod());
+        batch.retain(|hash| hash.mark_seen(&mut seen));
         context.resolve_batch(&index, &mut forge, batch).await?;
     }
     database(index, |index| index.collect()).await?;
@@ -92,6 +93,11 @@ impl<'a, M: ModrinthCatalog, C: CurseForgeCatalog, I: IconSource> ResolveContext
         locals: Vec<LocalHash>,
     ) -> Result<(), ResolveError> {
         let hashes: Vec<_> = locals.iter().map(|file| file.sha1().clone()).collect();
+        let mods: Vec<_> = locals
+            .iter()
+            .filter(|file| file.is_mod())
+            .map(|file| file.sha1().clone())
+            .collect();
         modrinth::refresh_matches(index, self.catalog, hashes.clone(), self.mode).await?;
         forge
             .resolve(index, locals, self.target, self.mode, self.stop)
@@ -99,15 +105,8 @@ impl<'a, M: ModrinthCatalog, C: CurseForgeCatalog, I: IconSource> ResolveContext
         let _ = self
             .progress
             .send(ResolveProgress::LookupsProcessed(hashes.len()));
-        if let Some(target) = self.target {
-            modrinth::check_updates(
-                index,
-                self.catalog,
-                hashes.clone(),
-                target.clone(),
-                self.mode,
-            )
-            .await?;
+        if let Some(target) = self.target.filter(|_| !mods.is_empty()) {
+            modrinth::check_updates(index, self.catalog, mods, target.clone(), self.mode).await?;
             let _ = self.progress.send(ResolveProgress::UpdatesChecked);
         }
         icons::refresh_for_hashes(index, self.icons, hashes, self.stop).await;

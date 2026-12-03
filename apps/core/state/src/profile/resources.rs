@@ -10,27 +10,13 @@ use std::time::SystemTime;
 
 use axlauncher_storage::ManagedFile;
 
-use super::is_link;
+use super::{ResourceKind, is_link};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResourceKind {
-    Mod,
-    ResourcePack,
-    ShaderPack,
-    DataPack,
-    Schematic,
-    World,
-    Screenshot,
-}
-
-const RESOURCE_KINDS: [ResourceKind; 7] = [
+const CONTENT_KINDS: [ResourceKind; 4] = [
     ResourceKind::Mod,
     ResourceKind::ResourcePack,
     ResourceKind::ShaderPack,
     ResourceKind::DataPack,
-    ResourceKind::Schematic,
-    ResourceKind::World,
-    ResourceKind::Screenshot,
 ];
 const DISABLED_SUFFIX: &str = ".disabled";
 
@@ -72,15 +58,48 @@ pub fn toggle_state(kind: ResourceKind, path: &str) -> Option<ToggleState> {
 /// Only schematics recurse. World entries come from `level.dat` and screenshots
 /// from PNG files. The scan uses filesystem metadata without opening archives.
 pub fn scan_resources(root: &Path) -> io::Result<Vec<Resource>> {
-    scan_inventory(root, &RESOURCE_KINDS)
+    let kinds = CONTENT_KINDS.into_iter().chain([
+        ResourceKind::Schematic,
+        ResourceKind::World,
+        ResourceKind::Screenshot,
+    ]);
+    scan_inventory(root, kinds)
+}
+
+/// Scans the archives eligible for instance content identification.
+pub fn scan_content(root: &Path) -> io::Result<Vec<Resource>> {
+    scan_inventory(root, CONTENT_KINDS)
+}
+
+/// Classifies a cached relative path using the indexed archive locations.
+pub fn content_kind(path: &str) -> Option<ResourceKind> {
+    let (parent, _) = path.rsplit_once('/')?;
+    let kind = match parent {
+        "mods" => ResourceKind::Mod,
+        "resourcepacks" => ResourceKind::ResourcePack,
+        "shaderpacks" => ResourceKind::ShaderPack,
+        "datapacks" => ResourceKind::DataPack,
+        _ => {
+            let world = parent.strip_prefix("saves/")?.strip_suffix("/datapacks")?;
+            if world.is_empty() || world.contains('/') {
+                return None;
+            }
+            ResourceKind::DataPack
+        }
+    };
+    toggle_base_path(kind, path)?;
+    Some(kind)
 }
 
 /// The sorted local inventory for one resource kind.
 pub fn scan_kind(root: &Path, kind: ResourceKind) -> io::Result<Vec<Resource>> {
-    scan_inventory(root, &[kind])
+    scan_inventory(root, [kind])
 }
 
-fn scan_inventory(root: &Path, kinds: &[ResourceKind]) -> io::Result<Vec<Resource>> {
+fn scan_inventory(
+    root: &Path,
+    kinds: impl IntoIterator<Item = ResourceKind>,
+) -> io::Result<Vec<Resource>> {
     let metadata = fs::symlink_metadata(root)?;
     if !metadata.is_dir() || is_link(&metadata) {
         return Err(io::Error::new(
@@ -89,7 +108,7 @@ fn scan_inventory(root: &Path, kinds: &[ResourceKind]) -> io::Result<Vec<Resourc
         ));
     }
     let mut resources = Vec::new();
-    for &kind in kinds {
+    for kind in kinds {
         collect_kind(root, kind, &mut resources)?;
     }
     resources.sort_unstable_by(|a, b| a.relative_path.cmp(&b.relative_path));

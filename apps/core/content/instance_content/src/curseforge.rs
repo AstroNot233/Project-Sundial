@@ -129,7 +129,7 @@ async fn resolve(
     })
     .await?;
     let mut batch = Batch::default();
-    batch.add_cached(cached)?;
+    batch.add_cached(cached, locals)?;
     batch
         .identify(catalog, locals, &needed, &fingerprints, stop)
         .await?;
@@ -183,16 +183,35 @@ impl Batch {
         )
     }
 
-    fn add_cached(&mut self, cached: Vec<Option<InstalledMatch>>) -> Result<(), Error> {
-        for version in cached
+    fn add_cached(
+        &mut self,
+        cached: Vec<Option<InstalledMatch>>,
+        locals: &[LocalHash],
+    ) -> Result<(), Error> {
+        let installed = cached
             .into_iter()
-            .flatten()
-            .filter(|entry| entry.platform == PLATFORM)
-        {
-            self.installed
-                .entry(project_id(&version.project)?)
-                .or_default()
-                .insert(version.channel);
+            .zip(locals)
+            .filter_map(|(record, local)| {
+                Some((
+                    record.filter(|record| record.platform == PLATFORM)?,
+                    local.is_mod(),
+                ))
+            });
+        for (record, check_updates) in installed {
+            self.add_installed(&record.project, record.channel, check_updates)?;
+        }
+        Ok(())
+    }
+
+    fn add_installed(
+        &mut self,
+        project: &ProjectRef,
+        channel: Channel,
+        check_updates: bool,
+    ) -> Result<(), CatalogError> {
+        let channels = self.installed.entry(project_id(project)?).or_default();
+        if check_updates {
+            channels.insert(channel);
         }
         Ok(())
     }
@@ -249,10 +268,7 @@ impl Batch {
             version: version.as_ref().map(|version| version.reference.clone()),
         });
         if let Some(version) = version {
-            self.installed
-                .entry(project_id(&version.project)?)
-                .or_default()
-                .insert(version.channel);
+            self.add_installed(&version.project, version.channel, local.is_mod())?;
             self.versions.push(version);
         }
         Ok(())

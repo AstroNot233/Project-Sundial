@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub use axlauncher_domain::ResourceKind;
 use axlauncher_domain::{is_visible_instance_name, memory::MaximumHeap};
 use axlauncher_storage::{Document, write_atomic};
 
@@ -36,8 +37,8 @@ pub use folders::{ProfileFolderName, delete_folder, open_folder};
 pub use game::{Game, Loader};
 pub use installation::{mark_failed, mark_installed};
 pub use resources::{
-    Resource, ResourceKind, ToggleState, count_enabled_mods, scan_kind, scan_resources,
-    toggle_state,
+    Resource, ToggleState, content_kind, count_enabled_mods, scan_content, scan_kind,
+    scan_resources, toggle_state,
 };
 pub use staged::StagedProfile;
 pub use update::{

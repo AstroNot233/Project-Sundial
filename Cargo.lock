@@ -827,6 +827,7 @@ name = "axlauncher_instance_content"
 version = "0.1.0"
 dependencies = [
  "axlauncher_content_index",
+ "axlauncher_domain",
  "axlauncher_download_spi",
  "axlauncher_spi",
  "axlauncher_storage",

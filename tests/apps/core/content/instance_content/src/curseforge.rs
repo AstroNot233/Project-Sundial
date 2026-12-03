@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axlauncher_content_index::{FileStamp, unix_nanos};
+use axlauncher_domain::ResourceKind;
 use axlauncher_storage::DataDir;
 
 use super::*;
@@ -69,7 +70,15 @@ async fn fingerprinting_requires_a_definite_modrinth_miss_and_reuses_the_stored_
     let (_root, index, path, stamp) = setup();
     let fake = Fake::default();
     let sha1 = HASH.parse::<Sha1>().unwrap();
-    let local = || LocalHash::new(sha1.clone(), path.clone(), Some(stamp), None);
+    let local = || {
+        LocalHash::new(
+            sha1.clone(),
+            ResourceKind::Mod,
+            path.clone(),
+            Some(stamp),
+            None,
+        )
+    };
     let stop = CancellationToken::new();
     let mut fallback = Fallback::new(Some(&fake));
     fallback
@@ -130,7 +139,15 @@ async fn assert_skipped(
         failure: Some(failure),
         ..Fake::default()
     };
-    let local = || LocalHash::new(sha1.clone(), path.to_owned(), Some(stamp), None);
+    let local = || {
+        LocalHash::new(
+            sha1.clone(),
+            ResourceKind::Mod,
+            path.to_owned(),
+            Some(stamp),
+            None,
+        )
+    };
     let stop = CancellationToken::new();
     let mut fallback = Fallback::new(Some(&fake));
     for _ in 0..2 {
@@ -183,7 +200,13 @@ fn file(hash: Option<&str>, id: u32, length: u64, date: &str) -> File {
 #[test]
 fn fingerprints_reject_sha1_collisions_and_ambiguous_length_matches() {
     let (_root, _, path, stamp) = setup();
-    let local = LocalHash::new(HASH.parse().unwrap(), path, Some(stamp), None);
+    let local = LocalHash::new(
+        HASH.parse().unwrap(),
+        ResourceKind::Mod,
+        path,
+        Some(stamp),
+        None,
+    );
     let date = "2026-01-01T00:00:00Z";
     let wrong = file(Some(OTHER_HASH), 1, 3, date);
     assert!(match_file(&[wrong], &local).is_none());

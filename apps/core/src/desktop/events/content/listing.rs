@@ -20,7 +20,7 @@ pub struct ContentList {
 }
 
 impl DesktopContent {
-    /// The current location of an indexed mod, validated without catalog access.
+    /// The current location of an indexed archive, validated without catalog access.
     pub fn entry_path(
         &self,
         instance: &ContentInstance,
@@ -74,10 +74,11 @@ pub(super) fn cached_entries(
     let target = content_target(&read_profile(instance)?);
     let cache = Cache::read(instance.directory())?;
     let update = local_update_state(target.as_ref());
-    Ok(cached_mods(&cache)
-        .map(|(path, row, enabled)| {
+    Ok(cached_content(&cache)
+        .map(|(path, row, kind, enabled)| {
             ContentEntry::local(
                 path.as_str(),
+                kind,
                 row.stamp.size,
                 row.sha1.clone(),
                 enabled,
@@ -87,10 +88,19 @@ pub(super) fn cached_entries(
         .collect())
 }
 
-pub(super) fn cached_mods(cache: &Cache) -> impl Iterator<Item = (&ContentPath, &CacheRow, bool)> {
+pub(super) fn cached_content(
+    cache: &Cache,
+) -> impl Iterator<Item = (&ContentPath, &CacheRow, ResourceKind, bool)> {
     cache.entries().filter_map(|(path, row)| {
-        let state = profile::toggle_state(ResourceKind::Mod, path.as_str())?;
-        Some((path, row, state.enabled))
+        let kind = profile::content_kind(path.as_str())?;
+        let state = profile::toggle_state(kind, path.as_str())?;
+        Some((path, row, kind, state.enabled))
+    })
+}
+
+pub(super) fn cached_mods(cache: &Cache) -> impl Iterator<Item = (&ContentPath, &CacheRow, bool)> {
+    cached_content(cache).filter_map(|(path, row, kind, enabled)| {
+        (kind == ResourceKind::Mod).then_some((path, row, enabled))
     })
 }
 

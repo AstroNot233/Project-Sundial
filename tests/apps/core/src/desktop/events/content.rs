@@ -16,6 +16,9 @@ use tokio::sync::Semaphore;
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
 
+#[path = "content/packs.rs"]
+mod packs;
+
 pub(super) const DEADLINE: Duration = Duration::from_secs(5);
 
 #[test]

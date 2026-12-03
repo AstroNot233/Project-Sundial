@@ -298,10 +298,27 @@ async fn run_target(
     mode: Freshen,
     target: Option<&Target>,
 ) -> RemoteCoverage {
+    run_hashes(
+        index,
+        catalog,
+        hashes.iter().cloned().map(LocalHash::synthetic),
+        mode,
+        target,
+    )
+    .await
+}
+
+async fn run_hashes(
+    index: &ContentIndex,
+    catalog: &Fake,
+    hashes: impl IntoIterator<Item = LocalHash>,
+    mode: Freshen,
+    target: Option<&Target>,
+) -> RemoteCoverage {
     let (send, receive) = mpsc::unbounded_channel();
     let (progress, _received) = mpsc::unbounded_channel();
     for hash in hashes {
-        assert!(send.send(LocalHash::synthetic(hash.clone())).is_ok());
+        assert!(send.send(hash).is_ok());
     }
     drop(send);
     let stop = CancellationToken::new();
