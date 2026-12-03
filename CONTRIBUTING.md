@@ -315,7 +315,7 @@ prek run --stage pre-push
 
 | Stage | Runs |
 |---|---|
-| `commit-msg` | DCO sign-off present, message in English |
+| `commit-msg` | DCO sign-off present, message in English, `Co-authored-by` is human-only |
 | `pre-commit` | whitespace and encoding, structured-file parsing, large files, secrets, cargo fmt, tombi format, the 500-line limit |
 | `pre-push` | DCO trailers on the commits being pushed |
 
@@ -338,6 +338,39 @@ The `DCO sign-off` CI job checks every non-merge commit introduced by a pull
 request targeting `main` or pushed to `main`. It exempts pull requests with a
 GitHub bot as the author or event sender, and pushes with a GitHub bot as the
 event sender. Its failure log lists the commits that need a valid sign-off.
+
+`Co-authored-by` is reserved for people. AI agents and AI reviewers belong in
+an `Assisted-by: <tool>` trailer; automation accounts such as Dependabot and
+Renovate must not be co-authors at all. The separate `Commit trailer
+identities` CI job checks every commit in the same pull request and `main`
+push ranges, including merge commits. It does not inherit the DCO bot
+exemptions, so a bot-opened pull request still gets its trailer check.
+
+The identity list is a trimmed static copy of
+[whowrote's registry](https://github.com/daniel63194/whowrote/tree/d9fcc50660062ee2d1eb7befc6ea7fe18a88561b/registry)
+at commit `d9fcc50660062ee2d1eb7befc6ea7fe18a88561b`, used under the MIT
+licence in [`LICENSES/MIT.txt`](LICENSES/MIT.txt). It contains explicit logins,
+exact emails and anchored name patterns only; broad aliases and vendor domains
+are deliberately absent so people with similar names or addresses still pass.
+
+### Updating the trusted commit checker
+
+Both CI jobs run `scripts/check-commit-message.ts` from the `CHECKER_BLOB` pin
+in [`ci.yml`](.github/workflows/ci.yml), not from the pull request checkout.
+Do not update that pin in the same pull request that changes the checker:
+doing so would execute pull-request-controlled code. Merge the checker change
+first, then update the pin from `main` in a separate trusted commit:
+
+```bash
+git switch main
+git pull --ff-only
+git hash-object scripts/check-commit-message.ts
+```
+
+Put that hash in `CHECKER_BLOB` and commit the workflow change. Until the pin
+advances, the `Commit trailer identities` job warns that the pinned checker
+predates the gate and skips enforcement; the script tests still exercise the
+new checker directly.
 
 On your pull request branch, run `git commit --amend -s` if only the latest
 commit needs a sign-off. If several commits or an earlier commit need one,
