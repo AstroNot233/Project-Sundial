@@ -7,6 +7,7 @@ use std::{fs, io, path::PathBuf};
 use axlauncher_launch::version;
 use axlauncher_storage::{
     ContentWriterLock, FolderRemoval, GameAccess, GameDir, is_real_directory, remove_folder,
+    same_file,
 };
 use serde::Deserialize;
 
@@ -107,11 +108,12 @@ fn reject_dependents(game: &GameDir, folder: &str) -> io::Result<()> {
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if same_folder(name, folder) || !is_real_directory(&entry.path().symlink_metadata()?) {
+        if name == folder || !is_real_directory(&entry.path().symlink_metadata()?) {
             continue;
         }
         if let Ok(reference) = version::read_document::<References>(game, name)
-            && reference.points_to(folder)
+            && reference.points_to(game, folder)?
+            && !same_folder(game, name, folder)?
         {
             return Err(io::Error::other(format!(
                 "Minecraft version {name} references {folder}."
@@ -129,19 +131,31 @@ struct References {
 }
 
 impl References {
-    fn points_to(&self, folder: &str) -> bool {
+    fn points_to(&self, game: &GameDir, folder: &str) -> io::Result<bool> {
         [self.inherits.as_deref(), self.jar.as_deref()]
             .into_iter()
             .flatten()
-            .any(|reference| same_folder(reference, folder))
+            .try_fold(false, |found, reference| {
+                Ok(found || same_folder(game, reference, folder)?)
+            })
     }
 }
 
-fn same_folder(left: &str, right: &str) -> bool {
-    if cfg!(windows) {
-        left.eq_ignore_ascii_case(right)
-    } else {
-        left == right
+fn same_folder(game: &GameDir, candidate: &str, folder: &str) -> io::Result<bool> {
+    if candidate == folder {
+        return Ok(true);
+    }
+    if !axlauncher_domain::is_version_id(candidate) {
+        return Ok(false);
+    }
+    let candidate = game.versions().join(candidate);
+    match candidate.symlink_metadata() {
+        Ok(metadata) if is_real_directory(&metadata) => {
+            same_file(&candidate, &game.versions().join(folder))
+        }
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

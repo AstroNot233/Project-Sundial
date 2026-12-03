@@ -94,6 +94,7 @@ pub fn merge(parent: Version, child: Version) -> Version {
         } else {
             child.kind
         },
+        release_time: child.release_time.or(parent.release_time),
         main_class: if child.main_class.is_empty() {
             parent.main_class
         } else {

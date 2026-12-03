@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_launch::version::{self, VersionError};
 use axlauncher_storage::{
-    AtomicFile, GameDir, VersionPath, move_instance_folder, reserve_instance_move,
+    AtomicFile, GameDir, VersionPath, move_instance_folder, reserve_instance_move, same_file,
 };
 use serde_json::{Map, Value};
 
@@ -88,7 +88,8 @@ fn edited_document(
     let mut document: Map<String, Value> = serde_json::from_slice(&fs::read(&path)?)?;
     document.insert("id".into(), name.into());
     if let Some(jar) = document.get_mut("jar")
-        && jar.as_str().is_some_and(|id| same_folder(id, old))
+        && let Some(id) = jar.as_str()
+        && same_folder(game, id, old)?
     {
         *jar = name.into();
     }
@@ -115,9 +116,13 @@ fn move_entry(source: &Path, destination: &Path) -> io::Result<()> {
     if source == destination {
         return Ok(());
     }
-    match destination.canonicalize() {
-        Ok(existing) if source.canonicalize()? == existing => (),
-        _ => return move_instance_folder(source, destination),
+    match same_file(source, destination) {
+        Ok(true) => (),
+        Ok(false) => return move_instance_folder(source, destination),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return move_instance_folder(source, destination);
+        }
+        Err(error) => return Err(error),
     }
     // Claim case-only names through a vacant sibling on case-insensitive filesystems.
     let (holding, _lock) = reserve_instance_move(source)?;

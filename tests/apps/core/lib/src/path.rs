@@ -70,7 +70,7 @@ fn a_registered_tree_is_serialized_without_exporting_the_host_lock() {
             launcher_cache: data.path(DataPath::Cache).to_path_buf(),
         },
     );
-    let guard = Arc::new(game.lock(GameAccess::Install).unwrap());
+    let guard = Arc::from([game.lock(GameAccess::Install).unwrap()]);
     let stage = MinecraftStaging::new(game.root(), "name").unwrap();
     let command = installation::Command::new(
         &data,

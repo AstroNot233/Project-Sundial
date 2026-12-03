@@ -61,6 +61,7 @@ fn sample_version(version_id: &str) -> Version {
     Version {
         id: version_id.into(),
         kind: "release".into(),
+        release_time: None,
         main_class: "net.minecraft.client.main.Main".into(),
         libraries: vec![sample_library()],
         arguments: Some(sample_arguments()),

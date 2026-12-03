@@ -58,6 +58,7 @@ fn version_with_index(id: &str, url: &str) -> Version {
     Version {
         id: "1.21".into(),
         kind: "release".into(),
+        release_time: None,
         main_class: "net.minecraft.client.main.Main".into(),
         libraries: Vec::new(),
         arguments: None,

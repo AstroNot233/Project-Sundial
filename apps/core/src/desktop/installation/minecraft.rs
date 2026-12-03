@@ -140,7 +140,7 @@ impl NativeStage {
         .id()
     }
 
-    fn lock(&self, data: &DataDir) -> Result<Arc<File>, String> {
+    fn lock(&self, data: &DataDir) -> Result<Arc<[File]>, String> {
         if self.data_root != data.path(DataPath::Root) {
             return Err("The launcher data directory changed while staging the instance.".into());
         }
@@ -155,7 +155,7 @@ impl NativeStage {
         self.stage
             .check_destination()
             .map_err(|error| error.to_string())?;
-        Ok(Arc::new(lock))
+        Ok(Arc::new([lock]))
     }
 
     fn worker_target(&self) -> worker::MinecraftInstall {

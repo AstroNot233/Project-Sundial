@@ -71,7 +71,7 @@ pub async fn install_traced(
 
 struct Relays {
     downloads: Downloads,
-    lock: Arc<File>,
+    lock: Arc<[File]>,
     cancel: Cancellation,
     tasks: JoinSet<TransferResult>,
 }

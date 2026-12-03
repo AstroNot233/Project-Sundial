@@ -24,6 +24,14 @@ fn native_pack_publishes_overrides_and_game_files_together_or_drops_the_stage() 
                 .is_err()
         );
         assert!(pack.check_pack_path(&format!("{name}.JSON")).is_err());
+        for path in [
+            ".axolotl/instance.json",
+            ".AXOLOTL/instance.json",
+            ".axolotl",
+        ] {
+            assert!(pack.check_pack_path(path).is_err());
+        }
+        assert!(pack.check_pack_path("config/game.toml").is_ok());
         let stage = pack.target.stage.staging().to_owned();
         let tree = pack.target.tree.clone();
         let result = pack.publish(&data, &lifecycle.events(), &vanilla());
@@ -52,6 +60,57 @@ fn native_pack_publication_takes_the_root_install_lock_again() {
     );
     drop(held);
     assert!(!tree.versions().join("Locked pack").exists());
+}
+
+#[test]
+fn native_repair_reserves_the_version_and_shared_working_directory() {
+    use axlauncher_minecraft_instances::{FolderEdits, SettingChange};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
+    let root = register_root(&data, temp.path());
+    let name = "Shared game";
+    let pack = staged_pack(&data, &root, name, true);
+    let tree = pack.target.tree.clone();
+    pack.target.stage.publish("1.20.1").unwrap();
+    FolderEdits::new(&tree, name)
+        .unwrap()
+        .configure(SettingChange::Isolation(false))
+        .unwrap();
+    let instance = discover_root(&data, &InstanceRoot::Minecraft(root))
+        .instances
+        .remove(0);
+    assert_eq!(instance.location().working_directory(), tree.root());
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let request = InstallRequest::new(
+        &data,
+        InstallTarget::for_instance(&instance).unwrap(),
+        DownloadOptions::from_snapshot(None),
+        &lifecycle.events(),
+    )
+    .unwrap();
+
+    let active = [
+        GameAccess::PlayVersion(name),
+        GameAccess::PlayContent(tree.root()),
+    ];
+    for access in active {
+        let playing = tree.lock(access).unwrap();
+        assert!(repair_command(&request, &instance).is_err());
+        assert!(tree.lock(GameAccess::Install).is_ok());
+        drop(playing);
+    }
+    let (job, locks) = repair_command(&request, &instance).unwrap();
+    assert_eq!(job.repair_directory(), Some(tree.root()));
+    let worker_locks = Arc::clone(&locks);
+    drop(locks);
+    for access in active {
+        assert!(tree.lock(access).is_err());
+    }
+    drop(worker_locks);
+    for access in active {
+        assert!(tree.lock(access).is_ok());
+    }
 }
 
 fn register_root(data: &DataDir, parent: &Path) -> MinecraftRoot {

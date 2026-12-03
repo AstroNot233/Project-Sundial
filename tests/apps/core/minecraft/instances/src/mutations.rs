@@ -93,30 +93,73 @@ fn rename_moves_native_files_and_preserves_metadata_under_the_content_lock() {
 
 #[test]
 fn rename_retargets_its_own_jar_and_preserves_references_to_other_versions() {
-    let cases = [("old", "new"), ("base", "base")];
-    #[cfg(windows)]
-    let cases = cases.into_iter().chain([("OLD", "new")]);
-    for (original_jar, expected_jar) in cases {
+    for reference in ["Äxolotl", "äxolotl", "base"] {
         let temp = tempfile::tempdir().unwrap();
         let game = tree(&temp);
-        version(&game, "base", json!({"id": "base"}));
-        version(&game, "old", json!({"id": "old", "jar": original_jar}));
-        for folder in ["base", "old"] {
-            fs::write(game.version_path(folder, VersionPath::ClientJar), b"jar").unwrap();
-        }
+        version(&game, "Äxolotl", json!({"id": "Äxolotl", "jar": reference}));
+        let expected = if game.versions().join(reference).is_dir() {
+            "new"
+        } else {
+            version(&game, reference, json!({"id": reference}));
+            fs::write(game.version_path(reference, VersionPath::ClientJar), b"jar").unwrap();
+            reference
+        };
+        fs::write(game.version_path("Äxolotl", VersionPath::ClientJar), b"jar").unwrap();
 
-        FolderEdits::new(&game, "old")
+        FolderEdits::new(&game, "Äxolotl")
             .unwrap()
             .rename("new")
             .unwrap();
 
         let document = version::read_document::<Value>(&game, "new").unwrap();
-        assert_eq!(document, json!({"id": "new", "jar": expected_jar}));
+        assert_eq!(document, json!({"id": "new", "jar": expected}));
         let resolved = axlauncher_launch::chain::load_resolved(&game, "new").unwrap();
         assert!(
             game.version_path(resolved.jar_id(), VersionPath::ClientJar)
                 .is_file()
         );
+    }
+}
+
+#[test]
+fn dependency_checks_follow_filesystem_case_rules() {
+    for key in ["inheritsFrom", "jar"] {
+        let temp = tempfile::tempdir().unwrap();
+        let game = tree(&temp);
+        version(&game, "Äxolotl", json!({"id": "Äxolotl"}));
+        let alias = game.versions().join("äxolotl").is_dir();
+        if !alias {
+            version(&game, "äxolotl", json!({"id": "äxolotl"}));
+        }
+        version(
+            &game,
+            "dependent",
+            json!({"id": "dependent", key: "äxolotl"}),
+        );
+
+        let edits = FolderEdits::new(&game, "Äxolotl").unwrap();
+        if alias {
+            assert!(
+                edits
+                    .rename("new")
+                    .unwrap_err()
+                    .to_string()
+                    .contains("dependent")
+            );
+            assert!(
+                edits
+                    .remove()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("dependent")
+            );
+        } else {
+            assert!(edits.rename("new").is_ok());
+            assert!(
+                game.version_path("äxolotl", VersionPath::Document)
+                    .is_file()
+            );
+        }
     }
 }
 

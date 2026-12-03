@@ -1097,6 +1097,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "open",
  "rustix 1.1.6",
+ "same-file",
  "sha2 0.11.3",
  "sysinfo 0.40.4",
  "tempfile",

@@ -46,6 +46,51 @@ fn the_base_game_date_controls_language_before_the_launcher_runs() {
 }
 
 #[test]
+fn a_native_loader_uses_the_nearest_release_date_in_its_chain() {
+    use serde_json::json;
+
+    for (loader_date, expected) in [
+        (None, "lang:zh_CN\nforceUnicodeFont:true\n"),
+        (
+            Some("2016-08-10T12:30:10+00:00"),
+            "lang:zh_cn\nforceUnicodeFont:true\n",
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let java = FakeJava::found(fixture.java());
+        let mut request = fixture.request();
+        request.game_root = GameDir::new(
+            fixture.game_root(),
+            GameLayout::Minecraft {
+                launcher_cache: fixture.temp.path().into(),
+            },
+        );
+        let mut base: serde_json::Value = serde_json::from_str(VERSION_JSON).unwrap();
+        base["id"] = json!("original-base-id");
+        base["releaseTime"] = json!("2014-06-26T17:00:00+00:00");
+        write_file(&fixture.version_document(), base.to_string().as_bytes());
+        for (folder, document) in [
+            (
+                "intermediate",
+                json!({"id": "intermediate", "inheritsFrom": VERSION_ID}),
+            ),
+            (
+                "loader",
+                json!({"id": "loader", "inheritsFrom": "intermediate", "releaseTime": loader_date}),
+            ),
+        ] {
+            let path = request
+                .game_root
+                .version_path(folder, VersionPath::Document);
+            write_file(&path, document.to_string().as_bytes());
+        }
+        request.version_id = "loader".into();
+        request.game_language = Some(GameLanguage::new("original-base-id", "zh-CN"));
+        finish(launch(&java, &CheckOptions(expected), request)).unwrap();
+    }
+}
+
+#[test]
 fn an_existing_world_keeps_its_language_and_unrelated_options() {
     let fixture = Fixture::new();
     base_version(&fixture, "2016-08-10T12:30:10+00:00");

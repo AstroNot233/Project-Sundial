@@ -49,7 +49,7 @@ struct Slot<Reply> {
     running: Option<Arc<Running<Reply>>>,
     leases: usize,
     start_failure: Option<String>,
-    writer_lock: Option<Arc<File>>,
+    writer_lock: Option<Arc<[File]>>,
 }
 
 impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
@@ -95,7 +95,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         self.request_observed_traced(data, command, None, None, trace)
     }
 
-    pub(crate) fn with_writer_lock(mut self, lock: Arc<File>) -> Self {
+    pub(crate) fn with_writer_lock(mut self, lock: Arc<[File]>) -> Self {
         self.slot.get_mut().expect("worker slot").writer_lock = Some(lock);
         self
     }
@@ -104,7 +104,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         &self,
         data: &DataDir,
         command: impl Serialize,
-        lock: Option<Arc<File>>,
+        lock: Option<Arc<[File]>>,
     ) -> Result<Request<Reply>, String> {
         self.request_observed_traced(data, command, lock, None, None)
     }
@@ -113,7 +113,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         &self,
         data: &DataDir,
         command: impl Serialize,
-        lock: Option<Arc<File>>,
+        lock: Option<Arc<[File]>>,
         observe: Option<ReplyObserver<Reply>>,
     ) -> Result<Request<Reply>, String> {
         self.request_observed_traced(data, command, lock, observe, None)
@@ -123,7 +123,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Service<Reply> {
         &self,
         data: &DataDir,
         command: impl Serialize,
-        lock: Option<Arc<File>>,
+        lock: Option<Arc<[File]>>,
         mut observe: Option<ReplyObserver<Reply>>,
         trace: Option<TraceContext>,
     ) -> Result<Request<Reply>, String> {
@@ -298,7 +298,7 @@ struct Running<Reply> {
 
 struct State<Reply> {
     requests: HashMap<u64, Pending<Reply>>,
-    abandoned: Vec<Arc<File>>,
+    abandoned: Vec<Arc<[File]>>,
     next_id: u64,
     retained: bool,
     leases: usize,
@@ -314,7 +314,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         executable: &Path,
         leases: usize,
         closed: Arc<AtomicBool>,
-        writer_lock: Option<Arc<File>>,
+        writer_lock: Option<Arc<[File]>>,
     ) -> io::Result<(Arc<Self>, Handshake)> {
         let (scratch, path) = image.extract(data).map_err(|error| {
             io::Error::other(format!(
@@ -386,7 +386,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
     fn enqueue(
         &self,
         command: &impl Serialize,
-        lock: Option<Arc<File>>,
+        lock: Option<Arc<[File]>>,
         observe: &mut Option<ReplyObserver<Reply>>,
         trace: Option<TraceContext>,
     ) -> Result<Option<Request<Reply>>, String> {
@@ -412,7 +412,7 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         &self,
         state: &mut State<Reply>,
         command: &impl Serialize,
-        lock: Option<Arc<File>>,
+        lock: Option<Arc<[File]>>,
         observe: &mut Option<ReplyObserver<Reply>>,
         trace: Option<TraceContext>,
     ) -> Result<Option<(u64, tokio::sync::mpsc::UnboundedReceiver<Event<Reply>>)>, String> {

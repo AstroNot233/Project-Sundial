@@ -9,6 +9,7 @@ fn version(data: BTreeMap<String, DataEntry>) -> Version {
     Version {
         id: "1.20.2-neoforge".into(),
         kind: "release".into(),
+        release_time: None,
         main_class: "cpw.mods.bootstraplauncher.BootstrapLauncher".into(),
         libraries: Vec::new(),
         arguments: None,

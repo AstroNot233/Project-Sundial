@@ -76,6 +76,12 @@ pub struct Version {
     pub id: String,
     #[serde(rename = "type", default)]
     pub kind: String,
+    #[serde(
+        default,
+        rename = "releaseTime",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub release_time: Option<String>,
     #[serde(rename = "mainClass", default)]
     pub main_class: String,
     #[serde(default)]

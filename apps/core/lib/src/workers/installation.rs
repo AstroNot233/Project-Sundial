@@ -95,7 +95,7 @@ pub struct Command {
     java: JavaPaths,
     minecraft: Option<MinecraftInstall>,
     #[serde(skip)]
-    host_lock: Option<Arc<std::fs::File>>,
+    host_lock: Option<Arc<[std::fs::File]>>,
 }
 
 /// The version folder and same-filesystem staging chosen by the host.
@@ -176,7 +176,7 @@ impl Command {
         }
     }
 
-    pub fn with_minecraft(mut self, install: MinecraftInstall, lock: Arc<std::fs::File>) -> Self {
+    pub fn with_minecraft(mut self, install: MinecraftInstall, lock: Arc<[std::fs::File]>) -> Self {
         self.minecraft = Some(install);
         self.host_lock = Some(lock);
         self
@@ -203,7 +203,7 @@ impl Command {
         ))
     }
 
-    pub(crate) fn lock(&self, data: &DataDir) -> Result<Arc<std::fs::File>, String> {
+    pub(crate) fn lock(&self, data: &DataDir) -> Result<Arc<[std::fs::File]>, String> {
         if let Some(lock) = &self.host_lock {
             return Ok(Arc::clone(lock));
         }
@@ -212,7 +212,7 @@ impl Command {
         }
         data.game()
             .lock(GameAccess::Install)
-            .map(Arc::new)
+            .map(|lock| Arc::from([lock]))
             .map_err(|error| format!("Cannot lock shared game files: {error}"))
     }
 

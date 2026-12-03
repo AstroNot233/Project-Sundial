@@ -69,16 +69,17 @@ impl StagedInstance {
             return false;
         };
         let first = first.to_lowercase();
-        [
+        let reserved = [
             VersionPath::Document,
             VersionPath::ClientJar,
             VersionPath::LocalNatives,
-        ]
-        .into_iter()
-        .all(|kind| {
-            self.game
-                .version_path(&self.name, kind)
-                .file_name()
+        ];
+        let mut reserved = reserved
+            .map(|kind| self.game.version_path(&self.name, kind))
+            .into_iter()
+            .chain([ManagedFile::MinecraftPrivate.path(&self.directory())]);
+        reserved.all(|path| {
+            path.file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.to_lowercase() != first)
         })
@@ -114,9 +115,8 @@ pub fn check_writable_tree(game: &GameDir) -> io::Result<()> {
         ));
     }
     let staging = ManagedFile::MinecraftStaging.path(game.root());
-    let private = staging.parent().ok_or(io::ErrorKind::InvalidInput)?;
     for path in [
-        private,
+        &ManagedFile::MinecraftPrivate.path(game.root()),
         staging.as_path(),
         &ManagedFile::MinecraftLocks.path(game.root()),
         game.versions(),

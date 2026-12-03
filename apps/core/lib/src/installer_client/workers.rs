@@ -45,14 +45,14 @@ impl InstallShutdown {
     }
 }
 
-pub(super) fn start(lock: Arc<File>) -> Result<Worker, String> {
+pub(super) fn start(lock: Arc<[File]>) -> Result<Worker, String> {
     POOL.get()
         .ok_or("The embedded installation worker is unavailable.")?
         .start(lock)
 }
 
 impl Pool {
-    fn start(&'static self, lock: Arc<File>) -> Result<Worker, String> {
+    fn start(&'static self, lock: Arc<[File]>) -> Result<Worker, String> {
         let mut registry = self.state.lock().expect("install workers");
         if registry.closed {
             return Err("Installation is shutting down.".into());

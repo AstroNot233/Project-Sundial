@@ -207,7 +207,7 @@ pub async fn launch_with_session(
     let executable = java_executable(java, &version, &request)?;
     let natives = unpack_natives(&request, &version, &target)?;
     let mut command = assemble(&executable, &version, &request, session, &target)?;
-    prepare_game_language(&request)?;
+    prepare_game_language(&request, &version)?;
 
     launcher
         .launch_redacting(command.clone(), session.console_secret())
@@ -221,20 +221,21 @@ pub async fn launch_with_session(
     Ok(LaunchOutcome { command, natives })
 }
 
-fn prepare_game_language(request: &LaunchRequest) -> Result<(), FlowError> {
+fn prepare_game_language(request: &LaunchRequest, version: &Version) -> Result<(), FlowError> {
     let Some(language) = &request.game_language else {
         return Ok(());
     };
-    let source = if matches!(request.game_root.layout(), GameLayout::Minecraft { .. }) {
-        &request.version_id
+    let base_time;
+    let time = if matches!(request.game_root.layout(), GameLayout::Minecraft { .. }) {
+        version.release_time.as_deref()
     } else {
-        language.minecraft()
+        base_time = version::release_time(&request.game_root, language.minecraft())
+            .map_err(|source| FlowError::VersionDocument { source })?;
+        base_time.as_deref()
     };
-    let time = version::release_time(&request.game_root, source)
-        .map_err(|source| FlowError::VersionDocument { source })?;
     let path = ManagedFile::InstanceOptions.path(&request.instance_directory);
     language
-        .apply(time.as_deref(), &path)
+        .apply(time, &path)
         .map_err(|source| FlowError::GameOptions { path, source })
 }
 

@@ -3,7 +3,7 @@
 
 use axlauncher_storage::canonical_game_path;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The physical registration path when it is separate from every other root.
 pub fn validate_root<'root>(
@@ -58,6 +58,15 @@ fn resolve_ancestors(path: &Path) -> io::Result<PathBuf> {
             Ok(mut canonical) => {
                 canonical.extend(missing.into_iter().rev());
                 return Ok(canonical);
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && path.components().next_back() == Some(Component::ParentDir) =>
+            {
+                return Err(root_error(
+                    &path,
+                    "Cannot resolve parent of a missing directory",
+                ));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let name = path.file_name().ok_or(error)?;

@@ -18,6 +18,7 @@ pub enum GameAccess<'id> {
     PlayVersion(&'id str),
     PlayContent(&'id Path),
     EditVersion(&'id str),
+    EditContent(&'id Path),
     ExtractNatives(&'id str),
 }
 
@@ -151,6 +152,9 @@ impl GameDir {
         let (path, mode) = match access {
             GameAccess::PlayContent(directory) => {
                 return file_lock::lock_content_game(self.root(), directory, Mode::TryShared);
+            }
+            GameAccess::EditContent(directory) => {
+                return file_lock::lock_content_game(self.root(), directory, Mode::TryExclusive);
             }
             GameAccess::Install => (self.install_lock_path(), Mode::TryExclusive),
             GameAccess::Launch => (self.install_lock_path(), Mode::TryShared),

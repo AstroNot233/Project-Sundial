@@ -104,6 +104,7 @@ quick-xml = "0.42.0"
 dunce = "1.0.5"
 objc2-foundation = { version = "0.3.2", default-features = false }
 open = "5.4.5"
+same-file = "1.0.6"
 tempfile = "3.27.0"
 trash = "5.4.0"
 

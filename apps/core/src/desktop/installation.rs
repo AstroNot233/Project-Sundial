@@ -3,6 +3,7 @@
 
 //! Desktop orchestration for vanilla and mod-loader installations.
 
+use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -273,7 +274,7 @@ impl InstallRequest {
 fn repair_command(
     request: &InstallRequest,
     instance: &Instance,
-) -> Result<(worker::MinecraftInstall, Arc<std::fs::File>), String> {
+) -> Result<(worker::MinecraftInstall, Arc<[File]>), String> {
     if request.target.1.as_deref() != Some(instance.name()) {
         return Err("The repair request does not match this Minecraft instance.".into());
     }
@@ -290,16 +291,19 @@ fn repair_command(
         return Err("This Minecraft root is no longer registered.".into());
     }
     check_writable_tree(tree).map_err(|error| error.to_string())?;
-    let lock = tree
-        .lock(GameAccess::Install)
-        .map(Arc::new)
-        .map_err(|error| error.to_string())?;
-    let job = worker::MinecraftInstall::repair(
-        tree,
-        instance.name().to_owned(),
-        location.working_directory().to_path_buf(),
-    );
-    Ok((job, lock))
+    let folder = instance.name();
+    let directory = location.working_directory();
+    let lock = |access| {
+        tree.lock(access)
+            .map_err(|error| format!("Cannot reserve this Minecraft instance for repair: {error}"))
+    };
+    let locks = Arc::new([
+        lock(GameAccess::Install)?,
+        lock(GameAccess::EditVersion(folder))?,
+        lock(GameAccess::EditContent(directory))?,
+    ]);
+    let job = worker::MinecraftInstall::repair(tree, folder.to_owned(), directory.to_path_buf());
+    Ok((job, locks))
 }
 
 fn finish_profile(

@@ -79,7 +79,7 @@ impl Downloads {
     pub(crate) fn start_guarded(
         &self,
         file: File,
-        writer_lock: Arc<std::fs::File>,
+        writer_lock: Arc<[std::fs::File]>,
     ) -> Result<Request<Reply>, String> {
         Metrics::global().counter(metric::DOWNLOAD_FILES).inc();
         let worker = WORKER
