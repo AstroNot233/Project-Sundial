@@ -241,6 +241,26 @@ Clippy and Nextest on Ubuntu, Windows, and macOS, and the
 [architecture check](.github/workflows/ci.yml) on Ubuntu. The
 [`CI result` job](.github/workflows/ci.yml) reports every stage.
 
+## Weekly technical debt
+
+Register debt in [the ledger](docs/tech-debt-ledger.toml) during one UTC ISO week
+and close it in a later week. Each closure needs a changed `path:line`, a second
+reviewer's GitHub login, and before and after values from the ratchet baseline.
+Run `pnpm ratchet:update` after the improvement. A reviewer verifies each
+claimed change and checks that the aggregate metric improved as well.
+
+The weekly audit runs Monday at 06:00 UTC and checks the previous ISO week.
+The first configured week is for reporting. After that, `CI result` blocks
+ordinary PRs for a shortfall. A catch-up PR can use `settles_week` to fill the
+previous week's outstanding quota. Those closures count once, toward that
+week. Use `node scripts/tech-debt.ts select` to list three open entries by
+severity and effort.
+
+Record pauses in advance. A PR exemption needs a matching label, a current-week
+ledger entry and maintainer review. Each `hotfix` record links its incident and
+adds one unit to the following week's quota, with at most two per week.
+`debt-exempt` records expire at the end of their recorded week.
+
 ## Architecture check
 
 [deslop-please](https://github.com/deterministic-machines/deslop-please) enforces
