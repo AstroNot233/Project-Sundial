@@ -25,7 +25,6 @@ const BUILD: &str = "47.4.28";
 const NAME: &str = "Axolotl Forge smoke";
 
 #[test]
-#[ignore = "requires AXLAUNCHER_NATIVE_FORGE_SMOKE=1 and the packaged desktop executable"]
 fn native_minecraft_forge_install_and_repair() {
     if std::env::var("AXLAUNCHER_NATIVE_FORGE_SMOKE").as_deref() != Ok("1") {
         return;

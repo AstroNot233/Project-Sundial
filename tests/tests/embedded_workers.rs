@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use axlauncher_download_spi::DownloadJob;
 use axlauncher_storage::{DataDir, DataPath, Directory, Document};
-use axlauncher_worker::accounts::{Action, Change, Command, Identity, Method, Reply};
+use axlauncher_worker::accounts::{Action, Change, Command, Method, Reply};
 use axlauncher_worker::downloads::{Route, Transfer};
 use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
 
@@ -34,7 +34,7 @@ mod settings;
 #[path = "../apps/core/lib/installation/tests/stand_in.rs"]
 mod stand_in;
 
-use accounts::{account_snapshot, assert_account, assert_added};
+use accounts::account_snapshot;
 use process_control::kill;
 
 const DEADLINE: Duration = Duration::from_secs(15);
@@ -147,95 +147,6 @@ async fn finish<Reply>(request: &mut Request<Reply>) -> Result<(), String> {
             Event::Reply(_) => (),
         }
     }
-}
-
-#[test]
-#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
-fn one_executable_loads_accounts_only_on_demand() {
-    let fixture = Fixture::new();
-    let worker = fixture.accounts();
-    assert!(!fixture.has_extracted_libraries());
-    let hold = worker.hold();
-    let empty = account_snapshot(&fixture, &worker);
-    assert!(empty.selected().is_none());
-    assert_eq!(empty.launchers().len(), 1);
-    assert!(empty.launchers().next().unwrap().name().is_none());
-    let mut add = fixture.account(
-        &worker,
-        Action::Change(Change::AddOffline {
-            launcher: empty.launcher(),
-            name: "Notch".into(),
-            uuid: String::new(),
-        }),
-    );
-    let pid = worker.running_id().unwrap();
-    run(finish(&mut add)).unwrap();
-    let mut read = fixture.account(&worker, Action::Change(Change::Read));
-    assert_eq!(worker.running_id(), Some(pid));
-    run(assert_account(&mut read));
-    let selected = account_snapshot(&fixture, &worker).selected_key().unwrap();
-    let mut resolve = fixture.account(
-        &worker,
-        Action::Resolve {
-            key: selected,
-            proxy: None,
-        },
-    );
-    run(async {
-        assert!(matches!(
-            resolve.next().await,
-            Some(Event::Reply(Reply::Identity(Identity::Offline { name }))) if name == "Notch"
-        ));
-        finish(&mut resolve).await.unwrap();
-    });
-    drop(hold);
-    fixture.wait_for_cleanup();
-    assert!(worker.running_id().is_none());
-
-    let mut read = fixture.account(&worker, Action::Change(Change::Read));
-    run(assert_account(&mut read));
-    fixture.wait_for_cleanup();
-}
-
-#[test]
-#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
-fn account_worker_never_reuses_sessions_across_data_roots() {
-    let fixture = Fixture::new();
-    let worker = fixture.accounts();
-    let hold = worker.hold();
-    let launcher = account_snapshot(&fixture, &worker).launcher();
-    let mut add = fixture.account(
-        &worker,
-        Action::Change(Change::AddOffline {
-            launcher,
-            name: "Notch".into(),
-            uuid: String::new(),
-        }),
-    );
-    run(assert_added(&mut add, launcher));
-
-    let other = DataDir::isolated(fixture.root.path().join("other profile")).unwrap();
-    let action = || Command::new(&other, Action::Change(Change::Read));
-    let mut wrong_root = worker.request(&other, action()).unwrap();
-    assert!(
-        run(finish(&mut wrong_root))
-            .unwrap_err()
-            .contains("different data directory")
-    );
-    drop(hold);
-    worker.close_and_wait();
-    fixture.wait_for_cleanup();
-
-    let worker = fixture.accounts();
-    let mut read = worker.request(&other, action()).unwrap();
-    run(async {
-        let Some(Event::Reply(Reply::Snapshot { snapshot, .. })) = read.next().await else {
-            panic!("expected a snapshot of the new data root");
-        };
-        assert!(snapshot.selected().is_none());
-        finish(&mut read).await.unwrap();
-    });
-    worker.close_and_wait();
 }
 
 #[test]

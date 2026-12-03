@@ -21,9 +21,13 @@ See [.agents/AGENTS.md](.agents/AGENTS.md) for agent documentation and temporary
    [rust-toolchain.toml](rust-toolchain.toml). Node and pnpm requirements are in
    [package.json](package.json). For cross-crate navigation, the optional local
    CodeGraph index in [CONTRIBUTING.md](CONTRIBUTING.md#code-graph) answers
-   caller and impact questions without a file-by-file search.
+   caller and impact questions without a file-by-file search. The
+   [event-subscription model v2](docs/architecture/event-model.md) is normative
+   for command entry, pipeline finalization and frontend subscriptions.
 3. Before editing, search for the target's callers with `rg` and read the
    surrounding code.
+
+For task-specific guidance, start from the [skills index](.agents/skills/README.md).
 
 ## Where changes belong
 
@@ -68,6 +72,9 @@ explain which fields select each launch path.
 
 These rules decide what gets built and what gets deleted. They outrank a
 habit carried over from another project.
+
+See the [engineering principles spec](docs/engineering-principles.md) for
+first-principles redesign, subtract-before-add, and premise-checking.
 
 1. **No backward compatibility.** Delete what is obsolete. Do not add a
    compatibility layer, a migration script or a fallback path.
@@ -156,7 +163,8 @@ The workspace-wide Rust commands above cover crates outside those filters.
 Use an English Conventional Commit with an imperative subject and no trailing
 period. Use `feat`, `fix`, `refactor`, `docs`, `build`, `ci`, `test` or `chore`.
 Include a DCO `Signed-off-by` and an `Assisted-by` trailer for agent
-contributions. Reserve `Reviewed-by` and `Tested-by` for actual human work.
+contributions. Reserve `Co-authored-by`, `Reviewed-by` and `Tested-by` for
+actual human work. Automation accounts are not co-authors.
 Keep [prek hooks](CONTRIBUTING.md#git-hooks) enabled. Fix a failing check at
 its source. If the hook itself is wrong, fix `prek.toml` in the same commit.
 

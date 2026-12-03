@@ -7,6 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
 
 concurrency:
@@ -16,10 +17,24 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Pin the checker independently of the pull request checkout. Never update
+  # this hash in the same pull request that changes the checker: that would run
+  # pull-request-controlled code. Merge the checker change first, then update
+  # this pin from main in a separate trusted commit. The pinned checker must
+  # support --co-author-range; an unsupported pin fails the job instead of
+  # skipping enforcement.
+  #   git hash-object scripts/check-commit-message.ts
+  CHECKER_BLOB: 6cd3fecd397c0a882e95ecff2e94d49b364a1865
+
 jobs:
   repository:
     name: Repository checks
     uses: ./.github/workflows/repo-check.yml
+
+  debt:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    uses: ./.github/workflows/tech-debt.yml
 
   dco:
     name: DCO sign-off
@@ -36,10 +51,6 @@ jobs:
           persist-credentials: false
 
       - name: Prepare the pinned commit checker
-        env:
-          # Pin the script independently of the PR checkout. Update this with
-          # git hash-object scripts/check-commit-message.ts when changing the checker.
-          CHECKER_BLOB: 5fc5851b440c04fdaf54d36a0130cda490d0c920
         run: git cat-file blob "$CHECKER_BLOB" > "$RUNNER_TEMP/check-commit-message.mts"
 
       - name: Set up Node.js
@@ -79,6 +90,50 @@ jobs:
             fi
           fi
           node "$RUNNER_TEMP/check-commit-message.mts" --range "$BEFORE" "$AFTER"
+
+  trailers:
+    name: Commit trailer identities
+    if: github.event_name == 'push' || github.base_ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the head and base history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Full history also fetches origin/main from the base repository for forks.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare the pinned commit checker
+        run: git cat-file blob "$CHECKER_BLOB" > "$RUNNER_TEMP/check-commit-message.mts"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+
+      - name: Check pull request co-authors
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          base="$(git merge-base origin/main HEAD)"
+          node "$RUNNER_TEMP/check-commit-message.mts" --co-author-range "$base" HEAD
+
+      - name: Check pushed co-authors
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            if ! git fetch --no-tags origin "$BEFORE"; then
+              echo "::error::Unable to fetch the previous main tip $BEFORE for the commit trailer check."
+              exit 1
+            fi
+          fi
+          node "$RUNNER_TEMP/check-commit-message.mts" --co-author-range "$BEFORE" "$AFTER"
 
   rust:
     name: Desktop Rust (${{ matrix.os }})
@@ -191,25 +246,31 @@ jobs:
   ci-result:
     name: CI result
     if: ${{ !cancelled() }}
-    needs: [repository, dco, rust, architecture, nix-newest, nix-legacy, nix-outputs]
+    needs: [repository, debt, dco, trailers, rust, architecture, nix-newest, nix-legacy, nix-outputs]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every check to pass
         shell: bash
         env:
           REPOSITORY_RESULT: ${{ needs.repository.result }}
+          DEBT_RESULT: ${{ needs.debt.result }}
+          EXPECTED_DEBT_RESULT: ${{ (github.event_name == 'pull_request' && github.base_ref == 'main') && 'success' || 'skipped' }}
           DCO_RESULT: ${{ needs.dco.result }}
           EXPECTED_DCO_RESULT: ${{ (github.event_name == 'push' || github.base_ref == 'main') && 'success' || 'skipped' }}
+          TRAILERS_RESULT: ${{ needs.trailers.result }}
+          EXPECTED_TRAILERS_RESULT: ${{ (github.event_name == 'push' || github.base_ref == 'main') && 'success' || 'skipped' }}
           RUST_RESULT: ${{ needs.rust.result }}
           ARCHITECTURE_RESULT: ${{ needs.architecture.result }}
           NEWEST_RESULT: ${{ needs.nix-newest.result }}
           LEGACY_RESULT: ${{ needs.nix-legacy.result }}
           OUTPUTS_RESULT: ${{ needs.nix-outputs.result }}
         run: |
-          printf '| Checks | Result |\n| --- | --- |\n| Repository | %s |\n| DCO sign-off | %s |\n| Desktop Rust | %s |\n| Architecture | %s |\n| Nix newest | %s |\n| Nix legacy | %s |\n| Nix outputs | %s |\n' \
-            "$REPOSITORY_RESULT" "$DCO_RESULT" "$RUST_RESULT" "$ARCHITECTURE_RESULT" "$NEWEST_RESULT" "$LEGACY_RESULT" "$OUTPUTS_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          printf '| Checks | Result |\n| --- | --- |\n| Repository | %s |\n| Weekly debt | %s |\n| DCO sign-off | %s |\n| Commit trailer identities | %s |\n| Desktop Rust | %s |\n| Architecture | %s |\n| Nix newest | %s |\n| Nix legacy | %s |\n| Nix outputs | %s |\n' \
+            "$REPOSITORY_RESULT" "$DEBT_RESULT" "$DCO_RESULT" "$TRAILERS_RESULT" "$RUST_RESULT" "$ARCHITECTURE_RESULT" "$NEWEST_RESULT" "$LEGACY_RESULT" "$OUTPUTS_RESULT" >> "$GITHUB_STEP_SUMMARY"
           test "$REPOSITORY_RESULT" = success
+          test "$DEBT_RESULT" = "$EXPECTED_DEBT_RESULT"
           test "$DCO_RESULT" = "$EXPECTED_DCO_RESULT"
+          test "$TRAILERS_RESULT" = "$EXPECTED_TRAILERS_RESULT"
           test "$RUST_RESULT" = success
           test "$ARCHITECTURE_RESULT" = success
           test "$NEWEST_RESULT" = success

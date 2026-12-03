@@ -241,6 +241,26 @@ Clippy and Nextest on Ubuntu, Windows, and macOS, and the
 [architecture check](.github/workflows/ci.yml) on Ubuntu. The
 [`CI result` job](.github/workflows/ci.yml) reports every stage.
 
+## Weekly technical debt
+
+Register debt in [the ledger](docs/tech-debt-ledger.toml) during one UTC ISO week
+and close it in a later week. Each closure needs a changed `path:line`, a second
+reviewer's GitHub login, and before and after values from the ratchet baseline.
+Run `pnpm ratchet:update` after the improvement. A reviewer verifies each
+claimed change and checks that the aggregate metric improved as well.
+
+The weekly audit runs Monday at 06:00 UTC and checks the previous ISO week.
+The first configured week is for reporting. After that, `CI result` blocks
+ordinary PRs for a shortfall. A catch-up PR can use `settles_week` to fill the
+previous week's outstanding quota. Those closures count once, toward that
+week. Use `node scripts/tech-debt.ts select` to list three open entries by
+severity and effort.
+
+Record pauses in advance. A PR exemption needs a matching label, a current-week
+ledger entry and maintainer review. Each `hotfix` record links its incident and
+adds one unit to the following week's quota, with at most two per week.
+`debt-exempt` records expire at the end of their recorded week.
+
 ## Architecture check
 
 [deslop-please](https://github.com/deterministic-machines/deslop-please) enforces
@@ -315,7 +335,7 @@ prek run --stage pre-push
 
 | Stage | Runs |
 |---|---|
-| `commit-msg` | DCO sign-off present, message in English |
+| `commit-msg` | DCO sign-off present, message in English, `Co-authored-by` is human-only |
 | `pre-commit` | whitespace and encoding, structured-file parsing, large files, secrets, cargo fmt, tombi format, the 500-line limit |
 | `pre-push` | DCO trailers on the commits being pushed |
 
@@ -338,6 +358,39 @@ The `DCO sign-off` CI job checks every non-merge commit introduced by a pull
 request targeting `main` or pushed to `main`. It exempts pull requests with a
 GitHub bot as the author or event sender, and pushes with a GitHub bot as the
 event sender. Its failure log lists the commits that need a valid sign-off.
+
+`Co-authored-by` is reserved for people. AI agents and AI reviewers belong in
+an `Assisted-by: <tool>` trailer; automation accounts such as Dependabot and
+Renovate must not be co-authors at all. The separate `Commit trailer
+identities` CI job checks every commit in the same pull request and `main`
+push ranges, including merge commits. It does not inherit the DCO bot
+exemptions, so a bot-opened pull request still gets its trailer check.
+
+The identity list is a trimmed static copy of
+[whowrote's registry](https://github.com/daniel63194/whowrote/tree/d9fcc50660062ee2d1eb7befc6ea7fe18a88561b/registry)
+at commit `d9fcc50660062ee2d1eb7befc6ea7fe18a88561b`, used under the MIT
+licence in [`LICENSES/MIT.txt`](LICENSES/MIT.txt). It contains explicit logins,
+exact emails and anchored name patterns only; broad aliases and vendor domains
+are deliberately absent so people with similar names or addresses still pass.
+
+### Updating the trusted commit checker
+
+Both CI jobs run `scripts/check-commit-message.ts` from the `CHECKER_BLOB` pin
+in [`ci.yml`](.github/workflows/ci.yml), not from the pull request checkout.
+The pin currently points at the checker merged with the co-author gate.
+Do not update that pin in the same pull request that changes the checker:
+doing so would execute pull-request-controlled code. Merge the checker change
+first, then update the pin from `main` in a separate trusted commit:
+
+```bash
+git switch main
+git pull --ff-only
+git hash-object scripts/check-commit-message.ts
+```
+
+Put that hash in `CHECKER_BLOB` and commit the workflow change. The pinned
+checker must support `--co-author-range`; an unsupported pin fails the
+`Commit trailer identities` job instead of skipping enforcement.
 
 On your pull request branch, run `git commit --amend -s` if only the latest
 commit needs a sign-off. If several commits or an earlier commit need one,

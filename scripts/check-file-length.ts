@@ -28,12 +28,8 @@ const CODE_EXTENSIONS = [
   ".cjs",
 ] as const;
 
-const IGNORED_PATH_SEGMENTS = [
-  "node_modules/",
-  "target/",
-  "dist/",
-  ".turbo/",
-] as const;
+const ROOT_OUTPUT_DIRECTORY = /^(?:target|dist)\//;
+const GENERATED_DIRECTORY = /(?:^|\/)(?:node_modules|\.turbo|\.git)\//;
 
 export function trackedFiles(): string[] {
   const output = execFileSync("git", ["ls-files"], { encoding: "utf8" });
@@ -41,10 +37,11 @@ export function trackedFiles(): string[] {
 }
 
 export function isCodeFile(file: string): boolean {
-  if (IGNORED_PATH_SEGMENTS.some((segment) => file.includes(segment))) {
+  const path = file.replaceAll("\\", "/");
+  if (ROOT_OUTPUT_DIRECTORY.test(path) || GENERATED_DIRECTORY.test(path)) {
     return false;
   }
-  return CODE_EXTENSIONS.some((extension) => file.endsWith(extension));
+  return CODE_EXTENSIONS.some((extension) => path.endsWith(extension));
 }
 
 /// Counts physical lines, with or without a trailing newline.

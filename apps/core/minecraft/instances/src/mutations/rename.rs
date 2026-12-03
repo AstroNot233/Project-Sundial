@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_launch::version::{self, VersionError};
 use axlauncher_storage::{
-    AtomicFile, GameDir, VersionPath, move_instance_folder, reserve_instance_move, same_file,
+    AtomicFile, GameDir, VersionPath, move_instance_folder, reserve_instance_move,
 };
+use same_file::is_same_file;
 use serde_json::{Map, Value};
 
 use super::same_folder;
@@ -116,7 +117,7 @@ fn move_entry(source: &Path, destination: &Path) -> io::Result<()> {
     if source == destination {
         return Ok(());
     }
-    match same_file(source, destination) {
+    match is_same_file(source, destination) {
         Ok(true) => (),
         Ok(false) => return move_instance_folder(source, destination),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {

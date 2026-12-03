@@ -7,8 +7,8 @@ use std::{fs, io, path::PathBuf};
 use axlauncher_launch::version;
 use axlauncher_storage::{
     ContentWriterLock, FolderRemoval, GameAccess, GameDir, is_real_directory, remove_folder,
-    same_file,
 };
+use same_file::is_same_file;
 use serde::Deserialize;
 
 use crate::{SettingChange, check_writable_tree, sidecar};
@@ -151,7 +151,7 @@ fn same_folder(game: &GameDir, candidate: &str, folder: &str) -> io::Result<bool
     let candidate = game.versions().join(candidate);
     match candidate.symlink_metadata() {
         Ok(metadata) if is_real_directory(&metadata) => {
-            same_file(&candidate, &game.versions().join(folder))
+            is_same_file(candidate, game.versions().join(folder))
         }
         Ok(_) => Ok(false),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),

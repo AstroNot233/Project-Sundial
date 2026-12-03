@@ -66,11 +66,6 @@ pub fn canonical_game_path(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)
 }
 
-/// Compares the filesystem entries that two existing paths resolve to.
-pub fn same_file(left: &Path, right: &Path) -> io::Result<bool> {
-    same_file::is_same_file(left, right)
-}
-
 /// Replaces `path` with `bytes` by writing a sibling temporary file and renaming
 /// it over the target.
 ///
