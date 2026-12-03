@@ -47,7 +47,7 @@ impl<'a, C: CurseForgeCatalog> Fallback<'a, C> {
         let Some(catalog) = self.catalog else {
             return Ok(());
         };
-        let hashes: Vec<_> = locals.iter().map(|local| local.sha1().clone()).collect();
+        let hashes: Vec<_> = locals.iter().map(LocalHash::digest).collect();
         let missed: BTreeSet<_> = database(index.clone(), move |session| {
             Ok(session
                 .lookup_misses(&hashes, Platform::Modrinth)?
@@ -111,7 +111,7 @@ async fn resolve(
     mode: Freshen,
     stop: &CancellationToken,
 ) -> Result<(), Error> {
-    let hashes: Vec<_> = locals.iter().map(|local| local.sha1().clone()).collect();
+    let hashes: Vec<_> = locals.iter().map(LocalHash::digest).collect();
     let (needed, fingerprints, cached) = database(index.clone(), move |session| {
         let needed = session.lookup_needs(&hashes, PLATFORM, mode)?;
         let mut fingerprints = BTreeMap::new();
@@ -190,13 +190,12 @@ impl Batch {
             .into_iter()
             .zip(locals)
             .filter_map(|(record, local)| {
-                Some((
-                    record.filter(|record| record.platform == PLATFORM)?,
-                    local.is_mod(),
-                ))
+                let record = record.filter(|record| record.platform == PLATFORM)?;
+                let update_channel = local.is_mod().then_some(record.channel);
+                Some((record.project, update_channel))
             });
-        for (record, check_updates) in installed {
-            self.add_installed(&record.project, record.channel, check_updates)?;
+        for (project, update_channel) in installed {
+            self.add_installed(&project, update_channel)?;
         }
         Ok(())
     }
@@ -204,13 +203,13 @@ impl Batch {
     fn add_installed(
         &mut self,
         project: &ProjectRef,
-        channel: Channel,
-        check_updates: bool,
+        update_channel: Option<Channel>,
     ) -> Result<(), CatalogError> {
-        let channels = self.installed.entry(project_id(project)?).or_default();
-        if check_updates {
-            channels.insert(channel);
-        }
+        // Every match needs project metadata. Only mods contribute compatibility targets.
+        self.installed
+            .entry(project_id(project)?)
+            .or_default()
+            .extend(update_channel);
         Ok(())
     }
 
@@ -253,7 +252,7 @@ impl Batch {
             None => file.fingerprint(stop).await,
         };
         if let Some(fingerprint) = fingerprint {
-            self.fingerprints.push((file.sha1().clone(), fingerprint));
+            self.fingerprints.push((file.digest(), fingerprint));
             inputs.push((file, fingerprint));
         }
     }
@@ -261,12 +260,12 @@ impl Batch {
     fn accept(&mut self, local: &LocalHash, matches: &[File]) -> Result<(), Error> {
         let version = match_file(matches, local).map(version).transpose()?;
         self.lookups.push(Lookup {
-            sha1: local.sha1().clone(),
+            sha1: local.digest(),
             platform: PLATFORM,
             version: version.as_ref().map(|version| version.reference.clone()),
         });
         if let Some(version) = version {
-            self.add_installed(&version.project, version.channel, local.is_mod())?;
+            self.add_installed(&version.project, local.is_mod().then_some(version.channel))?;
             self.versions.push(version);
         }
         Ok(())

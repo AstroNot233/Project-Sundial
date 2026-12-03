@@ -255,6 +255,75 @@ fn datapacks_inside_a_world_are_listed_beneath_it() {
     )));
 }
 
+#[cfg(unix)]
+#[test]
+fn archive_discovery_skips_linked_files_and_save_directories() {
+    use std::os::unix::fs::symlink;
+
+    let instance = TempRoot::new();
+    let outside = TempRoot::new();
+    put(instance.path(), "saves/Local/datapacks/local.zip", b"local");
+    put(outside.path(), "datapacks/outside.zip", b"outside");
+    symlink(outside.path(), instance.path().join("saves/Linked")).unwrap();
+    for folder in [
+        "resourcepacks",
+        "shaderpacks",
+        "datapacks",
+        "saves/Local/datapacks",
+    ] {
+        let destination = instance.path().join(folder);
+        fs::create_dir_all(&destination).unwrap();
+        symlink(
+            outside.path().join("datapacks/outside.zip"),
+            destination.join("linked.zip"),
+        )
+        .unwrap();
+    }
+
+    let packs = scan_resources(instance.path()).unwrap();
+    assert_eq!(packs.len(), 1);
+    assert_eq!(packs[0].relative_path, "saves/Local/datapacks/local.zip");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_save_keeps_mods_and_other_data_packs_in_the_inventory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let instance = TempRoot::new();
+    let root = instance.path();
+    put(root, "mods/example.jar", b"mod");
+    put(root, "datapacks/global.zip", b"global");
+    put(root, "saves/Readable/datapacks/local.zip", b"local");
+    put(root, "saves/Unreadable/datapacks/private.zip", b"private");
+    let blocked = root.join("saves/Unreadable/datapacks");
+    let original = fs::metadata(&blocked).unwrap().permissions();
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+    let denied =
+        fs::read_dir(&blocked).is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied);
+    let resources = scan_resources(root);
+    fs::set_permissions(&blocked, original).unwrap();
+    let paths: Vec<_> = resources
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.relative_path)
+        .collect();
+
+    assert!(paths.iter().any(|path| path == "mods/example.jar"));
+    assert!(paths.iter().any(|path| path == "datapacks/global.zip"));
+    assert!(
+        paths
+            .iter()
+            .any(|path| path == "saves/Readable/datapacks/local.zip")
+    );
+    assert_eq!(
+        paths
+            .iter()
+            .any(|path| path == "saves/Unreadable/datapacks/private.zip"),
+        !denied
+    );
+}
+
 #[test]
 fn a_root_that_is_not_a_directory_is_refused() {
     let temp = TempRoot::new();

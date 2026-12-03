@@ -59,8 +59,8 @@ impl LocalHash {
         }
     }
 
-    pub(super) fn sha1(&self) -> &Sha1 {
-        &self.sha1
+    pub(super) fn digest(&self) -> Sha1 {
+        self.sha1.clone()
     }
 
     pub(super) fn is_mod(&self) -> bool {

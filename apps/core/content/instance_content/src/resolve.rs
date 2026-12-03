@@ -92,11 +92,11 @@ impl<'a, M: ModrinthCatalog, C: CurseForgeCatalog, I: IconSource> ResolveContext
         forge: &mut curseforge::Fallback<'a, C>,
         locals: Vec<LocalHash>,
     ) -> Result<(), ResolveError> {
-        let hashes: Vec<_> = locals.iter().map(|file| file.sha1().clone()).collect();
+        let hashes: Vec<_> = locals.iter().map(LocalHash::digest).collect();
         let mods: Vec<_> = locals
             .iter()
             .filter(|file| file.is_mod())
-            .map(|file| file.sha1().clone())
+            .map(LocalHash::digest)
             .collect();
         modrinth::refresh_matches(index, self.catalog, hashes.clone(), self.mode).await?;
         forge

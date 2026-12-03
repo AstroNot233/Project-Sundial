@@ -12,11 +12,14 @@ use axlauncher_storage::ManagedFile;
 
 use super::{ResourceKind, is_link};
 
-const CONTENT_KINDS: [ResourceKind; 4] = [
+const RESOURCE_KINDS: [ResourceKind; 7] = [
     ResourceKind::Mod,
     ResourceKind::ResourcePack,
     ResourceKind::ShaderPack,
     ResourceKind::DataPack,
+    ResourceKind::Schematic,
+    ResourceKind::World,
+    ResourceKind::Screenshot,
 ];
 const DISABLED_SUFFIX: &str = ".disabled";
 
@@ -58,17 +61,7 @@ pub fn toggle_state(kind: ResourceKind, path: &str) -> Option<ToggleState> {
 /// Only schematics recurse. World entries come from `level.dat` and screenshots
 /// from PNG files. The scan uses filesystem metadata without opening archives.
 pub fn scan_resources(root: &Path) -> io::Result<Vec<Resource>> {
-    let kinds = CONTENT_KINDS.into_iter().chain([
-        ResourceKind::Schematic,
-        ResourceKind::World,
-        ResourceKind::Screenshot,
-    ]);
-    scan_inventory(root, kinds)
-}
-
-/// Scans the archives eligible for instance content identification.
-pub fn scan_content(root: &Path) -> io::Result<Vec<Resource>> {
-    scan_inventory(root, CONTENT_KINDS)
+    scan_inventory(root, RESOURCE_KINDS)
 }
 
 /// Classifies a cached relative path using the indexed archive locations.
@@ -127,7 +120,7 @@ fn collect_kind(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) 
     };
     scan_folder(root, folder, kind, resources)?;
     if kind == ResourceKind::DataPack {
-        scan_saves(root, kind, resources)?;
+        skip_unreadable(scan_saves(root, kind, resources))?;
     }
     Ok(())
 }
@@ -210,7 +203,12 @@ fn scan_saves(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) ->
         };
         let relative_path = format!("saves/{name}");
         if kind == ResourceKind::DataPack {
-            return scan_folder(root, &format!("{relative_path}/datapacks"), kind, resources);
+            return skip_unreadable(scan_folder(
+                root,
+                &format!("{relative_path}/datapacks"),
+                kind,
+                resources,
+            ));
         }
         let level = entry.path().join("level.dat");
         if fs::symlink_metadata(level)
@@ -228,6 +226,15 @@ fn scan_saves(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) ->
     })
 }
 
+// Save-local data packs are optional to the inventory. Directories that the
+// user cannot read must not prevent other content from being discovered.
+fn skip_unreadable(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
+        result => result,
+    }
+}
+
 fn visit(
     directory: &Path,
     mut entry: impl FnMut(fs::DirEntry, fs::Metadata) -> io::Result<()>,
@@ -242,7 +249,7 @@ fn visit(
     }
     for item in fs::read_dir(directory)? {
         let item = item?;
-        match item.metadata() {
+        match fs::symlink_metadata(item.path()) {
             Ok(metadata) if !is_link(&metadata) => entry(item, metadata)?,
             Ok(_) => (),
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),

@@ -19,6 +19,8 @@ const OTHER_HASH: &str = "a000000000000000000000000000000000000000";
 struct Fake {
     failure: Option<CatalogError>,
     calls: AtomicUsize,
+    matches_pack: bool,
+    project: Option<&'static str>,
 }
 
 impl CurseForgeCatalog for Fake {
@@ -35,13 +37,25 @@ impl CurseForgeCatalog for Fake {
         true
     }
 
-    async fn fingerprints(&self, _: &[u32]) -> Result<FingerprintMatches, CatalogError> {
+    async fn fingerprints(&self, fingerprints: &[u32]) -> Result<FingerprintMatches, CatalogError> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        self.failure.map_or_else(|| Ok(BTreeMap::new()), Err)
+        if let Some(error) = self.failure {
+            return Err(error);
+        }
+        if self.matches_pack && fingerprints.contains(&FINGERPRINT) {
+            let pack = file(Some(HASH), 1, 3, "2026-01-01T00:00:00Z");
+            return Ok(BTreeMap::from([(FINGERPRINT, vec![pack])]));
+        }
+        Ok(BTreeMap::new())
     }
 
-    async fn projects(&self, _: &[u32]) -> Result<Vec<Mod>, CatalogError> {
-        Ok(Vec::new())
+    async fn projects(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError> {
+        Ok(self
+            .project
+            .filter(|_| ids.contains(&5))
+            .into_iter()
+            .map(|project| serde_json::from_str(project).unwrap())
+            .collect())
     }
     async fn files(&self, _: &[u32]) -> Result<Vec<File>, CatalogError> {
         Ok(Vec::new())
@@ -108,6 +122,66 @@ async fn fingerprinting_requires_a_definite_modrinth_miss_and_reuses_the_stored_
         .unwrap()
         .remove(0);
     assert!(entry.unmatched);
+}
+
+#[tokio::test]
+async fn curseforge_only_packs_get_project_metadata_without_mod_updates() {
+    let (_root, index, path, stamp) = setup();
+    let sha1: Sha1 = HASH.parse().unwrap();
+    miss(&index, &sha1);
+    let fake = Fake {
+        matches_pack: true,
+        project: Some(
+            r#"{
+            "id": 5, "gameId": 432, "name": "Example data pack", "slug": "example", "summary": "Example", "links": {},
+            "latestFilesIndexes": [{"gameVersion": "1.20.1", "fileId": 2, "releaseType": 1, "modLoader": 1}]
+        }"#,
+        ),
+        ..Fake::default()
+    };
+    let mut fallback = Fallback::new(Some(&fake));
+    let local = LocalHash::new(
+        sha1.clone(),
+        ResourceKind::DataPack,
+        path,
+        Some(stamp),
+        None,
+    );
+    let target = Target::new(vec!["forge".into()], "1.20.1".into(), Channel::Release);
+    fallback
+        .resolve(
+            &index,
+            vec![local],
+            Some(&target),
+            Freshen::Expired,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    let mut entries = [crate::ContentEntry::local(
+        "datapacks/example.zip",
+        ResourceKind::DataPack,
+        3,
+        Some(sha1),
+        true,
+        crate::UpdateState::Unchecked,
+    )];
+    crate::ContentEntry::read_metadata(&mut entries, &index, Some(&target));
+    assert_eq!(
+        entries[0].catalog_details().project_name,
+        Some("Example data pack")
+    );
+    assert_eq!(
+        entries[0].state,
+        crate::ContentState::Identified(Platform::CurseForge)
+    );
+    let updates = index
+        .session()
+        .unwrap()
+        .project_updates(&ProjectRef::new(PLATFORM, 5))
+        .unwrap();
+    assert!(updates.is_empty());
 }
 
 #[tokio::test]
