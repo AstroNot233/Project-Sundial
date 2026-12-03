@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Refresh weekly debt checks
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  actions: write
+  pull-requests: read
+
+jobs:
+  refresh:
+    name: Refresh open pull request checks for the new week
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Re-run completed CI for open pull requests targeting main
+        run: |
+          set -euo pipefail
+          heads="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100" --jq '.[].head.sha')"
+          while IFS= read -r head; do
+            [[ -n "$head" ]] || continue
+            run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head&per_page=1" --jq '.workflow_runs[0] | select(.status == "completed") | .id')"
+            [[ -n "$run" ]] || continue
+            gh api --method POST "repos/$GH_REPO/actions/runs/$run/rerun" --silent
+          done <<< "$heads"
