@@ -7,15 +7,17 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
-use axlauncher_core::desktop::curseforge::DesktopCurseForge;
-use axlauncher_core::network_spi::{FetchError, Network};
-use axlauncher_core::state::profile::{Game, ProfileFolderName, StagedProfile, discover};
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest, FileDownloader};
 use axlauncher_modpack::{InstallPlan, ModpackPlugin, PlanOptions};
+use axlauncher_network_spi::{FetchError, Network};
+use axlauncher_state::profile::{Game, ProfileFolderName, StagedProfile, discover};
+use axlauncher_storage::{DataDir, DataPath};
 
 use super::{
-    ManualFile, PackState, StagedPack, download_remaining, supply_manual_files, test_zip as zip,
+    Cancellation, ManualFilePrompt, ModpackPackState, StagedPack, download_remaining,
+    supply_manual_files, test_zip as zip,
 };
+use crate::desktop::curseforge::DesktopCurseForge;
 
 fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
     let archive = root.join("fixture.mrpack");
@@ -55,7 +57,7 @@ fn successive_manual_attempts_keep_the_staged_files_and_check_the_pinned_digest(
     fs::write(&kept, b"keep").unwrap();
     let input = temp.path().join("supplied.jar");
     let local = BTreeMap::from([(String::from("mods/pending.jar"), input.clone())]);
-    let pending = vec![ManualFile {
+    let pending = vec![ManualFilePrompt {
         path: "mods/pending.jar".into(),
         url: String::new(),
         reason: None,
@@ -82,7 +84,7 @@ fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_dire
     let plan = fixture(root.path(), &[]);
     let data = DataDir::isolated(root.path()).unwrap();
     let instances = data.path(DataPath::Profiles);
-    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
     let pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
     let collision = instances.join("Fixture");
     fs::create_dir(&collision).unwrap();
@@ -147,8 +149,9 @@ fn retry_only_requests_failed_pack_downloads() {
     let temp = tempfile::tempdir().unwrap();
     let plan = fixture(temp.path(), &[("first.jar", 3), ("second.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
-    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
     let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let cancellation = Cancellation::default();
     let first = FileServer {
         unreachable: Some("first.jar"),
         calls: RefCell::default(),
@@ -157,6 +160,7 @@ fn retry_only_requests_failed_pack_downloads() {
         &mut pack,
         &axlauncher_download_engine::Direct(&first),
         1,
+        &cancellation,
         &|_| {},
     ));
     assert!(result.unwrap_err().contains("mods/first.jar"));
@@ -173,6 +177,7 @@ fn retry_only_requests_failed_pack_downloads() {
         &mut pack,
         &axlauncher_download_engine::Direct(&retry),
         1,
+        &cancellation,
         &|_| {},
     ))
     .unwrap();
@@ -193,8 +198,9 @@ fn downloads_largest_first_and_reports_processed_bytes() {
         ],
     );
     let data = DataDir::isolated(temp.path()).unwrap();
-    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
     let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let cancellation = Cancellation::default();
     let server = FileServer {
         unreachable: Some("medium.jar"),
         calls: RefCell::default(),
@@ -204,11 +210,11 @@ fn downloads_largest_first_and_reports_processed_bytes() {
         &mut pack,
         &axlauncher_download_engine::Direct(&server),
         1,
+        &cancellation,
         &|state| {
             states.borrow_mut().push(state);
         },
     ));
-    // A failed file still counts toward processed bytes.
     assert!(result.is_err());
     assert_eq!(
         server.calls.into_inner(),
@@ -218,7 +224,7 @@ fn downloads_largest_first_and_reports_processed_bytes() {
     assert_eq!(states.len(), 4);
     assert!(matches!(
         states[0],
-        PackState::Downloading {
+        ModpackPackState::Downloading {
             processed: 0,
             total: 3,
             done_bytes: 0,
@@ -227,7 +233,7 @@ fn downloads_largest_first_and_reports_processed_bytes() {
     ));
     assert!(matches!(
         states[3],
-        PackState::Downloading {
+        ModpackPackState::Downloading {
             processed: 3,
             total: 3,
             done_bytes: u64::MAX,
@@ -241,8 +247,9 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
     let temp = tempfile::tempdir().unwrap();
     let plan = fixture(temp.path(), &[("failed.jar", 10), ("success.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
-    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
     let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let cancellation = Cancellation::default();
     let server = FileServer {
         unreachable: Some("failed.jar"),
         calls: RefCell::default(),
@@ -252,13 +259,14 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
         &mut pack,
         &axlauncher_download_engine::Direct(&server),
         1,
+        &cancellation,
         &|state| states.borrow_mut().push(state),
     ));
     assert!(result.is_err());
     let states = states.into_inner();
     assert!(matches!(
         states[1],
-        PackState::Downloading {
+        ModpackPackState::Downloading {
             processed: 1,
             total: 2,
             done_bytes: 10,
@@ -267,7 +275,7 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
     ));
     assert!(matches!(
         states[2],
-        PackState::Downloading {
+        ModpackPackState::Downloading {
             processed: 2,
             total: 2,
             done_bytes: 13,
@@ -275,4 +283,35 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
         }
     ));
     assert_eq!(pack.remaining.len(), 1);
+}
+
+struct BlockingDownloader;
+
+impl FileDownloader for BlockingDownloader {
+    async fn download(
+        &self,
+        _: DownloadJob<'_>,
+        _: Option<ExtraDigest>,
+    ) -> Result<(), DownloadFailure> {
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn cancellation_stops_pending_pack_downloads() {
+    let temp = tempfile::tempdir().unwrap();
+    let plan = fixture(temp.path(), &[("blocked.jar", 3)]);
+    let data = DataDir::isolated(temp.path()).unwrap();
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
+    let mut pack = StagedPack::new(plan, &data, &lifecycle.events()).unwrap();
+    let cancellation = Cancellation::default();
+    cancellation.cancel();
+    let result = futures::executor::block_on(download_remaining(
+        &mut pack,
+        &BlockingDownloader,
+        1,
+        &cancellation,
+        &|_| {},
+    ));
+    assert_eq!(result.unwrap_err(), "Modpack installation cancelled.");
 }

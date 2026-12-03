@@ -7,8 +7,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::desktop::settings::{DesktopSettings, SettingsSnapshot, ThemeChoice};
-use axlauncher_core::desktop::sources::{DownloadOptions, fallen_proxy};
+use axlauncher_core::desktop::modpacks::DesktopModpacks;
+use axlauncher_core::desktop::settings::{
+    DesktopSettings, DownloadOptions, SettingsSnapshot, ThemeChoice, fallen_proxy,
+};
 use axlauncher_core::event::EventOrigin;
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::network_spi::ServiceHost;
@@ -459,12 +461,13 @@ impl RootView {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        let options = axlauncher_core::desktop::sources::DownloadOptions::from_snapshot(
+        let options = axlauncher_core::desktop::settings::DownloadOptions::from_snapshot(
             self.settings.as_ref(),
         );
         let events = self.events.clone();
+        let service = DesktopModpacks::new(paths, &events);
         view.update(cx, |view, cx| {
-            view.install(paths, options, events, window, cx)
+            view.install(service, options, events, window, cx)
         });
     }
 

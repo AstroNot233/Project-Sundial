@@ -8,7 +8,7 @@ use std::path::Path;
 use axlauncher_core::desktop::{
     installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal, install_key},
     launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
-    sources::DownloadOptions,
+    settings::DownloadOptions,
 };
 use axlauncher_core::state::profile::{Game, read};
 use axlauncher_core::storage::{DataDir, DataPath};
