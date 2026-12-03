@@ -133,14 +133,20 @@ impl RootView {
                 .placeholder(DEFAULT_GAME_LANGUAGE)
                 .default_value(game_language.to_owned())
         });
-        cx.subscribe(&input, |view, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                view.environment_feedback.clear();
-                cx.notify();
-            }
-        })
-        .detach();
+        cx.subscribe(&input, Self::game_language_changed).detach();
         GameLanguageField::new(input)
+    }
+
+    fn game_language_changed(
+        &mut self,
+        _: Entity<InputState>,
+        event: &InputEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if matches!(event, InputEvent::Change) {
+            self.environment_feedback.clear();
+            cx.notify();
+        }
     }
 
     pub(super) fn render_environment(
