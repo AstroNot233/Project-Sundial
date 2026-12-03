@@ -12,9 +12,6 @@ use axlauncher_storage::{
 
 use super::{ResourceKind, ToggleState, folders, is_link, relative_path, toggle_state};
 
-mod access;
-pub use access::{content_location, remove_content, set_content_enabled};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContentFileStamp {
     pub size: u64,
@@ -100,6 +97,72 @@ pub enum ContentFileError {
     RecycleUnsupported,
     #[error(transparent)]
     Io(#[from] io::Error),
+}
+
+/// An existing mod file or its containing mods directory in the selected instance.
+pub fn content_location(
+    paths: &DataDir,
+    directory: &Path,
+    id: &str,
+    relative: Option<&str>,
+) -> Result<PathBuf, ContentFileError> {
+    let directory = folders::current_directory(paths, directory, id)
+        .map_err(|_| ContentFileError::InstanceChanged)?;
+    let mods = ModsDirectory::new(&directory)?;
+    let Some(relative) = relative else {
+        return Ok(mods.path);
+    };
+    let (name, _) = mods.mod_file(relative)?;
+    let path = mods.path.join(name);
+    let metadata = fs::symlink_metadata(&path)?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(ContentFileError::InvalidPath);
+    }
+    Ok(path)
+}
+
+/// Removes one unchanged mod under the selected profile's writer lock.
+pub fn remove_content(
+    paths: &DataDir,
+    directory: &Path,
+    id: &str,
+    relative_path: &str,
+    expected: ContentFileStamp,
+    removal: ContentRemoval,
+) -> Result<RemovedContent, ContentFileError> {
+    let (directory, _lock) = lock_profile(paths, directory, id)?;
+    let mods = ModsDirectory::new(&directory)?;
+    let (name, _) = mods.mod_file(relative_path)?;
+    let path = mods.path.join(name);
+    check_stamp(&path, expected)?;
+    match removal {
+        ContentRemoval::Recycle => recycle_file(&path)
+            .map(|()| RemovedContent::Recycled)
+            .map_err(recycle_error),
+        ContentRemoval::Permanent => remove_file_permanently(&path)
+            .map(|()| RemovedContent::PermanentlyDeleted)
+            .map_err(file_error),
+    }
+}
+
+/// Applies the requested enabled state by renaming an unchanged mod in place.
+pub fn set_content_enabled(
+    paths: &DataDir,
+    directory: &Path,
+    id: &str,
+    relative_path: &str,
+    expected: ContentFileStamp,
+    enabled: bool,
+) -> Result<(), ContentFileError> {
+    let (directory, _lock) = lock_profile(paths, directory, id)?;
+    let mods = ModsDirectory::new(&directory)?;
+    let (name, state) = mods.mod_file(relative_path)?;
+    let source = mods.path.join(name);
+    check_stamp(&source, expected)?;
+    if state.enabled == enabled {
+        return Ok(());
+    }
+    mods.toggle(name, state)
 }
 
 /// Publishes a verified staged file and recycles the previous version.
