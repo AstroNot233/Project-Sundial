@@ -50,13 +50,33 @@ fn fallen_proxy_only_accepts_marked_official_minecraft_service_requests() {
 }
 
 #[tokio::test]
+async fn desktop_auth_rejects_http_without_connecting() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/test", listener.local_addr().unwrap());
+    let key = ApiKey::new(&"x".repeat(32)).unwrap();
+    let mut request = Request::new(&url, "test");
+    request.set_api_key(&key);
+
+    let result = AuthHttp::desktop().unwrap().send(request).await;
+
+    assert!(matches!(result, Err(TransportError::Unavailable)));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[tokio::test]
 async fn sends_api_key_and_user_agent_and_only_returns_safe_error_metadata() {
     let key = ApiKey::new(&"x".repeat(32)).unwrap();
     let expected = key.clone();
     let (url, server) =
         serve_once(move |stream, headers| reject_request(stream, headers, &expected));
+    let mut request = Request::new(&url, "Axolotl-Launcher/test");
+    request.set_api_key(&key);
     let response = loopback(Duration::from_secs(3))
-        .send(Request::new(&url, "Axolotl-Launcher/test").with_api_key(&key))
+        .send(request)
         .await
         .unwrap();
     assert_eq!(response.status, 429);
@@ -94,8 +114,10 @@ async fn a_keyed_request_does_not_follow_redirects() {
             )
             .unwrap();
     });
+    let mut request = Request::new(&url, "test");
+    request.set_api_key(&key);
     let response = loopback(Duration::from_secs(3))
-        .send(Request::new(&url, "test").with_api_key(&key))
+        .send(request)
         .await
         .unwrap();
     assert_eq!(response.status, 302);
@@ -109,9 +131,9 @@ async fn a_stalled_keyed_http_response_returns_timeout() {
         let _ = wait.recv_timeout(Duration::from_secs(5));
     });
     let key = ApiKey::new(&"x".repeat(32)).unwrap();
-    let result = loopback(Duration::from_millis(150))
-        .send(Request::new(&url, "test").with_api_key(&key))
-        .await;
+    let mut request = Request::new(&url, "test");
+    request.set_api_key(&key);
+    let result = loopback(Duration::from_millis(150)).send(request).await;
     assert!(matches!(result, Err(TransportError::Timeout)));
     let _ = stop.send(());
     server.join().unwrap();
