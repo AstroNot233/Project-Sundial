@@ -161,7 +161,8 @@ The workspace-wide Rust commands above cover crates outside those filters.
 Use an English Conventional Commit with an imperative subject and no trailing
 period. Use `feat`, `fix`, `refactor`, `docs`, `build`, `ci`, `test` or `chore`.
 Include a DCO `Signed-off-by` and an `Assisted-by` trailer for agent
-contributions. Reserve `Reviewed-by` and `Tested-by` for actual human work.
+contributions. Reserve `Co-authored-by`, `Reviewed-by` and `Tested-by` for
+actual human work. Automation accounts are not co-authors.
 Keep [prek hooks](CONTRIBUTING.md#git-hooks) enabled. Fix a failing check at
 its source. If the hook itself is wrong, fix `prek.toml` in the same commit.
 
