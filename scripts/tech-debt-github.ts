@@ -304,10 +304,11 @@ async function refresh(api: GitHub, root: string, number: number, fallbackHead: 
 
 async function discover(api: GitHub): Promise<void> {
   const explicit = process.env.DEBT_PR_NUMBER;
+  const explicitHead = process.env.DEBT_SIGNAL_PR_HEAD;
   const signal = process.env.GITHUB_EVENT_NAME === "workflow_run";
   let targets: { number: number; head: string }[];
-  if (explicit && signal) {
-    targets = [{ number: prNumber(Number(explicit)), head: sha(process.env.DEBT_SIGNAL_SHA) }];
+  if (explicit && explicitHead && signal) {
+    targets = [{ number: prNumber(Number(explicit)), head: sha(explicitHead) }];
   } else {
     const prs = await api.list("/pulls?state=open&base=main");
     targets = prs.filter((data) => !signal || matchesSignal(object(data.head)))
