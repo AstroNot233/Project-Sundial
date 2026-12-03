@@ -68,7 +68,7 @@ allowlist and routing table are:
 | --- | --- |
 | `app` | `axlauncher_core`, `axlauncher_domain`, `axlauncher_spi`, `axlauncher_observability`, `axlauncher_host`, platform crates, `axlauncher_mmc_convert`, and the fallback for third-party or unknown targets |
 | `ui` | `axlauncher_ui`, `axlauncher_frontend`, `axlauncher_content_render` |
-| `event` | `axlauncher_event` |
+| `event` | `axlauncher_event`, `axlauncher_scheduler`, `axlauncher_scheduler_backend` |
 | `storage` | `axlauncher_storage`, `axlauncher_storage_layout`, `axlauncher_state` |
 | `accounts` | `axlauncher_accounts` |
 | `downloads` | `axlauncher_download_engine`, `axlauncher_download_spi` |

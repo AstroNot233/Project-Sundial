@@ -1,0 +1,217 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The command path keeps backend scheduling inside Core and settings
+//! finalization in its one owner module.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const SETTINGS_FINALIZE: &str = include_str!("../../apps/core/src/desktop/settings/finalize.rs");
+const SETTINGS_COMMAND: &str = include_str!("../../apps/core/src/desktop/settings/command.rs");
+const SETTINGS_FACADE: &str = include_str!("../../apps/core/src/desktop/settings/facade.rs");
+const ENVIRONMENT: &str = include_str!("../../apps/frontend/src/panel/environment/mod.rs");
+const LANGUAGE: &str = include_str!("../../apps/frontend/src/panel/environment/language.rs");
+const SOURCES: &str = include_str!("../../apps/frontend/src/panel/service_sources.rs");
+const SETTINGS_COMMANDS: &str =
+    include_str!("../../apps/frontend/src/panel/environment/settings_commands.rs");
+const SETTINGS_COMMANDS_STATE: &str =
+    include_str!("../../apps/frontend/src/panel/environment/settings_commands/state.rs");
+const SCHEDULER_LIB: &str = include_str!("../../shared/scheduler/src/lib.rs");
+
+#[test]
+fn scheduler_packages_hold_no_global_state_or_owner_types() {
+    let root = repository_root();
+    for directory in ["shared/scheduler/src", "shared/scheduler-backend/src"] {
+        for_each_rust_file(&root.join(directory), &mut assert_pure_scheduler_source);
+    }
+    assert!(!SCHEDULER_LIB.contains("BackendScheduler"));
+    assert!(!SCHEDULER_LIB.contains("Pipeline"));
+}
+
+fn assert_pure_scheduler_source(path: &Path, source: &str) {
+    for banned in [
+        "static mut ",
+        "thread_local!",
+        "DesktopEvents",
+        "gpui",
+        "axlauncher_core",
+        "axlauncher_frontend",
+    ] {
+        assert!(!source.contains(banned), "{path:?} names {banned}");
+    }
+}
+
+#[test]
+fn settings_finalization_owns_the_commit_and_publication() {
+    let reserve_section = SETTINGS_FINALIZE
+        .split_once("fn reserve(")
+        .expect("settings reserve")
+        .1;
+    let _reserve = reserve_section
+        .find("try_reserve_pair(")
+        .expect("settings reserves a pair");
+    let commit_section = SETTINGS_FINALIZE
+        .split_once("fn commit(")
+        .expect("settings commit")
+        .1;
+    let write = commit_section
+        .find("state::update_settings")
+        .expect("settings commit");
+    let publish_section = SETTINGS_FINALIZE
+        .split_once("fn publish(")
+        .expect("settings publish")
+        .1;
+    let terminal = publish_section
+        .find("SettingsRequestSettled")
+        .expect("settings terminal");
+    assert!(
+        SETTINGS_FINALIZE.find("fn reserve(").unwrap_or_default()
+            < SETTINGS_FINALIZE.find("fn commit(").unwrap_or_default()
+    );
+    assert!(
+        SETTINGS_FINALIZE.find("fn commit(").unwrap_or_default()
+            < SETTINGS_FINALIZE.find("fn publish(").unwrap_or_default()
+    );
+    assert!(write < terminal);
+    assert!(SETTINGS_FINALIZE.contains("tokio::task::spawn_blocking"));
+    assert!(SETTINGS_FINALIZE.contains("fn observe("));
+    assert!(!SETTINGS_COMMAND.contains("publish_reserved"));
+    assert!(!SETTINGS_COMMAND.contains("update_settings"));
+    assert!(!SETTINGS_COMMAND.contains("DesktopEvents"));
+    assert!(!SETTINGS_COMMAND.contains("Reservation"));
+    assert!(!SETTINGS_FACADE.contains("publish_reserved"));
+    assert!(SETTINGS_FACADE.contains("SettingsClient"));
+}
+
+#[test]
+fn settings_frontend_submits_and_never_blocks() {
+    for source in [
+        ENVIRONMENT,
+        LANGUAGE,
+        SOURCES,
+        SETTINGS_COMMANDS,
+        SETTINGS_COMMANDS_STATE,
+    ] {
+        for banned in [
+            "update_settings",
+            "load_settings",
+            "block_on(",
+            "std::sync::Mutex",
+            "DesktopSettings::new",
+        ] {
+            assert!(
+                !source.contains(banned),
+                "settings frontend contains {banned}"
+            );
+        }
+    }
+    assert!(ENVIRONMENT.contains("submit_settings("));
+    assert!(LANGUAGE.contains("submit_settings("));
+    assert!(SOURCES.contains("submit_settings("));
+    assert!(ENVIRONMENT.contains("SettingsRequest"));
+}
+
+#[test]
+fn the_frontend_cannot_name_the_backend_scheduler() {
+    let frontend = repository_root().join("apps/frontend/src");
+    for_each_rust_file(&frontend, &mut |path, source| {
+        assert!(
+            !source.contains("axlauncher_scheduler_backend"),
+            "{path:?} names the backend scheduler package"
+        );
+        assert!(
+            !source.contains("BackendScheduler") && !source.contains("Pipeline"),
+            "{path:?} names a backend scheduler type"
+        );
+        assert!(
+            !source.contains("DesktopSettings"),
+            "{path:?} names the internal settings wiring"
+        );
+    });
+}
+
+#[test]
+fn desktop_writes_enter_through_the_observing_core_services() {
+    let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
+    verify_desktop_event_paths(&frontend, &frontend);
+}
+
+fn verify_desktop_event_paths(root: &Path, directory: &Path) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            verify_desktop_event_paths(root, &path);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            verify_desktop_source(root, &path);
+        }
+    }
+}
+
+fn verify_desktop_source(root: &Path, path: &Path) {
+    const DIRECT_PATHS: [&str; 28] = [
+        "profile::create",
+        "StagedProfile",
+        "delete_folder",
+        "set_memory_if_current",
+        "rename_if_current",
+        "rename_with_folder_if_current",
+        "state::javas",
+        "Document::Profile",
+        "AccountSelectionChanged",
+        "ImportEvent::Installed",
+        "apply_heap_snapshot",
+        "DesktopEvents::default",
+        "DesktopLifecycle::default",
+        "Option<DesktopEvents>",
+        "Option<DesktopLifecycle>",
+        "NoBus",
+        "no_bus",
+        "without_events",
+        "fallback_events",
+        "EventBus",
+        "try_publish",
+        "close_with",
+        "publish_reserved",
+        "subscribe_lossy",
+        "AccountCommitted",
+        "update_settings",
+        "load_settings",
+        "SettingsData",
+    ];
+    let source = fs::read_to_string(path).unwrap();
+    for bypass in DIRECT_PATHS {
+        assert!(
+            !source.contains(bypass),
+            "{path:?} bypasses Core via {bypass}"
+        );
+    }
+    if source.contains("refresh_for(") {
+        let relative = path.strip_prefix(root).unwrap();
+        assert!(
+            ["panel/instances.rs", "panel/instances/changes.rs",]
+                .iter()
+                .any(|allowed| relative == Path::new(allowed)),
+            "{path:?} initiates profile discovery outside the committed event handlers"
+        );
+    }
+}
+
+fn repository_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn for_each_rust_file(root: &Path, visit: &mut impl FnMut(&Path, &str)) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.map(Result::unwrap) {
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            for_each_rust_file(&path, visit);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            visit(&path, &fs::read_to_string(&path).unwrap());
+        }
+    }
+}

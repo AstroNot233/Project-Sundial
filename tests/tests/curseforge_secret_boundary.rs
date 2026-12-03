@@ -6,7 +6,12 @@ use std::path::Path;
 #[test]
 fn workers_and_catalog_do_not_load_curseforge_credentials() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for directory in ["apps/core/lib", "apps/content_catalog/src"] {
+    for directory in [
+        "apps/core/lib",
+        "apps/content_catalog/src",
+        "shared/scheduler/src",
+        "shared/scheduler-backend/src",
+    ] {
         for_rust_file(&root.join(directory), &|path, source| {
             assert!(
                 !source.contains("\".env"),

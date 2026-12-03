@@ -9,14 +9,23 @@ which the frontend held backend service handles, services published their own
 terminal events, or the UI thread waited for backend work.
 
 `Scheduler`, `Pipeline` and `Handler` are working roles. The scheduler ships as
-the independent `axlauncher_scheduler` crate; the Rust types implementing these
-roles may use different names. `AppFacade` names the collective typed
-command/query surface currently composed of services such as `DesktopSettings`;
-it is not a requirement for a new wrapper type. `DesktopEvents` is the existing
-event-bus boundary. The scheduler package is a shared pure library at
-`shared/scheduler`; it is not a backend owner. Phase 3D may start the
-implementation inside `core::desktop::scheduler`; Phase 6 moves that
-implementation into `shared/scheduler` without changing this model.
+the independent library family `axlauncher_scheduler`; the Rust types
+implementing these roles may use different names. `AppFacade` names the
+collective typed command/query surface currently composed of services such as
+`DesktopSettings`; it is not a requirement for a new wrapper type.
+`DesktopEvents` is the existing event-bus boundary. The library family lives at
+`shared/scheduler` and is not a backend owner. Phase 3D starts directly in the
+final location; there is no interim `core::desktop::scheduler` implementation.
+
+The family has two packages. `axlauncher_scheduler` owns the frontend-facing
+surface (`SchedulerError`, `Reply`, `UiKey`, `FrontendScheduler`) and common
+contract re-exports. `axlauncher_scheduler_backend` owns `BackendScheduler`,
+`Limits`, lane admission, `Pipeline`, `Command`, `Handler` and `Finalizer`.
+This is compile-time isolation: the frontend depends only on the common package
+and cannot name backend types. Cargo feature unification would make a
+feature-gated single crate unsafe for this rule. Core depends on the backend
+package; the boundary tests forbid `axlauncher_frontend ->
+axlauncher_scheduler_backend`.
 
 ## Requirement
 
@@ -32,12 +41,13 @@ never blocks on backend work.
 ```text
 OS
 └─ Host (process boot shell: lifecycle, mode dispatch, wiring, drain)
-   ├─ shared library: axlauncher_scheduler (queue, priority, backpressure, timers)
+   ├─ shared libraries: axlauncher_scheduler (UI) and axlauncher_scheduler_backend
+   │  (queue, priority, backpressure, timers, pipeline)
    ├─ Frontend
-   │  ├─ Scheduler instance (SchedulerRole::Frontend): UI admission, command submission, render callbacks
+   │  ├─ FrontendScheduler: UI admission, command submission, render callbacks
    │  └─ core::desktop AppFacade -> typed Command/Query
    └─ Backend
-      ├─ Scheduler instance (SchedulerRole::Backend)
+      ├─ BackendScheduler
       │  └─ Pipeline
       │     └─ Handlers (one module-level handle per backend module)
       └─ DesktopEvents -> EventBus
@@ -47,10 +57,10 @@ The data path is:
 
 ```text
 Frontend
-  -> Scheduler instance (SchedulerRole::Frontend) for UI admission
+  -> FrontendScheduler for UI admission
   -> core::desktop AppFacade
   -> Command/Query envelope
-  -> Scheduler instance (SchedulerRole::Backend)
+  -> BackendScheduler
   -> Pipeline
   -> Handler chain in priority order
   -> Pipeline finalizer
@@ -74,11 +84,12 @@ startup order; it must not implement domain rules or mutate launcher state.
 
 ### Scheduler
 
-`axlauncher_scheduler` is one pure scheduling library with two isolated runtime
-instances. It has no global or static mutable state. The role type or handle must
-make the isolation explicit, for example `SchedulerRole::Frontend` and
-`SchedulerRole::Backend`. Each instance owns its queues, priority domains,
-cancellation scopes and execution context.
+`axlauncher_scheduler` and `axlauncher_scheduler_backend` form one pure
+scheduling library family with two isolated runtime instances. It has no global
+or static mutable state. The package boundary and the concrete handle make the
+isolation explicit: `FrontendScheduler` is the frontend role and
+`BackendScheduler` is the backend role. Each instance owns its queues, priority
+domains, cancellation scopes and execution context.
 
 The frontend instance schedules only UI-side admission, command submission and
 rendering callbacks. It never receives, constructs or calls the backend instance,
@@ -109,8 +120,9 @@ frontend.
 
 `AppFacade` remains the public backend command/query surface. The backend
 scheduler instance is its entry and asynchronous dispatcher, not a second
-parallel API. The shared `axlauncher_scheduler` library depends only on
-`axlauncher_event` and contract handler/envelope traits. It never depends on
+parallel API. The common `axlauncher_scheduler` package depends only on
+`axlauncher_event` and contract handler/envelope traits. The backend package
+additionally depends on the common package. Neither depends on
 `axlauncher_core`, a business owner, the frontend application or a worker. Core
 installs the concrete module handlers and the finalization callbacks that commit
 through owner APIs and publish through `DesktopEvents`.
@@ -200,8 +212,10 @@ id, causation id, trace context and a top-level committed `state_version`.
 Adding `state_version` changes the envelope schema: Phase 3D bumps the affected
 event schema versions (the `EventPayload::SCHEMA_VERSION` values that populate
 the envelope) and updates every publisher, handler and subscriber in the same
-change. There is no dual encoding or fallback decoder. Payload revisions may
-remain for domain detail but are not the cross-module ordering key.
+change. There is no dual encoding or fallback decoder. PR2 removes
+`InstanceCommitted.revision` and `SettingsCommitted.revision`; only the
+content read model keeps its own revision. Cross-module ordering reads only
+the envelope field.
 
 Delivery rules:
 
@@ -273,9 +287,9 @@ failure terminal when the operation has been admitted.
 | Model role | Current or initial placement | Migration rule |
 | --- | --- | --- |
 | Host | `host/entry` after Phase 2 | Keep boot, worker dispatch, lifecycle and drain only; add scheduler/pipeline start and stop. |
-| Scheduler library | `axlauncher_scheduler` at `shared/scheduler` (initial module: `core::desktop::scheduler`) | Shared pure package depends only on `axlauncher_event` and contract handler/envelope traits. No global or static mutable state. |
+| Scheduler library | `axlauncher_scheduler` at `shared/scheduler` and `axlauncher_scheduler_backend` at `shared/scheduler-backend` | Shared pure packages; the frontend-facing package exposes no backend API. Common and backend packages depend on `axlauncher_event` as described above. No global or static mutable state. |
 | Scheduler instances | Frontend role in `frontend/app`; backend role wired by `axlauncher_core` | Separate queues, priority domains, cancellation scopes and execution contexts. Frontend cannot access backend handlers or pipeline; backend cannot schedule UI. |
-| Pipeline | Backend scheduler instance in `axlauncher_scheduler` | Add type/scope identification, handler priority and stop, then delegate commit/publication to core-supplied finalization callbacks. The frontend instance never runs it. |
+| Pipeline | Backend scheduler instance in `axlauncher_scheduler_backend` | Add type/scope identification, handler priority and stop, then delegate commit/publication to core-supplied finalization callbacks. The frontend instance never runs it. |
 | Handlers | One per backend module | Migrate settings, modpacks, instances/java/catalog, accounts/install/launch, then remaining owners. |
 | AppFacade | `core::desktop` public typed surface | Keep read-only DTOs; make every mutation enter the backend-role scheduler instance. |
 | DesktopEvents | `core::desktop::events` | Keep sole event-bus ownership and publication, reservation before commit, controlled subscriptions, diagnostics and shutdown drain. |
@@ -293,8 +307,10 @@ replaced at the source, never kept as a second path or fallback:
 
 1. Phase 3A settings facade;
 2. Phase 3B modpack facade;
-3. Phase 3C instances, Java and catalog facades;
-4. accounts, install, launch and remaining owners.
+3. Phase 3D scheduler, settings and the settings frontend path (this phase);
+4. Phase 3C instances, Java and catalog facades, which enter directly as
+   handlers;
+5. accounts, install, launch and remaining owners.
 
 Phase 3B's modpack facade must expose asynchronous command completion and must
 not remain constructible by the frontend once the scheduler entry exists. That

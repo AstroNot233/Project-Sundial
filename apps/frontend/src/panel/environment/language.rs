@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::desktop::settings::{LauncherLanguage, SettingsSnapshot};
+use axlauncher_core::desktop::settings::{
+    LauncherLanguage, SettingsCommandError, SettingsRequest, SettingsSnapshot,
+};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, Context, Entity, IndexPath, IntoElement, Label, Select, SelectEvent, SelectItem,
@@ -86,10 +88,26 @@ impl RootView {
         if self.settings_readonly() || language(cx) == selected {
             return;
         }
-        let Some(service) = self.settings_service.clone() else {
+        let Some(service) = self.settings_client.clone() else {
             return;
         };
-        match service.set_launcher_language(selected) {
+        self.submit_settings(
+            super::settings_commands::LAUNCHER_LANGUAGE,
+            service.submit(SettingsRequest::LauncherLanguage(selected)),
+            Self::apply_language_result,
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn apply_language_result(
+        &mut self,
+        result: Result<SettingsSnapshot, SettingsCommandError>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match result {
             Ok(saved) => self.apply_language_save(saved, window, cx),
             Err(error) => {
                 self.apply_launcher_language(language(cx), window, cx);
