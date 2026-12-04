@@ -3,6 +3,7 @@
 
 use std::num::NonZeroU32;
 
+use axlauncher_core::desktop::bootstrap::{DataRootRequest, load_data_root};
 use axlauncher_core::desktop::events::DesktopLifecycle;
 use axlauncher_core::desktop::events::EventView;
 use axlauncher_core::desktop::settings::{
@@ -126,6 +127,59 @@ fn settings_commits(
         reply(first).unwrap().unwrap(),
         reply(second).unwrap().unwrap(),
     )
+}
+
+#[test]
+fn a_reload_retries_when_a_newer_settings_commit_was_already_rendered() {
+    use axlauncher_core::state::profile::{self, Game};
+
+    let root = test_tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let (startup, lifecycle) = axlauncher_core::desktop::bootstrap::start(Ok(data)).unwrap();
+    let events = lifecycle.events();
+    let paths = startup.state.paths.clone().unwrap();
+    let request = DataRootRequest::Reload(paths.clone());
+    let stale = futures::executor::block_on(load_data_root(&events, request.clone())).unwrap();
+    let commit = reply(
+        startup
+            .settings
+            .as_ref()
+            .unwrap()
+            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
+    )
+    .unwrap()
+    .unwrap();
+    let added = profile::create(
+        paths.profiles(),
+        "Added during reload",
+        Game::new("1.21.11"),
+    )
+    .unwrap();
+    let app = TestAppContext::single();
+    let (handle, view) = app.update(|cx| {
+        kit::init(cx);
+        Palette::Dark.install(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| RootView::new(Startup::from_snapshot(startup), window, cx))
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.apply_settings_commit(Some(&commit), window, cx);
+            view.finish_data_root(request.clone(), Ok(stale), window, cx);
+        })
+    });
+    futures::executor::block_on(load_data_root(&events, request)).unwrap();
+    app.run_until_parked();
+    app.read(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.theme, ThemeChoice::Light);
+        let selected = view.instances.selected().unwrap();
+        assert_eq!(selected.location().directory(), added);
+    });
+    app.quit();
 }
 
 #[test]

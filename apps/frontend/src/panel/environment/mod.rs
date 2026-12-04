@@ -259,25 +259,24 @@ impl RootView {
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let reload = matches!(request, DataRootRequest::Reload(_));
         self.environment_feedback.clear();
         self.memory_edits.invalidate();
-        let reply = load_data_root(&self.events, request);
+        let reply = load_data_root(&self.events, request.clone());
         submit_latest_window_reply(
             &self.ui,
             "load-data-root",
             reply,
-            move |view, result, window, cx| view.finish_data_root(result, reload, window, cx),
+            move |view, result, window, cx| view.finish_data_root(request, result, window, cx),
             window,
             cx,
         );
         cx.notify();
     }
 
-    fn finish_data_root(
+    pub(in crate::panel) fn finish_data_root(
         &mut self,
+        request: DataRootRequest,
         result: Result<LoadedDataRoot, DataRootError>,
-        reload: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -291,9 +290,10 @@ impl RootView {
             }
         };
         if !self.apply_loaded(loaded, window, cx) {
+            self.request_data_root(request, window, cx);
             return;
         }
-        if reload {
+        if matches!(request, DataRootRequest::Reload(_)) {
             self.activity.info("Reloaded settings and instances");
         } else {
             self.record_data_root();
