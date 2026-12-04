@@ -18,9 +18,8 @@ use super::{
 };
 
 pub(super) struct SettingsCommit {
-    pub(super) snapshot: SettingsSnapshot,
-    pub(super) changed: bool,
-    pub(super) view: SettingsChangeView,
+    snapshot: SettingsSnapshot,
+    view: SettingsChangeView,
 }
 
 pub(super) struct SettingsFinalizer {
@@ -31,7 +30,7 @@ pub(super) struct SettingsFinalizer {
 
 impl Finalizer<SettingsCommand> for SettingsFinalizer {
     type Slots = [Reservation; 2];
-    type Committed = SettingsCommit;
+    type Committed = Option<SettingsCommit>;
 
     fn reserve(
         &self,
@@ -51,20 +50,16 @@ impl Finalizer<SettingsCommand> for SettingsFinalizer {
         prepared: PreparedSettings,
     ) -> futures::future::BoxFuture<'_, Result<Self::Committed, SettingsCommandError>> {
         let root = self.data.path(DataPath::Root).to_owned();
-        let view = prepared.view.clone();
-        let update = {
-            let mut changes = prepared.changes;
-            move |data: &mut SettingsData| apply_changes(data, &mut changes)
-        };
+        let PreparedSettings { view, mut changes } = prepared;
+        let update = { move |data: &mut SettingsData| apply_changes(data, &mut changes) };
         Box::pin(async move {
             let result = tokio::task::spawn_blocking(move || state::update_settings(&root, update))
                 .await
                 .map_err(|_| SettingsCommandError::Scheduler(SchedulerError::Interrupted))??;
-            Ok(SettingsCommit {
+            Ok(result.changed.then(|| SettingsCommit {
                 snapshot: SettingsSnapshot::from_state(result.data, SettingsOrigin::Stored),
-                changed: result.changed,
                 view,
-            })
+            }))
         })
     }
 
@@ -73,24 +68,28 @@ impl Finalizer<SettingsCommand> for SettingsFinalizer {
         slots: Self::Slots,
         command: &EventEnvelope<SettingsCommand>,
         outcome: Result<Self::Committed, SettingsCommandError>,
-    ) -> (Delivery, Result<SettingsSnapshot, SettingsCommandError>) {
+    ) -> (
+        Delivery,
+        Result<Option<EventEnvelope<SettingsCommitted>>, SettingsCommandError>,
+    ) {
         let [state_slot, terminal_slot] = slots;
         let metadata = *command.metadata();
-        let (outcome, result, view) = match outcome {
-            Ok(commit) if commit.changed => (
-                SettingsOutcome::Committed,
-                Ok(commit.snapshot),
-                Some(commit.view),
-            ),
-            Ok(commit) => (SettingsOutcome::Unchanged, Ok(commit.snapshot), None),
-            Err(error) => (SettingsOutcome::Failed, Err(error), None),
+        let result = outcome
+            .map(|commit| commit.map(|commit| self.publish_state(state_slot, &metadata, commit)));
+        let (outcome, version) = match &result {
+            Ok(Some(state)) => (SettingsOutcome::Committed, state.metadata().state_version),
+            Ok(None) => (SettingsOutcome::Unchanged, None),
+            Err(_) => (SettingsOutcome::Failed, None),
         };
-        publish_state(state_slot, &metadata, &self.root, outcome, &result, view);
         let terminal = terminal_slot.envelope(
             metadata.origin,
             SettingsRequestSettled { outcome },
             Some(&metadata),
         );
+        let terminal = match version {
+            Some(version) => terminal.with_state_version(version),
+            None => terminal,
+        };
         (publish_reserved(terminal_slot, terminal), result)
     }
 
@@ -109,30 +108,28 @@ impl Finalizer<SettingsCommand> for SettingsFinalizer {
     }
 }
 
-fn publish_state(
-    state_slot: Reservation,
-    metadata: &EventMetadata,
-    root: &RootEvents,
-    outcome: SettingsOutcome,
-    result: &Result<SettingsSnapshot, SettingsCommandError>,
-    view: Option<SettingsChangeView>,
-) {
-    let (SettingsOutcome::Committed, Ok(snapshot), Some(view)) = (outcome, result.as_ref(), view)
-    else {
-        drop(state_slot);
-        return;
-    };
-    let event = state_slot.envelope(
-        metadata.origin,
-        SettingsCommitted {
-            data_root: root.scope(),
-            revision: root.next_settings_revision(),
-            change: view,
-            snapshot: snapshot.clone(),
-        },
-        Some(metadata),
-    );
-    drop(publish_reserved(state_slot, event));
+impl SettingsFinalizer {
+    fn publish_state(
+        &self,
+        slot: Reservation,
+        command: &EventMetadata,
+        commit: SettingsCommit,
+    ) -> EventEnvelope<SettingsCommitted> {
+        let version = self.root.advance_state_version();
+        let event = slot
+            .envelope(
+                command.origin,
+                SettingsCommitted {
+                    data_root: self.root.scope(),
+                    change: commit.view,
+                    snapshot: commit.snapshot,
+                },
+                Some(command),
+            )
+            .with_state_version(version);
+        drop(publish_reserved(slot, event.clone()));
+        event
+    }
 }
 
 fn apply_changes(data: &mut SettingsData, changes: &mut Vec<axlauncher_state::SettingsChange>) {

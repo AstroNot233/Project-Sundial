@@ -4,18 +4,20 @@
 //! The desktop workspace and state shared across its pages.
 
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::modpacks::DesktopModpacks;
 use axlauncher_core::desktop::settings::{
-    DownloadOptions, SettingsClient, SettingsSnapshot, ThemeChoice, fallen_proxy,
+    DownloadOptions, SettingsClient, SettingsCommandError, SettingsReply, SettingsSnapshot,
+    ThemeChoice, fallen_proxy,
 };
-use axlauncher_core::event::EventOrigin;
+use axlauncher_core::event::{EventOrigin, EventScope};
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::network_spi::ServiceHost;
 use axlauncher_core::storage::{DataDir, DataPath};
-use axlauncher_scheduler::FrontendScheduler;
+use axlauncher_scheduler::{FrontendScheduler, UiKey};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Task, Window};
 
@@ -25,8 +27,8 @@ use crate::event_subscriptions::PanelSubscriptions;
 use crate::installations::Installation;
 use crate::launches::Launch;
 use crate::modpacks::{ImportEvent, ModpackImport};
-use crate::ui_scheduler::ui_scheduler;
-use crate::{Loaded, Startup, load_at, palette_for};
+use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
+use crate::{Loaded, Startup, palette_for};
 
 pub(crate) mod accounts;
 mod activity;
@@ -52,6 +54,7 @@ pub(crate) struct RootView {
     notice: Option<String>,
     settings: Option<SettingsSnapshot>,
     settings_client: Option<SettingsClient>,
+    last_settings_commit: Option<(EventScope, NonZeroU64)>,
     theme: ThemeChoice,
     root_input: Entity<InputState>,
     player_input: Entity<InputState>,
@@ -128,7 +131,6 @@ impl RootView {
             window,
             cx,
         );
-
         view.initialize_events(cx);
         view
     }
@@ -162,6 +164,7 @@ impl RootView {
             notice: loaded.notice,
             settings: loaded.settings,
             settings_client,
+            last_settings_commit: None,
             theme,
             root_input,
             player_input,
@@ -347,17 +350,6 @@ impl RootView {
         cx.notify();
     }
 
-    pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(paths) = self.paths.clone() else {
-            return;
-        };
-        self.memory_edits.invalidate();
-        let (loaded, settings_client) = load_at(paths, &self.events);
-        self.apply_loaded(loaded, settings_client, window, cx);
-        self.activity.info("Reloaded settings and instances");
-        cx.notify();
-    }
-
     fn apply_loaded(
         &mut self,
         loaded: Loaded,
@@ -376,6 +368,7 @@ impl RootView {
             .flatten();
         if !same_data {
             self.ui.cancel_pending();
+            self.last_settings_commit = None;
         }
         self.paths = loaded.paths;
         self.settings_client = settings_client;
@@ -471,23 +464,36 @@ impl RootView {
         }
     }
 
-    fn record_data_root(&mut self) {
-        match &self.paths {
-            Some(paths) => self.activity.info(format!(
-                "Data root: {}",
-                paths.path(DataPath::Root).display()
-            )),
-            None => self.activity.error("Data root unknown"),
-        }
+    fn settings_readonly(&self) -> bool {
+        self.paths.is_none()
+            || self
+                .settings
+                .as_ref()
+                .is_none_or(SettingsSnapshot::is_read_only)
     }
 
-    fn settings_readonly(&self) -> bool {
-        let read_only = self
-            .settings
-            .as_ref()
-            .is_none_or(SettingsSnapshot::is_read_only);
-        self.paths.is_none() || read_only
+    fn submit_settings(
+        &self,
+        key: UiKey,
+        reply: SettingsReply,
+        apply: fn(&mut Self, Result<(), SettingsCommandError>, &mut Window, &mut Context<'_, Self>),
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        submit_window_reply(
+            &self.ui,
+            key,
+            reply,
+            move |view, result, window, cx| {
+                let feedback =
+                    result.map(|commit| view.apply_settings_commit(commit.as_ref(), window, cx));
+                apply(view, feedback, window, cx);
+            },
+            window,
+            cx,
+        );
     }
+
     fn fallen_proxy(&self) -> Option<ServiceHost> {
         fallen_proxy(self.settings.as_ref())
     }

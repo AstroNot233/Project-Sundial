@@ -213,7 +213,7 @@ pub struct ModpackProgressEvent {
 impl EventPayload for ModpackProgressEvent {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Progress;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 /// The committed result of one modpack attempt.
@@ -252,7 +252,7 @@ impl ModpackInstallTerminal {
 impl EventPayload for ModpackInstallTerminal {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 /// A selected archive could not be read as a supported modpack.

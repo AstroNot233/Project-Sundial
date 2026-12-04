@@ -113,6 +113,30 @@ fn settings_frontend_submits_and_never_blocks() {
 }
 
 #[test]
+fn desktop_payloads_use_the_state_version_envelope() {
+    let desktop = repository_root().join("apps/core/src/desktop");
+    for_each_rust_file(&desktop, &mut |path, source| {
+        for payload in source.split("impl EventPayload for ").skip(1) {
+            let schema = payload
+                .lines()
+                .find(|line| line.contains("const SCHEMA_VERSION"))
+                .expect("desktop payload declares its envelope schema");
+            assert!(
+                schema.ends_with("= crate::desktop::EVENT_SCHEMA_VERSION;"),
+                "{path:?} does not use the desktop envelope schema"
+            );
+        }
+        if source.contains(".with_state_version(") {
+            let relative = path.strip_prefix(&desktop).unwrap();
+            assert!(
+                [Path::new("instances.rs"), Path::new("settings/finalize.rs")].contains(&relative),
+                "{path:?} assigns a version outside the committed state publishers"
+            );
+        }
+    });
+}
+
+#[test]
 fn the_frontend_cannot_name_the_backend_scheduler() {
     let frontend = repository_root().join("apps/frontend/src");
     for_each_rust_file(&frontend, &mut |path, source| {

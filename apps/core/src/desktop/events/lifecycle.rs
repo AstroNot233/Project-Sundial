@@ -77,7 +77,7 @@ pub struct LifecycleEvent {
 impl EventPayload for LifecycleEvent {
     const CATEGORY: EventCategory = EventCategory::System;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

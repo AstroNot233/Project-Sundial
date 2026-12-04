@@ -8,4 +8,3 @@ mod state;
 use axlauncher_scheduler::UiKey;
 
 pub(in crate::panel) const ENVIRONMENT: UiKey = "settings.environment";
-pub(in crate::panel) const LAUNCHER_LANGUAGE: UiKey = "settings.launcher-language";

@@ -4,6 +4,7 @@
 //! The desktop process's event context and lifecycle.
 
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{
@@ -47,7 +48,7 @@ pub use workers::WorkerEvent;
 pub struct DesktopEvents {
     bus: EventBus,
     runtime: Handle,
-    roots: Arc<Mutex<HashMap<PathBuf, Arc<RootEvents>>>>,
+    roots: Arc<Mutex<HashMap<EventRoot, Arc<RootEvents>>>>,
     content: Arc<ContentTasks>,
     instrumentation: Arc<Instrumentation>,
     commands: BackendScheduler,
@@ -66,9 +67,14 @@ impl RootScope {
 pub(super) struct RootEvents {
     scope: RootScope,
     instance_commit: Mutex<()>,
-    instance_revision: AtomicU64,
-    settings_revision: AtomicU64,
+    state_version: AtomicU64,
     account_commit: Arc<AsyncMutex<()>>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum EventRoot {
+    Data(PathBuf),
+    Profiles(PathBuf),
 }
 
 impl RootEvents {
@@ -82,16 +88,17 @@ impl RootEvents {
             .expect("desktop instance commits")
     }
 
-    pub(super) fn instance_revision(&self) -> u64 {
-        self.instance_revision.load(Ordering::Acquire)
+    pub(super) fn state_version(&self) -> Option<NonZeroU64> {
+        NonZeroU64::new(self.state_version.load(Ordering::Acquire))
     }
 
-    pub(super) fn next_instance_revision(&self) -> u64 {
-        self.instance_revision.fetch_add(1, Ordering::AcqRel) + 1
-    }
-
-    pub(super) fn next_settings_revision(&self) -> u64 {
-        self.settings_revision.fetch_add(1, Ordering::AcqRel) + 1
+    /// Advances the scope's version inside its serialized commit and publish sequence.
+    pub(super) fn advance_state_version(&self) -> NonZeroU64 {
+        let previous = self.state_version.fetch_add(1, Ordering::AcqRel);
+        NonZeroU64::new(previous.wrapping_add(1)).unwrap_or_else(|| {
+            axlauncher_observability::fatal("Desktop state version exhausted");
+            std::process::abort();
+        })
     }
 }
 
@@ -170,13 +177,20 @@ impl DesktopEvents {
     }
 
     pub(super) fn root_events(&self, path: &Path) -> Arc<RootEvents> {
+        self.events_for_root(EventRoot::Data(path.to_path_buf()))
+    }
+
+    pub(super) fn profile_events(&self, path: &Path) -> Arc<RootEvents> {
+        self.events_for_root(EventRoot::Profiles(path.to_path_buf()))
+    }
+
+    fn events_for_root(&self, root: EventRoot) -> Arc<RootEvents> {
         let mut roots = self.roots.lock().expect("desktop event roots");
-        Arc::clone(roots.entry(path.to_path_buf()).or_insert_with(|| {
+        Arc::clone(roots.entry(root).or_insert_with(|| {
             Arc::new(RootEvents {
                 scope: RootScope(Uuid::new_v4()),
                 instance_commit: Mutex::new(()),
-                instance_revision: AtomicU64::new(0),
-                settings_revision: AtomicU64::new(0),
+                state_version: AtomicU64::new(0),
                 account_commit: Arc::default(),
             })
         }))

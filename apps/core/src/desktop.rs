@@ -4,6 +4,7 @@
 //! Desktop application services and their wiring ports.
 
 use std::future::Future;
+use std::num::NonZeroU16;
 
 pub mod accounts;
 pub mod content_catalog;
@@ -20,6 +21,8 @@ pub mod settings;
 
 pub use events::content;
 pub use settings::bootstrap;
+
+const EVENT_SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 
 pub mod downloads {
     use axlauncher_download_spi::PackOrigins;

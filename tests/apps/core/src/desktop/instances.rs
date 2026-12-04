@@ -13,7 +13,7 @@ use super::*;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
-struct Observations<E, M>(mpsc::Sender<M>, fn(&E) -> M);
+struct Observations<E, M>(mpsc::Sender<M>, fn(&EventEnvelope<E>) -> M);
 
 impl<E: EventPayload, M: Send + 'static> PostHook<E> for Observations<E, M> {
     async fn after(
@@ -21,7 +21,7 @@ impl<E: EventPayload, M: Send + 'static> PostHook<E> for Observations<E, M> {
         event: &EventEnvelope<E>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        self.0.send((self.1)(event.payload())).unwrap();
+        self.0.send((self.1)(event)).unwrap();
         Ok(())
     }
 }
@@ -30,7 +30,7 @@ fn observe<E: EventPayload, M: Send + 'static>(
     events: &DesktopEvents,
     scope: EventScope,
     name: &'static str,
-    payload: fn(&E) -> M,
+    project: fn(&EventEnvelope<E>) -> M,
 ) -> (axlauncher_event::ScopedRegistration, mpsc::Receiver<M>) {
     let (sender, received) = mpsc::channel();
     let observer = events
@@ -38,11 +38,18 @@ fn observe<E: EventPayload, M: Send + 'static>(
             scope,
             Registration::post_hook(
                 CallbackOptions::new(name, 0, DEADLINE),
-                Observations(sender, payload),
+                Observations(sender, project),
             ),
         )
         .unwrap();
     (observer, received)
+}
+
+fn versioned_commit(event: &EventEnvelope<InstanceCommitted>) -> (u64, InstanceCommit) {
+    (
+        event.metadata().state_version.unwrap().get(),
+        event.payload().commit(),
+    )
 }
 
 #[tokio::test]
@@ -52,24 +59,23 @@ async fn profile_publication_and_session_selection_are_isolated_by_root() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let instances = DesktopInstances::new(data.clone(), &events);
+    let profile_path_as_data_root = events.root_events(data.path(DataPath::Profiles)).scope();
+    assert_ne!(instances.scope(), profile_path_as_data_root.event_scope());
     let other = DesktopInstances::new(
         DataDir::isolated(root.path().join("other")).unwrap(),
         &events,
     );
-    let (_observer, commits) = observe(
-        &events,
-        instances.scope(),
-        "commits",
-        InstanceCommitted::commit,
-    );
+    let (_observer, commits) = observe(&events, instances.scope(), "commits", versioned_commit);
     let (_selection, session) = observe(
         &events,
         instances.scope(),
         "selection",
-        |event: &InstanceSessionApplied| *event,
+        |event: &EventEnvelope<InstanceSessionApplied>| {
+            assert_eq!(event.metadata().state_version, None);
+            *event.payload()
+        },
     );
-    let (_other, other_commits) =
-        observe(&events, other.scope(), "foreign", InstanceCommitted::commit);
+    let (_other, other_commits) = observe(&events, other.scope(), "foreign", versioned_commit);
     assert_eq!(
         DesktopInstances::new(data, &events).scope(),
         instances.scope()
@@ -143,14 +149,14 @@ fn apply_selections(instances: &DesktopInstances, first: &str, second: &str) {
 }
 
 fn assert_observations(
-    commits: &mpsc::Receiver<InstanceCommit>,
+    commits: &mpsc::Receiver<(u64, InstanceCommit)>,
     session: &mpsc::Receiver<InstanceSessionApplied>,
     first: Uuid,
     second: Uuid,
 ) {
     let received: Vec<_> = commits
         .try_iter()
-        .map(|event| (event.instance(), event.revision(), event.change()))
+        .map(|(version, event)| (event.instance(), version, event.change()))
         .collect();
     assert_eq!(
         received,
@@ -179,12 +185,10 @@ async fn duplicate_instance_commit_envelopes_dispatch_only_once() {
     let bus = EventBus::new(BusConfig::default()).unwrap();
     let events = DesktopEvents::with_bus(bus.clone(), &tokio::runtime::Handle::current());
     let scope = EventScope::Root(Uuid::new_v4());
-    let (_registration, received) =
-        observe(&events, scope, "duplicates", InstanceCommitted::commit);
+    let (_registration, received) = observe(&events, scope, "duplicates", versioned_commit);
     let commit = InstanceCommit {
         data_root: events.root_events(Path::new("test root")).scope(),
         instance: Some(Uuid::new_v4()),
-        revision: 1,
         change: InstanceChange::JavaPreferenceChanged { automatic: true },
     };
     let slot = events.try_reserve(scope).unwrap();
@@ -197,6 +201,7 @@ async fn duplicate_instance_commit_envelopes_dispatch_only_once() {
             },
             None,
         )
+        .with_state_version(NonZeroU64::MIN)
     };
     let first = envelope();
     let duplicate = envelope();
@@ -205,7 +210,7 @@ async fn duplicate_instance_commit_envelopes_dispatch_only_once() {
         bus.try_publish(duplicate).unwrap_err().reason(),
         PublishRejection::Duplicate
     );
-    assert_eq!(received.try_iter().collect::<Vec<_>>(), [commit]);
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), [(1, commit)]);
 }
 
 #[tokio::test]
@@ -275,7 +280,7 @@ async fn committed_profile_transfers_selection_capacity_through_shutdown() {
         &events,
         scope,
         "projected-selection",
-        |event: &InstanceSessionApplied| *event,
+        |event: &EventEnvelope<InstanceSessionApplied>| *event.payload(),
     );
     let directory = instances.create("Selected", Game::new("1.21.11")).unwrap();
     let id = directory.file_name().unwrap().to_str().unwrap();
@@ -308,7 +313,7 @@ async fn a_rename_commit_exposes_only_opaque_folder_identity() {
         &events,
         instances.scope(),
         "opaque-folders",
-        InstanceCommitted::commit,
+        |event: &EventEnvelope<InstanceCommitted>| event.payload().commit(),
     );
     let moved = InstanceFolderMove::new(&source, &destination);
     assert!(moved.moved_from(&source));

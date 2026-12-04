@@ -1,6 +1,6 @@
 use std::any::type_name;
 use std::fmt;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU64};
 use std::time::SystemTime;
 
 use uuid::Uuid;
@@ -184,6 +184,8 @@ pub struct EventMetadata {
     pub id: EventId,
     pub kind: EventKind,
     pub schema_version: NonZeroU16,
+    /// The committed state represented by this event in its scope, when applicable.
+    pub state_version: Option<NonZeroU64>,
     pub occurred_at: SystemTime,
     pub scope: EventScope,
     pub correlation_id: EventId,
@@ -214,6 +216,12 @@ impl<E: EventPayload> EventEnvelope<E> {
         Self::build(scope, origin, payload, Some(cause))
     }
 
+    /// Attaches a committed state version supplied by the publisher.
+    pub const fn with_state_version(mut self, version: NonZeroU64) -> Self {
+        self.metadata.state_version = Some(version);
+        self
+    }
+
     fn build(
         scope: EventScope,
         origin: EventOrigin,
@@ -240,6 +248,7 @@ impl<E: EventPayload> EventEnvelope<E> {
                     payload_type: type_name::<E>(),
                 },
                 schema_version: E::SCHEMA_VERSION,
+                state_version: None,
                 occurred_at: SystemTime::now(),
                 scope,
                 correlation_id: cause.map_or(id, |event| event.correlation_id),
