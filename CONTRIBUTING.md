@@ -468,10 +468,11 @@ Re-run `codegraph index` after upgrading CodeGraph, and `codegraph sync` if a
 query looks stale. Do not commit `.codegraph/` or `.codegraph-wsl/`.
 
 The [PR impact](.github/workflows/pr-impact-analysis.yml) workflow runs the same
-tool on every pull request and posts an advisory comment listing the changed
-code files, the tests that import them, and any touched import cycles. That
-comment never gates a pull request, and its affected-test list is broader than
-the tests that must actually run.
+tool with read access. The [publisher](.github/workflows/pr-impact-publish.yml)
+on the default branch verifies the current PR head and posts an advisory
+comment listing changed code files, affected tests and touched import cycles.
+The comment never gates a pull request, and its affected-test list is broader
+than the tests that must actually run.
 
 ## Issues and pull requests
 

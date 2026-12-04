@@ -12,15 +12,16 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import {
+  ANALYZER,
   TRAVERSAL_DEPTH,
   buildReport,
   type AnalysisContext,
+  type BuildReportInput,
   type Cycle,
   type IndexSummary,
 } from "./impact-analysis.ts";
 import { renderComment } from "./impact-report.ts";
 
-const ANALYZER = "codegraph@1.6.4";
 const JSON_INDENT = 2;
 const BYTES_PER_KIB = 1024;
 const KIB_PER_MIB = 1024;
@@ -173,11 +174,14 @@ function callCodegraph(
   }
 }
 
-function writeOutputs(report: ReturnType<typeof buildReport>): void {
+function writeOutputs(input: BuildReportInput): ReturnType<typeof buildReport> {
+  const report = buildReport(input);
   const directory = outputDirectory();
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "impact.json"), `${JSON.stringify(report, null, JSON_INDENT)}\n`);
   writeFileSync(join(directory, "impact.md"), `${renderComment(report)}\n`);
+  writeFileSync(join(directory, "impact-data.json"), `${JSON.stringify(input)}\n`);
+  return report;
 }
 
 function printSummary(report: ReturnType<typeof buildReport>): void {
@@ -243,13 +247,12 @@ function analyze(): number {
   };
   const answers = queryGraph(codegraphCommand(), worktree, files);
 
-  const report = buildReport({
+  const report = writeOutputs({
     context,
     changedFiles: files,
     ...answers,
     note: null,
   });
-  writeOutputs(report);
   printSummary(report);
   return 0;
 }

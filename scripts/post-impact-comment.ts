@@ -3,17 +3,18 @@
 
 // Publishes the impact report on a pull request.
 //
-// The report is produced by the trusted base-branch analysis in the same
-// workflow run. This script reads only the resulting Markdown, verifies the
-// live pull-request head before writing, and never executes PR code. A hidden
-// marker keeps the comment idempotent: later runs update it.
+// The pull request workflow produces the analysis data. This script verifies
+// the live head and renders the comment from validated data. A hidden marker
+// lets later runs update the same bot comment.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 
+import { renderImpactArtifact } from "./impact-artifact.ts";
 import { REPORT_MARKER } from "./impact-report.ts";
 
 const MAX_COMMENT_LENGTH = 60_000;
+const MAX_ARTIFACT_BYTES = 8_388_608;
 
 function required(name: string): string {
   const value = process.env[name];
@@ -34,15 +35,14 @@ function existingCommentId(
     `repos/${repository}/issues/${String(pullRequest)}/comments`,
     "--paginate",
     "--jq",
-    `.[] | select(.body | startswith(${JSON.stringify(REPORT_MARKER)})) | .id`,
+    `.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(${JSON.stringify(REPORT_MARKER)}))) | .id`,
   ]);
   const id = output.split("\n").find((line) => line.trim().length > 0);
   return id?.trim();
 }
 
 function publish(
-  repository: string,
-  pullRequest: number,
+  target: { repository: string; pullRequest: number; headSha: string },
   body: string,
   token: string,
 ): void {
@@ -59,7 +59,12 @@ function publish(
       windowsHide: true,
       env: environment,
     });
+  const { repository, pullRequest, headSha } = target;
   const commentId = existingCommentId(ghWithToken, repository, pullRequest);
+  if (liveHead(repository, pullRequest, token) !== headSha) {
+    console.log("The pull request is closed or its head has changed.");
+    return;
+  }
   if (commentId === undefined) {
     ghWithToken(
       [
@@ -94,7 +99,7 @@ function liveHead(repository: string, pullRequest: number, token: string): strin
       "api",
       `repos/${repository}/pulls/${String(pullRequest)}`,
       "--jq",
-      ".head.sha",
+      'select(.state == "open") | .head.sha',
     ],
     {
       encoding: "utf8",
@@ -105,26 +110,26 @@ function liveHead(repository: string, pullRequest: number, token: string): strin
   return output.trim();
 }
 
-function main(): number {
-  const markdown = readFileSync(required("IMPACT_REPORT"), "utf8");
-  if (!markdown.startsWith(REPORT_MARKER)) {
-    throw new Error("the analysis output is missing its report marker");
+function readImpactData(path: string): unknown {
+  const file = lstatSync(path);
+  if (!file.isFile() || file.size > MAX_ARTIFACT_BYTES) {
+    throw new Error("The impact artifact must be a regular JSON file within the size limit");
   }
+  return JSON.parse(readFileSync(path, "utf8")) as unknown;
+}
+
+function main(): number {
   const repository = required("GITHUB_REPOSITORY");
   const pullRequest = Number(required("PR_NUMBER"));
-  if (!Number.isInteger(pullRequest) || pullRequest <= 0) {
+  if (!Number.isSafeInteger(pullRequest) || pullRequest <= 0) {
     throw new Error("PR_NUMBER is not a pull request number");
   }
   const token = required("GH_TOKEN");
-  const expectedHead = required("EXPECTED_HEAD_SHA");
-  if (liveHead(repository, pullRequest, token) !== expectedHead) {
-    console.log("The pull request moved; a newer run will publish its impact report.");
-    return 0;
-  }
-  const runUrl = `https://github.com/${repository}/actions/runs/${required("GITHUB_RUN_ID")}`;
+  const target = { repository, pullRequest, headSha: required("EXPECTED_HEAD_SHA") };
+  const markdown = renderImpactArtifact(readImpactData(required("IMPACT_DATA")), target);
+  const runUrl = `https://github.com/${repository}/actions/runs/${required("ANALYSIS_RUN_ID")}`;
   publish(
-    repository,
-    pullRequest,
+    target,
     `${markdown.trimEnd()}\n\nThe full report is attached to this run as the [\`pr-impact\` artifact](${runUrl}#artifacts).`,
     token,
   );

@@ -4,9 +4,8 @@
 // Applies `module:`, `version:` and `status: unreviewed` labels to a pull
 // request, based on the paths it changes.
 //
-// The changed files come from the GitHub API rather than a checkout: the
-// workflow runs on `pull_request_target`, where the checked-out tree is the
-// base branch and a diff against it would describe the wrong thing.
+// The changed files come from the GitHub API. The labeling workflow checks
+// out only trusted scripts from the default branch.
 
 import { execFileSync } from "node:child_process";
 
