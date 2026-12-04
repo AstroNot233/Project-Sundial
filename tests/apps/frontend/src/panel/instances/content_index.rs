@@ -37,6 +37,7 @@ fn the_content_project_event_navigates_to_discover() {
         loaded,
         events: lifecycle.events(),
         settings: None,
+        modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&lifecycle.events()),
     };
     let app = TestAppContext::single();
     let (_, view) = app.update(|cx| {
@@ -266,6 +267,7 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
         loaded,
         events: lifecycle.events(),
         settings,
+        modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&lifecycle.events()),
     };
     let app = TestAppContext::single();
     let (handle, _) = app.update(|cx| {

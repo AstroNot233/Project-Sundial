@@ -4,7 +4,6 @@
 //! Desktop settings: the async facade, the command handler and the owner
 //! configuration used at bootstrap.
 
-pub mod bootstrap;
 mod command;
 pub(crate) mod configuration;
 mod facade;

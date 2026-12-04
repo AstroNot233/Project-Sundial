@@ -1,0 +1,97 @@
+use std::num::NonZeroU16;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use axlauncher_event::{
+    CallbackOptions, EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope,
+    LifecyclePhase,
+};
+use axlauncher_modpack::ModpackPlugin;
+use axlauncher_scheduler_backend::{Pipeline, Reply, SchedulerError};
+use uuid::Uuid;
+
+use super::command::{ModpackCommand, ModpackHandler, ModpackRequest};
+use super::finalize::ModpackFinalizer;
+use super::suspended::Suspended;
+use super::{
+    ModpackCancellation, ModpackInspectError, ModpackInspectView, ModpackInstallError,
+    ModpackInstallResult, blocking,
+};
+use crate::desktop::events::DesktopEvents;
+
+pub type ModpackInspectReply = Reply<ModpackInspectView, ModpackInspectError>;
+pub type ModpackInstallReply = Reply<ModpackInstallResult, ModpackInstallError>;
+
+const INSTALL_HANDLER: CallbackOptions =
+    CallbackOptions::new("modpack-install", 0, Duration::from_secs(60 * 60));
+const INSPECT_QUERY: CallbackOptions =
+    CallbackOptions::new("modpack-inspect", 0, Duration::from_secs(30));
+
+/// The modpack commands and queries installed by desktop bootstrap.
+#[derive(Clone)]
+pub struct ModpackClient {
+    events: DesktopEvents,
+    pipeline: Pipeline<ModpackCommand, ModpackFinalizer>,
+}
+
+impl ModpackClient {
+    pub(crate) fn new(events: &DesktopEvents) -> Self {
+        let suspended = Suspended::default();
+        let pipeline = events.command_pipeline(
+            ModpackFinalizer::new(events.clone(), suspended.clone()),
+            INSTALL_HANDLER,
+            ModpackHandler::new(suspended),
+        );
+        Self {
+            events: events.clone(),
+            pipeline,
+        }
+    }
+
+    /// Reads a selected archive without touching the data directory.
+    pub fn inspect(&self, path: PathBuf) -> ModpackInspectReply {
+        let query = EventEnvelope::new(
+            EventScope::Installation(Uuid::new_v4()),
+            EventOrigin::User,
+            Inspect(path),
+        );
+        self.events.query(query, INSPECT_QUERY, |query| async move {
+            blocking(move || ModpackPlugin::builtin().inspect(&query.0))
+                .await?
+                .map(ModpackInspectView::new)
+                .map_err(|error| ModpackInspectError(error.to_string()))
+        })
+    }
+
+    /// Submits an install or resume after the caller binds its progress scope.
+    pub fn submit(
+        &self,
+        request: ModpackRequest,
+        cancellation: &mut ModpackCancellation,
+    ) -> ModpackInstallReply {
+        if std::mem::replace(&mut cancellation.submitted, true) {
+            return Reply::ready(Err(SchedulerError::Duplicate.into()));
+        }
+        self.pipeline.submit_cancellable(
+            EventEnvelope::new(
+                cancellation.scope(),
+                EventOrigin::User,
+                ModpackCommand(request),
+            ),
+            cancellation.signal.clone(),
+        )
+    }
+}
+
+#[derive(Clone)]
+struct Inspect(PathBuf);
+
+impl EventPayload for Inspect {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Requested;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/src/desktop/modpacks/facade.rs"]
+mod tests;

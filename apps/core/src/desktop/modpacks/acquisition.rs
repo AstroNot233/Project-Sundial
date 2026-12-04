@@ -11,39 +11,31 @@ use std::path::{Path, PathBuf};
 use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_modpack::{Download, InstallPlan};
 use axlauncher_network::verify_reader;
-use axlauncher_state::profile::{Game, Profile, ProfileFolderName};
-use axlauncher_storage::{AtomicFile, DataDir, open_for_read};
+use axlauncher_scheduler_backend::Cancellation;
+use axlauncher_state::profile::{Game, Profile, ProfileFolderName, StagedProfile};
+use axlauncher_storage::{AtomicFile, DataDir, DataPath, open_for_read};
 use futures::{StreamExt, stream};
 
-use super::{Cancellation, ManualFilePrompt, ModpackPackState};
-use crate::desktop::{
-    downloads,
-    events::DesktopEvents,
-    instances::{DesktopInstances, StagedInstance},
-};
+use super::{ManualFilePrompt, ModpackPackState, blocking};
+use crate::desktop::{downloads, instances::DesktopInstances};
 
 pub(super) struct StagedPack {
     plan: InstallPlan,
     downloads: downloads::Downloads,
-    staging: StagedInstance,
+    staging: StagedProfile,
     remaining: Vec<usize>,
     manual: Vec<ManualFilePrompt>,
     ready: bool,
 }
 
 impl StagedPack {
-    pub(super) fn new(
-        plan: InstallPlan,
-        data: &DataDir,
-        events: &DesktopEvents,
-    ) -> Result<Self, String> {
+    pub(super) fn new(plan: InstallPlan, data: &DataDir) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
         let downloads = downloads::for_pack(data.clone(), plan.download_origins());
         Ok(Self {
             plan,
             downloads,
-            staging: DesktopInstances::new(data.clone(), events)
-                .stage()
+            staging: StagedProfile::new(data.path(DataPath::Profiles))
                 .map_err(|error| error.to_string())?,
             remaining,
             manual: Vec::new(),
@@ -59,62 +51,90 @@ impl StagedPack {
         self.manual.clone()
     }
 
-    pub(super) fn prepare(
-        &mut self,
-        local: &BTreeMap<String, PathBuf>,
+    pub(super) async fn prepare(
+        mut self,
+        local: BTreeMap<String, PathBuf>,
         concurrency: usize,
         cancellation: &Cancellation,
-        report: &impl Fn(ModpackPackState),
-    ) -> Result<(), String> {
-        let result = self.prepare_files(local, concurrency, cancellation, report);
-        if result.is_err() && !cancellation.is_cancelled() {
-            report(ModpackPackState::Failed);
+        report: &(impl Fn(ModpackPackState) + Sync),
+    ) -> Result<(Self, Option<String>), axlauncher_scheduler_backend::SchedulerError> {
+        self = self.supply(local, report).await?;
+        if cancellation.is_cancelled() {
+            return Err(axlauncher_scheduler_backend::SchedulerError::Cancelled);
         }
-        result
+        if let Err(error) = self
+            .acquire_downloads(concurrency, cancellation, report)
+            .await
+        {
+            report(ModpackPackState::Failed);
+            return Ok((self, Some(error)));
+        }
+        if cancellation.is_cancelled() {
+            return Err(axlauncher_scheduler_backend::SchedulerError::Cancelled);
+        }
+        if !self.manual.is_empty() {
+            report(ModpackPackState::ManualFiles);
+            return Ok((self, None));
+        }
+        self.prepare_bundled(report).await
     }
 
-    fn prepare_files(
-        &mut self,
-        local: &BTreeMap<String, PathBuf>,
-        concurrency: usize,
-        cancellation: &Cancellation,
-        report: &impl Fn(ModpackPackState),
-    ) -> Result<(), String> {
-        if !self.manual.is_empty() {
-            report(ModpackPackState::Supplying);
+    async fn supply(
+        mut self,
+        local: BTreeMap<String, PathBuf>,
+        report: &(impl Fn(ModpackPackState) + Sync),
+    ) -> Result<Self, axlauncher_scheduler_backend::SchedulerError> {
+        if self.manual.is_empty() {
+            return Ok(self);
+        }
+        report(ModpackPackState::Supplying);
+        blocking(move || {
             self.manual = supply_manual_files(
                 std::mem::take(&mut self.manual),
                 &self.plan,
                 self.staging.directory(),
-                local,
+                &local,
             );
-        }
-        if !self.remaining.is_empty() {
-            let downloads = self.downloads.clone();
-            let _lease = downloads.hold();
-            super::super::on_worker(download_remaining(
-                self,
-                &downloads,
-                concurrency,
-                cancellation,
-                report,
-            ))
-            .map_err(|error| error.to_string())??;
-        }
-        if cancellation.is_cancelled() {
-            return Err("Modpack installation cancelled.".to_owned());
-        }
-        if !self.manual.is_empty() {
-            report(ModpackPackState::ManualFiles);
+            self
+        })
+        .await
+    }
+
+    async fn acquire_downloads(
+        &mut self,
+        concurrency: usize,
+        cancellation: &Cancellation,
+        report: &(impl Fn(ModpackPackState) + Sync),
+    ) -> Result<(), String> {
+        if self.remaining.is_empty() {
             return Ok(());
         }
-        if !self.ready {
-            report(ModpackPackState::Copying);
-            self.write_bundled()?;
-            self.ready = true;
+        let downloads = self.downloads.clone();
+        let _lease = downloads.hold();
+        download_remaining(self, &downloads, concurrency, cancellation, report).await
+    }
+
+    async fn prepare_bundled(
+        mut self,
+        report: &(impl Fn(ModpackPackState) + Sync),
+    ) -> Result<(Self, Option<String>), axlauncher_scheduler_backend::SchedulerError> {
+        if self.ready {
+            report(ModpackPackState::Ready);
+            return Ok((self, None));
         }
-        report(ModpackPackState::Ready);
-        Ok(())
+        report(ModpackPackState::Copying);
+        let write = move || {
+            let result = self.write_bundled();
+            self.ready = result.is_ok();
+            (self, result.err())
+        };
+        let (pack, error) = blocking(write).await?;
+        report(if error.is_some() {
+            ModpackPackState::Failed
+        } else {
+            ModpackPackState::Ready
+        });
+        Ok((pack, error))
     }
 
     fn write_bundled(&self) -> Result<(), String> {
@@ -139,13 +159,15 @@ impl StagedPack {
 
     pub(super) fn publish(
         &self,
+        instances: &DesktopInstances,
         game: &Game,
         version: &str,
         folder: &ProfileFolderName,
+        cause: &axlauncher_event::EventMetadata,
     ) -> Result<PathBuf, String> {
         let profile = Profile::new(self.plan.name(), Some(game.clone()));
-        self.staging
-            .publish_named(profile, version, folder)
+        instances
+            .publish_staged(&self.staging, profile, version, folder, Some(cause))
             .map_err(|error| error.to_string())
     }
 }

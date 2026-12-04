@@ -42,6 +42,7 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
         loaded,
         events: events.clone(),
         settings,
+        modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&events),
     };
     let app = TestAppContext::single();
     let (handle, view) = app.update(|cx| {

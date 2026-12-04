@@ -21,15 +21,17 @@ use crate::Startup;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
-fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<RootView> {
+fn desktop(cx: &TestAppContext, data: DataDir, lifecycle: &DesktopLifecycle) -> Entity<RootView> {
+    let events = lifecycle.events();
     let (loaded, settings) =
         axlauncher_core::desktop::bootstrap::load_startup_with_events(data.clone(), &events);
     let startup = Startup {
         palette: Palette::Dark,
         profiles: discover(data.path(DataPath::Profiles)),
         loaded,
-        events,
+        events: events.clone(),
         settings,
+        modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&events),
     };
     cx.update(|cx| {
         Palette::Dark.install(cx);
@@ -106,7 +108,7 @@ fn committed_removal_refreshes_the_list_once_and_ignores_older_delivery() {
     );
     let foreign_profile = foreign.create("Other", Game::new("1.21.11")).unwrap();
     let cx = TestAppContext::single();
-    let view = desktop(&cx, data, events.clone());
+    let view = desktop(&cx, data, &lifecycle);
     cx.run_until_parked();
     assert!(instances.delete(&first, id(&foreign_profile)).is_err());
     assert_selection(&cx, &view, Some(&first));
@@ -190,7 +192,7 @@ fn a_folder_move_keeps_the_selected_row_when_a_sibling_shares_its_uuid() {
     let destination = profiles.join("renamed");
     let lifecycle = DesktopLifecycle::start().unwrap();
     let cx = TestAppContext::single();
-    let view = desktop(&cx, paths.clone(), lifecycle.events());
+    let view = desktop(&cx, paths.clone(), &lifecycle);
     cx.update(|cx| {
         view.update(cx, |view, _| {
             assert!(view.instances.select(&source));

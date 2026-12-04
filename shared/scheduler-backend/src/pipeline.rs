@@ -12,19 +12,16 @@ use axlauncher_scheduler::{
 };
 use futures::FutureExt;
 
+use crate::{Cancellation, CommandContext};
+
 /// One backend module's single command entry point.
 pub trait Handler<C: Command>: Send + Sync + 'static {
-    fn handle(
-        &self,
-        command: &EventEnvelope<C>,
-        prepared: &mut Option<C::Prepared>,
-    ) -> futures::future::BoxFuture<'_, Result<HandlerOutcome, C::Error>>;
-}
-
-/// The staged result a handler chain hands to the finalizer.
-pub struct PreparedResult<T> {
-    pub decision: HandlerOutcome,
-    pub prepared: T,
+    fn handle<'work>(
+        &'work self,
+        command: &'work EventEnvelope<C>,
+        context: CommandContext<C::Progress>,
+        prepared: &'work mut Option<C::Prepared>,
+    ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, C::Error>>;
 }
 
 /// A bounded diagnostic observation for one finalized command.
@@ -38,6 +35,7 @@ pub struct DispatchObservation {
 
 /// A typed backend command envelope.
 pub trait Command: EventPayload {
+    type Progress: Copy + Send + Sync + 'static;
     type Prepared: Send + 'static;
     type Output: Send + 'static;
     type Error: From<SchedulerError> + Send + 'static;
@@ -49,6 +47,8 @@ pub trait Finalizer<C: Command>: Send + Sync + 'static {
     type Committed: Send + 'static;
 
     fn reserve(&self, command: &EventEnvelope<C>) -> Result<Self::Slots, SchedulerError>;
+
+    fn progress(&self, _command: &EventMetadata, _progress: C::Progress) {}
 
     fn commit(
         &self,
@@ -113,6 +113,27 @@ impl<C: Command, F: Finalizer<C>> Pipeline<C, F> {
         &self,
         command: EventEnvelope<C>,
     ) -> axlauncher_scheduler::Reply<C::Output, C::Error> {
+        self.enqueue(command, Cancellation::default(), None)
+    }
+
+    /// Admits a cancellable command only if its reliable slots are available.
+    pub fn submit_cancellable(
+        &self,
+        command: EventEnvelope<C>,
+        cancellation: Cancellation,
+    ) -> Reply<C::Output, C::Error> {
+        match reserve_slot(&*self.finalizer, &command) {
+            Ok(slots) => self.enqueue(command, cancellation, Some(slots)),
+            Err(error) => Reply::ready(Err(error)),
+        }
+    }
+
+    fn enqueue(
+        &self,
+        command: EventEnvelope<C>,
+        cancellation: Cancellation,
+        slots: Option<F::Slots>,
+    ) -> Reply<C::Output, C::Error> {
         let scope = command.metadata().scope;
         let id = command.metadata().id;
         let (sender, receiver) = futures::channel::oneshot::channel();
@@ -120,9 +141,9 @@ impl<C: Command, F: Finalizer<C>> Pipeline<C, F> {
             links: Arc::clone(&self.links),
             finalizer: Arc::clone(&self.finalizer),
         });
-        let admitted =
-            self.backend
-                .enqueue(scope, id, async move { chain.run(command, sender).await });
+        let admitted = self.backend.enqueue(scope, id, async move {
+            chain.run(command, cancellation, slots, sender).await;
+        });
         match admitted {
             Ok(()) => Reply::waiting(receiver),
             Err(error) => Reply::ready(Err(error.into())),
@@ -170,25 +191,19 @@ where
     pub(crate) async fn run(
         self: Arc<Self>,
         command: EventEnvelope<C>,
+        cancellation: Cancellation,
+        slots: Option<F::Slots>,
         reply: futures::channel::oneshot::Sender<Result<C::Output, C::Error>>,
     ) {
         let started = Instant::now();
-        let slot = match reserve_slot(&*self.finalizer, &command).await {
+        let slot = match slots.map_or_else(|| reserve_slot(&*self.finalizer, &command), Ok) {
             Ok(slot) => slot,
             Err(error) => {
                 send(reply, Err(error));
                 return;
             }
         };
-        let outcome = match run_chain(&self.links, &command).await {
-            Ok((prepared, handlers, stopped)) => {
-                match commit_once(&*self.finalizer, &command, prepared).await {
-                    Ok(committed) => Ok((committed, handlers, stopped)),
-                    Err(error) => Err(error),
-                }
-            }
-            Err(error) => Err(error),
-        };
+        let outcome = self.execute(&command, cancellation).await;
         let (observation, result) = match outcome {
             Ok((committed, handlers, stopped)) => (
                 DispatchObservation {
@@ -214,20 +229,71 @@ where
             self.finalizer
                 .diverged(command.metadata(), "terminal delivery was interrupted");
         }
-        observe_once(&*self.finalizer, observation);
+        if std::panic::catch_unwind(AssertUnwindSafe(|| self.finalizer.observe(observation)))
+            .is_err()
+        {
+            tracing::error!("scheduler finalizer observation panicked");
+        }
         send(reply, result);
+    }
+
+    async fn execute(
+        &self,
+        command: &EventEnvelope<C>,
+        cancellation: Cancellation,
+    ) -> Result<(F::Committed, usize, bool), C::Error> {
+        if cancellation.is_cancelled() {
+            return Err(SchedulerError::Cancelled.into());
+        }
+        let metadata = *command.metadata();
+        let finalizer = Arc::clone(&self.finalizer);
+        let (progress, mut updates) = tokio::sync::watch::channel(None);
+        let context = CommandContext {
+            cancellation: cancellation.clone(),
+            progress,
+        };
+        let chain = run_chain(&self.links, command, context.clone());
+        tokio::pin!(chain);
+        let prepared = loop {
+            tokio::select! {
+                result = &mut chain => break result,
+                Ok(()) = updates.changed() => {
+                    report_progress(&*finalizer, &metadata, &mut updates);
+                }
+            }
+        };
+        if updates.has_changed().unwrap_or(false) {
+            report_progress(&*finalizer, &metadata, &mut updates);
+        }
+        if !cancellation.begin_finalization() {
+            return Err(SchedulerError::Cancelled.into());
+        }
+        let (prepared, handlers, stopped) = prepared?;
+        let committed = commit_once(&*self.finalizer, command, prepared).await?;
+        Ok((committed, handlers, stopped))
     }
 }
 
-async fn reserve_slot<C, F>(finalizer: &F, command: &EventEnvelope<C>) -> Result<F::Slots, C::Error>
+fn report_progress<C: Command, F: Finalizer<C>>(
+    finalizer: &F,
+    metadata: &EventMetadata,
+    updates: &mut tokio::sync::watch::Receiver<Option<C::Progress>>,
+) {
+    let sample = *updates.borrow_and_update();
+    if let Some(sample) = sample
+        && std::panic::catch_unwind(AssertUnwindSafe(|| finalizer.progress(metadata, sample)))
+            .is_err()
+    {
+        tracing::error!("scheduler progress callback panicked");
+    }
+}
+
+fn reserve_slot<C, F>(finalizer: &F, command: &EventEnvelope<C>) -> Result<F::Slots, C::Error>
 where
     C: Command,
     F: Finalizer<C>,
 {
-    match AssertUnwindSafe(async { finalizer.reserve(command) })
-        .catch_unwind()
-        .await
-    {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| finalizer.reserve(command))) {
         Ok(result) => result.map_err(Into::into),
         Err(_) => finalizer.diverged(command.metadata(), "reservation panicked"),
     }
@@ -269,24 +335,19 @@ where
     }
 }
 
-fn observe_once<C, F>(finalizer: &F, observation: DispatchObservation)
-where
-    C: Command,
-    F: Finalizer<C>,
-{
-    if std::panic::catch_unwind(AssertUnwindSafe(|| finalizer.observe(observation))).is_err() {
-        tracing::error!("scheduler finalizer observation panicked");
-    }
-}
-
 async fn run_chain<C: Command>(
     links: &[Link<C>],
     command: &EventEnvelope<C>,
+    context: CommandContext<C::Progress>,
 ) -> Result<(C::Prepared, usize, bool), C::Error> {
     let mut prepared = None;
     let mut handlers = 0;
     for link in links {
-        let call = async { link.handler.handle(command, &mut prepared).await };
+        let call = async {
+            link.handler
+                .handle(command, context.clone(), &mut prepared)
+                .await
+        };
         match contain(link.options.timeout, call).await {
             Ok(Ok(HandlerOutcome::Continue)) => handlers += 1,
             Ok(Ok(HandlerOutcome::StopPropagation)) => {

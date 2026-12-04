@@ -12,8 +12,8 @@ use std::{fmt, io};
 
 use axlauncher_domain::memory::MaximumHeap;
 use axlauncher_event::{
-    EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope, LifecyclePhase,
-    Reservation, ReserveError,
+    EventCategory, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
+    LifecyclePhase, Reservation, ReserveError,
 };
 use axlauncher_observability::metric;
 use axlauncher_state::profile::{
@@ -199,14 +199,6 @@ impl DesktopInstances {
         result
     }
 
-    /// Stages content in the same profile root as its eventual publication.
-    pub fn stage(&self) -> io::Result<StagedInstance> {
-        Ok(StagedInstance {
-            staged: StagedProfile::new(self.data.path(DataPath::Profiles))?,
-            instances: self.clone(),
-        })
-    }
-
     /// Observes removal only after recycling or permanent deletion completes.
     pub fn delete(
         &self,
@@ -328,40 +320,32 @@ impl InstanceSelection {
     }
 }
 
-/// Staged content and the profile root that owns its final publication.
-pub struct StagedInstance {
-    staged: StagedProfile,
-    instances: DesktopInstances,
-}
-
-impl StagedInstance {
-    pub fn directory(&self) -> &Path {
-        self.staged.directory()
-    }
-
-    pub fn publish_named(
+impl DesktopInstances {
+    pub(super) fn publish_staged(
         &self,
+        staged: &StagedProfile,
         profile: Profile,
         version_id: &str,
         folder: &ProfileFolderName,
+        cause: Option<&EventMetadata>,
     ) -> Result<PathBuf, InstanceWriteError<ProfileWriteError>> {
         let started = Instant::now();
         let result = (|| {
             let instance = Uuid::try_parse(profile.id());
-            let slot = self.instances.reserve_profile_change()?;
-            let mut commits = self.instances.order_commits();
-            let directory = self
-                .staged
+            let slot = self.reserve_profile_change()?;
+            let mut commits = self.order_commits();
+            let directory = staged
                 .publish_named(profile, version_id, folder)
                 .map_err(InstanceWriteError::Write)?;
-            commits.publish(
+            commits.publish_caused(
                 slot,
                 Some(instance.expect("validated profile UUID")),
                 InstanceChange::Created(InstanceCreation::Modpack),
+                cause,
             );
             Ok(directory)
         })();
-        record_storage_write(&self.instances.events, started, result.is_ok());
+        record_storage_write(&self.events, started, result.is_ok());
         result
     }
 }
@@ -383,6 +367,16 @@ impl InstanceCommits<'_> {
         instance: Option<Uuid>,
         change: InstanceChange,
     ) {
+        self.publish_caused(slots, instance, change, None);
+    }
+
+    fn publish_caused(
+        &mut self,
+        slots: InstanceChangeSlots,
+        instance: Option<Uuid>,
+        change: InstanceChange,
+        cause: Option<&EventMetadata>,
+    ) {
         let commit = InstanceCommit {
             data_root: self.instances.data_root,
             instance,
@@ -395,7 +389,7 @@ impl InstanceCommits<'_> {
         let version = self.instances.root.advance_state_version();
         let event = slots
             .commit
-            .envelope(EventOrigin::User, committed, None)
+            .envelope(EventOrigin::User, committed, cause)
             .with_state_version(version);
         self.instances
             .events

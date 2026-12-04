@@ -30,9 +30,19 @@ SPDX-License-Identifier = "GPL-3.0-only"
 path = [
   "apps/core/mc_version/**",
   "apps/core/spi/src/mc_version.rs",
+  "apps/core/src/desktop/modpacks/command.rs",
+  "apps/core/src/desktop/modpacks/facade.rs",
+  "apps/core/src/desktop/modpacks/finalize.rs",
+  "apps/core/src/desktop/modpacks/suspended.rs",
+  "apps/frontend/src/panel/profile_creation/modpack_import.rs",
+  "shared/scheduler-backend/src/context.rs",
   "tests/apps/core/mc_version/**",
   "tests/apps/core/spi/src/mc_version.rs",
+  "tests/apps/core/src/desktop/modpacks/facade.rs",
+  "tests/apps/core/src/desktop/modpacks/inspect.rs",
+  "tests/apps/core/src/desktop/modpacks/manual.rs",
   "tests/apps/frontend/src/modpacks/service.rs",
+  "tests/shared/scheduler-backend/src/pipeline/cancellation.rs",
 ]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"

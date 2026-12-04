@@ -157,6 +157,7 @@ impl EventPayload for SettingsCommand {
 }
 
 impl Command for SettingsCommand {
+    type Progress = ();
     type Prepared = PreparedSettings;
     type Output = Option<EventEnvelope<SettingsCommitted>>;
     type Error = SettingsCommandError;
@@ -170,11 +171,12 @@ pub(super) const SETTINGS_HANDLER: CallbackOptions =
     CallbackOptions::new("settings", 0, Duration::from_secs(5));
 
 impl Handler<SettingsCommand> for SettingsHandler {
-    fn handle(
-        &self,
-        command: &EventEnvelope<SettingsCommand>,
-        prepared: &mut Option<PreparedSettings>,
-    ) -> futures::future::BoxFuture<'_, Result<HandlerOutcome, SettingsCommandError>> {
+    fn handle<'work>(
+        &'work self,
+        command: &'work EventEnvelope<SettingsCommand>,
+        _: axlauncher_scheduler_backend::CommandContext<()>,
+        prepared: &'work mut Option<PreparedSettings>,
+    ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, SettingsCommandError>> {
         let result = prepare(command).map(|prepared_settings| {
             *prepared = Some(prepared_settings);
             HandlerOutcome::Continue

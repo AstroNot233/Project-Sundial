@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
+use axlauncher_event::{EventId, EventMetadata, EventScope, Reservation, ReserveError};
 use axlauncher_install::prepare::Progress;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
@@ -148,13 +148,6 @@ impl InstallRequest {
         )
     }
 
-    /// Prepares a shared game version for a staged modpack before it can publish.
-    pub fn prepare(self, report: impl FnMut(Progress)) -> Result<String, String> {
-        self.run(InstallPurpose::GamePreparation, report, |installed| {
-            installed
-        })
-    }
-
     fn run<T>(
         mut self,
         purpose: InstallPurpose,
@@ -171,31 +164,15 @@ impl InstallRequest {
             self.retry,
         );
         let _span = operation_span("install", observation.trace()).entered();
-        let command = worker::Command::new(
-            &self.data,
-            self.target.0,
-            self.options.mirrors(),
-            self.options.concurrency(),
-            java::install_snapshot(&self.data),
-        );
-        let cancellation = self.cancellation.clone();
-        let trace = observation.trace();
-        let trace = axlauncher_observability::TraceContext::from_parts(
-            trace.trace_id,
-            trace.span_id,
-            trace.parent_span_id,
-        );
         observation.started();
-        let installed = on_worker(worker::install_traced(
-            Some(trace),
+        let installed = run_worker(
             &self.data,
-            command,
-            self.options.downloader(&self.data),
-            cancellation,
-            |path, major| java::register_provisioned(&self.data, &path, major),
+            self.target,
+            self.options,
+            observation.trace(),
+            self.cancellation.clone(),
             |update| observation.update(update, &mut report),
-        ))
-        .unwrap_or_else(|error| Err(error.to_string()));
+        );
         let resolved = installed.as_ref().ok().cloned();
         let result = finish(installed);
         let outcome = if result.is_ok() {
@@ -209,6 +186,56 @@ impl InstallRequest {
         observation.finish(outcome, resolved, reason);
         result
     }
+}
+
+pub(super) fn prepare_shared(
+    data: &DataDir,
+    target: InstallTarget,
+    options: DownloadOptions,
+    cause: &EventMetadata,
+    cancellation: InstallCancellation,
+    mut report: impl FnMut(Progress),
+) -> Result<String, String> {
+    let trace = axlauncher_observability::TraceContext::from_parts(
+        cause.trace.trace_id,
+        cause.trace.span_id,
+        cause.trace.parent_span_id,
+    );
+    run_worker(data, target, options, trace, cancellation, |update| {
+        if let worker::Update::Progress(progress) = update {
+            report(progress);
+        }
+    })
+}
+
+fn run_worker(
+    data: &DataDir,
+    target: InstallTarget,
+    options: DownloadOptions,
+    trace: axlauncher_observability::TraceContext,
+    cancellation: InstallCancellation,
+    report: impl FnMut(worker::Update),
+) -> Result<String, String> {
+    if !cancellation.is_pending() {
+        return Err("Installation cancelled.".into());
+    }
+    let command = worker::Command::new(
+        data,
+        target.0,
+        options.mirrors(),
+        options.concurrency(),
+        java::install_snapshot(data),
+    );
+    on_worker(worker::install_traced(
+        Some(trace),
+        data,
+        command,
+        options.downloader(data),
+        cancellation,
+        |path, major| java::register_provisioned(data, &path, major),
+        report,
+    ))
+    .map_err(|error| error.to_string())?
 }
 
 fn finish_profile(

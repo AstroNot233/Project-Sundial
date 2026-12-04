@@ -3,26 +3,27 @@
 
 //! Desktop modpack inspection, acquisition and staged profile publication.
 //!
-//! The frontend chooses an archive, options and manual files. This service
-//! owns planning, downloads, digest verification, staging and the committed
-//! profile publication. Progress is best effort; the terminal event reserves
-//! capacity before any work that can commit a profile.
-
 mod acquisition;
-mod handle;
+mod command;
+mod facade;
+mod finalize;
 mod install;
-mod observation;
-mod state;
+mod suspended;
 mod types;
 
-pub use handle::{DesktopModpacks, ModpackInstallHandle};
-pub(super) use types::Cancellation;
+pub use command::ModpackRequest;
+pub use facade::{ModpackClient, ModpackInspectReply, ModpackInstallReply};
 pub use types::{
-    ManualFilePrompt, ModpackGameStage, ModpackGameState, ModpackInspectError, ModpackInspectView,
-    ModpackInstallError, ModpackInstallTerminal, ModpackOptionView, ModpackPackState,
-    ModpackProgressEvent, ModpackRunError, ModpackTerminalOutcome,
+    ManualFilePrompt, ModpackCancellation, ModpackGameStage, ModpackGameState, ModpackInspectError,
+    ModpackInspectView, ModpackInstallError, ModpackInstallResult, ModpackInstallTerminal,
+    ModpackOptionView, ModpackPackState, ModpackProgressEvent, ModpackResume,
+    ModpackTerminalOutcome,
 };
 
-#[cfg(test)]
-#[path = "../../../../tests/apps/core/src/desktop/modpacks.rs"]
-mod tests;
+async fn blocking<T: Send + 'static>(
+    run: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, axlauncher_scheduler_backend::SchedulerError> {
+    tokio::task::spawn_blocking(run)
+        .await
+        .map_err(|_| axlauncher_scheduler_backend::SchedulerError::Interrupted)
+}

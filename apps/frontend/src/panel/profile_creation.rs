@@ -17,6 +17,7 @@ use axlauncher_ui::{
 use crate::i18n::{language, text};
 
 mod minecraft;
+mod modpack_import;
 mod view;
 
 const AUTOMATIC: &str = "";

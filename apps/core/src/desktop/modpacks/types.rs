@@ -9,11 +9,12 @@ use std::io;
 use std::num::NonZeroU16;
 use std::sync::Arc;
 
-use axlauncher_event::{EventCategory, EventPayload, EventScope, LifecyclePhase, ReserveError};
+use axlauncher_event::{EventCategory, EventPayload, EventScope, LifecyclePhase};
 use axlauncher_install::prepare::Progress as GameProgress;
 use axlauncher_modpack::{OptionId, Pack, PackSource};
-
-use crate::desktop::installation::InstallCancellation;
+use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
+use tokio::sync::oneshot;
+use uuid::Uuid;
 
 /// A selectable file in an inspected pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,17 +236,36 @@ pub enum ModpackTerminalOutcome {
 /// The one reliable terminal event for a modpack attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModpackInstallTerminal {
-    pub(super) attempt: EventScope,
     pub(super) outcome: ModpackTerminalOutcome,
 }
 
 impl ModpackInstallTerminal {
-    pub const fn attempt(&self) -> EventScope {
-        self.attempt
-    }
-
     pub fn outcome(&self) -> &ModpackTerminalOutcome {
         &self.outcome
+    }
+}
+
+/// The private result paired with a modpack attempt's delivered terminal.
+pub struct ModpackInstallResult {
+    pub(super) terminal: ModpackInstallTerminal,
+    pub(super) manual_files: Vec<ManualFilePrompt>,
+    pub(super) resume: Option<ModpackResume>,
+}
+
+/// A private-result token identifying an attempt that can be resumed once.
+#[derive(Clone)]
+pub struct ModpackResume {
+    pub(super) key: Uuid,
+    pub(super) _lease: Arc<oneshot::Sender<()>>,
+}
+
+impl ModpackInstallResult {
+    pub fn outcome(&self) -> &ModpackTerminalOutcome {
+        self.terminal.outcome()
+    }
+
+    pub fn into_resume(self) -> (Option<ModpackResume>, Vec<ManualFilePrompt>) {
+        (self.resume, self.manual_files)
     }
 }
 
@@ -267,73 +287,56 @@ impl fmt::Display for ModpackInspectError {
 
 impl std::error::Error for ModpackInspectError {}
 
-/// Admission or input failure before a modpack attempt starts.
-#[derive(Debug)]
+impl From<SchedulerError> for ModpackInspectError {
+    fn from(error: SchedulerError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// A modpack attempt's admission or execution error.
+#[derive(Debug, thiserror::Error)]
 pub enum ModpackInstallError {
-    Admission(ReserveError),
-    Folder(io::Error),
+    #[error(transparent)]
+    Scheduler(#[from] SchedulerError),
+    #[error(transparent)]
+    Folder(#[from] io::Error),
+    #[error("The modpack option {0:?} is not available.")]
     UnknownOption(String),
+    #[error("{0}")]
+    Preparation(String),
+    #[error("This modpack attempt is no longer waiting for manual files.")]
+    ResumeUnavailable,
 }
 
-impl fmt::Display for ModpackInstallError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Admission(error) => error.fmt(formatter),
-            Self::Folder(error) => error.fmt(formatter),
-            Self::UnknownOption(option) => {
-                write!(formatter, "The modpack option {option:?} is not available.")
-            }
+/// Cancels one modpack command and identifies its progress subscription.
+pub struct ModpackCancellation {
+    pub(super) signal: Cancellation,
+    pub(super) submitted: bool,
+    scope: EventScope,
+}
+
+impl Default for ModpackCancellation {
+    fn default() -> Self {
+        Self {
+            signal: Cancellation::default(),
+            submitted: false,
+            scope: EventScope::Installation(uuid::Uuid::new_v4()),
         }
     }
 }
 
-impl std::error::Error for ModpackInstallError {}
+impl ModpackCancellation {
+    pub fn scope(&self) -> EventScope {
+        self.scope
+    }
 
-impl From<ReserveError> for ModpackInstallError {
-    fn from(error: ReserveError) -> Self {
-        Self::Admission(error)
+    pub fn cancel(&self) {
+        self.signal.cancel();
     }
 }
 
-impl From<io::Error> for ModpackInstallError {
-    fn from(error: io::Error) -> Self {
-        Self::Folder(error)
-    }
-}
-
-/// A handle is no longer awaiting a run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the modpack install handle has no active attempt")]
-pub struct ModpackRunError;
-
-/// Stops pack transfer and game preparation before profile publication.
-#[derive(Clone, Default)]
-pub struct Cancellation {
-    cancelled: tokio::sync::watch::Sender<bool>,
-    install: InstallCancellation,
-}
-
-impl Cancellation {
-    pub(super) fn cancel(&self) {
-        self.cancelled.send_replace(true);
-        self.install.cancel();
-    }
-
-    pub(super) fn is_cancelled(&self) -> bool {
-        *self.cancelled.borrow()
-    }
-
-    pub(super) async fn cancelled(&self) {
-        let mut cancelled = self.cancelled.subscribe();
-        if *cancelled.borrow_and_update() {
-            return;
-        }
-        if cancelled.wait_for(|cancelled| *cancelled).await.is_err() {
-            tracing::debug!("modpack cancellation channel closed");
-        }
-    }
-
-    pub(super) fn install(&self) -> InstallCancellation {
-        self.install.clone()
+impl Drop for ModpackCancellation {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }

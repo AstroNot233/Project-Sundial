@@ -133,6 +133,30 @@ All desktop event schemas advance for the header change. Existing progress
 observations carry no committed settings or profile version. The content
 index still uses its own revision to reject late refresh samples.
 
+## PR3: modpack attempts
+
+Desktop bootstrap injects `ModpackClient`. Archive inspection uses the
+backend scheduler's read-only query path and parses the selected archive off
+the event executor. The install and resume commands share one handler and
+finalizer. Each attempt uses a fresh installation scope, a cancellation
+signal and a reliable terminal reservation made before admission.
+
+The handler plans with Core's CurseForge catalog capability and prepares a
+private staged instance. It routes shared game preparation through the
+existing worker adapter. Pack and game progress combine into latest-value
+samples and flow through the pipeline. The finalizer arbitrates cancellation
+before entering promotion. It reserves profile change capacity and publishes
+the profile under the existing per-root commit guard with the next state
+version. Progress and terminals are scoped to the attempt and carry no
+profile-root version. Replies settle after reliable terminal delivery.
+
+A manual file or retriable preparation failure can suspend an attempt. Core
+holds the staged data and returns an opaque resume token and private prompts.
+Resuming consumes the token and uses a fresh attempt, reusing the staged
+files and any completed game preparation. Releasing the token releases the
+private staging. The frontend holds the cancellation capability, scoped
+progress subscription and read-only results.
+
 ## Known gaps
 
 - The main-thread `load_at` reads in `panel/mod.rs` and

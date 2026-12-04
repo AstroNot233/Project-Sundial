@@ -32,7 +32,7 @@ const CONTENT_DEBUG: &str =
 const CONTENT_ACTIONS: &str =
     include_str!("../../apps/frontend/src/panel/instances/content_index/actions.rs");
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
-const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/desktop/settings/bootstrap.rs");
+const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/bootstrap.rs");
 
 #[test]
 fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {

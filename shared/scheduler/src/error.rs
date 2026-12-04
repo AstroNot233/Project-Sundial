@@ -10,6 +10,8 @@ pub enum SchedulerError {
     Closed,
     #[error("the event id was already submitted")]
     Duplicate,
+    #[error("the command was cancelled")]
+    Cancelled,
     #[error("handler {0} exceeded its deadline")]
     TimedOut(&'static str),
     #[error("handler {0} panicked")]

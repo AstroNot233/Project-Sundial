@@ -313,14 +313,15 @@ replaced at the source, never kept as a second path or fallback:
 
 1. Phase 3A settings facade;
 2. Phase 3B modpack facade;
-3. Phase 3D scheduler, settings and the settings frontend path (this phase);
+3. Phase 3D scheduler, settings, modpacks and global heap;
 4. Phase 3C instances, Java and catalog facades, which enter directly as
    handlers;
 5. accounts, install, launch and remaining owners.
 
-Phase 3B's modpack facade must expose asynchronous command completion and must
-not remain constructible by the frontend once the scheduler entry exists. That
-adjustment is planned for Phase 3D; the Phase 3B branch is not modified here.
+Phase 3D injects the Core-owned modpack facade at bootstrap. Inspection is an
+asynchronous query. Each install or resume runs as a cancellable command with
+its own reliable terminal, correlated with the versioned profile event if an
+instance is committed.
 
 ## Preserved invariants
 

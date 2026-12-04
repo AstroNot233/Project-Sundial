@@ -8,7 +8,6 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::desktop::modpacks::DesktopModpacks;
 use axlauncher_core::desktop::settings::{
     DownloadOptions, SettingsClient, SettingsCommandError, SettingsReply, SettingsSnapshot,
     ThemeChoice, fallen_proxy,
@@ -26,7 +25,7 @@ use crate::discover::Discover;
 use crate::event_subscriptions::PanelSubscriptions;
 use crate::installations::Installation;
 use crate::launches::Launch;
-use crate::modpacks::{ImportEvent, ModpackImport};
+use crate::modpacks::ModpackImport;
 use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
 use crate::{Loaded, Startup, palette_for};
 
@@ -89,6 +88,7 @@ impl RootView {
             profiles,
             events,
             settings,
+            modpacks,
         } = startup;
         let ui = ui_scheduler(cx);
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
@@ -101,7 +101,8 @@ impl RootView {
                 (settings.theme(), settings.default_game_language())
             });
         let game_language = Self::new_game_language_field(game_language, window, cx);
-        let modpack = Self::new_modpack_import(loaded.paths.is_some(), window, cx);
+        let modpack =
+            Self::new_modpack_import(modpacks, ui.clone(), loaded.paths.is_some(), window, cx);
         let download_debug =
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
         let content_index = Self::new_content_index(events.clone(), window, cx);
@@ -238,20 +239,6 @@ impl RootView {
         form
     }
 
-    fn new_modpack_import(
-        enabled: bool,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<ModpackImport> {
-        let modpack = cx.new(|cx| ModpackImport::new(window, cx));
-        modpack.update(cx, |view, cx| view.set_enabled(enabled, cx));
-        cx.subscribe_in(&modpack, window, Self::modpack_event)
-            .detach();
-        cx.observe(&modpack, Self::modpack_download_changed)
-            .detach();
-        modpack
-    }
-
     fn new_java_panel(
         paths: Option<DataDir>,
         events: DesktopEvents,
@@ -378,8 +365,12 @@ impl RootView {
             self.bind_account_events(cx);
         }
         self.bind_instance_events(cx);
-        self.modpack
-            .update(cx, |view, cx| view.set_enabled(self.paths.is_some(), cx));
+        self.modpack.update(cx, |view, cx| {
+            if !same_data {
+                view.reset();
+            }
+            view.set_enabled(self.paths.is_some(), cx);
+        });
         let language = loaded
             .settings
             .as_ref()
@@ -426,36 +417,6 @@ impl RootView {
             .as_ref()
             .map(|paths| axlauncher_core::state::profile::discover(paths.path(DataPath::Profiles)))
             .unwrap_or_default()
-    }
-
-    fn modpack_event(
-        &mut self,
-        view: &Entity<ModpackImport>,
-        event: &ImportEvent,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let ImportEvent::InstallRequested = event;
-        self.install_modpack(view, window, cx);
-    }
-
-    fn install_modpack(
-        &mut self,
-        view: &Entity<ModpackImport>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(paths) = self.paths.clone() else {
-            return;
-        };
-        let options = axlauncher_core::desktop::settings::DownloadOptions::from_snapshot(
-            self.settings.as_ref(),
-        );
-        let events = self.events.clone();
-        let service = DesktopModpacks::new(paths, &events);
-        view.update(cx, |view, cx| {
-            view.install(service, options, events, window, cx)
-        });
     }
 
     fn record_loaded_selection(&mut self, previous: Option<&str>) {

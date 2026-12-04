@@ -15,7 +15,7 @@ use axlauncher_storage::{
 use super::{is_link, read};
 
 /// A user-selected name for a single directory in the profile root.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ProfileFolderName(String);
 
 impl ProfileFolderName {
