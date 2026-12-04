@@ -188,7 +188,11 @@ fn upgrades_download_concurrently_and_replace_in_selection_order() {
     assert_eq!(downloads.peak.get(), 5);
     assert_eq!(downloads.started.get(), 5);
     let _operation = content.tasks.admit_operation(instance.directory()).unwrap();
-    let (result, terminal) = content.commit_upgrade(&instance, staged);
+    let writer = ContentWriter {
+        data,
+        tasks: content.tasks,
+    };
+    let (result, terminal) = writer.commit_upgrade(&instance, staged);
     assert_eq!(
         terminal,
         OperationOutcome::Completed {

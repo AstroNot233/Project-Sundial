@@ -97,7 +97,7 @@ impl ContentTasks {
         &self,
         directory: &Path,
     ) -> Result<DirectoryHold, ReserveError> {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = self.lock_state();
         if !state
             .directories
             .get(directory)
@@ -113,7 +113,7 @@ impl ContentTasks {
         directory: &Path,
         timeout: Duration,
     ) -> io::Result<DirectoryHold> {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = self.lock_state();
         if state
             .directories
             .get(directory)
@@ -130,7 +130,7 @@ impl ContentTasks {
         &self,
         directory: &Path,
     ) -> Result<DirectoryHold, OperationError> {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = self.lock_state();
         if state.closed {
             return Err(OperationError::Closed);
         }
@@ -151,16 +151,34 @@ impl ContentTasks {
         &self,
         directory: &Path,
     ) -> Result<(), OperationError> {
-        let state = self.state.lock().expect("content tasks");
+        let state = self.lock_state();
         self.wait_for_refreshes(state, directory, FOLDER_RELEASE_TIMEOUT)
             .map_err(|_| OperationError::Busy)
+    }
+
+    pub(in crate::desktop::events::content) async fn quiesce(
+        &self,
+        directory: &Path,
+    ) -> Result<(), OperationError> {
+        self.lock_state().cancel_refreshes(directory);
+        tokio::time::timeout(FOLDER_RELEASE_TIMEOUT, self.wait_until_settled(directory))
+            .await
+            .map_err(|_| OperationError::Busy)
+    }
+
+    async fn wait_until_settled(&self, directory: &Path) {
+        let mut settled = self.refresh_settled.notified();
+        while self.lock_state().refreshing(directory) {
+            settled.await;
+            settled = self.refresh_settled.notified();
+        }
     }
 
     pub(in crate::desktop::events::content) fn hold_mutation(
         &self,
         directory: &Path,
     ) -> Result<DirectoryHold, OperationError> {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = self.lock_state();
         if state.closed {
             return Err(OperationError::Closed);
         }

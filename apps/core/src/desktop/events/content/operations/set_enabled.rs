@@ -4,10 +4,13 @@
 use axlauncher_content_index::Cache;
 use axlauncher_state::profile::ContentFileError;
 
-use super::super::ContentSelection;
 use super::super::SetEnabledOutcome;
+use super::super::{
+    ContentSelection,
+    command::{ContentRequest, Report},
+};
 use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, DesktopContent, OperationError,
+    ContentInstance, ContentOperation, ContentWriter, DesktopContent, OperationError,
     OperationOutcome,
 };
 
@@ -19,36 +22,37 @@ impl DesktopContent {
         selection: ContentSelection,
         enabled: bool,
     ) -> Result<ContentOperation<SetEnabledOutcome>, OperationError> {
-        self.operate(
+        self.submit(
             instance,
-            ContentOperationKind::SetEnabled,
-            move |content, instance| content.run_set_enabled(instance, selection, enabled),
+            ContentRequest::SetEnabled(selection, enabled),
+            |report| match report {
+                Report::SetEnabled(report) => Some(report),
+                _ => None,
+            },
         )
     }
+}
 
-    async fn run_set_enabled(
-        self,
-        instance: ContentInstance,
+impl ContentWriter {
+    pub(in super::super) fn set_selected_enabled(
+        &self,
+        instance: &ContentInstance,
         selection: ContentSelection,
         enabled: bool,
     ) -> Result<(SetEnabledOutcome, OperationOutcome), OperationError> {
-        tokio::task::spawn_blocking(move || {
-            instance
-                .target()
-                .map_err(|_| OperationError::InstanceChanged)?;
-            let cache = instance.read_cache().map_err(|_| OperationError::Runtime)?;
-            let outcome = self.set_enabled_one(&instance, selection, &cache, enabled);
-            let succeeded = usize::from(outcome == SetEnabledOutcome::Applied);
-            Ok((
-                outcome,
-                OperationOutcome::Completed {
-                    succeeded,
-                    failed: 1 - succeeded,
-                },
-            ))
-        })
-        .await
-        .map_err(|_| OperationError::Runtime)?
+        instance
+            .target()
+            .map_err(|_| OperationError::InstanceChanged)?;
+        let cache = instance.read_cache().map_err(|_| OperationError::Runtime)?;
+        let outcome = self.set_enabled_one(instance, selection, &cache, enabled);
+        let succeeded = usize::from(outcome == SetEnabledOutcome::Applied);
+        Ok((
+            outcome,
+            OperationOutcome::Completed {
+                succeeded,
+                failed: 1 - succeeded,
+            },
+        ))
     }
 
     fn set_enabled_one(

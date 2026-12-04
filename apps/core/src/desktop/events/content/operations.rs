@@ -2,41 +2,49 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use axlauncher_event::{Delivery, EventId, EventOrigin, EventScope, Reservation, ReserveError};
-use tokio::sync::oneshot;
-
-use crate::desktop::events::publish_reserved;
+use axlauncher_event::{EventEnvelope, EventOrigin, ReserveError};
+use axlauncher_scheduler_backend::{Cancellation, Reply, SchedulerError};
+use axlauncher_storage::DataDir;
 
 use super::{
-    ContentError, ContentFailure, ContentInstance, ContentOperationKind, ContentOperationTerminal,
-    DesktopContent, OperationError, OperationOutcome, RefreshMode, round, runtime,
-    tasks::DirectoryHold,
+    ContentError, ContentFailure, ContentInstance, ContentTasks, DesktopContent, OperationError,
+    OperationOutcome,
+    command::{ContentCommand, ContentRequest, Report},
 };
 
-mod download_task;
-mod remove;
-mod set_enabled;
-mod switch;
-mod upgrade;
+pub(super) mod download_task;
+pub(super) mod remove;
+pub(super) mod set_enabled;
+pub(super) mod switch;
+pub(super) mod upgrade;
 pub use axlauncher_state::profile::{BackupOutcome, ContentRemoval, RemovedContent};
 pub use remove::{RemovalItem, RemovalOutcome, RemovalReport};
 
-/// The public terminal identity and private result of an admitted mutation.
+/// The result and inventory revision produced by a content mutation.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ContentOutput<R> {
+    pub report: R,
+    pub revision: u64,
+}
+
+/// The pending reply for an admitted content mutation.
+#[must_use = "await the operation to receive its report"]
 pub struct ContentOperation<R> {
-    pub terminal: EventId,
-    result: oneshot::Receiver<Result<R, OperationError>>,
+    reply: Reply<ContentOutput<Report>, OperationError>,
+    report: fn(Report) -> Option<R>,
 }
 
 impl<R> ContentOperation<R> {
-    pub async fn result(self) -> Result<R, OperationError> {
-        self.result.await.map_err(|_| OperationError::Runtime)?
+    pub async fn result(self) -> Result<ContentOutput<R>, OperationError> {
+        let ContentOutput { report, revision } = self.reply.await?;
+        let report = (self.report)(report).ok_or(OperationError::Runtime)?;
+        Ok(ContentOutput { report, revision })
     }
 }
 
 impl OperationError {
-    fn outcome(self) -> OperationOutcome {
+    pub(super) fn outcome(self) -> OperationOutcome {
         match self {
             Self::Closed | Self::Cancelled => OperationOutcome::Canceled,
             Self::InstanceChanged => OperationOutcome::Failed(ContentFailure::InstanceChanged),
@@ -45,124 +53,69 @@ impl OperationError {
     }
 }
 
-fn operation_error(error: ContentError) -> OperationError {
-    match error {
-        ContentError::InstanceChanged => OperationError::InstanceChanged,
-        _ => OperationError::Runtime,
+impl From<SchedulerError> for OperationError {
+    fn from(error: SchedulerError) -> Self {
+        match error {
+            SchedulerError::Busy => Self::Busy,
+            SchedulerError::Cancelled => Self::Cancelled,
+            SchedulerError::Closed => Self::Closed,
+            _ => Self::Runtime,
+        }
     }
+}
+
+impl From<ReserveError> for OperationError {
+    fn from(error: ReserveError) -> Self {
+        match error {
+            ReserveError::Closed => Self::Closed,
+            ReserveError::TimedOut => Self::Busy,
+        }
+    }
+}
+
+impl From<ContentError> for OperationError {
+    fn from(error: ContentError) -> Self {
+        match error {
+            ContentError::InstanceChanged => Self::InstanceChanged,
+            _ => Self::Runtime,
+        }
+    }
+}
+
+pub(super) struct ContentWriter {
+    pub(super) data: DataDir,
+    pub(super) tasks: Arc<ContentTasks>,
 }
 
 impl DesktopContent {
-    fn operate<R, F>(
+    fn submit<R>(
         &self,
         instance: &ContentInstance,
-        kind: ContentOperationKind,
-        work: impl FnOnce(Self, ContentInstance) -> F + Send + 'static,
-    ) -> Result<ContentOperation<R>, OperationError>
-    where
-        R: Send + 'static,
-        F: Future<Output = Result<(R, OperationOutcome), OperationError>> + Send + 'static,
-    {
-        if !instance.belongs_to(&self.data) {
-            return Err(OperationError::InstanceChanged);
-        }
-        let runtime = runtime().ok_or(OperationError::Runtime)?;
-        let hold = self.tasks.admit_operation(instance.game_directory())?;
-        let slot = self
-            .bus
-            .reserve(EventScope::System, Duration::ZERO)
-            .map_err(|error| match error {
-                ReserveError::Closed => OperationError::Closed,
-                ReserveError::TimedOut => OperationError::Busy,
-            })?;
-        let terminal = slot.id();
-        let observe = OperationObservation {
-            slot: Some(slot),
-            terminal: ContentOperationTerminal {
-                subject: self.scope(instance),
-                kind,
-                outcome: OperationOutcome::Failed(ContentFailure::EndedWithoutOutcome),
-                revision: self.tasks.revision(),
-            },
+        request: ContentRequest,
+        report: fn(Report) -> Option<R>,
+    ) -> Result<ContentOperation<R>, OperationError> {
+        let reply = self.submit_request(instance, request, Cancellation::default())?;
+        Ok(ContentOperation { reply, report })
+    }
+
+    pub(super) fn submit_request(
+        &self,
+        instance: &ContentInstance,
+        request: ContentRequest,
+        cancellation: Cancellation,
+    ) -> Result<Reply<ContentOutput<Report>, OperationError>, OperationError> {
+        let command = ContentCommand {
+            data: self.data.clone(),
+            instance: instance.clone(),
+            request,
         };
-        let (reply, result) = oneshot::channel();
-        let work = work(self.clone(), instance.clone());
-        runtime.spawn(
-            self.clone()
-                .run_operation(instance.clone(), hold, observe, work, reply),
-        );
-        Ok(ContentOperation { terminal, result })
-    }
-
-    async fn run_operation<R>(
-        self,
-        instance: ContentInstance,
-        hold: DirectoryHold,
-        mut observe: OperationObservation,
-        work: impl Future<Output = Result<(R, OperationOutcome), OperationError>>,
-        reply: oneshot::Sender<Result<R, OperationError>>,
-    ) {
-        let tasks = Arc::clone(&self.tasks);
-        let directory = instance.game_directory().to_owned();
-        let result = match tokio::task::spawn_blocking(move || {
-            tasks.quiesce_for_operation(&directory)
-        })
-        .await
-        {
-            Ok(Ok(())) => work.await,
-            Ok(Err(error)) => Err(error),
-            Err(_) => Err(OperationError::Runtime),
-        };
-        let (result, outcome) = match result {
-            Ok((report, outcome)) => (Ok(report), outcome),
-            Err(error) => (Err(error), error.outcome()),
-        };
-        if matches!(outcome, OperationOutcome::Completed { succeeded, .. } if succeeded > 0) {
-            sync_inventory(&instance).await;
-        }
-        observe.terminal.outcome = outcome;
-        observe.terminal.revision = self.tasks.next_revision();
-        if let Some(delivery) = observe.publish()
-            && let Err(error) = delivery.wait().await
-        {
-            tracing::warn!(%error, "content operation terminal delivery was interrupted");
-        }
-        drop(hold);
-        if reply.send(result).is_err() {
-            tracing::trace!("content operation reply receiver closed");
-        }
-        if let Err(error) = self.refresh(&instance, RefreshMode::Normal) {
-            tracing::debug!(?error, "content metadata follow-up was not admitted");
-        }
-    }
-}
-
-async fn sync_inventory(instance: &ContentInstance) {
-    let instance = instance.clone();
-    let result = tokio::task::spawn_blocking(move || round::sync_inventory(&instance)).await;
-    match result {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::warn!(%error, "could not save changed content inventory"),
-        Err(error) => tracing::warn!(%error, "content inventory task stopped"),
-    }
-}
-
-struct OperationObservation {
-    slot: Option<Reservation>,
-    terminal: ContentOperationTerminal,
-}
-
-impl OperationObservation {
-    fn publish(&mut self) -> Option<Delivery> {
-        let slot = self.slot.take()?;
-        let envelope = slot.envelope(EventOrigin::System, self.terminal, None);
-        Some(publish_reserved(slot, envelope))
-    }
-}
-
-impl Drop for OperationObservation {
-    fn drop(&mut self) {
-        // The bus owns delivery once published, even without a waiting receiver.
-        drop(self.publish());
+        self.pipeline.try_submit_cancellable(
+            EventEnvelope::new(
+                self.tasks.scope(instance.game_directory()),
+                EventOrigin::User,
+                command,
+            ),
+            cancellation,
+        )
     }
 }

@@ -4,9 +4,12 @@
 use axlauncher_content_index::Cache;
 use axlauncher_state::profile::ContentFileError;
 
-use super::super::ContentSelection;
+use super::super::{
+    ContentSelection,
+    command::{ContentRequest, Report},
+};
 use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, ContentRemoval, DesktopContent,
+    ContentInstance, ContentOperation, ContentRemoval, ContentWriter, DesktopContent,
     OperationError, OperationOutcome, RemovedContent,
 };
 
@@ -37,25 +40,19 @@ impl DesktopContent {
         items: Vec<ContentSelection>,
         removal: ContentRemoval,
     ) -> Result<ContentOperation<RemovalReport>, OperationError> {
-        self.operate(
+        self.submit(
             instance,
-            ContentOperationKind::Remove,
-            move |content, instance| content.run_removal(instance, items, removal),
+            ContentRequest::Remove(items, removal),
+            |report| match report {
+                Report::Remove(report) => Some(report),
+                _ => None,
+            },
         )
     }
+}
 
-    async fn run_removal(
-        self,
-        instance: ContentInstance,
-        items: Vec<ContentSelection>,
-        removal: ContentRemoval,
-    ) -> Result<(RemovalReport, OperationOutcome), OperationError> {
-        tokio::task::spawn_blocking(move || self.remove_selected(&instance, items, removal))
-            .await
-            .map_err(|_| OperationError::Runtime)?
-    }
-
-    fn remove_selected(
+impl ContentWriter {
+    pub(in super::super) fn remove_selected(
         &self,
         instance: &ContentInstance,
         selections: Vec<ContentSelection>,

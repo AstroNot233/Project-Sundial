@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, fmt::Write as _, path::PathBuf};
 
 use axlauncher_core::desktop::content::{
-    BackupOutcome, ContentInstance, ContentOperation, ContentOperationTerminal, ContentRemoval,
+    BackupOutcome, ContentInstance, ContentOperation, ContentOutput, ContentRemoval,
     ContentSelection, OperationError, RemovalOutcome, RemovalReport, SwitchOutcome, SwitchReport,
     UpgradeReport, VersionRef,
 };
@@ -13,10 +13,7 @@ use axlauncher_ui::{
     Notification, ParentElement, WeakEntity, Window, WindowExt,
 };
 
-use crate::{
-    event_subscriptions::subscribe_event,
-    i18n::{interpolate, tr},
-};
+use crate::i18n::{interpolate, tr};
 
 use super::{ContentFeedback, ContentIndexDebug};
 
@@ -184,22 +181,12 @@ impl ContentIndexDebug {
             Ok(operation) => operation,
             Err(error) => return operation_error(error, window, cx),
         };
-        let (registration, mut terminal) = subscribe_event::<ContentOperationTerminal>(
-            &self.events,
-            operation.terminal,
-            "content-index-operation",
-        );
         let instance = self.instance.clone();
         self.working = true;
         cx.notify();
         cx.spawn_in(window, async move |panel, cx| {
-            let _registration = registration;
             let result = operation.result().await;
-            let revision = terminal
-                .try_recv()
-                .ok()
-                .map_or(0, |event| event.payload().revision);
-            Self::finish_operation(panel, cx, instance, result, revision, report);
+            Self::finish_operation(panel, cx, instance, result, report);
         })
         .detach();
     }
@@ -358,12 +345,11 @@ impl ContentIndexDebug {
         panel: WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
         instance: Option<ContentInstance>,
-        result: Result<R, OperationError>,
-        revision: u64,
+        result: Result<ContentOutput<R>, OperationError>,
         report: impl FnOnce(&mut Self, R, &mut Window, &mut Context<'_, Self>),
     ) {
         let _ = cx.update(|window, cx| {
-            let settled = (instance, result, revision);
+            let settled = (instance, result);
             let _ = panel.update(cx, |p, cx| p.apply_operation(settled, report, window, cx));
         });
     }
@@ -394,22 +380,30 @@ impl ContentIndexDebug {
 
     fn apply_operation<R>(
         &mut self,
-        settled: (Option<ContentInstance>, Result<R, OperationError>, u64),
+        settled: (
+            Option<ContentInstance>,
+            Result<ContentOutput<R>, OperationError>,
+        ),
         report: impl FnOnce(&mut Self, R, &mut Window, &mut Context<'_, Self>),
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let (instance, result, revision) = settled;
+        let (instance, result) = settled;
         self.working = false;
         cx.notify();
         if self.instance != instance {
             return;
         }
         self.terminal = None;
-        self.reload(revision, cx);
         match result {
-            Ok(value) => report(self, value, window, cx),
-            Err(error) => operation_error(error, window, cx),
+            Ok(output) => {
+                self.reload(output.revision, cx);
+                report(self, output.report, window, cx);
+            }
+            Err(error) => {
+                self.reload(0, cx);
+                operation_error(error, window, cx);
+            }
         }
     }
 }

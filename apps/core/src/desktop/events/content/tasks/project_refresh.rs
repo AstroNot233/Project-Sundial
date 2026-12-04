@@ -1,17 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, Condvar, Mutex},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 use axlauncher_event::{EventBus, EventScope};
 use axlauncher_storage::DataDir;
 
-use super::{ActiveProject, ContentTasks, State, admission_error};
+use super::{ActiveProject, ContentTasks, admission_error};
 use crate::desktop::content::{
     ContentFailure, ContentInstance, ContentStage, ProjectRef, RefreshError, RefreshOutcome,
     RefreshTicket, observe::ContentObservation, project, runtime,
@@ -27,7 +23,7 @@ impl ContentTasks {
     ) -> Result<RefreshTicket, RefreshError> {
         let runtime = runtime().ok_or(RefreshError::Runtime)?;
         let scope = self.scope(instance.directory());
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = self.lock_state();
         if state.closed {
             return Err(RefreshError::Closed);
         }
@@ -65,8 +61,7 @@ impl ContentTasks {
                 },
             );
         let admission = ProjectAdmission {
-            state: Arc::clone(&self.state),
-            idle: Arc::clone(&self.idle),
+            tasks: Arc::clone(self),
             directory: directory.to_owned(),
             project: project_ref.clone(),
             stop,
@@ -121,8 +116,7 @@ impl ActiveProject {
 }
 
 struct ProjectAdmission {
-    state: Arc<Mutex<State>>,
-    idle: Arc<Condvar>,
+    tasks: Arc<ContentTasks>,
     directory: PathBuf,
     project: ProjectRef,
     stop: CancellationToken,
@@ -130,7 +124,7 @@ struct ProjectAdmission {
 
 impl Drop for ProjectAdmission {
     fn drop(&mut self) {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = self.tasks.lock_state();
         let projects = state
             .projects
             .get_mut(&self.directory)
@@ -139,7 +133,7 @@ impl Drop for ProjectAdmission {
         if projects.is_empty() {
             state.projects.remove(&self.directory);
         }
-        self.idle.notify_all();
+        self.tasks.wake_refresh_waiters();
     }
 }
 

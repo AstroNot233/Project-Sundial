@@ -32,8 +32,8 @@ const CRATE_GUIDE: &str = include_str!("../../.agents/docs/crates.md");
 const EVENT_README: &str = include_str!("../../apps/event/README.md");
 const CONTENT_TASKS: &str = include_str!("../../apps/core/src/desktop/events/content/tasks.rs");
 const CONTENT_OBSERVE: &str = include_str!("../../apps/core/src/desktop/events/content/observe.rs");
-const CONTENT_OPERATIONS: &str =
-    include_str!("../../apps/core/src/desktop/events/content/operations.rs");
+const CONTENT_FINALIZE: &str =
+    include_str!("../../apps/core/src/desktop/events/content/finalize.rs");
 const DESKTOP_LIFECYCLE: &str = include_str!("../../apps/core/src/desktop/events/lifecycle.rs");
 const CONTENT_DEBUG: &str =
     include_str!("../../apps/frontend/src/panel/instances/content_index.rs");
@@ -52,14 +52,15 @@ fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane()
     assert!(DESKTOP_LIFECYCLE.contains("close_content();"));
     assert!(CONTENT_DEBUG.contains("subscribe_latest("));
     assert!(CONTENT_DEBUG.contains("subscribe_event::<ContentRefreshTerminal>"));
-    assert!(CONTENT_ACTIONS.contains("subscribe_event::<ContentOperationTerminal>"));
+    assert!(!CONTENT_ACTIONS.contains("ContentOperationTerminal"));
+    assert!(CONTENT_ACTIONS.contains("operation.result().await"));
 }
 
 #[test]
 fn content_operations_reserve_terminal_delivery_in_the_system_lane() {
-    assert!(CONTENT_OPERATIONS.contains("reserve(EventScope::System, Duration::ZERO)"));
-    assert!(CONTENT_OPERATIONS.contains("publish_reserved("));
-    assert!(!CONTENT_OPERATIONS.contains("EventScope::Root"));
+    assert!(CONTENT_FINALIZE.contains("try_reserve(EventScope::System)"));
+    assert!(CONTENT_FINALIZE.contains("publish_reserved("));
+    assert!(!CONTENT_FINALIZE.contains("EventScope::Root"));
 }
 
 #[test]

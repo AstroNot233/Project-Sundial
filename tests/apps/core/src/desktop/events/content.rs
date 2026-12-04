@@ -386,17 +386,6 @@ fn desktop_toggle_round_trips_an_already_disabled_mod_and_reuses_its_digest() {
     let initial = read();
     assert!(!initial.enabled);
 
-    let running = events
-        .content_tasks()
-        .hold_running(instance.directory())
-        .unwrap();
-    let selection = ContentSelection::from(&initial);
-    assert!(matches!(
-        content.set_enabled(&instance, selection, true),
-        Err(OperationError::Running)
-    ));
-    drop(running);
-
     let mut entry = initial.clone();
     for (enabled, path) in [
         (true, "mods/example.jar"),
@@ -405,10 +394,8 @@ fn desktop_toggle_round_trips_an_already_disabled_mod_and_reuses_its_digest() {
         let operation = content
             .set_enabled(&instance, ContentSelection::from(&entry), enabled)
             .unwrap();
-        assert_eq!(
-            runtime().unwrap().block_on(operation.result()).unwrap(),
-            SetEnabledOutcome::Applied
-        );
+        let output = runtime().unwrap().block_on(operation.result()).unwrap();
+        assert_eq!(output.report, SetEnabledOutcome::Applied);
         assert_eq!(wait_finishing(&progress).hashed, 0);
         assert!(matches!(
             terminal.recv_timeout(DEADLINE).unwrap().outcome,
