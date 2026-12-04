@@ -17,6 +17,7 @@ use crate::i18n::tr;
 use super::RootView;
 
 const FALLEN_PROXY: UiKey = "settings.fallen-proxy";
+const DOH: UiKey = "settings.doh";
 const DOWNLOAD_SOURCE_METADATA: &str = "settings.download-source.metadata";
 const DOWNLOAD_SOURCE_FILES: &str = "settings.download-source.files";
 const DOWNLOAD_SOURCE_MAVEN: &str = "settings.download-source.maven-central";
@@ -232,6 +233,28 @@ impl RootView {
         );
     }
 
+    pub(in crate::panel) fn save_doh(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(service) = self
+            .settings_client
+            .clone()
+            .filter(|_| !self.settings_readonly())
+        else {
+            return;
+        };
+        self.submit_settings(
+            DOH,
+            service.submit(SettingsRequest::Doh(enabled)),
+            Self::apply_source_save,
+            window,
+            cx,
+        );
+    }
+
     fn apply_source_save(
         &mut self,
         result: Result<(), SettingsCommandError>,
@@ -327,6 +350,7 @@ impl RootView {
                                 disabled,
                             )),
                     )
+                    .child(self.render_doh(cx, disabled))
                     .child(self.render_fallen_proxy(cx, disabled))
                     .when_some(sources.error.clone(), |column, error| {
                         column.child(
@@ -338,6 +362,28 @@ impl RootView {
                     }),
             )
             .into_any_element()
+    }
+
+    fn render_doh(&self, cx: &mut Context<'_, Self>, disabled: bool) -> impl IntoElement {
+        let enabled = self.settings.as_ref().is_none_or(SettingsSnapshot::use_doh);
+        v_flex()
+            .gap_1()
+            .pt_2()
+            .child(
+                Switch::new("doh")
+                    .label(tr(cx, "settings.sources.doh.label"))
+                    .checked(enabled)
+                    .disabled(disabled)
+                    .on_change(cx.listener(|view, enabled, window, cx| {
+                        view.save_doh(*enabled, window, cx);
+                    })),
+            )
+            .child(
+                Label::new(tr(cx, "settings.sources.doh.description"))
+                    .id("doh-description")
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground),
+            )
     }
 
     fn render_fallen_proxy(&self, cx: &mut Context<'_, Self>, disabled: bool) -> impl IntoElement {

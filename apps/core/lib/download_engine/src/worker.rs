@@ -8,7 +8,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use axlauncher_download_spi::DownloadFailure;
-use axlauncher_network::ReqwestNetwork;
+use axlauncher_network::{DnsResolution, ReqwestNetwork};
 use axlauncher_worker::downloads::{Command, Limits, Reply, Route, Transfer};
 use axlauncher_worker::{Cancellation, Responder, serve};
 
@@ -29,7 +29,7 @@ pub extern "C" fn axlauncher_downloads_v1() -> i32 {
 
 #[derive(Default)]
 struct Downloads {
-    routes: RefCell<Vec<(Route, ReqwestNetwork)>>,
+    routes: RefCell<Vec<((Route, DnsResolution), ReqwestNetwork)>>,
     last_stats: Cell<Option<Instant>>,
     limits_revision: Cell<Option<u64>>,
 }
@@ -78,7 +78,7 @@ impl Downloads {
         if !cancel.is_pending() {
             return Err("Download cancelled.".into());
         }
-        let network = self.network(transfer.route())?;
+        let network = self.network(transfer.route(), transfer.dns())?;
         let file = transfer.file();
         let sources = file.sources();
         let verify = file.digest().map(extra_digest);
@@ -137,16 +137,19 @@ impl Downloads {
         }
     }
 
-    fn network(&self, route: &Route) -> Result<ReqwestNetwork, String> {
+    fn network(&self, route: &Route, dns: DnsResolution) -> Result<ReqwestNetwork, String> {
         let mut routes = self.routes.borrow_mut();
-        if let Some((_, network)) = routes.iter().find(|(cached, _)| cached == route) {
+        if let Some((_, network)) = routes
+            .iter()
+            .find(|((cached, resolution), _)| cached == route && *resolution == dns)
+        {
             return Ok(network.clone());
         }
-        let network = route.network()?;
+        let network = route.network(dns)?;
         if routes.len() == ROUTE_CACHE_LIMIT {
             routes.remove(0);
         }
-        routes.push((route.clone(), network.clone()));
+        routes.push(((route.clone(), dns), network.clone()));
         Ok(network)
     }
 }

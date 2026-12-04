@@ -37,8 +37,11 @@ impl DownloadOptions {
     }
 
     pub(in crate::desktop) fn network(&self) -> Result<impl Network + Clone + use<>, String> {
-        ReqwestNetwork::desktop_with_mirrors(self.mirrors.clone())
-            .map_err(|error| error.to_string())
+        ReqwestNetwork::desktop_with_mirrors(
+            self.mirrors.clone(),
+            axlauncher_worker::dns_resolution(),
+        )
+        .map_err(|error| error.to_string())
     }
 }
 

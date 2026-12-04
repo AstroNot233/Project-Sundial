@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axlauncher_install::prepare::Progress;
-use axlauncher_network::MirrorSettings;
+use axlauncher_network::{DnsResolution, MirrorSettings};
 use axlauncher_spi::LoaderKind;
 use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir, GameLayout};
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,7 @@ pub struct Command {
     roots: DataRoots,
     target: Target,
     mirrors: MirrorSettings,
+    dns: DnsResolution,
     concurrency: usize,
     java: JavaPaths,
     minecraft: Option<MinecraftInstall>,
@@ -169,6 +170,7 @@ impl Command {
             roots: DataRoots::capture(data),
             target,
             mirrors,
+            dns: crate::dns_resolution(),
             concurrency,
             java,
             minecraft: None,
@@ -187,7 +189,7 @@ impl Command {
     ) -> std::io::Result<(
         DataDir,
         Target,
-        MirrorSettings,
+        (MirrorSettings, DnsResolution),
         usize,
         JavaPaths,
         Option<MinecraftInstall>,
@@ -196,7 +198,7 @@ impl Command {
         Ok((
             data,
             self.target,
-            self.mirrors,
+            (self.mirrors, self.dns),
             self.concurrency,
             self.java,
             self.minecraft,

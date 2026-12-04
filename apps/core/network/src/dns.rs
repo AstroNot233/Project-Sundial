@@ -27,6 +27,18 @@ const PARALLEL_UPSTREAMS: usize = 2;
 // about a minute, which avoids a lookup per new connection during a transfer burst.
 const MIN_CACHE_TTL: Duration = Duration::from_secs(60);
 
+/// How direct connections resolve public host names.
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum DnsResolution {
+    /// DNS over HTTPS, falling back to the operating system when no upstream answers.
+    #[default]
+    Doh,
+    /// The operating system resolver for every name.
+    System,
+}
+
 /// An encrypted resolver and its optional bootstrap address.
 #[derive(Debug, Clone)]
 pub struct DohUpstream {
@@ -39,6 +51,19 @@ pub struct DohUpstream {
 pub struct DohConfig {
     pub upstreams: Vec<DohUpstream>,
     pub system_suffixes: Vec<String>,
+}
+
+impl DohConfig {
+    /// The upstreams that implement a resolution choice; none means the system resolver.
+    pub fn for_resolution(resolution: DnsResolution) -> Self {
+        match resolution {
+            DnsResolution::Doh => Self::default(),
+            DnsResolution::System => Self {
+                upstreams: Vec::new(),
+                system_suffixes: Vec::new(),
+            },
+        }
+    }
 }
 
 impl Default for DohConfig {

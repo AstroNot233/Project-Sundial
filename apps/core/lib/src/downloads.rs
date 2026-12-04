@@ -4,7 +4,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 
 use axlauncher_download_spi::{DownloadJob, DownloadMode, ExtraDigest, PackOrigins, TransferStats};
-use axlauncher_network::{MirrorSettings, ReqwestNetwork};
+use axlauncher_network::{DnsResolution, MirrorSettings, ReqwestNetwork};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use super::download_client::DownloadLease;
@@ -25,9 +25,9 @@ impl Default for Route {
 }
 
 impl Route {
-    pub fn network(&self) -> Result<ReqwestNetwork, String> {
+    pub fn network(&self, dns: DnsResolution) -> Result<ReqwestNetwork, String> {
         let result = match self {
-            Self::Mirrors(settings) => ReqwestNetwork::desktop_with_mirrors(settings.clone()),
+            Self::Mirrors(settings) => ReqwestNetwork::desktop_with_mirrors(settings.clone(), dns),
             Self::Pack(origins) => {
                 let allows: fn(&url::Url) -> bool = match origins {
                     PackOrigins::Modrinth => |url| PackOrigins::Modrinth.allows(url, true),
@@ -36,7 +36,7 @@ impl Route {
                 };
                 let range_redirect_host =
                     (*origins == PackOrigins::CurseForge).then_some(PackOrigins::CURSEFORGE_EDGE);
-                ReqwestNetwork::desktop_with_download_policy(allows, range_redirect_host)
+                ReqwestNetwork::desktop_with_download_policy(dns, allows, range_redirect_host)
             }
         };
         result.map_err(|error| error.to_string())
@@ -93,6 +93,7 @@ pub enum Command {
 #[derive(Serialize, Deserialize)]
 pub struct Transfer {
     route: Route,
+    dns: DnsResolution,
     file: File,
     progress: bool,
     limits: Limits,
@@ -126,6 +127,7 @@ impl Transfer {
         }
         Self {
             route,
+            dns: crate::dns_resolution(),
             file,
             progress: false,
             limits: Limits::default(),
@@ -152,6 +154,10 @@ impl Transfer {
 
     pub fn route(&self) -> &Route {
         &self.route
+    }
+
+    pub fn dns(&self) -> DnsResolution {
+        self.dns
     }
 
     pub fn file(&self) -> &File {

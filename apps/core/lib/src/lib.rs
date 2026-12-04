@@ -17,6 +17,8 @@ pub mod modrinth;
 mod account_client;
 mod bootstrap;
 mod client;
+#[path = "workers/dns.rs"]
+mod dns;
 mod installer_client;
 mod native;
 mod path;
@@ -32,6 +34,7 @@ pub use client::{
     Cancellation, Lease, LifecycleObserver, LifecycleSubscription, Request, Service, WorkerKind,
     WorkerLifecycle, WorkerState, subscribe_lifecycle,
 };
+pub use dns::{configure_dns, dns_resolution};
 pub use native::Image;
 pub use protocol::Event;
 pub use server::{Callbacks, Responder, Retention, serve, serve_with_callbacks};

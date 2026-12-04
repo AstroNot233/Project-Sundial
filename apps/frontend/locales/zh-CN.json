@@ -391,6 +391,8 @@
   "settings.save": "保存设置",
   "settings.saved": "已保存设置。",
   "settings.sources.automatic": "自动",
+  "settings.sources.doh.description": "通过加密的公共解析服务查找下载和登录服务器。如果代理或 VPN 接管了 DNS，请关闭此项，改用系统解析。",
+  "settings.sources.doh.label": "使用 DNS over HTTPS 解析地址",
   "settings.sources.fallen-proxy.description": "通过第三方服务转发 Minecraft 登录和游戏会话请求。",
   "settings.sources.fallen-proxy.label": "使用 Fallen-Proxy 进行 Minecraft 身份验证",
   "settings.sources.files": "Minecraft 文件来源",

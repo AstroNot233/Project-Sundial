@@ -23,7 +23,7 @@ mod mirrors;
 pub mod project_images;
 mod transfer;
 
-pub use dns::{DohConfig, DohUpstream};
+pub use dns::{DnsResolution, DohConfig, DohUpstream};
 pub use mirrors::{MirrorHosts, MirrorPreference, MirrorSettings};
 
 /// A network provider that has not been given a transport yet.
@@ -70,8 +70,11 @@ impl ReqwestNetwork {
     }
 
     /// The desktop client with the current download source preferences.
-    pub fn desktop_with_mirrors(settings: MirrorSettings) -> Result<Self, FetchError> {
-        Self::build(DohConfig::default(), settings, None, None)
+    pub fn desktop_with_mirrors(
+        settings: MirrorSettings,
+        dns: DnsResolution,
+    ) -> Result<Self, FetchError> {
+        Self::build(DohConfig::for_resolution(dns), settings, None, None)
     }
 
     /// Builds separate pools for metadata and file transfers with one DNS policy.
@@ -81,11 +84,12 @@ impl ReqwestNetwork {
 
     /// A desktop client scoped to the caller's allowed origins, including redirects.
     pub fn desktop_with_download_policy(
+        dns: DnsResolution,
         allow: fn(&Url) -> bool,
         range_redirect_host: Option<&'static str>,
     ) -> Result<Self, FetchError> {
         Self::build(
-            DohConfig::default(),
+            DohConfig::for_resolution(dns),
             MirrorSettings::default(),
             Some(allow),
             range_redirect_host,

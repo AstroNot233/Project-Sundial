@@ -279,10 +279,16 @@ fn environment_and_source_commands_commit_once() {
     )))
     .unwrap();
     reply(fixture.service.submit(SettingsRequest::FallenProxy(true))).unwrap();
+    reply(fixture.service.submit(SettingsRequest::Doh(false))).unwrap();
 
     let loaded = SettingsClient::load(&fixture.data).unwrap();
     assert_eq!(loaded.download_connections().get(), 24);
     assert!(loaded.service_sources().fallen_proxy());
+    assert!(!loaded.use_doh());
+    assert_eq!(
+        axlauncher_worker::dns_resolution(),
+        axlauncher_network::DnsResolution::System
+    );
     assert_eq!(loaded.download_speed_limit().unwrap().get(), 8192);
 }
 

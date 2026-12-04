@@ -119,6 +119,7 @@ pub enum SettingsChangeView {
     },
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
+    Doh(bool),
     Environment {
         theme: Option<ThemeChoice>,
         default_game_language: Option<String>,
@@ -140,6 +141,7 @@ pub enum SettingsRequest {
     },
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
+    Doh(bool),
     Environment {
         theme: Option<ThemeChoice>,
         default_game_language: Option<String>,
@@ -233,17 +235,7 @@ pub(super) fn prepare(
         SettingsRequest::DownloadLimits {
             connections,
             bytes_per_second,
-        } => Ok(PreparedSettings {
-            view: SettingsChangeView::DownloadLimits {
-                connections: *connections,
-                bytes_per_second: *bytes_per_second,
-            },
-            changes: vec![
-                SettingsChange::DownloadConnections(*connections),
-                SettingsChange::DownloadSpeedLimit(*bytes_per_second),
-            ],
-            roots: None,
-        }),
+        } => Ok(download_limits(*connections, *bytes_per_second)),
         SettingsRequest::DownloadSource(source, preference) => Ok(single(
             SettingsChangeView::DownloadSource(*source, *preference),
             SettingsChange::DownloadSource(*source, *preference),
@@ -251,6 +243,10 @@ pub(super) fn prepare(
         SettingsRequest::FallenProxy(enabled) => Ok(single(
             SettingsChangeView::FallenProxy(*enabled),
             SettingsChange::FallenProxy(*enabled),
+        )),
+        SettingsRequest::Doh(enabled) => Ok(single(
+            SettingsChangeView::Doh(*enabled),
+            SettingsChange::Doh(*enabled),
         )),
         SettingsRequest::Environment {
             theme,
@@ -264,6 +260,23 @@ fn root(view: SettingsChangeView, change: super::roots::RootChange) -> PreparedS
         view,
         changes: Vec::new(),
         roots: Some(change),
+    }
+}
+
+fn download_limits(
+    connections: NonZeroU32,
+    bytes_per_second: Option<NonZeroU64>,
+) -> PreparedSettings {
+    PreparedSettings {
+        view: SettingsChangeView::DownloadLimits {
+            connections,
+            bytes_per_second,
+        },
+        changes: vec![
+            SettingsChange::DownloadConnections(connections),
+            SettingsChange::DownloadSpeedLimit(bytes_per_second),
+        ],
+        roots: None,
     }
 }
 

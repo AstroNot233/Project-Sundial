@@ -87,6 +87,23 @@ fn a_saved_theme_roundtrips() {
 }
 
 #[test]
+fn doh_defaults_to_on_and_can_be_disabled_in_existing_settings() {
+    let temp = TempRoot::new();
+    seed(
+        temp.path(),
+        r#"{"schema_version":1,"data":{"theme":"light"}}"#,
+    );
+    assert!(load_settings(temp.path()).unwrap().data.use_doh());
+    update_settings(temp.path(), |settings| {
+        settings.apply_change(SettingsChange::Doh(false));
+    })
+    .unwrap();
+    let loaded = load_settings(temp.path()).unwrap();
+    assert!(!loaded.data.use_doh());
+    assert_eq!(loaded.data.theme(), ThemeChoice::Light);
+}
+
+#[test]
 fn fallen_proxy_defaults_to_off_and_can_be_enabled_in_existing_settings() {
     let temp = TempRoot::new();
     seed(

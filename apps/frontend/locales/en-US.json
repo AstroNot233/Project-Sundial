@@ -391,6 +391,8 @@
   "settings.save": "Save settings",
   "settings.saved": "Settings saved.",
   "settings.sources.automatic": "Automatic",
+  "settings.sources.doh.description": "Looks up download and sign-in servers through encrypted public resolvers. Turn this off to use the system resolver, for example when a proxy or VPN manages DNS.",
+  "settings.sources.doh.label": "Resolve addresses with DNS over HTTPS",
   "settings.sources.fallen-proxy.description": "Forwards Minecraft sign-in and in-game session requests through a third-party service.",
   "settings.sources.fallen-proxy.label": "Use Fallen-Proxy for Minecraft authentication",
   "settings.sources.files": "Minecraft file source",

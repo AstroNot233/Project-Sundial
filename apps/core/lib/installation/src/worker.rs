@@ -92,10 +92,10 @@ impl FileDownloader for Relay {
 }
 
 async fn install(command: Command, relay: Relay, cancel: &Cancellation) -> Result<String, String> {
-    let (data, target, mirrors, concurrency, java, minecraft) =
+    let (data, target, (mirrors, dns), concurrency, java, minecraft) =
         command.into_install().map_err(|error| error.to_string())?;
     let network =
-        ReqwestNetwork::desktop_with_mirrors(mirrors).map_err(|error| error.to_string())?;
+        ReqwestNetwork::desktop_with_mirrors(mirrors, dns).map_err(|error| error.to_string())?;
     let install = Install {
         data,
         network,

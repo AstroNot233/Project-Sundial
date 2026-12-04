@@ -57,6 +57,7 @@ pub enum SettingsChange {
     RemoveMinecraftRoot(Uuid),
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
+    Doh(bool),
     DownloadConnections(NonZeroU32),
     DownloadSpeedLimit(Option<NonZeroU64>),
 }
@@ -101,6 +102,9 @@ pub struct SettingsData {
     /// Whether to forward Microsoft-account Minecraft services through Fallen-Proxy.
     #[serde(default)]
     use_fallen_proxy: bool,
+    /// Whether direct connections resolve public names through DNS over HTTPS.
+    #[serde(default = "default_use_doh")]
+    use_doh: bool,
     /// Fields a newer build wrote; saving keeps them for that build.
     #[serde(flatten, default)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -186,6 +190,10 @@ impl SettingsData {
         self.use_fallen_proxy
     }
 
+    pub const fn use_doh(&self) -> bool {
+        self.use_doh
+    }
+
     /// Applies a preference without replacing unrelated values in the snapshot.
     pub fn apply_change(&mut self, change: SettingsChange) -> bool {
         match change {
@@ -203,6 +211,7 @@ impl SettingsData {
                 self.set_download_source(source, preference);
             }
             SettingsChange::FallenProxy(enabled) => self.use_fallen_proxy = enabled,
+            SettingsChange::Doh(enabled) => self.use_doh = enabled,
             SettingsChange::DownloadConnections(maximum) => self.download_connections = maximum,
             SettingsChange::DownloadSpeedLimit(value) => self.download_speed_limit = value,
         }
@@ -216,6 +225,10 @@ impl SettingsData {
             DownloadSource::MavenCentral => self.maven_central_source = preference,
         }
     }
+}
+
+const fn default_use_doh() -> bool {
+    true
 }
 
 fn default_download_connections() -> NonZeroU32 {
@@ -239,6 +252,7 @@ impl Default for SettingsData {
             minecraft_file_source: SourcePreference::default(),
             maven_central_source: SourcePreference::default(),
             use_fallen_proxy: false,
+            use_doh: default_use_doh(),
             extra: BTreeMap::new(),
         }
     }

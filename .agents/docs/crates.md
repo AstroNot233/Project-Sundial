@@ -127,10 +127,13 @@ The shared engine defaults to
 256 connections globally and 16 per file. The desktop setting controls how
 many files may be queued at once.
 
-Direct lookups race weighted DoH upstreams, with two active per address family.
-Concurrent lookups for one name share a single query, and answers stay cached
-for at least 60 seconds. If neither family resolves within the DoH budget, the
-operating system resolves the name. Single-label hosts and local DNS suffixes use the system
+The `use_doh` setting, on by default, selects name resolution. The host applies
+it with the transfer limits and attaches it to each download, installation and
+account worker request; turning it off sends every lookup to the operating
+system resolver. With DoH, direct lookups race weighted upstreams, with two
+active per address family. Concurrent lookups for one name share a single
+query, and answers stay cached for at least 60 seconds. If neither family
+resolves within the DoH budget, the operating system resolves the name. Single-label hosts and local DNS suffixes use the system
 resolver directly. Applications can supply more suffixes through `DohConfig`.
 The transport handles IP literals and proxy requests without a DNS-over-HTTPS
 lookup for the destination.

@@ -171,13 +171,24 @@ impl SettingsSnapshot {
         self.data.download_limits().1
     }
 
-    pub(super) fn apply_download_limits(settings: Option<&Self>) {
+    /// Whether direct connections resolve public names through DNS over HTTPS.
+    pub const fn use_doh(&self) -> bool {
+        self.data.use_doh()
+    }
+
+    /// Hands transfer limits and name resolution to the clients started next.
+    pub(super) fn apply_network_settings(settings: Option<&Self>) {
         let defaults = Self::default();
         let settings = settings.unwrap_or(&defaults);
         axlauncher_worker::downloads::configure_limits(
             settings.download_connections(),
             settings.download_speed_limit(),
         );
+        axlauncher_worker::configure_dns(if settings.use_doh() {
+            axlauncher_network::DnsResolution::Doh
+        } else {
+            axlauncher_network::DnsResolution::System
+        });
     }
 
     pub fn service_sources(&self) -> ServiceSourceOptions {
