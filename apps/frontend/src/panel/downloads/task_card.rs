@@ -133,6 +133,10 @@ fn render_stage(stage: StageSnapshot, cx: &App) -> impl IntoElement + use<> {
     });
     let bytes = (received > 0).then(|| byte_label(received, expected));
     v_flex()
+        .id(ElementId::named_usize(
+            "download-stage",
+            stage.kind() as usize,
+        ))
         .gap_1()
         .child(
             h_flex()
@@ -152,17 +156,14 @@ fn render_stage(stage: StageSnapshot, cx: &App) -> impl IntoElement + use<> {
             stage.state() == StageState::Running && (total > 0 || expected > 0),
             |column| {
                 column.child(
-                    ProgressBar::new(ElementId::named_usize(
-                        "stage-progress",
-                        stage.kind() as usize,
-                    ))
-                    .small()
-                    .accessibility_label(label)
-                    .value(if expected > 0 {
-                        100. * received as f32 / expected as f32
-                    } else {
-                        100. * processed as f32 / total as f32
-                    }),
+                    ProgressBar::new("stage-progress")
+                        .small()
+                        .accessibility_label(label)
+                        .value(if expected > 0 {
+                            100. * received as f32 / expected as f32
+                        } else {
+                            100. * processed as f32 / total as f32
+                        }),
                 )
             },
         )
@@ -210,3 +211,7 @@ fn kind_key(kind: DownloadTaskKind) -> &'static str {
         DownloadTaskKind::Diagnostic => "downloads.kind.diagnostic",
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/frontend/src/panel/downloads/task_card.rs"]
+mod tests;
