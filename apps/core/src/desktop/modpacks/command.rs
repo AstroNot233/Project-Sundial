@@ -7,6 +7,7 @@ use axlauncher_modpack::PlanOptions;
 use axlauncher_scheduler_backend::{
     Command, CommandContext, Handler, HandlerOutcome, SchedulerError,
 };
+use axlauncher_state::MinecraftRoot;
 use axlauncher_state::profile::ProfileFolderName;
 use axlauncher_storage::DataDir;
 
@@ -16,6 +17,7 @@ use super::{
     ModpackInspectView, ModpackInstallError, ModpackInstallResult, ModpackProgressEvent,
     ModpackResume,
 };
+use crate::desktop::installation::MinecraftPackSource;
 use crate::desktop::settings::DownloadOptions;
 
 #[derive(Clone)]
@@ -25,6 +27,7 @@ enum Source {
         pack: ModpackInspectView,
         selected: BTreeSet<String>,
         automatic: bool,
+        minecraft: Option<MinecraftRoot>,
     },
     Resume(ModpackResume),
 }
@@ -46,6 +49,7 @@ impl ModpackRequest {
         automatic: bool,
         folder: String,
         options: DownloadOptions,
+        minecraft: Option<MinecraftRoot>,
     ) -> Self {
         Self {
             source: Source::New {
@@ -53,6 +57,7 @@ impl ModpackRequest {
                 pack,
                 selected,
                 automatic,
+                minecraft,
             },
             folder,
             options,
@@ -117,7 +122,7 @@ impl ModpackHandler {
             options,
             local,
         } = request;
-        let folder = ProfileFolderName::new(&folder)?;
+        let name = ProfileFolderName::new(&folder)?;
         context.report(ModpackProgressEvent::default());
         let pending = match source {
             Source::New {
@@ -125,6 +130,7 @@ impl ModpackHandler {
                 pack,
                 selected,
                 automatic,
+                minecraft,
             } => {
                 let selected = pack.selected_options(&selected)?;
                 let pack = pack.shared_pack();
@@ -135,7 +141,8 @@ impl ModpackHandler {
                     result = pack.plan(&selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
                         result.map_err(|error| ModpackInstallError::Preparation(error.to_string()))?,
                 };
-                PendingInstall::new(data, folder.clone(), plan).await?
+                let destination = minecraft.map(|root| (root, folder, minecraft_source(&pack)));
+                PendingInstall::new(data, name.clone(), plan, destination).await?
             }
             Source::Resume(resume) => self
                 .suspended
@@ -147,8 +154,17 @@ impl ModpackHandler {
         #[cfg(not(test))]
         let prepare_game = super::install::prepare_game;
         pending
-            .prepare(folder, options, local, metadata, context, prepare_game)
+            .prepare(name, options, local, metadata, context, prepare_game)
             .await
+    }
+}
+
+fn minecraft_source(pack: &axlauncher_modpack::Pack) -> MinecraftPackSource {
+    MinecraftPackSource {
+        provider: pack.source().label().to_owned(),
+        project_id: None,
+        version_id: pack.version().to_owned(),
+        file_name: pack.file_name().map(str::to_owned),
     }
 }
 

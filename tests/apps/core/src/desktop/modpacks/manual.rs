@@ -89,6 +89,7 @@ async fn restricted_attempt(fixture: &Fixture) -> ModpackResume {
         fixture.data.clone(),
         ProfileFolderName::new("Manual").unwrap(),
         plan,
+        None,
     )
     .await
     .unwrap();

@@ -79,7 +79,7 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
         (3, InstanceChange::HeapChanged(MaximumHeap::new(2048))),
     ] {
         let (version, event) = updates.recv_timeout(DEADLINE).unwrap();
-        assert_eq!(event.instance(), Some(current.uuid()));
+        assert_eq!(event.instance(), Some(current.event_id()));
         assert_eq!(version, expected_version);
         assert_eq!(event.change(), expected);
     }
@@ -137,6 +137,9 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
         }
     );
 }
+
+#[path = "commits/native.rs"]
+mod native;
 
 fn concurrent_rename(
     instances: &DesktopInstances,

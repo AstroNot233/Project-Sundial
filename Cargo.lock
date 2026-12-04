@@ -686,6 +686,7 @@ dependencies = [
  "axlauncher_launch",
  "axlauncher_loader",
  "axlauncher_mc_version",
+ "axlauncher_minecraft_instances",
  "axlauncher_mod_metadata",
  "axlauncher_modpack",
  "axlauncher_network",
@@ -898,6 +899,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "axlauncher_minecraft_instances"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_domain",
+ "axlauncher_launch",
+ "axlauncher_mc_version",
+ "axlauncher_storage",
+ "same-file",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "axlauncher_mmc_convert"
 version = "0.1.0"
 dependencies = [
@@ -1022,6 +1038,7 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_core",
  "axlauncher_domain",
+ "axlauncher_download_engine",
  "axlauncher_download_spi",
  "axlauncher_install",
  "axlauncher_install_runtime",
@@ -1098,6 +1115,7 @@ dependencies = [
  "axlauncher_spi",
  "axlauncher_storage_layout",
  "dirs 7.0.0",
+ "dunce",
  "hex",
  "keyring",
  "libc",

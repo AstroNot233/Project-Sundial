@@ -3,8 +3,9 @@
 
 //! Version selection and catalog queries for the instance creation form.
 
-use axlauncher_core::desktop::settings::LauncherLanguage;
-use axlauncher_core::desktop::{launching, settings::DownloadOptions};
+use axlauncher_core::desktop::launching;
+use axlauncher_core::desktop::settings::{DownloadOptions, LauncherLanguage, MinecraftRoot};
+use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::install::vanilla::MinecraftCatalog;
 use axlauncher_core::spi::{LoaderKind, LoaderVersion};
 use axlauncher_core::state::profile::Game;
@@ -15,7 +16,9 @@ use axlauncher_ui::{
 };
 
 use crate::i18n::{language, text};
+use crate::modpacks::destination::Destination;
 
+mod destination;
 mod minecraft;
 mod modpack_import;
 mod view;
@@ -112,7 +115,11 @@ impl LoaderCatalog {
     }
 }
 
-pub(super) struct ProfileRequested(pub(super) String, pub(super) Game);
+pub(super) struct ProfileRequested {
+    pub(super) name: String,
+    pub(super) game: Game,
+    pub(super) root: Option<MinecraftRoot>,
+}
 
 pub(super) struct ProfileCreation {
     name: Entity<InputState>,
@@ -125,6 +132,8 @@ pub(super) struct ProfileCreation {
     minecraft_status: CatalogStatus,
     minecraft_catalog: Option<MinecraftCatalog>,
     loader_catalog: LoaderCatalog,
+    destination: Destination,
+    install_progress: Option<Progress>,
     enabled: bool,
     options: DownloadOptions,
 }
@@ -158,6 +167,7 @@ impl ProfileCreation {
         let loader_version = cx.new(|cx| {
             SelectState::new(SearchableVec::new(vec![]), None, window, cx).searchable(true)
         });
+        let destination = Destination::new(window, cx);
         for input in [&name, &manual_build] {
             cx.subscribe(input, Self::profile_text_changed).detach();
         }
@@ -180,6 +190,8 @@ impl ProfileCreation {
             minecraft_status: CatalogStatus::Idle,
             minecraft_catalog: None,
             loader_catalog: LoaderCatalog::default(),
+            destination,
+            install_progress: None,
             enabled,
             options,
         };
@@ -229,9 +241,14 @@ impl ProfileCreation {
 
     fn submit(&self, cx: &mut Context<'_, Self>) {
         if self.enabled
+            && self.install_progress.is_none()
             && let Some((name, game)) = self.profile(cx)
         {
-            cx.emit(ProfileRequested(name, game));
+            cx.emit(ProfileRequested {
+                name,
+                game,
+                root: self.destination.selected(cx),
+            });
         }
     }
 

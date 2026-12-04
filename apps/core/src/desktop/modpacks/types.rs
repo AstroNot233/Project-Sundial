@@ -257,6 +257,13 @@ pub struct ModpackInstallResult {
 pub struct ModpackResume {
     pub(super) key: Uuid,
     pub(super) _lease: Arc<oneshot::Sender<()>>,
+    pub(super) minecraft: bool,
+}
+
+impl ModpackResume {
+    pub fn is_minecraft(&self) -> bool {
+        self.minecraft
+    }
 }
 
 impl ModpackInstallResult {

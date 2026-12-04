@@ -54,6 +54,11 @@ fn is_reparse_point(_: &fs::Metadata) -> bool {
     false
 }
 
+/// Whether a directory entry can be traversed without following a link.
+pub fn is_real_directory(metadata: &fs::Metadata) -> bool {
+    metadata.is_dir() && !is_reparse_point(metadata)
+}
+
 /// Permanently unlinks a single file.
 pub fn remove_file_permanently(path: &Path) -> io::Result<()> {
     fs::remove_file(path).map_err(classify_file_removal)

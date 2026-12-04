@@ -20,7 +20,7 @@ impl<Reply> Running<Reply> {
         mut process: Process,
         scratch: tempfile::TempDir,
         closed: &AtomicBool,
-        writer_lock: Option<Arc<File>>,
+        writer_lock: Option<Arc<[File]>>,
     ) {
         self.wait_process(&mut process, closed);
         if !self.diagnostics.wait(DIAGNOSTICS_TIMEOUT) {

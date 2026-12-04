@@ -54,6 +54,7 @@ impl ModpackImport {
                 preview.auto_download_restricted,
                 folder,
                 options,
+                self.destination.selected(cx),
             ),
         };
         let mut cancellation = ModpackCancellation::default();
@@ -63,13 +64,16 @@ impl ModpackImport {
         let reply = self.client.submit(request, &mut cancellation);
         let entity = cx.entity().downgrade();
         let async_window = window.to_async(cx);
+        let generation = self.generation;
         self.state = State::Installing(preview, Progress::default(), cancellation);
         self.error = None;
         submit_window_reply(
             &self.ui,
             "modpack-install",
             Self::observe_progress(entity, async_window, scope, updates, reply),
-            Self::finish_modpack,
+            move |view, result, window, cx| {
+                view.finish_modpack(generation, result, window, cx);
+            },
             window,
             cx,
         );
@@ -78,10 +82,14 @@ impl ModpackImport {
 
     fn finish_modpack(
         &mut self,
+        generation: u64,
         result: Result<ModpackInstallResult, ModpackInstallError>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if generation != self.generation {
+            return;
+        }
         let State::Installing(mut preview, _, _) = std::mem::replace(&mut self.state, State::Idle)
         else {
             return;

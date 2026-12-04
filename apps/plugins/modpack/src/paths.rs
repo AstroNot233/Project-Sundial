@@ -10,9 +10,15 @@ use crate::PackError;
 pub(crate) fn validate(path: &str) -> Result<(), PackError> {
     let mut parts = path.split('/');
     let reserved = parts.next().is_some_and(|first| {
-        [".axlprofile", ".axl-runtime", ".axlcache", ".axl-staging"]
-            .iter()
-            .any(|name| first.eq_ignore_ascii_case(name))
+        [
+            ".axlprofile",
+            ".axl-runtime",
+            ".axlcache",
+            ".axl-staging",
+            ".axolotl",
+        ]
+        .iter()
+        .any(|name| first.eq_ignore_ascii_case(name))
     });
     if reserved || path.len() > 4096 || !path.split('/').all(valid_segment) {
         return Err(PackError::Invalid(format!("unsafe destination {path:?}")));

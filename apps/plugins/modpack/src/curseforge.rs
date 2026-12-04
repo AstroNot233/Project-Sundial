@@ -115,6 +115,7 @@ impl Manifest {
         };
         let optional = collect_optional(&self.files)?;
         Ok(Pack {
+            file_name: None,
             source: PackSource::CurseForge,
             name: name.into(),
             version: self.version,

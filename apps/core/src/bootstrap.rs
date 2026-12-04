@@ -6,14 +6,14 @@
 use std::io;
 
 use axlauncher_observability::ShutdownReport;
-use axlauncher_state::profile::{ProfileDiscovery, discover};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, DataPath, Directory};
 
 use super::events::{
     DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
 };
+use super::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
+use super::modpacks::ModpackClient;
 use super::settings::{SettingsClient, SettingsOriginView, SettingsSnapshot};
-use crate::desktop::modpacks::ModpackClient;
 
 /// The resolved launcher data directory passed through the bootstrap boundary.
 pub type DataDirectory = DataDir;
@@ -28,7 +28,7 @@ pub struct StartupState {
 /// Everything the frontend needs from a completed desktop bootstrap.
 pub struct StartupSnapshot {
     pub state: StartupState,
-    pub profiles: ProfileDiscovery,
+    pub instances: Vec<(InstanceRoot, InstanceDiscovery)>,
     pub events: DesktopEvents,
     pub settings: Option<SettingsClient>,
     pub modpacks: ModpackClient,
@@ -83,11 +83,21 @@ fn finish_logging(report: Option<ShutdownReport>, require_sink: bool) -> bool {
 }
 
 /// Reads settings for a selected data root without observing lifecycle stages.
-pub fn load_startup(paths: DataDir) -> StartupState {
-    let (settings, notice) = match SettingsClient::load(&paths) {
+fn load_startup(mut paths: DataDir) -> StartupState {
+    let (settings, mut notice) = match SettingsClient::load(&paths) {
         Ok(loaded) => (Some(loaded), None),
         Err(error) => (None, Some(error.to_string())),
     };
+    let workspace = settings.as_ref().and_then(SettingsSnapshot::workspace);
+    if let Err(error) = paths.set_directory(Directory::Workspace, workspace) {
+        notice = Some(match paths.set_directory(Directory::Workspace, None) {
+            Ok(()) => {
+                let name = workspace.map_or_else(String::new, |path| path.display().to_string());
+                format!("Cannot use workspace {name}: {error}")
+            }
+            Err(reset) => reset.to_string(),
+        });
+    }
     StartupState {
         paths: Some(paths),
         settings,
@@ -130,7 +140,10 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
             let state = load_startup(paths);
             observe_config(
                 lifecycle,
-                settings_status(state.settings.as_ref().map(SettingsSnapshot::origin)),
+                settings_status(
+                    state.settings.as_ref().map(SettingsSnapshot::origin),
+                    state.notice.is_some(),
+                ),
             );
             state
         }
@@ -143,15 +156,19 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
             }
         }
     };
-    let profiles = state
-        .paths
-        .as_ref()
-        .map_or_else(ProfileDiscovery::default, |paths| {
-            discover(paths.path(DataPath::Profiles))
-        });
+    let instances = discover_roots(
+        state.paths.as_ref(),
+        SettingsSnapshot::instance_roots(state.settings.as_ref()),
+    );
     let (storage, account) = match state.paths {
         None => (StageStatus::Failed, StageStatus::Unavailable),
-        Some(_) if !profiles.issues.is_empty() => (StageStatus::Partial, StageStatus::Deferred),
+        Some(_)
+            if instances
+                .iter()
+                .any(|(_, result)| !result.issues.is_empty()) =>
+        {
+            (StageStatus::Partial, StageStatus::Deferred)
+        }
         Some(_) => (StageStatus::Ready, StageStatus::Deferred),
     };
     lifecycle.observe(Stage::Storage, storage);
@@ -166,7 +183,7 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
     let modpacks = modpack_client(&events);
     StartupSnapshot {
         state,
-        profiles,
+        instances,
         events,
         settings,
         modpacks,
@@ -178,12 +195,13 @@ fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {
     lifecycle.observe(Stage::Secrets, StageStatus::Deferred);
 }
 
-fn settings_status(origin: Option<&SettingsOriginView>) -> StageStatus {
+fn settings_status(origin: Option<&SettingsOriginView>, has_notice: bool) -> StageStatus {
     match origin {
         None => StageStatus::Failed,
         Some(
             SettingsOriginView::Quarantined { .. } | SettingsOriginView::ReadOnlyOtherSchema { .. },
         ) => StageStatus::Partial,
+        Some(_) if has_notice => StageStatus::Partial,
         Some(SettingsOriginView::Created | SettingsOriginView::Stored) => StageStatus::Ready,
     }
 }

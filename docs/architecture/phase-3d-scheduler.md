@@ -147,10 +147,11 @@ The handler plans with Core's CurseForge catalog capability and prepares a
 private staged instance. It routes shared game preparation through the
 existing worker adapter. Pack and game progress combine into latest-value
 samples and flow through the pipeline. The finalizer arbitrates cancellation
-before entering promotion. It reserves profile change capacity and publishes
-the profile under the existing per-root commit guard with the next state
-version. Progress and terminals are correlated to the attempt and carry no
-profile-root version. Replies settle after reliable terminal delivery. The
+before entering promotion. It reserves instance change capacity and publishes
+the workspace profile or native Minecraft version under the existing per-root
+commit guard with the next state version. Progress and terminals are
+correlated to the attempt and carry no profile-root version. Replies settle
+after reliable terminal delivery. The
 scheduler limits one attempt to 24 hours; ordinary acquisition errors remain
 resumable.
 

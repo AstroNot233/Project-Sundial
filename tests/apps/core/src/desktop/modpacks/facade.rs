@@ -29,6 +29,8 @@ use crate::desktop::{
 mod inspect;
 #[path = "manual.rs"]
 mod manual;
+#[path = "native.rs"]
+mod native;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 const VERSION: &str = "1.20.1";
@@ -91,6 +93,7 @@ impl Fixture {
             true,
             "Fixture".into(),
             options(),
+            None,
         )
     }
 
@@ -133,6 +136,7 @@ fn game_ready(
     _: DownloadOptions,
     _: axlauncher_event::EventMetadata,
     _: crate::desktop::installation::InstallCancellation,
+    _: Option<std::sync::Arc<crate::desktop::installation::StagedMinecraftPack>>,
     progress: super::super::install::ProgressReporter,
 ) -> futures::future::BoxFuture<'static, Result<String, String>> {
     Box::pin(async move {
@@ -147,6 +151,7 @@ fn game_waiting(
     _: DownloadOptions,
     _: axlauncher_event::EventMetadata,
     cancellation: crate::desktop::installation::InstallCancellation,
+    _: Option<std::sync::Arc<crate::desktop::installation::StagedMinecraftPack>>,
     progress: super::super::install::ProgressReporter,
 ) -> futures::future::BoxFuture<'static, Result<String, String>> {
     Box::pin(async move {
@@ -334,6 +339,7 @@ async fn a_folder_conflict_keeps_staged_files_for_the_next_attempt() {
         fixture.data.clone(),
         ProfileFolderName::new("Recovered").unwrap(),
         plan,
+        None,
     )
     .await
     .unwrap();

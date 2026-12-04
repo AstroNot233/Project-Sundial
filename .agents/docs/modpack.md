@@ -321,20 +321,20 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
   Vanilla Minecraft loads data packs from a world or through the new-world
   Data Packs screen. [CurseForge data pack guide][cf-datapacks]
   [Plugin entry point](../../apps/plugins/modpack/src/lib.rs)
-- The desktop modpack service prepares pack files and the game concurrently after
-  planning. The pack batch writes to private staging, and the game installer
-  holds the existing shared game-root lock. Each batch applies the configured
-  file concurrency independently and uses the shared download engine. The
-  service publishes after both branches succeed. Import and Download debug
+- `core::desktop::modpacks` stages pack files and prepares the game concurrently
+  for both destinations. A registered Minecraft root holds its install lock
+  during game preparation and again during publication. Manual file selection
+  runs with the lock released. The service verifies file digests and publishes
+  once the staged game and pack are ready. Import and Download debug
   display the same task progress. Download debug samples the engine's global
   transfer statistics while an import is running.
-  [Desktop modpack service](../../apps/core/src/desktop/modpacks.rs) ·
+  [Desktop modpack service](../../apps/core/src/desktop/modpacks/service.rs) ·
   [Download debug](../../apps/frontend/src/panel/download_debug.rs)
 - Keep Modrinth, CurseForge, and MultiMC exports as distribution inputs to a
-  new profile. MultiMC exports contribute bundled files and game requirements
+  new instance. MultiMC exports contribute bundled files and game requirements
   to the same plan. Converting installed foreign launcher data belongs in an
-  independent tool. The managed instance schema remains `.axlprofile` and its
-  creation, reads, and discovery belong to `state`.
+  independent tool. `state` owns the workspace profile and `minecraft_instances`
+  owns the native version folder and its sidecar.
   [Repository rule](../../AGENTS.md) · [Crate ownership](crates.md)
 - Identify the format from the manifest shape and its version. For the provider
   formats, use their documented ZIP roots. Reject ambiguous or duplicate

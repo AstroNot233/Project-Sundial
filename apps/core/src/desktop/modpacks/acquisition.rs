@@ -5,21 +5,28 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::io::{self, Seek};
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_modpack::{Download, InstallPlan};
-use axlauncher_network::verify_reader;
 use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
+use axlauncher_state::MinecraftRoot;
 use axlauncher_state::profile::{Game, Profile, ProfileFolderName};
-use axlauncher_storage::{AtomicFile, DataDir, DataPath, open_for_read};
+use axlauncher_storage::{AtomicFile, DataDir};
 use futures::{StreamExt, stream};
 
 use super::{ManualFilePrompt, ModpackPackState, blocking};
-use crate::desktop::{downloads, instances::DesktopInstances};
+use crate::desktop::{
+    downloads,
+    installation::{MinecraftPackSource, StagedMinecraftPack},
+    instances::DesktopInstances,
+};
 
+mod manual;
 mod staging;
+use manual::{offer_manual, supply_manual_files};
 use staging::Staging;
 
 pub(super) struct StagedPack {
@@ -32,14 +39,23 @@ pub(super) struct StagedPack {
 }
 
 impl StagedPack {
-    pub(super) fn new(plan: InstallPlan, data: &DataDir) -> Result<Self, String> {
+    pub(super) fn new(
+        plan: InstallPlan,
+        data: &DataDir,
+        minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
+    ) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
         let downloads = downloads::for_pack(data.clone(), plan.download_origins());
+        let staging = Staging::new(data, minecraft)?;
+        for file in plan.downloads() {
+            staging
+                .check_path(file.path())
+                .map_err(|error| error.to_string())?;
+        }
         Ok(Self {
             plan,
             downloads,
-            staging: Staging::new(data.path(DataPath::Profiles))
-                .map_err(|error| error.to_string())?,
+            staging,
             remaining,
             manual: Vec::new(),
             ready: false,
@@ -163,6 +179,7 @@ impl StagedPack {
     fn write_bundled(&self) -> Result<(), String> {
         self.plan
             .write_bundled_files(|path, input| {
+                self.staging.check_path(path)?;
                 let destination = self.staging.directory().join(path);
                 let mut file = AtomicFile::new(&destination)?;
                 io::copy(input, file.file())?;
@@ -173,6 +190,14 @@ impl StagedPack {
 
     pub(super) fn has_root_data_packs(&self) -> bool {
         self.plan.has_root_data_packs()
+    }
+
+    pub(super) fn minecraft_stage(&self) -> Option<Arc<StagedMinecraftPack>> {
+        self.staging.minecraft()
+    }
+
+    pub(super) fn into_minecraft(self) -> Result<StagedMinecraftPack, String> {
+        self.staging.into_minecraft()
     }
 
     #[cfg(test)]
@@ -284,64 +309,6 @@ async fn acquire(
     }
 }
 
-fn supply_manual_files(
-    files: Vec<ManualFilePrompt>,
-    plan: &InstallPlan,
-    directory: &Path,
-    local: &BTreeMap<String, PathBuf>,
-) -> Vec<ManualFilePrompt> {
-    files
-        .into_iter()
-        .filter_map(|file| supply_file(file, plan, directory, local))
-        .collect()
-}
-
-fn supply_file(
-    file: ManualFilePrompt,
-    plan: &InstallPlan,
-    directory: &Path,
-    local: &BTreeMap<String, PathBuf>,
-) -> Option<ManualFilePrompt> {
-    let Some(source) = local.get(file.path()) else {
-        return Some(file);
-    };
-    let Some(download) = plan
-        .downloads()
-        .iter()
-        .find(|download| download.path() == file.path())
-    else {
-        return Some(ManualFilePrompt {
-            reason: Some("The selected file is not part of this modpack plan.".to_owned()),
-            ..file
-        });
-    };
-    match copy_verified(source, &directory.join(file.path()), download) {
-        Ok(()) => None,
-        Err(error) => Some(ManualFilePrompt {
-            reason: Some(error.to_string()),
-            ..file
-        }),
-    }
-}
-
-fn offer_manual(
-    file: &Download,
-    reason: Option<String>,
-) -> Result<Option<ManualFilePrompt>, String> {
-    let Some(url) = file.manual_url() else {
-        return Err(format!(
-            "{}: {}",
-            file.path(),
-            reason.as_deref().unwrap_or("no download source")
-        ));
-    };
-    Ok(Some(ManualFilePrompt {
-        path: file.path().into(),
-        url: url.into(),
-        reason,
-    }))
-}
-
 async fn download(
     downloader: &impl FileDownloader,
     destination: &Path,
@@ -360,27 +327,6 @@ async fn download(
         .download(job, file.extra_digest())
         .await
         .map_err(|error| error.to_string())
-}
-
-fn copy_verified(source: &Path, destination: &Path, download: &Download) -> io::Result<()> {
-    let mut source = open_for_read(source)?;
-    if !source.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "select a regular file",
-        ));
-    }
-    let mut staged = AtomicFile::new(destination)?;
-    io::copy(&mut source, staged.file())?;
-    let file = staged.rewind()?;
-    if let Some(expected) = download.sha1()
-        && !verify_reader(&mut *file, expected)?
-    {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "SHA-1 mismatch"));
-    }
-    file.rewind()?;
-    download.verify(file)?;
-    staged.commit(destination)
 }
 
 #[cfg(test)]

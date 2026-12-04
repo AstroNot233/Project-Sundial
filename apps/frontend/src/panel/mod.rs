@@ -15,10 +15,9 @@ use axlauncher_core::desktop::settings::{
 use axlauncher_core::event::{EventOrigin, EventScope};
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::network_spi::ServiceHost;
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::storage::DataDir;
 use axlauncher_scheduler::{FrontendScheduler, UiKey};
-use axlauncher_ui::prelude::*;
-use axlauncher_ui::{Context, Entity, InputEvent, InputState, Task, Window};
+use axlauncher_ui::{AppContext, Context, Entity, InputEvent, InputState, Task, Window};
 
 use crate::content_debug::ContentDebug;
 use crate::discover::Discover;
@@ -27,7 +26,7 @@ use crate::installations::Installation;
 use crate::launches::Launch;
 use crate::modpacks::ModpackImport;
 use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
-use crate::{Loaded, Startup, palette_for};
+use crate::{Loaded, Startup};
 
 pub(crate) mod accounts;
 mod activity;
@@ -56,10 +55,14 @@ pub(crate) struct RootView {
     last_settings_commit: Option<(EventScope, NonZeroU64)>,
     theme: ThemeChoice,
     root_input: Entity<InputState>,
+    workspace_input: Entity<InputState>,
+    root_editing: bool,
     player_input: Entity<InputState>,
     accounts: Entity<accounts::AccountsPanel>,
     profile_creation: Entity<profile_creation::ProfileCreation>,
     instances: instances::InstancesState,
+    instance_operations: instances::InstanceOperations,
+    instance_subscriptions: instances::InstanceBindings,
     java: Entity<java::JavaPanel>,
     modpack: Entity<ModpackImport>,
     download_debug: Entity<download_debug::DownloadDebug>,
@@ -85,24 +88,19 @@ impl RootView {
         let Startup {
             palette: _,
             loaded,
-            profiles,
+            instances,
             events,
             settings,
             modpacks,
         } = startup;
         let ui = ui_scheduler(cx);
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
+        let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(&loaded, window, cx);
-        let (theme, game_language) = loaded
-            .settings
-            .as_ref()
-            .map_or((ThemeChoice::default(), ""), |settings| {
-                (settings.theme(), settings.default_game_language())
-            });
-        let game_language = Self::new_game_language_field(game_language, window, cx);
-        let modpack =
-            Self::new_modpack_import(modpacks, ui.clone(), loaded.paths.is_some(), window, cx);
+        let (theme, language) = environment::settings_appearance(loaded.settings.as_ref());
+        let game_language = Self::new_game_language_field(language, window, cx);
+        let modpack = Self::new_modpack_import(modpacks, ui.clone(), &loaded, window, cx);
         let download_debug =
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
         let content_index = Self::new_content_index(events.clone(), window, cx);
@@ -113,11 +111,12 @@ impl RootView {
         let mut view = Self::assemble(
             RootInit {
                 loaded,
-                profiles,
+                instances,
                 events,
                 ui,
                 settings_client: settings,
                 root_input,
+                workspace_input,
                 player_input,
                 profile_creation,
                 theme,
@@ -133,17 +132,19 @@ impl RootView {
             cx,
         );
         view.initialize_events(cx);
+        view.observe_instance_window(window, cx);
         view
     }
 
     fn assemble(init: RootInit, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let RootInit {
             loaded,
-            profiles,
+            instances,
             events,
             ui,
             settings_client,
             root_input,
+            workspace_input,
             player_input,
             profile_creation,
             theme,
@@ -161,6 +162,7 @@ impl RootView {
             events,
             ui,
             discover: cx.new(|cx| Discover::new(loaded.paths.clone(), window, cx)),
+            game_language,
             paths: loaded.paths,
             notice: loaded.notice,
             settings: loaded.settings,
@@ -168,10 +170,14 @@ impl RootView {
             last_settings_commit: None,
             theme,
             root_input,
+            workspace_input,
+            root_editing: false,
             player_input,
             accounts,
             profile_creation,
-            instances: instances::InstancesState::new(profiles),
+            instances: instances::InstancesState::new(instances),
+            instance_operations: instances::InstanceOperations::default(),
+            instance_subscriptions: instances::InstanceBindings::default(),
             java,
             modpack,
             download_debug,
@@ -182,7 +188,6 @@ impl RootView {
             memory_edits: memory_edits::MemoryEdits::default(),
             installations: HashMap::new(),
             launches: HashMap::new(),
-            game_language,
             environment_feedback: environment::EnvironmentFeedback::default(),
             language_picker: Self::new_language_picker(window, cx),
             activity: activity::ActivityLog::new(),
@@ -199,6 +204,10 @@ impl RootView {
         self.bind_instance_events(cx);
         self.record_loaded_selection(None);
         self.record_data_root();
+    }
+
+    fn instances_page_is_open(&self) -> bool {
+        self.page == shell::Page::Instances
     }
 
     fn debug_page_is_open(&self) -> bool {
@@ -235,6 +244,9 @@ impl RootView {
         let form = cx.new(|cx| {
             profile_creation::ProfileCreation::new(loaded.paths.is_some(), options, window, cx)
         });
+        form.update(cx, |form, cx| {
+            form.configure_roots(loaded.settings.as_ref(), window, cx)
+        });
         cx.subscribe(&form, Self::create_profile).detach();
         form
     }
@@ -262,10 +274,6 @@ impl RootView {
             java::JavaEvent::CatalogWritten => self.invalidate_inspection(),
         }
         cx.notify();
-    }
-
-    fn java_write_pending(&self, profile: &str, cx: &Context<'_, Self>) -> bool {
-        self.java.read(cx).write_pending(profile)
     }
 
     fn player_changed(
@@ -301,14 +309,18 @@ impl RootView {
     fn create_profile(
         &mut self,
         _: Entity<profile_creation::ProfileCreation>,
-        profile_creation::ProfileRequested(name, game): &profile_creation::ProfileRequested,
+        request: &profile_creation::ProfileRequested,
         cx: &mut Context<'_, Self>,
     ) {
+        if let Some(root) = &request.root {
+            self.install_new_minecraft(root.clone(), request.name.clone(), &request.game, cx);
+            return;
+        }
         let Some(instances) = self.desktop_instances() else {
             return;
         };
-        let name = name.clone();
-        let game = game.clone();
+        let name = request.name.clone();
+        let game = request.game.clone();
         let input = name.clone();
         let task = cx.background_spawn(async move {
             instances
@@ -337,84 +349,50 @@ impl RootView {
         cx.notify();
     }
 
-    fn apply_loaded(
+    pub(in crate::panel) fn check_instance_directories(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        self.instances
+            .begin_directory_check(|check| Self::run_directory_check(check, paths, cx));
+    }
+
+    fn run_directory_check(
+        check: instances::DirectoryCheck,
+        paths: DataDir,
+        cx: &Context<'_, Self>,
+    ) -> Task<()> {
+        let work = cx.background_spawn(async move { check.run(&paths) });
+        cx.spawn(async move |view, cx| {
+            let updates = work.await;
+            view.update(cx, |view, cx| view.finish_directory_check(updates, cx))
+                .unwrap_or_else(
+                    |error| tracing::debug!(%error, "Instance directory check outlived the view"),
+                );
+        })
+    }
+
+    fn finish_directory_check(
         &mut self,
-        loaded: Loaded,
-        settings_client: Option<SettingsClient>,
-        window: &mut Window,
+        updates: Vec<instances::DirectoryUpdate>,
         cx: &mut Context<'_, Self>,
     ) {
-        let previous = self.paths.as_ref();
-        let current = loaded.paths.as_ref();
-        let same_data = previous.map(|paths| paths.path(DataPath::Root))
-            == current.map(|paths| paths.path(DataPath::Root));
-        let same_instances = previous.map(|paths| paths.path(DataPath::Profiles))
-            == current.map(|paths| paths.path(DataPath::Profiles));
-        let previous_selection = same_instances
-            .then(|| self.selected_instance_id())
-            .flatten();
-        if !same_data {
-            self.ui.cancel_pending();
-            self.last_settings_commit = None;
+        let previous = self.selected_instance_id();
+        let (changed, pending) = self.instances.finish_directory_check(updates);
+        if changed {
+            self.record_loaded_selection(previous);
+            self.invalidate_inspection();
+            self.defer_content_index(cx);
+            cx.notify();
         }
-        self.paths = loaded.paths;
-        self.settings_client = settings_client;
-        self.discover
-            .update(cx, |view, cx| view.set_paths(self.paths.clone(), cx));
-        if !same_data {
-            self.bind_account_events(cx);
+        if pending && self.instances_page_is_open() {
+            self.check_instance_directories(cx);
         }
-        self.bind_instance_events(cx);
-        self.sync_modpack_root(same_data, cx);
-        let language = loaded
-            .settings
-            .as_ref()
-            .map(|settings| settings.launcher_language())
-            .unwrap_or_default();
-        self.set_settings(loaded.settings, cx);
-        self.apply_launcher_language(language, window, cx);
-        self.accounts.update(cx, |accounts, cx| {
-            accounts.reload(self.paths.as_ref(), same_data, window, cx)
-        });
-        self.reload_sources(window, cx);
-        self.notice = loaded.notice;
-        self.theme = self
-            .settings
-            .as_ref()
-            .map(|settings| settings.theme())
-            .unwrap_or_default();
-        self.environment_feedback.clear();
-        self.java
-            .update(cx, |panel, cx| panel.reload(self.paths.clone(), cx));
-        let game_language = self
-            .settings
-            .as_ref()
-            .map(|settings| settings.default_game_language().to_owned())
-            .unwrap_or_default();
-        self.game_language.set_value(game_language, window, cx);
-        // Load after binding so new-root commits reach this snapshot or a later notification.
-        let profiles = self.discovered_profiles();
-        self.instances.replace(profiles, same_instances);
-        if self.page == shell::Page::Debug {
-            self.sync_content_index(window, cx);
-        }
-        self.record_loaded_selection(previous_selection.as_deref());
-        self.invalidate_inspection();
-
-        let root_text = Self::data_root_text(self.paths.as_ref());
-        self.root_input
-            .update(cx, |state, cx| state.set_value(root_text, window, cx));
-        palette_for(self.theme).apply(cx);
     }
-
-    fn discovered_profiles(&self) -> axlauncher_core::state::profile::ProfileDiscovery {
-        self.paths
-            .as_ref()
-            .map(|paths| axlauncher_core::state::profile::discover(paths.path(DataPath::Profiles)))
-            .unwrap_or_default()
-    }
-
-    fn record_loaded_selection(&mut self, previous: Option<&str>) {
+    fn record_loaded_selection(
+        &mut self,
+        previous: Option<axlauncher_core::desktop::instance_model::InstanceId>,
+    ) {
         if let Err(error) = self.publish_instance_selection(previous, EventOrigin::System) {
             self.activity.error(error.to_string());
         }

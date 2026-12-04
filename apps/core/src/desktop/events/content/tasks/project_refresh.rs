@@ -31,7 +31,7 @@ impl ContentTasks {
         if state.closed {
             return Err(RefreshError::Closed);
         }
-        let directory = instance.directory();
+        let directory = instance.game_directory();
         if !state.allows_refresh(directory) {
             return Err(RefreshError::Busy);
         }
@@ -40,7 +40,7 @@ impl ContentTasks {
             .get(directory)
             .and_then(|projects| projects.get(project_ref))
         {
-            return Ok(active.ticket);
+            return active.ticket_for(scope);
         }
         if state.full() {
             return Err(RefreshError::Busy);
@@ -59,6 +59,7 @@ impl ContentTasks {
             .insert(
                 project_ref.clone(),
                 ActiveProject {
+                    scope,
                     ticket,
                     stop: stop.clone(),
                 },
@@ -108,6 +109,14 @@ impl ContentTasks {
         } else {
             outcome
         });
+    }
+}
+
+impl ActiveProject {
+    fn ticket_for(&self, scope: EventScope) -> Result<RefreshTicket, RefreshError> {
+        (self.scope == scope)
+            .then_some(self.ticket)
+            .ok_or(RefreshError::Busy)
     }
 }
 

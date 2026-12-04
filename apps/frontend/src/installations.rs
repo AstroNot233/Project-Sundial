@@ -6,11 +6,12 @@
 //! The module starts the background work and hands the view its progress and
 //! result. Presenting them belongs to the panel that owns the row.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axlauncher_core::desktop::{
     events::DesktopEvents,
     installation::{InstallEvent, InstallRequest, InstallState, InstallTarget, InstallTerminal},
+    instance_model::{Instance, InstanceId},
     settings::DownloadOptions,
 };
 use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
@@ -39,20 +40,49 @@ impl Installation {
     }
 }
 
+pub(crate) enum InstallDestination {
+    Workspace(PathBuf),
+    Minecraft(Box<Instance>),
+}
+
+impl InstallDestination {
+    pub(crate) fn directory(&self) -> &Path {
+        match self {
+            Self::Workspace(path) => path,
+            Self::Minecraft(instance) => instance.location().directory(),
+        }
+    }
+
+    pub(crate) fn tree<'a>(&'a self, data: &'a DataDir) -> &'a Path {
+        match self {
+            Self::Workspace(_) => data.game().root(),
+            Self::Minecraft(instance) => instance.location().tree().root(),
+        }
+    }
+
+    fn run(self, request: InstallRequest) -> Result<Option<String>, String> {
+        match self {
+            Self::Workspace(path) => request.install(&path),
+            Self::Minecraft(instance) => request.repair_minecraft(&instance, |_| {}).map(|()| None),
+        }
+    }
+}
+
 pub(crate) fn start(
     paths: DataDir,
-    directory: PathBuf,
+    destination: InstallDestination,
     target: InstallTarget,
     options: DownloadOptions,
     observation: InstallObservation,
     cx: &mut impl AppContext,
 ) -> Result<InstallationJob, ReserveError> {
     let key = target.key();
-    let is_loader = target.is_loader();
-    let game_root = paths.game().root().to_path_buf();
+    let is_loader = target.is_loader() && matches!(&destination, InstallDestination::Workspace(_));
+    let game_root = destination.tree(&paths).to_path_buf();
+    let directory = destination.directory().to_path_buf();
     let request = InstallRequest::new(&paths, target, options, &observation.events)?
         .with_retry(observation.retry)
-        .with_profile(observation.profile.as_deref());
+        .with_instance(observation.instance);
     let updates = subscribe_latest::<InstallEvent>(
         &observation.events,
         request.scope(),
@@ -63,8 +93,7 @@ pub(crate) fn start(
         request.terminal_id(),
         "profile-install-settled",
     );
-    let task_directory = directory.clone();
-    let task = cx.background_spawn(async move { request.install(&task_directory) });
+    let task = cx.background_spawn(async move { destination.run(request) });
     task.detach();
     Ok(InstallationJob {
         key,
@@ -79,15 +108,15 @@ pub(crate) fn start(
 
 pub(crate) struct InstallObservation {
     events: DesktopEvents,
-    profile: Option<String>,
+    instance: Option<InstanceId>,
     retry: bool,
 }
 
 impl InstallObservation {
-    pub(crate) fn new(events: DesktopEvents, profile: Option<String>, retry: bool) -> Self {
+    pub(crate) fn new(events: DesktopEvents, instance: Option<InstanceId>, retry: bool) -> Self {
         Self {
             events,
-            profile,
+            instance,
             retry,
         }
     }

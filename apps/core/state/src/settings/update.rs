@@ -31,6 +31,17 @@ pub fn update_settings(
     root: &Path,
     update: impl FnOnce(&mut SettingsData),
 ) -> Result<SettingsWrite, SettingsError> {
+    try_update_settings(root, |data| {
+        update(data);
+        Ok(())
+    })
+}
+
+/// Validates and updates the latest settings under the same writer lock.
+pub fn try_update_settings(
+    root: &Path,
+    update: impl FnOnce(&mut SettingsData) -> Result<(), SettingsError>,
+) -> Result<SettingsWrite, SettingsError> {
     let _guard = lock_settings(root)?;
     let path = Document::Settings.path(root);
     let existing = document::inspect(&path).map_err(|source| SettingsError::Read {
@@ -55,7 +66,7 @@ pub fn update_settings(
         Existing::Unreadable => return Err(SettingsError::RefusedUnreadable { path }),
     };
     let before = data.clone();
-    update(&mut data);
+    update(&mut data)?;
     changed |= data != before;
     if changed {
         write_settings(&path, &data)?;

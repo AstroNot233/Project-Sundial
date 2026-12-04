@@ -1,19 +1,45 @@
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use axlauncher_state::MinecraftRoot;
 use axlauncher_state::profile::StagedProfile;
+use axlauncher_storage::{DataDir, DataPath};
+
+use crate::desktop::installation::{MinecraftPackSource, StagedMinecraftPack};
 
 pub(super) struct Staging {
     directory: PathBuf,
-    profile: Option<StagedProfile>,
+    stage: Option<Stage>,
+}
+
+enum Stage {
+    Profile(StagedProfile),
+    Minecraft(Arc<StagedMinecraftPack>),
 }
 
 impl Staging {
-    pub(super) fn new(profiles: &Path) -> io::Result<Self> {
-        let profile = StagedProfile::new(profiles)?;
+    pub(super) fn new(
+        data: &DataDir,
+        minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
+    ) -> Result<Self, String> {
+        let (directory, stage) = match minecraft {
+            Some((root, name, source)) => {
+                let stage = StagedMinecraftPack::new(data, &root, &name, source)?;
+                (
+                    stage.directory().to_owned(),
+                    Stage::Minecraft(Arc::new(stage)),
+                )
+            }
+            None => {
+                let stage = StagedProfile::new(data.path(DataPath::Profiles))
+                    .map_err(|error| error.to_string())?;
+                (stage.directory().to_owned(), Stage::Profile(stage))
+            }
+        };
         Ok(Self {
-            directory: profile.directory().to_owned(),
-            profile: Some(profile),
+            directory,
+            stage: Some(stage),
         })
     }
 
@@ -22,17 +48,40 @@ impl Staging {
     }
 
     pub(super) fn profile(&self) -> Result<&StagedProfile, String> {
-        self.profile
-            .as_ref()
-            .ok_or_else(|| "Missing modpack staging.".to_owned())
+        match &self.stage {
+            Some(Stage::Profile(profile)) => Ok(profile),
+            _ => Err("Expected an Axolotl workspace stage.".into()),
+        }
+    }
+
+    pub(super) fn minecraft(&self) -> Option<Arc<StagedMinecraftPack>> {
+        match &self.stage {
+            Some(Stage::Minecraft(stage)) => Some(Arc::clone(stage)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn into_minecraft(mut self) -> Result<StagedMinecraftPack, String> {
+        let Some(Stage::Minecraft(stage)) = self.stage.take() else {
+            return Err("Expected a Minecraft pack stage.".into());
+        };
+        Arc::into_inner(stage)
+            .ok_or_else(|| "Minecraft preparation is still using the pack stage.".to_owned())
+    }
+
+    pub(super) fn check_path(&self, relative: &str) -> io::Result<()> {
+        match &self.stage {
+            Some(Stage::Minecraft(stage)) => stage.check_pack_path(relative),
+            _ => Ok(()),
+        }
     }
 }
 
 impl Drop for Staging {
     fn drop(&mut self) {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let profile = self.profile.take();
-            drop(runtime.spawn_blocking(move || drop(profile)));
+            let stage = self.stage.take();
+            drop(runtime.spawn_blocking(move || drop(stage)));
         }
     }
 }

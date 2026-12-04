@@ -60,7 +60,10 @@ fn a_stale_scope_cannot_edit_an_instance_in_the_same_shared_profile_root() {
     let mut other = DataDir::isolated(root.path().join("other")).unwrap();
     let profiles = first.path(DataPath::Profiles);
     other
-        .set_directory(axlauncher_storage::Directory::UserData, Some(profiles))
+        .set_directory(
+            axlauncher_storage::Directory::Workspace,
+            Some(first.path(DataPath::Workspace)),
+        )
         .unwrap();
     profile::create(profiles, "First", profile::Game::new("1.21.11")).unwrap();
     let discovered = profile::discover(profiles);

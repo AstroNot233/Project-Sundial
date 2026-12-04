@@ -36,7 +36,7 @@ impl Workers {
         let mut slots = self.slots.lock().expect("Modrinth workers");
         let slots = slots.as_mut().ok_or(CatalogError::WorkerUnavailable)?;
         slots.retain(|_, worker| Arc::strong_count(worker) > 1 || !worker.is_reaped());
-        let scope = [DataPath::Root, DataPath::Cache, DataPath::Profiles]
+        let scope = [DataPath::Root, DataPath::Cache, DataPath::Workspace]
             .map(|path| data.path(path).to_owned());
         let worker = slots.entry(scope).or_insert_with(|| {
             Arc::new(Service::new(

@@ -93,6 +93,8 @@ pub struct LoaderProfile {
     pub version_id: String,
     /// The provider's version document, including any inheritance it declares.
     pub document: Vec<u8>,
+    /// Installer-only JSON with embedded file references resolved to coordinates.
+    pub installer_recipe: Option<Vec<u8>>,
     /// Files the profile refers to that no repository serves, at paths relative
     /// to the game root.
     ///

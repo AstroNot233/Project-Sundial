@@ -18,7 +18,10 @@ use axlauncher_spi::{LoaderProfile, LoaderResolution};
 use axlauncher_storage::{GameDir, VersionPath, processor_marker::ProcessorMarker, write_atomic};
 use axlauncher_worker::Cancellation;
 
+mod document;
 mod installer;
+
+pub use document::axolotl_document;
 
 /// Longest version id accepted; long enough for any loader's own scheme.
 const MAX_ID_LEN: usize = 120;
@@ -93,21 +96,9 @@ impl std::error::Error for PlaceError {
 pub fn place(game_root: &GameDir, profile: &LoaderProfile) -> Result<Placed, PlaceError> {
     check_id(&profile.version_id)?;
     let document = game_root.version_path(&profile.version_id, VersionPath::Document);
-    let files = profile
-        .files
-        .iter()
-        .map(|file| {
-            safe_relative(&file.path)
-                .map(|path| (path, &file.bytes))
-                .ok_or_else(|| PlaceError::InvalidPath {
-                    path: file.path.clone(),
-                })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let files = embedded_paths(profile)?;
     let bytes = resolve_document(game_root, profile)?;
-    for (relative, bytes) in files {
-        write(&game_root.root().join(relative), bytes)?;
-    }
+    write_embedded(game_root, files)?;
     write(&document, &bytes)?;
 
     Ok(Placed {
@@ -117,18 +108,43 @@ pub fn place(game_root: &GameDir, profile: &LoaderProfile) -> Result<Placed, Pla
     })
 }
 
+pub(crate) fn embedded_paths(profile: &LoaderProfile) -> Result<Vec<(PathBuf, &[u8])>, PlaceError> {
+    profile
+        .files
+        .iter()
+        .map(|file| {
+            safe_relative(&file.path)
+                .map(|path| (path, file.bytes.as_slice()))
+                .ok_or_else(|| PlaceError::InvalidPath {
+                    path: file.path.clone(),
+                })
+        })
+        .collect()
+}
+
+pub(crate) fn write_embedded(
+    game_root: &GameDir,
+    files: Vec<(PathBuf, &[u8])>,
+) -> Result<(), PlaceError> {
+    for (relative, bytes) in files {
+        write(&game_root.root().join(relative), bytes)?;
+    }
+    Ok(())
+}
+
 fn resolve_document(game_root: &GameDir, profile: &LoaderProfile) -> Result<Vec<u8>, PlaceError> {
     let document_error = |source| PlaceError::Document {
         id: profile.version_id.clone(),
         source,
     };
-    let mut version: Version = serde_json::from_slice(&profile.document).map_err(document_error)?;
+    let bytes = axolotl_document(profile).map_err(document_error)?;
+    let mut version: Version = serde_json::from_slice(&bytes).map_err(document_error)?;
     if version.id == profile.version_id && version.inherits_from.is_none() {
         // A profile that is already self-contained still needs a jar id: with
         // none it would run from a jar named after itself, and a document that
         // never declares one has no parent to borrow it from.
         if version.jar.is_some() {
-            return Ok(profile.document.clone());
+            return Ok(bytes.into_owned());
         }
         version.jar = Some(version.id.clone());
         return serde_json::to_vec(&version).map_err(document_error);
@@ -230,7 +246,7 @@ pub enum LoaderInstallError {
         required: u32,
     },
     /// A processor failed.
-    Processors(crate::processors::ProcessorError),
+    Processors(axlauncher_install::processors::ProcessorError),
     Cancelled,
 }
 
@@ -367,7 +383,7 @@ where
         let prepared = crate::prepare::prepare_reporting(
             self.network,
             self.downloader,
-            self.game_root,
+            crate::prepare::Placement::shared(self.game_root),
             &version,
             self.target,
             self.concurrency,
@@ -379,7 +395,7 @@ where
         Ok((version, prepared))
     }
 
-    async fn profile(
+    pub(crate) async fn profile(
         &self,
         resolution: LoaderResolution,
     ) -> Result<LoaderProfile, LoaderInstallError> {
@@ -432,7 +448,10 @@ where
         crate::processors::run(
             &java,
             self.game_root,
-            &self.request.game_version,
+            crate::processors::ProcessorSource {
+                minecraft: &self.request.game_version,
+                client: None,
+            },
             version,
             self.target,
             retry,
@@ -440,8 +459,13 @@ where
         )
         .await
         .map_err(LoaderInstallError::Processors)?;
-        axlauncher_install::prepare::check_local_files(self.game_root, version, self.target)
-            .map_err(|failure| LoaderInstallError::Incomplete { failure })?;
+        axlauncher_install::prepare::check_local_files(
+            self.game_root,
+            self.game_root.root(),
+            version,
+            self.target,
+        )
+        .map_err(|failure| LoaderInstallError::Incomplete { failure })?;
         flag.complete().map_err(marker)
     }
 }
@@ -451,7 +475,7 @@ where
 /// processors — Fabric and Quilt — never asks for one, which keeps a loader
 /// install working on a machine whose only Java is the one the game itself
 /// will need.
-fn processor_java(
+pub(crate) fn processor_java(
     java: &impl axlauncher_spi::Java,
     version: &Version,
 ) -> Result<PathBuf, LoaderInstallError> {

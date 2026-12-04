@@ -8,8 +8,6 @@
 //! event capacity before the owner writes the document, then publishes the
 //! committed snapshot.
 
-use std::sync::Arc;
-
 use axlauncher_event::{EventEnvelope, EventOrigin, EventScope};
 use axlauncher_network::{MirrorHosts, MirrorPreference, MirrorSettings, ReqwestNetwork};
 use axlauncher_network_spi::{Network, ServiceHost};
@@ -17,7 +15,7 @@ use axlauncher_scheduler_backend::Pipeline;
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::super::downloads::{DownloadRoute, Downloads};
-use super::super::events::{DesktopEvents, RootEvents};
+use super::super::events::DesktopEvents;
 use super::configuration::{self, summarize};
 
 use super::DataDirectorySummary;
@@ -30,61 +28,24 @@ use super::command::{
 use super::finalize::SettingsFinalizer;
 use axlauncher_state::SettingsError;
 
-/// Binds settings queries and commands to one data directory snapshot.
+/// The settings command surface bound to one launcher data root.
 #[derive(Clone)]
-pub(crate) struct DesktopSettings {
-    data: DataDir,
-    root: Arc<RootEvents>,
+pub struct SettingsClient {
+    scope: EventScope,
     pipeline: Pipeline<SettingsCommand, SettingsFinalizer>,
 }
 
-impl DesktopSettings {
-    pub(crate) fn new(data: DataDir, events: &DesktopEvents) -> Self {
+impl SettingsClient {
+    pub(in crate::desktop) fn new(data: DataDir, events: &DesktopEvents) -> Self {
         let root = events.root_events(data.path(DataPath::Root));
+        let scope = root.scope().event_scope();
         let finalizer = SettingsFinalizer {
-            data: data.clone(),
-            root: Arc::clone(&root),
+            data,
+            root,
             events: events.clone(),
         };
         let pipeline = events.command_pipeline(finalizer, SETTINGS_HANDLER, SettingsHandler);
-        Self {
-            root,
-            data,
-            pipeline,
-        }
-    }
-
-    pub(crate) fn scope(&self) -> EventScope {
-        self.root.scope().event_scope()
-    }
-
-    pub(crate) fn data_directory_summary(&self) -> DataDirectorySummary {
-        summarize(&self.data)
-    }
-
-    pub(crate) fn submit(&self, request: SettingsRequest) -> SettingsReply {
-        self.pipeline.submit(EventEnvelope::new(
-            self.scope(),
-            EventOrigin::User,
-            SettingsCommand { request },
-        ))
-    }
-}
-
-/// The frontend-facing settings command surface bound to one data root.
-///
-/// Core constructs this client and installs its handlers and finalizer. The
-/// frontend submits typed commands and receives their asynchronous replies.
-#[derive(Clone)]
-pub struct SettingsClient {
-    inner: DesktopSettings,
-}
-
-impl SettingsClient {
-    pub(crate) fn new(data: DataDir, events: &DesktopEvents) -> Self {
-        Self {
-            inner: DesktopSettings::new(data, events),
-        }
+        Self { scope, pipeline }
     }
 
     /// Reads the document for a data directory without publishing a commit.
@@ -92,12 +53,20 @@ impl SettingsClient {
         configuration::load(data)
     }
 
-    pub fn data_directory_summary(&self) -> DataDirectorySummary {
-        self.inner.data_directory_summary()
+    pub fn data_directory_summary(data: &DataDir) -> DataDirectorySummary {
+        summarize(data)
+    }
+
+    pub fn scope(&self) -> EventScope {
+        self.scope
     }
 
     pub fn submit(&self, request: SettingsRequest) -> SettingsReply {
-        self.inner.submit(request)
+        self.pipeline.submit(EventEnvelope::new(
+            self.scope,
+            EventOrigin::User,
+            SettingsCommand { request },
+        ))
     }
 }
 
@@ -171,7 +140,7 @@ fn service_host(host: &str) -> ServiceHost {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/src/desktop/settings.rs"]
+#[path = "../../../../../tests/apps/core/src/desktop/settings/service.rs"]
 mod tests;
 
 #[cfg(test)]

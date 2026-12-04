@@ -12,6 +12,7 @@ use super::{
 };
 use crate::desktop::{
     events::{DesktopEvents, fatal_delivery, publish_reserved},
+    installation::InstallTarget,
     instances::DesktopInstances,
 };
 
@@ -114,6 +115,9 @@ fn finish(
         && pending.pack.is_ready()
         && let Some(version) = &pending.version
     {
+        if pending.native_name.is_some() {
+            return publish_minecraft(pending, events, metadata);
+        }
         let instances = DesktopInstances::new(pending.data.clone(), events);
         match pending
             .pack
@@ -141,6 +145,25 @@ fn finish(
     }
 }
 
+fn publish_minecraft(
+    pending: super::install::PendingInstall,
+    events: &DesktopEvents,
+    metadata: &EventMetadata,
+) -> ModpackInstallResult {
+    let root_data_packs = pending.pack.has_root_data_packs();
+    let published = InstallTarget::for_game(&pending.game)
+        .ok_or_else(|| "No supported installer for this game.".to_owned())
+        .and_then(|target| {
+            pending
+                .pack
+                .into_minecraft()?
+                .publish(&pending.data, events, &target, metadata)
+        });
+    match published {
+        Ok(_) => settled(ModpackTerminalOutcome::Installed { root_data_packs }),
+        Err(reason) => settled(ModpackTerminalOutcome::Failed { reason }),
+    }
+}
 fn settled(outcome: ModpackTerminalOutcome) -> ModpackInstallResult {
     ModpackInstallResult {
         terminal: ModpackInstallTerminal { outcome },

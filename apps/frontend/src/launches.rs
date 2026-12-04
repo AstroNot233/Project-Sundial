@@ -50,6 +50,7 @@ impl Launch {
 
 pub(crate) fn start(
     job: LaunchJob,
+    directory: PathBuf,
     player: Player,
     options: DownloadOptions,
     events: &DesktopEvents,
@@ -57,7 +58,6 @@ pub(crate) fn start(
 ) -> Result<LaunchTask, ReserveError> {
     let attempt = job.begin(events)?;
     let game_root = attempt.game_root().to_path_buf();
-    let directory = attempt.instance_directory().to_path_buf();
     let version = attempt.version_id().to_owned();
     let updates =
         subscribe_latest::<LaunchEvent>(events, attempt.scope(), "instance-launch-progress");

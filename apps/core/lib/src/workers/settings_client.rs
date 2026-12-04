@@ -31,7 +31,7 @@ impl Workers {
         let worker = slots
             .entry((
                 root(DataPath::Root),
-                root(DataPath::Profiles),
+                root(DataPath::Workspace),
                 root(DataPath::Cache),
             ))
             .or_insert_with(|| {
