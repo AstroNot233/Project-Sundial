@@ -141,8 +141,8 @@ async fn run_query<T, E: From<SchedulerError>>(
         .catch_unwind()
         .await;
     let result = match result {
-        Ok(Ok(value)) => value,
-        Ok(Err(_)) => Err(SchedulerError::TimedOut(options.id).into()),
+        Ok(Ok(reply)) => reply,
+        Ok(Err(_elapsed)) => Err(SchedulerError::TimedOut(options.id).into()),
         Err(_) => Err(SchedulerError::Panicked(options.id).into()),
     };
     if sender.send(result).is_err() {
