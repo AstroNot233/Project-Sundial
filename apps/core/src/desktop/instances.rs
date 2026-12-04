@@ -19,15 +19,30 @@ use axlauncher_observability::metric;
 use axlauncher_state::profile::{
     self, Game, Profile, ProfileFolderName, ProfileWriteError, StagedProfile,
 };
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, DataPath, FolderRemoval};
 
 pub use axlauncher_domain::{is_version_id, is_visible_instance_name};
-pub use axlauncher_storage::FolderRemoval;
 
 use super::data::{DataRoot, GameSelection};
 use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
 
 use super::instance_model::{InstanceDiscovery, InstanceId, InstanceRoot, discover_root};
+
+/// The disposition of an instance folder after a successful removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceRemoval {
+    Recycled,
+    PermanentlyDeleted,
+}
+
+impl From<FolderRemoval> for InstanceRemoval {
+    fn from(value: FolderRemoval) -> Self {
+        match value {
+            FolderRemoval::Recycled => Self::Recycled,
+            FolderRemoval::PermanentlyDeleted => Self::PermanentlyDeleted,
+        }
+    }
+}
 
 pub use super::instance_pipeline::{InstanceCommandError, InstanceRequestSettled};
 pub use super::instance_selection::{
@@ -48,7 +63,7 @@ pub enum InstanceChange {
         automatic: bool,
     },
     JavaCatalogChanged,
-    Removed(FolderRemoval),
+    Removed(InstanceRemoval),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,7 +247,10 @@ impl DesktopInstances {
             let commits = self.begin_change(CommitSelection::MayChange)?;
             let outcome = profile::delete_folder(&self.data, directory, id)
                 .map_err(InstanceWriteError::Write)?;
-            commits.publish(Some(profile_id(id)), InstanceChange::Removed(outcome));
+            commits.publish(
+                Some(profile_id(id)),
+                InstanceChange::Removed(outcome.into()),
+            );
             Ok(outcome)
         })();
         record_storage_write(&self.events, started, result.is_ok());

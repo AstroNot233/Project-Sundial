@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::instance_queries::open_folder;
-use axlauncher_core::desktop::instances::{FolderRemoval, InstanceCommandError};
+use axlauncher_core::desktop::instances::{InstanceCommandError, InstanceRemoval};
 use axlauncher_core::desktop::{
     instance_model::Instance,
     instance_settings::{InstanceTarget, submit_deletion, submit_isolation},
@@ -281,7 +281,7 @@ impl RootView {
     fn apply_deletion(
         view: WeakEntity<Self>,
         folder: &InstanceFolder,
-        result: Result<FolderRemoval, String>,
+        result: Result<InstanceRemoval, String>,
         cx: &mut AsyncWindowContext,
     ) {
         let _ = view.update_in(cx, |view, window, cx| {
@@ -292,7 +292,7 @@ impl RootView {
     fn finish_deletion(
         &mut self,
         folder: &InstanceFolder,
-        result: Result<FolderRemoval, String>,
+        result: Result<InstanceRemoval, String>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -310,8 +310,8 @@ impl RootView {
         };
         self.launches.remove(&folder.directory);
         let message = match removal {
-            FolderRemoval::Recycled => format!("Moved {name} to the recycle bin"),
-            FolderRemoval::PermanentlyDeleted => format!("Permanently deleted {name}"),
+            InstanceRemoval::Recycled => format!("Moved {name} to the recycle bin"),
+            InstanceRemoval::PermanentlyDeleted => format!("Permanently deleted {name}"),
         };
         self.activity.success(message);
     }

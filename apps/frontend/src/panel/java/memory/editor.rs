@@ -3,7 +3,7 @@
 
 //! A shared dialog for editing a single heap preference.
 
-use axlauncher_core::desktop::settings::{LauncherLanguage, MaximumHeap, memory_limit_mib};
+use axlauncher_core::desktop::settings::{LauncherLanguage, MaximumHeap};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, AsyncWindowContext, Button, ButtonVariants, ClickEvent, Context, Disableable,
@@ -43,6 +43,7 @@ pub(in crate::panel) fn open(
     target: MemoryEditorTarget,
     saved: Option<MaximumHeap>,
     suggested: MaximumHeap,
+    physical_memory_mib: u32,
     window: &mut Window,
     cx: &mut App,
     commit: impl Fn(Option<MaximumHeap>, &mut Window, &mut App) -> Result<MemorySave, String> + 'static,
@@ -52,6 +53,7 @@ pub(in crate::panel) fn open(
             target.inherited_key(),
             saved,
             suggested,
+            physical_memory_mib,
             Box::new(commit),
             window,
             cx,
@@ -89,13 +91,16 @@ impl MemoryEditor {
         inherited_key: &'static str,
         saved: Option<MaximumHeap>,
         suggested: MaximumHeap,
+        physical_memory_mib: u32,
         commit: Box<Commit>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let initial = saved.unwrap_or(suggested);
         let mib = initial.mib();
-        let limit_mib = memory_limit_mib(initial);
+        let limit_mib = physical_memory_mib
+            .max(mib)
+            .max(MaximumHeap::MINIMUM_MIB + 1);
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(mib.to_string())

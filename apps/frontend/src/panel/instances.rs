@@ -241,10 +241,9 @@ impl RootView {
         };
         let scope = self.memory_edits.scope();
         let expected = entry.game().and_then(|game| game.memory());
-        let suggested = self
-            .settings
-            .as_ref()
-            .and_then(|settings| settings.memory().manual_heap())
+        let settings = self.settings.as_ref();
+        let suggested = settings
+            .and_then(|saved| saved.memory().manual_heap())
             .unwrap_or_default();
         let view = cx.weak_entity();
         let edit = InstanceMemoryEdit {
@@ -256,6 +255,7 @@ impl RootView {
             MemoryEditorTarget::Instance(entry.name().to_owned()),
             expected,
             suggested,
+            settings.map_or(0, SettingsSnapshot::physical_memory_mib),
             window,
             cx,
             move |heap, _, cx| {

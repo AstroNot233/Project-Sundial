@@ -62,6 +62,7 @@ impl RootView {
             MemoryEditorTarget::Global,
             saved,
             MaximumHeap::default(),
+            settings.physical_memory_mib(),
             window,
             cx,
             move |heap, window, cx| {

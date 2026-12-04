@@ -201,7 +201,10 @@ impl Target {
             .map_err(EditError::Admission)?;
         let edits = self.edits()?;
         let removed = self.remove_with_preference(data.path(DataPath::Root), &edits)?;
-        commits.publish(Some(self.event_id()), InstanceChange::Removed(removed));
+        commits.publish(
+            Some(self.event_id()),
+            InstanceChange::Removed(removed.into()),
+        );
         Ok(removed)
     }
 

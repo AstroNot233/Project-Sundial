@@ -118,6 +118,7 @@ impl DataDirectorySummary {
 pub struct SettingsSnapshot {
     data: SettingsData,
     origin: SettingsOriginView,
+    physical_memory_mib: u32,
 }
 
 impl SettingsSnapshot {
@@ -154,6 +155,10 @@ impl SettingsSnapshot {
         self.data.memory()
     }
 
+    pub fn physical_memory_mib(&self) -> u32 {
+        self.physical_memory_mib
+    }
+
     pub fn max_concurrent_downloads(&self) -> u32 {
         self.data.max_concurrent_downloads()
     }
@@ -176,9 +181,13 @@ impl SettingsSnapshot {
     }
 
     pub(crate) fn from_state(data: SettingsData, origin: SettingsOrigin) -> Self {
+        const BYTES_PER_MIB: u64 = 1024 * 1024;
+        let physical_memory = axlauncher_storage::PhysicalMemory::read();
         Self {
             data,
             origin: origin.into(),
+            physical_memory_mib: u32::try_from(physical_memory.total_bytes() / BYTES_PER_MIB)
+                .unwrap_or(u32::MAX),
         }
     }
 

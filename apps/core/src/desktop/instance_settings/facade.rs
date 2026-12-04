@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
 use axlauncher_scheduler_backend::Reply;
-use axlauncher_storage::FolderRemoval;
 
 use super::{
     DataRoot, DesktopEvents, EditCancellation, EditError, InstanceHeap, InstanceTarget, PathBuf,
     rename, rename_with_folder, set_instance_heap,
 };
 use crate::desktop::instance_pipeline::{InstanceCommandError, edit_error, submit};
+
+use crate::desktop::instances::InstanceRemoval;
 use axlauncher_state::profile::ProfileFolderName;
 
 pub fn submit_rename(
@@ -54,7 +55,7 @@ pub fn submit_deletion(
     target: Arc<InstanceTarget>,
     root: DataRoot,
     events: DesktopEvents,
-) -> Reply<FolderRemoval, InstanceCommandError> {
+) -> Reply<InstanceRemoval, InstanceCommandError> {
     let worker = events.clone();
     submit(
         &events,
@@ -62,6 +63,7 @@ pub fn submit_deletion(
         move || {
             target
                 .delete(&root.0, &worker)
+                .map(InstanceRemoval::from)
                 .map_err(InstanceCommandError::Edit)
         },
     )

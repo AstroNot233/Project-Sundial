@@ -311,7 +311,7 @@ fn remove(
     let removal = instances.delete(directory, id(directory)).unwrap();
     loop {
         let event = received.recv_timeout(DEADLINE).unwrap();
-        if event.2.change() == InstanceChange::Removed(removal) {
+        if event.2.change() == InstanceChange::Removed(removal.into()) {
             return event;
         }
     }
