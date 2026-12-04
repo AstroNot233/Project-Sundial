@@ -17,7 +17,7 @@ fn a_probe_saves_the_http1_response_under_the_data_root() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/file", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || serve_http1(listener));
-    let (_sender, cancellation) = oneshot::channel();
+    let cancellation = Cancellation::default();
 
     let status = run_probe(
         url,
@@ -51,8 +51,9 @@ fn cancelling_a_probe_keeps_the_previous_completed_file() {
     let root = test_tempfile::tempdir().unwrap();
     let destination = root.path().join("download-debug.bin");
     std::fs::write(&destination, b"previous").unwrap();
-    let (cancel, cancellation) = oneshot::channel();
-    cancel.send(()).unwrap();
+    let cancellation = Cancellation::default();
+    let cancel = cancellation.clone();
+    cancel.cancel();
 
     let status = run_probe(
         "http://127.0.0.1:1/file".into(),

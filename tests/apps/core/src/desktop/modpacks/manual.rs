@@ -90,6 +90,8 @@ async fn restricted_attempt(fixture: &Fixture) -> ModpackResume {
         ProfileFolderName::new("Manual").unwrap(),
         plan,
         None,
+        super::super::super::install::begin_task(&fixture.events.download_center(), "Fixture")
+            .unwrap(),
     )
     .await
     .unwrap();
@@ -154,4 +156,45 @@ async fn scheduler_suspends_for_manual_files_until_the_pinned_digest_matches() {
             .effective_version(),
         Some(VERSION)
     );
+}
+
+#[tokio::test]
+async fn skipping_manual_files_completes_the_same_download_task() {
+    use crate::desktop::downloads::{NeedsAction, TaskState};
+
+    let fixture = Fixture::new(game_ready);
+    let resume = restricted_attempt(&fixture).await;
+    let task_id = resume.task_id();
+    let waiting = fixture.attempt(ModpackRequest::resume(
+        resume,
+        "Manual".into(),
+        options(),
+        BTreeMap::new(),
+    ));
+    let (resume, files) = waiting.into_resume();
+    let resume = resume.unwrap();
+    assert_eq!(resume.task_id(), task_id);
+    assert_eq!(files.len(), 1);
+    let center = fixture.events.download_center();
+    let (_, tasks) = center.snapshot();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(
+        tasks[0].state(),
+        TaskState::NeedsAction(NeedsAction::ManualFiles { count: 1 })
+    );
+
+    let result = fixture.attempt(ModpackRequest::skip_manual(
+        resume,
+        "Manual".into(),
+        options(),
+    ));
+    assert!(matches!(
+        result.outcome(),
+        ModpackTerminalOutcome::Installed { .. }
+    ));
+    let (_, tasks) = center.snapshot();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].id(), task_id);
+    assert_eq!(tasks[0].state(), TaskState::Completed);
+    assert!(!fixture.profiles().join("Manual/mods/example.jar").exists());
 }

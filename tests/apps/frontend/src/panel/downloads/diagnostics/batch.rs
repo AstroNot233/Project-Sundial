@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::test_tempfile;
+use axlauncher_core::desktop::downloads::Cancellation;
 
 #[test]
 fn every_row_of_a_fifty_link_batch_is_reachable() {
@@ -52,7 +53,7 @@ fn a_failed_link_does_not_prevent_other_outputs() {
     let address = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || serve_http1(listener));
     let links = parse_links(&format!("http://{address}/ok\n\ninvalid-url"));
-    let (_cancel, cancellation) = oneshot::channel();
+    let cancellation = Cancellation::default();
     let (report, mut outcomes) = mpsc::unbounded_channel();
 
     let network = axlauncher_core::network::ReqwestNetwork::desktop().unwrap();
@@ -84,7 +85,8 @@ fn cancelling_a_batch_preserves_the_files_already_saved() {
         stall.local_addr().unwrap()
     ));
     let server = std::thread::spawn(move || serve_http1(listener));
-    let (cancel, cancellation) = oneshot::channel();
+    let cancellation = Cancellation::default();
+    let cancel = cancellation.clone();
     let (report, mut outcomes) = mpsc::unbounded_channel();
     let worker = std::thread::spawn(move || {
         let network = axlauncher_core::network::ReqwestNetwork::desktop().unwrap();
@@ -93,7 +95,7 @@ fn cancelling_a_batch_preserves_the_files_already_saved() {
     });
 
     let completed = outcomes.blocking_recv().expect("successful first transfer");
-    cancel.send(()).unwrap();
+    cancel.cancel();
     let batch = worker.join().unwrap();
 
     assert!(batch.cancelled);

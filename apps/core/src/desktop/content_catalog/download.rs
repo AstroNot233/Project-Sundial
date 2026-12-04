@@ -3,11 +3,22 @@
 
 use std::path::Path;
 
-use axlauncher_download_spi::FileDownloader;
+use axlauncher_download_spi::{DownloadFailure, FileDownloader};
 use axlauncher_instance_content::operations::DownloadSource;
 use axlauncher_storage::DataDir;
 
-use super::super::{downloads::for_pack, on_worker};
+use super::super::{
+    downloads::{DownloadCenter, DownloadTaskKind, StageKind, TaskOutcome},
+    on_worker,
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum CatalogDownloadError {
+    #[error("Download cancelled.")]
+    Cancelled,
+    #[error("{0}")]
+    Failed(String),
+}
 
 /// A published file and the provider metadata used to verify its download.
 #[derive(Clone)]
@@ -53,13 +64,42 @@ impl VersionFile {
     }
 
     /// Downloads to the user-selected destination through the embedded download worker.
-    pub fn download(&self, data: DataDir, destination: &Path) -> Result<(), String> {
-        let source = self
-            .source
-            .as_ref()
-            .ok_or("No direct download is available for this file.")?;
-        let downloader = for_pack(data, source.origins);
-        on_worker(download(source, &downloader, destination)).map_err(|error| error.to_string())?
+    pub fn download(
+        &self,
+        data: DataDir,
+        center: &DownloadCenter,
+        destination: &Path,
+    ) -> Result<(), CatalogDownloadError> {
+        let source = self.source.as_ref().ok_or_else(|| {
+            CatalogDownloadError::Failed("No direct download is available for this file.".into())
+        })?;
+        let owner = center
+            .begin(
+                DownloadTaskKind::CatalogFile,
+                self.name(),
+                &[StageKind::ContentFiles],
+            )
+            .map_err(|error| CatalogDownloadError::Failed(error.to_string()))?;
+        let stage = owner.stages().stage(StageKind::ContentFiles);
+        stage.start();
+        stage.set_expected(1, source.size);
+        let downloader = stage
+            .pack_downloader(&data, source.origins)
+            .with_cancellation(owner.cancellation());
+        let result = on_worker(download(source, &downloader, destination))
+            .map_err(|error| CatalogDownloadError::Failed(error.to_string()))
+            .and_then(|result| {
+                result.map_err(|error| match error {
+                    DownloadFailure::Cancelled => CatalogDownloadError::Cancelled,
+                    error => CatalogDownloadError::Failed(error.to_string()),
+                })
+            });
+        owner.finish(match result {
+            Ok(()) => TaskOutcome::Completed,
+            Err(CatalogDownloadError::Cancelled) => TaskOutcome::Cancelled,
+            Err(CatalogDownloadError::Failed(_)) => TaskOutcome::Failed,
+        });
+        result
     }
 }
 
@@ -67,11 +107,8 @@ async fn download(
     source: &DownloadSource,
     downloader: &impl FileDownloader,
     destination: &Path,
-) -> Result<(), String> {
-    source
-        .download(downloader, destination)
-        .await
-        .map_err(|error| error.to_string())
+) -> Result<(), DownloadFailure> {
+    source.download(downloader, destination).await
 }
 
 #[cfg(test)]

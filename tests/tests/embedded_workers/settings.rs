@@ -1,10 +1,10 @@
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::desktop::{
     bootstrap::load_startup_with_events,
     events::{DesktopEvents, DesktopLifecycle},
     instance_settings::{self, EditCancellation, EditError, InstanceTarget},
     java,
     launching::{LaunchEvent, LaunchFailure, LaunchJob, LaunchState, Player},
-    settings::DownloadOptions,
     settings::SettingsClient,
 };
 use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
@@ -437,7 +437,7 @@ fn assert_launch_starts(job: LaunchJob, session: Session, events: &DesktopEvents
         .unwrap();
     let outcome = attempt.run(
         Player::Offline(session),
-        DownloadOptions::from_snapshot(None),
+        SettingsSnapshot::download_options(None),
     );
     assert!(received.recv_timeout(DEADLINE).is_ok(), "{outcome:?}");
     assert!(matches!(outcome, Err(LaunchFailure::Failed(_))));

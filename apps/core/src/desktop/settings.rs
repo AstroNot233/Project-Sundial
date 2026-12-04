@@ -10,6 +10,7 @@ mod facade;
 mod finalize;
 mod roots;
 
+pub use super::downloads::DownloadOptions;
 pub use axlauncher_state::{
     DownloadSource, LauncherLanguage, MinecraftRoot, SETTINGS_SCHEMA_VERSION, SourcePreference,
     ThemeChoice,
@@ -22,4 +23,4 @@ pub use command::{
 pub use configuration::{
     DataDirectorySummary, ServiceSourceOptions, SettingsOriginView, SettingsSnapshot,
 };
-pub use facade::{DownloadOptions, SettingsCancellation, SettingsClient, fallen_proxy};
+pub use facade::{SettingsCancellation, SettingsClient, fallen_proxy};

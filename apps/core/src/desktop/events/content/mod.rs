@@ -20,7 +20,11 @@ mod listing;
 mod observe;
 mod operations;
 mod project;
+#[path = "operations/replacement.rs"]
+mod replacement;
 mod round;
+mod selection;
+pub use selection::ContentSelection;
 mod tasks;
 mod versions;
 
@@ -40,8 +44,8 @@ pub use observe::{
     ContentStage, OperationOutcome, RefreshKind, RefreshOutcome,
 };
 pub use operations::{
-    BackupOutcome, ContentOperation, ContentRemoval, ContentSelection, RemovalItem, RemovalOutcome,
-    RemovalReport, RemovedContent,
+    BackupOutcome, ContentOperation, ContentRemoval, RemovalItem, RemovalOutcome, RemovalReport,
+    RemovedContent,
 };
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
 pub(super) const FOLDER_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -119,6 +123,8 @@ impl From<ContentError> for ContentFailure {
 pub enum OperationError {
     #[error("an instance content operation cannot be admitted now")]
     Busy,
+    #[error("the content operation was cancelled")]
+    Cancelled,
     #[error("the content service is closed")]
     Closed,
     #[error("the selected instance is running")]
@@ -174,6 +180,7 @@ pub struct DesktopContent {
     data: DataDir,
     bus: EventBus,
     tasks: Arc<ContentTasks>,
+    downloads: crate::desktop::downloads::DownloadCenter,
 }
 
 impl DesktopContent {
@@ -181,8 +188,18 @@ impl DesktopContent {
         events.content_service(data)
     }
 
-    pub(super) fn bind(data: DataDir, bus: EventBus, tasks: Arc<ContentTasks>) -> Self {
-        Self { data, bus, tasks }
+    pub(super) fn bind(
+        data: DataDir,
+        bus: EventBus,
+        tasks: Arc<ContentTasks>,
+        downloads: crate::desktop::downloads::DownloadCenter,
+    ) -> Self {
+        Self {
+            data,
+            bus,
+            tasks,
+            downloads,
+        }
     }
 
     pub fn scope(&self, instance: &ContentInstance) -> EventScope {

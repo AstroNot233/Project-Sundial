@@ -8,12 +8,11 @@ use std::io;
 use std::path::Path;
 
 use axlauncher_storage::Document;
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    SETTINGS_SCHEMA_VERSION, SettingsData, SettingsDocument, SettingsError, lock_settings,
-    write_document, write_settings,
+    RawSettings, SETTINGS_SCHEMA_VERSION, SettingsData, SettingsError, lock_settings,
+    read_settings_data, write_document, write_settings,
 };
 use crate::document::Schema;
 
@@ -70,17 +69,7 @@ pub fn try_update_settings(
     Ok(SettingsWrite { data, changed })
 }
 
-#[derive(Deserialize, Serialize)]
-struct EditableSettings {
-    schema_version: u32,
-    data: Map<String, Value>,
-    #[serde(flatten)]
-    extra: Map<String, Value>,
-}
-
-fn editable_settings(
-    path: &Path,
-) -> Result<Option<(SettingsData, EditableSettings)>, SettingsError> {
+fn editable_settings(path: &Path) -> Result<Option<(SettingsData, RawSettings)>, SettingsError> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -101,9 +90,9 @@ fn editable_settings(
             found: schema.schema_version,
         });
     }
-    let parsed: SettingsDocument = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    let document = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    Ok(Some((parsed.data, document)))
+    let mut document: RawSettings = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
+    let data = read_settings_data(&mut document.data).map_err(|_| unreadable())?;
+    Ok(Some((data, document)))
 }
 
 fn serialized_fields(

@@ -9,6 +9,7 @@ use std::io;
 use std::num::NonZeroU16;
 use std::sync::Arc;
 
+use crate::desktop::downloads::{DownloadsClosed, TaskId};
 use axlauncher_event::{EventCategory, EventPayload, EventScope, LifecyclePhase};
 use axlauncher_install::prepare::Progress as GameProgress;
 use axlauncher_modpack::{OptionId, Pack, PackSource};
@@ -185,6 +186,8 @@ pub enum ModpackGameStage {
     Downloading { processed: usize, total: usize },
     Loader,
     Java,
+    RuntimeFiles { processed: usize, total: usize },
+    Processors,
     CheckingFiles,
     Finishing,
 }
@@ -198,6 +201,10 @@ impl From<GameProgress> for ModpackGameStage {
             }
             GameProgress::Loader => Self::Loader,
             GameProgress::Java => Self::Java,
+            GameProgress::RuntimeFiles { processed, total } => {
+                Self::RuntimeFiles { processed, total }
+            }
+            GameProgress::Processors => Self::Processors,
             GameProgress::CheckingFiles => Self::CheckingFiles,
             GameProgress::Finishing => Self::Finishing,
         }
@@ -258,9 +265,14 @@ pub struct ModpackResume {
     pub(super) key: Uuid,
     pub(super) _lease: Arc<oneshot::Sender<()>>,
     pub(super) minecraft: bool,
+    pub(super) task: TaskId,
 }
 
 impl ModpackResume {
+    pub fn task_id(&self) -> TaskId {
+        self.task
+    }
+
     pub fn is_minecraft(&self) -> bool {
         self.minecraft
     }
@@ -305,6 +317,8 @@ impl From<SchedulerError> for ModpackInspectError {
 pub enum ModpackInstallError {
     #[error(transparent)]
     Scheduler(#[from] SchedulerError),
+    #[error(transparent)]
+    DownloadsClosed(#[from] DownloadsClosed),
     #[error(transparent)]
     Folder(#[from] io::Error),
     #[error("The modpack option {0:?} is not available.")]

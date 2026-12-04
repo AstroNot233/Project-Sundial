@@ -49,6 +49,7 @@ enum ProjectTab {
 }
 
 pub(super) struct Discover {
+    download_center: axlauncher_core::desktop::downloads::DownloadCenter,
     paths: Option<DataDir>,
     provider: Provider,
     mode: Mode,
@@ -93,6 +94,7 @@ struct ProjectOutput {
 impl Discover {
     pub(super) fn new(
         paths: Option<DataDir>,
+        download_center: axlauncher_core::desktop::downloads::DownloadCenter,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -101,6 +103,7 @@ impl Discover {
         let provider = Provider::Modrinth;
         Self {
             paths,
+            download_center,
             provider,
             mode: Mode::Project,
             kind_picker: Self::new_kind_picker(provider, window, cx),

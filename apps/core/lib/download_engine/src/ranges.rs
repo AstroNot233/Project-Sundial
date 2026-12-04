@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::path::Path;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use axlauncher_network_spi::{ByteRange, Network};
 use axlauncher_storage::AtomicFile;
@@ -36,6 +40,7 @@ pub(crate) struct FileTransfer<'a, 'resources, Net> {
     pub(crate) min_split: u64,
     pub(crate) has_digest: bool,
     pub(crate) probe_unknown: bool,
+    pub(crate) written: &'a Arc<AtomicU64>,
 }
 
 impl<Net: Network> FileTransfer<'_, '_, Net> {
@@ -47,7 +52,7 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
         mode: &mut TransferMode,
         wait: &mut WaitBudget,
     ) -> Result<(), TransferError> {
-        let stage = Stage::new(staging)?;
+        let stage = Stage::new(staging, self.written)?;
         if matches!(mode, TransferMode::Whole) {
             return self.transfer.open_whole(&stage, self.is_recovery()).await;
         }
@@ -58,8 +63,9 @@ impl<Net: Network> FileTransfer<'_, '_, Net> {
             return attempt;
         }
         *mode = TransferMode::Whole;
+        self.written.store(0, Ordering::Relaxed);
         *staging = Stage::create(destination).await?;
-        let stage = Stage::new(staging)?;
+        let stage = Stage::new(staging, self.written)?;
         self.transfer.open_whole(&stage, false).await
     }
 

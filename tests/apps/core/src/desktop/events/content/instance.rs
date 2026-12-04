@@ -150,6 +150,28 @@ fn shared_instances_use_one_cache_and_respect_each_others_running_game() {
     ));
 }
 
+#[test]
+fn native_content_inventory_finds_packs_in_the_physical_game_directory() {
+    let minecraft = Minecraft::new();
+    for (name, isolated) in [("isolated", true), ("shared", false)] {
+        let instance = minecraft.instance(name, isolated);
+        let relative = "saves/Example/datapacks/pack.zip";
+        let archive = instance.game_directory().join(relative);
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        fs::write(&archive, b"pack").unwrap();
+
+        super::super::round::sync_inventory(&instance).unwrap();
+        let entries = super::super::listing::cached_entries(&instance).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].relative_path, relative);
+        assert_eq!(entries[0].kind(), profile::ResourceKind::DataPack);
+        assert_eq!(
+            instance.location(&minecraft.data, Some(relative)).unwrap(),
+            archive
+        );
+    }
+}
+
 fn stamp(path: &Path) -> ContentFileStamp {
     let file = fs::metadata(path).unwrap();
     ContentFileStamp {

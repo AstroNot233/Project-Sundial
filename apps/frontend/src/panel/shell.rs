@@ -12,17 +12,14 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-use crate::installations::Installation;
-
 use super::RootView;
-
-const MAX_VISIBLE_INSTALLATIONS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
     Home,
     Instances,
     Discover,
+    Downloads,
     Settings,
     Debug,
 }
@@ -33,6 +30,7 @@ impl Page {
             Self::Home => tr(cx, "navigation.home"),
             Self::Instances => tr(cx, "navigation.instances"),
             Self::Discover => tr(cx, "navigation.discover"),
+            Self::Downloads => tr(cx, "navigation.downloads"),
             Self::Settings => tr(cx, "navigation.settings"),
             Self::Debug => tr(cx, "navigation.debug"),
         }
@@ -43,6 +41,7 @@ impl Page {
             Self::Home => IconName::LayoutDashboard,
             Self::Instances => IconName::Folder,
             Self::Discover => IconName::Globe,
+            Self::Downloads => IconName::ArrowDown,
             Self::Settings => IconName::Settings,
             Self::Debug => IconName::SquareTerminal,
         }
@@ -115,7 +114,8 @@ impl RootView {
                     .child(toggle)
                     .child(self.navigation_button(Page::Home, cx))
                     .child(self.navigation_button(Page::Instances, cx))
-                    .child(self.navigation_button(Page::Discover, cx)),
+                    .child(self.navigation_button(Page::Discover, cx))
+                    .child(self.navigation_button(Page::Downloads, cx)),
             )
             .footer(
                 v_flex()
@@ -143,6 +143,10 @@ impl RootView {
     pub(super) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<'_, Self>) {
         if page == Page::Instances && self.page != page {
             self.check_instance_directories(cx);
+        }
+        if (self.page == Page::Downloads) != (page == Page::Downloads) {
+            self.downloads
+                .update(cx, |view, cx| view.set_visible(page == Page::Downloads, cx));
         }
         self.page = page;
         if page == Page::Debug {
@@ -198,10 +202,12 @@ impl RootView {
             Page::Home => vec![self.accounts.clone().into_any_element()],
             Page::Instances => vec![self.render_instances(cx)],
             Page::Discover => vec![self.discover.clone().into_any_element()],
+            Page::Downloads => vec![self.downloads.clone().into_any_element()],
             Page::Settings => vec![
                 self.render_environment(self.render_language_picker(cx), cx),
                 self.render_memory(cx),
                 self.java.clone().into_any_element(),
+                self.render_download_limits(cx),
                 self.render_service_sources(cx),
             ],
             Page::Debug => vec![
@@ -222,51 +228,8 @@ impl RootView {
                     .text_sm()
                     .text_color(muted),
             )
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(self.download_debug.clone())
-                    .children(self.render_modpack_progress(cx))
-                    .children(self.render_installation_progress(cx)),
-            )
+            .child(self.download_debug.clone())
             .into_any_element()
-    }
-
-    fn render_modpack_progress(&self, cx: &Context<'_, Self>) -> Option<Label> {
-        let (name, progress) = self.modpack.read(cx).install_progress()?;
-        Some(
-            Label::new(format!("{name} · {}", progress.message(cx)))
-                .id(ElementId::Name("download-progress:modpack".into()))
-                .text_sm()
-                .text_color(cx.theme().muted_foreground),
-        )
-    }
-
-    fn render_installation_progress(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
-        let Some(root) = self.paths.as_ref().map(|paths| paths.game()) else {
-            return Vec::new();
-        };
-        let Some(versions) = self.installations.get(root.root()) else {
-            return Vec::new();
-        };
-        let mut active: Vec<_> = versions
-            .iter()
-            .filter(|(_, state)| matches!(state, Installation::Running(_)))
-            .collect();
-        active.sort_unstable_by_key(|(version, _)| version.as_str());
-        active
-            .into_iter()
-            .take(MAX_VISIBLE_INSTALLATIONS)
-            .map(|(version, state)| {
-                Label::new(format!("{version} · {}", state.message(cx)))
-                    .id(ElementId::Name(
-                        format!("download-progress:{version}").into(),
-                    ))
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .into_any_element()
-            })
-            .collect()
     }
 }
 

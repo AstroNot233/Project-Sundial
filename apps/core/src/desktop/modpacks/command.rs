@@ -17,6 +17,7 @@ use super::{
     ModpackInspectView, ModpackInstallError, ModpackInstallResult, ModpackProgressEvent,
     ModpackResume,
 };
+use crate::desktop::downloads::{DownloadCenter, StageKind};
 use crate::desktop::installation::MinecraftPackSource;
 use crate::desktop::settings::DownloadOptions;
 
@@ -29,7 +30,10 @@ enum Source {
         automatic: bool,
         minecraft: Option<MinecraftRoot>,
     },
-    Resume(ModpackResume),
+    Resume {
+        resume: ModpackResume,
+        skip_manual: bool,
+    },
 }
 
 /// Inputs for a fresh or resumed attempt, with no backend execution handles.
@@ -72,10 +76,25 @@ impl ModpackRequest {
         local: BTreeMap<String, PathBuf>,
     ) -> Self {
         Self {
-            source: Source::Resume(resume),
+            source: Source::Resume {
+                resume,
+                skip_manual: false,
+            },
             folder,
             options,
             local,
+        }
+    }
+
+    pub fn skip_manual(resume: ModpackResume, folder: String, options: DownloadOptions) -> Self {
+        Self {
+            source: Source::Resume {
+                resume,
+                skip_manual: true,
+            },
+            folder,
+            options,
+            local: BTreeMap::new(),
         }
     }
 }
@@ -97,17 +116,26 @@ impl Command for ModpackCommand {
 
 pub(super) struct ModpackHandler {
     suspended: Suspended,
+    downloads: DownloadCenter,
     #[cfg(test)]
-    pub(super) prepare_game: super::install::PrepareGame,
+    pub(super) prepare_game: super::install::game::PrepareGame,
 }
 
 impl ModpackHandler {
-    pub(super) fn new(suspended: Suspended) -> Self {
+    pub(super) fn new(suspended: Suspended, downloads: DownloadCenter) -> Self {
         Self {
             suspended,
+            downloads,
             #[cfg(test)]
-            prepare_game: super::install::prepare_game,
+            prepare_game: super::install::game::prepare_game,
         }
+    }
+
+    fn game_preparer(&self) -> super::install::game::PrepareGame {
+        #[cfg(test)]
+        return self.prepare_game;
+        #[cfg(not(test))]
+        super::install::game::prepare_game
     }
 
     async fn prepare(
@@ -134,29 +162,59 @@ impl ModpackHandler {
             } => {
                 let selected = pack.selected_options(&selected)?;
                 let pack = pack.shared_pack();
-                let policy = PlanOptions::default().with_auto_download_restricted(automatic);
-                let plan = tokio::select! {
-                    biased;
-                    () = context.cancellation().cancelled() => return Err(SchedulerError::Cancelled.into()),
-                    result = pack.plan(&selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
-                        result.map_err(|error| ModpackInstallError::Preparation(error.to_string()))?,
-                };
+                let owner = super::install::begin_task(&self.downloads, &folder)?;
+                let plan = plan_pack(&pack, &selected, automatic, &context, &owner).await?;
                 let destination = minecraft.map(|root| (root, folder, minecraft_source(&pack)));
-                PendingInstall::new(data, name.clone(), plan, destination).await?
+                PendingInstall::new(data, name.clone(), plan, destination, owner).await?
             }
-            Source::Resume(resume) => self
-                .suspended
-                .take(&resume)
-                .ok_or(ModpackInstallError::ResumeUnavailable)?,
+            Source::Resume {
+                resume,
+                skip_manual,
+            } => {
+                let mut pending = self
+                    .suspended
+                    .take(&resume)
+                    .ok_or(ModpackInstallError::ResumeUnavailable)?;
+                pending.resume(skip_manual);
+                pending
+            }
         };
-        #[cfg(test)]
-        let prepare_game = self.prepare_game;
-        #[cfg(not(test))]
-        let prepare_game = super::install::prepare_game;
         pending
-            .prepare(name, options, local, metadata, context, prepare_game)
+            .prepare(
+                name,
+                options,
+                local,
+                metadata,
+                context,
+                self.game_preparer(),
+            )
             .await
     }
+}
+
+async fn plan_pack(
+    pack: &axlauncher_modpack::Pack,
+    selected: &BTreeSet<axlauncher_modpack::OptionId>,
+    automatic: bool,
+    context: &CommandContext<ModpackProgressEvent>,
+    owner: &crate::desktop::downloads::TaskOwner,
+) -> Result<axlauncher_modpack::InstallPlan, ModpackInstallError> {
+    let policy = PlanOptions::default().with_auto_download_restricted(automatic);
+    let stage = owner.stages().stage(StageKind::ResolvePack);
+    let task_cancel = owner.cancellation();
+    stage.start();
+    let plan = tokio::select! {
+        biased;
+        () = context.cancellation().cancelled() => {
+            task_cancel.cancel();
+            return Err(SchedulerError::Cancelled.into());
+        }
+        () = task_cancel.cancelled() => return Err(SchedulerError::Cancelled.into()),
+        result = pack.plan(selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
+            result.map_err(|error| ModpackInstallError::Preparation(error.to_string()))?,
+    };
+    stage.done();
+    Ok(plan)
 }
 
 fn minecraft_source(pack: &axlauncher_modpack::Pack) -> MinecraftPackSource {

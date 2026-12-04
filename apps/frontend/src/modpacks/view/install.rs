@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::{
+    downloads::TaskId,
     events::DesktopEvents,
     modpacks::{
         ModpackCancellation, ModpackInstallError, ModpackInstallReply, ModpackInstallResult,
@@ -19,11 +20,49 @@ use crate::i18n::tr;
 use crate::ui_scheduler::submit_window_reply;
 
 impl ModpackImport {
-    pub(crate) fn install_progress(&self) -> Option<(&str, Progress)> {
-        match &self.state {
-            State::Installing(preview, progress, _) => Some((preview.pack.name(), *progress)),
-            _ => None,
+    pub(crate) fn skip_manual_files(
+        &mut self,
+        id: TaskId,
+        options: DownloadOptions,
+        events: &DesktopEvents,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !self.owns_pending(id) || self.manual_picker_open(cx) {
+            return;
         }
+        let State::Preview(preview) = std::mem::replace(&mut self.state, State::Idle) else {
+            return;
+        };
+        let Some(resume) = &preview.pending else {
+            self.state = State::Preview(preview);
+            return;
+        };
+        let folder = self.folder_name.read(cx).value().to_string();
+        let request = ModpackRequest::skip_manual(resume.clone(), folder, options);
+        self.submit_install(preview, request, events, window, cx);
+    }
+
+    pub(crate) fn abandon_download(
+        &mut self,
+        id: TaskId,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !self.owns_pending(id) || self.manual_picker_open(cx) {
+            return;
+        }
+        let State::Preview(preview) = &mut self.state else {
+            return;
+        };
+        drop(preview.pending.take());
+        ManualDownloads::replace_pending(&preview.manual, Vec::new(), cx);
+        self.error = Some(tr(cx, "modpacks.progress.cancelled").to_owned());
+        self.focus_modpack(window, cx);
+    }
+
+    fn owns_pending(&self, id: TaskId) -> bool {
+        matches!(&self.state, State::Preview(preview) if preview.pending.as_ref().is_some_and(|pending| pending.task_id() == id))
     }
 
     pub(crate) fn install(
@@ -57,6 +96,17 @@ impl ModpackImport {
                 self.destination.selected(cx),
             ),
         };
+        self.submit_install(preview, request, events, window, cx);
+    }
+
+    fn submit_install(
+        &mut self,
+        preview: super::Preview,
+        request: ModpackRequest,
+        events: &DesktopEvents,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let mut cancellation = ModpackCancellation::default();
         let scope = cancellation.scope();
         let updates =

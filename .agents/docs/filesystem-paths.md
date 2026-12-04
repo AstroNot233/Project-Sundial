@@ -96,6 +96,10 @@ native ID cannot claim an already-bound installation namespace.
   instance directory in a `.profile-lock-*` file beside the instance. Keep
   lock files in place so concurrent writers to a restored instance acquire the
   same lock.
+- Use `ManagedFile::RuntimePackedObject` for a packed Java runtime object.
+  It is keyed by its destination inside the component’s `RuntimeStaging`
+  directory. Keep the storage-owned runtime lock through placement and any
+  relayed writes still settling.
 - Use `ContentWriterLock` for content writes. In a Minecraft root the lock
   lives under the root's `.axolotl/locks/` and is keyed by the physical game
   directory. The launch holds shared game-use access for the same directory
