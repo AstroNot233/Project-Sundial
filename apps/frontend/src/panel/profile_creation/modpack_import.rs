@@ -6,6 +6,12 @@ use crate::modpacks::{ImportEvent, ModpackImport};
 use crate::panel::RootView;
 
 impl RootView {
+    pub(in crate::panel) fn sync_modpack_root(&self, same_data: bool, cx: &mut Context<'_, Self>) {
+        let enabled = self.paths.is_some();
+        self.modpack
+            .update(cx, |view, cx| view.set_root(enabled, same_data, cx));
+    }
+
     pub(in crate::panel) fn new_modpack_import(
         client: ModpackClient,
         ui: FrontendScheduler,

@@ -408,10 +408,13 @@ impl ModpackImport {
         self.enabled = enabled;
         cx.notify();
     }
-    pub(crate) fn reset(&mut self) {
-        self.state = State::Idle;
-        self.error = None;
-        self.root_data_packs = false;
+    pub(crate) fn set_root(&mut self, enabled: bool, same_data: bool, cx: &mut Context<'_, Self>) {
+        if !same_data {
+            self.state = State::Idle;
+            self.error = None;
+            self.root_data_packs = false;
+        }
+        self.set_enabled(enabled, cx);
     }
     fn set_automatic(&mut self, enabled: &bool, _: &mut Window, cx: &mut Context<'_, Self>) {
         if let State::Preview(preview) = &mut self.state {

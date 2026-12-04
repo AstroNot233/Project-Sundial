@@ -11,7 +11,7 @@ use axlauncher_core::desktop::{
 };
 use axlauncher_core::event::{EventEnvelope, EventScope};
 use axlauncher_core::storage::DataDir;
-use axlauncher_ui::{AppContext, AsyncWindowContext, Context, WeakEntity, Window};
+use axlauncher_ui::{AsyncWindowContext, Context, WeakEntity, Window};
 
 use super::{ManualDownloads, ModpackImport, Progress, State};
 use crate::event_subscriptions::{LatestSubscription, subscribe_latest};

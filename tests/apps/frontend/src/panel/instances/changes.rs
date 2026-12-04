@@ -3,10 +3,7 @@
 
 use std::{path::Path, sync::mpsc, time::Duration};
 
-use axlauncher_core::desktop::{
-    events::{DesktopEvents, DesktopLifecycle},
-    instances::DesktopInstances,
-};
+use axlauncher_core::desktop::{events::DesktopLifecycle, instances::DesktopInstances};
 use axlauncher_core::event::{
     CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventHandler, HandlerOutcome,
     PostHook, Registration,
