@@ -7,10 +7,10 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use crate::Image;
 
 #[cfg(unix)]
-#[path = "unix.rs"]
+#[path = "process/unix.rs"]
 mod containment;
 #[cfg(windows)]
-#[path = "windows.rs"]
+#[path = "process/windows.rs"]
 mod containment;
 
 pub(super) struct Process {

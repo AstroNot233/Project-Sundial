@@ -55,5 +55,5 @@ impl Default for RetentionPolicy {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/observability/src/cleanup/test_support.rs"]
+#[path = "../../../../tests/apps/core/observability/src/cleanup/test_support.rs"]
 mod test_support;

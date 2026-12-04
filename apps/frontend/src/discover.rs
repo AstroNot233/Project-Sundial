@@ -411,5 +411,5 @@ fn query_for(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/apps/frontend/src/discover.rs"]
+#[path = "../../../tests/apps/frontend/src/discover.rs"]
 mod tests;

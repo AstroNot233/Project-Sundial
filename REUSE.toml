@@ -88,6 +88,7 @@ path = [
   "apps/core/spi/src/credentials.rs",
   "host/entry/**",
   "scripts/desktop.ts",
+  "scripts/tech-debt-client.ts",
   "tests/apps/core/lib/**",
   "apps/core/src/desktop/instance_settings.rs",
   "apps/frontend/src/panel/memory_edits.rs",

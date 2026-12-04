@@ -179,8 +179,8 @@ path and are not rewritten.
 
 ## Known gaps
 
-- The main-thread `load_at` reads in `panel/mod.rs` and
-  `panel/environment/mod.rs` are still synchronous. They need an asynchronous
+- The main-thread `load_at` reads in `panel.rs` and
+  `panel/environment.rs` are still synchronous. They need an asynchronous
   load-data-root query with stale-root handling in Phase 3C.
 - Shutdown can still wait while another process holds `settings.lock`.
   `state::update_settings` uses an unbounded cross-process lock. PR1 moves that

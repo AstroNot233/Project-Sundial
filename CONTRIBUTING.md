@@ -277,9 +277,9 @@ an expired hotfix record from an open PR or renew it for the current week.
 [deslop-please](https://github.com/deterministic-machines/deslop-please) enforces
 the "deep modules, narrow interfaces" rule from *A Philosophy of Software
 Design*. Install `rust-analyzer` with `rustup component add rust-analyzer`. The
-architecture script applies the repository's field-leak patch to the pinned
-`deslop-please` 0.1.4 source, then builds it with `cargo install --locked`. CI and
-`pnpm architecture` use the same script and patch.
+architecture script applies the repository's field-leak and directory-width
+patches to the pinned `deslop-please` 0.1.4 source, then builds it with
+`cargo install --locked`. CI and `pnpm architecture` use the same script and patch.
 
 The CI gate covers the Linux host target with default features. The local check
 uses the current Cargo target and default features. Run it on Linux to reproduce
@@ -298,6 +298,8 @@ module names from the baseline.
 
 The tool checks for module cycles, tangles, field leaks, shallow modules,
 directories with too many Rust files or subdirectories, and long Rust files.
+A regular named Rust module file and its same-stem child directory count as
+one immediate directory entry. Both are still scanned individually.
 
 ## Dependency policy
 
