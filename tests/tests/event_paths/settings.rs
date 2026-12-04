@@ -10,7 +10,7 @@ const WORKSPACE: &str = include_str!("../../../apps/frontend/src/panel/environme
 fn root_preferences_share_the_settings_pipeline_and_locked_update() {
     assert!(SETTINGS_FINALIZER.contains("try_reserve_pair"));
     assert!(SETTINGS_FINALIZER.contains("state::try_update_settings"));
-    assert!(SETTINGS_FINALIZER.contains("roots.apply(&paths, data)"));
+    assert!(SETTINGS_FINALIZER.contains("roots.apply(paths, data)"));
     for source in [ROOTS, WORKSPACE] {
         assert!(source.contains("submit_settings("));
         assert!(!source.contains("update_settings"));

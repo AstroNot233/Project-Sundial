@@ -204,6 +204,21 @@ pub(super) struct SettingsHandler(pub(super) DataDir);
 pub(super) const SETTINGS_HANDLER: CallbackOptions =
     CallbackOptions::new("settings", 0, Duration::from_secs(30));
 
+impl SettingsHandler {
+    async fn prepare(
+        &self,
+        edit: &SettingsEdit,
+        cancellation: &Cancellation,
+    ) -> Result<PreparedSettings, SettingsCommandError> {
+        match edit {
+            SettingsEdit::Preferences(request) => prepare(request),
+            SettingsEdit::GlobalHeap { expected, choice } => {
+                prepare_heap(&self.0, *expected, *choice, cancellation).await
+            }
+        }
+    }
+}
+
 impl Handler<SettingsCommand> for SettingsHandler {
     fn handle<'work>(
         &'work self,
@@ -212,12 +227,10 @@ impl Handler<SettingsCommand> for SettingsHandler {
         prepared: &'work mut Option<PreparedSettings>,
     ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, SettingsCommandError>> {
         Box::pin(async move {
-            *prepared = Some(match &command.payload().0 {
-                SettingsEdit::Preferences(request) => prepare(request)?,
-                SettingsEdit::GlobalHeap { expected, choice } => {
-                    prepare_heap(&self.0, *expected, *choice, context.cancellation()).await?
-                }
-            });
+            *prepared = Some(
+                self.prepare(&command.payload().0, context.cancellation())
+                    .await?,
+            );
             Ok(HandlerOutcome::Continue)
         })
     }

@@ -3,15 +3,16 @@
 
 //! The launcher-wide heap preference and its editor.
 
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
-use axlauncher_core::desktop::settings::GlobalHeap;
+use axlauncher_core::desktop::settings::{GlobalHeap, SettingsCommandError};
 use axlauncher_core::domain::memory::{MaximumHeap, MemoryAllocation};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, Button, Context, Disableable, GroupBox, IntoElement, Label, Window,
-    h_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Disableable, GroupBox, IntoElement, Label,
+    WeakEntity, Window, h_flex,
 };
+use futures::channel::oneshot;
 
 use crate::i18n::{interpolate, tr};
 
@@ -63,12 +64,23 @@ impl RootView {
             window,
             cx,
             move |heap, window, cx| {
-                view.update(cx, |view, cx| {
-                    view.commit_global_memory_edit(scope.clone(), expected, heap, window, cx)
-                })
-                .map_err(|error| error.to_string())?
+                Self::start_global_memory_edit(&view, scope.clone(), expected, heap, window, cx)
             },
         );
+    }
+
+    fn start_global_memory_edit(
+        view: &WeakEntity<Self>,
+        scope: MemoryScope,
+        expected: MemoryAllocation,
+        heap: Option<MaximumHeap>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Result<MemorySave, String> {
+        view.update(cx, |view, cx| {
+            view.commit_global_memory_edit(scope, expected, heap, window, cx)
+        })
+        .map_err(|error| error.to_string())?
     }
 
     fn commit_global_memory_edit(
@@ -90,19 +102,12 @@ impl RootView {
         let (reply, cancellation) = client.submit_global_heap(expected, choice);
         let cancel: MemoryCancel = Rc::new(move || cancellation.cancel());
         let active = self.memory_edits.begin(&cancel);
-        let (finished, result) = futures::channel::oneshot::channel();
+        let (finished, result) = oneshot::channel();
         self.submit_settings(
             "settings.global-heap",
             reply,
             move |view, reply, _, _| {
-                let feedback = if view.memory_edits.accepts(&scope, &active) {
-                    reply.map_err(|error| error.to_string())
-                } else {
-                    Err(location_changed.into())
-                };
-                if finished.send(feedback).is_err() {
-                    tracing::debug!("global heap reply arrived after the editor closed");
-                }
+                view.finish_global_memory_edit(&scope, &active, reply, finished, location_changed);
             },
             window,
             cx,
@@ -110,6 +115,24 @@ impl RootView {
         let save =
             cx.spawn(async move |_, _| result.await.map_err(|_| location_changed.to_owned())?);
         Ok((save, cancel))
+    }
+
+    fn finish_global_memory_edit(
+        &self,
+        scope: &MemoryScope,
+        active: &Weak<dyn Fn()>,
+        reply: Result<(), SettingsCommandError>,
+        finished: oneshot::Sender<Result<(), String>>,
+        location_changed: &str,
+    ) {
+        let feedback = if self.memory_edits.accepts(scope, active) {
+            reply.map_err(|error| error.to_string())
+        } else {
+            Err(location_changed.into())
+        };
+        if finished.send(feedback).is_err() {
+            tracing::debug!("global heap reply arrived after the editor closed");
+        }
     }
 }
 
