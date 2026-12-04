@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::instance_model::Instance;
-use axlauncher_core::desktop::instance_settings::InstanceTarget;
+use axlauncher_core::desktop::instance_settings::{InstanceTarget, submit_rename};
 use axlauncher_ui::{
     App, AsyncApp, Button, ButtonVariants, Context, Disableable, ElementId, Sizable, Task,
     WeakEntity, Window,
@@ -100,9 +100,7 @@ impl RootView {
         }
         self.instance_operations
             .begin(directory.to_owned(), InstanceOperation::Rename);
-        let reply = target
-            .clone()
-            .submit_rename(paths, self.events.clone(), name, folder);
+        let reply = submit_rename(target.clone(), paths, self.events.clone(), name, folder);
         cx.notify();
         Ok(cx.spawn(async move |view, cx| {
             let result = reply.await.map_err(|error| error.to_string());

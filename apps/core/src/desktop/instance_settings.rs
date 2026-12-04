@@ -31,6 +31,7 @@ pub use axlauncher_worker::instance_settings::InstanceHeap;
 
 mod facade;
 mod native;
+pub use facade::{submit_deletion, submit_heap, submit_isolation, submit_rename};
 
 /// Portable folder-name validation without a filesystem read.
 pub fn validate_folder_name(name: &str) -> std::io::Result<()> {

@@ -60,10 +60,7 @@ impl RootView {
         });
         let (changed, pending) = self.instances.finish_directory_check(updates);
         if changed {
-            self.record_loaded_selection(previous);
-            self.invalidate_inspection();
-            self.defer_content_index(cx);
-            cx.notify();
+            self.directory_snapshot_changed(previous, cx);
         }
         if pending && self.instances_page_is_open() {
             self.check_instance_directories(cx);

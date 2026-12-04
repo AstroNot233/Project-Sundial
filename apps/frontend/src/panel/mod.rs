@@ -361,6 +361,17 @@ impl RootView {
         }
     }
 
+    fn directory_snapshot_changed(
+        &mut self,
+        previous: Option<axlauncher_core::desktop::instance_model::InstanceId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.record_loaded_selection(previous);
+        self.invalidate_inspection();
+        self.defer_content_index(cx);
+        cx.notify();
+    }
+
     fn settings_readonly(&self) -> bool {
         self.paths.is_none()
             || self

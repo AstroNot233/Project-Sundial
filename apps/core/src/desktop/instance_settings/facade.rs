@@ -10,66 +10,81 @@ use super::{
 use crate::desktop::instance_pipeline::{InstanceCommandError, edit_error, submit};
 use axlauncher_state::profile::ProfileFolderName;
 
-impl InstanceTarget {
-    pub fn submit_rename(
-        self: Arc<Self>,
-        root: DataRoot,
-        events: DesktopEvents,
-        name: String,
-        folder: Option<String>,
-    ) -> Reply<PathBuf, InstanceCommandError> {
-        let worker = events.clone();
-        submit(&events, self.instances(&root, &events).scope(), move || {
+pub fn submit_rename(
+    target: Arc<InstanceTarget>,
+    root: DataRoot,
+    events: DesktopEvents,
+    name: String,
+    folder: Option<String>,
+) -> Reply<PathBuf, InstanceCommandError> {
+    let worker = events.clone();
+    submit(
+        &events,
+        target.instances(&root, &events).scope(),
+        move || {
             let folder = folder
                 .as_deref()
                 .map(ProfileFolderName::new)
                 .transpose()
                 .map_err(edit_error)?;
-            rename_target(&self, &root, &worker, &name, folder.as_ref()).map_err(edit_error)
-        })
-    }
-
-    pub fn submit_isolation(
-        self: Arc<Self>,
-        root: DataRoot,
-        events: DesktopEvents,
-        isolated: bool,
-    ) -> Reply<(), InstanceCommandError> {
-        let worker = events.clone();
-        submit(&events, self.instances(&root, &events).scope(), move || {
-            self.set_isolation(&root.0, &worker, isolated)
-                .map_err(edit_error)
-        })
-    }
-
-    pub fn submit_deletion(
-        self: Arc<Self>,
-        root: DataRoot,
-        events: DesktopEvents,
-    ) -> Reply<FolderRemoval, InstanceCommandError> {
-        let worker = events.clone();
-        submit(&events, self.instances(&root, &events).scope(), move || {
-            self.delete(&root.0, &worker)
-                .map_err(InstanceCommandError::Edit)
-        })
-    }
-
-    pub fn submit_heap(
-        self: Arc<Self>,
-        root: DataRoot,
-        events: DesktopEvents,
-        choice: InstanceHeap,
-        cancel: EditCancellation,
-    ) -> Reply<(), InstanceCommandError> {
-        let worker = events.clone();
-        submit(&events, self.instances(&root, &events).scope(), move || {
-            set_instance_heap(&root.0, &worker, &self, choice, &cancel)
-                .map(|_| ())
-                .map_err(edit_error)
-        })
-    }
+            rename_target(&target, &root, &worker, &name, folder.as_ref()).map_err(edit_error)
+        },
+    )
 }
 
+pub fn submit_isolation(
+    target: Arc<InstanceTarget>,
+    root: DataRoot,
+    events: DesktopEvents,
+    isolated: bool,
+) -> Reply<(), InstanceCommandError> {
+    let worker = events.clone();
+    submit(
+        &events,
+        target.instances(&root, &events).scope(),
+        move || {
+            target
+                .set_isolation(&root.0, &worker, isolated)
+                .map_err(edit_error)
+        },
+    )
+}
+
+pub fn submit_deletion(
+    target: Arc<InstanceTarget>,
+    root: DataRoot,
+    events: DesktopEvents,
+) -> Reply<FolderRemoval, InstanceCommandError> {
+    let worker = events.clone();
+    submit(
+        &events,
+        target.instances(&root, &events).scope(),
+        move || {
+            target
+                .delete(&root.0, &worker)
+                .map_err(InstanceCommandError::Edit)
+        },
+    )
+}
+
+pub fn submit_heap(
+    target: Arc<InstanceTarget>,
+    root: DataRoot,
+    events: DesktopEvents,
+    choice: InstanceHeap,
+    cancel: EditCancellation,
+) -> Reply<(), InstanceCommandError> {
+    let worker = events.clone();
+    submit(
+        &events,
+        target.instances(&root, &events).scope(),
+        move || {
+            set_instance_heap(&root.0, &worker, &target, choice, &cancel)
+                .map(|_| ())
+                .map_err(edit_error)
+        },
+    )
+}
 fn rename_target(
     target: &InstanceTarget,
     root: &DataRoot,

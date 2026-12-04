@@ -13,7 +13,7 @@ use axlauncher_core::desktop::settings::MaximumHeap;
 use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceId, InstanceRoot},
-    instance_settings::{InstanceHeap, InstanceTarget},
+    instance_settings::{InstanceHeap, InstanceTarget, submit_heap},
     instances::DesktopInstances,
     launching::LaunchJob,
 };
@@ -294,8 +294,7 @@ impl RootView {
             scope,
             cx,
             move |cancel| async move {
-                selected
-                    .submit_heap(paths, events, choice, cancel)
+                submit_heap(selected, paths, events, choice, cancel)
                     .await
                     .map_err(|error| error.to_string())
             },

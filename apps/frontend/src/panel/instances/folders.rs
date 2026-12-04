@@ -9,7 +9,10 @@ use std::sync::Arc;
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::instance_queries::open_folder;
 use axlauncher_core::desktop::instances::{FolderRemoval, InstanceCommandError};
-use axlauncher_core::desktop::{instance_model::Instance, instance_settings::InstanceTarget};
+use axlauncher_core::desktop::{
+    instance_model::Instance,
+    instance_settings::{InstanceTarget, submit_deletion, submit_isolation},
+};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, AsyncWindowContext, Button, ButtonVariants, Context, DialogFooter, Disableable, ElementId,
@@ -68,7 +71,7 @@ impl RootView {
         }
         self.instance_operations
             .begin(directory.clone(), InstanceOperation::Isolation);
-        let reply = target.submit_isolation(paths, self.events.clone(), isolated);
+        let reply = submit_isolation(target, paths, self.events.clone(), isolated);
         cx.spawn_in(window, async move |view, cx| {
             let result = reply.await;
             Self::apply_isolation(view, cx, directory, result);
@@ -258,10 +261,11 @@ impl RootView {
         }
         self.instance_operations
             .begin(folder.directory.clone(), InstanceOperation::Delete);
-        let deletion = folder
-            .target
-            .clone()
-            .submit_deletion(folder.paths.clone(), self.events.clone());
+        let deletion = submit_deletion(
+            folder.target.clone(),
+            folder.paths.clone(),
+            self.events.clone(),
+        );
         cx.spawn_in(window, async move |view, cx| {
             Self::apply_deletion(
                 view,
