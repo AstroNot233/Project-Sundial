@@ -162,6 +162,22 @@ files and any completed game preparation. Releasing the token releases the
 private staging. The frontend holds the cancellation capability, scoped
 progress subscription and read-only results.
 
+## PR4: global heap edits
+
+The settings handler validates the requested heap through the embedded settings
+worker. The request contains only the heap choice; the expected current value
+stays in Core. The settings handler deadline includes cold worker startup and
+the validation reply. The finalizer compares the expected heap against the
+latest document under the same writer lock used by ordinary settings commands.
+Both commands share the per-root scheduler lane and committed version sequence.
+Cancelling before finalization leaves the document unchanged. After
+finalization starts, the reliable terminal determines the outcome.
+
+The heap editor applies committed snapshots through the ordinary settings reply
+projection. The editor's scope guards its feedback, while the settings scope
+and version guard the snapshot. Per-instance overrides retain their own edit
+path and are not rewritten.
+
 ## Known gaps
 
 - The main-thread `load_at` reads in `panel/mod.rs` and

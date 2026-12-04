@@ -175,19 +175,6 @@ impl SettingsSnapshot {
         self.origin.is_read_only()
     }
 
-    /// Reflects a memory edit that the instance settings service already committed.
-    pub fn replace_memory_if_current(
-        &mut self,
-        expected: MemoryAllocation,
-        memory: MemoryAllocation,
-    ) -> bool {
-        if !self.data.replace_memory_if_current(expected, memory) {
-            return false;
-        }
-        self.origin = SettingsOriginView::Stored;
-        true
-    }
-
     pub(crate) fn from_state(data: SettingsData, origin: SettingsOrigin) -> Self {
         Self {
             data,

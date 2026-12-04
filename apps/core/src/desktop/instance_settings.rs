@@ -14,7 +14,9 @@ use axlauncher_state::profile::{
 };
 use axlauncher_state::{self as state, SettingsError};
 use axlauncher_storage::{DataDir, DataPath};
-use axlauncher_worker::instance_settings::{self, Edit, InvalidEdit, Reply, ValidatedEdit};
+use axlauncher_worker::instance_settings::{
+    self, Edit, GlobalHeap, InvalidEdit, Reply, ValidatedEdit,
+};
 
 use super::instance_model::{Instance, InstanceId, InstanceKey};
 use super::on_worker;
@@ -24,7 +26,7 @@ use super::{
 };
 
 pub use axlauncher_worker::Cancellation as EditCancellation;
-pub use axlauncher_worker::instance_settings::{GlobalHeap, InstanceHeap};
+pub use axlauncher_worker::instance_settings::InstanceHeap;
 
 mod native;
 
@@ -214,24 +216,6 @@ impl fmt::Display for EditError {
 
 impl std::error::Error for EditError {}
 
-/// A global edit cannot materialize a preference into any instance.
-pub fn set_global_heap(
-    data: &DataDir,
-    expected: MemoryAllocation,
-    choice: GlobalHeap,
-    cancel: &EditCancellation,
-) -> Result<MemoryAllocation, EditError> {
-    let edit = Edit::GlobalHeap(choice);
-    let ValidatedEdit::GlobalHeap(memory) = checked(data, &edit, cancel)? else {
-        return Err(different_edit());
-    };
-    state::set_memory_if_current(data.path(DataPath::Root), expected, memory, || {
-        cancel.begin_commit()
-    })
-    .map(|settings| settings.memory())
-    .map_err(EditError::Settings)
-}
-
 /// An explicit instance heap remains explicit even when it equals the default.
 pub fn set_instance_heap(
     data: &DataDir,
@@ -384,8 +368,19 @@ fn checked(
     edit: &Edit,
     cancel: &EditCancellation,
 ) -> Result<ValidatedEdit, EditError> {
-    let reply = on_worker(instance_settings::validate(data, edit, cancel))
-        .map_err(|error| EditError::Worker(error.to_string()))?
+    on_worker(async {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(EditError::Cancelled),
+            reply = check_edit(data, edit) => reply,
+        }
+    })
+    .map_err(|error| EditError::Worker(error.to_string()))?
+}
+
+pub(super) async fn check_edit(data: &DataDir, edit: &Edit) -> Result<ValidatedEdit, EditError> {
+    let reply = instance_settings::validate(data, edit)
+        .await
         .map_err(EditError::Worker)?;
     verify_reply(edit, reply)
 }
@@ -402,7 +397,7 @@ fn verify_reply(edit: &Edit, reply: Reply) -> Result<ValidatedEdit, EditError> {
     Err(different_edit())
 }
 
-fn different_edit() -> EditError {
+pub(super) fn different_edit() -> EditError {
     EditError::Worker("The settings worker returned a different edit.".into())
 }
 

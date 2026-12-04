@@ -5,20 +5,29 @@ fn rejection() -> Reply {
     Reply::Rejected(InvalidEdit::InvalidHeap)
 }
 
-#[tokio::test]
-async fn one_reply_requires_a_successful_terminal_frame() {
-    let mut good = [Event::Reply(rejection()), Event::Finished(Ok(()))].into_iter();
-    assert_eq!(receive(async || good.next()).await, Ok(rejection()));
-    let mut failed = [
-        Event::Reply(rejection()),
-        Event::Finished(Err("exited".into())),
-    ]
-    .into_iter();
-    assert_eq!(receive(async || failed.next()).await, Err("exited".into()));
+fn receive(frames: impl IntoIterator<Item = Event<Reply>>) -> Result<Reply, String> {
+    let mut validated = None;
+    frames
+        .into_iter()
+        .map(Some)
+        .chain([None])
+        .find_map(|frame| validation_result(&mut validated, frame))
+        .unwrap()
 }
 
-#[tokio::test]
-async fn a_duplicate_missing_or_truncated_reply_fails() {
+#[test]
+fn one_reply_requires_a_successful_terminal_frame() {
+    let good = [Event::Reply(rejection()), Event::Finished(Ok(()))];
+    assert_eq!(receive(good), Ok(rejection()));
+    let failed = [
+        Event::Reply(rejection()),
+        Event::Finished(Err("exited".into())),
+    ];
+    assert_eq!(receive(failed), Err("exited".into()));
+}
+
+#[test]
+fn a_duplicate_missing_or_truncated_reply_fails() {
     for frames in [
         vec![
             Event::Reply(rejection()),
@@ -28,7 +37,6 @@ async fn a_duplicate_missing_or_truncated_reply_fails() {
         vec![Event::Finished(Ok(()))],
         vec![Event::Reply(rejection())],
     ] {
-        let mut frames = frames.into_iter();
-        assert!(receive(async || frames.next()).await.is_err());
+        assert!(receive(frames).is_err());
     }
 }
