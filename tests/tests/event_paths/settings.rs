@@ -1,26 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-const DESKTOP_SETTINGS: &str = include_str!("../../../apps/core/src/desktop/settings/service.rs");
-const ENVIRONMENT_SETTINGS: &str =
-    include_str!("../../../apps/frontend/src/panel/environment/mod.rs");
-const SERVICE_SOURCES: &str = include_str!("../../../apps/frontend/src/panel/service_sources.rs");
+const SETTINGS_FINALIZER: &str =
+    include_str!("../../../apps/core/src/desktop/settings/finalize.rs");
+const ROOTS: &str = include_str!("../../../apps/frontend/src/panel/environment/minecraft_roots.rs");
+const WORKSPACE: &str = include_str!("../../../apps/frontend/src/panel/environment/workspace.rs");
 
 #[test]
-fn settings_commits_reserve_before_the_write_and_publish_after() {
-    let (_, commit) = DESKTOP_SETTINGS
-        .split_once("fn commit_validated(")
-        .expect("settings commit");
-    let reserve = commit.find("self.reserve()").expect("event reservation");
-    let write = commit
-        .find("state::try_update_settings")
-        .expect("owner write");
-    let publish = commit.find("publish_reserved(").expect("publication");
-    assert!(reserve < write);
-    assert!(write < publish);
-    for source in [ENVIRONMENT_SETTINGS, SERVICE_SOURCES] {
+fn root_preferences_share_the_settings_pipeline_and_locked_update() {
+    assert!(SETTINGS_FINALIZER.contains("try_reserve_pair"));
+    assert!(SETTINGS_FINALIZER.contains("state::try_update_settings"));
+    assert!(SETTINGS_FINALIZER.contains("roots.apply(&paths, data)"));
+    for source in [ROOTS, WORKSPACE] {
+        assert!(source.contains("submit_settings("));
         assert!(!source.contains("update_settings"));
         assert!(!source.contains("load_settings"));
-        assert!(source.contains("settings_service"));
     }
 }

@@ -21,11 +21,9 @@ use super::{
     events::DesktopEvents,
     instance_model::{Instance, InstanceId},
     java, on_worker,
-    settings::DesktopSettings,
-    sources::DownloadOptions,
+    settings::{DownloadOptions, SettingsClient},
 };
 
-pub mod catalog;
 mod minecraft;
 mod observe;
 
@@ -283,7 +281,7 @@ fn repair_command(
         .minecraft_root_id()
         .ok_or("A Minecraft instance is required.")?;
     let tree = location.tree();
-    let current = DesktopSettings::load(&request.data).map_err(|error| error.to_string())?;
+    let current = SettingsClient::load(&request.data).map_err(|error| error.to_string())?;
     if !current
         .minecraft_roots()
         .any(|entry| entry.id() == root && entry.path() == tree.root())
@@ -332,5 +330,5 @@ fn persist_loader_result(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/apps/core/src/desktop/installation.rs"]
+#[path = "../../../../../tests/apps/core/src/desktop/installation/service.rs"]
 mod tests;

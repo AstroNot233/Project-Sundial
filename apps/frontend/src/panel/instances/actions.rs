@@ -9,7 +9,7 @@ use axlauncher_core::desktop::{
     installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal, install_key},
     instance_model::Instance,
     launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
-    sources::DownloadOptions,
+    settings::DownloadOptions,
 };
 use axlauncher_core::state::profile::Game;
 use axlauncher_core::storage::DataDir;

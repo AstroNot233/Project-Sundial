@@ -205,7 +205,8 @@ impl<N: AuthNetwork> Catalog<N> {
                 retry_after_seconds,
             });
         }
-        let mut request = Request::new(url.as_str(), USER_AGENT).with_api_key(&self.key);
+        let mut request = Request::new(url.as_str(), USER_AGENT);
+        request.set_api_key(&self.key);
         request.body = body;
         let response = self.network.send(request).await.map_err(transport_error)?;
         match response.status {

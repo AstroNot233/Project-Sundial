@@ -17,7 +17,6 @@ use axlauncher_state::{
 use axlauncher_storage::{DataDir, DataPath, GameDir, ManagedFile};
 use uuid::Uuid;
 
-use crate::desktop::configuration::SettingsSnapshot;
 use crate::desktop::events::DesktopEvents;
 
 #[path = "snapshot.rs"]
@@ -66,18 +65,27 @@ impl InstanceRoot {
     }
 
     pub fn scope(&self, data: &DataDir, events: &DesktopEvents) -> EventScope {
-        events.root_events(self.path(data)).scope().event_scope()
+        self.events(data, events).scope().event_scope()
     }
 
-    pub fn revision(&self, data: &DataDir, events: &DesktopEvents) -> u64 {
-        events.root_events(self.path(data)).instance_revision()
+    pub fn state_version(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+    ) -> Option<std::num::NonZeroU64> {
+        self.events(data, events).state_version()
     }
 
-    pub fn registered(settings: Option<&SettingsSnapshot>) -> impl Iterator<Item = Self> + '_ {
-        let registered = settings
-            .into_iter()
-            .flat_map(SettingsSnapshot::minecraft_roots);
-        std::iter::once(Self::Workspace).chain(registered.cloned().map(Self::Minecraft))
+    fn events(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+    ) -> std::sync::Arc<super::events::RootEvents> {
+        let path = match self {
+            Self::Workspace => data.path(DataPath::Profiles),
+            Self::Minecraft(root) => root.path(),
+        };
+        events.profile_events(path)
     }
 }
 
@@ -354,6 +362,23 @@ impl InstanceDiscovery {
         self.directory_snapshot = InstanceDirectorySnapshot::default();
         true
     }
+}
+
+/// Discovers the workspace and registered roots supplied by the caller.
+pub fn discover_roots(
+    data: Option<&DataDir>,
+    roots: impl IntoIterator<Item = InstanceRoot>,
+) -> Vec<(InstanceRoot, InstanceDiscovery)> {
+    let Some(data) = data else {
+        return Vec::new();
+    };
+    roots
+        .into_iter()
+        .map(|root| {
+            let discovery = discover_root(data, &root);
+            (root, discovery)
+        })
+        .collect()
 }
 
 pub fn discover_root(data: &DataDir, root: &InstanceRoot) -> InstanceDiscovery {

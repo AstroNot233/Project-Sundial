@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::settings::{
-    DownloadSource, SettingsCommandError, SettingsSnapshot, SourcePreference,
+    DownloadOptions, DownloadSource, SettingsCommandError, SettingsRequest, SettingsSnapshot,
+    SourcePreference,
 };
+use axlauncher_scheduler::UiKey;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Context, Disableable, Entity, GroupBox, IndexPath, IntoElement,
@@ -15,8 +17,21 @@ use crate::i18n::tr;
 
 use super::RootView;
 
+const FALLEN_PROXY: UiKey = "settings.fallen-proxy";
+const DOWNLOAD_SOURCE_METADATA: &str = "settings.download-source.metadata";
+const DOWNLOAD_SOURCE_FILES: &str = "settings.download-source.files";
+const DOWNLOAD_SOURCE_MAVEN: &str = "settings.download-source.maven-central";
+
+fn download_source_key(source: DownloadSource) -> &'static str {
+    match source {
+        DownloadSource::MinecraftMetadata => DOWNLOAD_SOURCE_METADATA,
+        DownloadSource::MinecraftFiles => DOWNLOAD_SOURCE_FILES,
+        DownloadSource::MavenCentral => DOWNLOAD_SOURCE_MAVEN,
+    }
+}
+
 #[derive(Clone, Copy)]
-struct SourceOption(SourcePreference, &'static str);
+pub(in crate::panel) struct SourceOption(SourcePreference, &'static str);
 
 impl SelectItem for SourceOption {
     type Value = SourcePreference;
@@ -44,7 +59,7 @@ fn source_options(cx: &App) -> Vec<SourceOption> {
     ]
 }
 
-type SourceSelect = Entity<SelectState<Vec<SourceOption>>>;
+pub(in crate::panel) type SourceSelect = Entity<SelectState<Vec<SourceOption>>>;
 
 fn current_source(source: DownloadSource, settings: Option<&SettingsSnapshot>) -> SourcePreference {
     settings.map_or(SourcePreference::default(), |settings| {
@@ -65,10 +80,10 @@ fn new_source_select(
 }
 
 pub(in crate::panel) struct DownloadSources {
-    metadata: SourceSelect,
-    files: SourceSelect,
-    maven_central: SourceSelect,
-    error: Option<String>,
+    pub(in crate::panel) metadata: SourceSelect,
+    pub(in crate::panel) files: SourceSelect,
+    pub(in crate::panel) maven_central: SourceSelect,
+    pub(in crate::panel) error: Option<String>,
 }
 
 impl DownloadSources {
@@ -174,7 +189,7 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         let Some(service) = self
-            .settings_service
+            .settings_client
             .clone()
             .filter(|_| !self.settings_readonly())
         else {
@@ -187,48 +202,93 @@ impl RootView {
             return;
         }
 
-        let saved = service.set_download_source(field, value);
-        self.finish_source_save(saved, window, cx);
+        self.submit_settings(
+            download_source_key(field),
+            service.submit(SettingsRequest::DownloadSource(field, value)),
+            Self::apply_source_save,
+            window,
+            cx,
+        );
     }
 
-    fn save_fallen_proxy(
+    pub(in crate::panel) fn save_fallen_proxy(
         &mut self,
         enabled: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(service) = self
-            .settings_service
+            .settings_client
             .clone()
             .filter(|_| !self.settings_readonly())
         else {
             return;
         };
-        let saved = service.set_fallen_proxy(enabled);
-        if saved.is_ok() {
-            self.invalidate_inspection();
-        }
-        self.finish_source_save(saved, window, cx);
+        self.submit_settings(
+            FALLEN_PROXY,
+            service.submit(SettingsRequest::FallenProxy(enabled)),
+            Self::apply_source_save,
+            window,
+            cx,
+        );
     }
 
-    fn finish_source_save(
+    fn apply_source_save(
         &mut self,
-        saved: Result<SettingsSnapshot, SettingsCommandError>,
+        result: Result<(), SettingsCommandError>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let error = match saved {
-            Ok(settings) => {
-                self.set_settings(Some(settings), cx);
-                None
-            }
-            Err(error) => Some(format!("Could not save the source preference. {error}")),
-        };
+        let error = result
+            .err()
+            .map(|error| format!("Could not save the source preference. {error}"));
         self.download_sources
             .sync(self.settings.as_ref(), error, window, cx);
         cx.notify();
     }
 
+    pub(in crate::panel) fn set_settings(
+        &mut self,
+        settings: Option<SettingsSnapshot>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let options = DownloadOptions::from_snapshot(settings.as_ref());
+        self.profile_creation.update(cx, |form, cx| {
+            form.configure(self.paths.is_some(), options.clone(), cx)
+        });
+        self.download_debug.update(cx, |debug, cx| {
+            debug.configure(self.paths.clone(), options, cx)
+        });
+        self.accounts.update(cx, |accounts, _| {
+            accounts.configure_sign_in(settings.as_ref())
+        });
+        self.settings = settings;
+    }
+}
+
+pub(in crate::panel) fn source_select(
+    label: &'static str,
+    id: &'static str,
+    select: &SourceSelect,
+    disabled: bool,
+) -> impl IntoElement {
+    v_flex()
+        .gap_1()
+        .w_56()
+        .child(Label::new(label).id(format!("{id}-label")).text_sm())
+        .child(
+            Select::new(select)
+                .id(id)
+                .accessibility_label(label)
+                .disabled(disabled),
+        )
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/frontend/src/panel/service_sources.rs"]
+mod tests;
+
+impl RootView {
     pub(in crate::panel) fn render_service_sources(
         &self,
         cx: &mut Context<'_, Self>,
@@ -302,25 +362,3 @@ impl RootView {
             )
     }
 }
-
-fn source_select(
-    label: &'static str,
-    id: &'static str,
-    select: &SourceSelect,
-    disabled: bool,
-) -> impl IntoElement {
-    v_flex()
-        .gap_1()
-        .w_56()
-        .child(Label::new(label).id(format!("{id}-label")).text_sm())
-        .child(
-            Select::new(select)
-                .id(id)
-                .accessibility_label(label)
-                .disabled(disabled),
-        )
-}
-
-#[cfg(test)]
-#[path = "../../../../tests/apps/frontend/src/panel/service_sources.rs"]
-mod tests;

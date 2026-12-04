@@ -8,11 +8,12 @@ use std::io;
 use axlauncher_observability::ShutdownReport;
 use axlauncher_storage::{DataDir, DataPath, Directory};
 
-use crate::desktop::configuration::{SettingsOriginView, SettingsSnapshot, load};
-use crate::desktop::events::{
+use super::super::events::{
     DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
 };
-use crate::desktop::instance_model::{InstanceDiscovery, InstanceRoot, discover_root};
+use super::super::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
+use super::SettingsClient;
+use super::configuration::{SettingsOriginView, SettingsSnapshot, load};
 
 /// The resolved launcher data directory passed through the bootstrap boundary.
 pub type DataDirectory = DataDir;
@@ -29,6 +30,7 @@ pub struct StartupSnapshot {
     pub state: StartupState,
     pub instances: Vec<(InstanceRoot, InstanceDiscovery)>,
     pub events: DesktopEvents,
+    pub settings: Option<SettingsClient>,
 }
 
 /// The launcher data directory selected by the environment.
@@ -80,7 +82,7 @@ fn finish_logging(report: Option<ShutdownReport>, require_sink: bool) -> bool {
 }
 
 /// Reads settings for a selected data root without observing lifecycle stages.
-pub fn load_startup(mut paths: DataDir) -> StartupState {
+fn load_startup(mut paths: DataDir) -> StartupState {
     let (settings, mut notice) = match load(&paths) {
         Ok(loaded) => (Some(loaded), None),
         Err(error) => (None, Some(error.to_string())),
@@ -100,6 +102,21 @@ pub fn load_startup(mut paths: DataDir) -> StartupState {
         settings,
         notice,
     }
+}
+
+/// Loads one data root and binds its settings command client to the desktop
+/// event context. Core owns the client construction; the frontend receives
+/// the typed command surface.
+pub fn load_startup_with_events(
+    paths: DataDir,
+    events: &DesktopEvents,
+) -> (StartupState, Option<SettingsClient>) {
+    let state = load_startup(paths);
+    let client = state
+        .paths
+        .clone()
+        .map(|paths| SettingsClient::new(paths, events));
+    (state, client)
 }
 
 /// Starts the desktop event lifecycle and observes the startup stages.
@@ -133,7 +150,10 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
             }
         }
     };
-    let instances = scan_instances(state.paths.as_ref(), state.settings.as_ref());
+    let instances = discover_roots(
+        state.paths.as_ref(),
+        SettingsSnapshot::instance_roots(state.settings.as_ref()),
+    );
     let (storage, account) = match state.paths {
         None => (StageStatus::Failed, StageStatus::Unavailable),
         Some(_)
@@ -149,27 +169,17 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
     lifecycle.observe(Stage::Identity, account);
     lifecycle.observe(Stage::Accounts, account);
     lifecycle.observe(Stage::ContentProviders, StageStatus::Deferred);
+    let events = lifecycle.events();
+    let settings = state
+        .paths
+        .clone()
+        .map(|paths| SettingsClient::new(paths, &events));
     StartupSnapshot {
         state,
         instances,
-        events: lifecycle.events(),
+        events,
+        settings,
     }
-}
-
-/// Discovers instances in the workspace and every registered Minecraft root.
-pub fn scan_instances(
-    paths: Option<&DataDir>,
-    settings: Option<&SettingsSnapshot>,
-) -> Vec<(InstanceRoot, InstanceDiscovery)> {
-    let Some(paths) = paths else {
-        return Vec::new();
-    };
-    InstanceRoot::registered(settings)
-        .map(|root| {
-            let result = discover_root(paths, &root);
-            (root, result)
-        })
-        .collect()
 }
 
 fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {
@@ -189,5 +199,5 @@ fn settings_status(origin: Option<&SettingsOriginView>, has_notice: bool) -> Sta
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/src/desktop/events/bootstrap.rs"]
+#[path = "../../../../../tests/apps/core/src/desktop/settings/bootstrap.rs"]
 mod tests;

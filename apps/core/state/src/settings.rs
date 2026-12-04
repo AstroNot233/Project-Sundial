@@ -70,13 +70,10 @@ pub enum DownloadSource {
 }
 
 /// A single preference change that leaves other settings untouched.
+#[derive(Debug, Clone)]
 pub enum SettingsChange {
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
-    MemoryIfCurrent {
-        expected: MemoryAllocation,
-        memory: MemoryAllocation,
-    },
     DefaultGameLanguage(String),
     Workspace(Option<PathBuf>),
     AddMinecraftRoot(MinecraftRoot),
@@ -216,9 +213,6 @@ impl SettingsData {
             SettingsChange::Theme(theme) => self.theme = theme,
             SettingsChange::LauncherLanguage(language) => {
                 self.launcher_language = LauncherLanguagePreference::Known(language);
-            }
-            SettingsChange::MemoryIfCurrent { expected, memory } => {
-                return self.replace_memory_if_current(expected, memory);
             }
             SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
             SettingsChange::Workspace(workspace) => self.workspace = workspace,

@@ -4,20 +4,152 @@
 use std::num::NonZeroU32;
 
 use axlauncher_core::desktop::events::DesktopLifecycle;
-use axlauncher_core::desktop::settings::{DesktopSettings, DownloadSource, SourcePreference};
-use axlauncher_core::storage::DataDir;
+use axlauncher_core::desktop::settings::{
+    DownloadSource, SettingsClient, SettingsCommitted, SettingsReply, SettingsRequest,
+    SourcePreference, ThemeChoice,
+};
+use axlauncher_core::event::EventEnvelope;
+use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_scheduler::Reply;
+use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
+use gpui::{TestAppContext, VisualTestContext};
 
-use crate::test_tempfile;
+use crate::{Startup, test_tempfile};
+
+use super::RootView;
+
+fn reply(reply: SettingsReply) -> Result<Option<EventEnvelope<SettingsCommitted>>, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?
+        .block_on(reply)
+        .map_err(|error| error.to_string())
+}
+
+#[test]
+fn settings_replies_project_only_new_commits_from_the_active_scope() {
+    let root = test_tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let (loaded, settings) = crate::load_at(data, &events);
+    let client = settings.as_ref().unwrap().clone();
+    let startup = Startup {
+        palette: Palette::Dark,
+        instances: crate::scan_instances(loaded.paths.as_ref(), loaded.settings.as_ref()),
+        loaded,
+        events: events.clone(),
+        settings,
+    };
+    let app = TestAppContext::single();
+    let (handle, view) = app.update(|cx| {
+        kit::init(cx);
+        Palette::Dark.install(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| RootView::new(startup, window, cx))
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    let workspace = root.path().join("workspace");
+    let (older, newer) = settings_commits(&client, workspace.clone());
+    let foreign = foreign_settings_commit(root.path(), &events);
+    for commit in [
+        Some(newer.clone()),
+        Some(older),
+        Some(newer),
+        None,
+        Some(foreign),
+    ] {
+        project_settings_reply(&mut window, &view, commit);
+        app.run_until_parked();
+        assert_eq!(app.read(|cx| view.read(cx).theme), ThemeChoice::Light);
+        assert!(app.read(|cx| {
+            view.read(cx)
+                .paths
+                .as_ref()
+                .unwrap()
+                .path(DataPath::Workspace)
+                == workspace
+        }));
+        assert!(app.read(|cx| {
+            view.read(cx)
+                .settings
+                .as_ref()
+                .unwrap()
+                .service_sources()
+                .fallen_proxy()
+        }));
+    }
+    app.quit();
+}
+
+fn foreign_settings_commit(
+    root: &std::path::Path,
+    events: &axlauncher_core::desktop::events::DesktopEvents,
+) -> EventEnvelope<SettingsCommitted> {
+    let foreign = DataDir::isolated(root.join("other")).unwrap();
+    let (_, foreign) = crate::load_at(foreign, events);
+    reply(
+        foreign
+            .unwrap()
+            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
+    )
+    .unwrap()
+    .unwrap()
+    .with_state_version(std::num::NonZeroU64::MAX)
+}
+
+fn project_settings_reply(
+    window: &mut VisualTestContext,
+    view: &Entity<RootView>,
+    commit: Option<EventEnvelope<SettingsCommitted>>,
+) {
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.submit_settings(
+                "settings-test",
+                Reply::ready(Ok(commit)),
+                RootView::apply_source_save,
+                window,
+                cx,
+            );
+        });
+    });
+}
+
+fn settings_commits(
+    client: &SettingsClient,
+    workspace: std::path::PathBuf,
+) -> (
+    EventEnvelope<SettingsCommitted>,
+    EventEnvelope<SettingsCommitted>,
+) {
+    let theme = client.submit(SettingsRequest::Theme(ThemeChoice::Light));
+    let first = client.submit(SettingsRequest::Workspace(Some(workspace)));
+    reply(theme).unwrap();
+    let second = client.submit(SettingsRequest::FallenProxy(true));
+    (
+        reply(first).unwrap().unwrap(),
+        reply(second).unwrap().unwrap(),
+    )
+}
 
 #[test]
 fn preferences_are_saved_independently_and_reloaded_for_new_downloads() {
     let root = test_tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let settings = DesktopSettings::new(data.clone(), &lifecycle.events());
-    settings
-        .set_download_concurrency(NonZeroU32::new(24).unwrap())
-        .unwrap();
+    let (_, settings) = axlauncher_core::desktop::bootstrap::load_startup_with_events(
+        data.clone(),
+        &lifecycle.events(),
+    );
+    let settings = settings.unwrap();
+    reply(settings.submit(SettingsRequest::DownloadConcurrency(
+        NonZeroU32::new(24).unwrap(),
+    )))
+    .unwrap();
     let choices = [
         (
             DownloadSource::MinecraftMetadata,
@@ -33,12 +165,12 @@ fn preferences_are_saved_independently_and_reloaded_for_new_downloads() {
         ),
     ];
     for (source, preference) in choices {
-        settings.set_download_source(source, preference).unwrap();
+        reply(settings.submit(SettingsRequest::DownloadSource(source, preference))).unwrap();
     }
 
-    let saved = DesktopSettings::load(&data).unwrap();
+    let saved = SettingsClient::load(&data).unwrap();
     for (source, preference) in choices {
-        assert_eq!(saved.download_source(source), preference);
+        assert_eq!(saved.service_sources().preference(source), preference);
     }
     assert_eq!(saved.max_concurrent_downloads(), 24);
 }

@@ -12,7 +12,7 @@ use axlauncher_core::desktop::{
     events::DesktopEvents,
     installation::{InstallEvent, InstallRequest, InstallState, InstallTarget, InstallTerminal},
     instance_model::{Instance, InstanceId},
-    sources::DownloadOptions,
+    settings::DownloadOptions,
 };
 use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
 use axlauncher_core::storage::DataDir;

@@ -3,7 +3,7 @@
 
 //! Minecraft version catalog loading and picker labels.
 
-use axlauncher_core::desktop::installation::catalog;
+use axlauncher_core::desktop::launching;
 use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_core::install::vanilla::MinecraftCatalog;
 use axlauncher_core::mc_version::{JavaVersionKind, classify_java};
@@ -26,7 +26,7 @@ impl ProfileCreation {
         }
         self.minecraft_status = CatalogStatus::Loading;
         let options = self.options.clone();
-        let task = cx.background_spawn(async move { catalog::minecraft_versions(options) });
+        let task = cx.background_spawn(async move { launching::minecraft_versions(options) });
         cx.spawn_in(window, async move |view, cx| {
             Self::complete_minecraft_request(view, cx, task.await);
         })

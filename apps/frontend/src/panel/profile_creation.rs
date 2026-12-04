@@ -3,8 +3,8 @@
 
 //! Version selection and catalog queries for the instance creation form.
 
-use axlauncher_core::desktop::settings::{LauncherLanguage, MinecraftRoot};
-use axlauncher_core::desktop::{installation::catalog, sources::DownloadOptions};
+use axlauncher_core::desktop::launching;
+use axlauncher_core::desktop::settings::{DownloadOptions, LauncherLanguage, MinecraftRoot};
 use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::install::vanilla::MinecraftCatalog;
 use axlauncher_core::spi::{LoaderKind, LoaderVersion};
@@ -343,7 +343,7 @@ impl ProfileCreation {
         self.loader_catalog.loading();
         let options = self.options.clone();
         let task =
-            cx.background_spawn(async move { catalog::loader_versions(options, kind, &game) });
+            cx.background_spawn(async move { launching::loader_versions(options, kind, &game) });
         cx.spawn_in(window, async move |view, cx| {
             Self::complete_loader_request(view, cx, revision, task.await);
         })
@@ -445,7 +445,7 @@ fn loader_choices(language: LauncherLanguage) -> SearchableVec<Choice> {
         Game::VANILLA_KIND,
         text(language, "instances.create.loader.vanilla"),
     )]);
-    for kind in catalog::supported_loaders() {
+    for kind in launching::supported_loaders() {
         let label = match kind {
             LoaderKind::Fabric => "Fabric",
             LoaderKind::LegacyFabric => "Legacy Fabric",

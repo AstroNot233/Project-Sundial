@@ -2,20 +2,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::num::NonZeroU32;
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
-    ReserveError, ScopedRegistration,
+    ScopedRegistration,
 };
 use axlauncher_storage::{DataPath, Document};
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
-use crate::desktop::sources::DownloadOptions;
+use crate::desktop::settings::{
+    DownloadOptions, SettingsChangeView, SettingsClient, SettingsCommandError, SettingsCommitted,
+    SettingsOriginView, SettingsOutcome, SettingsReply, SettingsRequest, SettingsRequestSettled,
+    ThemeChoice,
+};
+use axlauncher_scheduler_backend::SchedulerError;
 
-struct Commits(mpsc::Sender<SettingsCommitted>);
+const DEADLINE: Duration = Duration::from_secs(5);
+
+struct Commits {
+    sender: mpsc::Sender<EventEnvelope<SettingsCommitted>>,
+    order: Arc<Mutex<Vec<&'static str>>>,
+}
 
 impl PostHook<SettingsCommitted> for Commits {
     async fn after(
@@ -23,17 +33,45 @@ impl PostHook<SettingsCommitted> for Commits {
         event: &EventEnvelope<SettingsCommitted>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        self.0
-            .send(event.payload().clone())
+        self.order
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push("committed");
+        self.sender
+            .send(event.clone())
+            .map_err(|_| CallbackError::Permanent)
+    }
+}
+
+struct Settled {
+    sender: mpsc::Sender<EventEnvelope<SettingsRequestSettled>>,
+    order: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl PostHook<SettingsRequestSettled> for Settled {
+    async fn after(
+        &self,
+        event: &EventEnvelope<SettingsRequestSettled>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        self.order
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push("settled");
+        self.sender
+            .send(event.clone())
             .map_err(|_| CallbackError::Permanent)
     }
 }
 
 struct Fixture {
     _registration: ScopedRegistration,
-    service: DesktopSettings,
+    _settled_registration: ScopedRegistration,
+    service: SettingsClient,
     lifecycle: DesktopLifecycle,
-    commits: mpsc::Receiver<SettingsCommitted>,
+    commits: mpsc::Receiver<EventEnvelope<SettingsCommitted>>,
+    settled: mpsc::Receiver<EventEnvelope<SettingsRequestSettled>>,
+    order: Arc<Mutex<Vec<&'static str>>>,
     data: DataDir,
     _root: tempfile::TempDir,
 }
@@ -42,207 +80,295 @@ fn fixture() -> Fixture {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let service = DesktopSettings::new(data.clone(), &lifecycle.events());
+    let service = SettingsClient::new(data.clone(), &lifecycle.events());
     let (sent, commits) = mpsc::channel();
+    let (settled_sent, settled) = mpsc::channel();
+    let order = Arc::new(Mutex::new(Vec::new()));
     let registration = lifecycle
         .events()
         .register(
             service.scope(),
             Registration::post_hook(
-                CallbackOptions::new("settings-test", 0, Duration::from_secs(5)),
-                Commits(sent),
+                CallbackOptions::new("settings-commits", 0, DEADLINE),
+                Commits {
+                    sender: sent,
+                    order: Arc::clone(&order),
+                },
+            ),
+        )
+        .unwrap();
+    let settled_registration = lifecycle
+        .events()
+        .register(
+            service.scope(),
+            Registration::post_hook(
+                CallbackOptions::new("settings-settled", 0, DEADLINE),
+                Settled {
+                    sender: settled_sent,
+                    order: Arc::clone(&order),
+                },
             ),
         )
         .unwrap();
     Fixture {
         _registration: registration,
+        _settled_registration: settled_registration,
         service,
         lifecycle,
         commits,
+        settled,
+        order,
         data,
         _root: root,
     }
 }
 
-#[test]
-fn a_theme_command_writes_then_publishes_the_committed_snapshot() {
-    let fixture = fixture();
-    let snapshot = fixture.service.set_theme(ThemeChoice::Light).unwrap();
-    assert_eq!(snapshot.theme(), ThemeChoice::Light);
-    assert_eq!(snapshot.origin(), &SettingsOriginView::Stored);
-
-    let event = fixture
-        .commits
-        .recv_timeout(Duration::from_secs(5))
-        .unwrap();
-    assert_eq!(event.revision(), 1);
-    assert!(matches!(
-        event.change(),
-        SettingsChangeView::Theme(ThemeChoice::Light)
-    ));
-    assert_eq!(event.snapshot().theme(), ThemeChoice::Light);
-
-    let loaded = DesktopSettings::load(&fixture.data).unwrap();
-    assert_eq!(loaded.theme(), ThemeChoice::Light);
-    assert_eq!(loaded.origin(), &SettingsOriginView::Stored);
+fn reply(
+    reply: SettingsReply,
+) -> Result<Option<EventEnvelope<SettingsCommitted>>, SettingsCommandError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(reply)
 }
 
 #[test]
-fn setting_the_current_theme_again_publishes_nothing() {
+fn a_theme_command_writes_then_publishes_the_committed_snapshot() {
     let fixture = fixture();
-    fixture.service.set_theme(ThemeChoice::Light).unwrap();
-    let event = fixture
-        .commits
-        .recv_timeout(Duration::from_secs(5))
-        .unwrap();
-    assert_eq!(event.revision(), 1);
-
-    let snapshot = fixture.service.set_theme(ThemeChoice::Light).unwrap();
-    assert_eq!(snapshot.theme(), ThemeChoice::Light);
-    assert!(
+    let returned = reply(
         fixture
-            .commits
-            .recv_timeout(Duration::from_millis(250))
-            .is_err()
-    );
+            .service
+            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
+    )
+    .unwrap()
+    .unwrap();
+    let snapshot = returned.payload().snapshot();
+    assert_eq!(snapshot.theme(), ThemeChoice::Light);
+    assert_eq!(snapshot.origin(), &SettingsOriginView::Stored);
+
+    let event = fixture.commits.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(event.metadata(), returned.metadata());
+    assert_eq!(event.metadata().state_version.unwrap().get(), 1);
+    assert_eq!(event.metadata().schema_version.get(), 2);
+    assert!(matches!(
+        event.payload().change(),
+        SettingsChangeView::Theme(ThemeChoice::Light)
+    ));
+    let settled = fixture.settled.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(settled.payload().outcome(), SettingsOutcome::Committed);
+    let (terminal, state) = (settled.metadata(), event.metadata());
+    assert_eq!(terminal.schema_version.get(), 2);
+    assert_eq!(terminal.state_version, state.state_version);
+    assert_eq!(terminal.causation_id, state.causation_id);
+    assert_eq!(terminal.correlation_id, state.correlation_id);
+    assert_ne!(terminal.id, state.id);
     assert_eq!(
-        DesktopSettings::load(&fixture.data).unwrap().theme(),
+        *fixture
+            .order
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ["committed", "settled"]
+    );
+    assert!(fixture.settled.try_recv().is_err());
+    assert_eq!(
+        SettingsClient::load(&fixture.data).unwrap().theme(),
         ThemeChoice::Light
     );
 }
 
 #[test]
-fn language_commands_commit_in_order() {
+fn setting_the_current_theme_again_publishes_only_a_settled_terminal() {
     let fixture = fixture();
-    fixture
-        .service
-        .set_launcher_language(LauncherLanguage::SimplifiedChinese)
-        .unwrap();
-    fixture.service.set_default_game_language("ja-JP").unwrap();
+    reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
+    )
+    .unwrap();
+    let _ = fixture.commits.recv_timeout(DEADLINE).unwrap();
+    let _ = fixture.settled.recv_timeout(DEADLINE).unwrap();
 
-    let first = fixture
-        .commits
-        .recv_timeout(Duration::from_secs(5))
-        .unwrap();
-    let second = fixture
-        .commits
-        .recv_timeout(Duration::from_secs(5))
-        .unwrap();
-    assert_eq!(first.revision(), 1);
-    assert_eq!(second.revision(), 2);
-    assert!(matches!(
-        first.change(),
-        SettingsChangeView::LauncherLanguage(LauncherLanguage::SimplifiedChinese)
-    ));
-    assert!(matches!(
-        second.change(),
-        SettingsChangeView::DefaultGameLanguage(language) if language == "ja_jp"
-    ));
-
-    let loaded = DesktopSettings::load(&fixture.data).unwrap();
-    assert_eq!(
-        loaded.launcher_language(),
-        LauncherLanguage::SimplifiedChinese
-    );
-    assert_eq!(loaded.default_game_language(), "ja_jp");
+    let unchanged = reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
+    )
+    .unwrap();
+    assert!(unchanged.is_none());
+    assert_unversioned_terminal(&fixture, SettingsOutcome::Unchanged);
+    let changed = reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Theme(ThemeChoice::Dark)),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(changed.metadata().state_version.unwrap().get(), 2);
 }
 
 #[test]
-fn an_invalid_game_language_does_not_write_or_publish() {
+fn an_empty_environment_save_publishes_only_an_unchanged_terminal() {
     let fixture = fixture();
-    let error = fixture
-        .service
-        .set_default_game_language("not a locale!")
-        .unwrap_err();
+    reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
+    )
+    .unwrap();
+    let _ = fixture.commits.recv_timeout(DEADLINE).unwrap();
+    let _ = fixture.settled.recv_timeout(DEADLINE).unwrap();
+    let unchanged = reply(fixture.service.submit(SettingsRequest::Environment {
+        theme: None,
+        default_game_language: None,
+    }))
+    .unwrap();
+    assert!(unchanged.is_none());
+    assert_unversioned_terminal(&fixture, SettingsOutcome::Unchanged);
+}
+
+#[test]
+fn an_invalid_language_publishes_one_failed_terminal() {
+    let fixture = fixture();
+    let error = reply(
+        fixture
+            .service
+            .submit(SettingsRequest::DefaultGameLanguage("not a locale!".into())),
+    )
+    .unwrap_err();
     assert!(matches!(error, SettingsCommandError::InvalidGameLanguage));
-    assert!(fixture.commits.try_recv().is_err());
-
-    let loaded = DesktopSettings::load(&fixture.data).unwrap();
-    assert_eq!(loaded.default_game_language(), "");
-}
-
-#[test]
-fn the_environment_command_commits_both_preferences_once() {
-    let fixture = fixture();
-    let snapshot = fixture
-        .service
-        .save_environment(Some(ThemeChoice::Light), Some("ja_jp".into()))
-        .unwrap();
-    assert_eq!(snapshot.theme(), ThemeChoice::Light);
-    assert_eq!(snapshot.default_game_language(), "ja_jp");
-
-    let event = fixture
-        .commits
-        .recv_timeout(Duration::from_secs(5))
-        .unwrap();
-    assert_eq!(event.revision(), 1);
-    assert!(matches!(
-        event.change(),
-        SettingsChangeView::Environment {
-            theme: Some(ThemeChoice::Light),
-            default_game_language: Some(language),
-        } if language == "ja_jp"
-    ));
-    assert!(fixture.commits.try_recv().is_err());
-}
-
-#[test]
-fn service_sources_and_download_concurrency_round_trip() {
-    let fixture = fixture();
-    fixture
-        .service
-        .set_download_concurrency(NonZeroU32::new(24).unwrap())
-        .unwrap();
-    fixture
-        .service
-        .set_download_source(
-            DownloadSource::MinecraftMetadata,
-            SourcePreference::MirrorPreferred,
-        )
-        .unwrap();
-    fixture.service.set_fallen_proxy(true).unwrap();
-
-    let loaded = DesktopSettings::load(&fixture.data).unwrap();
-    assert_eq!(loaded.max_concurrent_downloads(), 24);
-    let sources = loaded.service_sources();
+    assert_unversioned_terminal(&fixture, SettingsOutcome::Failed);
     assert_eq!(
-        sources.preference(DownloadSource::MinecraftMetadata),
-        SourcePreference::MirrorPreferred
+        SettingsClient::load(&fixture.data)
+            .unwrap()
+            .default_game_language(),
+        ""
     );
-    assert!(sources.fallen_proxy());
-    let options = DownloadOptions::from_snapshot(Some(&loaded));
-    assert_eq!(options.concurrency(), 24);
+}
+
+fn assert_unversioned_terminal(fixture: &Fixture, outcome: SettingsOutcome) {
+    let terminal = fixture.settled.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(terminal.payload().outcome(), outcome);
+    assert_eq!(terminal.metadata().state_version, None);
+    assert!(fixture.settled.try_recv().is_err());
+    assert!(fixture.commits.try_recv().is_err());
 }
 
 #[test]
-fn a_closed_bus_rejects_the_command_before_the_write() {
+fn environment_and_source_commands_commit_once() {
+    let fixture = fixture();
+    let commit = reply(fixture.service.submit(SettingsRequest::Environment {
+        theme: Some(ThemeChoice::Light),
+        default_game_language: Some("ja_jp".into()),
+    }))
+    .unwrap()
+    .unwrap();
+    assert_eq!(commit.payload().snapshot().default_game_language(), "ja_jp");
+    let _ = fixture.commits.recv_timeout(DEADLINE).unwrap();
+    let _ = fixture.settled.recv_timeout(DEADLINE).unwrap();
+
+    reply(fixture.service.submit(SettingsRequest::DownloadConcurrency(
+        NonZeroU32::new(24).unwrap(),
+    )))
+    .unwrap();
+    reply(fixture.service.submit(SettingsRequest::DownloadSource(
+        DownloadSource::MinecraftMetadata,
+        SourcePreference::MirrorPreferred,
+    )))
+    .unwrap();
+    reply(fixture.service.submit(SettingsRequest::FallenProxy(true))).unwrap();
+
+    let loaded = SettingsClient::load(&fixture.data).unwrap();
+    assert_eq!(loaded.max_concurrent_downloads(), 24);
+    assert!(loaded.service_sources().fallen_proxy());
+    assert_eq!(
+        DownloadOptions::from_snapshot(Some(&loaded)).concurrency(),
+        24
+    );
+}
+
+#[test]
+fn a_closed_bus_rejects_before_the_write() {
     let mut fixture = fixture();
-    let settings_file = fixture
-        .service
-        .data_directory_summary()
+    let settings_file = SettingsClient::data_directory_summary(&fixture.data)
         .settings_file()
         .to_owned();
     let reaper = fixture.lifecycle.begin_shutdown().unwrap();
     reaper.join().unwrap();
 
-    let error = fixture.service.set_theme(ThemeChoice::Light).unwrap_err();
+    let error = reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
+    )
+    .unwrap_err();
     assert!(matches!(
         error,
-        SettingsCommandError::Admission(ReserveError::Closed)
+        SettingsCommandError::Scheduler(SchedulerError::Closed)
     ));
     assert!(!settings_file.exists());
     assert_eq!(
-        DesktopSettings::load(&fixture.data).unwrap().theme(),
+        SettingsClient::load(&fixture.data).unwrap().theme(),
         ThemeChoice::Dark
     );
 }
 
 #[test]
+fn submitting_a_settings_write_does_not_wait_for_the_document_lock() {
+    let fixture = fixture();
+    let lock = Document::Settings
+        .lock(fixture.data.path(DataPath::Root))
+        .unwrap();
+    let started = Instant::now();
+    let pending = fixture
+        .service
+        .submit(SettingsRequest::Theme(ThemeChoice::Light));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "submission waited for the settings document lock"
+    );
+    drop(lock);
+    reply(pending).unwrap();
+}
+
+#[test]
+fn shutdown_drains_queued_settings_while_the_terminal_bus_is_open() {
+    let mut fixture = fixture();
+    let lock = Document::Settings
+        .lock(fixture.data.path(DataPath::Root))
+        .unwrap();
+    let first = fixture
+        .service
+        .submit(SettingsRequest::Theme(ThemeChoice::Light));
+    let second = fixture
+        .service
+        .submit(SettingsRequest::Theme(ThemeChoice::Dark));
+    let reaper = fixture.lifecycle.begin_shutdown().unwrap();
+    drop(lock);
+    reaper.join().unwrap();
+    let second = reply(second).unwrap().unwrap();
+    let first = reply(first).unwrap().unwrap();
+    for (version, theme, commit) in [
+        (1, ThemeChoice::Light, first),
+        (2, ThemeChoice::Dark, second),
+    ] {
+        let published = fixture.commits.recv_timeout(DEADLINE).unwrap();
+        let terminal = fixture.settled.recv_timeout(DEADLINE).unwrap();
+        let metadata = commit.metadata();
+        assert_eq!(commit.payload().snapshot().theme(), theme);
+        assert_eq!(metadata.state_version.unwrap().get(), version);
+        assert_eq!(metadata, published.metadata());
+        assert_eq!(terminal.metadata().state_version, metadata.state_version);
+    }
+}
+#[path = "roots.rs"]
+mod roots;
+
+#[test]
 fn the_data_directory_summary_matches_the_bound_directory() {
     let fixture = fixture();
-    let summary = fixture.service.data_directory_summary();
+    let summary = SettingsClient::data_directory_summary(&fixture.data);
     assert_eq!(summary.root(), fixture.data.path(DataPath::Root));
-    assert_eq!(summary.profiles(), fixture.data.path(DataPath::Profiles));
     assert_eq!(
         summary.settings_file(),
         Document::Settings.path(fixture.data.path(DataPath::Root))
@@ -259,7 +385,7 @@ fn a_quarantined_document_is_reported_as_a_view_origin() {
     )
     .unwrap();
 
-    let loaded = DesktopSettings::load(&data).unwrap();
+    let loaded = SettingsClient::load(&data).unwrap();
     assert!(matches!(
         loaded.origin(),
         SettingsOriginView::Quarantined { .. }

@@ -137,6 +137,15 @@ impl SettingsSnapshot {
         self.data.workspace()
     }
 
+    pub fn instance_roots(
+        settings: Option<&Self>,
+    ) -> impl Iterator<Item = crate::desktop::instance_model::InstanceRoot> + '_ {
+        use crate::desktop::instance_model::InstanceRoot;
+        let registered = settings.into_iter().flat_map(Self::minecraft_roots);
+        std::iter::once(InstanceRoot::Workspace)
+            .chain(registered.cloned().map(InstanceRoot::Minecraft))
+    }
+
     pub fn minecraft_roots(&self) -> impl ExactSizeIterator<Item = &MinecraftRoot> {
         self.data.minecraft_roots()
     }
@@ -149,15 +158,11 @@ impl SettingsSnapshot {
         self.data.max_concurrent_downloads()
     }
 
-    pub fn download_source(&self, source: DownloadSource) -> SourcePreference {
-        self.data.download_source(source)
-    }
-
     pub fn service_sources(&self) -> ServiceSourceOptions {
         ServiceSourceOptions {
-            metadata: self.download_source(DownloadSource::MinecraftMetadata),
-            files: self.download_source(DownloadSource::MinecraftFiles),
-            maven_central: self.download_source(DownloadSource::MavenCentral),
+            metadata: self.data.download_source(DownloadSource::MinecraftMetadata),
+            files: self.data.download_source(DownloadSource::MinecraftFiles),
+            maven_central: self.data.download_source(DownloadSource::MavenCentral),
             fallen_proxy: self.data.use_fallen_proxy(),
         }
     }

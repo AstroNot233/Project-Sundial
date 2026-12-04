@@ -8,7 +8,7 @@ use axlauncher_core::desktop::installation::{
     InstallCancellation, InstallEvent, InstallOutcome, InstallRequest, InstallState, InstallTarget,
     InstallTerminal,
 };
-use axlauncher_core::desktop::sources::DownloadOptions;
+use axlauncher_core::desktop::settings::DownloadOptions;
 use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
     Registration,

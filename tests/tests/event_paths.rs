@@ -37,7 +37,7 @@ const CONTENT_DEBUG: &str =
 const CONTENT_ACTIONS: &str =
     include_str!("../../apps/frontend/src/panel/instances/content_index/actions.rs");
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
-const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/desktop/events/bootstrap.rs");
+const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/desktop/settings/bootstrap.rs");
 
 #[test]
 fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {
@@ -226,7 +226,7 @@ fn event_crate_has_no_compile_time_registration_scaffold() {
 fn profile_install_path_has_no_progress_callback() {
     assert!(INSTALLS.contains("request.install(&path)"));
     assert!(!INSTALLS.contains("request.install(&path, |_| {})"));
-    let installation = include_str!("../../apps/core/src/desktop/installation.rs");
+    let installation = include_str!("../../apps/core/src/desktop/installation/service.rs");
     assert!(installation.contains("pub fn install(self, directory: &Path)"));
 }
 

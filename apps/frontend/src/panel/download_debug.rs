@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use axlauncher_core::desktop::downloads;
-use axlauncher_core::desktop::sources::DownloadOptions;
+use axlauncher_core::desktop::settings::DownloadOptions;
 use axlauncher_core::download_spi::{DownloadJob, FileDownloader, TransferStats};
 use axlauncher_core::network_spi::DownloadProtocol;
 use axlauncher_core::storage::{DataDir, DataPath};
@@ -23,6 +23,7 @@ use tokio::sync::oneshot;
 use crate::i18n::tr;
 
 mod batch;
+mod state;
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(300);
 const MIB: f64 = (1024 * 1024) as f64;

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceId, InstanceRoot},
     instance_settings::{self, EditCancellation, InstanceHeap, InstanceTarget},
@@ -104,7 +105,7 @@ impl RootView {
     }
 
     fn root_for(&self, instance: &Instance) -> InstanceRoot {
-        InstanceRoot::registered(self.settings.as_ref())
+        SettingsSnapshot::instance_roots(self.settings.as_ref())
             .find(|root| instance.location().belongs_to(root))
             .unwrap_or(InstanceRoot::Workspace)
     }
@@ -160,7 +161,7 @@ impl RootView {
         // The workspace can report duplicate UUIDs. Their rows still select by directory.
         let root = self.root_for(target);
         let scope = root.scope(paths, &self.events);
-        let revision = root.revision(paths, &self.events);
+        let revision = root.state_version(paths, &self.events);
         let previous = self.selected_instance_id().filter(|id| *id != target.id());
         let event = match root.prepare_selection(
             paths,

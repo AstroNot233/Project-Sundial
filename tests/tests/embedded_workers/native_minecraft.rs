@@ -10,8 +10,9 @@ use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceRoot, discover_root},
     instance_settings::{EditCancellation, InstanceTarget},
     launching::{LaunchFailure, LaunchJob, Player},
-    settings::{DesktopSettings, SettingsSnapshot},
-    sources::DownloadOptions,
+    settings::{
+        DownloadOptions, SettingsRequest, SettingsSnapshot, bootstrap::load_startup_with_events,
+    },
 };
 use axlauncher_install::prepare::Progress;
 use axlauncher_launch::{Session, version};
@@ -91,17 +92,20 @@ fn register_minecraft(
 ) -> SettingsSnapshot {
     let directory = parent.join("minecraft");
     fs::create_dir(&directory).unwrap();
-    let settings = DesktopSettings::new(data.clone(), events);
-    settings
-        .roots()
-        .register_minecraft_root(&directory)
-        .unwrap();
-    settings
-        .set_download_source(
-            DownloadSource::MinecraftFiles,
-            SourcePreference::OfficialOnly,
-        )
-        .unwrap()
+    let (_, client) = load_startup_with_events(data.clone(), events);
+    super::run(
+        client
+            .unwrap()
+            .submit(SettingsRequest::AddMinecraftRoot(directory)),
+    )
+    .unwrap();
+    let client = load_startup_with_events(data.clone(), events).1.unwrap();
+    super::run(client.submit(SettingsRequest::DownloadSource(
+        DownloadSource::MinecraftFiles,
+        SourcePreference::OfficialOnly,
+    )))
+    .unwrap();
+    axlauncher_core::desktop::settings::SettingsClient::load(data).unwrap()
 }
 
 fn report(phase: &str, progress: Progress) {

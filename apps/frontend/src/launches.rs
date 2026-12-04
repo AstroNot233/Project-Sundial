@@ -14,7 +14,7 @@ use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_core::desktop::{
     events::DesktopEvents,
     launching::{LaunchEvent, LaunchJob, LaunchTerminal, Player},
-    sources::DownloadOptions,
+    settings::DownloadOptions,
 };
 use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
 use axlauncher_ui::AppContext;

@@ -17,7 +17,7 @@ use axlauncher_ui::{AnyWindowHandle, AppContext, Entity, Palette, WindowOptions,
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::{Startup, load_at};
+use crate::Startup;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
@@ -26,12 +26,13 @@ fn desktop_window(
     data: DataDir,
     events: DesktopEvents,
 ) -> (AnyWindowHandle, Entity<RootView>) {
-    let loaded = load_at(data.clone());
+    let (loaded, settings) = crate::load_at(data.clone(), &events);
     let startup = Startup {
         palette: Palette::Dark,
         instances: crate::scan_instances(Some(&data), loaded.settings.as_ref()),
         loaded,
         events,
+        settings,
     };
     cx.update(|cx| {
         Palette::Dark.install(cx);
@@ -96,7 +97,7 @@ impl EventHandler<InstanceCommitted> for RetryRemoval {
     }
 }
 
-type Change = (EventScope, InstanceCommit);
+type Change = (EventScope, NonZeroU64, InstanceCommit);
 
 struct Commits(mpsc::Sender<Change>);
 
@@ -107,7 +108,11 @@ impl PostHook<InstanceCommitted> for Commits {
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
         self.0
-            .send((event.metadata().scope, event.payload().commit()))
+            .send((
+                event.metadata().scope,
+                event.metadata().state_version.unwrap(),
+                event.payload().commit(),
+            ))
             .unwrap();
         Ok(())
     }
@@ -161,7 +166,7 @@ fn committed_removal_refreshes_the_list_once_and_ignores_older_delivery() {
     cx.run_until_parked();
     assert_selection(&cx, &view, None);
     let unrelated = instances.create("Unrelated", Game::new("1.21.11")).unwrap();
-    let foreign = (foreign.scope(), recent.1);
+    let foreign = (foreign.scope(), NonZeroU64::MAX, recent.2);
     assert_ignores_deliveries(&cx, &view, &unrelated, [recent, old, foreign]);
     cx.quit();
 }
@@ -177,7 +182,8 @@ fn assert_ignores_deliveries(
             // A second discovery would load the unrelated profile from disk.
             deliveries
                 .into_iter()
-                .for_each(|(scope, commit)| view.instance_committed((scope, commit, None), cx));
+                .map(|(scope, version, commit)| (scope, version, commit, None))
+                .for_each(|delivery| view.instance_committed(delivery, cx));
             assert!(view.instances.find(unrelated).is_none());
             assert!(view.instances.selected().is_none());
         })
@@ -186,7 +192,6 @@ fn assert_ignores_deliveries(
 
 #[test]
 fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection() {
-    use axlauncher_core::desktop::settings::DesktopSettings;
     use axlauncher_core::storage::{GameDir, GameLayout, VersionPath, canonical_game_path};
 
     let fixture = tempfile::tempdir().unwrap();
@@ -194,10 +199,9 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
     let first = fixture.path().join("first");
     let second = fixture.path().join("second");
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let settings = DesktopSettings::new(data.clone(), &lifecycle.events());
     for root in [&first, &second] {
         std::fs::create_dir(root).unwrap();
-        settings.roots().register_minecraft_root(root).unwrap();
+        register_minecraft(&data, &lifecycle.events(), root.to_path_buf());
     }
     let put = |root: &Path, name: &str| {
         let tree = GameDir::new(
@@ -226,7 +230,7 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
         )
         .unwrap();
     workspace.create("Fixture", Game::new("1.21.11")).unwrap();
-    let (_, commit) = received.recv_timeout(DEADLINE).unwrap();
+    let (_, version, commit) = received.recv_timeout(DEADLINE).unwrap();
     let cx = TestAppContext::single();
     let view = desktop(&cx, data.clone(), events.clone());
     cx.run_until_parked();
@@ -239,13 +243,34 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
             let left_id = view.selected_instance_id().unwrap();
             assert_ne!(left_id, right.id());
             let scope = view.root_for(right).scope(&data, &events);
-            view.instance_committed((scope, commit, None), cx);
+            view.instance_committed((scope, version, commit, None), cx);
             assert_eq!(view.selected_instance_id(), Some(left_id));
             assert!(view.instances.find(&refreshed).is_some());
             assert!(view.instances.find(&missed).is_none());
         })
     });
     cx.quit();
+}
+
+fn register_minecraft(
+    data: &DataDir,
+    events: &DesktopEvents,
+    root: std::path::PathBuf,
+) -> axlauncher_core::desktop::settings::SettingsSnapshot {
+    use axlauncher_core::desktop::settings::{
+        SettingsRequest, bootstrap::load_startup_with_events,
+    };
+    let (_, client) = load_startup_with_events(data.clone(), events);
+    futures::executor::block_on(
+        client
+            .unwrap()
+            .submit(SettingsRequest::AddMinecraftRoot(root)),
+    )
+    .unwrap()
+    .unwrap()
+    .payload()
+    .snapshot()
+    .clone()
 }
 
 fn assert_selection(cx: &TestAppContext, view: &Entity<RootView>, directory: Option<&Path>) {
@@ -256,78 +281,8 @@ fn assert_selection(cx: &TestAppContext, view: &Entity<RootView>, directory: Opt
     );
 }
 
-#[test]
-fn failed_native_repairs_settle_the_registered_root_slot() {
-    use crate::installations::Installation;
-    use axlauncher_core::desktop::installation::{InstallState, InstallTarget};
-    use axlauncher_core::storage::{GameAccess, GameDir, GameLayout, VersionPath};
-
-    let temp = tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
-    let root = temp.path().join("native");
-    std::fs::create_dir(&root).unwrap();
-    use axlauncher_core::desktop::settings::DesktopSettings;
-    let lifecycle = DesktopLifecycle::start().unwrap();
-    let settings = DesktopSettings::new(data.clone(), &lifecycle.events())
-        .roots()
-        .register_minecraft_root(&root)
-        .unwrap();
-    let tree = GameDir::new(
-        settings.minecraft_roots().next().unwrap().path(),
-        GameLayout::Minecraft {
-            launcher_cache: data.path(DataPath::Cache).to_owned(),
-        },
-    );
-    let document = tree.version_path("fixture", VersionPath::Document);
-    let directory = document.parent().unwrap();
-    std::fs::create_dir_all(directory).unwrap();
-    std::fs::write(&document, br#"{"id":"fixture","clientVersion":"1.21.11"}"#).unwrap();
-    let _lock = tree.lock(GameAccess::Install).unwrap();
-    let cx = TestAppContext::single();
-    let view = desktop(&cx, data.clone(), lifecycle.events());
-    let key = cx.update(|cx| {
-        view.update(cx, |view, cx| {
-            let key = view
-                .instances
-                .find(directory)
-                .and_then(InstallTarget::for_instance)
-                .unwrap()
-                .key();
-            view.repair_instance(directory, cx);
-            assert!(matches!(
-                &view.installations[tree.root()][&key],
-                Installation::Running(InstallState::Preparing)
-            ));
-            key
-        })
-    });
-    wait_for_failed_repair(&cx, &view, tree.root(), &key);
-    cx.read(|cx| assert!(!view.read(cx).installations.contains_key(data.game().root())));
-    cx.quit();
-}
-
-fn wait_for_failed_repair(cx: &TestAppContext, view: &Entity<RootView>, root: &Path, key: &str) {
-    use crate::installations::Installation;
-
-    let deadline = std::time::Instant::now() + DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let settled = cx.read(|cx| {
-            matches!(
-                view.read(cx).installations[root][key],
-                Installation::Failed(_)
-            )
-        });
-        if settled {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "native repair did not settle its slot"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
+#[path = "changes/repair.rs"]
+mod repair;
 
 fn id(directory: &Path) -> &str {
     directory.file_name().unwrap().to_str().unwrap()
@@ -341,7 +296,7 @@ fn remove(
     let removal = instances.delete(directory, id(directory)).unwrap();
     loop {
         let event = received.recv_timeout(DEADLINE).unwrap();
-        if event.1.change() == InstanceChange::Removed(removal) {
+        if event.2.change() == InstanceChange::Removed(removal) {
             return event;
         }
     }

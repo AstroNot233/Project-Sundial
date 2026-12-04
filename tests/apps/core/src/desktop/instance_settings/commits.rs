@@ -15,7 +15,7 @@ use crate::desktop::{
     java,
 };
 
-struct Commits(mpsc::Sender<InstanceCommit>);
+struct Commits(mpsc::Sender<(u64, InstanceCommit)>);
 
 impl PostHook<InstanceCommitted> for Commits {
     async fn after(
@@ -23,7 +23,8 @@ impl PostHook<InstanceCommitted> for Commits {
         event: &EventEnvelope<InstanceCommitted>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        self.0.send(event.payload().commit()).unwrap();
+        let version = event.metadata().state_version.unwrap().get();
+        self.0.send((version, event.payload().commit())).unwrap();
         Ok(())
     }
 }
@@ -51,7 +52,7 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
         .create("Original", profile::Game::new("1.21.11"))
         .unwrap();
     assert_eq!(
-        updates.recv_timeout(DEADLINE).unwrap().change(),
+        updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Created(InstanceCreation::New)
     );
     let discovery = profile::discover(data.path(DataPath::Profiles));
@@ -67,7 +68,7 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
     )
     .unwrap();
     check_heap_commit(&instances, &current);
-    for (revision, expected) in [
+    for (expected_version, expected) in [
         (
             2,
             InstanceChange::Renamed {
@@ -77,9 +78,9 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
         ),
         (3, InstanceChange::HeapChanged(MaximumHeap::new(2048))),
     ] {
-        let event = updates.recv_timeout(DEADLINE).unwrap();
+        let (version, event) = updates.recv_timeout(DEADLINE).unwrap();
         assert_eq!(event.instance(), Some(current.event_id()));
-        assert_eq!(event.revision(), revision);
+        assert_eq!(version, expected_version);
         assert_eq!(event.change(), expected);
     }
     assert!(updates.try_recv().is_err());
@@ -106,7 +107,7 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
         .create("Original", profile::Game::new("1.21.11"))
         .unwrap();
     assert_eq!(
-        updates.recv_timeout(DEADLINE).unwrap().change(),
+        updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Created(InstanceCreation::New)
     );
     let discovery = profile::discover(data.path(DataPath::Profiles));
@@ -129,7 +130,7 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
 
     commit_name(&instances, &target, "Renamed", &EditCancellation::default()).unwrap();
     assert_eq!(
-        updates.recv_timeout(DEADLINE).unwrap().change(),
+        updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Renamed {
             display_name_changed: true,
             folder: None,
@@ -137,176 +138,8 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
     );
 }
 
-#[test]
-fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
-    use crate::desktop::instance_model::{InstanceRoot, discover_root};
-
-    let temp = tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
-    let lifecycle = DesktopLifecycle::start().unwrap();
-    let (root, game) = register_minecraft(&data, temp.path(), &lifecycle);
-    write_version(&game, "Original", r#"{"id":"Original"}"#);
-    let saved_root = data.path(DataPath::Root);
-    let java_path = temp.path().join("java");
-    state::javas::update(saved_root, |saved| {
-        saved.set_minecraft_preference(root.id(), "Original", Some(java_path.clone()))
-    })
-    .unwrap();
-    let registered = InstanceRoot::Minecraft(root.clone());
-    let entry = discover_root(&data, &registered).instances.remove(0);
-    let target = InstanceTarget::from_instance(&entry, &data).unwrap();
-    let events = lifecycle.events();
-    let (sender, updates) = mpsc::channel();
-    let _observation = events
-        .register(
-            registered.scope(&data, &events),
-            Registration::post_hook(
-                CallbackOptions::new("minecraft-rename-test", 0, DEADLINE),
-                Commits(sender),
-            ),
-        )
-        .unwrap();
-    target.check_scope(&data).unwrap();
-    let renamed = target
-        .native
-        .as_ref()
-        .unwrap()
-        .rename(&data, &events, "New name", &EditCancellation::default())
-        .unwrap();
-    let commit = updates.recv_timeout(DEADLINE).unwrap();
-    let entry = discover_root(&data, &registered).instances.remove(0);
-    assert_eq!(renamed, entry.location().directory());
-    assert_eq!(commit.instance(), Some(entry.id()));
-    let java = state::javas::load(saved_root).unwrap();
-    assert_eq!(java.minecraft_preference(root.id(), "Original"), None);
-    assert_eq!(
-        java.minecraft_preference(root.id(), "New name"),
-        Some(java_path.as_path())
-    );
-}
-
-#[test]
-fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
-    use crate::desktop::instance_model::{InstanceRoot, discover_root};
-
-    let temp = tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
-    let lifecycle = DesktopLifecycle::start().unwrap();
-    let (root, game) = register_minecraft(&data, temp.path(), &lifecycle);
-    for (name, json) in [
-        ("base", r#"{"id":"base"}"#),
-        ("dependent", r#"{"id":"dependent","inheritsFrom":"base"}"#),
-    ] {
-        write_version(&game, name, json);
-    }
-    let java_path = temp.path().join("java");
-    let data_root = data.path(DataPath::Root);
-    state::javas::update(data_root, |saved| {
-        for folder in ["base", "dependent"] {
-            saved.set_minecraft_preference(root.id(), folder, Some(java_path.clone()));
-        }
-    })
-    .unwrap();
-    let entry = discover_root(&data, &InstanceRoot::Minecraft(root.clone()))
-        .instances
-        .remove(0);
-    let target = InstanceTarget::from_instance(&entry, &data).unwrap();
-    let events = lifecycle.events();
-    assert!(
-        target
-            .delete(&data, &events)
-            .unwrap_err()
-            .contains("references")
-    );
-    assert_eq!(
-        state::javas::load(data_root)
-            .unwrap()
-            .minecraft_preference(root.id(), "base"),
-        Some(java_path.as_path())
-    );
-
-    write_version(&game, "dependent", r#"{"id":"dependent"}"#);
-    target.delete(&data, &events).unwrap();
-    assert!(!entry.location().directory().exists());
-    let saved = state::javas::load(data_root).unwrap();
-    assert_eq!(saved.minecraft_preference(root.id(), "base"), None);
-    assert_eq!(
-        saved.minecraft_preference(root.id(), "dependent"),
-        Some(java_path.as_path())
-    );
-}
-
-#[test]
-fn minecraft_java_writes_refuse_a_folder_edit_and_a_deleted_instance() {
-    use crate::desktop::instance_model::{InstanceRoot, discover_root};
-    use axlauncher_storage::GameAccess;
-
-    let temp = tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
-    let lifecycle = DesktopLifecycle::start().unwrap();
-    let events = lifecycle.events();
-    let (root, game) = register_minecraft(&data, temp.path(), &lifecycle);
-    write_version(&game, "Original", r#"{"id":"Original"}"#);
-    let entry = discover_root(&data, &InstanceRoot::Minecraft(root))
-        .instances
-        .remove(0);
-    let runtime = java::test_runtime(&temp.path().join("test-java"), 21);
-    let runtime = java::add(&data, &runtime).unwrap();
-    let select = || java::set_minecraft_preference(&data, &events, &entry, Some(runtime.path()));
-
-    let edits = game.lock(GameAccess::EditVersion("Original")).unwrap();
-    assert!(matches!(
-        select(),
-        Err(java::JavaCatalogError::InstanceLock(_))
-    ));
-    assert_eq!(java::list(&data).unwrap().instance_preference(&entry), None);
-    drop(edits);
-    select().unwrap();
-    assert_eq!(
-        java::list(&data).unwrap().instance_preference(&entry),
-        Some(runtime.path())
-    );
-
-    InstanceTarget::from_instance(&entry, &data)
-        .unwrap()
-        .delete(&data, &events)
-        .unwrap();
-    assert!(matches!(
-        select(),
-        Err(java::JavaCatalogError::InstanceChanged)
-    ));
-    assert_eq!(java::list(&data).unwrap().instance_preference(&entry), None);
-}
-
-fn register_minecraft(
-    data: &DataDir,
-    parent: &Path,
-    lifecycle: &DesktopLifecycle,
-) -> (axlauncher_state::MinecraftRoot, axlauncher_storage::GameDir) {
-    use crate::desktop::settings::DesktopSettings;
-    use axlauncher_storage::{GameDir, GameLayout};
-
-    let directory = parent.join("minecraft");
-    std::fs::create_dir(&directory).unwrap();
-    let settings = DesktopSettings::new(data.clone(), &lifecycle.events())
-        .roots()
-        .register_minecraft_root(&directory)
-        .unwrap();
-    let root = settings.minecraft_roots().next().unwrap().clone();
-    let tree = GameDir::new(
-        root.path(),
-        GameLayout::Minecraft {
-            launcher_cache: data.path(DataPath::Cache).to_owned(),
-        },
-    );
-    (root, tree)
-}
-
-fn write_version(game: &axlauncher_storage::GameDir, name: &str, json: &str) {
-    let document = game.version_path(name, axlauncher_storage::VersionPath::Document);
-    std::fs::create_dir_all(document.parent().unwrap()).unwrap();
-    std::fs::write(document, json).unwrap();
-}
+#[path = "commits/native.rs"]
+mod native;
 
 fn concurrent_rename(
     instances: &DesktopInstances,
@@ -376,7 +209,7 @@ fn java_preference_observations_follow_changes_and_registration_removal() {
         .create("Instance", profile::Game::new("1.21.11"))
         .unwrap();
     assert_eq!(
-        updates.recv_timeout(DEADLINE).unwrap().change(),
+        updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Created(InstanceCreation::New)
     );
     let profile = profile::read(&directory).unwrap().unwrap();
@@ -391,7 +224,7 @@ fn java_preference_observations_follow_changes_and_registration_removal() {
         InstanceChange::JavaPreferenceChanged { automatic: false },
         InstanceChange::JavaCatalogChanged,
     ] {
-        assert_eq!(updates.recv_timeout(DEADLINE).unwrap().change(), expected);
+        assert_eq!(updates.recv_timeout(DEADLINE).unwrap().1.change(), expected);
     }
     assert!(updates.try_recv().is_err());
 }

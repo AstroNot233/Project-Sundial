@@ -1,79 +1,76 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use axlauncher_minecraft_instances::{validate_root, validate_workspace};
-use axlauncher_state::{SettingsChange, SettingsError};
+use axlauncher_state::{SettingsChange, SettingsData, SettingsError};
 use axlauncher_storage::{DataDir, DataPath, Directory};
 use uuid::Uuid;
 
-use super::{
-    DesktopSettings, MinecraftRoot, SettingsChangeView, SettingsCommandError, SettingsSnapshot,
-};
+use super::MinecraftRoot;
 
-/// Commands that validate and commit workspace and Minecraft root preferences.
-pub struct RootSettings<'a>(&'a DesktopSettings);
+#[derive(Debug, Clone)]
+pub(super) enum RootChange {
+    Workspace(Option<PathBuf>),
+    Add(PathBuf),
+    Remove(Uuid),
+}
 
-impl<'a> RootSettings<'a> {
-    pub(super) fn new(settings: &'a DesktopSettings) -> Self {
-        Self(settings)
-    }
-
-    /// Registers a Minecraft root after validating it against the latest settings.
-    pub fn register_minecraft_root(
-        &self,
-        candidate: &Path,
-    ) -> Result<SettingsSnapshot, SettingsCommandError> {
-        let mut paths = self.0.data.clone();
-        self.0
-            .commit_validated(SettingsChangeView::MinecraftRoots, |settings| {
-                paths
-                    .set_directory(Directory::Workspace, settings.workspace())
-                    .map_err(SettingsError::InvalidPreference)?;
-                let workspace = paths.path(DataPath::Workspace);
-                let registered = settings.minecraft_roots().map(MinecraftRoot::path);
-                let path = validate_root(candidate, workspace, registered)
-                    .map_err(SettingsError::InvalidPreference)?;
-                settings.apply_change(SettingsChange::AddMinecraftRoot(MinecraftRoot::new(path)));
-                Ok(())
-            })
-    }
-
-    /// Removes a root registration and leaves its files in place.
-    pub fn remove_minecraft_root(
-        &self,
-        id: Uuid,
-    ) -> Result<SettingsSnapshot, SettingsCommandError> {
-        self.0
-            .commit(SettingsChangeView::MinecraftRoots, |settings| {
+impl RootChange {
+    /// Validates the paths against the same settings snapshot that will be written.
+    pub(super) fn apply(
+        self,
+        paths: &DataDir,
+        settings: &mut SettingsData,
+    ) -> Result<Option<DataDir>, SettingsError> {
+        match self {
+            Self::Workspace(selected) => {
+                set_workspace(paths.clone(), settings, selected.as_deref()).map(Some)
+            }
+            Self::Add(candidate) => {
+                add_root(paths.clone(), settings, &candidate)?;
+                Ok(None)
+            }
+            Self::Remove(id) => {
                 settings.apply_change(SettingsChange::RemoveMinecraftRoot(id));
-            })
+                Ok(None)
+            }
+        }
     }
+}
 
-    /// Commits the workspace selection and returns its resolved paths.
-    pub fn set_workspace(
-        &self,
-        selected: Option<&Path>,
-    ) -> Result<(DataDir, SettingsSnapshot), SettingsCommandError> {
-        let mut paths = self.0.data.clone();
-        paths
-            .set_directory(Directory::Workspace, selected)
-            .map_err(SettingsError::InvalidPreference)?;
-        let workspace = paths.path(DataPath::Workspace);
-        let preference = selected.map(|_| workspace.to_path_buf());
-        let updated = self.0.commit_validated(
-            SettingsChangeView::Workspace(preference.clone()),
-            |settings| {
-                validate_workspace(
-                    workspace,
-                    settings.minecraft_roots().map(MinecraftRoot::path),
-                )
-                .map_err(SettingsError::InvalidPreference)?;
-                settings.apply_change(SettingsChange::Workspace(preference));
-                Ok(())
-            },
-        )?;
-        Ok((paths, updated))
-    }
+fn add_root(
+    mut paths: DataDir,
+    settings: &mut SettingsData,
+    candidate: &Path,
+) -> Result<(), SettingsError> {
+    paths
+        .set_directory(Directory::Workspace, settings.workspace())
+        .map_err(SettingsError::InvalidPreference)?;
+    let registered = settings.minecraft_roots().map(MinecraftRoot::path);
+    let path = validate_root(candidate, paths.path(DataPath::Workspace), registered)
+        .map_err(SettingsError::InvalidPreference)?;
+    settings.apply_change(SettingsChange::AddMinecraftRoot(MinecraftRoot::new(path)));
+    Ok(())
+}
+
+fn set_workspace(
+    mut paths: DataDir,
+    settings: &mut SettingsData,
+    selected: Option<&Path>,
+) -> Result<DataDir, SettingsError> {
+    paths
+        .set_directory(Directory::Workspace, selected)
+        .map_err(SettingsError::InvalidPreference)?;
+    let workspace = paths.path(DataPath::Workspace);
+    validate_workspace(
+        workspace,
+        settings.minecraft_roots().map(MinecraftRoot::path),
+    )
+    .map_err(SettingsError::InvalidPreference)?;
+    settings.apply_change(SettingsChange::Workspace(
+        selected.map(|_| workspace.to_path_buf()),
+    ));
+    Ok(paths)
 }

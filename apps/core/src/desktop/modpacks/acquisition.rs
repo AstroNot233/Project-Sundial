@@ -1,35 +1,42 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+//! Pack file acquisition in the profile root's private staging directory.
+
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::io::{self, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{PackState, install_runtime};
-use axlauncher_core::desktop::downloads::{self, Downloads};
-use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::desktop::installation::{MinecraftPackSource, StagedMinecraftPack};
-use axlauncher_core::desktop::instances::{DesktopInstances, StagedInstance};
-use axlauncher_core::download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
-use axlauncher_core::network::verify_reader;
-use axlauncher_core::state::MinecraftRoot;
-use axlauncher_core::state::profile::{Game, Profile, ProfileFolderName};
-use axlauncher_core::storage::{AtomicFile, DataDir, open_for_read};
+use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_modpack::{Download, InstallPlan};
+use axlauncher_network::verify_reader;
+use axlauncher_state::{
+    MinecraftRoot,
+    profile::{Game, Profile, ProfileFolderName},
+};
+use axlauncher_storage::{AtomicFile, DataDir, open_for_read};
 use futures::{StreamExt, stream};
+
+use super::{Cancellation, ManualFilePrompt, ModpackPackState};
+use crate::desktop::{
+    downloads,
+    events::DesktopEvents,
+    installation::{MinecraftPackSource, StagedMinecraftPack},
+    instances::{DesktopInstances, StagedInstance},
+};
 
 pub(super) struct StagedPack {
     plan: InstallPlan,
-    downloads: Downloads,
+    downloads: downloads::Downloads,
     staging: PackStage,
     remaining: Vec<usize>,
-    manual: Vec<ManualFile>,
+    manual: Vec<ManualFilePrompt>,
     ready: bool,
 }
 
-pub(super) enum PackStage {
+enum PackStage {
     Profile(StagedInstance),
     /// Shared with the thread that prepares Minecraft while pack files download.
     Minecraft(Arc<StagedMinecraftPack>),
@@ -89,7 +96,7 @@ impl StagedPack {
         self.ready
     }
 
-    pub(super) fn manual_files(&self) -> Vec<ManualFile> {
+    pub(super) fn manual_files(&self) -> Vec<ManualFilePrompt> {
         self.manual.clone()
     }
 
@@ -97,22 +104,25 @@ impl StagedPack {
         &mut self,
         local: &BTreeMap<String, PathBuf>,
         concurrency: usize,
-        report: &impl Fn(PackState),
+        cancellation: &Cancellation,
+        report: &impl Fn(ModpackPackState),
     ) -> Result<(), String> {
-        self.prepare_files(local, concurrency, report)
-            .inspect_err(|_| {
-                report(PackState::Failed);
-            })
+        let result = self.prepare_files(local, concurrency, cancellation, report);
+        if result.is_err() && !cancellation.is_cancelled() {
+            report(ModpackPackState::Failed);
+        }
+        result
     }
 
     fn prepare_files(
         &mut self,
         local: &BTreeMap<String, PathBuf>,
         concurrency: usize,
-        report: &impl Fn(PackState),
+        cancellation: &Cancellation,
+        report: &impl Fn(ModpackPackState),
     ) -> Result<(), String> {
         if !self.manual.is_empty() {
-            report(PackState::Supplying);
+            report(ModpackPackState::Supplying);
             self.manual = supply_manual_files(
                 std::mem::take(&mut self.manual),
                 &self.plan,
@@ -123,23 +133,28 @@ impl StagedPack {
         if !self.remaining.is_empty() {
             let downloads = self.downloads.clone();
             let _lease = downloads.hold();
-            install_runtime()?.block_on(download_remaining(
+            super::super::on_worker(download_remaining(
                 self,
                 &downloads,
                 concurrency,
+                cancellation,
                 report,
-            ))?;
+            ))
+            .map_err(|error| error.to_string())??;
+        }
+        if cancellation.is_cancelled() {
+            return Err("Modpack installation cancelled.".to_owned());
         }
         if !self.manual.is_empty() {
-            report(PackState::ManualFiles);
+            report(ModpackPackState::ManualFiles);
             return Ok(());
         }
         if !self.ready {
-            report(PackState::Copying);
+            report(ModpackPackState::Copying);
             self.write_bundled()?;
             self.ready = true;
         }
-        report(PackState::Ready);
+        report(ModpackPackState::Ready);
         Ok(())
     }
 
@@ -159,10 +174,6 @@ impl StagedPack {
         self.plan.has_root_data_packs()
     }
 
-    pub(super) fn is_minecraft(&self) -> bool {
-        matches!(self.staging, PackStage::Minecraft(_))
-    }
-
     pub(super) fn minecraft_stage(&self) -> Option<Arc<StagedMinecraftPack>> {
         match &self.staging {
             PackStage::Minecraft(stage) => Some(Arc::clone(stage)),
@@ -170,12 +181,17 @@ impl StagedPack {
         }
     }
 
-    /// Takes the stage for publication once the preparing thread has released it.
-    pub(super) fn into_minecraft(self) -> Option<StagedMinecraftPack> {
-        match self.staging {
-            PackStage::Minecraft(stage) => Arc::into_inner(stage),
-            PackStage::Profile(_) => None,
-        }
+    pub(super) fn into_minecraft(self) -> Result<StagedMinecraftPack, String> {
+        let PackStage::Minecraft(stage) = self.staging else {
+            return Err("Expected a Minecraft pack stage.".into());
+        };
+        Arc::into_inner(stage)
+            .ok_or_else(|| "Minecraft preparation is still using the pack stage.".to_owned())
+    }
+
+    #[cfg(test)]
+    pub(super) fn staging_directory(&self) -> &Path {
+        self.staging.directory()
     }
 
     pub(super) fn publish(
@@ -198,7 +214,8 @@ async fn download_remaining(
     pack: &mut StagedPack,
     downloader: &impl FileDownloader,
     concurrency: usize,
-    report: &impl Fn(PackState),
+    cancellation: &Cancellation,
+    report: &impl Fn(ModpackPackState),
 ) -> Result<(), String> {
     let mut remaining = std::mem::take(&mut pack.remaining);
     let total = remaining.len();
@@ -222,7 +239,7 @@ async fn download_remaining(
         }))
         .buffer_unordered(limit);
     let report_progress = |processed, done_bytes| {
-        report(PackState::Downloading {
+        report(ModpackPackState::Downloading {
             processed,
             total,
             done_bytes,
@@ -233,7 +250,17 @@ async fn download_remaining(
     let mut done_bytes = 0u64;
     let mut processed = 0;
     let mut failure = None;
-    while let Some((index, result)) = jobs.next().await {
+    loop {
+        let next = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => {
+                return Err("Modpack installation cancelled.".to_owned());
+            }
+            next = jobs.next() => next,
+        };
+        let Some((index, result)) = next else {
+            break;
+        };
         match result {
             Ok(file) => pack.manual.extend(file),
             Err(error) => {
@@ -248,30 +275,11 @@ async fn download_remaining(
     failure.map_or(Ok(()), Err)
 }
 
-#[derive(Clone)]
-pub(in crate::modpacks) struct ManualFile {
-    path: String,
-    url: String,
-    reason: Option<String>,
-}
-
-impl ManualFile {
-    pub(in crate::modpacks) fn path(&self) -> &str {
-        &self.path
-    }
-    pub(in crate::modpacks) fn url(&self) -> &str {
-        &self.url
-    }
-    pub(in crate::modpacks) fn reason(&self) -> Option<&str> {
-        self.reason.as_deref()
-    }
-}
-
 async fn acquire(
     downloader: &impl FileDownloader,
     directory: &Path,
     file: &Download,
-) -> Result<Option<ManualFile>, String> {
+) -> Result<Option<ManualFilePrompt>, String> {
     let destination = directory.join(file.path());
     if file.urls().is_empty() {
         return offer_manual(file, None);
@@ -283,11 +291,11 @@ async fn acquire(
 }
 
 fn supply_manual_files(
-    files: Vec<ManualFile>,
+    files: Vec<ManualFilePrompt>,
     plan: &InstallPlan,
     directory: &Path,
     local: &BTreeMap<String, PathBuf>,
-) -> Vec<ManualFile> {
+) -> Vec<ManualFilePrompt> {
     files
         .into_iter()
         .filter_map(|file| supply_file(file, plan, directory, local))
@@ -295,29 +303,37 @@ fn supply_manual_files(
 }
 
 fn supply_file(
-    mut file: ManualFile,
+    file: ManualFilePrompt,
     plan: &InstallPlan,
     directory: &Path,
     local: &BTreeMap<String, PathBuf>,
-) -> Option<ManualFile> {
+) -> Option<ManualFilePrompt> {
     let Some(source) = local.get(file.path()) else {
         return Some(file);
     };
-    let download = plan
+    let Some(download) = plan
         .downloads()
         .iter()
         .find(|download| download.path() == file.path())
-        .expect("pending files come from this plan");
+    else {
+        return Some(ManualFilePrompt {
+            reason: Some("The selected file is not part of this modpack plan.".to_owned()),
+            ..file
+        });
+    };
     match copy_verified(source, &directory.join(file.path()), download) {
         Ok(()) => None,
-        Err(error) => {
-            file.reason = Some(error.to_string());
-            Some(file)
-        }
+        Err(error) => Some(ManualFilePrompt {
+            reason: Some(error.to_string()),
+            ..file
+        }),
     }
 }
 
-fn offer_manual(file: &Download, reason: Option<String>) -> Result<Option<ManualFile>, String> {
+fn offer_manual(
+    file: &Download,
+    reason: Option<String>,
+) -> Result<Option<ManualFilePrompt>, String> {
     let Some(url) = file.manual_url() else {
         return Err(format!(
             "{}: {}",
@@ -325,7 +341,7 @@ fn offer_manual(file: &Download, reason: Option<String>) -> Result<Option<Manual
             reason.as_deref().unwrap_or("no download source")
         ));
     };
-    Ok(Some(ManualFile {
+    Ok(Some(ManualFilePrompt {
         path: file.path().into(),
         url: url.into(),
         reason,
@@ -377,5 +393,5 @@ fn copy_verified(source: &Path, destination: &Path, download: &Download) -> io::
 use zip as test_zip;
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/frontend/src/modpacks/service/acquisition.rs"]
+#[path = "../../../../../tests/apps/core/src/desktop/modpacks/acquisition.rs"]
 mod tests;

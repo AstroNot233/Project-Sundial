@@ -3,14 +3,14 @@
 
 use std::path::Path;
 
-use axlauncher_core::desktop::settings::SettingsSnapshot;
+use axlauncher_core::desktop::settings::{SettingsRequest, SettingsSnapshot};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, Button, Context, Disableable, Entity, Input, InputState, IntoElement, Label,
     Window, h_flex, v_flex,
 };
 
-use crate::{Loaded, i18n::tr, panel::RootView};
+use crate::{i18n::tr, panel::RootView};
 
 fn workspace_text(settings: Option<&SettingsSnapshot>) -> String {
     settings
@@ -90,29 +90,20 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(service) = self
-            .settings_service
+        let Some(client) = self
+            .settings_client
             .as_ref()
             .filter(|_| !self.settings_readonly())
         else {
             return;
         };
-        match service.roots().set_workspace(selected) {
-            Ok((paths, data)) => {
-                self.memory_edits.invalidate();
-                self.apply_loaded(
-                    Loaded {
-                        paths: Some(paths),
-                        settings: Some(data),
-                        notice: None,
-                    },
-                    window,
-                    cx,
-                );
-                self.environment_feedback.show_saved(cx);
-            }
-            Err(error) => self.environment_feedback.show_error(error.to_string()),
-        }
-        cx.notify();
+        let reply = client.submit(SettingsRequest::Workspace(selected.map(Path::to_path_buf)));
+        self.submit_settings(
+            "settings.workspace",
+            reply,
+            Self::apply_environment_save,
+            window,
+            cx,
+        );
     }
 }

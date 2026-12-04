@@ -4,12 +4,14 @@
 //! Projects each registered root's ordered events into the instance list.
 
 use std::collections::HashSet;
+use std::num::NonZeroU64;
 
 use axlauncher_core::desktop::instance_model::{Instance, InstanceId, InstanceRoot};
 use axlauncher_core::desktop::instances::{
     InstanceChange, InstanceCommit, InstanceCommitted, InstanceCreation, InstanceFolderMove,
     InstanceSelectionSlot, InstanceSessionApplied,
 };
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::event::{EventEnvelope, EventOrigin, EventScope};
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::Context;
@@ -17,18 +19,23 @@ use axlauncher_ui::Context;
 use super::RootView;
 use crate::event_subscriptions::PanelSubscriptions;
 
-type Projection = (EventScope, InstanceCommit, Option<InstanceSelectionSlot>);
+type Projection = (
+    EventScope,
+    NonZeroU64,
+    InstanceCommit,
+    Option<InstanceSelectionSlot>,
+);
 
 pub(in crate::panel) struct InstanceSubscriptions {
     root: InstanceRoot,
-    selected_after: u64,
-    last_commit: u64,
+    selected_after: Option<NonZeroU64>,
+    last_commit: Option<NonZeroU64>,
     _subscriptions: PanelSubscriptions,
 }
 
 impl InstanceSubscriptions {
-    pub(super) fn record_selection(&mut self, revision: u64) {
-        self.selected_after = revision;
+    pub(super) fn record_selection(&mut self, version: Option<NonZeroU64>) {
+        self.selected_after = version;
     }
 }
 
@@ -39,7 +46,7 @@ impl RootView {
             return;
         };
         let mut active = HashSet::new();
-        let roots: Vec<_> = InstanceRoot::registered(self.settings.as_ref()).collect();
+        let roots: Vec<_> = SettingsSnapshot::instance_roots(self.settings.as_ref()).collect();
         for root in roots {
             let scope = root.scope(&paths, &self.events);
             active.insert(scope);
@@ -89,27 +96,27 @@ impl RootView {
             cx,
         );
         InstanceSubscriptions {
-            selected_after: root.revision(paths, &self.events),
+            selected_after: root.state_version(paths, &self.events),
             root,
-            last_commit: 0,
+            last_commit: None,
             _subscriptions: subscriptions,
         }
     }
 
     fn instance_committed(
         &mut self,
-        (scope, commit, selection): Projection,
+        (scope, version, commit, selection): Projection,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(binding) = self.instance_subscriptions.get_mut(&scope) else {
             return;
         };
-        if commit.revision() <= binding.last_commit {
+        if Some(version) <= binding.last_commit {
             return;
         }
-        binding.last_commit = commit.revision();
+        binding.last_commit = Some(version);
         let root = binding.root.clone();
-        let select_created = commit.revision() > binding.selected_after;
+        let select_created = Some(version) > binding.selected_after;
         match commit.change() {
             InstanceChange::JavaPreferenceChanged { .. } | InstanceChange::JavaCatalogChanged => {
                 self.project_java_commit(commit);
@@ -260,6 +267,7 @@ impl RootView {
 fn project(event: &EventEnvelope<InstanceCommitted>) -> Option<Projection> {
     Some((
         event.metadata().scope,
+        event.metadata().state_version?,
         event.payload().commit(),
         event.payload().take_selection_slot(),
     ))

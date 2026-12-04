@@ -14,9 +14,9 @@ use std::thread::JoinHandle;
 use axlauncher_core::BRAND_NAME;
 use axlauncher_core::desktop::bootstrap::StartupSnapshot;
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
-use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot};
+use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
 use axlauncher_core::desktop::settings::{
-    SETTINGS_SCHEMA_VERSION, SettingsOriginView, ThemeChoice,
+    SETTINGS_SCHEMA_VERSION, SettingsClient, SettingsOriginView, SettingsSnapshot, ThemeChoice,
 };
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
@@ -35,6 +35,7 @@ mod launches;
 mod modpacks;
 mod panel;
 mod project_content;
+mod ui_scheduler;
 
 use panel::RootView;
 
@@ -48,13 +49,21 @@ const WINDOW_MIN_WIDTH: f32 = 720.;
 const WINDOW_MIN_HEIGHT: f32 = 560.;
 const APP_ID: &str = "com.axolotl.axlauncher";
 
-pub(crate) use axlauncher_core::desktop::bootstrap::{StartupState as Loaded, scan_instances};
+pub(crate) use axlauncher_core::desktop::bootstrap::StartupState as Loaded;
+
+pub(crate) fn scan_instances(
+    paths: Option<&DataDir>,
+    settings: Option<&SettingsSnapshot>,
+) -> Vec<(InstanceRoot, InstanceDiscovery)> {
+    discover_roots(paths, SettingsSnapshot::instance_roots(settings))
+}
 
 pub(crate) struct Startup {
     pub(crate) palette: Palette,
     pub(crate) loaded: Loaded,
     pub(crate) instances: Vec<(InstanceRoot, InstanceDiscovery)>,
     pub(crate) events: DesktopEvents,
+    pub(crate) settings: Option<SettingsClient>,
 }
 
 impl Startup {
@@ -70,6 +79,7 @@ impl Startup {
             loaded: snapshot.state,
             instances: snapshot.instances,
             events: snapshot.events,
+            settings: snapshot.settings,
         }
     }
 }
@@ -187,9 +197,10 @@ fn open_main_window(
     window.expect("failed to open the Axolotl Launcher window");
 }
 
-/// Reads settings before the view adopts the selected directories.
-pub(crate) fn load_at(paths: DataDir) -> Loaded {
-    axlauncher_core::desktop::bootstrap::load_startup(paths)
+/// Reads settings and binds their command client before the view adopts the
+/// selected directories.
+pub(crate) fn load_at(paths: DataDir, events: &DesktopEvents) -> (Loaded, Option<SettingsClient>) {
+    axlauncher_core::desktop::bootstrap::load_startup_with_events(paths, events)
 }
 
 pub(crate) fn palette_for(theme: ThemeChoice) -> Palette {

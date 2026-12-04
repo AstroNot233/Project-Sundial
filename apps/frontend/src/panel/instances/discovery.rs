@@ -69,6 +69,29 @@ impl InstancesState {
         self.restore(previous);
     }
 
+    pub(in crate::panel) fn rebind(
+        &mut self,
+        roots: impl Iterator<Item = InstanceRoot>,
+        same_data: bool,
+        same_workspace: bool,
+    ) {
+        let previous = self
+            .selected()
+            .filter(|_| same_data)
+            .map(|entry| (entry.id(), entry.location().directory().to_path_buf()));
+        self.directory_check = None;
+        self.directory_check_pending = false;
+        let mut current = std::mem::take(&mut self.roots);
+        self.roots = roots
+            .map(|root| {
+                let keep = same_data && (same_workspace || root != InstanceRoot::Workspace);
+                let snapshot = take_snapshot(&mut current, &root, keep);
+                (root, snapshot)
+            })
+            .collect();
+        self.restore(previous);
+    }
+
     pub(super) fn refresh_root(&mut self, data: &DataDir, root: &InstanceRoot) {
         let previous = self
             .selected()
@@ -151,6 +174,19 @@ impl InstancesState {
         }
         self.find(directory).filter(|entry| entry.id() == id)
     }
+}
+
+fn take_snapshot(
+    current: &mut [(InstanceRoot, InstanceDiscovery)],
+    root: &InstanceRoot,
+    keep: bool,
+) -> InstanceDiscovery {
+    current
+        .iter_mut()
+        .find(|(existing, _)| keep && existing == root)
+        .map_or_else(InstanceDiscovery::default, |(_, snapshot)| {
+            std::mem::take(snapshot)
+        })
 }
 
 pub(in crate::panel) struct DirectoryCheck(Vec<(InstanceRoot, InstanceDirectorySnapshot)>);

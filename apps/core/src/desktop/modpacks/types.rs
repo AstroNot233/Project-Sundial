@@ -1,0 +1,339 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Facade values and typed events for desktop modpack installation.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::io;
+use std::num::NonZeroU16;
+use std::sync::Arc;
+
+use axlauncher_event::{EventCategory, EventPayload, EventScope, LifecyclePhase, ReserveError};
+use axlauncher_install::prepare::Progress as GameProgress;
+use axlauncher_modpack::{OptionId, Pack, PackSource};
+
+use crate::desktop::installation::InstallCancellation;
+
+/// A selectable file in an inspected pack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModpackOptionView {
+    id: String,
+    label: String,
+}
+
+impl ModpackOptionView {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
+/// The read-only preview of one inspected pack.
+#[derive(Clone)]
+pub struct ModpackInspectView {
+    pub(super) pack: Arc<Pack>,
+    loader: Option<(String, String)>,
+    restricted: bool,
+}
+
+impl ModpackInspectView {
+    pub(super) fn new(pack: Pack) -> Self {
+        let loader = pack
+            .game()
+            .loader()
+            .map(|(kind, version)| (kind.to_string(), version.to_owned()));
+        let restricted = pack.source() == PackSource::CurseForge;
+        Self {
+            pack: Arc::new(pack),
+            loader,
+            restricted,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        self.pack.name()
+    }
+
+    pub fn version(&self) -> &str {
+        self.pack.version()
+    }
+
+    pub fn source_label(&self) -> &'static str {
+        self.pack.source().label()
+    }
+
+    pub fn minecraft_version(&self) -> &str {
+        self.pack.game().minecraft()
+    }
+
+    pub fn loader(&self) -> Option<(&str, &str)> {
+        self.loader
+            .as_ref()
+            .map(|(kind, version)| (kind.as_str(), version.as_str()))
+    }
+
+    pub fn required_count(&self) -> usize {
+        self.pack.required_count()
+    }
+
+    pub fn bundled_count(&self) -> usize {
+        self.pack.bundled_count()
+    }
+
+    /// CurseForge files without a public URL can use the official CDN.
+    pub fn has_restricted_downloads(&self) -> bool {
+        self.restricted
+    }
+
+    pub fn options(&self) -> Vec<ModpackOptionView> {
+        self.pack
+            .optional_files()
+            .iter()
+            .map(|file| ModpackOptionView {
+                id: file.id().key().to_owned(),
+                label: file.label().to_owned(),
+            })
+            .collect()
+    }
+
+    pub(super) fn shared_pack(&self) -> Arc<Pack> {
+        Arc::clone(&self.pack)
+    }
+
+    pub(super) fn selected_options(
+        &self,
+        selected: &BTreeSet<String>,
+    ) -> Result<BTreeSet<OptionId>, ModpackInstallError> {
+        let by_key: BTreeMap<_, _> = self
+            .pack
+            .optional_files()
+            .iter()
+            .map(|file| (file.id().key(), file.id()))
+            .collect();
+        selected
+            .iter()
+            .map(|id| {
+                by_key
+                    .get(id.as_str())
+                    .map(|option| (*option).clone())
+                    .ok_or_else(|| ModpackInstallError::UnknownOption(id.clone()))
+            })
+            .collect()
+    }
+}
+
+/// A file the user must provide from its official page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManualFilePrompt {
+    pub(super) path: String,
+    pub(super) url: String,
+    pub(super) reason: Option<String>,
+}
+
+impl ManualFilePrompt {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
+}
+
+/// The pack half of a modpack attempt's latest progress.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ModpackPackState {
+    #[default]
+    Planning,
+    Downloading {
+        processed: usize,
+        total: usize,
+        done_bytes: u64,
+        total_bytes: u64,
+    },
+    Supplying,
+    ManualFiles,
+    Copying,
+    Ready,
+    Failed,
+    Publishing,
+}
+
+/// The game half of a modpack attempt's latest progress.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ModpackGameState {
+    #[default]
+    Pending,
+    Preparing(ModpackGameStage),
+    Ready,
+    Failed,
+}
+
+/// Installer stages shown while the required game version is prepared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModpackGameStage {
+    Version,
+    Downloading { processed: usize, total: usize },
+    Loader,
+    Java,
+    CheckingFiles,
+    Finishing,
+}
+
+impl From<GameProgress> for ModpackGameStage {
+    fn from(progress: GameProgress) -> Self {
+        match progress {
+            GameProgress::Version => Self::Version,
+            GameProgress::Downloading { processed, total } => {
+                Self::Downloading { processed, total }
+            }
+            GameProgress::Loader => Self::Loader,
+            GameProgress::Java => Self::Java,
+            GameProgress::CheckingFiles => Self::CheckingFiles,
+            GameProgress::Finishing => Self::Finishing,
+        }
+    }
+}
+
+/// One latest-value progress sample for an installation attempt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ModpackProgressEvent {
+    pub pack: ModpackPackState,
+    pub game: ModpackGameState,
+}
+
+impl EventPayload for ModpackProgressEvent {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Progress;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
+}
+
+/// The committed result of one modpack attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModpackTerminalOutcome {
+    Installed {
+        root_data_packs: bool,
+    },
+    NeedsFiles {
+        manual_files: usize,
+        error: Option<String>,
+    },
+    Failed {
+        reason: String,
+    },
+    Cancelled,
+}
+
+/// The one reliable terminal event for a modpack attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModpackInstallTerminal {
+    pub(super) attempt: EventScope,
+    pub(super) outcome: ModpackTerminalOutcome,
+}
+
+impl ModpackInstallTerminal {
+    pub const fn attempt(&self) -> EventScope {
+        self.attempt
+    }
+
+    pub fn outcome(&self) -> &ModpackTerminalOutcome {
+        &self.outcome
+    }
+}
+
+impl EventPayload for ModpackInstallTerminal {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
+}
+
+/// A selected archive could not be read as a supported modpack.
+#[derive(Debug)]
+pub struct ModpackInspectError(pub(super) String);
+
+impl fmt::Display for ModpackInspectError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ModpackInspectError {}
+
+/// Admission or input failure before a modpack attempt starts.
+#[derive(Debug)]
+pub enum ModpackInstallError {
+    Admission(ReserveError),
+    Folder(io::Error),
+    UnknownOption(String),
+}
+
+impl fmt::Display for ModpackInstallError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Admission(error) => error.fmt(formatter),
+            Self::Folder(error) => error.fmt(formatter),
+            Self::UnknownOption(option) => {
+                write!(formatter, "The modpack option {option:?} is not available.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ModpackInstallError {}
+
+impl From<ReserveError> for ModpackInstallError {
+    fn from(error: ReserveError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+impl From<io::Error> for ModpackInstallError {
+    fn from(error: io::Error) -> Self {
+        Self::Folder(error)
+    }
+}
+
+/// A handle is no longer awaiting a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the modpack install handle has no active attempt")]
+pub struct ModpackRunError;
+
+/// Stops pack transfer and game preparation before profile publication.
+#[derive(Clone, Default)]
+pub struct Cancellation {
+    cancelled: tokio::sync::watch::Sender<bool>,
+    install: InstallCancellation,
+}
+
+impl Cancellation {
+    pub(super) fn cancel(&self) {
+        self.cancelled.send_replace(true);
+        self.install.cancel();
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        *self.cancelled.borrow()
+    }
+
+    pub(super) async fn cancelled(&self) {
+        let mut cancelled = self.cancelled.subscribe();
+        if *cancelled.borrow_and_update() {
+            return;
+        }
+        if cancelled.wait_for(|cancelled| *cancelled).await.is_err() {
+            tracing::debug!("modpack cancellation channel closed");
+        }
+    }
+
+    pub(super) fn install(&self) -> InstallCancellation {
+        self.install.clone()
+    }
+}

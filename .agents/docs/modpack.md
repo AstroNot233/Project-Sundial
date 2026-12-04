@@ -307,9 +307,10 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
 
 - The registered readers expose one `Pack` preview with a source tag and
   reader-owned optional item IDs. The selected items produce one `InstallPlan`
-  for the modpack service to execute. The plan carries game requirements, downloads,
-  bundled files, and a redirect policy. The frontend uses the source tag for
-  presentation. Modrinth, CurseForge, and MultiMC have registered readers.
+  for `core::desktop::modpacks` to execute. The plan carries game requirements,
+  downloads, bundled files, and a redirect policy. Core maps the preview to
+  facade views; the frontend never links the parsing crate. Modrinth,
+  CurseForge, and MultiMC have registered readers.
   CurseForge planning resolves the selected file pins through its API. The
   import preview enables official CDN URL derivation by default for files
   whose metadata omits a direct URL. When automatic acquisition is unavailable
@@ -320,15 +321,14 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
   Vanilla Minecraft loads data packs from a world or through the new-world
   Data Packs screen. [CurseForge data pack guide][cf-datapacks]
   [Plugin entry point](../../apps/plugins/modpack/src/lib.rs)
-- The modpack service stages pack files before publication and prepares them
-  concurrently with the game in both destinations. For a registered Minecraft
-  root the game is staged beside the pack files under that root's install lock,
-  which is released when the installer finishes so manual files never hold it.
-  Publication takes the lock again. Both flows use the shared download
-  engine and publish only after the pack and game files are ready. Import and Download debug
+- `core::desktop::modpacks` stages pack files and prepares the game concurrently
+  for both destinations. A registered Minecraft root holds its install lock
+  during game preparation and again during publication. Manual file selection
+  runs with the lock released. The service verifies file digests and publishes
+  once the staged game and pack are ready. Import and Download debug
   display the same task progress. Download debug samples the engine's global
   transfer statistics while an import is running.
-  [Modpack service](../../apps/frontend/src/modpacks/service.rs) ·
+  [Desktop modpack service](../../apps/core/src/desktop/modpacks/service.rs) ·
   [Download debug](../../apps/frontend/src/panel/download_debug.rs)
 - Keep Modrinth, CurseForge, and MultiMC exports as distribution inputs to a
   new instance. MultiMC exports contribute bundled files and game requirements

@@ -4,25 +4,29 @@
 //! The desktop workspace and state shared across its pages.
 
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::desktop::settings::{DesktopSettings, SettingsSnapshot, ThemeChoice};
-use axlauncher_core::desktop::sources::{DownloadOptions, fallen_proxy};
-use axlauncher_core::event::EventOrigin;
+use axlauncher_core::desktop::settings::{
+    DownloadOptions, SettingsClient, SettingsCommandError, SettingsReply, SettingsSnapshot,
+    ThemeChoice, fallen_proxy,
+};
+use axlauncher_core::event::{EventOrigin, EventScope};
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::network_spi::ServiceHost;
-use axlauncher_core::storage::{DataDir, DataPath};
-use axlauncher_ui::prelude::*;
-use axlauncher_ui::{Context, Entity, InputEvent, InputState, Task, Window};
+use axlauncher_core::storage::DataDir;
+use axlauncher_scheduler::{FrontendScheduler, UiKey};
+use axlauncher_ui::{AppContext, Context, Entity, InputEvent, InputState, Task, Window};
 
 use crate::content_debug::ContentDebug;
 use crate::discover::Discover;
 use crate::event_subscriptions::PanelSubscriptions;
 use crate::installations::Installation;
 use crate::launches::Launch;
-use crate::modpacks::{ImportEvent, ModpackImport};
-use crate::{Loaded, Startup, load_at, palette_for};
+use crate::modpacks::ModpackImport;
+use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
+use crate::{Loaded, Startup};
 
 pub(crate) mod accounts;
 mod activity;
@@ -35,16 +39,20 @@ mod profile_creation;
 mod service_sources;
 mod shell;
 
+use environment::RootInit;
+
 const DEFAULT_PLAYER: &str = "Player";
 
 pub(crate) struct RootView {
     page: shell::Page,
     sidebar_collapsed: bool,
     events: DesktopEvents,
+    ui: FrontendScheduler,
     paths: Option<DataDir>,
     notice: Option<String>,
     settings: Option<SettingsSnapshot>,
-    settings_service: Option<DesktopSettings>,
+    settings_client: Option<SettingsClient>,
+    last_settings_commit: Option<(EventScope, NonZeroU64)>,
     theme: ThemeChoice,
     root_input: Entity<InputState>,
     workspace_input: Entity<InputState>,
@@ -82,13 +90,15 @@ impl RootView {
             loaded,
             instances,
             events,
+            settings,
         } = startup;
-        let settings_service = environment::settings_service(loaded.paths.as_ref(), &events);
+        let ui = ui_scheduler(cx);
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
         let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(&loaded, window, cx);
-        let (theme, game_language) = environment::settings_appearance(loaded.settings.as_ref());
+        let (theme, language) = environment::settings_appearance(loaded.settings.as_ref());
+        let game_language = Self::new_game_language_field(language, window, cx);
         let modpack = Self::new_modpack_import(&loaded, window, cx);
         let download_debug =
             Self::new_download_debug(loaded.paths.clone(), loaded.settings.as_ref(), window, cx);
@@ -97,16 +107,66 @@ impl RootView {
         let accounts =
             Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);
         let java = Self::new_java_panel(loaded.paths.clone(), events.clone(), cx);
-        let mut view = Self {
+        let mut view = Self::assemble(
+            RootInit {
+                loaded,
+                instances,
+                events,
+                ui,
+                settings_client: settings,
+                root_input,
+                workspace_input,
+                player_input,
+                profile_creation,
+                theme,
+                game_language,
+                modpack,
+                download_debug,
+                content_index,
+                download_sources,
+                accounts,
+                java,
+            },
+            window,
+            cx,
+        );
+        view.initialize_events(cx);
+        view.observe_instance_window(window, cx);
+        view
+    }
+
+    fn assemble(init: RootInit, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let RootInit {
+            loaded,
+            instances,
+            events,
+            ui,
+            settings_client,
+            root_input,
+            workspace_input,
+            player_input,
+            profile_creation,
+            theme,
+            game_language,
+            modpack,
+            download_debug,
+            content_index,
+            download_sources,
+            accounts,
+            java,
+        } = init;
+        Self {
             page: shell::Page::Home,
             sidebar_collapsed: false,
             events,
+            ui,
             discover: cx.new(|cx| Discover::new(loaded.paths.clone(), window, cx)),
-            game_language: Self::new_game_language_field(game_language, window, cx),
+            game_language,
             paths: loaded.paths,
             notice: loaded.notice,
             settings: loaded.settings,
-            settings_service,
+            settings_client,
+            last_settings_commit: None,
             theme,
             root_input,
             workspace_input,
@@ -133,11 +193,7 @@ impl RootView {
             account_events: PanelSubscriptions::default(),
             install_watchers: HashMap::new(),
             launch_watchers: HashMap::new(),
-        };
-
-        view.initialize_events(cx);
-        view.observe_instance_window(window, cx);
-        view
+        }
     }
 
     fn initialize_events(&mut self, cx: &mut Context<'_, Self>) {
@@ -147,6 +203,10 @@ impl RootView {
         self.bind_instance_events(cx);
         self.record_loaded_selection(None);
         self.record_data_root();
+    }
+
+    fn instances_page_is_open(&self) -> bool {
+        self.page == shell::Page::Instances
     }
 
     fn debug_page_is_open(&self) -> bool {
@@ -188,49 +248,6 @@ impl RootView {
         });
         cx.subscribe(&form, Self::create_profile).detach();
         form
-    }
-
-    fn new_modpack_import(
-        loaded: &Loaded,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<ModpackImport> {
-        let modpack = cx.new(|cx| ModpackImport::new(window, cx));
-        modpack.update(cx, |view, cx| {
-            view.set_enabled(loaded.paths.is_some(), cx);
-            view.configure_roots(loaded.settings.as_ref(), window, cx);
-        });
-        cx.subscribe_in(&modpack, window, Self::modpack_event)
-            .detach();
-        cx.observe(&modpack, Self::modpack_download_changed)
-            .detach();
-        modpack
-    }
-
-    fn new_download_debug(
-        paths: Option<DataDir>,
-        settings: Option<&SettingsSnapshot>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<download_debug::DownloadDebug> {
-        let options = DownloadOptions::from_snapshot(settings);
-        cx.new(|cx| download_debug::DownloadDebug::new(paths, options, window, cx))
-    }
-
-    fn modpack_download_changed(&mut self, _: Entity<ModpackImport>, cx: &mut Context<'_, Self>) {
-        self.update_download_activity(cx);
-        cx.notify();
-    }
-
-    fn update_download_activity(&self, cx: &mut Context<'_, Self>) {
-        let active = self.modpack.read(cx).install_progress().is_some()
-            || self
-                .installations
-                .values()
-                .flat_map(|versions| versions.values())
-                .any(|state| matches!(state, Installation::Running(_)));
-        self.download_debug
-            .update(cx, |debug, cx| debug.set_external_activity(active, cx));
     }
 
     fn new_java_panel(
@@ -331,134 +348,46 @@ impl RootView {
         cx.notify();
     }
 
-    fn set_settings(&mut self, settings: Option<SettingsSnapshot>, cx: &mut Context<'_, Self>) {
-        let options = DownloadOptions::from_snapshot(settings.as_ref());
-        self.profile_creation.update(cx, |form, cx| {
-            form.configure(self.paths.is_some(), options.clone(), cx)
-        });
-        self.download_debug.update(cx, |debug, cx| {
-            debug.configure(self.paths.clone(), options, cx)
-        });
-        self.accounts.update(cx, |accounts, _| {
-            accounts.configure_sign_in(settings.as_ref())
-        });
-        self.settings = settings;
-    }
-
-    pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub(in crate::panel) fn check_instance_directories(&mut self, cx: &mut Context<'_, Self>) {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        self.memory_edits.invalidate();
-        let loaded = load_at(paths);
-        self.apply_loaded(loaded, window, cx);
-        self.activity.info("Reloaded settings and instances");
-        cx.notify();
-    }
-
-    fn apply_loaded(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let previous = self.paths.as_ref();
-        let current = loaded.paths.as_ref();
-        let same_data = previous.map(|paths| paths.path(DataPath::Root))
-            == current.map(|paths| paths.path(DataPath::Root));
-        let same_instances = previous.map(|paths| paths.path(DataPath::Profiles))
-            == current.map(|paths| paths.path(DataPath::Profiles));
-        let previous_selection = (same_instances || same_data)
-            .then(|| self.selected_instance_id())
-            .flatten();
-        self.paths = loaded.paths;
-        self.settings_service = environment::settings_service(self.paths.as_ref(), &self.events);
-        self.discover
-            .update(cx, |view, cx| view.set_paths(self.paths.clone(), cx));
-        if !same_data {
-            self.bind_account_events(cx);
-        }
-        self.modpack
-            .update(cx, |view, cx| view.set_enabled(self.paths.is_some(), cx));
-        let language = loaded
-            .settings
-            .as_ref()
-            .map(|settings| settings.launcher_language())
-            .unwrap_or_default();
-        self.set_settings(loaded.settings, cx);
-        self.configure_instance_destinations(window, cx);
-        self.bind_instance_events(cx);
-        self.apply_launcher_language(language, window, cx);
-        self.accounts.update(cx, |accounts, cx| {
-            accounts.reload(self.paths.as_ref(), same_data, window, cx)
-        });
-        self.reload_sources(window, cx);
-        self.notice = loaded.notice;
-        self.theme = self
-            .settings
-            .as_ref()
-            .map(|settings| settings.theme())
-            .unwrap_or_default();
-        self.environment_feedback.clear();
-        self.java
-            .update(cx, |panel, cx| panel.reload(self.paths.clone(), cx));
-        let game_language = self
-            .settings
-            .as_ref()
-            .map(|settings| settings.default_game_language().to_owned())
-            .unwrap_or_default();
-        self.game_language.set_value(game_language, window, cx);
-        // Load only after binding the subscription so commits on the new root
-        // appear in this snapshot or in a subsequent notification.
-        let instances = crate::scan_instances(self.paths.as_ref(), self.settings.as_ref());
         self.instances
-            .replace(instances, same_instances || same_data);
-        if self.page == shell::Page::Debug {
-            self.sync_content_index(window, cx);
+            .begin_directory_check(|check| Self::run_directory_check(check, paths, cx));
+    }
+
+    fn run_directory_check(
+        check: instances::DirectoryCheck,
+        paths: DataDir,
+        cx: &Context<'_, Self>,
+    ) -> Task<()> {
+        let work = cx.background_spawn(async move { check.run(&paths) });
+        cx.spawn(async move |view, cx| {
+            let updates = work.await;
+            view.update(cx, |view, cx| view.finish_directory_check(updates, cx))
+                .unwrap_or_else(
+                    |error| tracing::debug!(%error, "Instance directory check outlived the view"),
+                );
+        })
+    }
+
+    fn finish_directory_check(
+        &mut self,
+        updates: Vec<instances::DirectoryUpdate>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let previous = self.selected_instance_id();
+        let (changed, pending) = self.instances.finish_directory_check(updates);
+        if changed {
+            self.record_loaded_selection(previous);
+            self.invalidate_inspection();
+            self.defer_content_index(cx);
+            cx.notify();
         }
-        self.record_loaded_selection(previous_selection);
-        self.invalidate_inspection();
-
-        let root_text = Self::data_root_text(self.paths.as_ref());
-        self.root_input
-            .update(cx, |state, cx| state.set_value(root_text, window, cx));
-        self.refresh_workspace_input(window, cx);
-        palette_for(self.theme).apply(cx);
+        if pending && self.instances_page_is_open() {
+            self.check_instance_directories(cx);
+        }
     }
-
-    fn configure_instance_destinations(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.modpack.update(cx, |view, cx| {
-            view.configure_roots(self.settings.as_ref(), window, cx)
-        });
-        self.profile_creation.update(cx, |form, cx| {
-            form.configure_roots(self.settings.as_ref(), window, cx)
-        });
-    }
-
-    fn modpack_event(
-        &mut self,
-        view: &Entity<ModpackImport>,
-        event: &ImportEvent,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let ImportEvent::InstallRequested = event;
-        self.install_modpack(view, window, cx);
-    }
-
-    fn install_modpack(
-        &mut self,
-        view: &Entity<ModpackImport>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(paths) = self.paths.clone() else {
-            return;
-        };
-        let options = axlauncher_core::desktop::sources::DownloadOptions::from_snapshot(
-            self.settings.as_ref(),
-        );
-        let events = self.events.clone();
-        view.update(cx, |view, cx| {
-            view.install(paths, options, events, window, cx)
-        });
-    }
-
     fn record_loaded_selection(
         &mut self,
         previous: Option<axlauncher_core::desktop::instance_model::InstanceId>,
@@ -468,23 +397,36 @@ impl RootView {
         }
     }
 
-    fn record_data_root(&mut self) {
-        match &self.paths {
-            Some(paths) => self.activity.info(format!(
-                "Data root: {}",
-                paths.path(DataPath::Root).display()
-            )),
-            None => self.activity.error("Data root unknown"),
-        }
+    fn settings_readonly(&self) -> bool {
+        self.paths.is_none()
+            || self
+                .settings
+                .as_ref()
+                .is_none_or(SettingsSnapshot::is_read_only)
     }
 
-    fn settings_readonly(&self) -> bool {
-        let read_only = self
-            .settings
-            .as_ref()
-            .is_none_or(SettingsSnapshot::is_read_only);
-        self.paths.is_none() || read_only
+    fn submit_settings(
+        &self,
+        key: UiKey,
+        reply: SettingsReply,
+        apply: fn(&mut Self, Result<(), SettingsCommandError>, &mut Window, &mut Context<'_, Self>),
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        submit_window_reply(
+            &self.ui,
+            key,
+            reply,
+            move |view, result, window, cx| {
+                let feedback =
+                    result.map(|commit| view.apply_settings_commit(commit.as_ref(), window, cx));
+                apply(view, feedback, window, cx);
+            },
+            window,
+            cx,
+        );
     }
+
     fn fallen_proxy(&self) -> Option<ServiceHost> {
         fallen_proxy(self.settings.as_ref())
     }

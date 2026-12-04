@@ -14,7 +14,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | HTTP and DNS | `network` owns HTTP clients, DNS routing, the OAuth loopback listener and transport error classification. | Inject `network_spi::Network` for metadata and transfers or `network_spi::auth::AuthNetwork` for credential-bearing exchanges. The Modrinth worker calls the catalog client in `content_catalog`, which owns Network's bounded metadata client and reads HTTP rate-limit headers. |
 | Launcher data paths, blob storage and atomic writes | `storage` resolves directory defaults and overrides, and owns `DataDir`, `GameDir`, `RootedStorage` and `write_atomic`. | Use the [filesystem policy](filesystem-paths.md) and the storage path APIs rather than discovering or constructing managed locations. Use `Storage` for blobs and `write_atomic` for owned documents. |
 | Launcher accounts, Minecraft accounts and system credentials | `accounts` owns the device-user hierarchy, Microsoft and Yggdrasil authentication, and session refresh. `storage` owns the device-user digest and platform credential store. | Use `core::desktop::accounts::DesktopAccounts`. The worker receives the data directory, derives its own device-user scope, and returns only that scope's launcher summaries and selected launcher's Minecraft accounts, without credential references. |
-| Settings, instance manifests and local resources | `state` owns settings, `.axlprofile` creation and discovery, install status, runtime selections and local resource listing. State owns the file rules for enabling, disabling, removing and replacing individual mods under a storage writer lock. State checks Axolotl profile identity and the Minecraft instances crate checks native instance identity. | Use `core::desktop::settings` for desktop settings, including workspace and Minecraft root registration. It returns `SettingsSnapshot` values and commits settings through State. Desktop callers use `core::desktop::instances` for creation, staged publication and removal, `core::desktop::instance_settings` for heap and name edits, and `core::desktop::java` for per-instance Java preferences. Core sequences the owning State writes and observes successful commits. Use `profile::discover` for instance discovery and `profile::scan_resources` or `profile::scan_kind` for local entries with modification times when available. Use `profile::toggle_state` for suffix-derived state and the corresponding path. Use `profile::mark_installed` or `profile::mark_failed` for install outcomes. Standalone tools can use State directly. `StateStore` serves the separate ID-based `InstanceRecord` API. |
+| Settings, instance manifests and local resources | `state` owns settings, `.axlprofile` creation and discovery, install status, runtime selections and local resource listing. State owns the file rules for enabling, disabling, removing and replacing individual mods under a storage writer lock. State checks Axolotl profile identity and the Minecraft instances crate checks native instance identity. | Use the injected `SettingsClient` from `core::desktop::settings` for asynchronous settings commands, including workspace and Minecraft root registration. The scheduler finalizer validates root changes against the current State document inside its writer lock. Desktop callers use `core::desktop::instances` for creation, staged publication and removal, `core::desktop::instance_settings` for heap and name edits, and `core::desktop::java` for per-instance Java preferences. Core sequences the owning State writes and observes successful commits. Use `profile::discover` for instance discovery and `profile::scan_resources` or `profile::scan_kind` for local entries with modification times when available. Use `profile::toggle_state` for suffix-derived state and the corresponding path. Use `profile::mark_installed` or `profile::mark_failed` for install outcomes. Standalone tools can use State directly. `StateStore` serves the separate ID-based `InstanceRecord` API. |
 | File downloads | `download_engine` schedules connections and ranges, manages shared bandwidth and buffers, tries alternate sources and verifies files before promotion. | Inject `download_spi::FileDownloader`. The desktop client uses the shared download worker; the standalone converter explicitly injects `download_engine::Direct`. |
 | Installation files and asset indexes | `install` plans missing files, exposes the game catalog and local readiness, and prepares the pinned third-party authentication agent. `install_runtime` performs game-file preparation, loader placement and managed Java provisioning. It acquires loader installers through the injected `FileDownloader`. | Desktop callers use `desktop::installation`; the standalone converter injects its `Network` and `FileDownloader` directly into `install_runtime` under the storage lock. `auth_agent::prepare` remains on the host. |
 | Embedded service libraries and processes | `worker` owns native loading, process and request lifetimes, and the local wire protocol. `storage` owns the scratch layout. | Host shells embed the worker artifacts and dispatch worker mode before GPUI. Desktop clients share the same process manager and never link to the implementations. |
@@ -32,8 +32,9 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Event output | Core's desktop lifecycle implements the `spi::Telemetry` event sink. | Recording remains behind `Telemetry::record(Event)`. Command metrics belong to `observability`. |
 | Structured logs, spans, metrics, hooks and file logging | `observability` owns the shared vocabulary, secret-redaction wrappers, process-local metric registry and the thin file-logging engine: a bounded writer thread, functional-module routing, local-date file slicing, capability-handle filesystem access and a retention cleaner. | Use `axlauncher_observability` directly. Network and worker crates may record the same metrics; event dispatch still belongs to `event` and Core. The file sink and cleaner accept a caller-supplied `&Path`/`PathBuf` log root, so **there is no `axlauncher_observability -> axlauncher_storage_layout` dependency edge**; callers pass `DataPath::Logs`. |
 | In-process lifecycle dispatch | `event` owns typed envelopes, scoped queues, runtime callbacks and dispatch diagnostics. Core owns the desktop event context and is the only production publisher. | Use `core::desktop::events` for application composition and `core::event` for scoped registrations. There is no compile-time registration inventory. Core's `spi::Telemetry` adapter remains the output sink. |
-| Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and owns panel-scoped event subscriptions. | Frontend code imports components through `axlauncher_ui`, calls system APIs through `core`, and keeps each panel's event handles in its `PanelSubscriptions` owner. The bootstrap host calls `frontend::run`. |
-| Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | The [modpack service](../../apps/frontend/src/modpacks/service.rs) invokes the built-in plugin with a catalog capability and executes its credential-free plan through the existing system APIs. Core observes publication when State publishes a workspace profile or `minecraft_instances` publishes a version folder. The service accepts a progress callback. The desktop view owns subscriptions and presentation. |
+| Scheduler library family | `axlauncher_scheduler` owns the frontend-facing `FrontendScheduler`, `Reply`, `UiKey` and `SchedulerError`; `axlauncher_scheduler_backend` owns the backend `BackendScheduler`, lanes, `Pipeline`, `Command`, `Handler` and `Finalizer`. Both are pure libraries at `shared/scheduler` and `shared/scheduler-backend`. | Use the frontend package from UI code and the backend package from `axlauncher_core`. The frontend package exposes no backend type, so a UI build cannot name a queue, handler, finalizer or pipeline. Neither package owns state or publishes events. |
+| Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and owns panel-scoped event subscriptions. | Frontend code imports components through `axlauncher_ui`, calls system APIs through `core`, and keeps each panel's event handles in its `PanelSubscriptions` owner. |
+| Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | Use `core::desktop::modpacks` for inspection and installation. Core invokes the built-in plugin with a catalog capability, executes its credential-free plan, downloads and verifies files, writes bundled files atomically, and publishes a staged workspace profile or native Minecraft version through the corresponding Core service. The frontend receives only facade views and an install handle, subscribes to latest-value progress, and renders the reserved terminal outcome. |
 
 The frontend passes a `DataDir` snapshot to desktop workers. Each layout's
 owner handles its own instance discovery and manifest access.
@@ -164,7 +165,7 @@ queueing and transfer.
 | `axlauncher_ui` | [ui](../../apps/ui/src/lib.rs) | Palette, theme installation and component re-exports. |
 | `axlauncher_content_render` | [content-render](../../apps/ui/content-render/src/lib.rs) | UI library for native Markdown and HTML rendering, with shared link and image handling. It uses `axlauncher_ui` for rendering and an injected asynchronous image transport. Callers can supply a document base URL. Each document owns up to 128 image requests, charges its 128 MiB pixel budget during decoding, and releases its image assets on destruction. The library bounds concurrent loads and decodes. HTTP access stays with `network`. |
 | `axlauncher_frontend` | [frontend](../../apps/frontend/src/lib.rs) | Root view, interaction state, windows and UI task lifecycle. |
-| `axlauncher_modpack` | [modpack](../../apps/plugins/modpack/src/lib.rs) | Registered readers for modpack distribution inputs, plus file selection and override planning. It may depend on provider contracts, never their implementations. |
+| `axlauncher_modpack` | [modpack](../../apps/plugins/modpack/src/lib.rs) | Pure readers for modpack distribution inputs, plus file selection and override planning. It may depend on provider contracts, never their implementations. Core owns acquisition, staging and publication. |
 | `axlauncher_mmc_convert` | [mmc-convert](../../tools/mmc-convert/src/main.rs) | Standalone conversion of selected MultiMC exports with custom launch components into native, isolated profiles. It uses the modpack archive reader and the core facade. |
 | `axlauncher_platform_windows` | [Windows](../../platforms/windows/src/main.rs) | Windows executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
 | `axlauncher_platform_linux` | [Linux](../../platforms/linux/src/main.rs) | Linux executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
@@ -173,7 +174,7 @@ queueing and transfer.
 
 ### Project description images
 
-- Desktop callers use `core::desktop::content_catalog::project_images::project_image`. The
+- Desktop callers use `core::desktop::content_catalog::images::project_image`. The
   gateway shares one runtime, admits up to eight concurrent HTTP requests, and
   starts a 15-second deadline at entry, including the gateway queue. Dropping
   the caller cancels outstanding work and releases its request slot.
@@ -205,11 +206,13 @@ queueing and transfer.
    Instance content uses launcher SPI, download SPI and the content index, with Core supplying the desktop adapters.
    App-facing code accesses the contracts through `core`, without an edge to
    another provider implementation.
-   Only Core links to `axlauncher_event` in production and only Core composes
-   or publishes the desktop bus. Frontend passes its Core event context to
-   desktop services, reserves request completion slots and registers scoped
-   subscriptions; it cannot name `EventBus` or publish. Workers can report
-   only their versioned typed replies and cannot publish into the desktop bus.
+   Only Core, the scheduler backend package and the scheduler frontend package
+   link to `axlauncher_event` in production, and only Core composes or
+   publishes the desktop bus. Frontend
+   passes its Core event context to desktop services, reserves request
+   completion slots and registers scoped subscriptions; it cannot name
+   `EventBus` or publish. Workers can report only their versioned typed replies
+   and cannot publish into the desktop bus.
    No production crate outside Core may hold an optional bus or a second
    callback path for event-covered state.
    State and launch may depend on storage for managed paths and atomic writes. Only
@@ -392,6 +395,15 @@ queue records telemetry overload rejections. Admitted events keep their IDs
 across handler attempts. An attempt that ends without reporting an outcome
 publishes one failed terminal instead of losing the result.
 
+A modpack import follows the same admission rule. Core reserves one system
+terminal before planning and publishes best-effort progress in an opaque
+installation scope. The frontend keeps only the latest progress sample. The
+terminal is published after staged publication commits the new instance, or
+after the attempt pauses for manual files, fails or is cancelled. The request
+keeps manual-file prompts and its resumable staging state behind
+`core::desktop::modpacks::ModpackInstallHandle`; provider URLs never enter an
+event payload.
+
 Each launch attempt reserves a launch scope and one terminal identity before
 the front end subscribes. The attempt publishes `Requested`, `Prepared`,
 `Starting` and `Running` only after the corresponding transition, then exactly
@@ -449,9 +461,9 @@ durable account, instance, install, launch or worker state:
   prompt, not committed account state; `AccountCommitted` records the worker
   commit, and `AccountRequestSettled` plus `AccountSessionApplied` carry the
   view's durable facts.
-- The modpack pack-planning progress callback and the download diagnostics rate
-  sample have no desktop event because no other scope consumes them. Transfer
-  statistics and pack selection remain in the view that owns the request.
+- The download diagnostics rate sample has no desktop event because no other
+  scope consumes it. Transfer statistics remain in the view that owns the
+  request.
 - Initial settings, path, account and profile discovery loads at startup or an
   explicit reload are boundary reads. They establish the snapshot before the
   scoped subscription generation, so they are not refresh triggers for

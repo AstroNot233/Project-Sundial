@@ -98,7 +98,9 @@ fn java_fixture(root: &std::path::Path) -> std::path::PathBuf {
 #[test]
 fn java_panel_saves_a_preference_for_only_the_selected_native_root() {
     use axlauncher_core::desktop::instance_model::{InstanceRoot, discover_root};
-    use axlauncher_core::desktop::settings::DesktopSettings;
+    use axlauncher_core::desktop::settings::{
+        SettingsRequest, bootstrap::load_startup_with_events,
+    };
     use axlauncher_core::storage::{GameDir, GameLayout, VersionPath};
 
     let fixture = tempfile::tempdir().unwrap();
@@ -112,10 +114,15 @@ fn java_panel_saves_a_preference_for_only_the_selected_native_root() {
     let make_instance = |name| {
         let path = fixture.path().join(name);
         std::fs::create_dir(&path).unwrap();
-        let settings = DesktopSettings::new(data.clone(), &lifecycle.events())
-            .roots()
-            .register_minecraft_root(&path)
-            .unwrap();
+        let (_, client) = load_startup_with_events(data.clone(), &lifecycle.events());
+        let committed = futures::executor::block_on(
+            client
+                .unwrap()
+                .submit(SettingsRequest::AddMinecraftRoot(path)),
+        )
+        .unwrap()
+        .unwrap();
+        let settings = committed.payload().snapshot();
         let root = settings
             .minecraft_roots()
             .find(|root| root.path().ends_with(name))

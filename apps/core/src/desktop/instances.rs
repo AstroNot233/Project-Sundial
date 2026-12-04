@@ -78,12 +78,11 @@ fn folder_key(folder: &Path) -> u64 {
         .hash_one(folder.file_name())
 }
 
-/// A durable mutation in one profile root, ordered by its session revision.
+/// A durable mutation in one profile root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstanceCommit {
     data_root: RootScope,
     instance: Option<InstanceId>,
-    revision: u64,
     change: InstanceChange,
 }
 
@@ -94,10 +93,6 @@ impl InstanceCommit {
 
     pub const fn instance(self) -> Option<InstanceId> {
         self.instance
-    }
-
-    pub const fn revision(self) -> u64 {
-        self.revision
     }
 
     pub const fn change(self) -> InstanceChange {
@@ -138,13 +133,13 @@ impl InstanceSessionApplied {
 impl EventPayload for InstanceCommitted {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 impl EventPayload for InstanceSessionApplied {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 /// Binds desktop instance writes to an immutable directory snapshot.
@@ -158,13 +153,13 @@ pub struct DesktopInstances {
 
 impl DesktopInstances {
     pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
-        let workspace = data.path(DataPath::Workspace).to_path_buf();
-        Self::bind(data, events, &workspace)
+        let profiles = data.path(DataPath::Profiles).to_path_buf();
+        Self::bind(data, events, &profiles)
     }
 
     pub(super) fn bind(data: DataDir, events: &DesktopEvents, root: &Path) -> Self {
         Self {
-            root: events.root_events(root),
+            root: events.profile_events(root),
             data_root: events.root_events(data.path(DataPath::Root)).scope(),
             data,
             events: events.clone(),
@@ -382,21 +377,24 @@ impl InstanceCommits<'_> {
         let commit = InstanceCommit {
             data_root: self.instances.data_root,
             instance,
-            revision: self.instances.root.next_instance_revision(),
             change,
         };
         let committed = InstanceCommitted {
             commit,
             selection: Mutex::new(self.selection),
         };
-        let event = self.commit.envelope(EventOrigin::User, committed, None);
+        let version = self.instances.root.advance_state_version();
+        let event = self
+            .commit
+            .envelope(EventOrigin::User, committed, None)
+            .with_state_version(version);
         self.instances
             .events
             .metrics()
             .counter(metric::INSTANCE_COMMITS)
             .inc();
         tracing::info!(
-            instance_revision = commit.revision,
+            state_version = version.get(),
             instance_change = change_kind(change),
             "instance committed"
         );

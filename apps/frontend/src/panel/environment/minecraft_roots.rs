@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::settings::{
-    DesktopSettings, MinecraftRoot, SettingsCommandError, SettingsSnapshot,
+    MinecraftRoot, SettingsCommandError, SettingsRequest, SettingsSnapshot,
 };
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
@@ -100,38 +100,34 @@ impl RootView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-        edit: impl FnOnce(&DesktopSettings) -> Result<SettingsSnapshot, SettingsCommandError>
-        + Send
-        + 'static,
+        request: SettingsRequest,
     ) {
-        let Some((paths, service)) = self
-            .paths
+        let Some(client) = self
+            .settings_client
             .as_ref()
-            .zip(self.settings_service.clone())
             .filter(|_| !self.settings_readonly() && !self.root_editing)
         else {
             return;
         };
         self.root_editing = true;
-        let root = paths.path(DataPath::Root).to_path_buf();
-        let request = cx.background_spawn(async move { edit(&service) });
-        cx.spawn_in(window, async move |view, cx| {
-            let result = request.await;
-            Self::apply_root_edit(view, cx, root, result);
-        })
-        .detach();
+        let reply = client.submit(request);
+        self.submit_settings(
+            "settings.minecraft-roots",
+            reply,
+            Self::finish_root_edit,
+            window,
+            cx,
+        );
         cx.notify();
     }
+
     fn remove_minecraft_root(
         &mut self,
         root: &MinecraftRoot,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let id = root.id();
-        self.edit_minecraft_roots(window, cx, move |service| {
-            service.roots().remove_minecraft_root(id)
-        });
+        self.edit_minecraft_roots(window, cx, SettingsRequest::RemoveMinecraftRoot(root.id()));
     }
 
     fn current_data_root(&self, expected: &Path) -> bool {
@@ -166,45 +162,25 @@ impl RootView {
             return;
         }
         match outcome {
-            Ok(Some(path)) => self.edit_minecraft_roots(window, cx, move |service| {
-                service.roots().register_minecraft_root(&path)
-            }),
+            Ok(Some(path)) => {
+                self.edit_minecraft_roots(window, cx, SettingsRequest::AddMinecraftRoot(path))
+            }
             Ok(None) => (),
             Err(error) => self.environment_feedback.show_error(error),
         }
     }
 
-    fn apply_root_edit(
-        view: axlauncher_ui::WeakEntity<Self>,
-        cx: &mut axlauncher_ui::AsyncWindowContext,
-        root: PathBuf,
-        result: Result<SettingsSnapshot, SettingsCommandError>,
-    ) {
-        if let Err(error) = view.update_in(cx, |view, window, cx| {
-            view.finish_root_edit(&root, result, window, cx)
-        }) {
-            tracing::warn!(%error, "Could not report the Minecraft root edit result");
-        }
-    }
-
     fn finish_root_edit(
         &mut self,
-        root: &Path,
-        result: Result<SettingsSnapshot, SettingsCommandError>,
-        window: &mut Window,
+        result: Result<(), SettingsCommandError>,
+        _: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         self.root_editing = false;
-        cx.notify();
-        if !self.current_data_root(root) {
-            return;
-        }
         match result {
-            Ok(_) => {
-                self.reload(window, cx);
-                self.environment_feedback.show_saved(cx);
-            }
+            Ok(()) => self.environment_feedback.show_saved(cx),
             Err(error) => self.environment_feedback.show_error(error.to_string()),
         }
+        cx.notify();
     }
 }

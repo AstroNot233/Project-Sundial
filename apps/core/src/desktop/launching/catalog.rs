@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Version catalogs for the desktop's profile form.
+//! Version catalogs used by the profile creation form.
 
 use std::future::Future;
 use std::time::Duration;
@@ -10,7 +10,8 @@ use axlauncher_install::vanilla;
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_spi::{LoaderError, LoaderKind, LoaderVersion, ModLoader};
 
-use crate::desktop::{on_worker, sources::DownloadOptions};
+use crate::desktop::on_worker;
+use crate::desktop::settings::DownloadOptions;
 
 pub use axlauncher_loader::supported_kinds as supported_loaders;
 

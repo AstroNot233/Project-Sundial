@@ -214,7 +214,7 @@ impl EventHandler<LifecycleEvent> for PendingBoot {
 }
 
 #[test]
-fn shutdown_closes_admission_drains_and_flushes_before_worker_termination() {
+fn shutdown_drains_and_flushes_before_worker_termination() {
     let mut lifecycle = DesktopLifecycle::new().unwrap();
     let events = lifecycle.events();
     let release = Arc::new(Notify::new());
@@ -253,11 +253,6 @@ fn shutdown_closes_admission_drains_and_flushes_before_worker_termination() {
             move |()| send.send("workers stopped").unwrap(),
         )
         .unwrap();
-    assert!(
-        events
-            .publish(notification(Stage::Ready, StageStatus::Ready))
-            .is_none()
-    );
     assert!(matches!(receive.try_recv(), Err(mpsc::TryRecvError::Empty)));
     release.notify_one();
     reaper.join().unwrap();

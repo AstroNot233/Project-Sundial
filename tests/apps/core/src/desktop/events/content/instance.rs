@@ -9,7 +9,7 @@ use axlauncher_storage::{GameAccess, GameDir, GameLayout, VersionPath};
 
 use super::*;
 use crate::desktop::instance_model::{InstanceRoot, discover_root};
-use crate::desktop::settings::DesktopSettings;
+use crate::desktop::settings::{SettingsRequest, bootstrap::load_startup_with_events};
 
 struct Minecraft {
     _temp: tempfile::TempDir,
@@ -25,10 +25,15 @@ impl Minecraft {
         let directory = temp.path().join("minecraft");
         fs::create_dir(&directory).unwrap();
         let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-        let settings = DesktopSettings::new(data.clone(), &lifecycle.events())
-            .roots()
-            .register_minecraft_root(&directory)
-            .unwrap();
+        let (_, client) = load_startup_with_events(data.clone(), &lifecycle.events());
+        let committed = futures::executor::block_on(
+            client
+                .unwrap()
+                .submit(SettingsRequest::AddMinecraftRoot(directory)),
+        )
+        .unwrap()
+        .unwrap();
+        let settings = committed.payload().snapshot();
         let root = settings.minecraft_roots().next().unwrap().clone();
         let tree = GameDir::new(
             root.path(),

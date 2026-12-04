@@ -36,8 +36,7 @@ use super::{
     events::DesktopEvents,
     instance_model::{Instance, LoaderDescriptor},
     java, on_worker,
-    settings::SettingsSnapshot,
-    sources::DownloadOptions,
+    settings::{DownloadOptions, SettingsSnapshot},
 };
 
 mod observe;
@@ -46,6 +45,9 @@ mod processor_check;
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
 
 pub const DEFAULT_GAME_LANGUAGE: &str = "en_us";
+
+mod catalog;
+pub use catalog::{loader_versions, minecraft_versions, supported_loaders};
 
 pub enum Player {
     Offline(Session),
