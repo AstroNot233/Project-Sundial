@@ -3,12 +3,11 @@
 
 //! Version selection and catalog queries for the instance creation form.
 
-use axlauncher_core::desktop::launching;
+use axlauncher_core::desktop::data::GameSelection;
+use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::installation::InstallState;
+use axlauncher_core::desktop::launching::{self, LoaderBuild, LoaderKind, MinecraftCatalog};
 use axlauncher_core::desktop::settings::{DownloadOptions, LauncherLanguage, MinecraftRoot};
-use axlauncher_core::install::prepare::Progress;
-use axlauncher_core::install::vanilla::MinecraftCatalog;
-use axlauncher_core::spi::{LoaderKind, LoaderVersion};
-use axlauncher_core::state::profile::Game;
 use axlauncher_ui::component::IndexPath;
 use axlauncher_ui::{
     App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter, InputEvent, InputState,
@@ -69,7 +68,7 @@ enum CatalogStatus {
 struct LoaderCatalog {
     revision: u64,
     status: CatalogStatus,
-    versions: Vec<LoaderVersion>,
+    versions: Vec<LoaderBuild>,
 }
 
 impl LoaderCatalog {
@@ -101,7 +100,7 @@ impl LoaderCatalog {
             .then(|| loader_build_choices(kind, &self.versions, language))
     }
 
-    fn ready(&mut self, versions: Vec<LoaderVersion>) {
+    fn ready(&mut self, versions: Vec<LoaderBuild>) {
         self.versions = versions;
         self.status = CatalogStatus::Ready;
     }
@@ -117,7 +116,7 @@ impl LoaderCatalog {
 
 pub(super) struct ProfileRequested {
     pub(super) name: String,
-    pub(super) game: Game,
+    pub(super) game: GameSelection,
     pub(super) root: Option<MinecraftRoot>,
 }
 
@@ -133,9 +132,10 @@ pub(super) struct ProfileCreation {
     minecraft_catalog: Option<MinecraftCatalog>,
     loader_catalog: LoaderCatalog,
     destination: Destination,
-    install_progress: Option<Progress>,
+    install_progress: Option<InstallState>,
     enabled: bool,
     options: DownloadOptions,
+    events: DesktopEvents,
 }
 
 impl EventEmitter<ProfileRequested> for ProfileCreation {}
@@ -144,6 +144,7 @@ impl ProfileCreation {
     pub(super) fn new(
         enabled: bool,
         options: DownloadOptions,
+        events: DesktopEvents,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -194,6 +195,7 @@ impl ProfileCreation {
             install_progress: None,
             enabled,
             options,
+            events,
         };
         form.load_minecraft_versions(window, cx);
         form
@@ -216,7 +218,7 @@ impl ProfileCreation {
         LoaderKind::parse(self.loader.read(cx).selected_value()?.as_ref())
     }
 
-    fn profile(&self, cx: &App) -> Option<(String, Game)> {
+    fn profile(&self, cx: &App) -> Option<(String, GameSelection)> {
         let name = self.name.read(cx).value();
         let name = nonempty(&name)?.to_owned();
         let minecraft = if self.manual {
@@ -224,7 +226,7 @@ impl ProfileCreation {
         } else {
             self.minecraft.read(cx).selected_value()?.clone()
         };
-        let game = Game::new(nonempty(&minecraft)?);
+        let game = GameSelection::new(nonempty(&minecraft)?);
         let Some(kind) = self.loader_kind(cx) else {
             return Some((name, game));
         };
@@ -342,11 +344,15 @@ impl ProfileCreation {
             return;
         };
         self.loader_catalog.loading();
-        let options = self.options.clone();
-        let task =
-            cx.background_spawn(async move { launching::loader_versions(options, kind, &game) });
+        let reply =
+            launching::loader_versions(&self.events, self.options.clone(), kind, game.to_string());
         cx.spawn_in(window, async move |view, cx| {
-            Self::complete_loader_request(view, cx, revision, task.await);
+            Self::complete_loader_request(
+                view,
+                cx,
+                revision,
+                reply.await.map_err(|error| error.to_string()),
+            );
         })
         .detach();
     }
@@ -354,7 +360,7 @@ impl ProfileCreation {
     fn set_loader_versions(
         &mut self,
         revision: u64,
-        result: Result<Vec<LoaderVersion>, String>,
+        result: Result<Vec<LoaderBuild>, String>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -404,7 +410,7 @@ impl ProfileCreation {
         view: WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
         revision: u64,
-        result: Result<Vec<LoaderVersion>, String>,
+        result: Result<Vec<LoaderBuild>, String>,
     ) {
         let _ = view.update_in(cx, |view, window, cx| {
             view.set_loader_versions(revision, result, window, cx)
@@ -443,7 +449,7 @@ fn nonempty(value: &str) -> Option<&str> {
 
 fn loader_choices(language: LauncherLanguage) -> SearchableVec<Choice> {
     let mut choices = SearchableVec::new(vec![Choice::new(
-        Game::VANILLA_KIND,
+        GameSelection::VANILLA_KIND,
         text(language, "instances.create.loader.vanilla"),
     )]);
     for kind in launching::supported_loaders() {
@@ -462,7 +468,7 @@ fn loader_choices(language: LauncherLanguage) -> SearchableVec<Choice> {
 
 fn loader_build_choices(
     kind: Option<LoaderKind>,
-    versions: &[LoaderVersion],
+    versions: &[LoaderBuild],
     language: LauncherLanguage,
 ) -> SearchableVec<Choice> {
     let stability_label = if kind == Some(LoaderKind::Forge) {
@@ -475,12 +481,12 @@ fn loader_build_choices(
         text(language, "instances.create.loader.automatic"),
     )]);
     for version in versions {
-        let label = if version.stable == Some(true) {
-            format!("{} · {stability_label}", version.version)
+        let label = if version.is_stable() {
+            format!("{} · {stability_label}", version.version())
         } else {
-            version.version.clone()
+            version.version().to_owned()
         };
-        choices.push(Choice::new(version.version.clone(), label));
+        choices.push(Choice::new(version.version().to_owned(), label));
     }
     choices
 }

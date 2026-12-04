@@ -256,9 +256,7 @@ impl RootView {
         self.profile_creation.update(cx, |form, cx| {
             form.configure(self.paths.is_some(), options.clone(), cx)
         });
-        self.download_debug.update(cx, |debug, cx| {
-            debug.configure(self.paths.clone(), options, cx)
-        });
+        self.configure_download_debug(options, cx);
         self.accounts.update(cx, |accounts, _| {
             accounts.configure_sign_in(settings.as_ref())
         });

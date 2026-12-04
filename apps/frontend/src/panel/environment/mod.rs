@@ -3,13 +3,15 @@
 
 //! Data root, paths and settings.
 
-use std::path::Path;
+use std::path::PathBuf;
 
+use axlauncher_core::desktop::bootstrap::{
+    DataRoot, DataRootError, DataRootRequest, LoadedDataRoot, load_data_root,
+};
 use axlauncher_core::desktop::launching::DEFAULT_GAME_LANGUAGE;
 use axlauncher_core::desktop::settings::{
     SettingsClient, SettingsCommandError, SettingsRequest, SettingsSnapshot, ThemeChoice,
 };
-use axlauncher_core::storage::{DataDir, DataPath, Directory};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
@@ -18,7 +20,8 @@ use axlauncher_ui::{
 };
 
 use crate::i18n::tr;
-use crate::{describe_origin, load_at, palette_for};
+use crate::ui_scheduler::submit_latest_window_reply;
+use crate::{describe_origin, palette_for};
 
 use super::RootView;
 
@@ -61,7 +64,7 @@ pub(super) fn settings_appearance(settings: Option<&SettingsSnapshot>) -> (Theme
     })
 }
 
-fn environment_paths(data: Option<&DataDir>, muted: Hsla, cx: &App) -> Vec<AnyElement> {
+fn environment_paths(data: Option<&DataRoot>, muted: Hsla, cx: &App) -> Vec<AnyElement> {
     let Some(summary) = data.map(SettingsClient::data_directory_summary) else {
         return Vec::new();
     };
@@ -229,57 +232,72 @@ impl RootView {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        self.memory_edits.invalidate();
-        let (loaded, settings_client) = load_at(paths, &self.events);
-        self.apply_loaded(loaded, settings_client, window, cx);
-        self.activity.info("Reloaded settings and instances");
-        cx.notify();
+        self.request_data_root(DataRootRequest::Reload(paths), window, cx);
     }
 
     pub(super) fn record_data_root(&mut self) {
         match &self.paths {
-            Some(paths) => self.activity.info(format!(
-                "Data root: {}",
-                paths.path(DataPath::Root).display()
-            )),
+            Some(paths) => self
+                .activity
+                .info(format!("Data root: {}", paths.root().display())),
             None => self.activity.error("Data root unknown"),
         }
     }
 
     pub(super) fn apply_root(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let text = self.root_input.read(cx).value().trim().to_string();
-        self.memory_edits.invalidate();
-        let (loaded, settings_client) = match self.load_selected_root(Path::new(&text)) {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                self.environment_feedback.show_error(error);
-                cx.notify();
-                return;
-            }
+        let root = PathBuf::from(self.root_input.read(cx).value().trim());
+        let request = DataRootRequest::Select {
+            previous: self.paths.clone(),
+            root,
         };
-        self.apply_loaded(loaded, settings_client, window, cx);
-        self.record_data_root();
+        self.request_data_root(request, window, cx);
+    }
+
+    fn request_data_root(
+        &mut self,
+        request: DataRootRequest,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let reload = matches!(request, DataRootRequest::Reload(_));
+        self.environment_feedback.clear();
+        self.memory_edits.invalidate();
+        let reply = load_data_root(&self.events, request);
+        submit_latest_window_reply(
+            &self.ui,
+            "load-data-root",
+            reply,
+            move |view, result, window, cx| view.finish_data_root(result, reload, window, cx),
+            window,
+            cx,
+        );
         cx.notify();
     }
 
-    fn load_selected_root(
-        &self,
-        root: &Path,
-    ) -> Result<(crate::Loaded, Option<SettingsClient>), String> {
-        let paths = match self.paths.clone() {
-            Some(mut paths) => paths
-                .set_directory(Directory::AppData, Some(root))
-                .map(|()| paths),
-            None => DataDir::isolated(root),
+    fn finish_data_root(
+        &mut self,
+        result: Result<LoadedDataRoot, DataRootError>,
+        reload: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let loaded = match result {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                let message = error.to_string();
+                self.environment_feedback.show_error(message.clone());
+                self.activity.error(message);
+                return;
+            }
+        };
+        if !self.apply_loaded(loaded, window, cx) {
+            return;
         }
-        .map_err(|error| error.to_string())?;
-        let (loaded, settings_client) = load_at(paths, &self.events);
-        if loaded.settings.is_none() {
-            return Err(loaded
-                .notice
-                .expect("failed settings load reports an error"));
+        if reload {
+            self.activity.info("Reloaded settings and instances");
+        } else {
+            self.record_data_root();
         }
-        Ok((loaded, settings_client))
     }
 
     pub(super) fn save_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {

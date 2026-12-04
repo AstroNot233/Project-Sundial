@@ -36,7 +36,7 @@ fn failed_native_repairs_settle_the_registered_root_slot() {
                 .and_then(InstallTarget::for_instance)
                 .unwrap()
                 .key();
-            view.repair_instance(directory, cx);
+            view.install_profile(directory, cx);
             assert!(matches!(
                 &view.installations[tree.root()][&key],
                 Installation::Running(InstallState::Preparing)

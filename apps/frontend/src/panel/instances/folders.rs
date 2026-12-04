@@ -3,16 +3,13 @@
 
 //! Profile folder commands and their confirmation flow.
 
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axlauncher_core::desktop::{
-    instance_model::Instance,
-    instance_settings::{self, InstanceTarget},
-};
-use axlauncher_core::state::profile;
-use axlauncher_core::storage::{DataDir, DataPath, FolderRemoval};
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::instance_queries::open_folder;
+use axlauncher_core::desktop::instances::{FolderRemoval, InstanceCommandError};
+use axlauncher_core::desktop::{instance_model::Instance, instance_settings::InstanceTarget};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, AsyncWindowContext, Button, ButtonVariants, Context, DialogFooter, Disableable, ElementId,
@@ -23,7 +20,7 @@ use super::{InstanceOperation, RootView};
 
 #[derive(Clone)]
 struct InstanceFolder {
-    paths: DataDir,
+    paths: DataRoot,
     directory: PathBuf,
     target: Arc<InstanceTarget>,
     name: String,
@@ -38,7 +35,7 @@ impl RootView {
         let location = entry.location();
         let isolated = location.minecraft_isolated()?;
         let paths = self.paths.clone()?;
-        let target = Arc::new(InstanceTarget::from_instance(entry, &paths)?);
+        let target = Arc::new(InstanceTarget::for_root(entry, &paths)?);
         let directory = location.directory();
         Some(
             Button::new(ElementId::Name(
@@ -59,7 +56,7 @@ impl RootView {
 
     fn change_isolation(
         &mut self,
-        paths: DataDir,
+        paths: DataRoot,
         target: Arc<InstanceTarget>,
         isolated: bool,
         window: &mut Window,
@@ -71,11 +68,9 @@ impl RootView {
         }
         self.instance_operations
             .begin(directory.clone(), InstanceOperation::Isolation);
-        let events = self.events.clone();
-        let task =
-            cx.background_spawn(async move { target.set_isolation(&paths, &events, isolated) });
+        let reply = target.submit_isolation(paths, self.events.clone(), isolated);
         cx.spawn_in(window, async move |view, cx| {
-            let result = task.await;
+            let result = reply.await;
             Self::apply_isolation(view, cx, directory, result);
         })
         .detach();
@@ -86,7 +81,7 @@ impl RootView {
         view: WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
         directory: PathBuf,
-        result: Result<(), instance_settings::EditError>,
+        result: Result<(), InstanceCommandError>,
     ) {
         let _ = view.update_in(cx, |view, window, cx| {
             view.instance_operations
@@ -96,7 +91,7 @@ impl RootView {
     }
 
     fn report_isolation(
-        result: Result<(), instance_settings::EditError>,
+        result: Result<(), InstanceCommandError>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -159,7 +154,7 @@ impl RootView {
         let entry = self.instances.find(directory)?;
         let paths = self.paths.clone()?;
         Some(InstanceFolder {
-            target: Arc::new(InstanceTarget::from_instance(entry, &paths)?),
+            target: Arc::new(InstanceTarget::for_root(entry, &paths)?),
             paths,
             directory: entry.location().directory().to_path_buf(),
             name: entry.name().to_owned(),
@@ -172,19 +167,22 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(entry) = self.instances.find(directory) else {
+        let Some((entry, data)) = self
+            .instances
+            .find(directory)
+            .cloned()
+            .zip(self.paths.clone())
+        else {
             return;
         };
-        let folder = self.instance_folder(directory);
-        let directory = entry.location().directory().to_path_buf();
-        let task = cx.background_spawn(async move { open_folder(folder, &directory) });
+        let reply = open_folder(&self.events, data, entry);
         cx.spawn_in(window, async move |_, cx| {
-            Self::report_open_folder(task.await, cx);
+            Self::report_open_folder(reply.await, cx);
         })
         .detach();
     }
 
-    fn report_open_folder(result: io::Result<()>, cx: &mut AsyncWindowContext) {
+    fn report_open_folder(result: Result<(), InstanceCommandError>, cx: &mut AsyncWindowContext) {
         let Err(error) = result else { return };
         let notification =
             Notification::error(error.to_string()).title("Could not open the instance folder");
@@ -238,12 +236,9 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let current_root = self
-            .paths
-            .as_ref()
-            .map(|paths| paths.path(DataPath::Profiles));
+        let current_root = self.paths.as_ref().map(DataRoot::profiles);
         let current = self.instances.find(&folder.directory);
-        if current_root != Some(folder.paths.path(DataPath::Profiles))
+        if current_root != Some(folder.paths.profiles())
             || current.is_none_or(|entry| !folder.target.matches(entry))
         {
             window.push_notification(
@@ -263,12 +258,17 @@ impl RootView {
         }
         self.instance_operations
             .begin(folder.directory.clone(), InstanceOperation::Delete);
-        let events = self.events.clone();
-        let target = folder.clone();
-        let deletion =
-            cx.background_spawn(async move { target.target.delete(&target.paths, &events) });
+        let deletion = folder
+            .target
+            .clone()
+            .submit_deletion(folder.paths.clone(), self.events.clone());
         cx.spawn_in(window, async move |view, cx| {
-            Self::apply_deletion(view, &folder, deletion.await, cx);
+            Self::apply_deletion(
+                view,
+                &folder,
+                deletion.await.map_err(|error| error.to_string()),
+                cx,
+            );
         })
         .detach();
         cx.notify();
@@ -311,13 +311,6 @@ impl RootView {
         };
         self.activity.success(message);
     }
-}
-
-fn open_folder(folder: Option<InstanceFolder>, directory: &Path) -> io::Result<()> {
-    if let Some(folder) = folder.filter(|folder| !folder.target.is_minecraft()) {
-        return profile::open_folder(&folder.paths, &folder.directory, folder.target.id());
-    }
-    axlauncher_core::storage::open_folder(directory)
 }
 
 fn deletion_description(minecraft: bool) -> String {

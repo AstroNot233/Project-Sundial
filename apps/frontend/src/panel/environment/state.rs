@@ -6,7 +6,7 @@
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{ActiveTheme, App, Entity, Input, InputState, Label, SharedString, Window};
 
-use axlauncher_core::domain::normalize_game_language;
+use axlauncher_core::desktop::settings::normalize_game_language;
 
 use crate::i18n::tr;
 

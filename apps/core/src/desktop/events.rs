@@ -14,9 +14,8 @@ use std::sync::{
 use std::time::Duration;
 
 use axlauncher_event::{
-    CallbackObserver, Delivery, EventBus, EventEnvelope, EventId, EventMetadata, EventOrigin,
-    EventPayload, EventScope, Registration, RegistrationError, Reservation, ReserveError,
-    ScopedRegistration, TraceRecord,
+    CallbackObserver, Delivery, EventBus, EventEnvelope, EventMetadata, Registration,
+    RegistrationError, Reservation, ScopedRegistration, TraceRecord,
 };
 use axlauncher_observability::{HookRegistry, Metrics};
 use axlauncher_scheduler_backend::{BackendScheduler, Limits, Reply, SchedulerError};
@@ -26,21 +25,23 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use self::content::{ContentTasks, DesktopContent, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
+use self::content::{ContentTasks, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
 use self::pipeline::command_pipeline;
-use axlauncher_storage::DataDir;
 
 pub mod content;
 mod lifecycle;
 mod observability;
 mod pipeline;
+mod subscription;
 mod workers;
 
+pub use axlauncher_event::{EventId, EventOrigin, EventPayload, EventScope, ReserveError};
 pub use lifecycle::{
     DesktopEventStartupError, DesktopLifecycle, LifecycleEvent, Stage, StageStatus,
 };
 use observability::Instrumentation;
 pub use observability::{DiagnosticKind, InstrumentationEvent};
+pub use subscription::{EventView, ScopedSubscription, UiDelivery};
 pub use workers::WorkerEvent;
 
 /// An application-owned event context shared by desktop services.
@@ -162,16 +163,16 @@ impl DesktopEvents {
         drop(self.runtime.spawn(task));
     }
 
+    fn content_context(&self) -> (EventBus, Arc<ContentTasks>) {
+        (self.bus.clone(), Arc::clone(&self.content))
+    }
+
     pub(in crate::desktop) fn close_commands(&self) {
         self.commands.close();
     }
 
     pub(in crate::desktop) async fn drain_commands(&self) {
         self.commands.drained().await;
-    }
-
-    pub(super) fn content_service(&self, data: DataDir) -> DesktopContent {
-        DesktopContent::bind(data, self.bus.clone(), Arc::clone(&self.content))
     }
 
     fn close_content(&self) {

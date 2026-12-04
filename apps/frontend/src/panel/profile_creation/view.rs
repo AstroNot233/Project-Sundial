@@ -53,7 +53,7 @@ impl Render for ProfileCreation {
                 column.child(self.catalog_feedback(cx))
             })
             .children(self.install_progress.map(|progress| {
-                Label::new(crate::installation_progress::progress_message(progress, cx))
+                Label::new(crate::installation_progress::state_message(progress, cx))
                     .id("new-minecraft-instance-progress")
                     .text_sm()
             }))

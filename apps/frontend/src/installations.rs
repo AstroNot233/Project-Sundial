@@ -8,14 +8,14 @@
 
 use std::path::{Path, PathBuf};
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::events::{EventView, ReserveError, ScopedSubscription};
 use axlauncher_core::desktop::{
     events::DesktopEvents,
     installation::{InstallEvent, InstallRequest, InstallState, InstallTarget, InstallTerminal},
     instance_model::{Instance, InstanceId},
     settings::DownloadOptions,
 };
-use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
-use axlauncher_core::storage::DataDir;
 use axlauncher_ui::AppContext;
 use tokio::sync::mpsc;
 
@@ -53,10 +53,10 @@ impl InstallDestination {
         }
     }
 
-    pub(crate) fn tree<'a>(&'a self, data: &'a DataDir) -> &'a Path {
+    pub(crate) fn tree<'a>(&'a self, data: &'a DataRoot) -> &'a Path {
         match self {
-            Self::Workspace(_) => data.game().root(),
-            Self::Minecraft(instance) => instance.location().tree().root(),
+            Self::Workspace(_) => data.game_root(),
+            Self::Minecraft(instance) => instance.location().game_root(),
         }
     }
 
@@ -69,7 +69,7 @@ impl InstallDestination {
 }
 
 pub(crate) fn start(
-    paths: DataDir,
+    paths: DataRoot,
     destination: InstallDestination,
     target: InstallTarget,
     options: DownloadOptions,
@@ -80,7 +80,7 @@ pub(crate) fn start(
     let is_loader = target.is_loader() && matches!(&destination, InstallDestination::Workspace(_));
     let game_root = destination.tree(&paths).to_path_buf();
     let directory = destination.directory().to_path_buf();
-    let request = InstallRequest::new(&paths, target, options, &observation.events)?
+    let request = InstallRequest::for_root(&paths, target, options, &observation.events)?
         .with_retry(observation.retry)
         .with_instance(observation.instance);
     let updates = subscribe_latest::<InstallEvent>(
@@ -127,11 +127,11 @@ pub(crate) struct InstallationJob {
     pub(crate) key: String,
     pub(crate) directory: PathBuf,
     pub(crate) is_loader: bool,
-    pub(crate) paths: DataDir,
+    pub(crate) paths: DataRoot,
     pub(crate) game_root: PathBuf,
-    pub(crate) updates: LatestSubscription<EventEnvelope<InstallEvent>>,
+    pub(crate) updates: LatestSubscription<EventView<InstallEvent>>,
     pub(crate) terminal: (
-        ScopedRegistration,
-        mpsc::Receiver<EventEnvelope<InstallTerminal>>,
+        ScopedSubscription,
+        mpsc::Receiver<EventView<InstallTerminal>>,
     ),
 }

@@ -6,14 +6,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::instance_model::Instance;
-use axlauncher_core::desktop::instance_settings::{self, EditCancellation, InstanceTarget};
-use axlauncher_core::state::profile::ProfileFolderName;
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::desktop::instance_settings::InstanceTarget;
 use axlauncher_ui::{
-    App, AppContext, AsyncApp, Button, ButtonVariants, Context, Disableable, ElementId, Sizable,
-    Task, WeakEntity, Window,
+    App, AsyncApp, Button, ButtonVariants, Context, Disableable, ElementId, Sizable, Task,
+    WeakEntity, Window,
 };
 
 mod dialog;
@@ -44,7 +42,7 @@ impl RootView {
         let Some((entry, paths)) = self.instances.find(directory).zip(self.paths.clone()) else {
             return;
         };
-        let Some(target) = InstanceTarget::from_instance(entry, &paths).map(Arc::new) else {
+        let Some(target) = InstanceTarget::for_root(entry, &paths).map(Arc::new) else {
             return;
         };
         let root = cx.weak_entity();
@@ -62,10 +60,10 @@ impl RootView {
 
     fn request_rename(
         root: &WeakEntity<Self>,
-        paths: DataDir,
+        paths: DataRoot,
         target: Arc<InstanceTarget>,
         name: String,
-        folder: Option<ProfileFolderName>,
+        folder: Option<String>,
         cx: &mut App,
     ) -> Result<Task<Result<(), String>>, String> {
         root.update(cx, |view, cx| {
@@ -76,16 +74,15 @@ impl RootView {
 
     fn start_rename(
         &mut self,
-        paths: DataDir,
+        paths: DataRoot,
         target: Arc<InstanceTarget>,
         name: String,
-        folder: Option<ProfileFolderName>,
+        folder: Option<String>,
         cx: &mut Context<'_, Self>,
     ) -> Result<Task<Result<(), String>>, String> {
         let directory = target.directory();
         let same_paths = self.paths.as_ref().is_some_and(|current| {
-            current.path(DataPath::Root) == paths.path(DataPath::Root)
-                && current.path(DataPath::Profiles) == paths.path(DataPath::Profiles)
+            current.root() == paths.root() && current.profiles() == paths.profiles()
         });
         if !same_paths
             || self
@@ -103,14 +100,13 @@ impl RootView {
         }
         self.instance_operations
             .begin(directory.to_owned(), InstanceOperation::Rename);
-        let events = self.events.clone();
-        let request_target = target.clone();
-        let task = cx.background_spawn(async move {
-            save_rename(&paths, &events, &request_target, &name, folder)
-        });
+        let reply = target
+            .clone()
+            .submit_rename(paths, self.events.clone(), name, folder);
         cx.notify();
         Ok(cx.spawn(async move |view, cx| {
-            Self::apply_rename(view, target.directory(), task.await, cx)
+            let result = reply.await.map_err(|error| error.to_string());
+            Self::apply_rename(view, target.directory(), result, cx)
         }))
     }
 
@@ -142,27 +138,4 @@ impl RootView {
         }
         cx.notify();
     }
-}
-
-fn save_rename(
-    paths: &DataDir,
-    events: &DesktopEvents,
-    target: &InstanceTarget,
-    name: &str,
-    folder: Option<ProfileFolderName>,
-) -> Result<PathBuf, String> {
-    let cancel = EditCancellation::default();
-    if target.is_minecraft() {
-        return target
-            .rename_minecraft(paths, events, name, &cancel)
-            .map_err(|error| error.to_string());
-    }
-    let renamed = match folder {
-        Some(folder) => {
-            instance_settings::rename_with_folder(paths, events, target, name, &folder, &cancel)
-        }
-        None => instance_settings::rename(paths, events, target, name, &cancel)
-            .map(|_| target.directory().to_owned()),
-    };
-    renamed.map_err(|error| error.to_string())
 }

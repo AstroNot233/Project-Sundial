@@ -1,5 +1,6 @@
 //! Cold edits validated by the embedded settings worker and committed by state.
 
+use super::data::DataRoot;
 use super::instances::CommitSelection;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,13 @@ use super::{
 pub use axlauncher_worker::Cancellation as EditCancellation;
 pub use axlauncher_worker::instance_settings::InstanceHeap;
 
+mod facade;
 mod native;
+
+/// Portable folder-name validation without a filesystem read.
+pub fn validate_folder_name(name: &str) -> std::io::Result<()> {
+    ProfileFolderName::new(name).map(drop)
+}
 
 /// The instance viewed by the caller, including its stable identity and edit baselines.
 pub struct InstanceTarget {
@@ -42,12 +49,23 @@ pub struct InstanceTarget {
 }
 
 impl InstanceTarget {
+    pub(super) fn instances(&self, root: &DataRoot, events: &DesktopEvents) -> DesktopInstances {
+        match &self.native {
+            Some(native) => native.instances(&root.0, events),
+            None => DesktopInstances::new(root.clone(), events),
+        }
+    }
+
+    pub fn for_root(entry: &Instance, data: &DataRoot) -> Option<Self> {
+        Self::from_instance(entry, &data.0)
+    }
+
     pub fn from_instance(entry: &Instance, data: &DataDir) -> Option<Self> {
         let location = entry.location();
         if let Some(profile) = entry.profile() {
             return Some(Self::for_profile(location.directory(), profile, data));
         }
-        let root = location.minecraft_root_id()?;
+        let root = location.registered_root()?;
         let folder = entry.name().to_owned();
         Some(Self {
             directory: location.directory().to_owned(),
@@ -57,7 +75,7 @@ impl InstanceTarget {
             data_root: data.path(DataPath::Root).to_owned(),
             profile_root: data.path(DataPath::Profiles).to_owned(),
             native: Some(native::Target::new(
-                root,
+                root.clone(),
                 location.tree().clone(),
                 folder,
                 location.working_directory().to_owned(),

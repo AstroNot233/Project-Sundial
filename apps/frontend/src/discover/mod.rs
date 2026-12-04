@@ -4,11 +4,13 @@
 //! Request and result state for the Discover page.
 
 use axlauncher_content_render::{ContentDocument, ContentImages, ContentRenderer, ContentType};
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content_catalog::{
     Description, DescriptionFormat, Lookup, MatchInputError, Page, PageCursor, ProjectDetails,
-    ProjectKind, ProjectSummary, Provider, Query, SearchSort, VersionSummary, lookup,
+    ProjectKind, ProjectSummary, Provider, Query, SearchSort, VersionSummary,
 };
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::desktop::discovery::lookup;
+use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
 use futures::channel::oneshot;
@@ -49,7 +51,8 @@ enum ProjectTab {
 }
 
 pub(super) struct Discover {
-    paths: Option<DataDir>,
+    paths: Option<DataRoot>,
+    events: DesktopEvents,
     provider: Provider,
     mode: Mode,
     kind_picker: kind_picker::KindPicker,
@@ -92,7 +95,8 @@ struct ProjectOutput {
 
 impl Discover {
     pub(super) fn new(
-        paths: Option<DataDir>,
+        paths: Option<DataRoot>,
+        events: DesktopEvents,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -101,6 +105,7 @@ impl Discover {
         let provider = Provider::Modrinth;
         Self {
             paths,
+            events,
             provider,
             mode: Mode::Project,
             kind_picker: Self::new_kind_picker(provider, window, cx),
@@ -116,13 +121,12 @@ impl Discover {
         }
     }
 
-    pub(super) fn set_paths(&mut self, paths: Option<DataDir>, cx: &mut Context<'_, Self>) {
-        let changed = [DataPath::Root, DataPath::Cache, DataPath::Profiles]
-            .into_iter()
-            .any(|path| {
-                self.paths.as_ref().map(|data| data.path(path))
-                    != paths.as_ref().map(|data| data.path(path))
-            });
+    pub(super) fn set_paths(&mut self, paths: Option<DataRoot>, cx: &mut Context<'_, Self>) {
+        let changed = match (self.paths.as_ref(), paths.as_ref()) {
+            (Some(previous), Some(current)) => !previous.same_content_scope(current),
+            (None, None) => false,
+            _ => true,
+        };
         self.paths = paths;
         if changed {
             self.clear_results(cx);
@@ -234,11 +238,9 @@ impl Discover {
         let cancelled = async move {
             let _ = cancellation.await;
         };
-        let task = cx.background_spawn(async move {
-            lookup(paths.as_ref(), provider, lookup_query, cancelled)
-        });
+        let reply = lookup(&self.events, paths, provider, lookup_query, cancelled);
         cx.spawn(async move |view, cx| {
-            let response = task.await;
+            let response = reply.await.map_err(|error| error.to_string());
             let _ = view.update(cx, |view, cx| view.finish(id, query, response, cx));
         })
         .detach();

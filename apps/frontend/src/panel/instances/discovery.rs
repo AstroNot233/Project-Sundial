@@ -3,18 +3,72 @@
 
 use std::path::{Path, PathBuf};
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::instance_model::{
-    Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceId, InstanceRoot,
-    discover_changed_root, discover_root,
+    Instance, InstanceDiscovery, InstanceId, InstanceRoot,
 };
-use axlauncher_core::storage::{DataDir, DataPath};
-use axlauncher_ui::Task;
+use axlauncher_core::desktop::instance_queries::{
+    DirectoryCheck, DirectoryUpdate, InstanceReadError, check_directories,
+};
+use axlauncher_ui::{Context, Task};
+
+use super::RootView;
 
 pub(in crate::panel) struct InstancesState {
     roots: Vec<(InstanceRoot, InstanceDiscovery)>,
     selected: Option<PathBuf>,
     directory_check: Option<Task<()>>,
     directory_check_pending: bool,
+}
+
+impl RootView {
+    pub(in crate::panel) fn check_instance_directories(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        self.instances
+            .begin_directory_check(|check| Self::read_directories(&self.events, paths, check, cx));
+    }
+
+    fn read_directories(
+        events: &DesktopEvents,
+        paths: DataRoot,
+        check: DirectoryCheck,
+        cx: &Context<'_, Self>,
+    ) -> Task<()> {
+        let reply = check_directories(events, paths, check);
+        cx.spawn(async move |view, cx| {
+            let updates = reply.await;
+            view.update(cx, |view, cx| view.finish_directory_check(updates, cx))
+                .unwrap_or_else(
+                    |error| tracing::debug!(%error, "Instance directory check outlived the view"),
+                );
+        })
+    }
+
+    fn finish_directory_check(
+        &mut self,
+        updates: Result<Vec<DirectoryUpdate>, InstanceReadError>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let previous = self.selected_instance_id();
+        let updates = updates.unwrap_or_else(|error| {
+            self.activity.error(error.to_string());
+            cx.notify();
+            Vec::new()
+        });
+        let (changed, pending) = self.instances.finish_directory_check(updates);
+        if changed {
+            self.record_loaded_selection(previous);
+            self.invalidate_inspection();
+            self.defer_content_index(cx);
+            cx.notify();
+        }
+        if pending && self.instances_page_is_open() {
+            self.check_instance_directories(cx);
+        }
+    }
 }
 
 impl InstancesState {
@@ -31,7 +85,7 @@ impl InstancesState {
             .iter()
             .map(|(root, discovery)| (root.clone(), discovery.directory_snapshot().clone()))
             .collect();
-        self.directory_check = Some(start(DirectoryCheck(roots)));
+        self.directory_check = Some(start(DirectoryCheck::new(roots)));
     }
 
     pub(in crate::panel) fn finish_directory_check(
@@ -92,7 +146,7 @@ impl InstancesState {
         self.restore(previous);
     }
 
-    pub(super) fn refresh_root(&mut self, data: &DataDir, root: &InstanceRoot) {
+    pub(super) fn replace_root(&mut self, root: &InstanceRoot, discovery: InstanceDiscovery) {
         let previous = self
             .selected()
             .map(|entry| (entry.id(), entry.location().directory().to_path_buf()));
@@ -101,24 +155,9 @@ impl InstancesState {
             .iter_mut()
             .find(|(candidate, _)| candidate == root)
         {
-            *snapshot = discover_root(data, root);
+            *snapshot = discovery;
             self.restore(previous);
         }
-    }
-
-    pub(super) fn refresh_installed(
-        &mut self,
-        current: Option<&DataDir>,
-        job: &DataDir,
-        directory: &Path,
-    ) -> bool {
-        let workspace = job.path(DataPath::Workspace);
-        if current.map(|paths| paths.path(DataPath::Workspace)) != Some(workspace) {
-            return false;
-        }
-        self.roots
-            .iter_mut()
-            .any(|(_, snapshot)| snapshot.refresh_installed_profile(directory))
     }
 
     pub(super) fn entries(&self) -> impl Iterator<Item = &Instance> {
@@ -189,30 +228,6 @@ fn take_snapshot(
         })
 }
 
-pub(in crate::panel) struct DirectoryCheck(Vec<(InstanceRoot, InstanceDirectorySnapshot)>);
-
-impl DirectoryCheck {
-    pub(in crate::panel) fn run(self, paths: &DataDir) -> Vec<DirectoryUpdate> {
-        self.0
-            .into_iter()
-            .filter_map(|(root, previous)| {
-                let discovery = discover_changed_root(paths, &root, &previous)?;
-                Some(DirectoryUpdate {
-                    root,
-                    previous,
-                    discovery,
-                })
-            })
-            .collect()
-    }
-}
-
-pub(in crate::panel) struct DirectoryUpdate {
-    root: InstanceRoot,
-    previous: InstanceDirectorySnapshot,
-    discovery: InstanceDiscovery,
-}
-
 impl InstancesState {
     fn apply_directory_updates(&mut self, updates: Vec<DirectoryUpdate>) -> bool {
         if updates.is_empty() {
@@ -235,12 +250,12 @@ impl InstancesState {
         let Some((_, snapshot)) = self
             .roots
             .iter_mut()
-            .find(|(root, _)| *root == update.root)
-            .filter(|(_, snapshot)| snapshot.directory_snapshot().same_scan(&update.previous))
+            .find(|(root, _)| root == update.root())
+            .filter(|(_, snapshot)| update.matches(snapshot))
         else {
             return false;
         };
-        *snapshot = update.discovery;
+        *snapshot = update.into_discovery();
         true
     }
 }

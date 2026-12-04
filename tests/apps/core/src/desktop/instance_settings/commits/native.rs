@@ -25,7 +25,7 @@ fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
     let (sender, updates) = mpsc::channel();
     let _observation = events
         .register(
-            registered.scope(&data, &events),
+            registered.scope(&data.clone().into(), &events),
             Registration::post_hook(
                 CallbackOptions::new("minecraft-rename-test", 0, DEADLINE),
                 Commits(sender),

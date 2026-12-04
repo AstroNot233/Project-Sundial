@@ -39,6 +39,21 @@ pub(crate) fn submit_window_reply<View: 'static, Output: 'static>(
     });
 }
 
+pub(crate) fn submit_latest_window_reply<View: 'static, Output: 'static>(
+    ui: &FrontendScheduler,
+    key: UiKey,
+    reply: impl Future<Output = Output> + 'static,
+    apply: impl FnOnce(&mut View, Output, &mut Window, &mut Context<'_, View>) + 'static,
+    window: &Window,
+    cx: &mut Context<'_, View>,
+) {
+    let view = cx.entity().downgrade();
+    let mut window = window.to_async(cx);
+    ui.submit(key, reply, move |result| {
+        apply_window_reply(view, &mut window, key, result, apply);
+    });
+}
+
 fn apply_window_reply<View: 'static, Output>(
     view: WeakEntity<View>,
     window: &mut AsyncWindowContext,

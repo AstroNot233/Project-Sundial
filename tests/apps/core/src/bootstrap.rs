@@ -64,7 +64,7 @@ fn startup_applies_the_saved_workspace_and_reports_an_invalid_path() {
     };
     persist(Some(workspace.clone()));
     let loaded = load_startup(paths.clone());
-    assert_eq!(loaded.paths.unwrap().path(DataPath::Workspace), workspace);
+    assert_eq!(loaded.paths.unwrap().workspace(), workspace);
 
     let file = tempfile::NamedTempFile::new_in(temporary.path()).unwrap();
     persist(Some(file.path().to_path_buf()));
@@ -76,9 +76,73 @@ fn startup_applies_the_saved_workspace_and_reports_an_invalid_path() {
             .contains(&*file.path().to_string_lossy())
     );
     assert_eq!(
-        loaded.paths.unwrap().path(DataPath::Workspace),
+        loaded.paths.unwrap().workspace(),
         temporary.path().join(".axolotl")
     );
+}
+
+#[test]
+fn data_root_query_reads_the_selected_scope_and_rejects_files() {
+    use crate::desktop::settings::{SettingsRequest, ThemeChoice};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let selected = temporary.path().join("selected");
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let read = || {
+        futures::executor::block_on(load_data_root(
+            &events,
+            DataRootRequest::Select {
+                previous: None,
+                root: selected.clone(),
+            },
+        ))
+    };
+
+    let snapshot = read().unwrap();
+    let scope = snapshot.scope();
+    assert_eq!(snapshot.state_version(), None);
+    let (state, settings, instances) = snapshot.into_parts();
+    assert_eq!(state.paths.unwrap().root(), selected);
+    assert_eq!(instances.len(), 1);
+    let commit = futures::executor::block_on(settings.submit(SettingsRequest::Environment {
+        theme: Some(ThemeChoice::Light),
+        default_game_language: None,
+    }))
+    .unwrap()
+    .unwrap();
+    let refreshed = read().unwrap();
+    assert_eq!(refreshed.scope(), scope);
+    assert_eq!(refreshed.state_version(), commit.state_version());
+
+    let file = tempfile::NamedTempFile::new_in(temporary.path()).unwrap();
+    let result = futures::executor::block_on(load_data_root(
+        &events,
+        DataRootRequest::Select {
+            previous: None,
+            root: file.path().to_owned(),
+        },
+    ));
+    assert!(
+        matches!(result, Err(DataRootError::Directory(error)) if error.kind() == io::ErrorKind::NotADirectory)
+    );
+}
+
+#[test]
+fn data_root_query_does_not_accept_a_failed_settings_read() {
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = axlauncher_storage::Document::Settings.path(temporary.path());
+    std::fs::create_dir(&settings).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let result = futures::executor::block_on(load_data_root(
+        &lifecycle.events(),
+        DataRootRequest::Select {
+            previous: None,
+            root: temporary.path().to_owned(),
+        },
+    ));
+    assert!(matches!(result, Err(DataRootError::Settings(_))));
+    assert!(settings.is_dir());
 }
 
 fn observe_startup(paths: std::io::Result<DataDir>) -> (StartupSnapshot, Vec<LifecycleEvent>) {

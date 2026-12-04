@@ -66,8 +66,8 @@ impl SettingsClient {
         configuration::load(data)
     }
 
-    pub fn data_directory_summary(data: &DataDir) -> DataDirectorySummary {
-        summarize(data)
+    pub fn data_directory_summary(data: &super::super::data::DataRoot) -> DataDirectorySummary {
+        summarize(&data.0)
     }
 
     pub fn scope(&self) -> EventScope {

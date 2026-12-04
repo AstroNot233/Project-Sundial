@@ -64,7 +64,8 @@ fn the_desktop_projects_both_layouts_and_keeps_two_roots_distinct() {
 
     let desktop = DesktopLifecycle::start().unwrap();
     let events = desktop.events();
-    assert_ne!(first.scope(&data, &events), second.scope(&data, &events));
+    let root = data.clone().into();
+    assert_ne!(first.scope(&root, &events), second.scope(&root, &events));
     let job = LaunchJob::for_instance(&data, second_instance, "Player".into(), None).unwrap();
     assert_eq!(job.game_root(), second.path(&data));
     assert_eq!(

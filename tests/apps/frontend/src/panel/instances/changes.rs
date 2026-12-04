@@ -8,8 +8,8 @@ use axlauncher_core::desktop::{
     instances::DesktopInstances,
 };
 use axlauncher_core::event::{
-    CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventHandler, HandlerOutcome,
-    PostHook, Registration,
+    CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventEnvelope, EventHandler,
+    HandlerOutcome, PostHook, Registration,
 };
 use axlauncher_core::state::profile::{self, Game};
 use axlauncher_core::storage::{DataDir, DataPath};
@@ -26,7 +26,8 @@ fn desktop_window(
     data: DataDir,
     events: DesktopEvents,
 ) -> (AnyWindowHandle, Entity<RootView>) {
-    let (loaded, settings) = crate::load_at(data.clone(), &events);
+    let (loaded, settings) =
+        axlauncher_core::desktop::bootstrap::load_startup_with_events(data.clone(), &events);
     let startup = Startup {
         palette: Palette::Dark,
         instances: crate::scan_instances(Some(&data), loaded.settings.as_ref()),
@@ -136,13 +137,13 @@ fn committed_removal_refreshes_the_list_once_and_ignores_older_delivery() {
             ),
         )
         .unwrap();
-    let first = instances.create("First", Game::new("1.21.11")).unwrap();
-    let last = instances.create("Second", Game::new("1.21.11")).unwrap();
+    let first = create(&instances, "First");
+    let last = create(&instances, "Second");
     let foreign = DesktopInstances::new(
         DataDir::isolated(root.path().join("foreign")).unwrap(),
         &events,
     );
-    let foreign_profile = foreign.create("Other", Game::new("1.21.11")).unwrap();
+    let foreign_profile = create(&foreign, "Other");
     let cx = TestAppContext::single();
     let view = desktop(&cx, data, events.clone());
     cx.run_until_parked();
@@ -166,7 +167,7 @@ fn committed_removal_refreshes_the_list_once_and_ignores_older_delivery() {
     let recent = remove(&instances, &last, &received);
     cx.run_until_parked();
     assert_selection(&cx, &view, None);
-    let unrelated = instances.create("Unrelated", Game::new("1.21.11")).unwrap();
+    let unrelated = create(&instances, "Unrelated");
     let foreign = (foreign.scope(), NonZeroU64::MAX, recent.2);
     assert_ignores_deliveries(&cx, &view, &unrelated, [recent, old, foreign]);
     cx.quit();
@@ -183,7 +184,7 @@ fn assert_ignores_deliveries(
             // A second discovery would load the unrelated profile from disk.
             deliveries
                 .into_iter()
-                .map(|(scope, version, commit)| (scope, version, commit, None))
+                .map(|(scope, version, commit)| (scope, version, commit, None, None))
                 .for_each(|delivery| view.instance_committed(delivery, cx));
             assert!(view.instances.find(unrelated).is_none());
             assert!(view.instances.selected().is_none());
@@ -219,19 +220,7 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
     let left = put(&first, "same");
     let right = put(&second, "same");
     let events = lifecycle.events();
-    let workspace = DesktopInstances::new(data.clone(), &events);
-    let (sent, received) = mpsc::channel();
-    let _observe = events
-        .register(
-            workspace.scope(),
-            Registration::post_hook(
-                CallbackOptions::new("root-commit", 0, DEADLINE),
-                Commits(sent),
-            ),
-        )
-        .unwrap();
-    workspace.create("Fixture", Game::new("1.21.11")).unwrap();
-    let (_, version, commit) = received.recv_timeout(DEADLINE).unwrap();
+    let (_, version, commit) = workspace_commit(&data, &events);
     let cx = TestAppContext::single();
     let view = desktop(&cx, data.clone(), events.clone());
     cx.run_until_parked();
@@ -243,14 +232,39 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
             let right = view.instances.find(&right).unwrap();
             let left_id = view.selected_instance_id().unwrap();
             assert_ne!(left_id, right.id());
-            let scope = view.root_for(right).scope(&data, &events);
-            view.instance_committed((scope, version, commit, None), cx);
+            let root = view.root_for(right);
+            let scope = root.scope(&data.clone().into(), &events);
+            let discovery = axlauncher_core::desktop::instance_model::discover_root(&data, &root);
+            view.instance_committed(
+                (scope, version, commit, None, Some(Arc::new(discovery))),
+                cx,
+            );
             assert_eq!(view.selected_instance_id(), Some(left_id));
             assert!(view.instances.find(&refreshed).is_some());
             assert!(view.instances.find(&missed).is_none());
         })
     });
     cx.quit();
+}
+
+fn workspace_commit(data: &DataDir, events: &DesktopEvents) -> Change {
+    let workspace = DesktopInstances::new(data.clone(), events);
+    let (sent, received) = mpsc::channel();
+    let _observe = events
+        .register(
+            workspace.scope(),
+            Registration::post_hook(
+                CallbackOptions::new("root-commit", 0, DEADLINE),
+                Commits(sent),
+            ),
+        )
+        .unwrap();
+    create(&workspace, "Fixture");
+    received.recv_timeout(DEADLINE).unwrap()
+}
+
+fn create(instances: &DesktopInstances, name: &str) -> std::path::PathBuf {
+    futures::executor::block_on(instances.submit_create(name.into(), Game::new("1.21.11"))).unwrap()
 }
 
 fn register_minecraft(
@@ -322,8 +336,11 @@ fn a_folder_move_keeps_the_selected_row_when_a_sibling_shares_its_uuid() {
         view.update(cx, |view, _| {
             assert!(view.instances.select(&source));
             std::fs::rename(&source, &destination).unwrap();
-            view.instances
-                .refresh_root(&paths, &InstanceRoot::Workspace);
+            let root = InstanceRoot::Workspace;
+            view.instances.replace_root(
+                &root,
+                axlauncher_core::desktop::instance_model::discover_root(&paths, &root),
+            );
             assert_eq!(
                 view.instances.selected().unwrap().location().directory(),
                 duplicate

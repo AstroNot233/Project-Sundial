@@ -8,6 +8,33 @@ use super::{
     java, on_worker, worker,
 };
 
+impl InstallTarget {
+    /// Shared installations exclude isolated runtimes and unsupported loaders.
+    pub fn for_game(game: &super::Game) -> Option<Self> {
+        if game.is_runtime_isolated() {
+            return None;
+        }
+        let game_version = game.minecraft.clone();
+        if game.is_vanilla() {
+            return Some(Self(worker::Target::new(game_version, None), None));
+        }
+        let loader = game.loader.as_ref()?;
+        let kind = super::LoaderKind::parse(&loader.kind)?;
+        if !axlauncher_loader::supported_kinds().any(|supported| supported == kind) {
+            return None;
+        }
+        let version = loader
+            .version
+            .as_deref()
+            .map(str::trim)
+            .filter(|version| !version.is_empty())
+            .map(str::to_owned);
+        Some(Self(
+            worker::Target::new(game_version, Some((kind, version))),
+            None,
+        ))
+    }
+}
 pub(in crate::desktop) fn prepare_shared(
     data: &DataDir,
     target: InstallTarget,

@@ -243,10 +243,10 @@ impl RootView {
     }
 
     fn render_installation_progress(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
-        let Some(root) = self.paths.as_ref().map(|paths| paths.game()) else {
+        let Some(root) = self.paths.as_ref().map(|paths| paths.game_root()) else {
             return Vec::new();
         };
-        let Some(versions) = self.installations.get(root.root()) else {
+        let Some(versions) = self.installations.get(root) else {
             return Vec::new();
         };
         let mut active: Vec<_> = versions

@@ -5,10 +5,11 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
-use axlauncher_install::prepare::Progress;
+pub use axlauncher_install::prepare::Progress;
 use axlauncher_minecraft_instances::check_writable_tree;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
@@ -17,6 +18,7 @@ use axlauncher_storage::{DataDir, DataPath, GameAccess};
 use axlauncher_worker::installation as worker;
 use uuid::Uuid;
 
+use super::instances::{CommitSelection, InstanceChange, InstanceCreation};
 use super::{
     events::DesktopEvents,
     instance_model::{Instance, InstanceId},
@@ -40,6 +42,21 @@ pub(in crate::desktop) use preparation::prepare_shared;
 pub struct InstallTarget(worker::Target, Option<String>);
 
 impl InstallTarget {
+    pub fn for_creation(game: &super::data::GameSelection) -> Option<Self> {
+        Self::for_game(&game.0)
+    }
+
+    pub fn for_profile(instance: &Instance) -> Option<Self> {
+        Self::for_game(instance.profile()?.game()?)
+    }
+
+    pub fn profile_version_recorded(instance: &Instance) -> bool {
+        instance
+            .profile()
+            .and_then(|profile| profile.game())
+            .is_some_and(|game| game.version_id.is_some())
+    }
+
     pub fn for_instance(instance: &Instance) -> Option<Self> {
         if let Some(profile) = instance.profile() {
             return Self::for_game(profile.game()?);
@@ -55,32 +72,6 @@ impl InstallTarget {
         Some(Self(
             worker::Target::new(base.to_owned(), loader),
             Some(instance.name().to_owned()),
-        ))
-    }
-
-    /// Shared installations exclude isolated runtimes and unsupported loaders.
-    pub fn for_game(game: &Game) -> Option<Self> {
-        if game.is_runtime_isolated() {
-            return None;
-        }
-        let game_version = game.minecraft.clone();
-        if game.is_vanilla() {
-            return Some(Self(worker::Target::new(game_version, None), None));
-        }
-        let loader = game.loader.as_ref()?;
-        let kind = LoaderKind::parse(&loader.kind)?;
-        if !axlauncher_loader::supported_kinds().any(|supported| supported == kind) {
-            return None;
-        }
-        let version = loader
-            .version
-            .as_deref()
-            .map(str::trim)
-            .filter(|version| !version.is_empty())
-            .map(str::to_owned);
-        Some(Self(
-            worker::Target::new(game_version, Some((kind, version))),
-            None,
         ))
     }
 
@@ -124,6 +115,79 @@ pub struct InstallRequest {
 }
 
 impl InstallRequest {
+    pub fn install_minecraft(
+        self,
+        root: &axlauncher_state::MinecraftRoot,
+        name: &str,
+        report: impl FnMut(Progress),
+    ) -> Result<PathBuf, String> {
+        let staged = match minecraft::NativeStage::new(&self.data, root, name) {
+            Ok(staged) => staged,
+            Err(error) => return self.reject_new_instance(error),
+        };
+        self.install_stage(staged, report)
+    }
+
+    fn reject_new_instance(mut self, error: String) -> Result<PathBuf, String> {
+        let terminal = self.terminal.take().expect("install terminal reservation");
+        Observation::new(
+            &self.events,
+            self.scope,
+            terminal,
+            InstallPurpose::NewInstance,
+            self.instance,
+            self.retry,
+        )
+        .finish(InstallOutcome::Failed, None, Some(error.clone()));
+        Err(error)
+    }
+
+    fn install_stage(
+        self,
+        staged: minecraft::NativeStage,
+        report: impl FnMut(Progress),
+    ) -> Result<PathBuf, String> {
+        let instances = staged.instances(&self.data, &self.events);
+        let commit = match instances.begin_change(CommitSelection::MayChange) {
+            Ok(commit) => commit,
+            Err(error) => return self.reject_new_instance(error.to_string()),
+        };
+        let lock = match staged.lock(&self.data) {
+            Ok(lock) => lock,
+            Err(error) => return self.reject_new_instance(error),
+        };
+        let instance = staged.instance();
+        let target = staged.worker_target();
+        let base = self.target.0.game_version().to_owned();
+        let loader_expected = self.target.is_loader();
+        let cancellation = self.cancellation.clone();
+        let begin_commit = move || cancellation.begin_commit();
+        let data = self.data.clone();
+        self.with_instance(Some(instance)).run(
+            InstallPurpose::NewInstance,
+            report,
+            |command| Ok(command.with_minecraft(target, Arc::clone(&lock))),
+            |installed| {
+                installed?;
+                let path = staged.publish(&data, &base, loader_expected, begin_commit)?;
+                commit.publish(
+                    Some(instance),
+                    InstanceChange::Created(InstanceCreation::New),
+                );
+                Ok(path)
+            },
+        )
+    }
+
+    pub fn for_root(
+        data: &crate::desktop::data::DataRoot,
+        target: InstallTarget,
+        options: DownloadOptions,
+        events: &DesktopEvents,
+    ) -> Result<Self, ReserveError> {
+        Self::new(&data.0, target, options, events)
+    }
+
     pub fn new(
         data: &DataDir,
         target: InstallTarget,
@@ -270,14 +334,11 @@ fn repair_command(
     }
     let location = instance.location();
     let root = location
-        .minecraft_root_id()
+        .registered_root()
         .ok_or("A Minecraft instance is required.")?;
     let tree = location.tree();
     let current = SettingsClient::load(&request.data).map_err(|error| error.to_string())?;
-    if !current
-        .minecraft_roots()
-        .any(|entry| entry.id() == root && entry.path() == tree.root())
-    {
+    if !current.minecraft_roots().any(|entry| entry == root) {
         return Err("This Minecraft root is no longer registered.".into());
     }
     check_writable_tree(tree).map_err(|error| error.to_string())?;

@@ -8,9 +8,8 @@ This plan implements the event-subscription model v2. The normative contract is
 sequencing, package split and known gaps. It is deliberately implementation
 detail for one phase, not a second event model.
 
-Status: Phase 3D is in progress after Phase 3A and Phase 3B. The owner chose to
-run Phase 3D before Phase 3C, so instances, Java and the catalog will join the
-scheduler directly as handlers without a second migration.
+Status: Phase 3D landed before Phase 3C. Instances, Java and the catalog adopt
+the same scheduler directly.
 
 ## Package split
 

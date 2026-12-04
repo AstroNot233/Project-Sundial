@@ -30,6 +30,17 @@ SPDX-License-Identifier = "GPL-3.0-only"
 path = [
   "apps/core/minecraft/mc_version/**",
   "apps/core/src/desktop/installation/preparation.rs",
+  "apps/core/src/desktop/events/subscription.rs",
+  "apps/core/src/desktop/instance_settings/tree_commands.rs",
+  "apps/core/src/desktop/instance_settings/directory.rs",
+  "apps/core/src/desktop/instance_settings/facade.rs",
+  "apps/core/src/desktop/instance_settings/selection.rs",
+  "apps/core/src/desktop_java/commands.rs",
+  "apps/core/src/desktop_java/runtime_view.rs",
+  "apps/core/src/desktop_data.rs",
+  "apps/core/src/desktop_discovery.rs",
+  "apps/core/src/desktop/launching/player.rs",
+  "apps/core/src/desktop/launching/preflight.rs",
   "apps/core/spi/src/mc_version.rs",
   "apps/core/src/desktop/modpacks/acquisition/staging.rs",
   "apps/core/src/desktop/modpacks/acquisition/manual.rs",
@@ -48,6 +59,7 @@ path = [
   "tests/apps/core/src/desktop/modpacks/manual.rs",
   "tests/apps/core/src/desktop/modpacks/native.rs",
   "tests/apps/frontend/src/modpacks/service.rs",
+  "tests/tests/event_paths/frontend_boundary.rs",
   "tests/shared/scheduler-backend/src/pipeline/cancellation.rs",
 ]
 SPDX-FileCopyrightText = "2026 Axolotl Team"

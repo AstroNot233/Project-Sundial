@@ -3,9 +3,7 @@
 
 //! A shared dialog for editing a single heap preference.
 
-use axlauncher_core::desktop::settings::LauncherLanguage;
-use axlauncher_core::domain::memory::MaximumHeap;
-use axlauncher_core::storage::PhysicalMemory;
+use axlauncher_core::desktop::settings::{LauncherLanguage, MaximumHeap, memory_limit_mib};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, AsyncWindowContext, Button, ButtonVariants, ClickEvent, Context, Disableable,
@@ -95,13 +93,9 @@ impl MemoryEditor {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        const BYTES_PER_MIB: u64 = 1024 * 1024;
-        let mib = saved.unwrap_or(suggested).mib();
-        let total = PhysicalMemory::read().total_bytes() / BYTES_PER_MIB;
-        let limit_mib = u32::try_from(total)
-            .unwrap_or(u32::MAX)
-            .max(mib)
-            .max(MaximumHeap::MINIMUM_MIB + 1);
+        let initial = saved.unwrap_or(suggested);
+        let mib = initial.mib();
+        let limit_mib = memory_limit_mib(initial);
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(mib.to_string())

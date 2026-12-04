@@ -9,7 +9,7 @@ use axlauncher_minecraft_instances::StagedInstance;
 use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::{GameDir, GameLayout, ManagedFile};
 
-use crate::desktop::instance_model::InstanceKey;
+use crate::desktop::instance_model::{InstanceKey, InstanceRoot};
 use crate::desktop::instances::{
     CommitSelection, DesktopInstances, InstanceChange, InstanceCreation,
 };
@@ -82,7 +82,7 @@ impl StagedMinecraftPack {
     }
 }
 
-struct NativeStage {
+pub(super) struct NativeStage {
     stage: StagedInstance,
     directory: PathBuf,
     tree: GameDir,
@@ -92,7 +92,7 @@ struct NativeStage {
 }
 
 impl NativeStage {
-    fn new(data: &DataDir, root: &MinecraftRoot, name: &str) -> Result<Self, String> {
+    pub(super) fn new(data: &DataDir, root: &MinecraftRoot, name: &str) -> Result<Self, String> {
         require_registration(data, root)?;
         let tree = GameDir::new(
             root.path(),
@@ -132,11 +132,15 @@ impl NativeStage {
         ))
     }
 
-    fn instances(&self, data: &DataDir, events: &DesktopEvents) -> DesktopInstances {
-        DesktopInstances::bind(data.clone(), events, self.root.path())
+    pub(super) fn instances(&self, data: &DataDir, events: &DesktopEvents) -> DesktopInstances {
+        DesktopInstances::bind(
+            data.clone(),
+            events,
+            InstanceRoot::Minecraft(self.root.clone()),
+        )
     }
 
-    fn instance(&self) -> InstanceId {
+    pub(super) fn instance(&self) -> InstanceId {
         InstanceKey::Minecraft {
             root: self.root.id(),
             folder: self.name.clone(),
@@ -144,7 +148,7 @@ impl NativeStage {
         .id()
     }
 
-    fn lock(&self, data: &DataDir) -> Result<Arc<[File]>, String> {
+    pub(super) fn lock(&self, data: &DataDir) -> Result<Arc<[File]>, String> {
         if self.data_root != data.path(DataPath::Root) {
             return Err("The launcher data directory changed while staging the instance.".into());
         }
@@ -162,7 +166,7 @@ impl NativeStage {
         Ok(Arc::new([lock]))
     }
 
-    fn worker_target(&self) -> worker::MinecraftInstall {
+    pub(super) fn worker_target(&self) -> worker::MinecraftInstall {
         worker::MinecraftInstall::staged(
             &self.tree,
             self.name.clone(),
@@ -170,7 +174,7 @@ impl NativeStage {
         )
     }
 
-    fn publish(
+    pub(super) fn publish(
         self,
         data: &DataDir,
         base: &str,
@@ -189,52 +193,6 @@ impl NativeStage {
             return Err("Installation cancelled.".into());
         }
         self.stage.publish(base).map_err(|error| error.to_string())
-    }
-}
-
-impl InstallRequest {
-    /// Installs and publishes a named version in a registered root.
-    pub fn install_minecraft(
-        self,
-        root: &MinecraftRoot,
-        name: &str,
-        report: impl FnMut(Progress),
-    ) -> Result<PathBuf, String> {
-        let staged = NativeStage::new(&self.data, root, name)?;
-        self.install_stage(staged, report)
-    }
-
-    fn install_stage(
-        self,
-        staged: NativeStage,
-        report: impl FnMut(Progress),
-    ) -> Result<PathBuf, String> {
-        let instances = staged.instances(&self.data, &self.events);
-        let commit = instances
-            .begin_change(CommitSelection::MayChange)
-            .map_err(|error| error.to_string())?;
-        let lock = staged.lock(&self.data)?;
-        let instance = staged.instance();
-        let target = staged.worker_target();
-        let base = self.target.0.game_version().to_owned();
-        let loader_expected = self.target.is_loader();
-        let cancellation = self.cancellation.clone();
-        let begin_commit = move || cancellation.begin_commit();
-        let data = self.data.clone();
-        self.with_instance(Some(instance)).run(
-            InstallPurpose::NewInstance,
-            report,
-            |command| Ok(command.with_minecraft(target, Arc::clone(&lock))),
-            |installed| {
-                installed?;
-                let path = staged.publish(&data, &base, loader_expected, begin_commit)?;
-                commit.publish(
-                    Some(instance),
-                    InstanceChange::Created(InstanceCreation::New),
-                );
-                Ok(path)
-            },
-        )
     }
 }
 

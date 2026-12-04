@@ -10,12 +10,22 @@ pub mod accounts;
 #[path = "bootstrap.rs"]
 pub mod bootstrap;
 pub mod content_catalog;
+#[path = "desktop_data.rs"]
+pub mod data;
+#[path = "desktop_discovery.rs"]
+pub mod discovery;
+#[path = "desktop/instance_settings/directory.rs"]
+pub mod instance_queries;
 pub use content_catalog::desktop_service as curseforge;
 pub mod events;
 #[path = "desktop/installation/service.rs"]
 pub mod installation;
 #[path = "desktop/instance_model/model.rs"]
 pub mod instance_model;
+#[path = "desktop/instance_settings/tree_commands.rs"]
+mod instance_pipeline;
+#[path = "desktop/instance_settings/selection.rs"]
+mod instance_selection;
 pub mod instance_settings;
 pub mod instances;
 pub mod java;
@@ -34,6 +44,10 @@ pub mod downloads {
     use axlauncher_storage::DataDir;
 
     pub use axlauncher_worker::downloads::{Downloads, Route as DownloadRoute, stats};
+
+    pub fn debug_directory(data: &super::data::DataRoot) -> DataDir {
+        data.0.clone()
+    }
 
     /// Pack transfers share the download worker and use the provider's approved origins.
     pub fn for_pack(data: DataDir, origins: PackOrigins) -> Downloads {

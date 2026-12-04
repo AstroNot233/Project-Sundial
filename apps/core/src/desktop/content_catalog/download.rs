@@ -5,7 +5,6 @@ use std::path::Path;
 
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_instance_content::operations::DownloadSource;
-use axlauncher_storage::DataDir;
 
 use super::super::{downloads::for_pack, on_worker};
 
@@ -53,7 +52,12 @@ impl VersionFile {
     }
 
     /// Downloads to the user-selected destination through the embedded download worker.
-    pub fn download(&self, data: DataDir, destination: &Path) -> Result<(), String> {
+    pub fn download(
+        &self,
+        data: impl Into<crate::desktop::data::DataRoot>,
+        destination: &Path,
+    ) -> Result<(), String> {
+        let data = data.into().0;
         let source = self
             .source
             .as_ref()

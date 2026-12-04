@@ -4,12 +4,12 @@
 use std::num::NonZeroU32;
 
 use axlauncher_core::desktop::events::DesktopLifecycle;
+use axlauncher_core::desktop::events::EventView;
 use axlauncher_core::desktop::settings::{
     DownloadSource, SettingsClient, SettingsCommitted, SettingsReply, SettingsRequest,
     SourcePreference, ThemeChoice,
 };
-use axlauncher_core::event::EventEnvelope;
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::storage::DataDir;
 use axlauncher_scheduler::Reply;
 use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
 use gpui::{TestAppContext, VisualTestContext};
@@ -18,7 +18,7 @@ use crate::{Startup, test_tempfile};
 
 use super::RootView;
 
-fn reply(reply: SettingsReply) -> Result<Option<EventEnvelope<SettingsCommitted>>, String> {
+fn reply(reply: SettingsReply) -> Result<Option<EventView<SettingsCommitted>>, String> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -33,11 +33,12 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
     let data = DataDir::isolated(root.path()).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let (loaded, settings) = crate::load_at(data, &events);
+    let (loaded, settings) =
+        axlauncher_core::desktop::bootstrap::load_startup_with_events(data.clone(), &events);
     let client = settings.as_ref().unwrap().clone();
     let startup = Startup {
         palette: Palette::Dark,
-        instances: crate::scan_instances(loaded.paths.as_ref(), loaded.settings.as_ref()),
+        instances: crate::scan_instances(Some(&data), loaded.settings.as_ref()),
         loaded,
         events: events.clone(),
         settings,
@@ -66,14 +67,7 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
         project_settings_reply(&mut window, &view, commit);
         app.run_until_parked();
         assert_eq!(app.read(|cx| view.read(cx).theme), ThemeChoice::Light);
-        assert!(app.read(|cx| {
-            view.read(cx)
-                .paths
-                .as_ref()
-                .unwrap()
-                .path(DataPath::Workspace)
-                == workspace
-        }));
+        assert!(app.read(|cx| { view.read(cx).paths.as_ref().unwrap().workspace() == workspace }));
         assert!(app.read(|cx| {
             view.read(cx)
                 .settings
@@ -89,9 +83,10 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
 fn foreign_settings_commit(
     root: &std::path::Path,
     events: &axlauncher_core::desktop::events::DesktopEvents,
-) -> EventEnvelope<SettingsCommitted> {
+) -> EventView<SettingsCommitted> {
     let foreign = DataDir::isolated(root.join("other")).unwrap();
-    let (_, foreign) = crate::load_at(foreign, events);
+    let (_, foreign) =
+        axlauncher_core::desktop::bootstrap::load_startup_with_events(foreign, events);
     reply(
         foreign
             .unwrap()
@@ -99,13 +94,12 @@ fn foreign_settings_commit(
     )
     .unwrap()
     .unwrap()
-    .with_state_version(std::num::NonZeroU64::MAX)
 }
 
 fn project_settings_reply(
     window: &mut VisualTestContext,
     view: &Entity<RootView>,
-    commit: Option<EventEnvelope<SettingsCommitted>>,
+    commit: Option<EventView<SettingsCommitted>>,
 ) {
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -123,10 +117,7 @@ fn project_settings_reply(
 fn settings_commits(
     client: &SettingsClient,
     workspace: std::path::PathBuf,
-) -> (
-    EventEnvelope<SettingsCommitted>,
-    EventEnvelope<SettingsCommitted>,
-) {
+) -> (EventView<SettingsCommitted>, EventView<SettingsCommitted>) {
     let theme = client.submit(SettingsRequest::Theme(ThemeChoice::Light));
     let first = client.submit(SettingsRequest::Workspace(Some(workspace)));
     reply(theme).unwrap();

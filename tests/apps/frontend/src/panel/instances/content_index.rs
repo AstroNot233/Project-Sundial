@@ -17,7 +17,7 @@ fn project_references_open_their_provider_with_the_id() {
 fn the_content_project_event_navigates_to_discover() {
     use axlauncher_core::desktop::events::DesktopLifecycle;
     use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::DataPath;
+    use axlauncher_core::storage::{DataDir, DataPath};
     use axlauncher_ui::{Palette, WindowOptions, kit};
     use gpui::TestAppContext;
 
@@ -179,7 +179,7 @@ fn assert_late_progress_does_not_replace_loaded_content(
     cx: &mut Context<'_, ContentIndexDebug>,
 ) {
     use axlauncher_core::desktop::content::{ContentStage, RefreshKind};
-    use axlauncher_core::event::EventOrigin;
+    use axlauncher_core::event::{EventEnvelope, EventOrigin};
 
     let scope = EventScope::System;
     let canceled = ContentRefreshTerminal {
@@ -198,7 +198,7 @@ fn assert_late_progress_does_not_replace_loaded_content(
         resolved: 0,
         revision: 0,
     };
-    let progress = EventEnvelope::new(scope, EventOrigin::System, sample);
+    let progress = EventView::from(EventEnvelope::new(scope, EventOrigin::System, sample));
     panel.scope = Some(scope);
     panel.active = Some(RefreshTicket { terminal });
     panel.sample(&progress, cx);
@@ -248,7 +248,7 @@ fn populated_table_leaves_room_for_the_toolbar_and_spans_the_header() {
 fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
     use axlauncher_core::desktop::events::DesktopLifecycle;
     use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::DataPath;
+    use axlauncher_core::storage::{DataDir, DataPath};
     use axlauncher_ui::{Palette, WindowOptions, kit, px, size};
     use gpui::{TestAppContext, VisualTestContext};
 
@@ -263,7 +263,7 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
     );
     let startup = crate::Startup {
         palette: Palette::Dark,
-        instances: crate::scan_instances(loaded.paths.as_ref(), loaded.settings.as_ref()),
+        instances: crate::scan_instances(Some(&data), loaded.settings.as_ref()),
         loaded,
         events: lifecycle.events(),
         settings,
@@ -407,7 +407,7 @@ fn populated(
     cx: &mut Context<'_, ContentIndexDebug>,
 ) -> ContentIndexDebug {
     use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::DataPath;
+    use axlauncher_core::storage::{DataDir, DataPath};
 
     let mut view = ContentIndexDebug::new(events, window, cx);
     let root = tempfile::tempdir().unwrap();
@@ -422,7 +422,7 @@ fn populated(
     .iter()
     .filter_map(|entry| Choice::from_entry(entry, false))
     .collect();
-    view.set_inventory(Some(data), choices, window, cx);
+    view.set_inventory(Some(data.into()), choices, window, cx);
     assert!(view.scope.is_some());
     assert_eq!(view.subscriptions.len(), 1);
     // The layout fixture owns its rows for the lifetime of the test window.

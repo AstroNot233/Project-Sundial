@@ -176,8 +176,9 @@ pub struct DesktopContent {
 }
 
 impl DesktopContent {
-    pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
-        events.content_service(data)
+    pub fn new(data: impl Into<crate::desktop::data::DataRoot>, events: &DesktopEvents) -> Self {
+        let (bus, tasks) = events.content_context();
+        Self::bind(data.into().0, bus, tasks)
     }
 
     pub(super) fn bind(data: DataDir, bus: EventBus, tasks: Arc<ContentTasks>) -> Self {

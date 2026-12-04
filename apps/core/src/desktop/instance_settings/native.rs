@@ -4,13 +4,14 @@
 use std::{io, path::PathBuf};
 
 use axlauncher_minecraft_instances::{FolderEdits, SettingChange};
+use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::{FolderRemoval, GameDir};
-use uuid::Uuid;
 
 use super::*;
+use crate::desktop::instance_model::InstanceRoot;
 
 pub(super) struct Target {
-    root: Uuid,
+    root: MinecraftRoot,
     game: GameDir,
     folder: String,
     working_directory: PathBuf,
@@ -18,7 +19,7 @@ pub(super) struct Target {
 
 impl Target {
     pub(super) fn new(
-        root: Uuid,
+        root: MinecraftRoot,
         game: GameDir,
         folder: String,
         working_directory: PathBuf,
@@ -33,7 +34,7 @@ impl Target {
 
     fn id(&self, folder: &str) -> InstanceId {
         InstanceKey::Minecraft {
-            root: self.root,
+            root: self.root.id(),
             folder: folder.to_owned(),
         }
         .id()
@@ -47,13 +48,17 @@ impl Target {
         self.game.versions().join(&self.folder)
     }
 
+    pub(super) fn instances(&self, data: &DataDir, events: &DesktopEvents) -> DesktopInstances {
+        DesktopInstances::bind(
+            data.clone(),
+            events,
+            InstanceRoot::Minecraft(self.root.clone()),
+        )
+    }
+
     pub(super) fn check_scope(&self, data: &DataDir) -> Result<(), EditError> {
         let saved = state::load_settings(data.path(DataPath::Root)).map_err(EditError::Settings)?;
-        if saved
-            .data
-            .minecraft_roots()
-            .any(|root| root.id() == self.root && root.path() == self.game.root())
-        {
+        if saved.data.minecraft_roots().any(|root| root == &self.root) {
             return Ok(());
         }
         Err(EditError::ChangedScope)
@@ -67,7 +72,7 @@ impl Target {
         memory: Option<MaximumHeap>,
         cancel: &EditCancellation,
     ) -> Result<Option<MaximumHeap>, EditError> {
-        let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
+        let instances = self.instances(data, events);
         let commits = instances
             .begin_change(CommitSelection::Preserve)
             .map_err(EditError::Admission)?;
@@ -96,7 +101,7 @@ impl Target {
         let _released = events
             .release_content(&self.working_directory)
             .map_err(EditError::ContentBusy)?;
-        let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
+        let instances = self.instances(data, events);
         let commits = instances
             .begin_change(CommitSelection::Preserve)
             .map_err(EditError::Admission)?;
@@ -121,7 +126,7 @@ impl Target {
         let _released = events
             .release_content(&self.working_directory)
             .map_err(EditError::ContentBusy)?;
-        let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
+        let instances = self.instances(data, events);
         let commits = instances
             .begin_change(CommitSelection::MayChange)
             .map_err(EditError::Admission)?;
@@ -152,20 +157,17 @@ impl Target {
     ) -> Result<PathBuf, EditError> {
         let root = data.path(DataPath::Root);
         let saved = state::javas::load(root).map_err(EditError::Java)?;
-        if saved.minecraft_preference(self.root, from).is_none()
-            && saved.minecraft_preference(self.root, to).is_none()
+        let id = self.root.id();
+        if saved.minecraft_preference(id, from).is_none()
+            && saved.minecraft_preference(id, to).is_none()
         {
             return edits.rename(to).map_err(EditError::Native);
         }
         let (previous, replaced) = state::javas::update(root, |saved| {
-            let previous = saved
-                .minecraft_preference(self.root, from)
-                .map(Path::to_owned);
-            let replaced = saved
-                .minecraft_preference(self.root, to)
-                .map(Path::to_owned);
-            saved.set_minecraft_preference(self.root, to, previous.clone());
-            saved.set_minecraft_preference(self.root, from, None);
+            let previous = saved.minecraft_preference(id, from).map(Path::to_owned);
+            let replaced = saved.minecraft_preference(id, to).map(Path::to_owned);
+            saved.set_minecraft_preference(id, to, previous.clone());
+            saved.set_minecraft_preference(id, from, None);
             (previous, replaced)
         })
         .map_err(EditError::Java)?;
@@ -174,8 +176,8 @@ impl Target {
             Err(error) => error,
         };
         let restored = state::javas::update(root, |saved| {
-            saved.set_minecraft_preference(self.root, from, previous);
-            saved.set_minecraft_preference(self.root, to, replaced);
+            saved.set_minecraft_preference(id, from, previous);
+            saved.set_minecraft_preference(id, to, replaced);
         });
         Err(EditError::Native(match restored {
             Ok(()) => error,
@@ -193,7 +195,7 @@ impl Target {
         let _released = events
             .release_content(&self.working_directory)
             .map_err(EditError::ContentBusy)?;
-        let instances = DesktopInstances::bind(data.clone(), events, self.game.root());
+        let instances = self.instances(data, events);
         let commits = instances
             .begin_change(CommitSelection::MayChange)
             .map_err(EditError::Admission)?;
@@ -210,16 +212,16 @@ impl Target {
     ) -> Result<FolderRemoval, EditError> {
         let saved = state::javas::load(data_root).map_err(EditError::Java)?;
         if saved
-            .minecraft_preference(self.root, &self.folder)
+            .minecraft_preference(self.root.id(), &self.folder)
             .is_none()
         {
             return edits.remove().map_err(EditError::Native);
         }
         let previous = state::javas::update(data_root, |saved| {
             let previous = saved
-                .minecraft_preference(self.root, &self.folder)
+                .minecraft_preference(self.root.id(), &self.folder)
                 .map(Path::to_owned);
-            saved.set_minecraft_preference(self.root, &self.folder, None);
+            saved.set_minecraft_preference(self.root.id(), &self.folder, None);
             previous
         })
         .map_err(EditError::Java)?;
@@ -228,7 +230,7 @@ impl Target {
             Err(error) => error,
         };
         let restored = state::javas::update(data_root, |saved| {
-            saved.set_minecraft_preference(self.root, &self.folder, previous);
+            saved.set_minecraft_preference(self.root.id(), &self.folder, previous);
         });
         Err(EditError::Native(match restored {
             Ok(()) => error,

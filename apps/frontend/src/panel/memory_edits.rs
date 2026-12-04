@@ -4,7 +4,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use axlauncher_core::desktop::instance_settings::EditCancellation;
-use axlauncher_ui::{AppContext, AsyncApp, Context, Task, WeakEntity};
+use axlauncher_ui::{AsyncApp, Context, Task, WeakEntity};
 
 pub(super) type MemoryCancel = Rc<dyn Fn()>;
 pub(super) type MemorySave = (Task<Result<(), String>>, MemoryCancel);
@@ -63,22 +63,25 @@ impl Drop for MemoryEdits {
 }
 
 impl super::RootView {
-    pub(super) fn save_memory<T: Send + 'static>(
+    pub(super) fn save_memory<
+        T: Send + 'static,
+        Work: Future<Output = Result<T, String>> + 'static,
+    >(
         &mut self,
         scope: MemoryScope,
         cx: &mut Context<'_, Self>,
-        work: impl FnOnce(&EditCancellation) -> Result<T, String> + Send + 'static,
+        work: impl FnOnce(EditCancellation) -> Work,
         apply: impl FnOnce(&mut Self, T, &mut Context<'_, Self>) -> Result<(), String> + 'static,
     ) -> MemorySave {
-        let cancel = Arc::new(EditCancellation::default());
+        let cancel = EditCancellation::default();
         let stop: MemoryCancel = Rc::new({
-            let cancel = Arc::clone(&cancel);
+            let cancel = cancel.clone();
             move || cancel.cancel()
         });
         let active = self.memory_edits.begin(&stop);
-        let task = cx.background_spawn(async move { work(&cancel) });
+        let reply = work(cancel);
         let save = cx.spawn(async move |view, cx| {
-            let result = task.await?;
+            let result = reply.await?;
             Self::finish_memory_save(view, &scope, &active, result, apply, cx)
         });
         (save, stop)

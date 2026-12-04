@@ -16,10 +16,7 @@ fn root_commands_validate_against_the_latest_committed_workspace() {
         .service
         .submit(SettingsRequest::AddMinecraftRoot(candidate.clone()));
     let commit = reply(set_workspace).unwrap().unwrap();
-    assert_eq!(
-        commit.payload().paths().path(DataPath::Workspace),
-        workspace
-    );
+    assert_eq!(commit.payload().paths().workspace(), workspace);
     assert!(reply(add_conflicting_root).is_err());
     let terminal = fixture.settled.recv_timeout(DEADLINE).unwrap();
     assert_eq!(

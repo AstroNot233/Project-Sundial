@@ -9,6 +9,9 @@ use std::path::Path;
 #[path = "event_paths/credentials.rs"]
 mod credentials;
 
+#[path = "event_paths/frontend_boundary.rs"]
+mod frontend_boundary;
+
 #[path = "event_paths/settings.rs"]
 mod settings;
 

@@ -4,10 +4,19 @@
 //! Desktop process bootstrap: logging, the event lifecycle and startup state.
 
 use std::io;
+use std::num::{NonZeroU16, NonZeroU64};
+use std::path::PathBuf;
+use std::time::Duration;
 
+use axlauncher_event::{
+    CallbackOptions, EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope,
+    LifecyclePhase,
+};
 use axlauncher_observability::ShutdownReport;
+use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use axlauncher_storage::{DataDir, DataPath, Directory};
 
+pub use super::data::DataRoot;
 use super::events::{
     DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
 };
@@ -20,7 +29,7 @@ pub type DataDirectory = DataDir;
 
 /// Settings, paths and the event context resolved before the window opens.
 pub struct StartupState {
-    pub paths: Option<DataDir>,
+    pub paths: Option<DataRoot>,
     pub settings: Option<SettingsSnapshot>,
     pub notice: Option<String>,
 }
@@ -99,7 +108,7 @@ fn load_startup(mut paths: DataDir) -> StartupState {
         });
     }
     StartupState {
-        paths: Some(paths),
+        paths: Some(paths.into()),
         settings,
         notice,
     }
@@ -116,8 +125,132 @@ pub fn load_startup_with_events(
     let client = state
         .paths
         .clone()
-        .map(|paths| SettingsClient::new(paths, events));
+        .map(|paths| SettingsClient::new(paths.0, events));
     (state, client)
+}
+
+/// Reads the settings and instance trees for one requested data root.
+#[derive(Clone)]
+pub enum DataRootRequest {
+    Reload(DataRoot),
+    Select {
+        previous: Option<DataRoot>,
+        root: PathBuf,
+    },
+}
+
+pub struct LoadedDataRoot {
+    state: StartupState,
+    settings: SettingsClient,
+    instances: Vec<(InstanceRoot, InstanceDiscovery)>,
+    state_version: Option<NonZeroU64>,
+}
+
+impl LoadedDataRoot {
+    pub fn into_parts(
+        self,
+    ) -> (
+        StartupState,
+        SettingsClient,
+        Vec<(InstanceRoot, InstanceDiscovery)>,
+    ) {
+        (self.state, self.settings, self.instances)
+    }
+
+    pub fn scope(&self) -> EventScope {
+        self.settings.scope()
+    }
+
+    pub fn state_version(&self) -> Option<NonZeroU64> {
+        self.state_version
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DataRootError {
+    #[error(transparent)]
+    Directory(#[from] io::Error),
+    #[error(transparent)]
+    Scheduler(#[from] SchedulerError),
+    #[error("{0}")]
+    Settings(String),
+}
+
+impl EventPayload for DataRootRequest {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Requested;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
+}
+
+/// Resolves the directory and reads its snapshot off the desktop event executor.
+pub fn load_data_root(
+    events: &DesktopEvents,
+    request: DataRootRequest,
+) -> Reply<LoadedDataRoot, DataRootError> {
+    let path = match &request {
+        DataRootRequest::Reload(data) => Ok(data.root().to_owned()),
+        DataRootRequest::Select { root, .. } if root.as_os_str().is_empty() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Enter a directory.",
+        )),
+        DataRootRequest::Select { root, .. } => std::path::absolute(root),
+    };
+    let scope = match path {
+        Ok(path) => events.root_events(&path).scope().event_scope(),
+        Err(error) => return Reply::ready(Err(error.into())),
+    };
+    let worker = events.clone();
+    events.query(
+        EventEnvelope::new(scope, EventOrigin::User, request),
+        CallbackOptions::new("load-data-root", 0, Duration::from_secs(30)),
+        move |request| async move {
+            tokio::task::spawn_blocking(move || read_data_root(request, &worker))
+                .await
+                .map_err(io::Error::other)?
+        },
+    )
+}
+
+fn read_data_root(
+    request: DataRootRequest,
+    events: &DesktopEvents,
+) -> Result<LoadedDataRoot, DataRootError> {
+    let data = match request {
+        DataRootRequest::Reload(data) => data.0,
+        DataRootRequest::Select {
+            previous: Some(mut data),
+            root,
+        } => {
+            data.0.set_directory(Directory::AppData, Some(&root))?;
+            data.0
+        }
+        DataRootRequest::Select {
+            previous: None,
+            root,
+        } => DataDir::isolated(root)?,
+    };
+    let version = events
+        .root_events(data.path(DataPath::Root))
+        .state_version();
+    let (state, settings) = load_startup_with_events(data, events);
+    let snapshot = state.settings.as_ref().ok_or_else(|| {
+        DataRootError::Settings(
+            state
+                .notice
+                .clone()
+                .unwrap_or_else(|| "Settings could not be loaded".into()),
+        )
+    })?;
+    let instances = discover_roots(
+        state.paths.as_ref().map(|data| &data.0),
+        SettingsSnapshot::instance_roots(Some(snapshot)),
+    );
+    Ok(LoadedDataRoot {
+        state,
+        settings: settings.ok_or_else(|| io::Error::other("Missing settings client"))?,
+        instances,
+        state_version: version,
+    })
 }
 
 /// Binds the modpack command surface to the desktop event context.
@@ -157,7 +290,7 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
         }
     };
     let instances = discover_roots(
-        state.paths.as_ref(),
+        state.paths.as_ref().map(|data| &data.0),
         SettingsSnapshot::instance_roots(state.settings.as_ref()),
     );
     let (storage, account) = match state.paths {
@@ -179,7 +312,7 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
     let settings = state
         .paths
         .clone()
-        .map(|paths| SettingsClient::new(paths, &events));
+        .map(|paths| SettingsClient::new(paths.0, &events));
     let modpacks = modpack_client(&events);
     StartupSnapshot {
         state,

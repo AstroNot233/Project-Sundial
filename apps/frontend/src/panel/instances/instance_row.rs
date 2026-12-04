@@ -76,11 +76,9 @@ pub(super) fn row(
                     launch,
                     launchable: version.is_some(),
                     availability,
-                    repair: instance.profile().is_none(),
-                    recorded: instance
-                        .profile()
-                        .and_then(|profile| profile.game())
-                        .is_none_or(|game| game.version_id.is_some()),
+                    repair: instance.profile_id().is_none(),
+                    recorded: instance.profile_id().is_none()
+                        || InstallTarget::profile_version_recorded(instance),
                 },
                 cx,
                 on_action.clone(),
