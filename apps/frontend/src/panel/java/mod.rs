@@ -10,11 +10,12 @@ use std::sync::Arc;
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::events::{DesktopEvents, EventScope};
 use axlauncher_core::desktop::java::{JavaCatalog, JavaRuntimeView};
+#[cfg(feature = "dev-tools")]
+use axlauncher_ui::EventEmitter;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId,
-    EventEmitter, GroupBox, Hsla, IntoElement, Label, Render, Sizable, Tooltip, Window, div,
-    h_flex, v_flex,
+    GroupBox, Hsla, IntoElement, Label, Render, Sizable, Tooltip, Window, div, h_flex, v_flex,
 };
 
 use crate::i18n::tr;
@@ -41,12 +42,14 @@ pub(super) struct JavaPanel {
     subscriptions: PanelSubscriptions,
 }
 
+#[cfg(feature = "dev-tools")]
 pub(super) enum JavaEvent {
     RefreshStarted,
     CatalogChanged,
     CatalogWritten,
 }
 
+#[cfg(feature = "dev-tools")]
 impl EventEmitter<JavaEvent> for JavaPanel {}
 
 impl JavaPanel {
@@ -173,7 +176,12 @@ impl JavaPanel {
         cx: &mut Context<'_, Self>,
     ) {
         if let Some(activity) = self.take_completed(root) {
-            self.apply_outcome(activity, outcome, cx);
+            self.apply_outcome(
+                activity,
+                outcome,
+                #[cfg(feature = "dev-tools")]
+                cx,
+            );
         }
         self.finish_feedback(root, cx);
     }
@@ -182,13 +190,15 @@ impl JavaPanel {
         &mut self,
         activity: Activity,
         outcome: Result<JavaCatalog, OperationError>,
-        cx: &mut Context<'_, Self>,
+        #[cfg(feature = "dev-tools")] cx: &mut Context<'_, Self>,
     ) {
         let profile = activity.profile().map(str::to_owned);
+        #[cfg(feature = "dev-tools")]
         if activity.writes() && matches!(outcome, Ok(_) | Err(OperationError::RefreshAfterSave(_)))
         {
             cx.emit(JavaEvent::CatalogWritten);
         }
+        #[cfg(feature = "dev-tools")]
         if matches!(activity, Activity::Loading)
             && let (Some(previous), Ok(next)) = (self.catalog.as_deref(), &outcome)
             && previous != next

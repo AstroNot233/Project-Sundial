@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::state::LauncherLanguage;
+use axlauncher_core::desktop::settings::LauncherLanguage;
 use gpui::TestAppContext;
 
 use super::*;

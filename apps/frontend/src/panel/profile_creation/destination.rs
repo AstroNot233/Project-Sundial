@@ -41,8 +41,7 @@ impl RootView {
     ) {
         let Some((data, target)) = self.paths.as_ref().zip(InstallTarget::for_creation(game))
         else {
-            self.activity
-                .error(tr(cx, "instances.create.loader.unsupported"));
+            self.show_operation_error(tr(cx, "instances.create.loader.unsupported"));
             cx.notify();
             return;
         };
@@ -50,7 +49,7 @@ impl RootView {
         let request = match InstallRequest::for_root(data, target, options, &self.events) {
             Ok(request) => request,
             Err(error) => {
-                self.activity.error(error.to_string());
+                self.show_operation_error(error.to_string());
                 cx.notify();
                 return;
             }

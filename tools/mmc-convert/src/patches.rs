@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use axlauncher_core::launch::Version;
-use axlauncher_core::launch::version::{Artifact, JavaVersion, Library, LibraryDownloads};
-use axlauncher_core::storage::{DataDir, GameDir, ScratchSpace};
+use axlauncher_launch::Version;
+use axlauncher_launch::version::{Artifact, JavaVersion, Library, LibraryDownloads};
 use axlauncher_modpack::MultiMcExport;
+use axlauncher_storage::{DataDir, GameDir, ScratchSpace};
 use serde::Deserialize;
 
 use crate::artifact::LocalArtifact;

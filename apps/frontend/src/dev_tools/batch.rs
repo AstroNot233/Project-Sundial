@@ -4,13 +4,13 @@
 //! The development panel's multiline batch transfer and result list.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::downloads::{
-    DownloadCenter, DownloadTaskKind, StageKind, TaskId, TaskOutcome,
+    DownloadCenter, TaskId,
+    debug::{self, BatchReport, BatchRowResult},
 };
-use axlauncher_core::download_spi::DownloadOutcome;
-use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
@@ -23,14 +23,10 @@ use crate::i18n::tr;
 
 use super::DownloadOptions;
 
-#[path = "batch/run.rs"]
-mod run;
-use run::run_batch;
-
 const RESULTS_PER_PAGE: usize = 10;
 
 pub(super) struct BatchDebug {
-    paths: Option<DataDir>,
+    paths: Option<DataRoot>,
     options: DownloadOptions,
     input: Entity<TextareaState>,
     expanded: bool,
@@ -40,7 +36,7 @@ pub(super) struct BatchDebug {
     phase: Phase,
     active: Option<TaskId>,
     center: DownloadCenter,
-    outcomes: Option<mpsc::UnboundedReceiver<DownloadOutcome>>,
+    outcomes: Option<mpsc::UnboundedReceiver<BatchRowResult>>,
 }
 
 struct BatchRow {
@@ -61,20 +57,9 @@ enum Phase {
     Failed(String),
 }
 
-struct BatchReport {
-    directory: PathBuf,
-    cancelled: bool,
-    failed: bool,
-}
-
-struct Link {
-    line: usize,
-    url: String,
-}
-
 impl BatchDebug {
     pub(super) fn new(
-        paths: Option<DataDir>,
+        paths: Option<DataRoot>,
         options: DownloadOptions,
         center: DownloadCenter,
         window: &mut Window,
@@ -99,7 +84,7 @@ impl BatchDebug {
 
     pub(super) fn configure(
         &mut self,
-        paths: Option<DataDir>,
+        paths: Option<DataRoot>,
         options: DownloadOptions,
         cx: &mut Context<'_, Self>,
     ) {
@@ -127,16 +112,24 @@ impl BatchDebug {
         let Some(receiver) = &mut self.outcomes else {
             return;
         };
-        while let Ok(outcome) = receiver.try_recv() {
-            let line = output_line(&outcome.path);
-            let index = self
-                .rows
-                .binary_search_by_key(&line, |row| row.line)
-                .expect("batch output matches an input line");
-            self.counts.saved += usize::from(outcome.result.is_ok());
-            self.counts.failed += usize::from(outcome.result.is_err());
-            self.rows[index].result = Some(outcome.result);
+        while let Ok((line, result)) = receiver.try_recv() {
+            Self::apply_outcome(&mut self.rows, &mut self.counts, line, result);
         }
+    }
+
+    fn apply_outcome(
+        rows: &mut [BatchRow],
+        counts: &mut Counts,
+        line: usize,
+        result: Result<(), String>,
+    ) {
+        let Ok(index) = rows.binary_search_by_key(&line, |row| row.line) else {
+            tracing::error!(line, "Download probe reply has no matching input line");
+            return;
+        };
+        counts.saved += usize::from(result.is_ok());
+        counts.failed += usize::from(result.is_err());
+        rows[index].result = Some(result);
     }
 
     fn summary(&self) -> Option<String> {
@@ -144,7 +137,7 @@ impl BatchDebug {
             Phase::Idle => return None,
             Phase::Failed(ref error) => return Some(error.clone()),
             Phase::Running => "Downloading",
-            Phase::Finished(ref report) if report.cancelled => "Cancelled",
+            Phase::Finished(ref report) if report.cancelled() => "Cancelled",
             Phase::Finished(_) => "Finished",
         };
         let Counts { saved, failed } = self.counts;
@@ -176,57 +169,42 @@ impl BatchDebug {
             cx.notify();
             return;
         }
-        let owner = match self.center.begin(
-            DownloadTaskKind::Diagnostic,
+        let (report, outcomes) = mpsc::unbounded_channel();
+        let (id, transfer) = match debug::batch(
+            &self.center,
+            &paths,
+            &self.options,
             tr(cx, "download-debug.batch.start"),
-            &[StageKind::ContentFiles],
+            links,
+            report,
         ) {
-            Ok(owner) => owner,
+            Ok(batch) => batch,
             Err(error) => {
                 self.finish_batch_probe(Err(error.to_string()), cx);
                 return;
             }
         };
-        let stage = owner.stages().stage(StageKind::ContentFiles);
-        stage.start();
-        stage.set_expected(links.len(), 0);
-        let downloader = stage.downloader(&self.options, &paths);
-        let concurrency = axlauncher_core::download_spi::DEFAULT_CONCURRENCY;
-        let (report, outcomes) = mpsc::unbounded_channel();
         self.phase = Phase::Running;
-        self.active = Some(owner.id());
+        self.active = Some(id);
         self.outcomes = Some(outcomes);
-        let task = cx.background_spawn(async move {
-            let result = run_batch(
-                &paths,
-                links,
-                &downloader,
-                concurrency,
-                owner.cancellation(),
-                report,
-            );
-            let outcome = match &result {
-                Ok(report) if report.cancelled => TaskOutcome::Cancelled,
-                Ok(report) if !report.failed => TaskOutcome::Completed,
-                _ => TaskOutcome::Failed,
-            };
-            owner.finish(outcome);
-            result
-        });
+        let task = cx.background_spawn(async move { transfer() });
         cx.spawn(async move |view, cx| {
             let result = task.await;
-            let _ = view.update(cx, |view, cx| view.finish_batch_probe(result, cx));
+            view.update(cx, |view, cx| view.finish_batch_probe(result, cx))
+                .unwrap_or_else(
+                    |error| tracing::debug!(%error, "Download batch reply outlived the view"),
+                );
         })
         .detach();
         cx.notify();
     }
 
-    fn set_links(&mut self, links: &[Link]) {
+    fn set_links(&mut self, links: &[(usize, String)]) {
         self.result_page = 1;
         self.rows = links
             .iter()
-            .map(|link| BatchRow {
-                line: link.line,
+            .map(|(line, _)| BatchRow {
+                line: *line,
                 result: None,
             })
             .collect();
@@ -385,7 +363,7 @@ fn result_page_range(total: usize, page: usize) -> Range<usize> {
 impl BatchDebug {
     fn output_directory(&self) -> Option<&Path> {
         match &self.phase {
-            Phase::Finished(report) => Some(&report.directory),
+            Phase::Finished(report) => Some(report.directory()),
             _ => None,
         }
     }
@@ -397,7 +375,7 @@ impl BatchRow {
         let (message, color) = match self.result.as_ref() {
             Some(Ok(())) => (format!("Saved {}.bin", self.line), cx.theme().success),
             Some(Err(error)) => (format!("Failed: {error}"), cx.theme().danger),
-            None if matches!(phase, Phase::Finished(report) if report.cancelled) => {
+            None if matches!(phase, Phase::Finished(report) if report.cancelled()) => {
                 ("Cancelled".into(), muted)
             }
             None if matches!(phase, Phase::Failed(_)) => ("Not started".into(), muted),
@@ -429,27 +407,17 @@ impl BatchRow {
     }
 }
 
-fn parse_links(input: &str) -> Vec<Link> {
+fn parse_links(input: &str) -> Vec<(usize, String)> {
     input
         .lines()
         .enumerate()
         .filter_map(|(index, line)| {
             let url = line.trim();
-            (!url.is_empty()).then(|| Link {
-                line: index + 1,
-                url: url.to_owned(),
-            })
+            (!url.is_empty()).then(|| (index + 1, url.to_owned()))
         })
         .collect()
 }
 
-fn output_line(path: &Path) -> usize {
-    path.file_stem()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.parse().ok())
-        .expect("numeric batch output name")
-}
-
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/frontend/src/panel/downloads/diagnostics/batch.rs"]
+#[path = "../../../../tests/apps/frontend/src/dev_tools/batch.rs"]
 mod tests;

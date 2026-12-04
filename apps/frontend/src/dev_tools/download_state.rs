@@ -3,8 +3,7 @@
 
 //! Download debug wiring and activity projection for the root view.
 
-use axlauncher_core::desktop::bootstrap::DataRoot;
-use axlauncher_core::desktop::downloads::{DownloadCenter, debug_directory};
+use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::settings::{DownloadOptions, SettingsSnapshot};
 use axlauncher_ui::{AppContext, Context, Entity, Window};
 
@@ -13,18 +12,17 @@ use super::DownloadDebug;
 
 impl RootView {
     pub(in crate::panel) fn new_download_debug(
-        paths: Option<DataRoot>,
-        settings: Option<&SettingsSnapshot>,
-        center: DownloadCenter,
+        loaded: &crate::Loaded,
+        events: &DesktopEvents,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<DownloadDebug> {
-        let options = SettingsSnapshot::download_options(settings);
+        let options = SettingsSnapshot::download_options(loaded.settings.as_ref());
         cx.new(|cx| {
             DownloadDebug::new(
-                paths.as_ref().map(debug_directory),
+                loaded.paths.clone(),
                 options,
-                center,
+                events.download_center(),
                 window,
                 cx,
             )
@@ -36,8 +34,8 @@ impl RootView {
         options: DownloadOptions,
         cx: &mut Context<'_, Self>,
     ) {
-        let data = self.paths.as_ref().map(debug_directory);
-        self.download_debug
-            .update(cx, |debug, cx| debug.configure(data, options, cx));
+        self.download_debug.update(cx, |debug, cx| {
+            debug.configure(self.paths.clone(), options, cx)
+        });
     }
 }

@@ -110,7 +110,7 @@ pub(in crate::panel) struct ContentIndexDebug {
 
 impl RootView {
     pub(in crate::panel) fn defer_content_index(&self, cx: &mut Context<'_, Self>) {
-        if !self.debug_page_is_open() {
+        if !self.content_page_is_open() {
             return;
         }
         let window = self.content_index.read(cx).window;

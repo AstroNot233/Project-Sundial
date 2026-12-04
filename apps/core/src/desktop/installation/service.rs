@@ -25,7 +25,7 @@ use super::{
 };
 
 pub use super::downloads::InstallPurpose;
-pub use axlauncher_worker::Cancellation as InstallCancellation;
+pub(super) use axlauncher_worker::Cancellation as InstallCancellation;
 
 mod minecraft;
 mod observe;
@@ -156,7 +156,7 @@ impl InstallRequest {
         self
     }
 
-    pub fn with_task(mut self, task: TaskStages) -> Self {
+    fn with_task(mut self, task: TaskStages) -> Self {
         self.task = Some(task);
         self
     }

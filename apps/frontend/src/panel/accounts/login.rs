@@ -5,7 +5,9 @@
 
 use std::sync::Arc;
 
-use axlauncher_core::desktop::accounts::{AccountId, Action, LauncherId, Reply, SignInCommit};
+use axlauncher_core::desktop::accounts::{
+    AccountId, LauncherId, SignInCommit, SignInOutcome, SignInRequest, SignInStage,
+};
 use axlauncher_ui::{AsyncApp, Context, Task, WeakEntity};
 use tokio::sync::mpsc;
 
@@ -44,7 +46,7 @@ impl AccountsPanel {
         let commit = cancellation.0.clone();
         let (sender, events) = mpsc::unbounded_channel();
         let worker = Arc::clone(&service);
-        let request = Action::Microsoft {
+        let request = SignInRequest::Microsoft {
             launcher,
             method,
             expected,
@@ -128,25 +130,23 @@ impl AccountsPanel {
 
 async fn run(
     service: &DesktopAccounts,
-    request: Action,
+    request: SignInRequest,
     sender: &mpsc::UnboundedSender<Stage>,
     commit: &SignInCommit,
 ) -> LoginResult {
     match service
         .sign_in(request, commit, |reply| match reply {
-            Reply::Saving => commit.confirm_commit(),
-            Reply::Browser { url } => {
+            SignInStage::Browser { url } => {
                 let _ = sender.send(Stage::Browser { url });
             }
-            Reply::Device { url, code } => {
+            SignInStage::Device { url, code } => {
                 let _ = sender.send(Stage::Device { url, code });
             }
-            _ => (),
         })
         .await
         .map_err(|error| error.to_string())?
     {
-        Some(Reply::Snapshot { snapshot, .. }) => Ok(Some(snapshot)),
+        Some(SignInOutcome::Saved(snapshot)) => Ok(Some(snapshot)),
         None => Ok(None),
         _ => Err("The account worker sent an invalid sign-in result.".into()),
     }

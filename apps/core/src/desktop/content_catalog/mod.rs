@@ -79,7 +79,7 @@ impl Query {
     /// Validates the provider's file identifier before starting a lookup.
     pub fn match_file(provider: Provider, value: &str) -> Result<Self, MatchInputError> {
         match provider {
-            Provider::Modrinth if !super::modrinth::HashAlgorithm::Sha1.accepts(value) => {
+            Provider::Modrinth if !axlauncher_spi::modrinth::HashAlgorithm::Sha1.accepts(value) => {
                 return Err(MatchInputError::Sha1);
             }
             Provider::CurseForge if value.parse::<u32>().is_err() => {

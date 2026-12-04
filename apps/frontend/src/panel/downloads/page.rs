@@ -91,7 +91,7 @@ impl DownloadsPanel {
     }
 
     fn start_sampler(&mut self, cx: &mut Context<'_, Self>) {
-        self.sampled = (Instant::now(), downloads::stats().bytes_received);
+        self.sampled = (Instant::now(), downloads::bytes_received());
         let executor = cx.background_executor().clone();
         self.sampler =
             Some(cx.spawn(async move |view, cx| Self::sample_until_idle(executor, view, cx).await));
@@ -137,7 +137,7 @@ impl DownloadsPanel {
 
     fn sample(&mut self, cx: &mut Context<'_, Self>) -> bool {
         let now = Instant::now();
-        let bytes = downloads::stats().bytes_received;
+        let bytes = downloads::bytes_received();
         let elapsed = now.duration_since(self.sampled.0).as_secs_f64();
         let (revision, tasks) = self.center.snapshot();
         self.measure_tasks(&tasks, elapsed);

@@ -12,6 +12,11 @@ use serde::Deserialize;
 
 const GUIDE: &str = include_str!("../../.agents/docs/crates.md");
 
+#[path = "event_paths/dev_tools_graph.rs"]
+mod dev_tools;
+#[path = "event_paths/dependency_graph.rs"]
+mod event_graph;
+
 const WORKER_IMPLEMENTATIONS: [&str; 6] = [
     "axlauncher_accounts",
     "axlauncher_download_engine",
@@ -32,12 +37,14 @@ struct Package {
     name: String,
     manifest_path: PathBuf,
     dependencies: Vec<Dependency>,
+    features: HashMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
 struct Dependency {
     name: String,
     kind: Option<String>,
+    features: Vec<String>,
 }
 
 fn workspace() -> Workspace {
@@ -152,14 +159,11 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         ),
         "axlauncher_modpack" => provider_contract(dependency),
         "axlauncher_minecraft_instances" => minecraft_instances_edge(dependency),
-        "axlauncher_mmc_convert" => matches!(
+        "axlauncher_mmc_convert" => event_graph::converter_edge(dependency),
+        "axlauncher_host" => matches!(
             dependency,
-            "axlauncher_core"
-                | "axlauncher_modpack"
-                | "axlauncher_download_engine"
-                | "axlauncher_install_runtime"
+            "axlauncher_core" | "axlauncher_frontend" | "axlauncher_worker"
         ),
-        "axlauncher_host" => matches!(dependency, "axlauncher_core" | "axlauncher_frontend"),
         _ => implementation_edge(owner, dependency),
     }
 }
@@ -311,34 +315,6 @@ fn the_frontend_does_not_link_modpack_acquisition() {
             .all(|dependency| dependency.name != "axlauncher_modpack"),
         "axlauncher_frontend -> axlauncher_modpack must go through axlauncher_core"
     );
-}
-
-#[test]
-fn only_core_links_the_event_crate_in_production() {
-    let workspace = workspace();
-    for package in &workspace.packages {
-        if matches!(
-            package.name.as_str(),
-            "axlauncher_event"
-                | "axlauncher_core"
-                | "axlauncher_scheduler"
-                | "axlauncher_scheduler_backend"
-                | "axlauncher_policy_tests"
-        ) {
-            continue;
-        }
-        for dependency in package
-            .dependencies
-            .iter()
-            .filter(|dependency| dependency.kind.as_deref() != Some("dev"))
-        {
-            assert_ne!(
-                dependency.name, "axlauncher_event",
-                "{} -> axlauncher_event must stay inside Core",
-                package.name
-            );
-        }
-    }
 }
 
 #[test]

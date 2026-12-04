@@ -3,11 +3,13 @@
 
 //! The navigation sidebar and scrollable page layout.
 
+#[cfg(feature = "dev-tools")]
+use axlauncher_ui::GroupBox;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
-    GroupBox, Icon, IconName, IntoElement, Label, Render, ScrollableElement, Sidebar, SidebarMenu,
-    Sizable, StyledExt, Window, div, h_flex, v_flex,
+    ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity, Icon,
+    IconName, IntoElement, Label, Render, ScrollableElement, Sidebar, SidebarMenu, Sizable,
+    StyledExt, Window, div, h_flex, v_flex,
 };
 
 use crate::i18n::tr;
@@ -18,9 +20,11 @@ use super::RootView;
 pub(super) enum Page {
     Home,
     Instances,
+    Content,
     Discover,
     Downloads,
     Settings,
+    #[cfg(feature = "dev-tools")]
     Debug,
 }
 
@@ -29,9 +33,11 @@ impl Page {
         match self {
             Self::Home => tr(cx, "navigation.home"),
             Self::Instances => tr(cx, "navigation.instances"),
+            Self::Content => tr(cx, "navigation.instance-content"),
             Self::Discover => tr(cx, "navigation.discover"),
             Self::Downloads => tr(cx, "navigation.downloads"),
             Self::Settings => tr(cx, "navigation.settings"),
+            #[cfg(feature = "dev-tools")]
             Self::Debug => tr(cx, "navigation.debug"),
         }
     }
@@ -40,9 +46,11 @@ impl Page {
         match self {
             Self::Home => IconName::LayoutDashboard,
             Self::Instances => IconName::Folder,
+            Self::Content => IconName::File,
             Self::Discover => IconName::Globe,
             Self::Downloads => IconName::ArrowDown,
             Self::Settings => IconName::Settings,
+            #[cfg(feature = "dev-tools")]
             Self::Debug => IconName::SquareTerminal,
         }
     }
@@ -76,7 +84,7 @@ impl RootView {
         cx.subscribe(
             &panel,
             |view, _, feedback: &super::instances::ContentFeedback, cx| {
-                view.activity.success(feedback.0.clone());
+                view.show_operation_success(feedback.0.clone());
                 cx.notify();
             },
         )
@@ -104,6 +112,12 @@ impl RootView {
         }));
 
         // The Button controls keep both groups keyboard-operable.
+        let footer = v_flex()
+            .w_full()
+            .gap_1()
+            .child(self.navigation_button(Page::Settings, cx));
+        #[cfg(feature = "dev-tools")]
+        let footer = footer.child(self.navigation_button(Page::Debug, cx));
         Sidebar::new("main-sidebar")
             .w_40()
             .collapsed(collapsed)
@@ -114,16 +128,11 @@ impl RootView {
                     .child(toggle)
                     .child(self.navigation_button(Page::Home, cx))
                     .child(self.navigation_button(Page::Instances, cx))
+                    .child(self.navigation_button(Page::Content, cx))
                     .child(self.navigation_button(Page::Discover, cx))
                     .child(self.navigation_button(Page::Downloads, cx)),
             )
-            .footer(
-                v_flex()
-                    .w_full()
-                    .gap_1()
-                    .child(self.navigation_button(Page::Settings, cx))
-                    .child(self.navigation_button(Page::Debug, cx)),
-            )
+            .footer(footer)
     }
 
     fn navigation_button(&self, page: Page, cx: &Context<'_, Self>) -> Button {
@@ -149,7 +158,7 @@ impl RootView {
                 .update(cx, |view, cx| view.set_visible(page == Page::Downloads, cx));
         }
         self.page = page;
-        if page == Page::Debug {
+        if page == Page::Content {
             self.sync_content_index(window, cx);
         }
         cx.notify();
@@ -195,12 +204,45 @@ impl RootView {
                     )
                 },
             )
+            .when_some(self.operation_feedback.as_ref(), |header, feedback| {
+                header.child(self.render_operation_feedback(feedback, cx))
+            })
+    }
+
+    fn render_operation_feedback(
+        &self,
+        feedback: &Result<String, String>,
+        cx: &Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let (message, color) = match feedback {
+            Ok(message) => (message, cx.theme().success),
+            Err(message) => (message, cx.theme().danger),
+        };
+        h_flex()
+            .gap_2()
+            .child(
+                Label::new(message.clone())
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(color),
+            )
+            .child(
+                Button::new("dismiss-operation-feedback")
+                    .small()
+                    .ghost()
+                    .label(tr(cx, "navigation.dismiss-feedback"))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.operation_feedback = None;
+                        cx.notify();
+                    })),
+            )
     }
 
     fn page_sections(&mut self, cx: &mut Context<'_, Self>) -> Vec<AnyElement> {
         match self.page {
             Page::Home => vec![self.accounts.clone().into_any_element()],
             Page::Instances => vec![self.render_instances(cx)],
+            Page::Content => vec![self.content_index.clone().into_any_element()],
             Page::Discover => vec![self.discover.clone().into_any_element()],
             Page::Downloads => vec![self.downloads.clone().into_any_element()],
             Page::Settings => vec![
@@ -210,8 +252,8 @@ impl RootView {
                 self.render_download_limits(cx),
                 self.render_service_sources(cx),
             ],
+            #[cfg(feature = "dev-tools")]
             Page::Debug => vec![
-                self.content_index.clone().into_any_element(),
                 self.content_debug.clone().into_any_element(),
                 self.render_launch(cx),
                 self.render_download_debug(cx),
@@ -219,6 +261,7 @@ impl RootView {
             ],
         }
     }
+    #[cfg(feature = "dev-tools")]
     fn render_download_debug(&self, cx: &Context<'_, Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         GroupBox::new()

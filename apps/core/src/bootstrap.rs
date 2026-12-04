@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Desktop process bootstrap: logging, the event lifecycle and startup state.
+//! Desktop startup snapshots and data-root queries.
 
 use std::io;
 use std::num::{NonZeroU16, NonZeroU64};
@@ -12,20 +12,14 @@ use axlauncher_event::{
     CallbackOptions, EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope,
     LifecyclePhase,
 };
-use axlauncher_observability::ShutdownReport;
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use axlauncher_storage::{DataDir, DataPath, Directory};
 
 pub use super::data::DataRoot;
-use super::events::{
-    DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
-};
+use super::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
 use super::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
 use super::modpacks::ModpackClient;
 use super::settings::{SettingsClient, SettingsOriginView, SettingsSnapshot};
-
-/// The resolved launcher data directory passed through the bootstrap boundary.
-pub type DataDirectory = DataDir;
 
 /// Settings, paths and the event context resolved before the window opens.
 pub struct StartupState {
@@ -41,54 +35,6 @@ pub struct StartupSnapshot {
     pub events: DesktopEvents,
     pub settings: Option<SettingsClient>,
     pub modpacks: ModpackClient,
-}
-
-/// The launcher data directory selected by the environment.
-pub fn data_dir_from_environment() -> io::Result<DataDir> {
-    DataDir::from_environment()
-}
-
-/// Starts main-process file logging under the resolved data snapshot.
-pub fn initialize_logging(paths: &io::Result<DataDir>) {
-    let result = match paths {
-        Ok(paths) => {
-            axlauncher_observability::init_main_from_environment(paths.path(DataPath::Logs))
-        }
-        Err(error) => {
-            eprintln!("Could not resolve the launcher data directory: {error}");
-            axlauncher_observability::init_from_environment()
-        }
-    };
-    if let Err(error) = result {
-        eprintln!("Could not initialize logging: {error}");
-    }
-}
-
-/// Flushes and joins the desktop file sink. Repeated calls are harmless.
-pub fn shutdown_logging() -> bool {
-    let report = axlauncher_observability::shutdown();
-    finish_logging(report, false)
-}
-
-/// Flushes logging after the packaged smoke and requires an active file sink.
-pub fn shutdown_logging_for_smoke() -> bool {
-    let report = axlauncher_observability::shutdown();
-    finish_logging(report, true)
-}
-
-fn finish_logging(report: Option<ShutdownReport>, require_sink: bool) -> bool {
-    match report {
-        Some(report) if report.timed_out => {
-            eprintln!("axlauncher file logging: desktop shutdown timed out");
-            false
-        }
-        Some(_) => true,
-        None if require_sink => {
-            eprintln!("axlauncher file logging: smoke mode started no file sink");
-            false
-        }
-        None => true,
-    }
 }
 
 /// Reads settings for a selected data root without observing lifecycle stages.
@@ -263,16 +209,10 @@ pub fn modpack_client(events: &DesktopEvents) -> ModpackClient {
     ModpackClient::new(events)
 }
 
-/// Starts the desktop event lifecycle and observes the startup stages.
-pub fn start(
+pub(crate) fn initialize(
+    lifecycle: &mut DesktopLifecycle,
     paths: io::Result<DataDir>,
-) -> Result<(StartupSnapshot, DesktopLifecycle), DesktopEventStartupError> {
-    let mut lifecycle = DesktopLifecycle::start()?;
-    let snapshot = initialize(&mut lifecycle, paths);
-    Ok((snapshot, lifecycle))
-}
-
-fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> StartupSnapshot {
+) -> StartupSnapshot {
     let state = match paths {
         Ok(paths) => {
             let state = load_startup(paths);

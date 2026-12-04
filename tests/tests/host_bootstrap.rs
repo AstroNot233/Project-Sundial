@@ -8,6 +8,7 @@ use std::path::Path;
 
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
 const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/bootstrap.rs");
+const HOST_BOOTSTRAP: &str = include_str!("../../apps/core/src/host_bootstrap.rs");
 
 const WORKER_VARIABLES: [&str; 6] = [
     "AXLAUNCHER_DOWNLOAD_IMAGE",
@@ -47,7 +48,8 @@ fn host_owns_bootstrap_and_frontend_handoff() {
     assert!(HOST_ENTRY.contains("axlauncher_frontend::run("));
     assert!(HOST_ENTRY.contains("begin_shutdown"));
     assert!(HOST_ENTRY.contains("bootstrap::shutdown_logging"));
-    assert!(CORE_BOOTSTRAP.contains("DesktopLifecycle::start()?"));
+    assert!(HOST_BOOTSTRAP.contains("DesktopLifecycle::start()?"));
+    assert!(HOST_BOOTSTRAP.contains("bootstrap::initialize(&mut lifecycle, paths)"));
     for stage in [
         "Stage::Config",
         "Stage::Secrets",
