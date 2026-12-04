@@ -6,8 +6,7 @@
 use axlauncher_core::desktop::accounts::{
     AccountRequestSettled, AccountSessionApplied, LaunchAccountSettled, root_scope,
 };
-use axlauncher_core::desktop::events::RootScope;
-use axlauncher_core::event::{EventEnvelope, EventScope};
+use axlauncher_core::desktop::events::{EventScope, EventView, ReserveError, RootScope};
 use axlauncher_ui::{AppContext, Context, Task};
 
 use super::{AccountRootSession, AccountSnapshot, AccountSnapshotSlot, AccountsPanel};
@@ -41,7 +40,7 @@ impl AccountsPanel {
 
     fn check_admission<T>(
         &mut self,
-        result: Result<T, axlauncher_core::event::ReserveError>,
+        result: Result<T, ReserveError>,
         cx: &mut Context<'_, Self>,
     ) -> Option<T> {
         match result {
@@ -86,7 +85,7 @@ impl RootView {
 
     fn account_applied(
         &mut self,
-        event: &EventEnvelope<AccountSessionApplied>,
+        event: &EventView<AccountSessionApplied>,
         cx: &mut Context<'_, Self>,
     ) {
         let (AccountSessionApplied::RootChanged { root }
@@ -94,7 +93,7 @@ impl RootView {
         if self
             .paths
             .as_ref()
-            .is_some_and(|paths| root == root_scope(paths, &self.events))
+            .is_some_and(|paths| root == root_scope(paths.root(), &self.events))
         {
             self.invalidate_inspection();
             cx.notify();
@@ -103,7 +102,7 @@ impl RootView {
 
     fn launch_account_settled(
         &mut self,
-        event: &EventEnvelope<LaunchAccountSettled>,
+        event: &EventView<LaunchAccountSettled>,
         cx: &mut Context<'_, Self>,
     ) {
         self.accounts.update(cx, |accounts, cx| {

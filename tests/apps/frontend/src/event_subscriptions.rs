@@ -17,7 +17,7 @@ use axlauncher_core::desktop::{
 };
 use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventOrigin, EventScope,
-    PostHook, Registration,
+    PostHook, Registration, ScopedRegistration,
 };
 use axlauncher_core::launch::plan::Session;
 use axlauncher_core::state::profile::{self, Game};
@@ -33,6 +33,11 @@ use axlauncher_core::desktop::instance_model::{InstanceId, InstanceRoot, discove
 mod delivery;
 
 const DEADLINE: Duration = Duration::from_secs(10);
+
+fn create(instances: &DesktopInstances, name: &str) {
+    futures::executor::block_on(instances.submit_create(name.into(), Game::new("1.21.11")))
+        .unwrap();
+}
 
 #[derive(Default)]
 struct Recorder {
@@ -51,7 +56,7 @@ impl Recorder {
     ) {
         self.subscriptions.rebind(scope);
         let events = events.clone();
-        let project = |event: &EventEnvelope<InstanceCommitted>| Some(event.metadata().scope);
+        let project = |event: &EventView<InstanceCommitted>| Some(event.scope());
         assert!(self.subscriptions.subscribe_mapped(
             &events,
             "commits",
@@ -92,7 +97,7 @@ impl Recorder {
 
     fn apply_selection(
         &mut self,
-        event: &EventEnvelope<InstanceSessionApplied>,
+        event: &EventView<InstanceSessionApplied>,
         _: &mut Context<'_, Self>,
     ) {
         self.selections.push(event.payload().selected());
@@ -117,8 +122,8 @@ fn panel_subscriptions_rebind_without_duplicates_or_stale_events() {
 
     let second_observed = Arc::new(AtomicUsize::new(0));
     let _second_observer = observe_commits(&events, second.scope(), Arc::clone(&second_observed));
-    first.create("First", Game::new("1.21.11")).unwrap();
-    second.create("Other", Game::new("1.21.11")).unwrap();
+    create(&first, "First");
+    create(&second, "Other");
     wait_for_count_without_pumping(&second_observed, 1);
     settle(&cx, &recorder, 1);
     assert_eq!(scopes(&cx, &recorder), [first.scope()]);
@@ -128,8 +133,8 @@ fn panel_subscriptions_rebind_without_duplicates_or_stale_events() {
             recorder.bind_commits(&events, second.scope(), cx)
         })
     });
-    first.create("Leaked", Game::new("1.21.11")).unwrap();
-    second.create("Second", Game::new("1.21.11")).unwrap();
+    create(&first, "Leaked");
+    create(&second, "Second");
     settle(&cx, &recorder, 2);
     std::thread::sleep(Duration::from_millis(50));
     cx.run_until_parked();
@@ -165,7 +170,7 @@ fn dropping_a_panel_subscription_cancels_delivery() {
     let observed = Arc::new(AtomicUsize::new(0));
     let _observer = observe_commits(&events, first.scope(), Arc::clone(&observed));
 
-    first.create("After drop", Game::new("1.21.11")).unwrap();
+    create(&first, "After drop");
     wait_for_count(&cx, &observed, 1);
     std::thread::sleep(Duration::from_millis(50));
     cx.run_until_parked();
@@ -259,7 +264,7 @@ fn latest_subscriptions_coalesce_a_state_storm() {
         };
         let event = InstanceRoot::Workspace
             .prepare_selection(
-                &data,
+                &data.clone().into(),
                 &events,
                 Some(previous),
                 Some(selected),

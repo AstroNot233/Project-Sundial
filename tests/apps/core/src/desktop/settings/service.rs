@@ -127,7 +127,7 @@ fn fixture() -> Fixture {
 
 fn reply(
     reply: SettingsReply,
-) -> Result<Option<EventEnvelope<SettingsCommitted>>, SettingsCommandError> {
+) -> Result<Option<crate::desktop::events::EventView<SettingsCommitted>>, SettingsCommandError> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -340,7 +340,7 @@ fn environment_and_source_commands_commit_once() {
 #[test]
 fn a_closed_bus_rejects_before_the_write() {
     let mut fixture = fixture();
-    let settings_file = SettingsClient::data_directory_summary(&fixture.data)
+    let settings_file = SettingsClient::data_directory_summary(&fixture.data.clone().into())
         .settings_file()
         .to_owned();
     let reaper = fixture.lifecycle.begin_shutdown().unwrap();
@@ -417,7 +417,7 @@ mod roots;
 #[test]
 fn the_data_directory_summary_matches_the_bound_directory() {
     let fixture = fixture();
-    let summary = SettingsClient::data_directory_summary(&fixture.data);
+    let summary = SettingsClient::data_directory_summary(&fixture.data.clone().into());
     assert_eq!(summary.root(), fixture.data.path(DataPath::Root));
     assert_eq!(
         summary.settings_file(),

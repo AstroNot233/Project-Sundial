@@ -183,18 +183,10 @@ pub struct DesktopContent {
 }
 
 impl DesktopContent {
-    pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
-        events.content_service(data)
-    }
-
-    pub(super) fn bind(
-        data: DataDir,
-        bus: EventBus,
-        tasks: Arc<ContentTasks>,
-        downloads: crate::desktop::downloads::DownloadCenter,
-    ) -> Self {
+    pub fn new(data: impl Into<crate::desktop::data::DataRoot>, events: &DesktopEvents) -> Self {
+        let (bus, tasks, downloads) = events.content_context();
         Self {
-            data,
+            data: data.into().0,
             bus,
             tasks,
             downloads,

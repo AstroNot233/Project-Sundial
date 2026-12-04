@@ -1,5 +1,5 @@
+use axlauncher_core::desktop::events::EventView;
 use axlauncher_core::desktop::{installation::InstallTerminal, modpacks::ModpackInstallTerminal};
-use axlauncher_core::event::EventEnvelope;
 use axlauncher_ui::Context;
 
 use super::JavaPanel;
@@ -21,7 +21,7 @@ impl JavaPanel {
         );
     }
 
-    fn install_finished<T>(&mut self, _: &EventEnvelope<T>, cx: &mut Context<'_, Self>) {
+    fn install_finished<T>(&mut self, _: &EventView<T>, cx: &mut Context<'_, Self>) {
         self.refresh(cx);
     }
 }

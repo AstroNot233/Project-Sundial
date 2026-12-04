@@ -10,10 +10,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
-use axlauncher_domain::{
-    memory::{MaximumHeap, MemoryAllocation},
-    normalize_game_language,
-};
+use axlauncher_domain::normalize_game_language;
 use axlauncher_event::{EventId, EventScope, ReserveError};
 use axlauncher_install::{loader, vanilla};
 use axlauncher_launch::{
@@ -22,41 +19,50 @@ use axlauncher_launch::{
     flow::{self, VersionInspection},
     plan::Session,
 };
-use axlauncher_network_spi::ServiceHost;
 use axlauncher_observability::operation_span;
-use axlauncher_spi::LoaderKind;
 use axlauncher_state::{javas, profile::count_enabled_mods};
 use axlauncher_storage::{DataDir, DataPath, GameAccess};
 
-use crate::launch_accounts;
-
-use super::downloads::untracked;
 use super::{
-    accounts::{self, AccountKey, AccountRequestError, DesktopAccounts},
+    accounts::{AccountKey, DesktopAccounts, SignInProxy},
     content::DirectoryHold,
     events::DesktopEvents,
-    instance_model::{Instance, LoaderDescriptor},
+    instance_model::Instance,
     java, on_worker,
     settings::{DownloadOptions, SettingsSnapshot},
 };
 
 mod observe;
+mod player;
+mod preflight;
 mod processor_check;
+use player::resolve_session;
+use preflight::heap_policy;
 
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
+pub use preflight::{LaunchPreflight, LaunchQueryError, preflight};
 
 pub const DEFAULT_GAME_LANGUAGE: &str = "en_us";
 
 mod catalog;
-pub use catalog::{loader_versions, minecraft_versions, supported_loaders};
+pub use catalog::{
+    CatalogQueryError, LoaderBuild, LoaderKind, MinecraftCatalog, MinecraftVersionKind,
+    loader_versions, minecraft_versions, supported_loaders,
+};
 
 pub enum Player {
     Offline(Session),
     Saved {
         service: Arc<DesktopAccounts>,
         key: AccountKey,
-        fallen_proxy: Option<ServiceHost>,
+        fallen_proxy: Option<SignInProxy>,
     },
+}
+
+impl Player {
+    pub fn offline(name: impl Into<String>) -> Self {
+        Self::Offline(Session::offline(name.into()))
+    }
 }
 
 #[derive(Debug)]
@@ -114,7 +120,9 @@ impl LaunchJob {
         let version = game.version()?;
         let language = preferred_game_language(settings);
         let location = instance.location();
-        let minecraft_root = location.minecraft_root_id();
+        let minecraft_root = location
+            .registered_root()
+            .map(axlauncher_state::MinecraftRoot::id);
         let preference = match minecraft_root {
             None => JavaPreference::Profile(instance.profile()?.id().to_owned()),
             Some(root) => JavaPreference::Minecraft(root),
@@ -407,62 +415,6 @@ impl LaunchAttempt {
             observation.finish_after_dispatch(outcome, reason).await;
         }
     }
-}
-
-fn heap_policy(
-    heap: Option<MaximumHeap>,
-    loader: Option<&LoaderDescriptor<'_>>,
-    settings: Option<&SettingsSnapshot>,
-) -> HeapPolicy {
-    let preference = heap.map_or_else(
-        || settings.map(SettingsSnapshot::memory).unwrap_or_default(),
-        MemoryAllocation::Manual,
-    );
-    let supports_mods = loader
-        .and_then(|loader| LoaderKind::parse(loader.kind()))
-        .is_some_and(|kind| kind != LoaderKind::OptiFine);
-    match preference {
-        MemoryAllocation::Automatic => HeapPolicy::Automatic {
-            enabled_mods: supports_mods.then_some(0),
-        },
-        MemoryAllocation::Manual(heap) => HeapPolicy::Manual(heap),
-    }
-}
-
-async fn resolve_session(
-    player: Player,
-    options: DownloadOptions,
-) -> Result<Session, LaunchFailure> {
-    let (service, key, fallen_proxy) = match player {
-        Player::Offline(session) => return Ok(session),
-        Player::Saved {
-            service,
-            key,
-            fallen_proxy,
-        } => (service, key, fallen_proxy),
-    };
-    accounts::resolve_for_launch(
-        &service,
-        saved_session(&service, key, options, fallen_proxy),
-    )
-    .await
-    .map_err(|error| match error {
-        AccountRequestError::Admission(error) => LaunchFailure::Admission(error),
-        AccountRequestError::Worker(error) => LaunchFailure::Failed(error),
-    })
-}
-
-async fn saved_session(
-    service: &DesktopAccounts,
-    key: AccountKey,
-    options: DownloadOptions,
-    fallen_proxy: Option<ServiceHost>,
-) -> Result<Session, String> {
-    let identity = service.resolve(key, fallen_proxy.clone()).await?;
-    let data = service.data_dir();
-    launch_accounts::prepare(identity, key.id(), &data, &untracked(&data, &options))
-        .await
-        .map(|session| session.with_fallen_proxy(fallen_proxy))
 }
 
 fn launch_error(error: FlowError) -> LaunchFailure {

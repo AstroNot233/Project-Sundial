@@ -9,7 +9,7 @@ use axlauncher_minecraft_instances::StagedInstance;
 use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::{GameDir, GameLayout, ManagedFile};
 
-use crate::desktop::instance_model::InstanceKey;
+use crate::desktop::instance_model::{InstanceKey, InstanceRoot};
 use crate::desktop::instances::{
     CommitSelection, DesktopInstances, InstanceChange, InstanceCreation,
 };
@@ -133,7 +133,11 @@ impl NativeStage {
     }
 
     fn instances(&self, data: &DataDir, events: &DesktopEvents) -> DesktopInstances {
-        DesktopInstances::bind(data.clone(), events, self.root.path())
+        DesktopInstances::bind(
+            data.clone(),
+            events,
+            InstanceRoot::Minecraft(self.root.clone()),
+        )
     }
 
     fn instance(&self) -> InstanceId {
@@ -200,8 +204,26 @@ impl InstallRequest {
         name: &str,
         report: impl FnMut(Progress),
     ) -> Result<PathBuf, String> {
-        let staged = NativeStage::new(&self.data, root, name)?;
+        let staged = match NativeStage::new(&self.data, root, name) {
+            Ok(staged) => staged,
+            Err(error) => return self.reject_new_instance(error),
+        };
         self.install_stage(staged, report)
+    }
+
+    fn reject_new_instance(mut self, error: String) -> Result<PathBuf, String> {
+        if let Some(terminal) = self.terminal.take() {
+            Observation::new(
+                &self.events,
+                self.scope,
+                terminal,
+                InstallPurpose::NewInstance,
+                self.instance,
+                self.retry,
+            )
+            .finish(InstallOutcome::Failed, None, Some(error.clone()));
+        }
+        Err(error)
     }
 
     fn install_stage(
@@ -210,10 +232,14 @@ impl InstallRequest {
         report: impl FnMut(Progress),
     ) -> Result<PathBuf, String> {
         let instances = staged.instances(&self.data, &self.events);
-        let commit = instances
-            .begin_change(CommitSelection::MayChange)
-            .map_err(|error| error.to_string())?;
-        let lock = staged.lock(&self.data)?;
+        let commit = match instances.begin_change(CommitSelection::MayChange) {
+            Ok(commit) => commit,
+            Err(error) => return self.reject_new_instance(error.to_string()),
+        };
+        let lock = match staged.lock(&self.data) {
+            Ok(lock) => lock,
+            Err(error) => return self.reject_new_instance(error),
+        };
         let instance = staged.instance();
         let target = staged.worker_target();
         let base = self.target.0.game_version().to_owned();

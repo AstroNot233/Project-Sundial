@@ -1,30 +1,25 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{LauncherLanguage, choices, initial_value};
-use axlauncher_core::install::vanilla;
-use axlauncher_core::network_spi::{FetchError, Network};
+use super::{LauncherLanguage, MinecraftCatalog, choices, initial_value};
 use axlauncher_ui::{SelectDelegate, SelectItem, SharedString};
 
-struct MinecraftCatalogNetwork;
-
-impl Network for MinecraftCatalogNetwork {
-    async fn fetch(&self, _: &str) -> Result<Vec<u8>, FetchError> {
-        Ok(br#"{
-            "latest": {"release": "26.3"},
-            "versions": [
-                {"id": "26.4-rc-1", "type": "snapshot", "url": "https://example.invalid/rc", "sha1": ""},
-                {"id": "26.3", "type": "release", "url": "https://example.invalid/26.3", "sha1": ""},
-                {"id": "1.20.1", "type": "release", "url": "https://example.invalid/1.20.1", "sha1": ""}
-            ]
-        }"#
-        .to_vec())
-    }
+fn catalog() -> MinecraftCatalog {
+    MinecraftCatalog::new(
+        "26.3".into(),
+        [
+            ("26.4-rc-1", "snapshot"),
+            ("26.3", "release"),
+            ("1.20.1", "release"),
+        ]
+        .into_iter()
+        .map(|(id, kind)| (id.to_owned(), kind.to_owned())),
+    )
 }
 
 #[test]
 fn rebuilding_choices_translates_labels_without_changing_version_ids() {
-    let catalog = futures::executor::block_on(vanilla::versions(&MinecraftCatalogNetwork)).unwrap();
+    let catalog = catalog();
     for (language, release, candidate) in [
         (LauncherLanguage::English, "Release", "Release Candidate"),
         (LauncherLanguage::SimplifiedChinese, "发行版", "发布候选版"),
@@ -42,7 +37,7 @@ fn rebuilding_choices_translates_labels_without_changing_version_ids() {
 
 #[test]
 fn a_catalog_response_uses_the_manual_game_before_the_latest_release() {
-    let catalog = futures::executor::block_on(vanilla::versions(&MinecraftCatalogNetwork)).unwrap();
+    let catalog = catalog();
     let items = choices(&catalog, LauncherLanguage::English);
     for (entered, expected, listed) in [
         ("", "26.3", true),

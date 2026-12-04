@@ -36,7 +36,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and owns panel-scoped event subscriptions. | Frontend code imports components through `axlauncher_ui`, calls system APIs through `core`, and keeps each panel's event handles in its `PanelSubscriptions` owner. |
 | Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | Use `core::desktop::modpacks::ModpackClient` for asynchronous inspection, installation and resume. Core plans with a catalog capability, acquires and verifies files in private staging, and promotes a workspace profile or native Minecraft version through the owning API during pipeline finalization. |
 
-The frontend passes a `DataDir` snapshot to desktop workers. Each layout's
+Frontend code must use `core::desktop` for storage operations. Each layout's
 owner handles its own instance discovery and manifest access.
 
 The instrumented boundaries, event types, log fields, metrics and deliberate

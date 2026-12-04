@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_domain::memory::MaximumHeap;
+use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
 use axlauncher_state::profile::{
     self, DiscoveredProfile, Game, InstallStatus, Profile, StagedProfile,
 };

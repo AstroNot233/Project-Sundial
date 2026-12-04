@@ -57,23 +57,24 @@ pub enum InstanceRoot {
 }
 
 impl InstanceRoot {
-    pub fn path<'root>(&'root self, data: &'root DataDir) -> &'root Path {
+    #[cfg(test)]
+    fn path<'root>(&'root self, data: &'root DataDir) -> &'root Path {
         match self {
             Self::Workspace => data.path(DataPath::Workspace),
             Self::Minecraft(root) => root.path(),
         }
     }
 
-    pub fn scope(&self, data: &DataDir, events: &DesktopEvents) -> EventScope {
-        self.events(data, events).scope().event_scope()
+    pub fn scope(&self, data: &super::data::DataRoot, events: &DesktopEvents) -> EventScope {
+        self.events(&data.0, events).scope().event_scope()
     }
 
     pub fn state_version(
         &self,
-        data: &DataDir,
+        data: &super::data::DataRoot,
         events: &DesktopEvents,
     ) -> Option<std::num::NonZeroU64> {
-        self.events(data, events).state_version()
+        self.events(&data.0, events).state_version()
     }
 
     fn events(
@@ -140,9 +141,6 @@ impl Instance {
         }
     }
 
-    pub fn key(&self) -> &InstanceKey {
-        &self.key
-    }
     pub fn id(&self) -> InstanceId {
         self.key.id()
     }
@@ -157,16 +155,22 @@ impl Instance {
         }
     }
 
-    pub fn profile(&self) -> Option<&Profile> {
+    pub(in crate::desktop) fn profile(&self) -> Option<&Profile> {
         self.profile_entry().map(|entry| &entry.profile)
     }
 
-    pub fn refresh_profile(&mut self) {
-        if let InstanceData::Profile(entry) = &mut self.data
-            && let Ok(Some(profile)) = profile::read(&entry.directory)
-            && profile.id() == entry.profile.id()
-        {
-            entry.profile = profile;
+    pub fn profile_id(&self) -> Option<&str> {
+        self.profile().map(Profile::id)
+    }
+
+    pub(in crate::desktop) fn reveal_folder(
+        &self,
+        data: &super::data::DataRoot,
+    ) -> std::io::Result<()> {
+        let directory = self.location().directory();
+        match self.profile_id() {
+            Some(id) => profile::open_folder(&data.0, directory, id),
+            None => axlauncher_storage::open_folder(directory),
         }
     }
 
@@ -187,7 +191,7 @@ impl Instance {
                 let game = self.game().and_then(native_content_target);
                 Some(ContentInstance::minecraft(
                     entry.directory().to_owned(),
-                    location.minecraft_root_id()?,
+                    location.registered_root()?.id(),
                     entry.content(&self.tree),
                     game,
                     entry.settings().source().is_some(),
@@ -213,6 +217,10 @@ pub struct InstanceLocation<'a> {
 }
 
 impl<'a> InstanceLocation<'a> {
+    pub fn game_root(&self) -> &'a Path {
+        self.instance.tree.root()
+    }
+
     pub fn tree(&self) -> &'a GameDir {
         &self.instance.tree
     }
@@ -221,10 +229,10 @@ impl<'a> InstanceLocation<'a> {
         &self.instance.root == root
     }
 
-    pub(in crate::desktop) fn minecraft_root_id(&self) -> Option<Uuid> {
+    pub(in crate::desktop) fn registered_root(&self) -> Option<&'a MinecraftRoot> {
         match &self.instance.root {
+            InstanceRoot::Minecraft(root) => Some(root),
             InstanceRoot::Workspace => None,
-            InstanceRoot::Minecraft(root) => Some(root.id()),
         }
     }
 
@@ -338,7 +346,7 @@ fn loader_kind(kind: minecraft::LoaderKind) -> LoaderKind {
 }
 
 /// One root's rows and the issues reported while discovering them.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct InstanceDiscovery {
     pub instances: Vec<Instance>,
     pub issues: Vec<String>,
@@ -348,19 +356,6 @@ pub struct InstanceDiscovery {
 impl InstanceDiscovery {
     pub fn directory_snapshot(&self) -> &InstanceDirectorySnapshot {
         &self.directory_snapshot
-    }
-
-    pub fn refresh_installed_profile(&mut self, directory: &Path) -> bool {
-        let Some(entry) = self
-            .instances
-            .iter_mut()
-            .find(|entry| entry.location().directory() == directory)
-        else {
-            return false;
-        };
-        entry.refresh_profile();
-        self.directory_snapshot = InstanceDirectorySnapshot::default();
-        true
     }
 }
 

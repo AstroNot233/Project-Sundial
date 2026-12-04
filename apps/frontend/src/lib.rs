@@ -14,12 +14,11 @@ use std::thread::JoinHandle;
 use axlauncher_core::BRAND_NAME;
 use axlauncher_core::desktop::bootstrap::StartupSnapshot;
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
-use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
+use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot};
 use axlauncher_core::desktop::modpacks::ModpackClient;
 use axlauncher_core::desktop::settings::{
-    SETTINGS_SCHEMA_VERSION, SettingsClient, SettingsOriginView, SettingsSnapshot, ThemeChoice,
+    SETTINGS_SCHEMA_VERSION, SettingsClient, SettingsOriginView, ThemeChoice,
 };
-use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOptions, kit, px, size};
 
@@ -52,12 +51,8 @@ const APP_ID: &str = "com.axolotl.axlauncher";
 
 pub(crate) use axlauncher_core::desktop::bootstrap::StartupState as Loaded;
 
-pub(crate) fn scan_instances(
-    paths: Option<&DataDir>,
-    settings: Option<&SettingsSnapshot>,
-) -> Vec<(InstanceRoot, InstanceDiscovery)> {
-    discover_roots(paths, SettingsSnapshot::instance_roots(settings))
-}
+#[cfg(test)]
+pub(crate) use tests::scan_instances;
 
 pub(crate) struct Startup {
     pub(crate) palette: Palette,
@@ -198,12 +193,6 @@ fn open_main_window(
         }
     }
     window.expect("failed to open the Axolotl Launcher window");
-}
-
-/// Reads settings and binds their command client before the view adopts the
-/// selected directories.
-pub(crate) fn load_at(paths: DataDir, events: &DesktopEvents) -> (Loaded, Option<SettingsClient>) {
-    axlauncher_core::desktop::bootstrap::load_startup_with_events(paths, events)
 }
 
 pub(crate) fn palette_for(theme: ThemeChoice) -> Palette {

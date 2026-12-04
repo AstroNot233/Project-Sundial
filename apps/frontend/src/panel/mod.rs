@@ -7,15 +7,13 @@ use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 
-use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::accounts::{PreviewSession, SignInProxy};
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::events::{DesktopEvents, EventOrigin, EventScope};
 use axlauncher_core::desktop::settings::{
     SettingsClient, SettingsCommandError, SettingsReply, SettingsSnapshot, ThemeChoice,
     fallen_proxy,
 };
-use axlauncher_core::event::{EventOrigin, EventScope};
-use axlauncher_core::launch::plan::Session;
-use axlauncher_core::network_spi::ServiceHost;
-use axlauncher_core::storage::DataDir;
 use axlauncher_scheduler::{FrontendScheduler, UiKey};
 use axlauncher_ui::{AppContext, Context, Entity, InputEvent, InputState, Task, Window};
 
@@ -52,7 +50,7 @@ pub(crate) struct RootView {
     sidebar_collapsed: bool,
     events: DesktopEvents,
     ui: FrontendScheduler,
-    paths: Option<DataDir>,
+    paths: Option<DataRoot>,
     notice: Option<String>,
     settings: Option<SettingsSnapshot>,
     settings_client: Option<SettingsClient>,
@@ -137,7 +135,7 @@ impl RootView {
         self.accounts.read(cx).player_name(cx)
     }
 
-    fn preview_session(&self, cx: &Context<'_, Self>) -> Session {
+    fn preview_session(&self, cx: &Context<'_, Self>) -> PreviewSession {
         self.accounts.read(cx).preview_session(cx)
     }
 
@@ -165,16 +163,11 @@ impl RootView {
             return;
         };
         let name = request.name.clone();
-        let game = request.game.clone();
-        let input = name.clone();
-        let task = cx.background_spawn(async move {
-            instances
-                .create(&input, game)
-                .map_err(|error| error.to_string())
-        });
+        let reply = instances.submit_create(name.clone(), request.game.clone());
         cx.spawn(async move |view, cx| {
-            let result = task.await;
-            let _ = view.update(cx, |view, cx| view.show_creation(&name, result, cx));
+            let result = reply.await.map_err(|error| error.to_string());
+            view.update(cx, |view, cx| view.show_creation(&name, result, cx))
+                .unwrap_or_else(report_creation_error);
         })
         .detach();
     }
@@ -194,45 +187,15 @@ impl RootView {
         cx.notify();
     }
 
-    pub(in crate::panel) fn check_instance_directories(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(paths) = self.paths.clone() else {
-            return;
-        };
-        self.instances
-            .begin_directory_check(|check| Self::run_directory_check(check, paths, cx));
-    }
-
-    fn run_directory_check(
-        check: instances::DirectoryCheck,
-        paths: DataDir,
-        cx: &Context<'_, Self>,
-    ) -> Task<()> {
-        let work = cx.background_spawn(async move { check.run(&paths) });
-        cx.spawn(async move |view, cx| {
-            let updates = work.await;
-            view.update(cx, |view, cx| view.finish_directory_check(updates, cx))
-                .unwrap_or_else(
-                    |error| tracing::debug!(%error, "Instance directory check outlived the view"),
-                );
-        })
-    }
-
-    fn finish_directory_check(
+    fn directory_snapshot_changed(
         &mut self,
-        updates: Vec<instances::DirectoryUpdate>,
+        previous: Option<axlauncher_core::desktop::instance_model::InstanceId>,
         cx: &mut Context<'_, Self>,
     ) {
-        let previous = self.selected_instance_id();
-        let (changed, pending) = self.instances.finish_directory_check(updates);
-        if changed {
-            self.record_loaded_selection(previous);
-            self.invalidate_inspection();
-            self.defer_content_index(cx);
-            cx.notify();
-        }
-        if pending && self.instances_page_is_open() {
-            self.check_instance_directories(cx);
-        }
+        self.record_loaded_selection(previous);
+        self.invalidate_inspection();
+        self.defer_content_index(cx);
+        cx.notify();
     }
     fn record_loaded_selection(
         &mut self,
@@ -278,7 +241,11 @@ impl RootView {
         );
     }
 
-    fn fallen_proxy(&self) -> Option<ServiceHost> {
+    fn fallen_proxy(&self) -> Option<SignInProxy> {
         fallen_proxy(self.settings.as_ref())
     }
+}
+
+fn report_creation_error(error: impl std::fmt::Display) {
+    tracing::debug!(%error, "Instance creation reply outlived the view");
 }

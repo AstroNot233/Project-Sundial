@@ -108,6 +108,32 @@ fn reliable_submissions_render_every_result_for_the_same_key() {
 }
 
 #[test]
+fn latest_root_queries_discard_stale_errors_without_cancelling_terminals() {
+    let mut pool = LocalPool::new();
+    let scheduler = FrontendScheduler::new(pool.spawner());
+    let rendered = Rc::new(RefCell::new(Vec::new()));
+    let (old_root, delayed) = futures::channel::oneshot::channel();
+    let terminal = Rc::clone(&rendered);
+    scheduler.submit_reliable("settings", async { Ok("committed") }, move |result| {
+        terminal.borrow_mut().push(result);
+    });
+    let stale = Rc::clone(&rendered);
+    scheduler.submit(
+        "load-data-root",
+        async move { delayed.await.unwrap() },
+        move |result| stale.borrow_mut().push(result),
+    );
+    let active = Rc::clone(&rendered);
+    scheduler.submit("load-data-root", async { Ok("active") }, move |result| {
+        active.borrow_mut().push(result);
+    });
+    pool.run_until_stalled();
+    old_root.send(Err("superseded root failed")).unwrap();
+    pool.run();
+    assert_eq!(*rendered.borrow(), [Ok("committed"), Ok("active")]);
+}
+
+#[test]
 fn cancel_pending_discards_reliable_render_callbacks() {
     let mut pool = LocalPool::new();
     let scheduler = FrontendScheduler::new(pool.spawner());

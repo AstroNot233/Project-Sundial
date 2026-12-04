@@ -5,6 +5,28 @@ use super::{Activity, JavaPanel, Operation, catalog_rows};
 use axlauncher_core::desktop::events::DesktopLifecycle;
 use axlauncher_core::storage::{DataDir, DataPath};
 
+trait RunOperation {
+    fn run(
+        self,
+        data: &DataDir,
+        events: &axlauncher_core::desktop::events::DesktopEvents,
+    ) -> Result<super::JavaCatalog, super::OperationError>;
+}
+
+impl RunOperation for Operation {
+    fn run(
+        self,
+        data: &DataDir,
+        events: &axlauncher_core::desktop::events::DesktopEvents,
+    ) -> Result<super::JavaCatalog, super::OperationError> {
+        futures::executor::block_on(axlauncher_core::desktop::java::submit(
+            data.clone(),
+            events,
+            self,
+        ))
+    }
+}
+
 #[test]
 fn returning_to_a_data_root_does_not_reuse_its_in_flight_result() {
     let left = tempfile::tempdir().unwrap();
@@ -13,18 +35,18 @@ fn returning_to_a_data_root_does_not_reuse_its_in_flight_result() {
     let right = DataDir::isolated(right.path()).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let mut panel = JavaPanel::idle(None, lifecycle.events());
-    panel.change_paths(Some(left.clone()));
+    panel.change_paths(Some(left.clone().into()));
     panel
         .begin(Activity::SavingProfile("profile".into()))
         .unwrap();
     assert!(panel.active().is_some());
 
-    panel.change_paths(Some(right.clone()));
+    panel.change_paths(Some(right.clone().into()));
     assert!(!panel.write_pending("profile"));
     panel.begin(Activity::Loading).unwrap();
     assert!(panel.take_completed(right.path(DataPath::Root)).is_some());
 
-    panel.change_paths(Some(left.clone()));
+    panel.change_paths(Some(left.clone().into()));
     assert!(panel.busy());
     assert!(panel.active().is_none());
     assert!(panel.write_pending("profile"));

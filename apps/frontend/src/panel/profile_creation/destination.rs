@@ -1,14 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::desktop::installation::{InstallRequest, InstallTarget};
+use axlauncher_core::desktop::data::GameSelection;
+use axlauncher_core::desktop::events::EventView;
+use axlauncher_core::desktop::installation::{
+    InstallEvent, InstallRequest, InstallState, InstallTarget, InstallTerminal,
+};
 use axlauncher_core::desktop::settings::{MinecraftRoot, SettingsSnapshot};
-use axlauncher_core::install::prepare::Progress;
-use axlauncher_core::state::profile::Game;
-use axlauncher_ui::{AppContext, Context, Window};
-use tokio::sync::watch;
+use axlauncher_ui::{AppContext, AsyncApp, Context, Task, WeakEntity, Window};
+use tokio::sync::mpsc;
 
 use super::{super::RootView, ProfileCreation};
+use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_latest};
 use crate::i18n::tr;
 
 impl ProfileCreation {
@@ -22,7 +25,7 @@ impl ProfileCreation {
         cx.notify();
     }
 
-    fn set_progress(&mut self, progress: Option<Progress>, cx: &mut Context<'_, Self>) {
+    fn set_progress(&mut self, progress: Option<InstallState>, cx: &mut Context<'_, Self>) {
         self.install_progress = progress;
         cx.notify();
     }
@@ -33,17 +36,18 @@ impl RootView {
         &mut self,
         root: MinecraftRoot,
         name: String,
-        game: &Game,
+        game: &GameSelection,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some((data, target)) = self.paths.as_ref().zip(InstallTarget::for_game(game)) else {
+        let Some((data, target)) = self.paths.as_ref().zip(InstallTarget::for_creation(game))
+        else {
             self.activity
                 .error(tr(cx, "instances.create.loader.unsupported"));
             cx.notify();
             return;
         };
         let options = SettingsSnapshot::download_options(self.settings.as_ref());
-        let request = match InstallRequest::new(data, target, options, &self.events) {
+        let request = match InstallRequest::for_root(data, target, options, &self.events) {
             Ok(request) => request,
             Err(error) => {
                 self.activity.error(error.to_string());
@@ -51,41 +55,66 @@ impl RootView {
                 return;
             }
         };
-        let input = name.clone();
-        let (report, mut progress) = watch::channel(Progress::Version);
+        let progress = subscribe_latest::<InstallEvent>(
+            &self.events,
+            request.scope(),
+            "new-instance-progress",
+        );
+        let (registration, terminal) = subscribe_event::<InstallTerminal>(
+            &self.events,
+            request.terminal_id(),
+            "new-instance-settled",
+        );
         self.profile_creation.update(cx, |form, cx| {
-            form.set_progress(Some(Progress::Version), cx)
+            form.set_progress(Some(InstallState::Preparing), cx)
         });
-        let mut task = cx.background_spawn(async move { install(request, &root, &input, report) });
-        cx.spawn(async move |view, cx| loop {
+        let input = name.clone();
+        let task = cx.background_spawn(run_installation(request, root, input));
+        cx.spawn(async move |view, cx| {
+            let _registration = registration;
+            Self::watch_creation(view, cx, &name, progress, terminal, task).await;
+        })
+        .detach();
+    }
+    async fn watch_creation(
+        view: WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        name: &str,
+        mut progress: LatestSubscription<EventView<InstallEvent>>,
+        mut terminal: mpsc::Receiver<EventView<InstallTerminal>>,
+        task: Task<Result<std::path::PathBuf, String>>,
+    ) {
+        let result = loop {
             tokio::select! {
-                result = &mut task => {
-                    let _ = view.update(cx, |view, cx| {
-                        view.profile_creation.update(cx, |form, cx| form.set_progress(None, cx));
-                        view.show_creation(&name, result, cx);
-                    });
-                    return;
+                event = terminal.recv() => {
+                    break if event.is_some() { task.await } else { Err("The installation result could not be observed.".into()) };
                 }
-                Ok(()) = progress.changed() => {
-                    let value = *progress.borrow_and_update();
-                    if view.update(cx, |view, cx| view.profile_creation.update(cx, |form, cx| form.set_progress(Some(value), cx))).is_err() {
+                true = progress.changed() => {
+                    let state = progress.latest().map(|event| event.payload().state);
+                    if view.update(cx, |view, cx| view.set_creation_progress(state, cx)).is_err() {
                         return;
                     }
                 }
             }
-        }).detach();
+        };
+        if let Err(error) = view.update(cx, |view, cx| {
+            view.set_creation_progress(None, cx);
+            view.show_creation(name, result, cx);
+        }) {
+            tracing::debug!(%error, "Installation reply outlived the view");
+        }
+    }
+
+    fn set_creation_progress(&self, state: Option<InstallState>, cx: &mut Context<'_, Self>) {
+        self.profile_creation
+            .update(cx, |form, cx| form.set_progress(state, cx));
     }
 }
 
-fn install(
+async fn run_installation(
     request: InstallRequest,
-    root: &MinecraftRoot,
-    name: &str,
-    report: watch::Sender<Progress>,
+    root: MinecraftRoot,
+    name: String,
 ) -> Result<std::path::PathBuf, String> {
-    request.install_minecraft(root, name, |value| {
-        if crate::installation_progress::should_report(value) {
-            report.send_replace(value);
-        }
-    })
+    request.install_minecraft(&root, &name, drop)
 }

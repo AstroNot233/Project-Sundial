@@ -7,16 +7,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::events::{EventOrigin, EventScope, ReserveError};
+use axlauncher_core::desktop::settings::MaximumHeap;
 use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceId, InstanceRoot},
-    instance_settings::{self, InstanceHeap, InstanceTarget},
+    instance_settings::{InstanceHeap, InstanceTarget, submit_heap},
     instances::DesktopInstances,
     launching::LaunchJob,
 };
-use axlauncher_core::domain::memory::MaximumHeap;
-use axlauncher_core::event::{EventOrigin, EventScope, ReserveError};
-use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, Input,
@@ -36,7 +36,7 @@ use super::{
 
 mod actions;
 mod discovery;
-pub(super) use discovery::{DirectoryCheck, DirectoryUpdate, InstancesState};
+pub(super) use discovery::InstancesState;
 mod changes;
 mod content_index;
 pub(super) use content_index::{
@@ -51,7 +51,7 @@ use instance_row::RowAction;
 
 #[derive(Clone)]
 struct InstanceMemoryEdit {
-    paths: DataDir,
+    paths: DataRoot,
     scope: MemoryScope,
     target: Arc<InstanceTarget>,
 }
@@ -190,7 +190,7 @@ impl RootView {
     }
 
     pub(super) fn launch_job(&self, entry: &Instance, player_name: String) -> Option<LaunchJob> {
-        LaunchJob::for_instance(
+        LaunchJob::for_data_root(
             self.paths.as_ref()?,
             entry,
             player_name,
@@ -236,15 +236,14 @@ impl RootView {
         let Some((entry, paths)) = self.instances.find(directory).zip(self.paths.clone()) else {
             return;
         };
-        let Some(target) = InstanceTarget::from_instance(entry, &paths).map(Arc::new) else {
+        let Some(target) = InstanceTarget::for_root(entry, &paths).map(Arc::new) else {
             return;
         };
         let scope = self.memory_edits.scope();
         let expected = entry.game().and_then(|game| game.memory());
-        let suggested = self
-            .settings
-            .as_ref()
-            .and_then(|settings| settings.memory().manual_heap())
+        let settings = self.settings.as_ref();
+        let suggested = settings
+            .and_then(|saved| saved.memory().manual_heap())
             .unwrap_or_default();
         let view = cx.weak_entity();
         let edit = InstanceMemoryEdit {
@@ -256,6 +255,7 @@ impl RootView {
             MemoryEditorTarget::Instance(entry.name().to_owned()),
             expected,
             suggested,
+            settings.map_or(0, SettingsSnapshot::physical_memory_mib),
             window,
             cx,
             move |heap, _, cx| {
@@ -293,8 +293,9 @@ impl RootView {
         Ok(self.save_memory(
             scope,
             cx,
-            move |cancel| {
-                instance_settings::set_instance_heap(&paths, &events, &selected, choice, cancel)
+            move |cancel| async move {
+                submit_heap(selected, paths, events, choice, cancel)
+                    .await
                     .map_err(|error| error.to_string())
             },
             move |view, _, _| view.verify_instance_memory(&edited),
@@ -373,7 +374,7 @@ impl RootView {
     ) -> impl IntoElement + use<> {
         let directory = entry.location().directory();
         let selected = self.instances.is_selected(directory);
-        let installations = self.installations.get(entry.location().tree().root());
+        let installations = self.installations.get(entry.location().game_root());
         let row = instance_row::row(
             entry,
             selected,
@@ -429,18 +430,6 @@ impl RootView {
             RowAction::Select => self.select_instance(directory.to_path_buf(), cx),
             RowAction::Launch => self.launch(directory, cx),
             RowAction::Install => self.install_profile(directory, cx),
-        }
-    }
-
-    fn install_profile(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
-        let Some(entry) = self.instances.find(directory) else {
-            return;
-        };
-        let Some(profile) = entry.profile() else {
-            return self.repair_instance(directory, cx);
-        };
-        if let Some(game) = profile.game().cloned() {
-            self.install_game(directory, &game, cx);
         }
     }
 

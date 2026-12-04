@@ -223,6 +223,11 @@ Settings and instance consumers order committed state by `state_version`.
 Both payloads use the same envelope representation for ordering. Content
 refreshes and reads retain their separate content read-model revision.
 
+Desktop consumers receive `EventView` through scoped `DesktopEvents`
+subscriptions. The view exposes the scope and state version without a
+registration or publication API. Core owns the reliable inbox overflow policy
+and subscription diagnostics.
+
 Delivery rules:
 
 - delivery is at least once;
@@ -322,6 +327,13 @@ Phase 3D injects the Core-owned modpack facade at bootstrap. Inspection is an
 asynchronous query. Each install or resume runs as a cancellable command with
 its own reliable terminal, correlated with the versioned profile event if an
 instance is committed.
+
+Phase 3C routes data-root selection and reload through the backend queue.
+The frontend keeps the previous root until the newest accepted reply arrives
+and discards replies for closed views. Root loading retains the settings
+owner's initialization and quarantine policy; discovery itself publishes no
+events. Instance commits carry a tree snapshot, so subscribers apply the
+versioned result without rediscovering the tree on the UI thread.
 
 ## Preserved invariants
 

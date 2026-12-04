@@ -153,9 +153,9 @@ impl InstanceChoice {
         if self.scope != view.scope {
             return;
         }
-        let operation = match self.instance.profile() {
+        let operation = match self.instance.profile_id() {
             Some(profile) => Operation::Select {
-                profile: profile.id().to_owned(),
+                profile: profile.to_owned(),
                 path,
             },
             None => Operation::SelectMinecraft {

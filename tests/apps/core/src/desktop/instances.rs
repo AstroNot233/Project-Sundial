@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use axlauncher_event::{
-    BusConfig, CallbackError, CallbackOptions, DispatchOutcome, EventBus, PostHook,
+    BusConfig, CallbackError, CallbackOptions, DispatchOutcome, EventBus, EventEnvelope, PostHook,
     PublishRejection, Registration,
 };
 
@@ -53,6 +53,43 @@ fn versioned_commit(event: &EventEnvelope<InstanceCommitted>) -> (u64, InstanceC
         event.metadata().state_version.unwrap().get(),
         event.payload().commit(),
     )
+}
+
+#[test]
+fn instance_commands_deliver_one_scoped_terminal_for_success_and_failure() {
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let temporary = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temporary.path()).unwrap();
+    let instances = DesktopInstances::new(data, &events);
+    let other = DesktopInstances::new(
+        DataDir::isolated(temporary.path().join("other")).unwrap(),
+        &events,
+    );
+    let terminal = |event: &EventEnvelope<InstanceRequestSettled>| event.payload().succeeded();
+    let (_observe, settled) = observe(&events, instances.scope(), "instance-terminal", terminal);
+    let (_other, foreign) = observe(&events, other.scope(), "foreign-terminal", terminal);
+    let (_commits, commits) = observe(
+        &events,
+        instances.scope(),
+        "versioned-commit",
+        versioned_commit,
+    );
+    let created = futures::executor::block_on(
+        instances.submit_create("New instance".into(), Game::new("1.21.11")),
+    )
+    .unwrap();
+    assert!(created.is_dir());
+    assert_eq!(settled.try_recv(), Ok(true));
+    assert_eq!(commits.try_recv().unwrap().0, 1);
+
+    let failure =
+        futures::executor::block_on(instances.submit_create(String::new(), Game::new("1.21.11")));
+    assert!(failure.is_err());
+    assert_eq!(settled.try_recv(), Ok(false));
+    assert!(settled.try_recv().is_err());
+    assert!(foreign.try_recv().is_err());
+    assert!(commits.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -138,7 +175,13 @@ fn create_profiles(instances: &DesktopInstances) -> (PathBuf, Profile) {
 fn apply_selections(data: &DataDir, events: &DesktopEvents, first: InstanceId, second: InstanceId) {
     let prepare = |previous, selected| {
         InstanceRoot::Workspace
-            .prepare_selection(data, events, previous, Some(selected), EventOrigin::User)
+            .prepare_selection(
+                &data.clone().into(),
+                events,
+                previous,
+                Some(selected),
+                EventOrigin::User,
+            )
             .unwrap()
     };
     prepare(None, first).unwrap().applied();
@@ -196,7 +239,8 @@ async fn duplicate_instance_commit_envelopes_dispatch_only_once() {
             EventOrigin::User,
             InstanceCommitted {
                 commit,
-                selection: Mutex::default(),
+                selection: Arc::default(),
+                discovery: None,
             },
             None,
         )

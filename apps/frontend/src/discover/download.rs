@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content_catalog::{CatalogDownloadError, VersionFile};
 use axlauncher_core::desktop::downloads::DownloadCenter;
-use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{ActiveTheme, AsyncApp, Context, Label, WeakEntity};
 
@@ -69,7 +69,7 @@ impl Discover {
         if self.download.is_busy() || !file.download_available() {
             return;
         }
-        let selection = cx.prompt_for_new_path(paths.path(DataPath::Root), file.suggested_name());
+        let selection = cx.prompt_for_new_path(paths.root(), file.suggested_name());
         self.set_download_status(Status::Choosing, cx);
         cx.spawn(async move |view, cx| {
             let selection = selection
@@ -89,14 +89,14 @@ impl Discover {
     async fn download_to(
         view: &WeakEntity<Self>,
         file: VersionFile,
-        paths: DataDir,
+        paths: DataRoot,
         path: PathBuf,
         cx: &mut AsyncApp,
     ) -> Status {
         let status = Status::Downloading(file.name().to_owned());
         let Ok(center) = view.update(cx, |view, cx| {
             view.set_download_status(status, cx);
-            view.download_center.clone()
+            view.events.download_center()
         }) else {
             return Status::Idle;
         };
@@ -110,7 +110,7 @@ impl Discover {
     }
 }
 
-fn transfer(file: VersionFile, paths: DataDir, center: DownloadCenter, path: PathBuf) -> Status {
+fn transfer(file: VersionFile, paths: DataRoot, center: DownloadCenter, path: PathBuf) -> Status {
     match file.download(paths, &center, &path) {
         Ok(()) => Status::Saved(path),
         Err(CatalogDownloadError::Cancelled) => Status::Cancelled,

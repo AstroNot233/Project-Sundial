@@ -5,8 +5,9 @@
 
 use std::rc::{Rc, Weak};
 
-use axlauncher_core::desktop::settings::{GlobalHeap, SettingsCommandError};
-use axlauncher_core::domain::memory::{MaximumHeap, MemoryAllocation};
+use axlauncher_core::desktop::settings::{
+    GlobalHeap, MaximumHeap, MemoryAllocation, SettingsCommandError,
+};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, Context, Disableable, GroupBox, IntoElement, Label,
@@ -61,6 +62,7 @@ impl RootView {
             MemoryEditorTarget::Global,
             saved,
             MaximumHeap::default(),
+            settings.physical_memory_mib(),
             window,
             cx,
             move |heap, window, cx| {

@@ -21,7 +21,7 @@ impl RootView {
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
         let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
-        let profile_creation = Self::new_profile_creation(&loaded, window, cx);
+        let profile_creation = Self::new_profile_creation(&loaded, events.clone(), window, cx);
         let (theme, language) = environment::settings_appearance(loaded.settings.as_ref());
         let game_language = Self::new_game_language_field(language, window, cx);
         let modpack = Self::new_modpack_import(modpacks, ui.clone(), &loaded, window, cx);
@@ -134,7 +134,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<Discover> {
-        cx.new(|cx| Discover::new(loaded.paths.clone(), events.download_center(), window, cx))
+        cx.new(|cx| Discover::new(loaded.paths.clone(), events.clone(), window, cx))
     }
 
     fn new_download_limits(
@@ -179,12 +179,19 @@ impl RootView {
 
     fn new_profile_creation(
         loaded: &Loaded,
+        events: DesktopEvents,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<profile_creation::ProfileCreation> {
         let options = SettingsSnapshot::download_options(loaded.settings.as_ref());
         let form = cx.new(|cx| {
-            profile_creation::ProfileCreation::new(loaded.paths.is_some(), options, window, cx)
+            profile_creation::ProfileCreation::new(
+                loaded.paths.is_some(),
+                options,
+                events,
+                window,
+                cx,
+            )
         });
         form.update(cx, |form, cx| {
             form.configure_roots(loaded.settings.as_ref(), window, cx)
@@ -194,7 +201,7 @@ impl RootView {
     }
 
     fn new_java_panel(
-        paths: Option<DataDir>,
+        paths: Option<DataRoot>,
         events: DesktopEvents,
         cx: &mut Context<'_, Self>,
     ) -> Entity<java::JavaPanel> {

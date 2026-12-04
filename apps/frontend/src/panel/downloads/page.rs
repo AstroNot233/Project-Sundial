@@ -9,8 +9,7 @@ use std::time::{Duration, Instant};
 use axlauncher_core::desktop::downloads::{
     self, DownloadCenter, DownloadTasksChanged, NeedsAction, TaskId, TaskSnapshot, TaskState,
 };
-use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::event::{EventEnvelope, EventScope};
+use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, AsyncApp, BackgroundExecutor, Button, ButtonVariants, Context, EventEmitter,
@@ -77,7 +76,7 @@ impl DownloadsPanel {
         }
     }
 
-    fn changed(&mut self, event: &EventEnvelope<DownloadTasksChanged>, cx: &mut Context<'_, Self>) {
+    fn changed(&mut self, event: &EventView<DownloadTasksChanged>, cx: &mut Context<'_, Self>) {
         if self.visible && event.payload().revision() > self.revision {
             self.refresh(cx);
         }

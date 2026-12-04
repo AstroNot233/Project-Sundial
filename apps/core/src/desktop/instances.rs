@@ -12,8 +12,8 @@ use std::{fmt, io};
 
 use axlauncher_domain::memory::MaximumHeap;
 use axlauncher_event::{
-    EventCategory, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
-    LifecyclePhase, Reservation, ReserveError,
+    EventCategory, EventMetadata, EventOrigin, EventPayload, EventScope, LifecyclePhase,
+    Reservation, ReserveError,
 };
 use axlauncher_observability::metric;
 use axlauncher_state::profile::{
@@ -21,9 +21,33 @@ use axlauncher_state::profile::{
 };
 use axlauncher_storage::{DataDir, DataPath, FolderRemoval};
 
+pub use axlauncher_domain::{is_version_id, is_visible_instance_name};
+
+use super::data::{DataRoot, GameSelection};
 use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
 
-use super::instance_model::{InstanceId, InstanceRoot};
+use super::instance_model::{InstanceDiscovery, InstanceId, InstanceRoot, discover_root};
+
+/// The disposition of an instance folder after a successful removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceRemoval {
+    Recycled,
+    PermanentlyDeleted,
+}
+
+impl From<FolderRemoval> for InstanceRemoval {
+    fn from(value: FolderRemoval) -> Self {
+        match value {
+            FolderRemoval::Recycled => Self::Recycled,
+            FolderRemoval::PermanentlyDeleted => Self::PermanentlyDeleted,
+        }
+    }
+}
+
+pub use super::instance_pipeline::{InstanceCommandError, InstanceRequestSettled};
+pub use super::instance_selection::{
+    InstanceSelection, InstanceSelectionSlot, InstanceSessionApplied,
+};
 
 /// The fields or operation affected by an instance commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +63,7 @@ pub enum InstanceChange {
         automatic: bool,
     },
     JavaCatalogChanged,
-    Removed(FolderRemoval),
+    Removed(InstanceRemoval),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,14 +125,20 @@ impl InstanceCommit {
 }
 
 /// A profile write and the reserved capacity for a possible selection it induces.
+#[derive(Clone)]
 pub struct InstanceCommitted {
     commit: InstanceCommit,
-    selection: Mutex<Option<InstanceSelectionSlot>>,
+    selection: Arc<Mutex<Option<InstanceSelectionSlot>>>,
+    discovery: Option<Arc<InstanceDiscovery>>,
 }
 
 impl InstanceCommitted {
     pub const fn commit(&self) -> InstanceCommit {
         self.commit
+    }
+
+    pub fn discovery(&self) -> Option<Arc<InstanceDiscovery>> {
+        self.discovery.clone()
     }
 
     /// The active projection consumes the slot before handing the event to its view.
@@ -120,23 +150,7 @@ impl InstanceCommitted {
     }
 }
 
-/// The selected profile in the current desktop session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InstanceSessionApplied(Option<InstanceId>);
-
-impl InstanceSessionApplied {
-    pub const fn selected(self) -> Option<InstanceId> {
-        self.0
-    }
-}
-
 impl EventPayload for InstanceCommitted {
-    const CATEGORY: EventCategory = EventCategory::Instance;
-    const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
-}
-
-impl EventPayload for InstanceSessionApplied {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
     const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
@@ -148,21 +162,40 @@ pub struct DesktopInstances {
     data: DataDir,
     events: DesktopEvents,
     root: Arc<RootEvents>,
+    tree: InstanceRoot,
     data_root: RootScope,
 }
 
 impl DesktopInstances {
-    pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
-        let profiles = data.path(DataPath::Profiles).to_path_buf();
-        Self::bind(data, events, &profiles)
+    pub fn submit_create(
+        &self,
+        name: String,
+        game: impl Into<GameSelection>,
+    ) -> axlauncher_scheduler_backend::Reply<PathBuf, InstanceCommandError> {
+        let service = self.clone();
+        let game = game.into().0;
+        super::instance_pipeline::submit(&self.events, self.scope(), move || {
+            service
+                .create(&name, game)
+                .map_err(super::instance_pipeline::edit_error)
+        })
     }
 
-    pub(super) fn bind(data: DataDir, events: &DesktopEvents, root: &Path) -> Self {
+    pub fn new(data: impl Into<DataRoot>, events: &DesktopEvents) -> Self {
+        Self::bind(data.into().0, events, InstanceRoot::Workspace)
+    }
+
+    pub(super) fn bind(data: DataDir, events: &DesktopEvents, tree: InstanceRoot) -> Self {
+        let path = match &tree {
+            InstanceRoot::Workspace => data.path(DataPath::Profiles),
+            InstanceRoot::Minecraft(root) => root.path(),
+        };
         Self {
-            root: events.profile_events(root),
+            root: events.profile_events(path),
             data_root: events.root_events(data.path(DataPath::Root)).scope(),
             data,
             events: events.clone(),
+            tree,
         }
     }
 
@@ -175,7 +208,7 @@ impl DesktopInstances {
     }
 
     /// A new profile is observable after its marker is committed.
-    pub fn create(
+    fn create(
         &self,
         name: &str,
         game: Game,
@@ -214,7 +247,10 @@ impl DesktopInstances {
             let commits = self.begin_change(CommitSelection::MayChange)?;
             let outcome = profile::delete_folder(&self.data, directory, id)
                 .map_err(InstanceWriteError::Write)?;
-            commits.publish(Some(profile_id(id)), InstanceChange::Removed(outcome));
+            commits.publish(
+                Some(profile_id(id)),
+                InstanceChange::Removed(outcome.into()),
+            );
             Ok(outcome)
         })();
         record_storage_write(&self.events, started, result.is_ok());
@@ -229,7 +265,10 @@ impl DesktopInstances {
             CommitSelection::Preserve => (self.events.reserve(self.scope())?, None),
             CommitSelection::MayChange => {
                 let [commit, selection] = self.events.reserve_pair(self.scope())?;
-                (commit, Some(InstanceSelectionSlot(selection)))
+                (
+                    commit,
+                    Some(InstanceSelectionSlot::from_reservation(selection)),
+                )
             }
         };
         Ok(InstanceCommits {
@@ -238,25 +277,6 @@ impl DesktopInstances {
             commit,
             selection,
         })
-    }
-}
-
-impl InstanceRoot {
-    /// Capacity for one selection observation on the selected instance's root.
-    pub fn prepare_selection(
-        &self,
-        data: &DataDir,
-        events: &DesktopEvents,
-        previous: Option<InstanceId>,
-        selected: Option<InstanceId>,
-        origin: EventOrigin,
-    ) -> Result<Option<InstanceSelection>, ReserveError> {
-        if previous == selected {
-            return Ok(None);
-        }
-        let slot = events.try_reserve(self.scope(data, events))?;
-        let event = slot.envelope(origin, InstanceSessionApplied(selected), None);
-        Ok(Some(InstanceSelection { slot, event }))
     }
 }
 
@@ -280,39 +300,6 @@ impl<E: std::error::Error> std::error::Error for InstanceWriteError<E> {}
 impl<E> From<ReserveError> for InstanceWriteError<E> {
     fn from(error: ReserveError) -> Self {
         Self::Admission(error)
-    }
-}
-
-/// A session selection whose observation can be published after the view applies it.
-pub struct InstanceSelection {
-    slot: Reservation,
-    event: EventEnvelope<InstanceSessionApplied>,
-}
-
-/// Capacity set aside before a profile commit that may change the view's selection.
-pub struct InstanceSelectionSlot(Reservation);
-
-impl InstanceSelectionSlot {
-    pub fn applied(
-        self,
-        previous: Option<InstanceId>,
-        selected: Option<InstanceId>,
-        origin: EventOrigin,
-    ) -> bool {
-        if previous == selected {
-            return false;
-        }
-        let event = self
-            .0
-            .envelope(origin, InstanceSessionApplied(selected), None);
-        publish_reserved(self.0, event);
-        true
-    }
-}
-
-impl InstanceSelection {
-    pub fn applied(self) {
-        publish_reserved(self.slot, self.event);
     }
 }
 
@@ -374,7 +361,15 @@ impl InstanceCommits<'_> {
         };
         let committed = InstanceCommitted {
             commit,
-            selection: Mutex::new(self.selection),
+            selection: Arc::new(Mutex::new(self.selection)),
+            discovery: match change {
+                InstanceChange::JavaPreferenceChanged { .. }
+                | InstanceChange::JavaCatalogChanged => None,
+                _ => Some(Arc::new(discover_root(
+                    &self.instances.data,
+                    &self.instances.tree,
+                ))),
+            },
         };
         let version = self.instances.root.advance_state_version();
         let event = self

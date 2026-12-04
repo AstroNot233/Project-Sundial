@@ -6,13 +6,12 @@
 use axlauncher_core::desktop::settings::SettingsSnapshot;
 use std::path::Path;
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::{
-    installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal, install_key},
+    installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal},
     instance_model::Instance,
     launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
 };
-use axlauncher_core::state::profile::Game;
-use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 
 use crate::installations::{self, InstallDestination, InstallObservation, Installation};
@@ -21,24 +20,22 @@ use crate::launches::{self, Launch};
 use super::{InstanceOperation, RootView};
 
 impl RootView {
-    fn refresh_installed(
-        &mut self,
-        current: Option<&DataDir>,
-        job: &DataDir,
-        directory: &Path,
-    ) -> bool {
-        self.instances.refresh_installed(current, job, directory)
+    pub(super) fn install_profile(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
+        let Some(entry) = self.instances.find(directory) else {
+            return;
+        };
+        if entry.profile_id().is_none() {
+            self.repair_instance(directory, cx);
+        } else {
+            self.install_game(entry.clone(), cx);
+        }
     }
 
     /// A vanilla profile installs its Minecraft version; a loader profile
     /// acquires that version first, resolves the loader's profile, and
     /// prepares the files the loader's document names.
-    pub(crate) fn install_game(
-        &mut self,
-        directory: &Path,
-        game: &Game,
-        cx: &mut Context<'_, Self>,
-    ) {
+    fn install_game(&mut self, entry: Instance, cx: &mut Context<'_, Self>) {
+        let directory = entry.location().directory();
         if self
             .instance_operations
             .is(directory, InstanceOperation::Install)
@@ -49,33 +46,32 @@ impl RootView {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        let game_paths = paths.game();
-        let game_root = game_paths.root();
-        let version = game.minecraft.clone();
-        let Some(target) = InstallTarget::for_game(game) else {
+        let game_root = paths.game_root();
+        let Some(game) = entry.game() else {
+            return;
+        };
+        let Some(target) = InstallTarget::for_profile(&entry) else {
             self.activity.error(format!(
                 "Loader {} is not available in this build yet.",
-                game.loader
-                    .as_ref()
-                    .map_or("", |loader| loader.kind.as_str())
+                game.loader().map_or("", |loader| loader.kind())
             ));
             cx.notify();
             return;
         };
         let key = target.key();
-        if self.install_in_progress(game_root, &key, game) {
+        if self.install_in_progress(game_root, &key, &entry) {
             return;
         }
         self.start_installation(
             paths,
             InstallDestination::Workspace(directory.to_path_buf()),
             target,
-            &version,
+            game.base().unwrap_or(entry.name()),
             cx,
         );
     }
 
-    pub(super) fn repair_instance(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
+    fn repair_instance(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
         if self.instance_files_busy(directory) {
             return;
         }
@@ -101,7 +97,7 @@ impl RootView {
 
     fn start_installation(
         &mut self,
-        paths: DataDir,
+        paths: DataRoot,
         destination: InstallDestination,
         target: InstallTarget,
         version: &str,
@@ -227,17 +223,17 @@ impl RootView {
     /// Complete describes the shared slot, not this profile: a second profile
     /// that names the same game and loader and has written no version id of its
     /// own still needs to run. It is the only action that would produce one.
-    fn install_in_progress(&self, game_root: &Path, key: &str, game: &Game) -> bool {
+    fn install_in_progress(&self, game_root: &Path, key: &str, entry: &Instance) -> bool {
         match self.installation(game_root, key) {
             Some(Installation::Running(_)) => true,
-            Some(Installation::Complete) => game.version_id.is_some(),
+            Some(Installation::Complete) => InstallTarget::profile_version_recorded(entry),
             Some(Installation::Failed(_)) | None => false,
         }
     }
 
     fn finish_installation(
         &mut self,
-        paths: &DataDir,
+        paths: &DataRoot,
         (directory, game_root, key): (&Path, &Path, &str),
         recorded_profile: bool,
         terminal: &InstallTerminal,
@@ -269,8 +265,13 @@ impl RootView {
                     .to_owned(),
             ),
         };
-        let current = self.paths.clone();
-        if recorded_profile && self.refresh_installed(current.as_ref(), paths, directory) {
+        if recorded_profile
+            && self
+                .paths
+                .as_ref()
+                .is_some_and(|current| current.workspace() == paths.workspace())
+        {
+            self.check_instance_directories(cx);
             self.invalidate_inspection();
         }
         self.set_installation(game_root, key, installation, cx);
@@ -325,10 +326,8 @@ impl RootView {
         // The install is tracked under the key the row uses, not under the
         // version id a launch asks for: for a loader profile those differ, and
         // launching while its install rewrites the game files must be blocked.
-        let installing = entry
-            .profile()
-            .and_then(|profile| profile.game())
-            .and_then(install_key)
+        let installing = InstallTarget::for_profile(entry)
+            .map(|target| target.key())
             .is_some_and(|key| {
                 matches!(
                     self.installation(job.game_root(), &key),
@@ -429,7 +428,7 @@ impl RootView {
         root: &Path,
         directory: &Path,
         version: &str,
-        terminal: axlauncher_core::event::EventEnvelope<LaunchTerminal>,
+        terminal: axlauncher_core::desktop::events::EventView<LaunchTerminal>,
         cx: &mut Context<'_, Self>,
     ) {
         let launch = match terminal.payload().outcome() {

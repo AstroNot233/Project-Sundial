@@ -5,12 +5,12 @@
 
 use super::instances::CommitSelection;
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use std::{fmt, num::NonZeroU16};
 
-use super::instance_model::{Instance, InstanceId};
-use axlauncher_event::{EventCategory, EventPayload, LifecyclePhase, ReserveError};
+use super::instance_model::{Instance, InstanceId, InstanceRoot};
+use axlauncher_event::ReserveError;
 use axlauncher_launch::{JavaRuntime, SystemJava};
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_state::javas::{self, Javas, JavasError};
@@ -19,25 +19,16 @@ use axlauncher_worker::installation::JavaPaths;
 use axlauncher_worker::java_discovery;
 
 use super::{
-    events::{DesktopEvents, RequestCompletion},
+    events::DesktopEvents,
     instances::{DesktopInstances, InstanceChange},
 };
 
-/// A Java catalog request has settled and its private result is ready for the view.
-#[derive(Clone, Copy)]
-pub struct JavaRequestSettled;
-
-impl EventPayload for JavaRequestSettled {
-    const CATEGORY: EventCategory = EventCategory::Instance;
-    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
-}
-
-impl JavaRequestSettled {
-    pub fn reserve(events: &DesktopEvents) -> Result<RequestCompletion<Self>, ReserveError> {
-        RequestCompletion::reserve(events, Self)
-    }
-}
+#[path = "../desktop_java/commands.rs"]
+mod commands;
+#[path = "../desktop_java/runtime_view.rs"]
+mod runtime_view;
+pub use commands::{JavaOperation, JavaOperationError, JavaRequestSettled, submit};
+pub use runtime_view::JavaRuntimeView;
 
 /// A recorded runtime outranks the newest discovered runtime for its major.
 #[cfg(test)]
@@ -105,12 +96,12 @@ fn chosen(javas: &Javas) -> Vec<(u32, PathBuf)> {
 /// The available installations and the preferences saved on this machine.
 #[derive(PartialEq, Eq)]
 pub struct JavaCatalog {
-    available: Vec<JavaRuntime>,
+    available: Vec<JavaRuntimeView>,
     saved: Javas,
 }
 
 impl JavaCatalog {
-    pub fn available(&self) -> &[JavaRuntime] {
+    pub fn available(&self) -> &[JavaRuntimeView] {
         &self.available
     }
 
@@ -128,14 +119,14 @@ impl JavaCatalog {
     }
 
     /// Resolves a saved choice while its listed executable is available.
-    pub fn profile_runtime(&self, profile_id: &str) -> Option<&JavaRuntime> {
+    pub fn profile_runtime(&self, profile_id: &str) -> Option<&JavaRuntimeView> {
         let path = self.profile_preference(profile_id)?;
         self.available.iter().find(|runtime| runtime.path() == path)
     }
 
     pub fn instance_preference(&self, instance: &Instance) -> Option<&Path> {
-        if let Some(root) = instance.location().minecraft_root_id() {
-            self.saved.minecraft_preference(root, instance.name())
+        if let Some(root) = instance.location().registered_root() {
+            self.saved.minecraft_preference(root.id(), instance.name())
         } else {
             self.profile_preference(instance.profile()?.id())
         }
@@ -219,7 +210,10 @@ pub fn list(data: &DataDir) -> Result<JavaCatalog, JavaCatalogError> {
 }
 
 fn catalog(data: &DataDir, saved: Javas) -> JavaCatalog {
-    let available = inspect_registered(&inspector(data), &saved);
+    let available = inspect_registered(&inspector(data), &saved)
+        .into_iter()
+        .map(JavaRuntimeView::from)
+        .collect();
     JavaCatalog { available, saved }
 }
 
@@ -398,15 +392,20 @@ pub fn set_minecraft_preference(
     path: Option<&Path>,
 ) -> Result<(), JavaCatalogError> {
     let location = instance.location();
-    let root = location
-        .minecraft_root_id()
+    let registered = location
+        .registered_root()
         .filter(|_| location.directory().is_dir())
         .ok_or(JavaCatalogError::InstanceChanged)?;
     let folder = instance.name();
     let tree = location.tree();
     let path = validated_path(data, path, None)?;
     let automatic = path.is_none();
-    let instances = DesktopInstances::bind(data.clone(), events, tree.root());
+    let root = registered.id();
+    let instances = DesktopInstances::bind(
+        data.clone(),
+        events,
+        InstanceRoot::Minecraft(registered.clone()),
+    );
     let commits = instances
         .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;

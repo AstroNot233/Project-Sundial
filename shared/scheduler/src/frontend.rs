@@ -23,6 +23,7 @@ pub struct FrontendScheduler {
 struct Frontend {
     spawner: Box<dyn futures::task::LocalSpawn>,
     generation: Cell<u64>,
+    next_token: Cell<u64>,
     latest: RefCell<HashMap<UiKey, u64>>,
 }
 
@@ -32,6 +33,7 @@ impl FrontendScheduler {
             shared: Rc::new(Frontend {
                 spawner: Box::new(spawner),
                 generation: Cell::new(0),
+                next_token: Cell::new(0),
                 latest: RefCell::new(HashMap::new()),
             }),
         }
@@ -45,8 +47,8 @@ impl FrontendScheduler {
         reply: impl Future<Output = T> + 'static,
         render: impl FnOnce(T) + 'static,
     ) {
-        let token = self.shared.generation.get().wrapping_add(1);
-        self.shared.generation.set(token);
+        let token = self.shared.next_token.get().wrapping_add(1);
+        self.shared.next_token.set(token);
         self.shared.latest.borrow_mut().insert(key, token);
         let shared = Rc::downgrade(&self.shared);
         let spawned = self
