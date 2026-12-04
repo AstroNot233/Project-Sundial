@@ -4,10 +4,9 @@
 //! Desktop browsing and file identification across the remote content catalogs.
 
 use std::time::Duration;
-
-use axlauncher_storage::DataDir;
 use url::Url;
 
+use super::data::DataRoot;
 use super::on_worker;
 
 mod curseforge;
@@ -157,20 +156,14 @@ pub struct VersionSummary {
     pub files: Vec<VersionFile>,
 }
 
-/// Catalog requests run off the UI thread and release their work on cancellation.
-pub fn lookup(
-    paths: Option<&DataDir>,
+pub(super) fn read_lookup(
+    paths: Option<DataRoot>,
     provider: Provider,
     query: Query,
     cancelled: impl Future<Output = ()>,
 ) -> Result<Lookup, String> {
     on_worker(async {
-        let request = async {
-            match provider {
-                Provider::Modrinth => modrinth::query(paths, query).await,
-                Provider::CurseForge => curseforge::query(query).await,
-            }
-        };
+        let request = read_provider(paths.as_ref(), provider, query);
         tokio::select! {
             biased;
             () = cancelled => Err("Lookup cancelled.".into()),
@@ -180,4 +173,15 @@ pub fn lookup(
         }
     })
     .map_err(|error| error.to_string())?
+}
+
+async fn read_provider(
+    paths: Option<&DataRoot>,
+    provider: Provider,
+    query: Query,
+) -> Result<Lookup, String> {
+    match provider {
+        Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), query).await,
+        Provider::CurseForge => curseforge::query(query).await,
+    }
 }

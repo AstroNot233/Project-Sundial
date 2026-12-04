@@ -30,7 +30,7 @@ use super::{
 pub struct SettingsCommitted {
     pub(super) change: SettingsChangeView,
     pub(super) snapshot: SettingsSnapshot,
-    pub(super) paths: axlauncher_storage::DataDir,
+    pub(super) paths: super::super::data::DataRoot,
 }
 
 impl SettingsCommitted {
@@ -38,7 +38,7 @@ impl SettingsCommitted {
         &self.change
     }
 
-    pub fn paths(&self) -> &axlauncher_storage::DataDir {
+    pub fn paths(&self) -> &super::super::data::DataRoot {
         &self.paths
     }
 
@@ -160,7 +160,8 @@ pub enum SettingsRequest {
 }
 
 /// A request-private reply with the published commit, if the write changed the document.
-pub type SettingsReply = Reply<Option<EventEnvelope<SettingsCommitted>>, SettingsCommandError>;
+pub type SettingsReply =
+    Reply<Option<super::super::events::EventView<SettingsCommitted>>, SettingsCommandError>;
 
 /// The staging result produced by the settings handler.
 #[derive(Debug, Clone)]
@@ -201,7 +202,7 @@ impl EventPayload for SettingsCommand {
 impl Command for SettingsCommand {
     type Progress = ();
     type Prepared = PreparedSettings;
-    type Output = Option<EventEnvelope<SettingsCommitted>>;
+    type Output = Option<super::super::events::EventView<SettingsCommitted>>;
     type Error = SettingsCommandError;
 }
 

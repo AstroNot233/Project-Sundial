@@ -3,9 +3,7 @@
 
 //! Read-only version and launch diagnostics for the selected profile.
 
-use axlauncher_core::desktop::launching::LaunchJob;
-use axlauncher_core::launch::{LaunchCommand, flow, plan::Session};
-use axlauncher_ui::prelude::*;
+use axlauncher_core::desktop::launching::{LaunchPreflight, preflight};
 use axlauncher_ui::{Context, Task};
 
 use super::super::RootView;
@@ -14,7 +12,7 @@ mod render;
 
 #[derive(Default)]
 pub(in crate::panel) struct Inspection {
-    output: Option<Result<Output, String>>,
+    output: Option<Result<LaunchPreflight, String>>,
     task: Option<Task<()>>,
     predates_java_refresh: bool,
 }
@@ -40,7 +38,7 @@ impl Inspection {
         self.task = Some(task);
     }
 
-    fn finish(&mut self, output: Result<Output, String>) {
+    fn finish(&mut self, output: Result<LaunchPreflight, String>) {
         self.output = Some(output);
         self.task = None;
     }
@@ -48,11 +46,6 @@ impl Inspection {
     fn busy(&self) -> bool {
         self.task.is_some()
     }
-}
-
-enum Output {
-    Version(Box<flow::VersionInspection>),
-    Command(LaunchCommand),
 }
 
 impl RootView {
@@ -72,31 +65,22 @@ impl RootView {
             return;
         };
         let session = preview.then(|| self.preview_session(cx));
-        let task = cx.background_spawn(async move { inspect(&job, session.as_ref()) });
+        let reply = preflight(job, &self.events, session);
         self.inspection.track(cx.spawn(async move |view, cx| {
-            let output = task.await;
+            let output = reply.await.map_err(|error| error.to_string());
             let _ = view.update(cx, |view, cx| view.finish_inspection(output, cx));
         }));
         cx.notify();
     }
 
-    fn finish_inspection(&mut self, output: Result<Output, String>, cx: &mut Context<'_, Self>) {
+    fn finish_inspection(
+        &mut self,
+        output: Result<LaunchPreflight, String>,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.inspection.finish(output);
         cx.notify();
     }
-}
-
-fn inspect(job: &LaunchJob, session: Option<&Session>) -> Result<Output, String> {
-    if let Some(session) = session {
-        return job
-            .preview(session)
-            .map(Output::Command)
-            .map_err(|error| error.to_string());
-    }
-    job.inspect()
-        .map(Box::new)
-        .map(Output::Version)
-        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

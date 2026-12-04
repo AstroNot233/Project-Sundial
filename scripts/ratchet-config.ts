@@ -9,7 +9,7 @@
 
 import { lineAt, stripRust } from "./ratchet-rust.ts";
 import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
-import { countTopLevelEntries, matchingDelimiter } from "./ratchet-toml.ts";
+import { locatedEntries, matchingDelimiter } from "./ratchet-toml.ts";
 import type { MetricValue, Offender } from "./ratchet-types.ts";
 
 const EMPTY: MetricValue = { actual: 0, offenders: [] };
@@ -311,16 +311,9 @@ function entriesInBlock(
   if (close === NOT_FOUND) {
     return EMPTY;
   }
-  const actual = countTopLevelEntries(text.slice(open + 1, close));
-  if (actual === 0) {
-    return EMPTY;
-  }
-  return {
-    actual,
-    offenders: [
-      { path: file, line: lineAt(text, section + ignored.index) },
-    ],
-  };
+  const offenders = locatedEntries(text.slice(open + 1, close))
+    .map(({ offset }) => ({ path: file, line: lineAt(text, open + 1 + offset) }));
+  return { actual: offenders.length, offenders };
 }
 
 /// Entries in deny.toml exception arrays.
@@ -348,11 +341,9 @@ export function denyExceptions(snapshot: RepositorySnapshot): MetricValue {
     if (close === NOT_FOUND) {
       continue;
     }
-    const entries = countTopLevelEntries(text.slice(open + 1, close));
-    if (entries > 0) {
-      actual += entries;
-      offenders.push({ path: DENY_FILE, line: lineAt(text, match.index) });
-    }
+    const entries = locatedEntries(text.slice(open + 1, close));
+    actual += entries.length;
+    offenders.push(...entries.map(({ offset }) => ({ path: DENY_FILE, line: lineAt(text, open + 1 + offset) })));
   }
   return { actual, offenders };
 }

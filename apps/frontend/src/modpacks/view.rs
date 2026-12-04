@@ -4,11 +4,11 @@
 use std::collections::BTreeSet;
 use std::io;
 
+use axlauncher_core::desktop::instance_settings::validate_folder_name;
 use axlauncher_core::desktop::modpacks::{
     ModpackCancellation, ModpackClient, ModpackInspectView, ModpackResume,
 };
 use axlauncher_core::desktop::settings::SettingsSnapshot;
-use axlauncher_core::state::profile::ProfileFolderName;
 use axlauncher_scheduler::FrontendScheduler;
 
 use axlauncher_ui::prelude::*;
@@ -311,8 +311,8 @@ impl ModpackImport {
             .into_any_element()
     }
 
-    fn profile_folder(&self, cx: &App) -> io::Result<ProfileFolderName> {
-        ProfileFolderName::new(&self.folder_name.read(cx).value())
+    fn profile_folder(&self, cx: &App) -> io::Result<()> {
+        validate_folder_name(&self.folder_name.read(cx).value())
     }
 
     fn request_install(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) {

@@ -17,6 +17,7 @@ use super::{
     ModpackInspectView, ModpackInstallError, ModpackInstallResult, ModpackProgressEvent,
     ModpackResume,
 };
+use crate::desktop::data::DataRoot;
 use crate::desktop::downloads::{DownloadCenter, StageKind};
 use crate::desktop::installation::MinecraftPackSource;
 use crate::desktop::settings::DownloadOptions;
@@ -47,7 +48,7 @@ pub struct ModpackRequest {
 
 impl ModpackRequest {
     pub fn install(
-        data: DataDir,
+        data: impl Into<DataRoot>,
         pack: ModpackInspectView,
         selected: BTreeSet<String>,
         automatic: bool,
@@ -57,7 +58,7 @@ impl ModpackRequest {
     ) -> Self {
         Self {
             source: Source::New {
-                data,
+                data: data.into().0,
                 pack,
                 selected,
                 automatic,

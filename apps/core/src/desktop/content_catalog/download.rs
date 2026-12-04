@@ -5,7 +5,6 @@ use std::path::Path;
 
 use axlauncher_download_spi::{DownloadFailure, FileDownloader};
 use axlauncher_instance_content::operations::DownloadSource;
-use axlauncher_storage::DataDir;
 
 use super::super::{
     downloads::{DownloadCenter, DownloadTaskKind, StageKind, TaskOutcome},
@@ -66,7 +65,7 @@ impl VersionFile {
     /// Downloads to the user-selected destination through the embedded download worker.
     pub fn download(
         &self,
-        data: DataDir,
+        data: super::super::data::DataRoot,
         center: &DownloadCenter,
         destination: &Path,
     ) -> Result<(), CatalogDownloadError> {
@@ -84,7 +83,7 @@ impl VersionFile {
         stage.start();
         stage.set_expected(1, source.size);
         let downloader = stage
-            .pack_downloader(&data, source.origins)
+            .pack_downloader(&data.0, source.origins)
             .with_cancellation(owner.cancellation());
         let result = on_worker(download(source, &downloader, destination))
             .map_err(|error| CatalogDownloadError::Failed(error.to_string()))

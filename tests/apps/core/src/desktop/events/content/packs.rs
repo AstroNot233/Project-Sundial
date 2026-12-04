@@ -65,9 +65,11 @@ fn the_content_list_keeps_pack_paths_and_hashes_after_refresh() {
             entry.sha1.as_ref().unwrap().as_str(),
             "a9993e364706816aba3e25717850c26c9cd0d89d"
         );
+        let revealed = content.entry_path(&instance, relative).unwrap();
+        let expected = instance.directory().join(relative);
         assert_eq!(
-            content.entry_path(&instance, relative).unwrap(),
-            instance.directory().join(relative)
+            revealed.canonicalize().unwrap(),
+            expected.canonicalize().unwrap()
         );
     }
 }

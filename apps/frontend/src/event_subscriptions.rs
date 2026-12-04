@@ -14,8 +14,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::event::{EventEnvelope, EventPayload, EventScope, ScopedRegistration};
+use axlauncher_core::desktop::events::{
+    DesktopEvents, EventPayload, EventScope, EventView, ScopedSubscription,
+};
 use axlauncher_ui::{AsyncApp, Context, Subscription, Task, WeakEntity};
 use tokio::sync::mpsc;
 
@@ -66,7 +67,7 @@ impl PanelSubscriptions {
         &mut self,
         events: &DesktopEvents,
         label: &'static str,
-        apply: fn(&mut View, &EventEnvelope<E>, &mut Context<'_, View>),
+        apply: fn(&mut View, &EventView<E>, &mut Context<'_, View>),
         cx: &mut Context<'_, View>,
     ) -> bool {
         let scope = self.bound_scope();
@@ -83,7 +84,7 @@ impl PanelSubscriptions {
         &mut self,
         events: &DesktopEvents,
         label: &'static str,
-        apply: fn(&mut View, &EventEnvelope<E>, &mut Context<'_, View>),
+        apply: fn(&mut View, &EventView<E>, &mut Context<'_, View>),
         cx: &mut Context<'_, View>,
     ) -> bool {
         let scope = self.bound_scope();
@@ -95,11 +96,15 @@ impl PanelSubscriptions {
         true
     }
 
-    pub(crate) fn subscribe_mapped<View: 'static, E: EventPayload, Message: Send + 'static>(
+    pub(crate) fn subscribe_mapped<
+        View: 'static,
+        E: EventPayload + Clone,
+        Message: Send + 'static,
+    >(
         &mut self,
         events: &DesktopEvents,
         label: &'static str,
-        project: impl Fn(&EventEnvelope<E>) -> Option<Message> + Send + Sync + 'static,
+        project: impl Fn(&EventView<E>) -> Option<Message> + Send + Sync + 'static,
         apply: impl Fn(&mut View, Message, &mut Context<'_, View>) + 'static,
         cx: &mut Context<'_, View>,
     ) -> bool {
@@ -134,7 +139,7 @@ impl PanelSubscriptions {
 }
 
 pub(crate) struct EventSubscription {
-    registration: Option<ScopedRegistration>,
+    registration: Option<ScopedSubscription>,
     task: Option<Task<()>>,
     label: &'static str,
     close: Option<Arc<dyn Fn()>>,
@@ -146,7 +151,7 @@ impl EventSubscription {
         events: &DesktopEvents,
         scope: EventScope,
         label: &'static str,
-        apply: fn(&mut View, &EventEnvelope<E>, &mut Context<'_, View>),
+        apply: fn(&mut View, &EventView<E>, &mut Context<'_, View>),
         cx: &mut Context<'_, View>,
     ) -> Self {
         Self::from_channel(
@@ -161,7 +166,7 @@ impl EventSubscription {
         events: &DesktopEvents,
         scope: EventScope,
         label: &'static str,
-        apply: fn(&mut View, &EventEnvelope<E>, &mut Context<'_, View>),
+        apply: fn(&mut View, &EventView<E>, &mut Context<'_, View>),
         cx: &mut Context<'_, View>,
     ) -> Self {
         let LatestSubscription {
@@ -200,7 +205,7 @@ impl EventSubscription {
     }
 
     fn from_latest_channel<View: 'static, Message: Clone + Send + Sync + 'static>(
-        (registration, updates): (ScopedRegistration, LatestReceiver<Message>),
+        (registration, updates): (ScopedSubscription, LatestReceiver<Message>),
         label: &'static str,
         close: Box<dyn Fn()>,
         apply: impl Fn(&mut View, Message, &mut Context<'_, View>) + 'static,
@@ -215,7 +220,7 @@ impl EventSubscription {
     }
 
     fn owned(
-        registration: ScopedRegistration,
+        registration: ScopedSubscription,
         task: Task<()>,
         label: &'static str,
         close: Option<Arc<dyn Fn()>>,

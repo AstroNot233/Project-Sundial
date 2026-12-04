@@ -3,9 +3,10 @@
 
 //! Applying a settings snapshot to the panels that render it.
 
+use axlauncher_core::desktop::bootstrap::{DataRoot, LoadedDataRoot};
+use axlauncher_core::desktop::events::EventView;
+use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot};
 use axlauncher_core::desktop::settings::{SettingsClient, SettingsCommitted, SettingsSnapshot};
-use axlauncher_core::event::EventEnvelope;
-use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Context, Entity, InputState, Window};
 
 use super::super::super::RootView;
@@ -16,18 +17,17 @@ use crate::palette_for;
 impl RootView {
     pub(in crate::panel) fn apply_settings_commit(
         &mut self,
-        commit: Option<&EventEnvelope<SettingsCommitted>>,
+        commit: Option<&EventView<SettingsCommitted>>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(commit) = commit else {
             return;
         };
-        let metadata = commit.metadata();
-        let Some(version) = metadata.state_version else {
+        let (scope, Some(version)) = (commit.scope(), commit.state_version()) else {
             return;
         };
-        if self.settings_client.as_ref().map(SettingsClient::scope) != Some(metadata.scope)
+        if self.settings_client.as_ref().map(SettingsClient::scope) != Some(scope)
             || self
                 .last_settings_commit
                 .is_some_and(|(_, applied)| version <= applied)
@@ -36,15 +36,16 @@ impl RootView {
         }
         let payload = commit.payload();
         let saved = payload.snapshot();
-        let workspace_changed = self.paths.as_ref().is_none_or(|paths| {
-            paths.path(DataPath::Workspace) != payload.paths().path(DataPath::Workspace)
-        });
+        let workspace_changed = self
+            .paths
+            .as_ref()
+            .is_none_or(|paths| paths.workspace() != payload.paths().workspace());
         let roots_changed = self.settings.as_ref().is_none_or(|previous| {
             previous.minecraft_roots().ne(saved.minecraft_roots())
                 || previous.workspace() != saved.workspace()
         });
         if workspace_changed || roots_changed {
-            self.last_settings_commit = Some((metadata.scope, version));
+            self.last_settings_commit = Some((scope, version));
             self.memory_edits.invalidate();
             self.apply_paths(
                 crate::Loaded {
@@ -76,7 +77,7 @@ impl RootView {
             self.invalidate_inspection();
         }
         let selected = saved.launcher_language();
-        self.last_settings_commit = Some((metadata.scope, version));
+        self.last_settings_commit = Some((scope, version));
         self.apply_settings_snapshot(saved, selected, window, cx);
     }
 
@@ -94,7 +95,7 @@ impl RootView {
     }
 
     pub(in crate::panel) fn new_root_input(
-        paths: Option<&DataDir>,
+        paths: Option<&DataRoot>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<InputState> {
@@ -106,20 +107,34 @@ impl RootView {
         })
     }
 
-    pub(in crate::panel) fn data_root_text(paths: Option<&DataDir>) -> String {
-        paths.map_or_else(String::new, |paths| {
-            paths.path(DataPath::Root).display().to_string()
-        })
+    pub(in crate::panel) fn data_root_text(paths: Option<&DataRoot>) -> String {
+        paths.map_or_else(String::new, |paths| paths.root().display().to_string())
     }
 
     pub(in crate::panel) fn apply_loaded(
         &mut self,
-        loaded: Loaded,
-        settings_client: Option<SettingsClient>,
+        loaded: LoadedDataRoot,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) {
-        self.update_loaded(loaded, settings_client, true, window, cx);
+    ) -> bool {
+        let scope = loaded.scope();
+        let version = loaded.state_version();
+        if self
+            .last_settings_commit
+            .is_some_and(|(applied_scope, applied)| {
+                scope == applied_scope && version < Some(applied)
+            })
+        {
+            return false;
+        }
+        if !loaded.activate_network_settings(&self.events) {
+            return false;
+        }
+        let (state, settings, instances) = loaded.into_parts();
+        self.update_loaded(state, Some(settings), Some(instances), window, cx);
+        self.last_settings_commit = version.map(|version| (scope, version));
+        self.check_instance_directories(cx);
+        true
     }
 
     fn apply_paths(
@@ -129,7 +144,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.update_loaded(loaded, settings_client, false, window, cx);
+        self.update_loaded(loaded, settings_client, None, window, cx);
         self.check_instance_directories(cx);
     }
 
@@ -137,21 +152,20 @@ impl RootView {
         &mut self,
         loaded: Loaded,
         settings_client: Option<SettingsClient>,
-        scan_now: bool,
+        instances: Option<Vec<(InstanceRoot, InstanceDiscovery)>>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         let previous = self.paths.as_ref();
         let current = loaded.paths.as_ref();
-        let same_data = previous.map(|paths| paths.path(DataPath::Root))
-            == current.map(|paths| paths.path(DataPath::Root));
-        let same_instances = previous.map(|paths| paths.path(DataPath::Profiles))
-            == current.map(|paths| paths.path(DataPath::Profiles));
+        let same_data = previous.map(DataRoot::root) == current.map(DataRoot::root);
+        let same_instances = previous.map(DataRoot::profiles) == current.map(DataRoot::profiles);
         let previous_selection = (same_instances || same_data)
             .then(|| self.selected_instance_id())
             .flatten();
         if !same_data {
             self.ui.cancel_pending();
+            self.instance_subscriptions.clear();
             self.last_settings_commit = None;
             self.root_editing = false;
         }
@@ -191,8 +205,7 @@ impl RootView {
             .map(|settings| settings.default_game_language().to_owned())
             .unwrap_or_default();
         self.game_language.set_value(game_language, window, cx);
-        if scan_now {
-            let instances = crate::scan_instances(self.paths.as_ref(), self.settings.as_ref());
+        if let Some(instances) = instances {
             self.instances
                 .replace(instances, same_instances || same_data);
         } else {

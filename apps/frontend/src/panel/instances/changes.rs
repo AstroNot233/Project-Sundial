@@ -5,15 +5,18 @@
 
 use std::collections::HashSet;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
-use axlauncher_core::desktop::instance_model::{Instance, InstanceId, InstanceRoot};
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::events::{EventOrigin, EventScope, EventView};
+use axlauncher_core::desktop::instance_model::{
+    Instance, InstanceDiscovery, InstanceId, InstanceRoot,
+};
 use axlauncher_core::desktop::instances::{
     InstanceChange, InstanceCommit, InstanceCommitted, InstanceCreation, InstanceFolderMove,
     InstanceSelectionSlot, InstanceSessionApplied,
 };
 use axlauncher_core::desktop::settings::SettingsSnapshot;
-use axlauncher_core::event::{EventEnvelope, EventOrigin, EventScope};
-use axlauncher_core::storage::DataDir;
 use axlauncher_ui::Context;
 
 use super::RootView;
@@ -24,6 +27,7 @@ type Projection = (
     NonZeroU64,
     InstanceCommit,
     Option<InstanceSelectionSlot>,
+    Option<Arc<InstanceDiscovery>>,
 );
 
 pub(in crate::panel) struct InstanceSubscriptions {
@@ -60,7 +64,7 @@ impl RootView {
         &mut self,
         root: InstanceRoot,
         scope: EventScope,
-        paths: &DataDir,
+        paths: &DataRoot,
         cx: &mut Context<'_, Self>,
     ) {
         if self
@@ -78,7 +82,7 @@ impl RootView {
         &mut self,
         root: InstanceRoot,
         scope: EventScope,
-        paths: &DataDir,
+        paths: &DataRoot,
         cx: &mut Context<'_, Self>,
     ) -> InstanceSubscriptions {
         let mut subscriptions = PanelSubscriptions::new(scope);
@@ -105,9 +109,19 @@ impl RootView {
 
     fn instance_committed(
         &mut self,
-        (scope, version, commit, selection): Projection,
+        (scope, version, commit, selection, discovery): Projection,
         cx: &mut Context<'_, Self>,
     ) {
+        if !self.instance_subscriptions.contains_key(&scope) {
+            return;
+        }
+        if self
+            .desktop_instances()
+            .is_none_or(|service| service.data_root() != commit.data_root())
+        {
+            self.check_instance_directories(cx);
+            return;
+        }
         let Some(binding) = self.instance_subscriptions.get_mut(&scope) else {
             return;
         };
@@ -121,11 +135,12 @@ impl RootView {
             InstanceChange::JavaPreferenceChanged { .. } | InstanceChange::JavaCatalogChanged => {
                 self.project_java_commit(commit);
             }
-            _ => {
-                self.project_root_commit(&root, commit, selection, select_created);
+            _ if let Some(discovery) = discovery => {
+                self.project_root_commit(&root, commit, selection, select_created, discovery);
                 self.refresh_java_after_folder_change(&root, commit.change(), cx);
                 self.defer_content_index(cx);
             }
+            _ => {}
         }
         cx.notify();
     }
@@ -166,10 +181,8 @@ impl RootView {
         commit: InstanceCommit,
         selection: Option<InstanceSelectionSlot>,
         select_created: bool,
+        discovery: Arc<InstanceDiscovery>,
     ) {
-        let Some(paths) = self.paths.clone() else {
-            return;
-        };
         let relevant = self
             .instances
             .selected()
@@ -178,7 +191,8 @@ impl RootView {
         let moved = relevant
             .then(|| self.selected_folder_move(commit.change()))
             .flatten();
-        self.instances.refresh_root(&paths, root);
+        self.instances
+            .replace_root(root, Arc::unwrap_or_clone(discovery));
         if !relevant {
             return;
         }
@@ -218,7 +232,7 @@ impl RootView {
 
     fn instance_session_applied(
         &mut self,
-        event: &EventEnvelope<InstanceSessionApplied>,
+        event: &EventView<InstanceSessionApplied>,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(paths) = &self.paths else {
@@ -226,7 +240,7 @@ impl RootView {
         };
         let selected = self.instances.selected();
         let root = self.selected_root();
-        if root.scope(paths, &self.events) == event.metadata().scope
+        if root.scope(paths, &self.events) == event.scope()
             && selected.map(Instance::id) == event.payload().selected()
         {
             self.invalidate_inspection();
@@ -264,12 +278,13 @@ impl RootView {
     }
 }
 
-fn project(event: &EventEnvelope<InstanceCommitted>) -> Option<Projection> {
+fn project(event: &EventView<InstanceCommitted>) -> Option<Projection> {
     Some((
-        event.metadata().scope,
-        event.metadata().state_version?,
+        event.scope(),
+        event.state_version()?,
         event.payload().commit(),
         event.payload().take_selection_slot(),
+        event.payload().discovery(),
     ))
 }
 

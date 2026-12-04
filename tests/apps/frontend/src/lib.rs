@@ -3,7 +3,17 @@
 
 use std::sync::mpsc;
 
+use axlauncher_core::desktop::{instance_model::discover_roots, settings::SettingsSnapshot};
+use axlauncher_core::storage::DataDir;
+
 use super::*;
+
+pub(crate) fn scan_instances(
+    paths: Option<&DataDir>,
+    settings: Option<&SettingsSnapshot>,
+) -> Vec<(InstanceRoot, InstanceDiscovery)> {
+    discover_roots(paths, SettingsSnapshot::instance_roots(settings))
+}
 
 #[test]
 fn app_exit_runs_worker_reaping_before_the_final_log_flush() {

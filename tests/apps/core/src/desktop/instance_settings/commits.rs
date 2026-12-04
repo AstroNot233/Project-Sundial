@@ -31,6 +31,11 @@ impl PostHook<InstanceCommitted> for Commits {
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
+fn create_profile(instances: &DesktopInstances, name: &str) -> PathBuf {
+    futures::executor::block_on(instances.submit_create(name.into(), profile::Game::new("1.21.11")))
+        .unwrap()
+}
+
 #[test]
 fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
     let root = tempfile::tempdir().unwrap();
@@ -48,9 +53,7 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
             ),
         )
         .unwrap();
-    let directory = instances
-        .create("Original", profile::Game::new("1.21.11"))
-        .unwrap();
+    let directory = create_profile(&instances, "Original");
     assert_eq!(
         updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Created(InstanceCreation::New)
@@ -103,9 +106,7 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
             ),
         )
         .unwrap();
-    instances
-        .create("Original", profile::Game::new("1.21.11"))
-        .unwrap();
+    create_profile(&instances, "Original");
     assert_eq!(
         updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Created(InstanceCreation::New)
@@ -205,9 +206,7 @@ fn java_preference_observations_follow_changes_and_registration_removal() {
             ),
         )
         .unwrap();
-    let directory = instances
-        .create("Instance", profile::Game::new("1.21.11"))
-        .unwrap();
+    let directory = create_profile(&instances, "Instance");
     assert_eq!(
         updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Created(InstanceCreation::New)

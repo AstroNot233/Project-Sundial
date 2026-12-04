@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::events::{EventScope, EventView};
 use axlauncher_core::desktop::{
     downloads::TaskId,
     events::DesktopEvents,
@@ -10,8 +12,6 @@ use axlauncher_core::desktop::{
     },
     settings::DownloadOptions,
 };
-use axlauncher_core::event::{EventEnvelope, EventScope};
-use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{AsyncWindowContext, Context, WeakEntity, Window};
 
 use super::{ManualDownloads, ModpackImport, Progress, State};
@@ -67,7 +67,7 @@ impl ModpackImport {
 
     pub(crate) fn install(
         &mut self,
-        data: DataDir,
+        data: DataRoot,
         options: DownloadOptions,
         events: &DesktopEvents,
         window: &mut Window,
@@ -176,7 +176,7 @@ impl ModpackImport {
         view: WeakEntity<Self>,
         mut cx: AsyncWindowContext,
         scope: EventScope,
-        mut updates: LatestSubscription<EventEnvelope<ModpackProgressEvent>>,
+        mut updates: LatestSubscription<EventView<ModpackProgressEvent>>,
         mut reply: ModpackInstallReply,
     ) -> Result<ModpackInstallResult, ModpackInstallError> {
         loop {

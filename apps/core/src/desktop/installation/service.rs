@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
-use axlauncher_install::prepare::Progress;
+pub use axlauncher_install::prepare::Progress;
 use axlauncher_minecraft_instances::check_writable_tree;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
@@ -45,6 +45,21 @@ pub(in crate::desktop) use preparation::{Preparation, prepare_shared};
 pub struct InstallTarget(worker::Target, Option<String>);
 
 impl InstallTarget {
+    pub fn for_creation(game: &super::data::GameSelection) -> Option<Self> {
+        Self::for_game(&game.0)
+    }
+
+    pub fn for_profile(instance: &Instance) -> Option<Self> {
+        Self::for_game(instance.profile()?.game()?)
+    }
+
+    pub fn profile_version_recorded(instance: &Instance) -> bool {
+        instance
+            .profile()
+            .and_then(|profile| profile.game())
+            .is_some_and(|game| game.version_id.is_some())
+    }
+
     pub fn for_instance(instance: &Instance) -> Option<Self> {
         if let Some(profile) = instance.profile() {
             return Self::for_game(profile.game()?);
@@ -60,32 +75,6 @@ impl InstallTarget {
         Some(Self(
             worker::Target::new(base.to_owned(), loader),
             Some(instance.name().to_owned()),
-        ))
-    }
-
-    /// Shared installations exclude isolated runtimes and unsupported loaders.
-    pub fn for_game(game: &Game) -> Option<Self> {
-        if game.is_runtime_isolated() {
-            return None;
-        }
-        let game_version = game.minecraft.clone();
-        if game.is_vanilla() {
-            return Some(Self(worker::Target::new(game_version, None), None));
-        }
-        let loader = game.loader.as_ref()?;
-        let kind = LoaderKind::parse(&loader.kind)?;
-        if !axlauncher_loader::supported_kinds().any(|supported| supported == kind) {
-            return None;
-        }
-        let version = loader
-            .version
-            .as_deref()
-            .map(str::trim)
-            .filter(|version| !version.is_empty())
-            .map(str::to_owned);
-        Some(Self(
-            worker::Target::new(game_version, Some((kind, version))),
-            None,
         ))
     }
 
@@ -129,6 +118,15 @@ pub struct InstallRequest {
 }
 
 impl InstallRequest {
+    pub fn for_root(
+        data: &crate::desktop::data::DataRoot,
+        target: InstallTarget,
+        options: DownloadOptions,
+        events: &DesktopEvents,
+    ) -> Result<Self, ReserveError> {
+        Self::new(&data.0, target, options, events)
+    }
+
     pub fn new(
         data: &DataDir,
         target: InstallTarget,
@@ -376,14 +374,11 @@ fn repair_command(
     }
     let location = instance.location();
     let root = location
-        .minecraft_root_id()
+        .registered_root()
         .ok_or("A Minecraft instance is required.")?;
     let tree = location.tree();
     let current = SettingsClient::load(&request.data).map_err(|error| error.to_string())?;
-    if !current
-        .minecraft_roots()
-        .any(|entry| entry.id() == root && entry.path() == tree.root())
-    {
+    if !current.minecraft_roots().any(|entry| entry == root) {
         return Err("This Minecraft root is no longer registered.".into());
     }
     check_writable_tree(tree).map_err(|error| error.to_string())?;

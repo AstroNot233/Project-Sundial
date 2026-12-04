@@ -4,15 +4,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content::{
     ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal, DesktopContent,
     Platform, ProjectRef, RefreshError, RefreshMode, RefreshOutcome, RefreshTicket,
 };
 use axlauncher_core::desktop::content_catalog::Provider;
-use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
 use axlauncher_core::desktop::instance_model::Instance;
-use axlauncher_core::event::{EventEnvelope, EventScope};
-use axlauncher_core::storage::DataDir;
 use axlauncher_ui::{
     AnyWindowHandle, AppContext, AsyncApp, Context, Entity, EventEmitter, SelectEvent, SelectItem,
     SelectState, SharedString, Task, UniformListScrollHandle, WeakEntity, Window,
@@ -154,7 +153,7 @@ impl RootView {
 
 fn update_inventory(
     panel: &Entity<ContentIndexDebug>,
-    data: Option<DataDir>,
+    data: Option<DataRoot>,
     choices: Vec<Choice>,
     window: &mut Window,
     cx: &mut axlauncher_ui::App,
@@ -199,7 +198,7 @@ impl ContentIndexDebug {
 
     fn set_inventory(
         &mut self,
-        data: Option<DataDir>,
+        data: Option<DataRoot>,
         choices: Vec<Choice>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -332,11 +331,9 @@ impl ContentIndexDebug {
         }
     }
 
-    fn sample(&mut self, event: &EventEnvelope<ContentRefreshEvent>, cx: &mut Context<'_, Self>) {
+    fn sample(&mut self, event: &EventView<ContentRefreshEvent>, cx: &mut Context<'_, Self>) {
         let sample = *event.payload();
-        if self.scope != Some(event.metadata().scope)
-            || sample.revision <= self.revision.requested()
-        {
+        if self.scope != Some(event.scope()) || sample.revision <= self.revision.requested() {
             return;
         }
         if self.active.is_none() {
@@ -393,7 +390,7 @@ fn apply_terminal(
     panel: WeakEntity<ContentIndexDebug>,
     cx: &mut AsyncApp,
     ticket: RefreshTicket,
-    event: Option<EventEnvelope<ContentRefreshTerminal>>,
+    event: Option<EventView<ContentRefreshTerminal>>,
 ) {
     if let Some(event) = event {
         let _ = panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx));

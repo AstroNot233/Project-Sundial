@@ -10,7 +10,9 @@ use axlauncher_scheduler_backend::{DispatchObservation, Finalizer, SchedulerErro
 use axlauncher_state::{self as state, SettingsOrigin};
 use axlauncher_storage::{DataDir, DataPath, Directory};
 
-use super::super::events::{DesktopEvents, RootEvents, fatal_delivery, publish_reserved};
+use super::super::events::{
+    DesktopEvents, EventView, RootEvents, fatal_delivery, publish_reserved,
+};
 use super::command::{PreparedSettings, SettingsCommand, SettingsMutation};
 use super::{
     SettingsChangeView, SettingsCommandError, SettingsCommitted, SettingsOutcome,
@@ -65,7 +67,7 @@ impl Finalizer<SettingsCommand> for SettingsFinalizer {
         outcome: Result<Self::Committed, SettingsCommandError>,
     ) -> (
         Delivery,
-        Result<Option<EventEnvelope<SettingsCommitted>>, SettingsCommandError>,
+        Result<Option<EventView<SettingsCommitted>>, SettingsCommandError>,
     ) {
         let [state_slot, terminal_slot] = slots;
         let metadata = *command.metadata();
@@ -109,27 +111,37 @@ impl SettingsFinalizer {
         slot: Reservation,
         command: &EventMetadata,
         commit: SettingsCommit,
-    ) -> EventEnvelope<SettingsCommitted> {
+    ) -> EventView<SettingsCommitted> {
+        let version = self.root.advance_state_version();
         if matches!(
             commit.view,
             SettingsChangeView::DownloadLimits { .. } | SettingsChangeView::Doh(_)
         ) {
-            SettingsSnapshot::apply_network_settings(Some(&commit.snapshot));
+            self.apply_network_commit(command.scope, &commit.snapshot);
         }
-        let version = self.root.advance_state_version();
         let event = slot
             .envelope(
                 command.origin,
                 SettingsCommitted {
                     change: commit.view,
                     snapshot: commit.snapshot,
-                    paths: commit.paths,
+                    paths: commit.paths.into(),
                 },
                 Some(command),
             )
             .with_state_version(version);
         drop(publish_reserved(slot, event.clone()));
-        event
+        EventView::from(event)
+    }
+
+    fn apply_network_commit(
+        &self,
+        scope: axlauncher_event::EventScope,
+        settings: &SettingsSnapshot,
+    ) {
+        self.events.apply_network_commit(scope, || {
+            SettingsSnapshot::apply_network_settings(Some(settings));
+        });
     }
 }
 

@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::settings::{
     MinecraftRoot, SettingsCommandError, SettingsRequest, SettingsSnapshot,
 };
-use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, Button, ButtonVariants, Context, Disableable, IntoElement, Label, Sizable, Window,
@@ -133,17 +133,17 @@ impl RootView {
     fn current_data_root(&self, expected: &Path) -> bool {
         self.paths
             .as_ref()
-            .is_some_and(|active| active.path(DataPath::Root) == expected)
+            .is_some_and(|active| active.root() == expected)
     }
 
     fn apply_root_choice(
         view: axlauncher_ui::WeakEntity<Self>,
         cx: &mut axlauncher_ui::AsyncWindowContext,
-        paths: DataDir,
+        paths: DataRoot,
         outcome: Result<Option<PathBuf>, String>,
     ) {
         if let Err(error) = view.update_in(cx, |view, window, cx| {
-            view.finish_root_choice(paths.path(DataPath::Root), outcome, window, cx)
+            view.finish_root_choice(paths.root(), outcome, window, cx)
         }) {
             tracing::debug!(%error, "Could not apply the Minecraft root picker result");
         }

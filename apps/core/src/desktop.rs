@@ -10,6 +10,12 @@ pub mod accounts;
 #[path = "bootstrap.rs"]
 pub mod bootstrap;
 pub mod content_catalog;
+#[path = "desktop_data.rs"]
+pub mod data;
+#[path = "desktop_discovery.rs"]
+pub mod discovery;
+#[path = "desktop/instance_settings/directory.rs"]
+pub mod instance_queries;
 pub use content_catalog::desktop_service as curseforge;
 #[path = "downloads/center.rs"]
 mod download_center;
@@ -26,6 +32,10 @@ pub mod events;
 pub mod installation;
 #[path = "desktop/instance_model/model.rs"]
 pub mod instance_model;
+#[path = "desktop/instance_settings/tree_commands.rs"]
+mod instance_pipeline;
+#[path = "desktop/instance_settings/selection.rs"]
+mod instance_selection;
 pub mod instance_settings;
 pub mod instances;
 pub mod java;

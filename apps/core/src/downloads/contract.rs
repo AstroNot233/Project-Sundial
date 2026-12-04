@@ -17,6 +17,10 @@ pub use super::download_transfer::StageDownloader;
 pub use axlauncher_worker::Cancellation;
 pub use axlauncher_worker::downloads::stats;
 
+pub fn debug_directory(data: &super::data::DataRoot) -> axlauncher_storage::DataDir {
+    data.0.clone()
+}
+
 pub(super) fn minecraft(
     data: &axlauncher_storage::DataDir,
     options: &DownloadOptions,

@@ -11,6 +11,10 @@ mod finalize;
 mod roots;
 
 pub use super::downloads::DownloadOptions;
+pub use axlauncher_domain::{
+    memory::{MaximumHeap, MemoryAllocation},
+    normalize_game_language,
+};
 pub use axlauncher_state::{
     DownloadSource, LauncherLanguage, MinecraftRoot, SETTINGS_SCHEMA_VERSION, SourcePreference,
     ThemeChoice,

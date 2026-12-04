@@ -1,5 +1,10 @@
+use axlauncher_core::desktop::{
+    events::DesktopLifecycle,
+    instance_model::{InstanceDirectorySnapshot, InstanceRoot, discover_root},
+    instance_queries::{DirectoryCheck, check_directories},
+};
 use axlauncher_core::state::profile::{self, Game};
-use axlauncher_core::storage::{DataPath, Directory};
+use axlauncher_core::storage::{DataDir, DataPath, Directory};
 
 use super::*;
 
@@ -24,17 +29,20 @@ fn completion_refreshes_the_list_after_reselecting_the_default_root() {
     let mut state = InstancesState::new(crate::scan_instances(Some(&current), None));
     profile::mark_installed(&installed, "1.21.11").unwrap();
 
-    assert!(state.refresh_installed(Some(&current), &worker, &installed));
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let before = discover_root(&current, &InstanceRoot::Workspace);
+    state.replace_root(&InstanceRoot::Workspace, before);
+    let check = DirectoryCheck::new(vec![(
+        InstanceRoot::Workspace,
+        InstanceDirectorySnapshot::default(),
+    )]);
+    let updates =
+        futures::executor::block_on(check_directories(&lifecycle.events(), worker.into(), check))
+            .unwrap();
+    let update = updates.into_iter().next().unwrap();
+    state.replace_root(&InstanceRoot::Workspace, update.into_discovery());
     assert_eq!(
-        state
-            .find(&installed)
-            .unwrap()
-            .profile()
-            .unwrap()
-            .game()
-            .unwrap()
-            .version_id
-            .as_deref(),
+        state.find(&installed).unwrap().game().unwrap().version(),
         Some("1.21.11")
     );
 }
@@ -57,7 +65,21 @@ fn completion_leaves_another_instance_directory_untouched() {
     )
     .unwrap();
 
-    assert!(!state.refresh_installed(Some(&current), &worker, &installed));
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let check = DirectoryCheck::new(vec![(
+        InstanceRoot::Workspace,
+        InstanceDirectorySnapshot::default(),
+    )]);
+    let updates = futures::executor::block_on(check_directories(
+        &lifecycle.events(),
+        current.into(),
+        check,
+    ))
+    .unwrap();
+    state.replace_root(
+        &InstanceRoot::Workspace,
+        updates.into_iter().next().unwrap().into_discovery(),
+    );
     assert!(state.find(&installed).is_none());
     assert_eq!(state.selected().unwrap().location().directory(), selected);
 }
