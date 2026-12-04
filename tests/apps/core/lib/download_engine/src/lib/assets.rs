@@ -191,3 +191,105 @@ fn cancelling_an_asset_releases_its_request_without_replacing_the_file() {
         assert_eq!(std::fs::read(path).unwrap(), b"old");
     });
 }
+
+const ABC_SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+
+/// Holds the first `stalls` responses for `delay` and answers the rest at once.
+struct StallingNetwork {
+    stalls: usize,
+    delay: std::time::Duration,
+    started: Cell<usize>,
+}
+
+impl StallingNetwork {
+    fn new(stalls: usize, delay: std::time::Duration) -> Self {
+        Self {
+            stalls,
+            delay,
+            started: Cell::new(0),
+        }
+    }
+}
+
+impl Network for StallingNetwork {
+    async fn fetch(&self, _: &str) -> Result<Vec<u8>, FetchError> {
+        panic!("assets use file transfers")
+    }
+
+    async fn open_download(
+        &self,
+        _: &str,
+        _: DownloadProtocol,
+        _: Option<RangeRequest<'_>>,
+    ) -> Result<DownloadResponse<impl DownloadBody>, FetchError> {
+        let index = self.started.get();
+        self.started.set(index + 1);
+        if index < self.stalls {
+            tokio::time::sleep(self.delay).await;
+        }
+        Ok(whole(Bytes::from_static(b"abc"), false))
+    }
+}
+
+const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
+
+#[test]
+fn a_stalled_asset_request_is_hedged_and_the_backup_wins() {
+    paused(async {
+        let root = test_tempfile::tempdir().unwrap();
+        let path = root.path().join("asset");
+        let network = StallingNetwork::new(1, HOUR);
+        let started = tokio::time::Instant::now();
+
+        DownloadEngine::default()
+            .download(&network, asset(&path, 3, ABC_SHA1))
+            .await
+            .unwrap();
+
+        assert_eq!(network.started.get(), 2);
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+    });
+}
+
+#[test]
+fn stalled_asset_attempts_time_out_and_the_source_retries() {
+    paused(async {
+        let root = test_tempfile::tempdir().unwrap();
+        let path = root.path().join("asset");
+        let network = StallingNetwork::new(2, HOUR);
+        let started = tokio::time::Instant::now();
+
+        DownloadEngine::default()
+            .download(&network, asset(&path, 3, ABC_SHA1))
+            .await
+            .unwrap();
+
+        assert_eq!(network.started.get(), 3);
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+    });
+}
+
+#[test]
+fn a_speed_cap_waits_for_a_slow_asset_without_duplicates() {
+    paused(async {
+        let root = test_tempfile::tempdir().unwrap();
+        let path = root.path().join("asset");
+        let slow = std::time::Duration::from_secs(20);
+        let network = StallingNetwork::new(1, slow);
+        let engine = DownloadEngine::new(DownloadPolicy {
+            bytes_per_second: std::num::NonZeroU64::new(1 << 30),
+            ..DownloadPolicy::default()
+        });
+        let started = tokio::time::Instant::now();
+
+        engine
+            .download(&network, asset(&path, 3, ABC_SHA1))
+            .await
+            .unwrap();
+
+        assert_eq!(network.started.get(), 1);
+        assert!(started.elapsed() >= slow);
+    });
+}

@@ -47,6 +47,11 @@ impl Quota {
         Lease(self.clone())
     }
 
+    /// Takes a free slot without waiting behind queued callers.
+    pub(crate) fn try_lease(&self) -> Option<Lease> {
+        self.try_acquire().then(|| Lease(self.clone()))
+    }
+
     fn try_acquire(&self) -> bool {
         let mut usage = self.0.usage.lock().expect("connection quota lock");
         if usage.active >= usage.limit {
@@ -115,6 +120,11 @@ impl Bandwidth {
             bucket.updated = Instant::now();
             self.changed.send_replace(());
         }
+    }
+
+    /// Whether a shared cap currently slows transfers down.
+    pub(crate) fn is_limited(&self) -> bool {
+        self.bucket.lock().expect("bandwidth lock").rate.is_some()
     }
 
     pub(crate) async fn acquire(&self, count: usize) {

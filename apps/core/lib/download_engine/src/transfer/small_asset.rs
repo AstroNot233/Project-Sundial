@@ -2,18 +2,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Verifies a bounded Minecraft asset in memory before staging it on disk.
+//!
+//! An admitted asset request that stalls gets a second request on another
+//! connection, and either attempt gives up after a short deadline. Neither
+//! applies under a shared speed cap, where a slow transfer is expected.
 
 use std::io::Write;
 use std::path::Path;
+use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use axlauncher_download_spi::{DownloadJob, DownloadMode};
-use axlauncher_network_spi::{DownloadBody, Network};
+use axlauncher_network_spi::{DownloadBody, FetchError, Network};
 use axlauncher_storage::AtomicFile;
+use futures::future::{Either, select};
 
-use super::{Transfer, TransferError};
+use super::{Admission, Transfer, TransferError};
 use crate::blocking::blocking;
 use crate::resources::BUFFER_BYTES;
+
+/// Most assets finish well under a second; a request this late has likely stalled.
+const HEDGE_DELAY: Duration = Duration::from_secs(2);
+/// The time an admitted attempt may take, excluding its wait for connection capacity.
+const ATTEMPT_DEADLINE: Duration = Duration::from_secs(8);
 
 pub(crate) struct SmallAsset<'a> {
     destination: &'a Path,
@@ -51,9 +63,70 @@ impl<Net: Network> Transfer<'_, Net> {
         asset: SmallAsset<'_>,
         received: &AtomicU64,
     ) -> Result<AtomicFile, TransferError> {
-        let mut connection = self
-            .open(None, self.attempts.request_count() != 0, None)
-            .await?;
+        let admission = self.admit(self.attempts.request_count() != 0, None).await?;
+        // The buffer covers whichever attempt delivers the bytes.
+        let buffer = self.resources.buffers.acquire().await;
+        let bytes = if self.hedges_allowed() {
+            self.hedged_asset(admission, &asset, received).await?
+        } else {
+            self.receive_asset(admission, &asset, received).await?
+        };
+        received.store(bytes.len() as u64, Ordering::Relaxed);
+        let destination = asset.destination.to_owned();
+        blocking(move || {
+            let _buffer = buffer;
+            let mut staging = AtomicFile::new(&destination)?;
+            staging.file().write_all(&bytes)?;
+            Ok(staging)
+        })
+        .await
+        .map_err(TransferError::Disk)
+    }
+
+    /// Timers need a Tokio runtime; a successful transfer also runs without one.
+    fn hedges_allowed(&self) -> bool {
+        !self.resources.bandwidth.is_limited() && tokio::runtime::Handle::try_current().is_ok()
+    }
+
+    async fn hedged_asset(
+        &self,
+        admission: Admission<'_>,
+        asset: &SmallAsset<'_>,
+        received: &AtomicU64,
+    ) -> Result<Vec<u8>, TransferError> {
+        let mut primary = pin!(within_deadline(
+            self.receive_asset(admission, asset, received)
+        ));
+        tokio::select! {
+            biased;
+            result = &mut primary => return result,
+            () = tokio::time::sleep(HEDGE_DELAY) => {}
+        }
+        let Some(_hedge) = self.resources.hedges.try_lease() else {
+            return primary.await;
+        };
+        let backup = pin!(self.backup_asset(asset));
+        match select(primary, backup).await {
+            Either::Left((Ok(bytes), _)) | Either::Right((Ok(bytes), _)) => Ok(bytes),
+            Either::Left((Err(error), backup)) => backup.await.or(Err(error)),
+            Either::Right((Err(_), primary)) => primary.await,
+        }
+    }
+
+    /// A duplicate request that does not report progress or use a recovery.
+    async fn backup_asset(&self, asset: &SmallAsset<'_>) -> Result<Vec<u8>, TransferError> {
+        let admission = self.admit(false, None).await?;
+        let _buffer = self.resources.buffers.acquire().await;
+        within_deadline(self.receive_asset(admission, asset, &AtomicU64::default())).await
+    }
+
+    async fn receive_asset(
+        &self,
+        admission: Admission<'_>,
+        asset: &SmallAsset<'_>,
+        received: &AtomicU64,
+    ) -> Result<Vec<u8>, TransferError> {
+        let mut connection = self.dispatch(admission, None).await?;
         if connection.response.range.is_some() {
             return Err(TransferError::Invalid(
                 "unsolicited partial download".into(),
@@ -65,20 +138,8 @@ impl<Net: Network> Transfer<'_, Net> {
                 .length
                 .is_none_or(|length| length == asset.size as u64),
         )?;
-        let buffer = self.resources.buffers.acquire().await;
-        let bytes = self
-            .read_asset(&mut connection.response.body, &asset, received)
-            .await?;
-        drop(connection);
-        let destination = asset.destination.to_owned();
-        blocking(move || {
-            let _buffer = buffer;
-            let mut staging = AtomicFile::new(&destination)?;
-            staging.file().write_all(&bytes)?;
-            Ok(staging)
-        })
-        .await
-        .map_err(TransferError::Disk)
+        self.read_asset(&mut connection.response.body, asset, received)
+            .await
     }
 
     async fn read_asset(
@@ -103,4 +164,16 @@ impl<Net: Network> Transfer<'_, Net> {
         }
         Ok(bytes)
     }
+}
+
+async fn within_deadline(
+    attempt: impl Future<Output = Result<Vec<u8>, TransferError>>,
+) -> Result<Vec<u8>, TransferError> {
+    tokio::time::timeout(ATTEMPT_DEADLINE, attempt)
+        .await
+        .unwrap_or_else(|_| {
+            Err(TransferError::Body(FetchError::Retryable(
+                "asset transfer timed out".into(),
+            )))
+        })
 }

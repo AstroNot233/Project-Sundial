@@ -27,9 +27,13 @@ mod small_asset;
 pub(crate) use segment::{CopyResult, SegmentActivity};
 pub(crate) use small_asset::SmallAsset;
 
+/// Duplicate small-asset requests that may run at once across all files.
+const HEDGE_LIMIT: usize = 32;
+
 pub(crate) struct TransferResources {
     connections: Connections,
     asset_requests: Quota,
+    hedges: Quota,
     buffers: Quota,
     bandwidth: Bandwidth,
     bytes_received: AtomicU64,
@@ -48,6 +52,7 @@ impl TransferResources {
             asset_requests: Quota::new(
                 NonZeroUsize::new(DEFAULT_CONCURRENCY).unwrap_or(NonZeroUsize::MIN),
             ),
+            hedges: Quota::new(NonZeroUsize::new(HEDGE_LIMIT).unwrap_or(NonZeroUsize::MIN)),
             buffers: Quota::new(NonZeroUsize::new(slots).unwrap()),
             bandwidth: Bandwidth::new(rate),
             bytes_received: AtomicU64::new(0),
@@ -164,6 +169,11 @@ impl fmt::Display for TransferError {
 pub(crate) struct Connection<'a, Body> {
     pub(crate) response: DownloadResponse<Body>,
     // Closes the response body before admitting another request.
+    _admission: Admission<'a>,
+}
+
+/// The connection capacity one request holds from dispatch until its body closes.
+pub(crate) struct Admission<'a> {
     _host: Lease,
     _global: ConnectionLease<'a>,
     _asset: Option<Lease>,
@@ -208,6 +218,16 @@ impl<Net: Network> Transfer<'_, Net> {
         recovery: bool,
         activity: Option<&SegmentActivity>,
     ) -> Result<Connection<'_, impl DownloadBody>, TransferError> {
+        let admission = self.admit(recovery, activity).await?;
+        self.dispatch(admission, range).await
+    }
+
+    /// Waits for every quota the request needs and charges its retry budget.
+    pub(crate) async fn admit(
+        &self,
+        recovery: bool,
+        activity: Option<&SegmentActivity>,
+    ) -> Result<Admission<'_>, TransferError> {
         self.check_cooldown()?;
         let share = match self.share {
             Some(share) => Some(share.acquire().await),
@@ -228,6 +248,19 @@ impl<Net: Network> Transfer<'_, Net> {
         if let Some(activity) = activity {
             activity.mark_dispatched();
         }
+        Ok(Admission {
+            _host: host,
+            _global: global,
+            _asset: asset,
+            _share: share,
+        })
+    }
+
+    pub(crate) async fn dispatch<'s>(
+        &'s self,
+        admission: Admission<'s>,
+        range: Option<RangeRequest<'_>>,
+    ) -> Result<Connection<'s, impl DownloadBody>, TransferError> {
         let response = self
             .network
             .open_download(self.source, self.protocol, range)
@@ -240,10 +273,7 @@ impl<Net: Network> Transfer<'_, Net> {
             })?;
         Ok(Connection {
             response,
-            _host: host,
-            _global: global,
-            _asset: asset,
-            _share: share,
+            _admission: admission,
         })
     }
 

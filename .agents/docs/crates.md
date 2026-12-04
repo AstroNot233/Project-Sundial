@@ -85,7 +85,11 @@ request. Their request quota caps them at 256 concurrent transfers within the
 shared host and global quotas. The asset queue keeps more jobs ready so retries
 can wait without occupying a request slot. Objects up to 64 KiB with a known
 length and one SHA-1 use the shared buffer budget, verify before staging, and
-promote atomically. Larger objects stream through the same whole-file path.
+promote atomically. Without a speed cap, such an object that has not arrived
+two seconds after admission gets one duplicate request, within a global limit
+of 32, and the first verified copy wins. Each admitted attempt fails as
+retryable after eight seconds. Larger objects stream through the same
+whole-file path.
 Negotiated and HTTP/2 file transfers rotate across eight independent connection
 pools. Each pool lets one request per origin establish its connection before
 the rest of a burst, uses 16 MiB connection and 4 MiB stream windows, and closes
