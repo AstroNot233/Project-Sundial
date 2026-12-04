@@ -23,6 +23,9 @@ const MAX_DNS_MESSAGE: usize = u16::MAX as usize;
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(4);
 const DOH_TIMEOUT: Duration = Duration::from_secs(10);
 const PARALLEL_UPSTREAMS: usize = 2;
+// CDN answers can carry TTLs of a few seconds. Browsers keep host entries for
+// about a minute, which avoids a lookup per new connection during a transfer burst.
+const MIN_CACHE_TTL: Duration = Duration::from_secs(60);
 
 /// An encrypted resolver and its optional bootstrap address.
 #[derive(Debug, Clone)]
@@ -64,7 +67,11 @@ struct Resolver {
     upstreams: Vec<Upstream>,
     system_suffixes: Vec<String>,
     cache: Mutex<HashMap<String, CachedAddresses>>,
+    lookups: Mutex<HashMap<String, Arc<Flight>>>,
 }
+
+/// One DoH lookup shared by every caller that asks for the same name meanwhile.
+type Flight = tokio::sync::OnceCell<Option<Answer>>;
 
 struct Upstream {
     client: Client,
@@ -93,6 +100,7 @@ impl DohResolver {
             upstreams,
             system_suffixes,
             cache: Mutex::default(),
+            lookups: Mutex::default(),
         })))
     }
 }
@@ -120,17 +128,57 @@ impl Resolver {
         let Ok(query_name) = Name::from_ascii(format!("{host}.")) else {
             return system_addresses(name).await;
         };
-        if let Some(answer) = self.doh_addresses(&query_name).await {
-            self.cache.lock().expect("DNS cache lock").insert(
-                host,
-                CachedAddresses {
-                    addresses: answer.addresses.clone(),
-                    expires: now + Duration::from_secs(u64::from(answer.ttl)),
-                },
-            );
+        let lookup = || self.doh_addresses(&query_name);
+        if let Some(answer) = self.shared_lookup(&host, lookup).await {
             return Ok(answer.addresses);
         }
         system_addresses(name).await
+    }
+
+    /// Joins a lookup in flight for the host or starts one and caches its answer.
+    async fn shared_lookup<Lookup: Future<Output = Option<Answer>>>(
+        &self,
+        host: &str,
+        lookup: impl FnOnce() -> Lookup,
+    ) -> Option<Answer> {
+        let flight = Arc::clone(
+            self.lookups
+                .lock()
+                .expect("DNS lookup lock")
+                .entry(host.to_owned())
+                .or_default(),
+        );
+        // A cancelled initializer hands the lookup to the next waiter.
+        let answer = flight.get_or_init(lookup).await.clone();
+        if self.finish(host, &flight)
+            && let Some(answer) = &answer
+        {
+            self.remember(host, answer);
+        }
+        answer
+    }
+
+    /// Retires a completed lookup once; later callers read the cache instead.
+    fn finish(&self, host: &str, flight: &Arc<Flight>) -> bool {
+        let mut lookups = self.lookups.lock().expect("DNS lookup lock");
+        let current = lookups
+            .get(host)
+            .is_some_and(|current| Arc::ptr_eq(current, flight));
+        if current {
+            lookups.remove(host);
+        }
+        current
+    }
+
+    fn remember(&self, host: &str, answer: &Answer) {
+        let ttl = Duration::from_secs(u64::from(answer.ttl)).max(MIN_CACHE_TTL);
+        self.cache.lock().expect("DNS cache lock").insert(
+            host.to_owned(),
+            CachedAddresses {
+                addresses: answer.addresses.clone(),
+                expires: Instant::now() + ttl,
+            },
+        );
     }
 
     async fn doh_addresses(&self, name: &Name) -> Option<Answer> {
@@ -189,6 +237,7 @@ async fn system_addresses(host: &str) -> io::Result<Vec<SocketAddr>> {
     Ok(tokio::net::lookup_host((host, 0)).await?.collect())
 }
 
+#[derive(Clone)]
 struct Answer {
     addresses: Vec<SocketAddr>,
     ttl: u32,
