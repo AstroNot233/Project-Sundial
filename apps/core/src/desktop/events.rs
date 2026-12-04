@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use self::content::{ContentTasks, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
 use self::pipeline::command_pipeline;
+use super::downloads::DownloadCenter;
 
 pub mod content;
 mod lifecycle;
@@ -48,6 +49,8 @@ pub use workers::WorkerEvent;
 #[derive(Clone)]
 pub struct DesktopEvents {
     bus: EventBus,
+    downloads: DownloadCenter,
+    network_root: Arc<Mutex<Option<EventScope>>>,
     runtime: Handle,
     roots: Arc<Mutex<HashMap<EventRoot, Arc<RootEvents>>>>,
     content: Arc<ContentTasks>,
@@ -123,6 +126,8 @@ impl DesktopEvents {
     ) -> Self {
         Self {
             commands: BackendScheduler::new(runtime.clone(), Limits::default()),
+            downloads: DownloadCenter::new(bus.clone(), runtime),
+            network_root: Arc::default(),
             bus,
             runtime: runtime.clone(),
             roots: Arc::default(),
@@ -163,8 +168,12 @@ impl DesktopEvents {
         drop(self.runtime.spawn(task));
     }
 
-    fn content_context(&self) -> (EventBus, Arc<ContentTasks>) {
-        (self.bus.clone(), Arc::clone(&self.content))
+    fn content_context(&self) -> (EventBus, Arc<ContentTasks>, DownloadCenter) {
+        (
+            self.bus.clone(),
+            Arc::clone(&self.content),
+            self.download_center(),
+        )
     }
 
     pub(in crate::desktop) fn close_commands(&self) {
@@ -173,6 +182,51 @@ impl DesktopEvents {
 
     pub(in crate::desktop) async fn drain_commands(&self) {
         self.commands.drained().await;
+    }
+
+    pub fn download_center(&self) -> DownloadCenter {
+        self.downloads.clone()
+    }
+
+    pub(super) fn activate_network_settings(
+        &self,
+        root: &RootEvents,
+        version: Option<NonZeroU64>,
+        apply: impl FnOnce(),
+    ) -> bool {
+        let mut active = self
+            .network_root
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if version < root.state_version() {
+            return false;
+        }
+        apply();
+        *active = Some(root.scope().event_scope());
+        true
+    }
+
+    pub(super) fn apply_network_commit(&self, scope: EventScope, apply: impl FnOnce()) {
+        let active = self
+            .network_root
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.is_none_or(|active| active == scope) {
+            apply();
+        }
+    }
+
+    pub(super) fn begin_download(
+        &self,
+        kind: super::downloads::DownloadTaskKind,
+        label: &str,
+        stages: &[super::downloads::StageKind],
+    ) -> Result<super::downloads::TaskOwner, super::downloads::DownloadsClosed> {
+        self.downloads.begin(kind, label, stages)
+    }
+
+    fn close_downloads(&self) {
+        self.downloads.close();
     }
 
     fn close_content(&self) {

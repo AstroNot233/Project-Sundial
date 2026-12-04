@@ -242,6 +242,7 @@ pub enum Method {
 #[derive(Serialize, Deserialize)]
 pub struct Command {
     roots: crate::path::DataRoots,
+    dns: axlauncher_network::DnsResolution,
     action: Action,
 }
 
@@ -249,12 +250,19 @@ impl Command {
     pub fn new(data: &axlauncher_storage::DataDir, action: Action) -> Self {
         Self {
             roots: crate::path::DataRoots::capture(data),
+            dns: crate::dns_resolution(),
             action,
         }
     }
 
-    pub fn into_parts(self) -> std::io::Result<(axlauncher_storage::DataDir, Action)> {
-        Ok((self.roots.rebuild()?, self.action))
+    pub fn into_parts(
+        self,
+    ) -> std::io::Result<(
+        axlauncher_storage::DataDir,
+        axlauncher_network::DnsResolution,
+        Action,
+    )> {
+        Ok((self.roots.rebuild()?, self.dns, self.action))
     }
 }
 

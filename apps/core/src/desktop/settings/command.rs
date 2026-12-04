@@ -3,7 +3,7 @@
 
 //! The settings command, its one module handler and its staged change list.
 
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU16, NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::time::Duration;
 use uuid::Uuid;
@@ -123,9 +123,13 @@ pub enum SettingsChangeView {
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
-    DownloadConcurrency(NonZeroU32),
+    DownloadLimits {
+        connections: NonZeroU32,
+        bytes_per_second: Option<NonZeroU64>,
+    },
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
+    Doh(bool),
     GlobalHeap(MemoryAllocation),
     Environment {
         theme: Option<ThemeChoice>,
@@ -142,9 +146,13 @@ pub enum SettingsRequest {
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
-    DownloadConcurrency(NonZeroU32),
+    DownloadLimits {
+        connections: NonZeroU32,
+        bytes_per_second: Option<NonZeroU64>,
+    },
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
+    Doh(bool),
     Environment {
         theme: Option<ThemeChoice>,
         default_game_language: Option<String>,
@@ -290,10 +298,10 @@ fn prepare(request: &SettingsRequest) -> Result<PreparedSettings, SettingsComman
                 SettingsChange::DefaultGameLanguage(language),
             ))
         }
-        SettingsRequest::DownloadConcurrency(maximum) => Ok(single(
-            SettingsChangeView::DownloadConcurrency(*maximum),
-            SettingsChange::DownloadConcurrency(maximum.get()),
-        )),
+        SettingsRequest::DownloadLimits {
+            connections,
+            bytes_per_second,
+        } => Ok(download_limits(*connections, *bytes_per_second)),
         SettingsRequest::DownloadSource(source, preference) => Ok(single(
             SettingsChangeView::DownloadSource(*source, *preference),
             SettingsChange::DownloadSource(*source, *preference),
@@ -301,6 +309,10 @@ fn prepare(request: &SettingsRequest) -> Result<PreparedSettings, SettingsComman
         SettingsRequest::FallenProxy(enabled) => Ok(single(
             SettingsChangeView::FallenProxy(*enabled),
             SettingsChange::FallenProxy(*enabled),
+        )),
+        SettingsRequest::Doh(enabled) => Ok(single(
+            SettingsChangeView::Doh(*enabled),
+            SettingsChange::Doh(*enabled),
         )),
         SettingsRequest::Environment {
             theme,
@@ -313,6 +325,22 @@ fn root(view: SettingsChangeView, change: super::roots::RootChange) -> PreparedS
     PreparedSettings {
         view,
         mutation: SettingsMutation::Roots(change),
+    }
+}
+
+fn download_limits(
+    connections: NonZeroU32,
+    bytes_per_second: Option<NonZeroU64>,
+) -> PreparedSettings {
+    PreparedSettings {
+        view: SettingsChangeView::DownloadLimits {
+            connections,
+            bytes_per_second,
+        },
+        mutation: SettingsMutation::Changes(vec![
+            SettingsChange::DownloadConnections(connections),
+            SettingsChange::DownloadSpeedLimit(bytes_per_second),
+        ]),
     }
 }
 

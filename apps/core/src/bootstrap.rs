@@ -164,6 +164,11 @@ impl LoadedDataRoot {
     pub fn state_version(&self) -> Option<NonZeroU64> {
         self.state_version
     }
+
+    /// Applies transfer settings when the caller accepts this root's snapshot.
+    pub fn activate_network_settings(&self, events: &DesktopEvents) -> bool {
+        activate_network_settings(events, &self.state, self.state_version)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -289,6 +294,8 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
             }
         }
     };
+    let events = lifecycle.events();
+    activate_network_settings(&events, &state, None);
     let instances = discover_roots(
         state.paths.as_ref().map(|data| &data.0),
         SettingsSnapshot::instance_roots(state.settings.as_ref()),
@@ -308,7 +315,6 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
     lifecycle.observe(Stage::Identity, account);
     lifecycle.observe(Stage::Accounts, account);
     lifecycle.observe(Stage::ContentProviders, StageStatus::Deferred);
-    let events = lifecycle.events();
     let settings = state
         .paths
         .clone()
@@ -321,6 +327,21 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
         settings,
         modpacks,
     }
+}
+
+fn activate_network_settings(
+    events: &DesktopEvents,
+    state: &StartupState,
+    version: Option<NonZeroU64>,
+) -> bool {
+    let Some(paths) = &state.paths else {
+        SettingsSnapshot::apply_network_settings(None);
+        return true;
+    };
+    let root = events.root_events(paths.root());
+    events.activate_network_settings(&root, version, || {
+        SettingsSnapshot::apply_network_settings(state.settings.as_ref());
+    })
 }
 
 fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {

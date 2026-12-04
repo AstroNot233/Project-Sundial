@@ -3,6 +3,7 @@
 
 //! Install and launch actions for profiles shown in the panel.
 
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use std::path::Path;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
@@ -10,7 +11,6 @@ use axlauncher_core::desktop::{
     installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal},
     instance_model::Instance,
     launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
-    settings::DownloadOptions,
 };
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 
@@ -107,7 +107,7 @@ impl RootView {
         let game_root = destination.tree(&paths).to_path_buf();
         let key = target.key();
         let observation = self.observe_installation(&directory, &game_root, &key);
-        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
         let job = match installations::start(paths, destination, target, options, observation, cx) {
             Ok(job) => job,
             Err(error) => {
@@ -302,7 +302,6 @@ impl RootView {
             .entry(root.to_path_buf())
             .or_default()
             .insert(version.to_owned(), installation);
-        self.update_download_activity(cx);
         cx.notify();
     }
 
@@ -345,7 +344,7 @@ impl RootView {
         }
         let player = self.accounts.read(cx).player(cx);
         self.set_launch(directory, job.version_id(), Launch::Starting, cx);
-        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
         let version = job.version_id().to_owned();
         let launch = match launches::start(
             job,

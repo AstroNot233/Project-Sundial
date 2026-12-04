@@ -53,7 +53,7 @@ async fn acquire(
                 sha1: installer.sha1.as_deref(),
                 sha1_alternatives: &[],
                 size: None,
-                batch: false,
+                mode: axlauncher_download_spi::DownloadMode::Standalone,
             },
             None,
         )

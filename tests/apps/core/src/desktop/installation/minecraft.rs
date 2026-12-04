@@ -9,6 +9,7 @@ use super::*;
 use crate::desktop::events::DesktopLifecycle;
 use crate::desktop::instance_model::{InstanceRoot, discover_root};
 use crate::desktop::modpacks::ModpackProgressEvent;
+use crate::desktop::settings::SettingsSnapshot;
 use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};
 use axlauncher_event::{EventEnvelope, EventOrigin, EventScope};
 
@@ -74,6 +75,42 @@ fn native_pack_publication_takes_the_root_install_lock_again() {
 }
 
 #[test]
+fn native_install_rejection_delivers_the_reserved_terminal() {
+    use crate::desktop::events::UiDelivery;
+    use std::{sync::mpsc, time::Duration};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
+    let root = register_root(&data, temp.path());
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let request = InstallRequest::new(
+        &data,
+        vanilla(),
+        SettingsSnapshot::download_options(None),
+        &events,
+    )
+    .unwrap();
+    let (send, receive) = mpsc::channel();
+    let _subscription = events
+        .subscribe_terminal::<InstallTerminal>(
+            request.terminal_id(),
+            "rejected-install",
+            move |event| match send.send(event.payload().outcome()) {
+                Ok(()) => UiDelivery::Delivered,
+                Err(_) => UiDelivery::Closed,
+            },
+        )
+        .unwrap();
+
+    assert!(request.install_minecraft(&root, "", drop).is_err());
+    assert_eq!(
+        receive.recv_timeout(Duration::from_secs(5)).unwrap(),
+        InstallOutcome::Failed,
+    );
+}
+
+#[test]
 fn native_repair_reserves_the_version_and_shared_working_directory() {
     use axlauncher_minecraft_instances::{FolderEdits, SettingChange};
 
@@ -96,7 +133,7 @@ fn native_repair_reserves_the_version_and_shared_working_directory() {
     let request = InstallRequest::new(
         &data,
         InstallTarget::for_instance(&instance).unwrap(),
-        DownloadOptions::from_snapshot(None),
+        SettingsSnapshot::download_options(None),
         &lifecycle.events(),
     )
     .unwrap();

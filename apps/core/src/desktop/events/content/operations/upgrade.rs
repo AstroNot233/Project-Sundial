@@ -9,19 +9,19 @@ use axlauncher_instance_content::{enabled_projects, operations::PublishedVersion
 use axlauncher_storage::DataDir;
 use futures::{StreamExt, stream};
 
+use super::super::replacement::{Installed, StagedReplacement, fetch_versions, stage_download};
+use super::download_task::start_publish;
 use crate::desktop::content::{
     ContentEntry, ContentError, ProjectRef, SwitchOutcome, UpdateState, UpgradeItem, UpgradeReport,
     VersionRef, adapters::on_remote,
 };
-use crate::desktop::downloads::for_pack;
+use crate::desktop::downloads::{DownloadTaskKind, StageKind, TaskStages};
 
+use super::super::ContentSelection;
 use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, ContentSelection, DesktopContent,
-    OperationError, OperationOutcome, operation_error,
-    replacement::{Installed, StagedReplacement, fetch_versions, stage_download},
+    ContentInstance, ContentOperation, ContentOperationKind, DesktopContent, OperationError,
+    OperationOutcome, operation_error,
 };
-
-const DOWNLOAD_CONCURRENCY: usize = 4;
 
 impl DesktopContent {
     pub fn upgrade(
@@ -29,10 +29,11 @@ impl DesktopContent {
         instance: &ContentInstance,
         items: Vec<ContentSelection>,
     ) -> Result<ContentOperation<UpgradeReport>, OperationError> {
-        self.operate(
+        self.operate_download(
             instance,
             ContentOperationKind::Upgrade,
-            move |content, instance| content.run_upgrade(instance, items),
+            DownloadTaskKind::ContentUpgrade,
+            move |content, instance, stages| content.run_upgrade(instance, items, stages),
         )
     }
 
@@ -40,13 +41,25 @@ impl DesktopContent {
         self,
         instance: ContentInstance,
         items: Vec<ContentSelection>,
+        stages: TaskStages,
     ) -> Result<(UpgradeReport, OperationOutcome), OperationError> {
-        let listed = self.list(&instance).await.map_err(operation_error)?;
+        let cancel = stages.cancellation();
+        let listed = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(OperationError::Cancelled),
+            result = self.list(&instance) => result.map_err(operation_error)?,
+        };
+        let remote = stages.clone();
         let data = self.data.clone();
         let remote_instance = instance.clone();
-        let staged = on_remote(move || prepare(data, remote_instance, items, listed.entries))
-            .await
-            .map_err(operation_error)?;
+        let staged = on_remote(move || async move {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Ok(None),
+                result = prepare(data, remote_instance, items, listed.entries, remote) => result.map(Some),
+            }
+        }).await.map_err(operation_error)?.ok_or(OperationError::Cancelled)?;
+        start_publish(&stages)?;
         tokio::task::spawn_blocking(move || self.commit_upgrade(&instance, staged))
             .await
             .map_err(|_| OperationError::Runtime)
@@ -109,6 +122,7 @@ async fn prepare(
     instance: ContentInstance,
     items: Vec<ContentSelection>,
     entries: Vec<ContentEntry>,
+    stages: TaskStages,
 ) -> Result<Vec<StagedItem>, ContentError> {
     instance.target()?;
     let cache = instance.read_cache()?;
@@ -119,8 +133,11 @@ async fn prepare(
         .collect();
     let versions = fetch_versions(&data, &references).await;
     let enabled = enabled_projects(&entries);
-    let modern = for_pack(data.clone(), PackOrigins::Modrinth);
-    let forge = for_pack(data.clone(), PackOrigins::CurseForge);
+    let stage = stages.stage(StageKind::ContentFiles);
+    stage.start();
+    stage.set_expected(references.len(), 0);
+    let modern = stage.pack_downloader(&data, PackOrigins::Modrinth);
+    let forge = stage.pack_downloader(&data, PackOrigins::CurseForge);
     let _lease = modern.hold();
     Ok(stage_batch(
         &data,
@@ -189,7 +206,7 @@ async fn stage_batch(
         )
     });
     let mut staged = jobs
-        .buffer_unordered(DOWNLOAD_CONCURRENCY)
+        .buffer_unordered(axlauncher_download_spi::DEFAULT_CONCURRENCY)
         .collect::<Vec<_>>()
         .await;
     staged.sort_unstable_by_key(|(index, _)| *index);

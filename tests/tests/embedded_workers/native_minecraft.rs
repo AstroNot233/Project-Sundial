@@ -11,7 +11,7 @@ use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceRoot, discover_root},
     instance_settings::{EditCancellation, InstanceTarget},
     launching::{LaunchFailure, LaunchJob, Player},
-    settings::{DownloadOptions, SettingsRequest, SettingsSnapshot},
+    settings::{SettingsRequest, SettingsSnapshot},
 };
 use axlauncher_install::prepare::Progress;
 use axlauncher_launch::{Session, version};
@@ -42,7 +42,7 @@ fn native_minecraft_forge_install_and_repair() {
         axlauncher_core::desktop::java::add(&data, &PathBuf::from(java)).unwrap();
     }
     let game = Game::new(BASE).with_loader("forge", Some(BUILD.into()));
-    let options = DownloadOptions::from_snapshot(Some(&catalog));
+    let options = SettingsSnapshot::download_options(Some(&catalog));
     let install = InstallRequest::new(
         &data,
         InstallTarget::for_game(&game).unwrap(),

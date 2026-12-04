@@ -82,7 +82,7 @@ fn a_saved_offline_player_does_not_bypass_account_resolution() {
     };
     let session = on_worker(resolve_session(
         player,
-        DownloadOptions::from_snapshot(None),
+        SettingsSnapshot::download_options(None),
     ))
     .unwrap();
     assert!(
@@ -210,7 +210,7 @@ fn a_profile_without_game_files_needs_install_and_starts_nothing() {
     let failure = attempt
         .run(
             Player::Offline(Session::offline("Player")),
-            DownloadOptions::from_snapshot(None),
+            SettingsSnapshot::download_options(None),
         )
         .unwrap_err();
     assert!(!events.content_tasks().is_running(&directory));
@@ -263,7 +263,7 @@ fn cancelling_before_the_child_starts_keeps_one_canceled_terminal() {
         .with_cancellation(cancellation)
         .run(
             Player::Offline(Session::offline("Player")),
-            DownloadOptions::from_snapshot(None),
+            SettingsSnapshot::download_options(None),
         )
         .unwrap_err();
     assert!(matches!(failure, LaunchFailure::Canceled));

@@ -2,18 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::data::GameSelection;
-use axlauncher_core::desktop::settings::{MinecraftRoot, SettingsSnapshot};
-use axlauncher_core::desktop::{
-    installation::{InstallEvent, InstallRequest, InstallState, InstallTarget, InstallTerminal},
-    settings::DownloadOptions,
+use axlauncher_core::desktop::events::EventView;
+use axlauncher_core::desktop::installation::{
+    InstallEvent, InstallRequest, InstallState, InstallTarget, InstallTerminal,
 };
+use axlauncher_core::desktop::settings::{MinecraftRoot, SettingsSnapshot};
 use axlauncher_ui::{AppContext, AsyncApp, Context, Task, WeakEntity, Window};
 use tokio::sync::mpsc;
 
 use super::{super::RootView, ProfileCreation};
 use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_latest};
 use crate::i18n::tr;
-use axlauncher_core::desktop::events::EventView;
 
 impl ProfileCreation {
     pub(in crate::panel) fn configure_roots(
@@ -47,7 +46,7 @@ impl RootView {
             cx.notify();
             return;
         };
-        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
         let request = match InstallRequest::for_root(data, target, options, &self.events) {
             Ok(request) => request,
             Err(error) => {

@@ -13,7 +13,7 @@ use crate::desktop::{
     bootstrap::load_startup_with_events,
     installation::{InstallCancellation, InstallTarget, StagedMinecraftPack},
     instance_model::{InstanceRoot, discover_root},
-    modpacks::install::ProgressReporter,
+    modpacks::install::game::ProgressReporter,
     settings::SettingsRequest,
 };
 

@@ -4,9 +4,10 @@
 use axlauncher_content_index::Cache;
 use axlauncher_state::profile::ContentFileError;
 
+use super::super::ContentSelection;
 use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, ContentRemoval, ContentSelection,
-    DesktopContent, OperationError, OperationOutcome, RemovedContent,
+    ContentInstance, ContentOperation, ContentOperationKind, ContentRemoval, DesktopContent,
+    OperationError, OperationOutcome, RemovedContent,
 };
 
 #[derive(Debug, PartialEq, Eq)]

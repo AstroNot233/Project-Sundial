@@ -16,7 +16,7 @@ pub mod images;
 mod kind;
 mod modrinth;
 
-pub use download::VersionFile;
+pub use download::{CatalogDownloadError, VersionFile};
 pub use kind::ProjectKind;
 
 const PAGE_SIZE: u8 = 16;

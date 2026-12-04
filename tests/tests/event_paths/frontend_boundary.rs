@@ -7,7 +7,11 @@ use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::{ItemExternCrate, ItemUse, Macro, Path as RustPath, UseTree, visit::Visit};
 
 const CORE: &str = "axlauncher_core";
-const EXCEPTIONS: &[&str] = &["panel/download_debug.rs", "panel/download_debug/batch.rs"];
+const EXCEPTIONS: &[&str] = &[
+    "panel/downloads/diagnostics.rs",
+    "panel/downloads/diagnostics/batch.rs",
+    "panel/downloads/diagnostics/batch/run.rs",
+];
 
 #[derive(Default)]
 struct Boundary {

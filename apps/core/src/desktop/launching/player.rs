@@ -1,6 +1,7 @@
 use crate::desktop::accounts::{
     self, AccountKey, AccountRequestError, DesktopAccounts, SignInProxy,
 };
+use crate::desktop::downloads::untracked;
 use crate::launch_accounts;
 
 use super::{DownloadOptions, LaunchFailure, Player, Session};
@@ -36,7 +37,7 @@ async fn saved_session(
 ) -> Result<Session, String> {
     let identity = service.resolve(key, fallen_proxy.clone()).await?;
     let data = service.data_dir();
-    launch_accounts::prepare(identity, key.id(), &data, &options.downloader(&data))
+    launch_accounts::prepare(identity, key.id(), &data, &untracked(&data, &options))
         .await
         .map(|session| session.with_fallen_proxy(fallen_proxy))
 }

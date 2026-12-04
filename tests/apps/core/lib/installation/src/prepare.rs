@@ -358,3 +358,28 @@ fn a_complete_pass_reports_complete() {
 
     assert!(prepared.is_complete());
 }
+
+#[test]
+fn assets_start_with_the_largest_objects() {
+    let asset = |name: &str, size| MissingFile {
+        mode: DownloadMode::MinecraftAsset,
+        url: format!("https://example.com/{name}"),
+        path: PathBuf::from(name),
+        sha1: None,
+        sha1_alternatives: Vec::new(),
+        size,
+    };
+    let mut assets = vec![
+        asset("small", Some(10)),
+        asset("unknown", None),
+        asset("sound", Some(5_000_000)),
+    ];
+
+    largest_first(&mut assets);
+
+    let order: Vec<_> = assets
+        .iter()
+        .map(|asset| asset.path.to_str().unwrap())
+        .collect();
+    assert_eq!(order, ["sound", "small", "unknown"]);
+}

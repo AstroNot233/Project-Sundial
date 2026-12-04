@@ -18,6 +18,8 @@ pub enum Progress {
     Version,
     Loader,
     Java,
+    RuntimeFiles { processed: usize, total: usize },
+    Processors,
     CheckingFiles,
     Downloading { processed: usize, total: usize },
     Finishing,

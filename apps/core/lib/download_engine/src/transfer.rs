@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use axlauncher_download_spi::DEFAULT_CONCURRENCY;
 use axlauncher_network_spi::{
     ByteRange, DownloadBody, DownloadEtag, DownloadProtocol, DownloadRepresentation,
     DownloadResponse, FetchError, Network, RangeRequest, ResponseRange,
@@ -15,16 +16,24 @@ use axlauncher_network_spi::{
 use bytes::Bytes;
 use url::Origin;
 
+use crate::connections::{ConnectionLease, Connections, Lane};
 use crate::resources::{BUFFER_BYTES, Bandwidth, Lease, Quota};
 use crate::retry::{Attempts, Cooldowns, origin_throttle};
 use crate::stage::Stage;
 use crate::weighted::{FileShare, ShareLease};
 
 mod segment;
+mod small_asset;
 pub(crate) use segment::{CopyResult, SegmentActivity};
+pub(crate) use small_asset::SmallAsset;
+
+/// Duplicate small-asset requests that may run at once across all files.
+const HEDGE_LIMIT: usize = 32;
 
 pub(crate) struct TransferResources {
-    connections: Quota,
+    connections: Connections,
+    asset_requests: Quota,
+    hedges: Quota,
     buffers: Quota,
     bandwidth: Bandwidth,
     bytes_received: AtomicU64,
@@ -39,7 +48,11 @@ impl TransferResources {
     ) -> Self {
         let slots = (buffer_bytes.get() / BUFFER_BYTES).max(1);
         Self {
-            connections: Quota::new(connections),
+            connections: Connections::new(connections),
+            asset_requests: Quota::new(
+                NonZeroUsize::new(DEFAULT_CONCURRENCY).unwrap_or(NonZeroUsize::MIN),
+            ),
+            hedges: Quota::new(NonZeroUsize::new(HEDGE_LIMIT).unwrap_or(NonZeroUsize::MIN)),
             buffers: Quota::new(NonZeroUsize::new(slots).unwrap()),
             bandwidth: Bandwidth::new(rate),
             bytes_received: AtomicU64::new(0),
@@ -47,11 +60,8 @@ impl TransferResources {
         }
     }
 
-    pub(crate) fn active_connections(&self) -> usize {
-        self.connections.active()
-    }
-    pub(crate) fn connection_limit(&self) -> usize {
-        self.connections.limit()
+    pub(crate) fn connection_usage(&self) -> (usize, usize) {
+        self.connections.usage()
     }
     pub(crate) fn set_connection_limit(&self, limit: NonZeroUsize) {
         self.connections.set_limit(limit);
@@ -76,6 +86,8 @@ pub(crate) struct Transfer<'a, Net> {
     pub(crate) attempts: &'a Attempts,
     pub(crate) host: &'a Quota,
     pub(crate) share: Option<&'a FileShare<'a>>,
+    pub(crate) asset: bool,
+    pub(crate) lane: Lane,
 }
 
 #[derive(Debug)]
@@ -157,8 +169,14 @@ impl fmt::Display for TransferError {
 pub(crate) struct Connection<'a, Body> {
     pub(crate) response: DownloadResponse<Body>,
     // Closes the response body before admitting another request.
+    _admission: Admission<'a>,
+}
+
+/// The connection capacity one request holds from dispatch until its body closes.
+pub(crate) struct Admission<'a> {
     _host: Lease,
-    _global: Lease,
+    _global: ConnectionLease<'a>,
+    _asset: Option<Lease>,
     _share: Option<ShareLease<'a>>,
 }
 
@@ -200,21 +218,49 @@ impl<Net: Network> Transfer<'_, Net> {
         recovery: bool,
         activity: Option<&SegmentActivity>,
     ) -> Result<Connection<'_, impl DownloadBody>, TransferError> {
+        let admission = self.admit(recovery, activity).await?;
+        self.dispatch(admission, range).await
+    }
+
+    /// Waits for every quota the request needs and charges its retry budget.
+    pub(crate) async fn admit(
+        &self,
+        recovery: bool,
+        activity: Option<&SegmentActivity>,
+    ) -> Result<Admission<'_>, TransferError> {
         self.check_cooldown()?;
         let share = match self.share {
             Some(share) => Some(share.acquire().await),
             None => None,
         };
         let host = self.host.acquire().await;
-        let global = self.resources.connections.acquire().await;
+        let asset = if self.asset {
+            Some(self.resources.asset_requests.acquire().await)
+        } else {
+            None
+        };
+        let global = self.resources.connections.acquire(self.lane).await;
         self.check_cooldown()?;
         if recovery && !self.attempts.dispatch_recovery() {
             return Err(TransferError::RecoveryExhausted);
         }
-        self.attempts.record_request();
         if let Some(activity) = activity {
             activity.mark_dispatched();
         }
+        Ok(Admission {
+            _host: host,
+            _global: global,
+            _asset: asset,
+            _share: share,
+        })
+    }
+
+    pub(crate) async fn dispatch<'s>(
+        &'s self,
+        admission: Admission<'s>,
+        range: Option<RangeRequest<'_>>,
+    ) -> Result<Connection<'s, impl DownloadBody>, TransferError> {
+        self.attempts.record_request();
         let response = self
             .network
             .open_download(self.source, self.protocol, range)
@@ -227,9 +273,7 @@ impl<Net: Network> Transfer<'_, Net> {
             })?;
         Ok(Connection {
             response,
-            _host: host,
-            _global: global,
-            _share: share,
+            _admission: admission,
         })
     }
 

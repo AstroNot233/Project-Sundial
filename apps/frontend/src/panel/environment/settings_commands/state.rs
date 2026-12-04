@@ -78,8 +78,19 @@ impl RootView {
         }
         let selected = saved.launcher_language();
         self.last_settings_commit = Some((scope, version));
+        self.apply_settings_snapshot(saved, selected, window, cx);
+    }
+
+    fn apply_settings_snapshot(
+        &mut self,
+        saved: &SettingsSnapshot,
+        language: axlauncher_core::desktop::settings::LauncherLanguage,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.sync_download_limits(saved, window, cx);
         self.set_settings(Some(saved.clone()), cx);
-        self.apply_launcher_language(selected, window, cx);
+        self.apply_launcher_language(language, window, cx);
         self.reload_sources(window, cx);
     }
 
@@ -114,6 +125,9 @@ impl RootView {
                 scope == applied_scope && version < Some(applied)
             })
         {
+            return false;
+        }
+        if !loaded.activate_network_settings(&self.events) {
             return false;
         }
         let (state, settings, instances) = loaded.into_parts();
@@ -217,6 +231,8 @@ impl RootView {
         self.root_input
             .update(cx, |state, cx| state.set_value(root_text, window, cx));
         self.refresh_workspace_input(window, cx);
+        self.download_limits
+            .sync(self.settings.as_ref(), window, cx);
         palette_for(self.theme).apply(cx);
     }
 

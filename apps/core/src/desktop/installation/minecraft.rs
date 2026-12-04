@@ -72,7 +72,7 @@ impl StagedMinecraftPack {
             .map_err(|error| error.to_string())?;
         let _lock = staged.lock(data)?;
         let instance = staged.instance();
-        let path = staged.publish(data, target.0.game_version(), target.is_loader(), || true)?;
+        let path = staged.publish(data, target.0.game_version(), target.is_loader(), None)?;
         commit.publish_caused(
             Some(instance),
             InstanceChange::Created(InstanceCreation::Modpack),
@@ -82,7 +82,7 @@ impl StagedMinecraftPack {
     }
 }
 
-pub(super) struct NativeStage {
+struct NativeStage {
     stage: StagedInstance,
     directory: PathBuf,
     tree: GameDir,
@@ -92,7 +92,7 @@ pub(super) struct NativeStage {
 }
 
 impl NativeStage {
-    pub(super) fn new(data: &DataDir, root: &MinecraftRoot, name: &str) -> Result<Self, String> {
+    fn new(data: &DataDir, root: &MinecraftRoot, name: &str) -> Result<Self, String> {
         require_registration(data, root)?;
         let tree = GameDir::new(
             root.path(),
@@ -132,7 +132,7 @@ impl NativeStage {
         ))
     }
 
-    pub(super) fn instances(&self, data: &DataDir, events: &DesktopEvents) -> DesktopInstances {
+    fn instances(&self, data: &DataDir, events: &DesktopEvents) -> DesktopInstances {
         DesktopInstances::bind(
             data.clone(),
             events,
@@ -140,7 +140,7 @@ impl NativeStage {
         )
     }
 
-    pub(super) fn instance(&self) -> InstanceId {
+    fn instance(&self) -> InstanceId {
         InstanceKey::Minecraft {
             root: self.root.id(),
             folder: self.name.clone(),
@@ -148,7 +148,7 @@ impl NativeStage {
         .id()
     }
 
-    pub(super) fn lock(&self, data: &DataDir) -> Result<Arc<[File]>, String> {
+    fn lock(&self, data: &DataDir) -> Result<Arc<[File]>, String> {
         if self.data_root != data.path(DataPath::Root) {
             return Err("The launcher data directory changed while staging the instance.".into());
         }
@@ -166,7 +166,7 @@ impl NativeStage {
         Ok(Arc::new([lock]))
     }
 
-    pub(super) fn worker_target(&self) -> worker::MinecraftInstall {
+    fn worker_target(&self) -> worker::MinecraftInstall {
         worker::MinecraftInstall::staged(
             &self.tree,
             self.name.clone(),
@@ -174,12 +174,12 @@ impl NativeStage {
         )
     }
 
-    pub(super) fn publish(
+    fn publish(
         self,
         data: &DataDir,
         base: &str,
         loader_expected: bool,
-        begin_commit: impl FnOnce() -> bool,
+        stages: Option<&TaskStages>,
     ) -> Result<PathBuf, String> {
         require_registration(data, &self.root)?;
         if loader_expected
@@ -189,10 +189,76 @@ impl NativeStage {
         {
             return Err("The loader did not produce a staged version document.".into());
         }
-        if !begin_commit() {
-            return Err("Installation cancelled.".into());
+        if let Some(stages) = stages {
+            begin_publish(stages)?;
         }
         self.stage.publish(base).map_err(|error| error.to_string())
+    }
+}
+
+impl InstallRequest {
+    /// Installs and publishes a named version in a registered root.
+    pub fn install_minecraft(
+        self,
+        root: &MinecraftRoot,
+        name: &str,
+        report: impl FnMut(Progress),
+    ) -> Result<PathBuf, String> {
+        let staged = match NativeStage::new(&self.data, root, name) {
+            Ok(staged) => staged,
+            Err(error) => return self.reject_new_instance(error),
+        };
+        self.install_stage(staged, report)
+    }
+
+    fn reject_new_instance(mut self, error: String) -> Result<PathBuf, String> {
+        if let Some(terminal) = self.terminal.take() {
+            Observation::new(
+                &self.events,
+                self.scope,
+                terminal,
+                InstallPurpose::NewInstance,
+                self.instance,
+                self.retry,
+            )
+            .finish(InstallOutcome::Failed, None, Some(error.clone()));
+        }
+        Err(error)
+    }
+
+    fn install_stage(
+        self,
+        staged: NativeStage,
+        report: impl FnMut(Progress),
+    ) -> Result<PathBuf, String> {
+        let instances = staged.instances(&self.data, &self.events);
+        let commit = match instances.begin_change(CommitSelection::MayChange) {
+            Ok(commit) => commit,
+            Err(error) => return self.reject_new_instance(error.to_string()),
+        };
+        let lock = match staged.lock(&self.data) {
+            Ok(lock) => lock,
+            Err(error) => return self.reject_new_instance(error),
+        };
+        let instance = staged.instance();
+        let target = staged.worker_target();
+        let base = self.target.0.game_version().to_owned();
+        let loader_expected = self.target.is_loader();
+        let data = self.data.clone();
+        self.with_instance(Some(instance)).run(
+            InstallPurpose::NewInstance,
+            report,
+            |command| Ok(command.with_minecraft(target, Arc::clone(&lock))),
+            |installed, stages| {
+                installed?;
+                let path = staged.publish(&data, &base, loader_expected, Some(stages))?;
+                commit.publish(
+                    Some(instance),
+                    InstanceChange::Created(InstanceCreation::New),
+                );
+                Ok(path)
+            },
+        )
     }
 }
 

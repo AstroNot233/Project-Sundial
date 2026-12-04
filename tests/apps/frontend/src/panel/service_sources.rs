@@ -192,9 +192,10 @@ fn preferences_are_saved_independently_and_reloaded_for_new_downloads() {
         &lifecycle.events(),
     );
     let settings = settings.unwrap();
-    reply(settings.submit(SettingsRequest::DownloadConcurrency(
-        NonZeroU32::new(24).unwrap(),
-    )))
+    reply(settings.submit(SettingsRequest::DownloadLimits {
+        connections: NonZeroU32::new(24).unwrap(),
+        bytes_per_second: std::num::NonZeroU64::new(8192),
+    }))
     .unwrap();
     let choices = [
         (
@@ -218,5 +219,5 @@ fn preferences_are_saved_independently_and_reloaded_for_new_downloads() {
     for (source, preference) in choices {
         assert_eq!(saved.service_sources().preference(source), preference);
     }
-    assert_eq!(saved.max_concurrent_downloads(), 24);
+    assert_eq!(saved.download_connections().get(), 24);
 }

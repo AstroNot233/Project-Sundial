@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
-use axlauncher_core::desktop::content_catalog::VersionFile;
+use axlauncher_core::desktop::content_catalog::{CatalogDownloadError, VersionFile};
+use axlauncher_core::desktop::downloads::DownloadCenter;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{ActiveTheme, AsyncApp, Context, Label, WeakEntity};
 
@@ -19,6 +20,7 @@ pub(super) enum Status {
     Choosing,
     Downloading(String),
     Saved(PathBuf),
+    Cancelled,
     Failed(String),
 }
 
@@ -32,6 +34,10 @@ impl Status {
             Self::Idle | Self::Choosing => return None,
             Self::Downloading(name) => (
                 interpolate(tr(cx, "discover.downloading-file"), &[("name", name)]),
+                cx.theme().muted_foreground,
+            ),
+            Self::Cancelled => (
+                tr(cx, "downloads.cancelled").to_owned(),
                 cx.theme().muted_foreground,
             ),
             Self::Saved(path) => (
@@ -88,13 +94,13 @@ impl Discover {
         cx: &mut AsyncApp,
     ) -> Status {
         let status = Status::Downloading(file.name().to_owned());
-        if view
-            .update(cx, |view, cx| view.set_download_status(status, cx))
-            .is_err()
-        {
+        let Ok(center) = view.update(cx, |view, cx| {
+            view.set_download_status(status, cx);
+            view.events.download_center()
+        }) else {
             return Status::Idle;
-        }
-        cx.background_spawn(async move { transfer(file, paths, path) })
+        };
+        cx.background_spawn(async move { transfer(file, paths, center, path) })
             .await
     }
 
@@ -104,9 +110,10 @@ impl Discover {
     }
 }
 
-fn transfer(file: VersionFile, paths: DataRoot, path: PathBuf) -> Status {
-    match file.download(paths, &path) {
+fn transfer(file: VersionFile, paths: DataRoot, center: DownloadCenter, path: PathBuf) -> Status {
+    match file.download(paths, &center, &path) {
         Ok(()) => Status::Saved(path),
-        Err(error) => Status::Failed(error),
+        Err(CatalogDownloadError::Cancelled) => Status::Cancelled,
+        Err(error) => Status::Failed(error.to_string()),
     }
 }

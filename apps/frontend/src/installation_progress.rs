@@ -12,6 +12,8 @@ pub(crate) fn state_message(state: InstallState, cx: &axlauncher_ui::App) -> Str
         }
         InstallState::Preparing => tr(cx, "install.progress.manifest").into(),
         InstallState::Loader => tr(cx, "install.progress.loader").into(),
+        InstallState::Processors => tr(cx, "install.progress.processors").into(),
+        InstallState::RuntimeFiles { processed, total } => runtime_files(processed, total, cx),
         InstallState::Processing => tr(cx, "install.progress.java").into(),
         InstallState::Verifying => tr(cx, "install.progress.checking").into(),
         InstallState::Downloading { processed, total } => crate::i18n::interpolate(
@@ -29,4 +31,14 @@ pub(crate) fn state_message(state: InstallState, cx: &axlauncher_ui::App) -> Str
             tr(cx, "install.progress.java").into()
         }
     }
+}
+
+pub(crate) fn runtime_files(processed: usize, total: usize, cx: &axlauncher_ui::App) -> String {
+    crate::i18n::interpolate(
+        tr(cx, "install.progress.runtime-files"),
+        &[
+            ("processed", &processed.to_string()),
+            ("total", &total.to_string()),
+        ],
+    )
 }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use std::{
     sync::{
         Arc,
@@ -13,7 +14,6 @@ use axlauncher_core::desktop::{
     events::{DesktopEvents, DesktopLifecycle},
     instances::{DesktopInstances, InstanceCommitted, InstanceSessionApplied},
     launching::{LaunchFailureKind, LaunchJob, LaunchOutcome, Player},
-    settings::DownloadOptions,
 };
 use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventOrigin, EventScope,
@@ -320,7 +320,7 @@ fn a_launch_terminal_keeps_its_own_reliable_channel() {
                 job,
                 directory,
                 Player::Offline(Session::offline("Player")),
-                DownloadOptions::from_snapshot(None),
+                SettingsSnapshot::download_options(None),
                 &events,
                 cx,
             )

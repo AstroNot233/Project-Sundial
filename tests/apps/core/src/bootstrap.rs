@@ -145,6 +145,48 @@ fn data_root_query_does_not_accept_a_failed_settings_read() {
     assert!(settings.is_dir());
 }
 
+#[test]
+fn network_settings_follow_only_the_accepted_data_root() {
+    use crate::desktop::settings::SettingsRequest;
+    use axlauncher_network::DnsResolution;
+
+    let temporary = tempfile::tempdir().unwrap();
+    let original = DataDir::isolated(temporary.path().join("original")).unwrap();
+    let (startup, lifecycle) = start(Ok(original)).unwrap();
+    let original = startup.settings.unwrap();
+    let events = lifecycle.events();
+    let read = || {
+        futures::executor::block_on(load_data_root(
+            &events,
+            DataRootRequest::Select {
+                previous: None,
+                root: temporary.path().join("other"),
+            },
+        ))
+        .unwrap()
+    };
+    let (_, other, _) = read().into_parts();
+    let submit_doh = |settings: &SettingsClient, enabled| {
+        futures::executor::block_on(settings.submit(SettingsRequest::Doh(enabled))).unwrap();
+    };
+
+    submit_doh(&other, false);
+    let stale = read();
+    submit_doh(&other, true);
+    assert!(!stale.activate_network_settings(&events));
+    submit_doh(&other, false);
+    let current = read();
+    assert_eq!(axlauncher_worker::dns_resolution(), DnsResolution::Doh);
+    assert!(current.activate_network_settings(&events));
+    assert_eq!(axlauncher_worker::dns_resolution(), DnsResolution::System);
+
+    submit_doh(&original, false);
+    submit_doh(&original, true);
+    assert_eq!(axlauncher_worker::dns_resolution(), DnsResolution::System);
+    submit_doh(&other, true);
+    assert_eq!(axlauncher_worker::dns_resolution(), DnsResolution::Doh);
+}
+
 fn observe_startup(paths: std::io::Result<DataDir>) -> (StartupSnapshot, Vec<LifecycleEvent>) {
     let mut lifecycle = DesktopLifecycle::start().unwrap();
     let (sent, received) = mpsc::channel();

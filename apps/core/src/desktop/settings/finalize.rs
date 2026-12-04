@@ -113,6 +113,12 @@ impl SettingsFinalizer {
         commit: SettingsCommit,
     ) -> EventView<SettingsCommitted> {
         let version = self.root.advance_state_version();
+        if matches!(
+            commit.view,
+            SettingsChangeView::DownloadLimits { .. } | SettingsChangeView::Doh(_)
+        ) {
+            self.apply_network_commit(command.scope, &commit.snapshot);
+        }
         let event = slot
             .envelope(
                 command.origin,
@@ -126,6 +132,16 @@ impl SettingsFinalizer {
             .with_state_version(version);
         drop(publish_reserved(slot, event.clone()));
         EventView::from(event)
+    }
+
+    fn apply_network_commit(
+        &self,
+        scope: axlauncher_event::EventScope,
+        settings: &SettingsSnapshot,
+    ) {
+        self.events.apply_network_commit(scope, || {
+            SettingsSnapshot::apply_network_settings(Some(settings));
+        });
     }
 }
 
