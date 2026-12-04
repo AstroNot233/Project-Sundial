@@ -88,6 +88,14 @@ impl DownloadSource {
         self.sha1.as_deref()?.parse().ok()
     }
 
+    /// A fingerprint tied to the same verified bytes as the SHA-1 lookup.
+    pub fn verified_fingerprint(&self) -> Option<(axlauncher_content_index::Sha1, u32)> {
+        let fingerprint = self
+            .fingerprint
+            .filter(|_| self.origins == PackOrigins::CurseForge)?;
+        Some((self.verified_sha1()?, fingerprint))
+    }
+
     pub fn job<'a>(&'a self, destination: &'a Path, urls: &'a [&'a str]) -> DownloadJob<'a> {
         DownloadJob {
             sources: urls,

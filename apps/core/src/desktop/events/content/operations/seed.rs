@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{ContentIndex, Lookup, Platform, VersionRecord};
+use axlauncher_content_index::{ContentIndex, Lookup, VersionRecord};
 use axlauncher_instance_content::operations::DownloadSource;
 use axlauncher_storage::DataDir;
 
@@ -15,12 +15,7 @@ pub(super) fn seed_installed(
     for (record, source) in downloads {
         if let (Some(sha1), Some(platform)) = (source.verified_sha1(), record.reference.platform())
         {
-            fingerprints.extend(
-                source
-                    .fingerprint
-                    .filter(|_| platform == Platform::CurseForge)
-                    .map(|fingerprint| (sha1.clone(), fingerprint)),
-            );
+            fingerprints.extend(source.verified_fingerprint());
             lookups.push(Lookup {
                 sha1,
                 platform,

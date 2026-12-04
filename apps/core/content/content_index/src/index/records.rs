@@ -26,6 +26,7 @@ pub struct VersionRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dependency {
     pub project: Option<ProjectRef>,
+    pub version: Option<VersionRef>,
     pub kind: DependencyKind,
 }
 

@@ -416,13 +416,18 @@ fn dependencies(
     version: &VersionRef,
 ) -> rusqlite::Result<Vec<Dependency>> {
     let mut query = connection.prepare_cached(
-        "SELECT project_ref, kind FROM version_dependency WHERE version_ref = ?1 ORDER BY rowid",
+        "SELECT project_ref, dependency_version_ref, kind FROM version_dependency WHERE version_ref = ?1 ORDER BY rowid",
     )?;
     query
         .query_map([version.as_str()], |row| {
             let project = row.get::<_, Option<String>>(0)?.map(ProjectRef::stored);
-            let kind = DependencyKind::stored(row.get(1)?).ok_or(rusqlite::Error::InvalidQuery)?;
-            Ok(Dependency { project, kind })
+            let version = row.get::<_, Option<String>>(1)?.map(VersionRef::stored);
+            let kind = DependencyKind::stored(row.get(2)?).ok_or(rusqlite::Error::InvalidQuery)?;
+            Ok(Dependency {
+                project,
+                version,
+                kind,
+            })
         })?
         .collect()
 }

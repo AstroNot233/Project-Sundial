@@ -157,11 +157,12 @@ fn store_version(
         .prepare_cached("DELETE FROM version_dependency WHERE version_ref = ?1")?
         .execute([version.reference.as_str()])?;
     let mut insert =
-        connection.prepare_cached("INSERT INTO version_dependency VALUES (?1, ?2, ?3)")?;
+        connection.prepare_cached("INSERT INTO version_dependency VALUES (?1, ?2, ?3, ?4)")?;
     for dependency in &version.dependencies {
         insert.execute(params![
             version.reference.as_str(),
             dependency.project.as_ref().map(ProjectRef::as_str),
+            dependency.version.as_ref().map(VersionRef::as_str),
             dependency.kind as u8,
         ])?;
     }

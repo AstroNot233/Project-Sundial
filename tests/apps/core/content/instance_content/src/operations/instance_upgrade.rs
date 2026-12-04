@@ -32,6 +32,7 @@ fn installed(name: &str, dependencies: Vec<Dependency>) -> InstanceUpgradeMod {
 fn requires(name: &str) -> Vec<Dependency> {
     vec![Dependency {
         project: Some(ProjectRef::new(Platform::Modrinth, name)),
+        version: None,
         kind: DependencyKind::Required,
     }]
 }
@@ -119,6 +120,7 @@ fn mutually_incompatible_mods_leave_one_enabled() {
     let incompatible = |name| {
         vec![Dependency {
             project: Some(ProjectRef::new(Platform::Modrinth, name)),
+            version: None,
             kind: DependencyKind::Incompatible,
         }]
     };
@@ -204,6 +206,7 @@ fn an_unavailable_mod_cannot_block_an_incompatible_mod() {
             "consumer",
             vec![Dependency {
                 project: Some(ProjectRef::new(Platform::Modrinth, "incompatible")),
+                version: None,
                 kind: DependencyKind::Incompatible,
             }],
         ),

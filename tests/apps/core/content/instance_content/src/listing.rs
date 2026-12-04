@@ -35,6 +35,7 @@ fn only_enabled_installed_versions_count_as_dependents() {
     let mut dependent_version = version("installed", "1.0");
     dependent_version.dependencies = vec![Dependency {
         project: Some(project.reference.clone()),
+        version: None,
         kind: DependencyKind::Required,
     }];
     let mut enabled = ContentEntry::local(

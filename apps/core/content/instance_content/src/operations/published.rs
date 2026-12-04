@@ -122,7 +122,7 @@ impl PublishedVersion {
     }
 }
 
-fn modrinth_file(file: mr::Version) -> Result<PublishedVersion, mr::CatalogError> {
+pub(super) fn modrinth_file(file: mr::Version) -> Result<PublishedVersion, mr::CatalogError> {
     let primary = primary_file(&file);
     let download = primary.and_then(DownloadSource::modrinth);
     let file_name = primary.map_or_else(String::new, |file| file.filename.clone());
@@ -133,9 +133,11 @@ fn modrinth_file(file: mr::Version) -> Result<PublishedVersion, mr::CatalogError
     })
 }
 
-fn curseforge_file(file: &cf::File) -> Result<PublishedVersion, cf::CatalogError> {
+pub(super) fn curseforge_file(file: &cf::File) -> Result<PublishedVersion, cf::CatalogError> {
+    let mut record = curseforge::version(file)?;
+    record.loaders = crate::targets::loader_tags(&file.game_versions);
     Ok(PublishedVersion {
-        record: curseforge::version(file)?,
+        record,
         file_name: file.file_name.clone(),
         download: DownloadSource::curseforge(file),
     })

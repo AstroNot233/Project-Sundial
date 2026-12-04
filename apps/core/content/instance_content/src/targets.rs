@@ -55,6 +55,32 @@ pub fn curseforge(target: &Target) -> Vec<ModLoaderType> {
         .collect()
 }
 
+pub(crate) fn loader_name(loader: ModLoaderType) -> &'static str {
+    match loader {
+        ModLoaderType::Any => "any",
+        ModLoaderType::Forge => "forge",
+        ModLoaderType::Cauldron => "cauldron",
+        ModLoaderType::LiteLoader => "liteloader",
+        ModLoaderType::Fabric => "fabric",
+        ModLoaderType::Quilt => "quilt",
+        ModLoaderType::NeoForge => "neoforge",
+    }
+}
+
+pub(crate) fn loader_tags(tags: &[String]) -> Vec<String> {
+    [
+        ModLoaderType::Forge,
+        ModLoaderType::Fabric,
+        ModLoaderType::Quilt,
+        ModLoaderType::NeoForge,
+    ]
+    .into_iter()
+    .map(loader_name)
+    .filter(|loader| tags.iter().any(|tag| tag.eq_ignore_ascii_case(loader)))
+    .map(str::to_owned)
+    .collect()
+}
+
 /// A filtered CurseForge result can establish loader support without a loader tag.
 pub(crate) fn matches_mod_target(
     record: &VersionRecord,

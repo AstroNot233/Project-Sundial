@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod candidates;
+mod compatible;
 mod downloads;
 mod instance_upgrade;
 mod naming;
 mod published;
+mod selection;
 
 pub use crate::listing::{VersionSelection, VersionSelectionError};
 pub use crate::modrinth::primary_file;
@@ -13,6 +15,7 @@ pub use candidates::{
     CandidateError, CandidateScope, VersionCandidate, VersionCursor, VersionPage, VersionQuery,
     candidates,
 };
+pub use compatible::compatible_versions;
 pub use downloads::DownloadSource;
 pub use instance_upgrade::{
     InstanceUpgradeMod, InstanceUpgradeModAction, InstanceUpgradeModReason,
@@ -20,3 +23,4 @@ pub use instance_upgrade::{
 };
 pub use naming::replacement_name;
 pub use published::{PublishedVersion, published_versions};
+pub use selection::{ChannelPolicy, pick_version};

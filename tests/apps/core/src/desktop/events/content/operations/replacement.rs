@@ -135,6 +135,7 @@ fn published(direct: bool) -> PublishedVersion {
     let mut record = record(file.id, &file.file_name);
     record.dependencies.push(Dependency {
         project: Some(ProjectRef::new(Platform::CurseForge, 33)),
+        version: None,
         kind: DependencyKind::Required,
     });
     PublishedVersion {
