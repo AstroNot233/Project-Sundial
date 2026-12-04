@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use super::*;
+use axlauncher_storage::ManagedFile;
 
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 
@@ -87,20 +88,20 @@ fn malformed_rows_are_skipped_and_the_first_duplicate_wins() {
 fn unchanged_rows_leave_the_written_time_untouched() {
     let instance = tempfile::tempdir().unwrap();
     let path = ManagedFile::InstanceContentCache.path(instance.path());
-    let cache = Cache::read(instance.path()).unwrap();
-    assert!(!cache.save(instance.path(), &cache.rows, 2, false).unwrap());
+    let cache = Cache::read(&path).unwrap();
+    assert!(!cache.save(&path, &cache.rows, 2, false).unwrap());
     assert!(!path.exists());
 
     let rows = decode(b"axlcache\t1\t0\nmods/a.jar\t0\t0\t\n".as_slice()).unwrap();
-    assert!(cache.save(instance.path(), &rows.rows, 3, false).unwrap());
-    let saved = Cache::read(instance.path()).unwrap();
-    assert!(!saved.save(instance.path(), &saved.rows, 4, false).unwrap());
+    assert!(cache.save(&path, &rows.rows, 3, false).unwrap());
+    let saved = Cache::read(&path).unwrap();
+    assert!(!saved.save(&path, &saved.rows, 4, false).unwrap());
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "axlcache\t1\t3\nmods/a.jar\t0\t0\t\n"
     );
-    assert!(saved.save(instance.path(), &saved.rows, 5, true).unwrap());
-    assert_eq!(Cache::read(instance.path()).unwrap().written_at, 5);
+    assert!(saved.save(&path, &saved.rows, 5, true).unwrap());
+    assert_eq!(Cache::read(&path).unwrap().written_at, 5);
 }
 
 #[test]

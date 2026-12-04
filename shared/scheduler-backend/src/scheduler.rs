@@ -5,7 +5,9 @@ use std::collections::{HashMap, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use axlauncher_scheduler::{EventId, EventScope, SchedulerError};
+use axlauncher_scheduler::{
+    CallbackOptions, EventEnvelope, EventId, EventPayload, EventScope, Reply, SchedulerError,
+};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use tokio::sync::Notify;
@@ -62,6 +64,34 @@ impl BackendScheduler {
         }
     }
 
+    /// Runs a read-only query through the same admission and drain as commands.
+    pub fn query<Q, T, E, F>(
+        &self,
+        query: EventEnvelope<Q>,
+        options: CallbackOptions,
+        read: impl FnOnce(Q) -> F + Send + 'static,
+    ) -> Reply<T, E>
+    where
+        Q: EventPayload + Clone,
+        T: Send + 'static,
+        E: From<SchedulerError> + Send + 'static,
+        F: std::future::Future<Output = Result<T, E>> + Send,
+    {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let metadata = *query.metadata();
+        let payload = query.payload().clone();
+        let read = async move { read(payload).await };
+        let result = self.enqueue(
+            metadata.scope,
+            metadata.id,
+            run_query(options, read, sender),
+        );
+        match result {
+            Ok(()) => Reply::waiting(receiver),
+            Err(error) => Reply::ready(Err(error.into())),
+        }
+    }
+
     /// Admits prepared work into the lane for `scope` and returns admission.
     pub(crate) fn enqueue(
         &self,
@@ -99,6 +129,24 @@ impl BackendScheduler {
     }
     pub fn limits(&self) -> Limits {
         self.shared.limits
+    }
+}
+
+async fn run_query<T, E: From<SchedulerError>>(
+    options: CallbackOptions,
+    read: impl Future<Output = Result<T, E>>,
+    sender: futures::channel::oneshot::Sender<Result<T, E>>,
+) {
+    let result = AssertUnwindSafe(tokio::time::timeout(options.timeout, read))
+        .catch_unwind()
+        .await;
+    let result = match result {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(_elapsed)) => Err(SchedulerError::TimedOut(options.id).into()),
+        Err(_) => Err(SchedulerError::Panicked(options.id).into()),
+    };
+    if sender.send(result).is_err() {
+        tracing::debug!("scheduler query receiver was dropped");
     }
 }
 

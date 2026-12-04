@@ -7,7 +7,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
     GroupBox, Icon, IconName, IntoElement, Label, Render, ScrollableElement, Sidebar, SidebarMenu,
-    Sizable, StyledExt, Switch, Window, div, h_flex, v_flex,
+    Sizable, StyledExt, Window, div, h_flex, v_flex,
 };
 
 use crate::i18n::tr;
@@ -15,7 +15,6 @@ use crate::i18n::tr;
 use crate::installations::Installation;
 
 use super::RootView;
-use super::service_sources::source_select;
 
 const MAX_VISIBLE_INSTALLATIONS: usize = 8;
 
@@ -142,11 +141,25 @@ impl RootView {
     }
 
     pub(super) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if page == Page::Instances && self.page != page {
+            self.check_instance_directories(cx);
+        }
         self.page = page;
         if page == Page::Debug {
             self.sync_content_index(window, cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn observe_instance_window(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        cx.observe_window_activation(window, Self::instance_window_activation)
+            .detach();
+    }
+
+    fn instance_window_activation(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.page == Page::Instances && window.is_window_active() {
+            self.check_instance_directories(cx);
+        }
     }
 
     fn render_header(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
@@ -254,79 +267,6 @@ impl RootView {
                     .into_any_element()
             })
             .collect()
-    }
-
-    pub(in crate::panel) fn render_service_sources(
-        &self,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let sources = &self.download_sources;
-        let disabled = self.settings_readonly();
-        GroupBox::new()
-            .id("service-sources")
-            .title(
-                Label::new(tr(cx, "settings.sources.title"))
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .child(source_select(
-                                tr(cx, "settings.sources.metadata"),
-                                "download-metadata-source",
-                                &sources.metadata,
-                                disabled,
-                            ))
-                            .child(source_select(
-                                tr(cx, "settings.sources.files"),
-                                "download-file-source",
-                                &sources.files,
-                                disabled,
-                            ))
-                            .child(source_select(
-                                tr(cx, "settings.sources.maven"),
-                                "maven-central-source",
-                                &sources.maven_central,
-                                disabled,
-                            )),
-                    )
-                    .child(self.render_fallen_proxy(cx, disabled))
-                    .when_some(sources.error.clone(), |column, error| {
-                        column.child(
-                            Label::new(error)
-                                .id("download-source-error")
-                                .text_xs()
-                                .text_color(cx.theme().danger),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn render_fallen_proxy(&self, cx: &mut Context<'_, Self>, disabled: bool) -> impl IntoElement {
-        v_flex()
-            .gap_1()
-            .pt_2()
-            .child(
-                Switch::new("fallen-proxy")
-                    .label(tr(cx, "settings.sources.fallen-proxy.label"))
-                    .checked(self.fallen_proxy().is_some())
-                    .disabled(disabled)
-                    .on_change(cx.listener(|view, enabled, window, cx| {
-                        view.save_fallen_proxy(*enabled, window, cx);
-                    })),
-            )
-            .child(
-                Label::new(tr(cx, "settings.sources.fallen-proxy.description"))
-                    .id("fallen-proxy-description")
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground),
-            )
     }
 }
 

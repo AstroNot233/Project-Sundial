@@ -120,6 +120,7 @@ impl Manifest {
             source: PackSource::Modrinth,
             name,
             version: self.version_id,
+            file_name: None,
             game: GameRequirements { minecraft, loader },
             required_count: downloads.len() - optional.len(),
             optional,

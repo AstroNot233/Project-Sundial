@@ -4,6 +4,7 @@
 use super::*;
 use axlauncher_launch::version::AssetIndex;
 use axlauncher_network_spi::{FetchError, Network};
+use axlauncher_storage::GameLayout;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -57,6 +58,7 @@ fn version_with_index(id: &str, url: &str) -> Version {
     Version {
         id: "1.21".into(),
         kind: "release".into(),
+        release_time: None,
         main_class: "net.minecraft.client.main.Main".into(),
         libraries: Vec::new(),
         arguments: None,
@@ -88,7 +90,7 @@ fn an_absent_index_is_fetched_and_written() {
 
     let index = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect("index");
@@ -96,6 +98,59 @@ fn an_absent_index_is_fetched_and_written() {
     assert_eq!(index, AssetIndexDocument::default());
     let path = temp.0.join("assets/indexes/34.json");
     assert_eq!(fs::read(path).expect("written index"), body);
+}
+
+#[test]
+fn native_preparation_writes_the_client_and_flat_assets_into_staging() {
+    use axlauncher_storage::ManagedFile;
+
+    let temp = TempDir::new();
+    let game = GameDir::new(
+        &temp.0,
+        GameLayout::Minecraft {
+            launcher_cache: temp.0.clone(),
+        },
+    );
+    let staged = axlauncher_storage::MinecraftStaging::new(game.root(), "named").unwrap();
+    let client = ManagedFile::MinecraftStagedClient("named").path(staged.path());
+    let directory = ManagedFile::MinecraftStagedFolder("named").path(staged.path());
+    let url = "https://example.test/client.jar";
+    let index_url = "https://example.test/assets.json";
+    let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    let version: Version = serde_json::from_value(serde_json::json!({
+        "id":"named",
+        "assetIndex":{"id":"old","url":index_url},
+        "downloads":{"client":{"size":3,"sha1":hash,"url":url}}
+    }))
+    .unwrap();
+    let network = FakeNetwork { bodies: BTreeMap::from([
+        (url.to_owned(), b"abc".to_vec()),
+        (index_url.to_owned(), format!(r#"{{"map_to_resources":true,"objects":{{"sound/a.ogg":{{"hash":"{hash}","size":3}}}}}}"#).into_bytes()),
+        (format!("https://resources.download.minecraft.net/a9/{hash}"), b"abc".to_vec()),
+    ]) };
+    let prepared = block_on(prepare_reporting(
+        &network,
+        &axlauncher_download_engine::Direct(&network),
+        Placement {
+            tree: &game,
+            directory: &directory,
+            staged_client: Some(&client),
+        },
+        &version,
+        &Target::host(),
+        1,
+        |_| {},
+    ))
+    .unwrap();
+    assert!(prepared.is_complete());
+    assert_eq!(fs::read(client).unwrap(), b"abc");
+    assert_eq!(
+        fs::read(directory.join("resources/sound/a.ogg")).unwrap(),
+        b"abc"
+    );
+    assert_eq!(fs::read(game.asset_object(hash).unwrap()).unwrap(), b"abc");
+    assert!(!game.versions().exists());
+    assert!(!game.root().join("resources").exists());
 }
 
 #[test]
@@ -125,7 +180,7 @@ fn a_virtual_index_does_not_overwrite_a_pre_1_6_resource() {
     let result = block_on(prepare(
         &network,
         &axlauncher_download_engine::Direct(&network),
-        &GameDir::standalone(&game_root),
+        &GameDir::new(&game_root, GameLayout::Axolotl),
         &version,
         &Target::host(),
         1,
@@ -158,7 +213,7 @@ fn an_index_already_on_disk_is_not_fetched_again() {
     };
     let index = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect("index");
@@ -167,6 +222,47 @@ fn an_index_already_on_disk_is_not_fetched_again() {
         index,
         AssetIndexDocument::parse(cached).expect("cached index")
     );
+}
+
+#[test]
+fn a_shared_tree_uses_the_local_index_with_its_replaced_assets() {
+    use axlauncher_storage::VersionPath;
+
+    let temp = TempDir::new();
+    let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    let version: Version = serde_json::from_value(serde_json::json!({
+        "id": "named", "assetIndex": {"id": "34", "url": "https://example.test/assets.json", "sha1": hash}
+    })).unwrap();
+    let game = GameDir::new(
+        &temp.0,
+        GameLayout::Minecraft {
+            launcher_cache: temp.0.join("cache"),
+        },
+    );
+    let path = game.asset_path(AssetPath::Index("34"));
+    let cached = format!(r#"{{"objects":{{"sound/a.ogg":{{"hash":"{hash}","size":3}}}}}}"#);
+    let client = game.version_path("named", VersionPath::ClientJar);
+    let object = game.asset_object(hash).unwrap();
+    for (path, bytes) in [
+        (&path, cached.as_bytes()),
+        (&client, b"client"),
+        (&object, b"abc"),
+    ] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let network = FakeNetwork {
+        bodies: BTreeMap::new(),
+    };
+    let index = block_on(ensure_asset_index(&network, &game, &version)).unwrap();
+    assert_eq!(index, AssetIndexDocument::parse(cached.as_bytes()).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), cached.as_bytes());
+    axlauncher_install::prepare::check_local_files(&game, game.root(), &version, &Target::host())
+        .unwrap();
+
+    let managed = GameDir::new(&temp.0, GameLayout::Axolotl);
+    let error = block_on(ensure_asset_index(&network, &managed, &version)).unwrap_err();
+    assert!(error.to_string().contains("SHA-1 mismatch"));
 }
 
 #[test]
@@ -179,7 +275,7 @@ fn a_failed_fetch_names_the_index() {
 
     let error = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect_err("must fail");
@@ -201,7 +297,7 @@ fn an_unparsable_index_reports_the_index_id() {
 
     let error = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect_err("must fail");
@@ -220,7 +316,7 @@ fn a_version_without_an_index_prepares_nothing_from_assets() {
 
     let index = block_on(ensure_asset_index(
         &network,
-        &GameDir::standalone(&temp.0),
+        &GameDir::new(&temp.0, GameLayout::Axolotl),
         &version,
     ))
     .expect("index");

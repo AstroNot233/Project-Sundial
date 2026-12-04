@@ -7,7 +7,7 @@ use std::{fs, io};
 
 use axlauncher_domain::is_portable_directory_name;
 use axlauncher_storage::{
-    DataDir, Document, ManagedFile, move_file, recycle_file, remove_file_permanently,
+    ContentWriterLock, DataDir, ManagedFile, move_file, recycle_file, remove_file_permanently,
 };
 
 use super::{ResourceKind, ToggleState, folders, is_link, relative_path, toggle_state};
@@ -65,16 +65,7 @@ pub fn stage_content(
     directory: &Path,
     id: &str,
 ) -> Result<ContentStage, ContentFileError> {
-    let (directory, _lock) = lock_profile(paths, directory, id)?;
-    let root = ManagedFile::InstanceContentStaging.path(&directory);
-    match fs::create_dir(&root) {
-        Ok(()) => (),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            require_directory(&root).map_err(staging_error)?
-        }
-        Err(error) => return Err(file_error(error)),
-    }
-    Ok(ContentStage(tempfile::tempdir_in(root)?))
+    lock_content_files(paths, directory, id)?.stage()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -104,7 +95,14 @@ pub fn content_location(
 ) -> Result<PathBuf, ContentFileError> {
     let directory = folders::current_directory(paths, directory, id)
         .map_err(|_| ContentFileError::InstanceChanged)?;
-    let mods = ModsDirectory::new(&directory)?;
+    content_file_location(&directory, relative)
+}
+
+pub fn content_file_location(
+    directory: &Path,
+    relative: Option<&str>,
+) -> Result<PathBuf, ContentFileError> {
+    let mods = ModsDirectory::new(directory)?;
     let Some(relative) = relative else {
         return Ok(mods.path);
     };
@@ -126,18 +124,101 @@ pub fn remove_content(
     expected: ContentFileStamp,
     removal: ContentRemoval,
 ) -> Result<RemovedContent, ContentFileError> {
-    let (directory, _lock) = lock_profile(paths, directory, id)?;
-    let mods = ModsDirectory::new(&directory)?;
-    let (name, _) = mods.mod_file(relative_path)?;
-    let path = mods.path.join(name);
-    check_stamp(&path, expected)?;
-    match removal {
-        ContentRemoval::Recycle => recycle_file(&path)
-            .map(|()| RemovedContent::Recycled)
-            .map_err(recycle_error),
-        ContentRemoval::Permanent => remove_file_permanently(&path)
-            .map(|()| RemovedContent::PermanentlyDeleted)
-            .map_err(file_error),
+    lock_content_files(paths, directory, id)?.remove(relative_path, expected, removal)
+}
+
+/// Mutations in the current physical game directory under its writer lock.
+pub struct ContentFiles {
+    directory: PathBuf,
+    staging: PathBuf,
+    original_staging: PathBuf,
+    _writer: ContentWriterLock,
+}
+
+impl ContentFiles {
+    pub fn new(directory: PathBuf, staging: PathBuf, writer: ContentWriterLock) -> Self {
+        Self {
+            directory,
+            original_staging: staging.clone(),
+            staging,
+            _writer: writer,
+        }
+    }
+
+    pub fn stage(&self) -> Result<ContentStage, ContentFileError> {
+        let root = &self.staging;
+        fs::create_dir_all(root).map_err(file_error)?;
+        require_directory(root).map_err(staging_error)?;
+        Ok(ContentStage(tempfile::tempdir_in(root)?))
+    }
+
+    pub fn remove(
+        &self,
+        relative_path: &str,
+        expected: ContentFileStamp,
+        removal: ContentRemoval,
+    ) -> Result<RemovedContent, ContentFileError> {
+        let mods = ModsDirectory::new(&self.directory)?;
+        let (name, _) = mods.mod_file(relative_path)?;
+        let path = mods.path.join(name);
+        check_stamp(&path, expected)?;
+        match removal {
+            ContentRemoval::Recycle => recycle_file(&path)
+                .map(|()| RemovedContent::Recycled)
+                .map_err(recycle_error),
+            ContentRemoval::Permanent => remove_file_permanently(&path)
+                .map(|()| RemovedContent::PermanentlyDeleted)
+                .map_err(file_error),
+        }
+    }
+
+    pub fn set_enabled(
+        &self,
+        relative_path: &str,
+        expected: ContentFileStamp,
+        enabled: bool,
+    ) -> Result<(), ContentFileError> {
+        let mods = ModsDirectory::new(&self.directory)?;
+        let (name, state) = mods.mod_file(relative_path)?;
+        let source = mods.path.join(name);
+        check_stamp(&source, expected)?;
+        if state.enabled == enabled {
+            return Ok(());
+        }
+        let (target, _) = mods.mod_file(&state.counterpart)?;
+        mods.check_collision(name, target)?;
+        move_file(&source, &mods.path.join(target)).map_err(file_error)
+    }
+
+    pub fn replace(
+        &self,
+        request: ContentReplacement<'_>,
+    ) -> Result<ReplacedContent, ContentFileError> {
+        self.replace_with(request, recycle_file)
+    }
+
+    fn replace_with(
+        &self,
+        request: ContentReplacement<'_>,
+        recycle: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<ReplacedContent, ContentFileError> {
+        let mods = ModsDirectory::new(&self.directory)?;
+        let (old_name, old_state) = mods.mod_file(request.old_relative_path)?;
+        let new_path = mods.replacement_path(request.new_file_name, old_state.enabled)?;
+        let (new_name, _) = mods.mod_file(&new_path)?;
+        let old = mods.path.join(old_name);
+        check_stamp(&old, request.expected)?;
+        let staged = staged_file(&self.original_staging, &self.staging, request.staged)?;
+        mods.check_collision(old_name, new_name)?;
+        let backup = ManagedFile::ReplacedContent {
+            file_name: old_name,
+        }
+        .path(&mods.path);
+        promote(&old, &staged, &mods.path.join(new_name), &backup)?;
+        Ok(ReplacedContent {
+            relative_path: new_path,
+            backup: cleanup_backup(&backup, recycle),
+        })
     }
 }
 
@@ -150,17 +231,7 @@ pub fn set_content_enabled(
     expected: ContentFileStamp,
     enabled: bool,
 ) -> Result<(), ContentFileError> {
-    let (directory, _lock) = lock_profile(paths, directory, id)?;
-    let mods = ModsDirectory::new(&directory)?;
-    let (name, state) = mods.mod_file(relative_path)?;
-    let source = mods.path.join(name);
-    check_stamp(&source, expected)?;
-    if state.enabled == enabled {
-        return Ok(());
-    }
-    let (target, _) = mods.mod_file(&state.counterpart)?;
-    mods.check_collision(name, target)?;
-    move_file(&source, &mods.path.join(target)).map_err(file_error)
+    lock_content_files(paths, directory, id)?.set_enabled(relative_path, expected, enabled)
 }
 
 /// Publishes a verified staged file and recycles the previous version.
@@ -170,9 +241,10 @@ pub fn replace_content(
     id: &str,
     request: ContentReplacement<'_>,
 ) -> Result<ReplacedContent, ContentFileError> {
-    replace_with(paths, directory, id, request, recycle_file)
+    lock_content_files(paths, directory, id)?.replace(request)
 }
 
+#[cfg(test)]
 fn replace_with(
     paths: &DataDir,
     original_directory: &Path,
@@ -180,39 +252,26 @@ fn replace_with(
     request: ContentReplacement<'_>,
     recycle: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<ReplacedContent, ContentFileError> {
-    let (directory, _lock) = lock_profile(paths, original_directory, id)?;
-    let mods = ModsDirectory::new(&directory)?;
-    let (old_name, old_state) = mods.mod_file(request.old_relative_path)?;
-    let new_path = mods.replacement_path(request.new_file_name, old_state.enabled)?;
-    let (new_name, _) = mods.mod_file(&new_path)?;
-    let old = mods.path.join(old_name);
-    check_stamp(&old, request.expected)?;
-    let staged = staged_file(original_directory, &directory, request.staged)?;
-    mods.check_collision(old_name, new_name)?;
-    let backup = ManagedFile::ReplacedContent {
-        file_name: old_name,
-    }
-    .path(&mods.path);
-    promote(&old, &staged, &mods.path.join(new_name), &backup)?;
-
-    Ok(ReplacedContent {
-        relative_path: new_path,
-        backup: cleanup_backup(&backup, recycle),
-    })
+    lock_content_files(paths, original_directory, id)?.replace_with(request, recycle)
 }
 
-fn lock_profile(
+pub fn lock_content_files(
     paths: &DataDir,
     directory: &Path,
     id: &str,
-) -> Result<(PathBuf, fs::File), ContentFileError> {
+) -> Result<ContentFiles, ContentFileError> {
+    let original_staging = ManagedFile::InstanceContentStaging.path(directory);
     let directory = folders::current_directory(paths, directory, id)
         .map_err(|_| ContentFileError::InstanceChanged)?;
-    let lock = Document::Profile
-        .lock(&directory)
-        .map_err(io::Error::from)?;
+    let lock = ContentWriterLock::for_profile(&directory).map_err(io::Error::from)?;
     folders::check_identity(&directory, id).map_err(|_| ContentFileError::InstanceChanged)?;
-    Ok((directory, lock))
+    let staging = ManagedFile::InstanceContentStaging.path(&directory);
+    Ok(ContentFiles {
+        directory,
+        staging,
+        original_staging,
+        _writer: lock,
+    })
 }
 
 struct ModsDirectory {
@@ -293,14 +352,10 @@ fn require_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn staged_file(
-    original: &Path,
-    directory: &Path,
-    staged: &Path,
-) -> Result<PathBuf, ContentFileError> {
+fn staged_file(original: &Path, root: &Path, staged: &Path) -> Result<PathBuf, ContentFileError> {
     let relative = staged
-        .strip_prefix(ManagedFile::InstanceContentStaging.path(directory))
-        .or_else(|_| staged.strip_prefix(ManagedFile::InstanceContentStaging.path(original)))
+        .strip_prefix(root)
+        .or_else(|_| staged.strip_prefix(original))
         .map_err(|_| ContentFileError::InvalidPath)?;
     let mut components = relative.components();
     let (Some(Component::Normal(job)), Some(Component::Normal(name)), None) =
@@ -308,9 +363,8 @@ fn staged_file(
     else {
         return Err(ContentFileError::InvalidPath);
     };
-    let root = ManagedFile::InstanceContentStaging.path(directory);
     let job = root.join(job);
-    require_directory(&root)
+    require_directory(root)
         .and_then(|()| require_directory(&job))
         .map_err(staging_error)?;
     let path = job.join(name);

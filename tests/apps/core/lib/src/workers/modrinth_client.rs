@@ -20,7 +20,10 @@ fn slots_share_only_a_matching_snapshot_and_never_start_during_registration() {
         .unwrap();
     let mut different_profiles = data.clone();
     different_profiles
-        .set_directory(Directory::UserData, Some(&root.path().join("new-profiles")))
+        .set_directory(
+            Directory::Workspace,
+            Some(&root.path().join("new-profiles")),
+        )
         .unwrap();
     for scope in [other, different_cache, different_profiles] {
         let slot = workers.for_data(&scope).unwrap();

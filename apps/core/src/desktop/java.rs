@@ -3,19 +3,20 @@
 
 //! Desktop policy for choosing and registering Java.
 
+use super::instances::CommitSelection;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{fmt, num::NonZeroU16};
 
+use super::instance_model::{Instance, InstanceId};
 use axlauncher_event::{EventCategory, EventPayload, LifecyclePhase, ReserveError};
 use axlauncher_launch::{JavaRuntime, SystemJava};
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_state::javas::{self, Javas, JavasError};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, DataPath, GameAccess, LockError};
 use axlauncher_worker::installation::JavaPaths;
 use axlauncher_worker::java_discovery;
-use uuid::Uuid;
 
 use super::{
     events::{DesktopEvents, RequestCompletion},
@@ -131,6 +132,14 @@ impl JavaCatalog {
         let path = self.profile_preference(profile_id)?;
         self.available.iter().find(|runtime| runtime.path() == path)
     }
+
+    pub fn instance_preference(&self, instance: &Instance) -> Option<&Path> {
+        if let Some(root) = instance.location().minecraft_root_id() {
+            self.saved.minecraft_preference(root, instance.name())
+        } else {
+            self.profile_preference(instance.profile()?.id())
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -138,6 +147,8 @@ pub enum JavaCatalogError {
     State(JavasError),
     Admission(ReserveError),
     Discovery(String),
+    InstanceChanged,
+    InstanceLock(LockError),
     InvalidRuntime {
         path: PathBuf,
         required: Option<u32>,
@@ -151,6 +162,10 @@ impl fmt::Display for JavaCatalogError {
             Self::State(error) => error.fmt(formatter),
             Self::Admission(error) => error.fmt(formatter),
             Self::Discovery(error) => write!(formatter, "Could not discover Java: {error}"),
+            Self::InstanceChanged => write!(formatter, "The selected Minecraft instance changed."),
+            Self::InstanceLock(error) => {
+                write!(formatter, "Cannot reserve the Minecraft instance: {error}")
+            }
             Self::Unregistered(path) => {
                 write!(formatter, "{} is not in the Java list", path.display())
             }
@@ -183,7 +198,11 @@ impl std::error::Error for JavaCatalogError {
         match self {
             Self::State(error) => Some(error),
             Self::Admission(error) => Some(error),
-            Self::Discovery(_) | Self::InvalidRuntime { .. } | Self::Unregistered(_) => None,
+            Self::InstanceLock(error) => Some(error),
+            Self::Discovery(_)
+            | Self::InstanceChanged
+            | Self::InvalidRuntime { .. }
+            | Self::Unregistered(_) => None,
         }
     }
 }
@@ -310,10 +329,9 @@ pub fn remove(
     path: &Path,
 ) -> Result<bool, JavaCatalogError> {
     let instances = DesktopInstances::new(data.clone(), events);
-    let slot = instances
-        .reserve_change()
+    let commits = instances
+        .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let mut commits = instances.order_commits();
     let removed = javas::update(data.path(DataPath::Root), |saved| {
         let affected = saved
             .preferred()
@@ -329,7 +347,7 @@ pub fn remove(
         true
     })?;
     if removed {
-        commits.publish(slot, None, InstanceChange::JavaCatalogChanged);
+        commits.publish(None, InstanceChange::JavaCatalogChanged);
     }
     Ok(removed)
 }
@@ -354,20 +372,69 @@ pub fn set_profile_preference(
     let path = validated_path(data, path, None)?;
     let automatic = path.is_none();
     let instances = DesktopInstances::new(data.clone(), events);
-    let slot = instances
-        .reserve_change()
+    let commits = instances
+        .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let mut commits = instances.order_commits();
     let changed = javas::update(data.path(DataPath::Root), |saved| {
         require_registered(saved, path.as_deref())?;
         let changed = path.as_deref() != saved.profile_preference(profile_id);
         saved.set_profile_preference(profile_id, path);
         Ok::<_, JavaCatalogError>(changed)
     })??;
-    if changed && let Ok(instance) = Uuid::try_parse(profile_id) {
+    if changed && let Some(instance) = InstanceId::from_profile(profile_id) {
         commits.publish(
-            slot,
             Some(instance),
+            InstanceChange::JavaPreferenceChanged { automatic },
+        );
+    }
+    Ok(())
+}
+
+/// Saves a Java preference for a registered Minecraft version.
+pub fn set_minecraft_preference(
+    data: &DataDir,
+    events: &DesktopEvents,
+    instance: &Instance,
+    path: Option<&Path>,
+) -> Result<(), JavaCatalogError> {
+    let location = instance.location();
+    let root = location
+        .minecraft_root_id()
+        .filter(|_| location.directory().is_dir())
+        .ok_or(JavaCatalogError::InstanceChanged)?;
+    let folder = instance.name();
+    let tree = location.tree();
+    let path = validated_path(data, path, None)?;
+    let automatic = path.is_none();
+    let instances = DesktopInstances::bind(data.clone(), events, tree.root());
+    let commits = instances
+        .begin_change(CommitSelection::Preserve)
+        .map_err(JavaCatalogError::Admission)?;
+    let saved = axlauncher_state::load_settings(data.path(DataPath::Root))
+        .map_err(|error| JavaCatalogError::Discovery(error.to_string()))?;
+    let _version = tree
+        .lock(GameAccess::EditVersion(folder))
+        .map_err(JavaCatalogError::InstanceLock)?;
+    if !saved
+        .data
+        .minecraft_roots()
+        .any(|entry| entry.id() == root && entry.path() == tree.root())
+        || !location
+            .directory()
+            .symlink_metadata()
+            .is_ok_and(|metadata| axlauncher_storage::is_real_directory(&metadata))
+    {
+        return Err(JavaCatalogError::InstanceChanged);
+    }
+    let changed = javas::update(data.path(DataPath::Root), |saved| {
+        require_registered(saved, path.as_deref())?;
+        let changed = path.as_deref() != saved.minecraft_preference(root, folder);
+        saved.set_minecraft_preference(root, folder, path);
+        Ok::<_, JavaCatalogError>(changed)
+    })??;
+    if changed {
+        commits.publish(
+            Some(instance.id()),
             InstanceChange::JavaPreferenceChanged { automatic },
         );
     }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_render::{ContentRenderer, ImageFetchError};
-use axlauncher_core::desktop::project_images::project_image;
+use axlauncher_core::desktop::content_catalog::images::project_image;
 
 pub(crate) fn renderer() -> ContentRenderer {
     ContentRenderer::new(fetch_image)

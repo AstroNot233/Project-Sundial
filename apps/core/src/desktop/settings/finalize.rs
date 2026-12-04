@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use axlauncher_event::{Delivery, EventEnvelope, EventMetadata, Reservation, ReserveError};
 use axlauncher_scheduler_backend::{DispatchObservation, Finalizer, SchedulerError};
-use axlauncher_state::{self as state, SettingsData, SettingsOrigin};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_state::{self as state, SettingsOrigin};
+use axlauncher_storage::{DataDir, DataPath, Directory};
 
 use super::super::events::{DesktopEvents, RootEvents, fatal_delivery, publish_reserved};
-use super::command::{PreparedSettings, SettingsCommand};
+use super::command::{PreparedSettings, SettingsCommand, SettingsMutation};
 use super::{
     SettingsChangeView, SettingsCommandError, SettingsCommitted, SettingsOutcome,
     SettingsRequestSettled, SettingsSnapshot,
@@ -20,6 +20,7 @@ use super::{
 pub(super) struct SettingsCommit {
     snapshot: SettingsSnapshot,
     view: SettingsChangeView,
+    paths: DataDir,
 }
 
 pub(super) struct SettingsFinalizer {
@@ -49,17 +50,11 @@ impl Finalizer<SettingsCommand> for SettingsFinalizer {
         _: &EventEnvelope<SettingsCommand>,
         prepared: PreparedSettings,
     ) -> futures::future::BoxFuture<'_, Result<Self::Committed, SettingsCommandError>> {
-        let root = self.data.path(DataPath::Root).to_owned();
-        let PreparedSettings { view, mut changes } = prepared;
-        let update = { move |data: &mut SettingsData| apply_changes(data, &mut changes) };
+        let paths = self.data.clone();
         Box::pin(async move {
-            let result = tokio::task::spawn_blocking(move || state::update_settings(&root, update))
+            tokio::task::spawn_blocking(move || commit_settings(paths, prepared))
                 .await
-                .map_err(|_| SettingsCommandError::Scheduler(SchedulerError::Interrupted))??;
-            Ok(result.changed.then(|| SettingsCommit {
-                snapshot: SettingsSnapshot::from_state(result.data, SettingsOrigin::Stored),
-                view,
-            }))
+                .map_err(|_| SettingsCommandError::Scheduler(SchedulerError::Interrupted))?
         })
     }
 
@@ -120,9 +115,9 @@ impl SettingsFinalizer {
             .envelope(
                 command.origin,
                 SettingsCommitted {
-                    data_root: self.root.scope(),
                     change: commit.view,
                     snapshot: commit.snapshot,
+                    paths: commit.paths,
                 },
                 Some(command),
             )
@@ -132,8 +127,49 @@ impl SettingsFinalizer {
     }
 }
 
-fn apply_changes(data: &mut SettingsData, changes: &mut Vec<axlauncher_state::SettingsChange>) {
-    changes
-        .drain(..)
-        .for_each(|change| data.apply_change(change));
+fn commit_settings(
+    paths: DataDir,
+    prepared: PreparedSettings,
+) -> Result<Option<SettingsCommit>, SettingsCommandError> {
+    let PreparedSettings { view, mutation } = prepared;
+    let mut resolved = None;
+    let result = state::try_update_settings(paths.path(DataPath::Root), |data| {
+        resolved = apply_mutation(&paths, data, mutation)?;
+        Ok(())
+    })?;
+    Ok(result.changed.then(|| {
+        let paths = resolved.unwrap_or_else(|| resolve_workspace(paths, result.data.workspace()));
+        SettingsCommit {
+            snapshot: SettingsSnapshot::from_state(result.data, SettingsOrigin::Stored),
+            view,
+            paths,
+        }
+    }))
+}
+
+fn apply_mutation(
+    paths: &DataDir,
+    data: &mut state::SettingsData,
+    mutation: SettingsMutation,
+) -> Result<Option<DataDir>, state::SettingsError> {
+    match mutation {
+        SettingsMutation::Roots(roots) => roots.apply(paths, data),
+        SettingsMutation::Changes(changes) => {
+            for change in changes {
+                data.apply_change(change);
+            }
+            Ok(None)
+        }
+        SettingsMutation::Heap { expected, memory } => data
+            .replace_memory_if_current(expected, memory)
+            .then_some(None)
+            .ok_or(state::SettingsError::ChangedMemory),
+    }
+}
+
+fn resolve_workspace(mut paths: DataDir, workspace: Option<&std::path::Path>) -> DataDir {
+    if let Err(error) = paths.set_directory(Directory::Workspace, workspace) {
+        tracing::warn!(%error, "Could not resolve the saved workspace");
+    }
+    paths
 }

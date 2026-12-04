@@ -8,6 +8,7 @@ mod base;
 mod jars;
 mod patches;
 
+use axlauncher_core::storage::GameLayout;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,7 +18,7 @@ use axlauncher_core::launch::{Target, chain, version};
 use axlauncher_core::network::ReqwestNetwork;
 use axlauncher_core::state::profile::{Game, Profile, StagedProfile};
 use axlauncher_core::storage::{
-    AtomicFile, DataDir, DataPath, GameAccess, GameDir, VersionPath, write_atomic,
+    AtomicFile, DataDir, DataPath, GameAccess, GameDir, ManagedFile, VersionPath, write_atomic,
 };
 use axlauncher_download_engine::Direct;
 use axlauncher_install_runtime::prepare;
@@ -64,7 +65,10 @@ async fn convert(input: &Path, data: &DataDir) -> Result<PathBuf> {
         io::copy(input, file.file())?;
         file.commit(&destination)
     })?;
-    let game_root = GameDir::isolated(staging.directory());
+    let game_root = GameDir::new(
+        ManagedFile::InstanceRuntime.path(staging.directory()),
+        GameLayout::Axolotl,
+    );
     let lock = game_root.lock(GameAccess::Install)?;
     let target = Target::host();
     let network = ReqwestNetwork::desktop()?;

@@ -4,7 +4,7 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axlauncher_storage::{DataDir, GameAccess};
+use axlauncher_storage::DataDir;
 use tokio::task::JoinSet;
 
 use crate::downloads::Downloads;
@@ -43,11 +43,7 @@ pub async fn install_traced(
     if !command.uses_data(data) {
         return Err("The installation request does not match the host's game layout.".into());
     }
-    let lock = data
-        .game()
-        .lock(GameAccess::Install)
-        .map(Arc::new)
-        .map_err(|error| format!("Cannot lock shared game files: {error}"))?;
+    let lock = command.lock(data)?;
     let worker = workers::start(Arc::clone(&lock))?;
     let _lease = downloads.hold();
     let mut relays = Relays {
@@ -75,7 +71,7 @@ pub async fn install_traced(
 
 struct Relays {
     downloads: Downloads,
-    lock: Arc<File>,
+    lock: Arc<[File]>,
     cancel: Cancellation,
     tasks: JoinSet<TransferResult>,
 }

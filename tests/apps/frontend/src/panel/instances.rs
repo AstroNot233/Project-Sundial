@@ -1,5 +1,5 @@
 use axlauncher_core::state::profile::{self, Game};
-use axlauncher_core::storage::Directory;
+use axlauncher_core::storage::{DataPath, Directory};
 
 use super::*;
 
@@ -15,16 +15,28 @@ fn completion_refreshes_the_list_after_reselecting_the_default_root() {
     current
         .set_directory(Directory::AppData, Some(&root))
         .unwrap();
-    let mut state = InstancesState::new(discover(current.path(DataPath::Profiles)));
     let installed = profile::create(
         worker.path(DataPath::Profiles),
         "Installed",
         Game::new("1.21.11"),
     )
     .unwrap();
+    let mut state = InstancesState::new(crate::scan_instances(Some(&current), None));
+    profile::mark_installed(&installed, "1.21.11").unwrap();
 
-    assert!(state.refresh_for(Some(&current), &worker));
-    assert!(state.find(&installed).is_some());
+    assert!(state.refresh_installed(Some(&current), &worker, &installed));
+    assert_eq!(
+        state
+            .find(&installed)
+            .unwrap()
+            .profile()
+            .unwrap()
+            .game()
+            .unwrap()
+            .version_id
+            .as_deref(),
+        Some("1.21.11")
+    );
 }
 
 #[test]
@@ -33,11 +45,11 @@ fn completion_leaves_another_instance_directory_untouched() {
     let worker = DataDir::isolated(fixture.path()).unwrap();
     let mut current = worker.clone();
     current
-        .set_directory(Directory::UserData, Some(&fixture.path().join("other")))
+        .set_directory(Directory::Workspace, Some(&fixture.path().join("other")))
         .unwrap();
     let profiles = current.path(DataPath::Profiles);
     let selected = profile::create(profiles, "Current", Game::new("1.21.11")).unwrap();
-    let mut state = InstancesState::new(discover(profiles));
+    let mut state = InstancesState::new(crate::scan_instances(Some(&current), None));
     let installed = profile::create(
         worker.path(DataPath::Profiles),
         "Installed",
@@ -45,7 +57,7 @@ fn completion_leaves_another_instance_directory_untouched() {
     )
     .unwrap();
 
-    assert!(!state.refresh_for(Some(&current), &worker));
+    assert!(!state.refresh_installed(Some(&current), &worker, &installed));
     assert!(state.find(&installed).is_none());
-    assert_eq!(state.selected().unwrap().directory, selected);
+    assert_eq!(state.selected().unwrap().location().directory(), selected);
 }

@@ -5,12 +5,12 @@ use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
 use super::{DesktopEvents, Progress, worker};
+use crate::desktop::instance_model::InstanceId;
 use axlauncher_event::{
     EventCategory, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
     LifecyclePhase, Reservation,
 };
 use axlauncher_observability::{TraceContext, metric};
-use uuid::Uuid;
 
 use crate::desktop::events::publish_reserved;
 
@@ -19,7 +19,8 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallPurpose {
     Profile,
-    GamePreparation,
+    NewInstance,
+    Repair,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +53,7 @@ pub enum InstallOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstallEvent {
     pub purpose: InstallPurpose,
-    pub profile: Option<Uuid>,
+    pub instance: Option<InstanceId>,
     pub state: InstallState,
 }
 
@@ -61,7 +62,7 @@ pub struct InstallEvent {
 pub struct InstallTerminal {
     attempt: EventScope,
     purpose: InstallPurpose,
-    profile: Option<Uuid>,
+    instance: Option<InstanceId>,
     outcome: InstallOutcome,
     version: Option<String>,
     reason: Option<String>,
@@ -76,8 +77,8 @@ impl InstallTerminal {
         self.purpose
     }
 
-    pub const fn profile(&self) -> Option<Uuid> {
-        self.profile
+    pub const fn instance(&self) -> Option<InstanceId> {
+        self.instance
     }
 
     pub const fn outcome(&self) -> InstallOutcome {
@@ -108,7 +109,7 @@ impl EventPayload for InstallEvent {
 pub(super) struct Observation<'a> {
     events: &'a DesktopEvents,
     purpose: InstallPurpose,
-    profile: Option<Uuid>,
+    instance: Option<InstanceId>,
     initial: EventMetadata,
     terminal: Option<Reservation>,
     last_progress: Option<(Instant, Progress)>,
@@ -123,7 +124,7 @@ impl<'a> Observation<'a> {
         scope: EventScope,
         terminal: Reservation,
         purpose: InstallPurpose,
-        profile: Option<Uuid>,
+        instance: Option<InstanceId>,
         retry: bool,
     ) -> Self {
         let first = EventEnvelope::new(
@@ -131,7 +132,7 @@ impl<'a> Observation<'a> {
             EventOrigin::User,
             InstallEvent {
                 purpose,
-                profile,
+                instance,
                 state: InstallState::Requested { retry },
             },
         );
@@ -141,7 +142,7 @@ impl<'a> Observation<'a> {
         Self {
             events,
             purpose,
-            profile,
+            instance,
             initial,
             terminal: Some(terminal),
             last_progress: None,
@@ -213,7 +214,7 @@ impl<'a> Observation<'a> {
         let terminal_event = InstallTerminal {
             attempt: self.initial.scope,
             purpose: self.purpose,
-            profile: self.profile,
+            instance: self.instance,
             outcome,
             version,
             reason,
@@ -262,7 +263,7 @@ impl<'a> Observation<'a> {
     fn payload(&self, state: InstallState) -> InstallEvent {
         InstallEvent {
             purpose: self.purpose,
-            profile: self.profile,
+            instance: self.instance,
             state,
         }
     }

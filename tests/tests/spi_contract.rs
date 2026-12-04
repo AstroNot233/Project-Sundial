@@ -5,6 +5,7 @@
 //! against a port works with any provider, including a test double it has
 //! never seen. If this stops compiling, the port has leaked a concrete type.
 
+use axlauncher_storage::GameLayout;
 use std::path::{Path, PathBuf};
 
 use axlauncher_network_spi::{
@@ -193,6 +194,7 @@ impl axlauncher_spi::ModLoader for FixedLoader {
     ) -> Result<axlauncher_spi::LoaderResolution, axlauncher_spi::LoaderError> {
         Ok(axlauncher_spi::LoaderResolution::Profile(
             axlauncher_spi::LoaderProfile {
+                installer_recipe: None,
                 version_id: format!("{}-0.20.1", request.game_version),
                 document: serde_json::to_vec(&serde_json::json!({
                     "id": "fabric-loader-0.20.1-1.21.11",
@@ -233,7 +235,7 @@ fn install_from(
         return Err("expected a resolved profile".into());
     };
     let placed = axlauncher_install_runtime::loader::place(
-        &axlauncher_storage::GameDir::standalone(game_root),
+        &axlauncher_storage::GameDir::new(game_root, GameLayout::Axolotl),
         &profile,
     )
     .map_err(|error| error.to_string())?;

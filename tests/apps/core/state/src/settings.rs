@@ -10,8 +10,12 @@ fn concurrent_updates_keep_both_language_and_theme() {
     let root = temp.path();
     load_settings(root).unwrap();
     let start = std::sync::Barrier::new(2);
-    let language = |settings: &mut SettingsData| settings.default_game_language = "zh_cn".into();
-    let theme = |settings: &mut SettingsData| settings.theme = ThemeChoice::Light;
+    let language = |settings: &mut SettingsData| {
+        settings.default_game_language = "zh_cn".into();
+    };
+    let theme = |settings: &mut SettingsData| {
+        settings.theme = ThemeChoice::Light;
+    };
     std::thread::scope(|scope| {
         scope.spawn(|| {
             start.wait();
@@ -48,6 +52,27 @@ fn a_missing_file_is_created_with_defaults() {
 }
 
 #[test]
+fn minecraft_root_registration_keeps_its_id_when_settings_reopen() {
+    let temp = TempRoot::new();
+    let path = std::path::absolute(temp.path().join("minecraft")).unwrap();
+    let registration = MinecraftRoot::new(path.clone());
+    let id = registration.id();
+    update_settings(temp.path(), |settings| {
+        settings.apply_change(SettingsChange::AddMinecraftRoot(registration));
+    })
+    .unwrap();
+    let reloaded = load_settings(temp.path()).unwrap().data;
+    let stored = reloaded.minecraft_roots().next().unwrap();
+    assert_eq!(stored.id(), id);
+    assert_eq!(stored.path(), path);
+    let removed = update_settings(temp.path(), |settings| {
+        settings.apply_change(SettingsChange::RemoveMinecraftRoot(id));
+    })
+    .unwrap();
+    assert!(removed.data.minecraft_roots().next().is_none());
+}
+
+#[test]
 fn a_saved_theme_roundtrips() {
     let temp = TempRoot::new();
     let data = SettingsData {
@@ -71,7 +96,10 @@ fn fallen_proxy_defaults_to_off_and_can_be_enabled_in_existing_settings() {
         r#"{"schema_version":1,"data":{"theme":"light"}}"#,
     );
     assert!(!load_settings(temp.path()).unwrap().data.use_fallen_proxy);
-    update_settings(temp.path(), |settings| settings.use_fallen_proxy = true).unwrap();
+    update_settings(temp.path(), |settings| {
+        settings.use_fallen_proxy = true;
+    })
+    .unwrap();
     let loaded = load_settings(temp.path()).unwrap();
     assert!(loaded.data.use_fallen_proxy);
     assert_eq!(loaded.data.theme, ThemeChoice::Light);
@@ -137,46 +165,22 @@ fn heap_edits_preserve_old_v1_envelopes_and_non_memory_values() {
     });
     let path = seed(temp.path(), &old.to_string());
     let memory = MemoryAllocation::Manual(axlauncher_domain::memory::MaximumHeap::new(16).unwrap());
-    let latest =
-        set_memory_if_current(temp.path(), MemoryAllocation::Automatic, memory, || true).unwrap();
-    assert_eq!(latest.theme, ThemeChoice::Light);
-    assert_eq!(latest.memory(), memory);
+    let latest = update_settings(temp.path(), |data| {
+        assert!(data.replace_memory_if_current(MemoryAllocation::Automatic, memory));
+    })
+    .unwrap();
+    assert!(latest.changed);
+    assert_eq!(latest.data.theme(), ThemeChoice::Light);
+    assert_eq!(latest.data.memory(), memory);
     old["data"]["memory"] = serde_json::json!({"mode": "manual", "maximum_mib": 16});
     let read = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(read(), old);
-    assert!(matches!(
-        set_memory_if_current(temp.path(), MemoryAllocation::Automatic, memory, || true),
-        Err(SettingsError::ChangedMemory)
-    ));
-    assert!(matches!(
-        set_memory_if_current(temp.path(), memory, MemoryAllocation::Automatic, || false),
-        Err(SettingsError::Cancelled)
-    ));
+    let unchanged = update_settings(temp.path(), |data| {
+        assert!(data.replace_memory_if_current(memory, memory));
+    })
+    .unwrap();
+    assert!(!unchanged.changed);
     assert_eq!(read(), old);
-    set_memory_if_current(temp.path(), memory, MemoryAllocation::Automatic, || true).unwrap();
-    old["data"]["memory"] = serde_json::json!({"mode": "automatic"});
-    assert_eq!(read(), old);
-}
-
-#[test]
-fn a_heap_edit_refuses_unknown_schema_without_interpreting_its_payload() {
-    let temp = TempRoot::new();
-    let old = r#"{"schema_version":2,"data":["foreign"]}"#;
-    let path = seed(temp.path(), old);
-    assert_eq!(
-        load_settings(temp.path()).unwrap().origin,
-        SettingsOrigin::ReadOnlyOtherSchema { found: 2 }
-    );
-    assert!(matches!(
-        set_memory_if_current(
-            temp.path(),
-            MemoryAllocation::Automatic,
-            MemoryAllocation::Automatic,
-            || true
-        ),
-        Err(SettingsError::RefusedSchema { found: 2, .. })
-    ));
-    assert_eq!(fs::read_to_string(path).unwrap(), old);
 }
 #[test]
 fn an_unreadable_document_is_quarantined_and_defaults_apply() {
@@ -272,7 +276,9 @@ fn the_launcher_language_defaults_and_persists_independently_of_minecraft() {
     );
 
     update_settings(root, |data| {
-        data.set_launcher_language(LauncherLanguage::SimplifiedChinese)
+        data.apply_change(SettingsChange::LauncherLanguage(
+            LauncherLanguage::SimplifiedChinese,
+        ));
     })
     .unwrap();
 
@@ -320,7 +326,7 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
         );
 
         let saved = update_settings(root, |data| {
-            data.set_launcher_language(LauncherLanguage::English);
+            data.apply_change(SettingsChange::LauncherLanguage(LauncherLanguage::English));
         })
         .unwrap();
         assert_eq!(saved.data.launcher_language(), LauncherLanguage::English);

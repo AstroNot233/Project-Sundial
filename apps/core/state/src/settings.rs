@@ -14,7 +14,6 @@
 //! about what the file means.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,12 +22,18 @@ use axlauncher_domain::memory::MemoryAllocation;
 use axlauncher_storage::{Document, ManagedFile, write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::document::{self, Schema};
 
 mod update;
 
-pub use update::{SettingsWrite, save_settings, update_settings};
+pub use update::{SettingsWrite, save_settings, try_update_settings, update_settings};
+
+mod error;
+mod minecraft_root;
+pub use error::SettingsError;
+pub use minecraft_root::MinecraftRoot;
 
 /// The only settings schema this build writes.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
@@ -70,6 +75,9 @@ pub enum SettingsChange {
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
+    Workspace(Option<PathBuf>),
+    AddMinecraftRoot(MinecraftRoot),
+    RemoveMinecraftRoot(Uuid),
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
     DownloadConcurrency(u32),
@@ -87,6 +95,10 @@ pub struct SettingsData {
     /// The initial Minecraft language, with an empty value following the launcher.
     #[serde(default)]
     default_game_language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    minecraft_roots: Vec<MinecraftRoot>,
     /// How many files may be requested at once.
     #[serde(default = "default_download_concurrency")]
     pub max_concurrent_downloads: u32,
@@ -148,10 +160,6 @@ impl SettingsData {
         }
     }
 
-    pub fn set_launcher_language(&mut self, language: LauncherLanguage) {
-        self.launcher_language = LauncherLanguagePreference::Known(language);
-    }
-
     pub const fn memory(&self) -> MemoryAllocation {
         self.memory
     }
@@ -175,6 +183,15 @@ impl SettingsData {
     pub fn default_game_language(&self) -> &str {
         &self.default_game_language
     }
+
+    pub fn workspace(&self) -> Option<&Path> {
+        self.workspace.as_deref()
+    }
+
+    pub fn minecraft_roots(&self) -> impl ExactSizeIterator<Item = &MinecraftRoot> {
+        self.minecraft_roots.iter()
+    }
+
     pub const fn max_concurrent_downloads(&self) -> u32 {
         self.max_concurrent_downloads
     }
@@ -191,17 +208,25 @@ impl SettingsData {
     }
 
     /// Applies a preference without replacing unrelated values in the snapshot.
-    pub fn apply_change(&mut self, change: SettingsChange) {
+    pub fn apply_change(&mut self, change: SettingsChange) -> bool {
         match change {
             SettingsChange::Theme(theme) => self.theme = theme,
-            SettingsChange::LauncherLanguage(language) => self.set_launcher_language(language),
+            SettingsChange::LauncherLanguage(language) => {
+                self.launcher_language = LauncherLanguagePreference::Known(language);
+            }
             SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
+            SettingsChange::Workspace(workspace) => self.workspace = workspace,
+            SettingsChange::AddMinecraftRoot(root) => self.minecraft_roots.push(root),
+            SettingsChange::RemoveMinecraftRoot(id) => {
+                self.minecraft_roots.retain(|root| root.id() != id)
+            }
             SettingsChange::DownloadSource(source, preference) => {
                 self.set_download_source(source, preference);
             }
             SettingsChange::FallenProxy(enabled) => self.use_fallen_proxy = enabled,
             SettingsChange::DownloadConcurrency(maximum) => self.max_concurrent_downloads = maximum,
         }
+        true
     }
 
     fn set_download_source(&mut self, source: DownloadSource, preference: SourcePreference) {
@@ -229,6 +254,8 @@ impl Default for SettingsData {
             theme: ThemeChoice::default(),
             launcher_language: LauncherLanguagePreference::default(),
             default_game_language: String::new(),
+            workspace: None,
+            minecraft_roots: Vec::new(),
             max_concurrent_downloads: default_download_concurrency(),
             max_concurrent_writes: default_concurrency(),
             default_page: "home".into(),
@@ -265,61 +292,6 @@ pub enum SettingsOrigin {
 pub struct LoadedSettings {
     pub data: SettingsData,
     pub origin: SettingsOrigin,
-}
-
-#[derive(Debug)]
-pub enum SettingsError {
-    Read { path: PathBuf, source: io::Error },
-    Write { path: PathBuf, source: io::Error },
-    Quarantine { path: PathBuf, source: io::Error },
-    RefusedSchema { path: PathBuf, found: u32 },
-    RefusedUnreadable { path: PathBuf },
-    ChangedMemory,
-    Cancelled,
-}
-
-impl fmt::Display for SettingsError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Read { path, source } => {
-                write!(formatter, "cannot read {}: {source}", path.display())
-            }
-            Self::Write { path, source } => {
-                write!(formatter, "cannot write {}: {source}", path.display())
-            }
-            Self::Quarantine { path, source } => {
-                write!(formatter, "cannot move {} aside: {source}", path.display())
-            }
-            Self::RefusedSchema { path, found } => write!(
-                formatter,
-                "{} uses schema {found}; this build writes schema {SETTINGS_SCHEMA_VERSION}",
-                path.display()
-            ),
-            Self::RefusedUnreadable { path } => {
-                write!(
-                    formatter,
-                    "{} is unreadable; refusing to replace it",
-                    path.display()
-                )
-            }
-            Self::ChangedMemory => write!(
-                formatter,
-                "The global memory setting changed. Reopen the editor to continue."
-            ),
-            Self::Cancelled => write!(formatter, "The settings edit was cancelled."),
-        }
-    }
-}
-
-impl std::error::Error for SettingsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Read { source, .. }
-            | Self::Write { source, .. }
-            | Self::Quarantine { source, .. } => Some(source),
-            _ => None,
-        }
-    }
 }
 
 /// Reads the settings under `root`, creating the file with defaults when none
@@ -380,66 +352,6 @@ fn quarantine(path: PathBuf, invalid: PathBuf) -> Result<LoadedSettings, Setting
         data,
         origin: SettingsOrigin::Quarantined { path: invalid },
     })
-}
-
-/// A memory edit preserves the latest unrelated settings and envelope fields.
-pub fn set_memory_if_current(
-    root: &Path,
-    expected: MemoryAllocation,
-    memory: MemoryAllocation,
-    begin_commit: impl FnOnce() -> bool,
-) -> Result<SettingsData, SettingsError> {
-    let _guard = lock_settings(root)?;
-    let path = Document::Settings.path(root);
-    let (mut data, mut document) = editable_settings(&path)?;
-    if !data.replace_memory_if_current(expected, memory) {
-        return Err(SettingsError::ChangedMemory);
-    }
-    document["data"]["memory"] = serde_json::to_value(memory).expect("memory serializes");
-    if !begin_commit() {
-        return Err(SettingsError::Cancelled);
-    }
-    write_document(&path, &document)?;
-    Ok(data)
-}
-
-fn editable_settings(path: &Path) -> Result<(SettingsData, Value), SettingsError> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let data = SettingsData::default();
-            let document = SettingsDocument {
-                schema_version: SETTINGS_SCHEMA_VERSION,
-                data: data.clone(),
-            };
-            return Ok((
-                data,
-                serde_json::to_value(document).expect("settings serialize"),
-            ));
-        }
-        Err(source) => {
-            return Err(SettingsError::Read {
-                path: path.to_owned(),
-                source,
-            });
-        }
-    };
-    let unreadable = || SettingsError::RefusedUnreadable {
-        path: path.to_owned(),
-    };
-    let schema: Schema = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    if schema.schema_version != SETTINGS_SCHEMA_VERSION {
-        return Err(SettingsError::RefusedSchema {
-            path: path.to_owned(),
-            found: schema.schema_version,
-        });
-    }
-    let parsed: SettingsDocument = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    let document: Value = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    if !document.get("data").is_some_and(Value::is_object) {
-        return Err(unreadable());
-    }
-    Ok((parsed.data, document))
 }
 
 fn write_settings(path: &Path, data: &SettingsData) -> Result<(), SettingsError> {

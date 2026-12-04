@@ -17,10 +17,18 @@ fn platform_defaults_keep_data_cache_and_temporary_roots_separate() {
     assert_eq!(paths.path(DataPath::Root), data.join("AXLauncher"));
     assert_eq!(paths.path(DataPath::Logs), data.join("AXLauncher/logs"));
     assert_eq!(
+        paths.path(DataPath::Workspace),
+        data.join("AXLauncher/.axolotl")
+    );
+    assert_eq!(
         paths.path(DataPath::Profiles),
-        data.join("AXLauncher/profiles")
+        data.join("AXLauncher/.axolotl/profiles")
     );
     assert_eq!(paths.path(DataPath::Cache), cache.join("AXLauncher"));
+    assert_eq!(
+        paths.path(DataPath::AuthAgent),
+        cache.join("AXLauncher/authlib-injector/authlib-injector-1.2.8.jar")
+    );
     assert_eq!(paths.path(DataPath::Temp), temp);
 }
 
@@ -39,7 +47,10 @@ fn an_environment_override_isolates_all_roots_without_using_platform_defaults() 
     assert_eq!(paths.path(DataPath::Root), path);
     assert_eq!(paths.path(DataPath::Cache), path.join("caches"));
     assert_eq!(paths.path(DataPath::Logs), path.join("logs"));
-    assert_eq!(paths.path(DataPath::Profiles), path.join("profiles"));
+    assert_eq!(
+        paths.path(DataPath::Profiles),
+        path.join(".axolotl/profiles")
+    );
     assert_eq!(paths.path(DataPath::Temp), path.join("tmp"));
 }
 
@@ -54,7 +65,7 @@ fn session_overrides_do_not_change_snapshots_already_held_by_workers() {
         .unwrap();
     for (kind, name) in [
         (Directory::AppCache, "custom-cache"),
-        (Directory::UserData, "custom-profiles"),
+        (Directory::Workspace, "custom-workspace"),
         (Directory::AppTemp, "custom-temp"),
     ] {
         paths.set_directory(kind, Some(&other.join(name))).unwrap();
@@ -62,10 +73,20 @@ fn session_overrides_do_not_change_snapshots_already_held_by_workers() {
     assert_eq!(paths.path(DataPath::Root), other);
     assert_eq!(
         paths.path(DataPath::Profiles),
-        other.join("custom-profiles")
+        other.join("custom-workspace/profiles")
     );
     assert_eq!(paths.path(DataPath::Cache), other.join("custom-cache"));
     assert_eq!(paths.path(DataPath::Temp), other.join("custom-temp"));
+    assert_eq!(paths.game().root(), other.join("custom-workspace/meta"));
+    let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    assert_eq!(
+        paths
+            .game()
+            .native_classifier_archive(Path::new("native.jar"), Some(hash)),
+        other
+            .join("custom-workspace/cache/minecraft-natives")
+            .join(format!("{hash}.jar"))
+    );
     assert!(!other.exists());
     assert_eq!(
         worker_paths.path(DataPath::Cache),
@@ -75,7 +96,7 @@ fn session_overrides_do_not_change_snapshots_already_held_by_workers() {
     for kind in [
         Directory::AppData,
         Directory::AppCache,
-        Directory::UserData,
+        Directory::Workspace,
         Directory::AppTemp,
     ] {
         paths.set_directory(kind, None).unwrap();
@@ -84,6 +105,7 @@ fn session_overrides_do_not_change_snapshots_already_held_by_workers() {
         DataPath::Root,
         DataPath::Cache,
         DataPath::Logs,
+        DataPath::Workspace,
         DataPath::Profiles,
         DataPath::Temp,
         DataPath::JavaVersions,

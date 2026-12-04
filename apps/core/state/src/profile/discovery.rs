@@ -73,7 +73,7 @@ pub struct ProfileDiscovery {
 }
 
 /// The physical directory is independent of the UUID in the manifest.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct DiscoveredProfile {
     pub directory: PathBuf,

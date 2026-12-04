@@ -3,11 +3,11 @@
 
 use std::{io, path::PathBuf};
 
-use axlauncher_core::desktop::modpacks::{DesktopModpacks, ModpackInspectView, ModpackOptionView};
+use axlauncher_core::desktop::modpacks::{ModpackClient, ModpackInspectView, ModpackOptionView};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, BackgroundExecutor, Checkbox, Disableable, ElementId, Entity, Input,
-    InputState, IntoElement, Label, SharedString, Window, v_flex,
+    ActiveTheme, App, Checkbox, Disableable, ElementId, Entity, Input, InputState, IntoElement,
+    Label, SharedString, Window, v_flex,
 };
 
 use crate::i18n::tr;
@@ -91,14 +91,12 @@ pub(super) fn option_checkbox(
 
 pub(super) async fn inspect_path(
     path: Result<Option<PathBuf>, String>,
-    executor: BackgroundExecutor,
+    client: &ModpackClient,
 ) -> Result<Option<ModpackInspectView>, String> {
     let Some(path) = path? else { return Ok(None) };
-    executor
-        .spawn(async move {
-            DesktopModpacks::inspect(&path)
-                .map(Some)
-                .map_err(|error| error.to_string())
-        })
+    client
+        .inspect(path)
         .await
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
