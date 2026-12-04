@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use axlauncher_core::desktop::accounts::{
-    AccountId, AccountSnapshot, Action, ChoiceId, LauncherId, Profile, Reply, SignInCommit,
+    AccountId, AccountSnapshot, ChoiceId, LauncherId, Profile, SignInCommit, SignInOutcome,
+    SignInRequest,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -238,11 +239,11 @@ impl Form {
         true
     }
 
-    fn sign_in_request(&self, window: &mut Window, cx: &mut App) -> Option<Action> {
+    fn sign_in_request(&self, window: &mut Window, cx: &mut App) -> Option<SignInRequest> {
         if self.choice.is_some() {
             return None;
         }
-        let request = Action::Yggdrasil {
+        let request = SignInRequest::Yggdrasil {
             launcher: self.launcher?,
             url: self.url.read(cx).value().to_string(),
             username: self.username.read(cx).value().to_string(),
@@ -258,10 +259,10 @@ impl Form {
         profile: Profile,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Action> {
+    ) -> Option<SignInRequest> {
         let choice = self.choice.take()?;
         self.retain_focus_when_replacing_fields(window, cx);
-        Some(Action::Choose {
+        Some(SignInRequest::Choose {
             choice: choice.id,
             profile,
         })
@@ -387,7 +388,7 @@ impl AccountsPanel {
 
     fn run_third_party(
         &mut self,
-        request: Action,
+        request: SignInRequest,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -448,29 +449,24 @@ impl AccountsPanel {
     }
 }
 
-async fn run(action: Action, service: &DesktopAccounts, commit: &SignInCommit) -> ResultState {
+async fn run(
+    action: SignInRequest,
+    service: &DesktopAccounts,
+    commit: &SignInCommit,
+) -> ResultState {
     match service
-        .sign_in(action, commit, |reply| {
-            if matches!(reply, Reply::Saving) {
-                commit.confirm_commit();
-            }
-        })
+        .sign_in(action, commit, |_| {})
         .await
         .map_err(|error| error.to_string())?
     {
-        Some(Reply::Snapshot { snapshot, .. }) => Ok(Outcome::Saved(snapshot)),
-        Some(Reply::Profiles { choice, profiles }) if commit.is_pending() => {
+        Some(SignInOutcome::Saved(snapshot)) => Ok(Outcome::Saved(snapshot)),
+        Some(SignInOutcome::Profiles { choice, profiles }) => {
             Ok(Outcome::Profiles(ProfileChoice {
                 id: choice,
                 profiles,
             }))
         }
-        Some(Reply::Profiles { choice, .. }) => {
-            service.discard_choice(choice);
-            Ok(Outcome::Cancelled)
-        }
         None => Ok(Outcome::Cancelled),
-        _ => Err("The account worker sent an invalid sign-in result.".into()),
     }
 }
 

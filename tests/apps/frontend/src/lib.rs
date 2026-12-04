@@ -4,7 +4,7 @@
 use std::sync::mpsc;
 
 use axlauncher_core::desktop::{instance_model::discover_roots, settings::SettingsSnapshot};
-use axlauncher_core::storage::DataDir;
+use axlauncher_storage::DataDir;
 
 use super::*;
 

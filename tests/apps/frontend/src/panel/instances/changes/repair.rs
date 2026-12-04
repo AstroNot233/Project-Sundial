@@ -7,7 +7,7 @@ use super::*;
 fn failed_native_repairs_settle_the_registered_root_slot() {
     use crate::installations::Installation;
     use axlauncher_core::desktop::installation::{InstallState, InstallTarget};
-    use axlauncher_core::storage::{GameAccess, GameDir, GameLayout, VersionPath};
+    use axlauncher_storage::{GameAccess, GameDir, GameLayout, VersionPath};
 
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path().join("launcher")).unwrap();

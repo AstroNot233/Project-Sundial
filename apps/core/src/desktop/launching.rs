@@ -40,6 +40,7 @@ use player::resolve_session;
 use preflight::heap_policy;
 
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
+#[cfg(feature = "dev-tools")]
 pub use preflight::{LaunchPreflight, LaunchQueryError, preflight};
 
 pub const DEFAULT_GAME_LANGUAGE: &str = "en_us";

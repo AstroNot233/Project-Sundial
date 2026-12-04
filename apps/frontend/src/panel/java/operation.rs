@@ -7,7 +7,9 @@ use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_core::desktop::java;
 use axlauncher_ui::Context;
 
-use super::{JavaEvent, JavaPanel};
+#[cfg(feature = "dev-tools")]
+use super::JavaEvent;
+use super::JavaPanel;
 pub(super) use java::{JavaOperation as Operation, JavaOperationError as OperationError};
 
 pub(super) enum Activity {
@@ -39,6 +41,7 @@ impl Activity {
         }
     }
 
+    #[cfg(feature = "dev-tools")]
     pub(super) fn writes(&self) -> bool {
         matches!(self, Self::Discovering | Self::SavingCatalog)
     }
@@ -66,12 +69,12 @@ fn activity(operation: &Operation) -> Activity {
 
 impl JavaPanel {
     pub(super) fn run(&mut self, operation: Operation, cx: &mut Context<'_, Self>) {
-        let refreshing = matches!(operation, Operation::Refresh);
         let Some(paths) = self.begin(activity(&operation)) else {
             return;
         };
         let root = paths.root().to_owned();
-        if refreshing {
+        #[cfg(feature = "dev-tools")]
+        if matches!(operation, Operation::Refresh) {
             cx.emit(JavaEvent::RefreshStarted);
         }
         let reply = java::submit(paths, &self.events, operation);

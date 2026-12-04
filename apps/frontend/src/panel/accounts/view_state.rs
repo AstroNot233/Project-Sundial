@@ -95,6 +95,7 @@ impl RootView {
             .as_ref()
             .is_some_and(|paths| root == root_scope(paths.root(), &self.events))
         {
+            #[cfg(feature = "dev-tools")]
             self.invalidate_inspection();
             cx.notify();
         }

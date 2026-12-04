@@ -15,13 +15,13 @@ use axlauncher_core::desktop::{
     instances::{DesktopInstances, InstanceCommitted, InstanceSessionApplied},
     launching::{LaunchFailureKind, LaunchJob, LaunchOutcome, Player},
 };
-use axlauncher_core::event::{
+use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventOrigin, EventScope,
     PostHook, Registration, ScopedRegistration,
 };
-use axlauncher_core::launch::plan::Session;
-use axlauncher_core::state::profile::{self, Game};
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_launch::plan::Session;
+use axlauncher_state::profile::{self, Game};
+use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Context, Entity};
 use gpui::TestAppContext;
 

@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_spi::modrinth::{
+    CatalogError, Comparison, Facet, FacetField, HashAlgorithm, HashLookup, ProjectHit, ProjectKey,
+    ProjectVersions, Search, SearchResult, SearchSort as ModrinthSort, Version, VersionFilters,
+};
 use axlauncher_storage::DataDir;
+use axlauncher_worker::modrinth::DesktopModrinth;
 use url::Url;
 
-use super::super::modrinth::{
-    CatalogError, Comparison, DesktopModrinth, Facet, FacetField, HashAlgorithm, HashLookup,
-    ProjectHit, ProjectKey, ProjectVersions, Search, SearchResult, SearchSort as ModrinthSort,
-    Version, VersionFilters,
-};
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
     ProjectKind, ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,

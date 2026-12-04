@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_download_spi::{DownloadJob, ExtraDigest, PackOrigins};
+use axlauncher_spi::modrinth;
 use url::Url;
 
-use super::super::super::{curseforge, modrinth};
+use super::super::super::curseforge;
 use super::*;
 
 const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The Debug page's editor and preview for Markdown and HTML.
+//! The opt-in Debug page's editor and preview for Markdown and HTML.
 
 use axlauncher_content_render::{ContentDocument, ContentRenderer, ContentType};
 use axlauncher_ui::prelude::*;

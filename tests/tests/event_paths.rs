@@ -40,7 +40,7 @@ const CONTENT_DEBUG: &str =
 const CONTENT_ACTIONS: &str =
     include_str!("../../apps/frontend/src/panel/instances/content_index/actions.rs");
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
-const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/bootstrap.rs");
+const HOST_BOOTSTRAP: &str = include_str!("../../apps/core/src/host_bootstrap.rs");
 
 #[test]
 fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {
@@ -165,6 +165,7 @@ fn only_core_composes_and_publishes_the_desktop_bus() {
                     "publish_reserved",
                     "DesktopEvents::with_bus",
                     "EventBus::with_diagnostics",
+                    "DesktopLifecycle::start",
                 ],
                 "composes or publishes the desktop bus",
             );
@@ -174,11 +175,11 @@ fn only_core_composes_and_publishes_the_desktop_bus() {
 
 #[test]
 fn desktop_startup_requires_the_event_bus() {
-    assert!(CORE_BOOTSTRAP.contains("DesktopLifecycle::start()?"));
+    assert!(HOST_BOOTSTRAP.contains("DesktopLifecycle::start()?"));
     assert!(HOST_ENTRY.contains("bootstrap::start(paths)?"));
     assert!(HOST_ENTRY.contains("axlauncher_frontend::run("));
     assert!(HOST_ENTRY.contains("std::process::ExitCode::FAILURE"));
-    for source in [CORE_BOOTSTRAP, HOST_ENTRY] {
+    for source in [HOST_BOOTSTRAP, HOST_ENTRY] {
         assert_text_absent(
             source,
             &[
@@ -198,12 +199,10 @@ fn desktop_startup_requires_the_event_bus() {
 
 #[test]
 fn frontend_receives_bootstrap_instead_of_owning_it() {
-    assert!(!FRONTEND_LIB.contains("pub use axlauncher_core::WorkerImages"));
-    assert!(!FRONTEND_LIB.contains("pub use axlauncher_core::observability"));
-    assert!(!FRONTEND_LIB.contains("DesktopLifecycle::start"));
     assert!(!FRONTEND_LIB.contains("init_from_environment"));
     assert!(!FRONTEND_LIB.contains("images.dispatch"));
     assert!(HOST_ENTRY.contains("images.dispatch()"));
+    assert!(HOST_ENTRY.contains("axlauncher_worker::Images as WorkerImages"));
     assert!(HOST_ENTRY.contains("bootstrap::initialize_logging"));
 }
 

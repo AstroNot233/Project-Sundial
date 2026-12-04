@@ -148,6 +148,7 @@ fn data_root_query_does_not_accept_a_failed_settings_read() {
 #[test]
 fn network_settings_follow_only_the_accepted_data_root() {
     use crate::desktop::settings::SettingsRequest;
+    use crate::host_bootstrap::start;
     use axlauncher_network::DnsResolution;
 
     let temporary = tempfile::tempdir().unwrap();

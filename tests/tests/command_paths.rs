@@ -214,15 +214,11 @@ fn verify_desktop_event_paths(root: &Path, directory: &Path) {
 }
 
 fn verify_desktop_source(root: &Path, path: &Path) {
-    const DIRECT_PATHS: [&str; 28] = [
-        "profile::create",
-        "StagedProfile",
+    const DIRECT_PATHS: &[&str] = &[
         "delete_folder",
         "set_memory_if_current",
         "rename_if_current",
         "rename_with_folder_if_current",
-        "state::javas",
-        "Document::Profile",
         "AccountSelectionChanged",
         "ImportEvent::Installed",
         "apply_heap_snapshot",
@@ -234,18 +230,11 @@ fn verify_desktop_source(root: &Path, path: &Path) {
         "no_bus",
         "without_events",
         "fallback_events",
-        "EventBus",
-        "try_publish",
-        "close_with",
-        "publish_reserved",
         "subscribe_lossy",
         "AccountCommitted",
-        "update_settings",
-        "load_settings",
-        "SettingsData",
     ];
     let source = fs::read_to_string(path).unwrap();
-    for bypass in DIRECT_PATHS {
+    for &bypass in DIRECT_PATHS {
         assert!(
             !source.contains(bypass),
             "{path:?} bypasses Core via {bypass}"

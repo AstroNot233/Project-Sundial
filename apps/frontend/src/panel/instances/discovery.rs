@@ -54,7 +54,7 @@ impl RootView {
     ) {
         let previous = self.selected_instance_id();
         let updates = updates.unwrap_or_else(|error| {
-            self.activity.error(error.to_string());
+            self.show_operation_error(error.to_string());
             cx.notify();
             Vec::new()
         });
@@ -69,10 +69,7 @@ impl RootView {
 }
 
 impl InstancesState {
-    pub(in crate::panel) fn begin_directory_check(
-        &mut self,
-        start: impl FnOnce(DirectoryCheck) -> Task<()>,
-    ) {
+    fn begin_directory_check(&mut self, start: impl FnOnce(DirectoryCheck) -> Task<()>) {
         if self.directory_check.is_some() {
             self.directory_check_pending = true;
             return;
@@ -85,10 +82,7 @@ impl InstancesState {
         self.directory_check = Some(start(DirectoryCheck::new(roots)));
     }
 
-    pub(in crate::panel) fn finish_directory_check(
-        &mut self,
-        updates: Vec<DirectoryUpdate>,
-    ) -> (bool, bool) {
+    fn finish_directory_check(&mut self, updates: Vec<DirectoryUpdate>) -> (bool, bool) {
         self.directory_check = None;
         let changed = self.apply_directory_updates(updates);
         (changed, std::mem::take(&mut self.directory_check_pending))
@@ -186,10 +180,6 @@ impl InstancesState {
     pub(super) fn find(&self, directory: &Path) -> Option<&Instance> {
         self.entries()
             .find(|entry| entry.location().directory() == directory)
-    }
-
-    pub(super) fn find_by_id(&self, id: InstanceId) -> Option<&Instance> {
-        self.entries().find(|entry| entry.id() == id)
     }
 
     fn restore(&mut self, previous: Option<(InstanceId, PathBuf)>) {

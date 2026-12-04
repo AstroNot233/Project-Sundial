@@ -1,47 +1,47 @@
+use std::cell::Cell;
+
 use super::*;
 
-fn cancel(request: &Arc<EditCancellation>) -> MemoryCancel {
-    let request = Arc::clone(request);
-    Rc::new(move || request.cancel())
+fn cancel_recorder() -> (Rc<Cell<usize>>, MemoryCancel) {
+    let calls = Rc::new(Cell::new(0));
+    let captured = Rc::clone(&calls);
+    (calls, Rc::new(move || captured.set(captured.get() + 1)))
 }
 
 #[test]
 fn reloading_the_scope_cancels_an_uncommitted_edit() {
     let mut edits = MemoryEdits::default();
     let original = edits.scope();
-    let request = Arc::new(EditCancellation::default());
-    let cancel = cancel(&request);
+    let (calls, cancel) = cancel_recorder();
     edits.begin(&cancel);
     edits.invalidate();
-    assert!(!request.begin_commit());
+    assert_eq!(calls.get(), 1);
     assert!(!edits.scope().matches(&original));
 }
 
 #[test]
-fn dropping_the_view_cancels_only_before_commit() {
-    for committing in [false, true] {
-        let request = Arc::new(EditCancellation::default());
-        let mut edits = MemoryEdits::default();
-        let cancel = cancel(&request);
-        edits.begin(&cancel);
-        if committing {
-            assert!(request.begin_commit());
-        }
-        drop(edits);
-        assert!(!request.is_pending());
-        assert_eq!(request.is_saving(), committing);
-    }
+fn dropping_the_view_cancels_only_the_active_request() {
+    let mut edits = MemoryEdits::default();
+    let (previous_calls, previous) = cancel_recorder();
+    edits.begin(&previous);
+    let (current_calls, current) = cancel_recorder();
+    edits.begin(&current);
+    assert_eq!(previous_calls.get(), 1);
+    assert_eq!(current_calls.get(), 0);
+    drop(edits);
+    assert_eq!(previous_calls.get(), 1);
+    assert_eq!(current_calls.get(), 1);
 }
 
 #[test]
 fn a_completion_must_belong_to_the_current_scope_and_request() {
     let mut edits = MemoryEdits::default();
     let scope = edits.scope();
-    let request = cancel(&Arc::new(EditCancellation::default()));
+    let (_, request) = cancel_recorder();
     let active = edits.begin(&request);
     assert!(edits.accepts(&scope, &active));
     assert!(!edits.accepts(&MemoryScope::default(), &active));
-    let other = cancel(&Arc::new(EditCancellation::default()));
+    let (_, other) = cancel_recorder();
     assert!(!edits.accepts(&scope, &Rc::downgrade(&other)));
     edits.invalidate();
     assert!(!edits.accepts(&scope, &active));

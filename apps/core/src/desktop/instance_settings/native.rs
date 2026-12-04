@@ -77,7 +77,7 @@ impl Target {
             .begin_change(CommitSelection::Preserve)
             .map_err(EditError::Admission)?;
         let edits = self.edits()?;
-        if !cancel.begin_commit() {
+        if !cancel.0.begin_commit() {
             return Err(EditError::Cancelled);
         }
         edits
@@ -131,7 +131,7 @@ impl Target {
             .begin_change(CommitSelection::MayChange)
             .map_err(EditError::Admission)?;
         let edits = self.edits()?;
-        if !cancel.begin_commit() {
+        if !cancel.0.begin_commit() {
             return Err(EditError::Cancelled);
         }
         if name == self.folder {

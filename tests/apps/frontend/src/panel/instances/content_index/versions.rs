@@ -8,8 +8,8 @@ use super::*;
 #[test]
 fn late_version_pages_cannot_replace_the_current_results() {
     use axlauncher_core::desktop::events::DesktopLifecycle;
-    use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::{DataDir, DataPath};
+    use axlauncher_state::profile::{self, Game};
+    use axlauncher_storage::{DataDir, DataPath};
     use axlauncher_ui::{WindowOptions, kit};
     use gpui::TestAppContext;
 

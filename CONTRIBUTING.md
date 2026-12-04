@@ -49,6 +49,9 @@ current OS's platform shell. To start a specific development shell, use a
 command such as `pnpm dev:windows`. To invoke Cargo
 directly for a desktop package, run it through `node scripts/desktop.ts exec`
 so the artifacts are available. The standalone converter does not need this step.
+The Debug page and its diagnostic commands are not included by default. Use
+`node scripts/desktop.ts dev --features dev-tools` to opt in on your platform.
+Downloads and Instance Content are available in either build.
 The workspace enables incremental Cargo builds in
 [`.cargo/config.toml`](.cargo/config.toml).
 
@@ -132,7 +135,7 @@ repository.
 The desktop launcher has built-in endpoints for BMCLAPI, Minecraft Mirror
 (MCIM), Aliyun Maven, and Fallen-Proxy.
 
-In **Development → Download debug**, **Automatic** uses upstream for
+In the download source settings, **Automatic** uses upstream for
 installation data without an independent digest. **Trust built-in mirror**
 also permits those inputs from the mirror for that category.
 MCIM still follows the upstream source. Fallen-Proxy has a separate opt-in.

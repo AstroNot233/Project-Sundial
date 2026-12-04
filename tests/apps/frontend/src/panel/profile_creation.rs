@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{AUTOMATIC, LoaderBuild, LoaderCatalog, LoaderKind, loader_choices};
-use axlauncher_core::state::{LauncherLanguage, profile::Game};
+use axlauncher_core::desktop::settings::LauncherLanguage;
+use axlauncher_state::profile::Game;
 use axlauncher_ui::{SelectDelegate, SelectItem, SharedString};
 
 #[test]

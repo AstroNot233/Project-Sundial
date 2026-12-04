@@ -313,7 +313,7 @@ impl RootView {
             InstanceRemoval::Recycled => format!("Moved {name} to the recycle bin"),
             InstanceRemoval::PermanentlyDeleted => format!("Permanently deleted {name}"),
         };
-        self.activity.success(message);
+        self.show_operation_success(message);
     }
 }
 

@@ -171,6 +171,7 @@ impl RootView {
                 .instance()
                 .is_none_or(|instance| Some(instance) == self.selected_instance_id())
         {
+            #[cfg(feature = "dev-tools")]
             self.invalidate_inspection();
         }
     }
@@ -213,20 +214,24 @@ impl RootView {
                 .selected()
                 .is_some_and(|entry| !entry.location().belongs_to(root))
         {
+            #[cfg(feature = "dev-tools")]
             self.invalidate_inspection();
         }
     }
 
     fn instance_created(&mut self, source: InstanceCreation, id: Option<InstanceId>, select: bool) {
-        let Some(entry) = id.and_then(|id| self.instances.find_by_id(id)) else {
+        let Some(entry) = id.and_then(|id| self.instances.entries().find(|entry| entry.id() == id))
+        else {
             return;
         };
-        if source == InstanceCreation::Modpack {
-            self.activity.success(format!("Installed {}", entry.name()));
-        }
+        let message =
+            (source == InstanceCreation::Modpack).then(|| format!("Installed {}", entry.name()));
         if select {
             let directory = entry.location().directory().to_path_buf();
             self.instances.select(&directory);
+        }
+        if let Some(message) = message {
+            self.show_operation_success(message);
         }
     }
 
@@ -243,6 +248,7 @@ impl RootView {
         if root.scope(paths, &self.events) == event.scope()
             && selected.map(Instance::id) == event.payload().selected()
         {
+            #[cfg(feature = "dev-tools")]
             self.invalidate_inspection();
             cx.notify();
         }

@@ -3,23 +3,33 @@
 
 //! The panel's in-memory activity log.
 
+#[cfg(feature = "dev-tools")]
 use std::collections::VecDeque;
+#[cfg(feature = "dev-tools")]
 use std::path::Path;
+#[cfg(feature = "dev-tools")]
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "dev-tools")]
 use axlauncher_ui::prelude::*;
+#[cfg(feature = "dev-tools")]
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Div, ElementId, GroupBox,
     IntoElement, Label, ScrollableElement, div, h_flex, px, v_flex,
 };
 
+#[cfg(feature = "dev-tools")]
 use crate::i18n::{interpolate, language, tr};
+#[cfg(feature = "dev-tools")]
 use crate::launches::Launch;
 
+#[cfg(feature = "dev-tools")]
 use super::super::RootView;
 
+#[cfg(feature = "dev-tools")]
 const MAX_ENTRIES: usize = 100;
 
+#[cfg(feature = "dev-tools")]
 #[derive(Clone, Copy)]
 enum Level {
     Info,
@@ -27,12 +37,14 @@ enum Level {
     Error,
 }
 
+#[cfg(feature = "dev-tools")]
 struct Entry {
     at: Duration,
     level: Level,
     message: Message,
 }
 
+#[cfg(feature = "dev-tools")]
 enum Message {
     Diagnostic(String),
     Launch {
@@ -42,6 +54,7 @@ enum Message {
     },
 }
 
+#[cfg(feature = "dev-tools")]
 impl Message {
     fn render(&self, cx: &App) -> String {
         match self {
@@ -63,30 +76,44 @@ impl Message {
 }
 
 pub(in crate::panel) struct ActivityLog {
+    #[cfg(feature = "dev-tools")]
     start: Instant,
+    #[cfg(feature = "dev-tools")]
     entries: VecDeque<Entry>,
 }
 
 impl ActivityLog {
     pub(in crate::panel) fn new() -> Self {
         Self {
+            #[cfg(feature = "dev-tools")]
             start: Instant::now(),
+            #[cfg(feature = "dev-tools")]
             entries: VecDeque::new(),
         }
     }
 
     pub(in crate::panel) fn info(&mut self, message: impl Into<String>) {
+        #[cfg(not(feature = "dev-tools"))]
+        drop(message);
+        #[cfg(feature = "dev-tools")]
         self.push(Level::Info, Message::Diagnostic(message.into()));
     }
 
     pub(in crate::panel) fn success(&mut self, message: impl Into<String>) {
+        #[cfg(not(feature = "dev-tools"))]
+        drop(message);
+        #[cfg(feature = "dev-tools")]
         self.push(Level::Success, Message::Diagnostic(message.into()));
     }
 
     pub(in crate::panel) fn error(&mut self, message: impl Into<String>) {
+        #[cfg(not(feature = "dev-tools"))]
+        drop(message);
+        #[cfg(feature = "dev-tools")]
         self.push(Level::Error, Message::Diagnostic(message.into()));
     }
 
+    #[cfg(feature = "dev-tools")]
     pub(in crate::panel) fn record_launch(
         &mut self,
         directory: &Path,
@@ -108,16 +135,19 @@ impl ActivityLog {
         );
     }
 
+    #[cfg(feature = "dev-tools")]
     fn push(&mut self, level: Level, message: Message) {
         let at = self.start.elapsed();
         self.entries.push_front(Entry { at, level, message });
         self.entries.truncate(MAX_ENTRIES);
     }
 
+    #[cfg(feature = "dev-tools")]
     fn clear(&mut self) {
         self.entries.clear();
     }
 
+    #[cfg(feature = "dev-tools")]
     fn rows(&self, cx: &App) -> Vec<Div> {
         let muted = cx.theme().muted_foreground;
         let success = cx.theme().success;
@@ -151,6 +181,7 @@ impl ActivityLog {
     }
 }
 
+#[cfg(feature = "dev-tools")]
 impl RootView {
     pub(in crate::panel) fn render_activity(&self, cx: &Context<'_, Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
@@ -195,6 +226,6 @@ impl RootView {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-tools"))]
 #[path = "../../../../tests/apps/frontend/src/panel/activity.rs"]
 mod tests;

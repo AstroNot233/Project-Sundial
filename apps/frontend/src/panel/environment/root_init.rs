@@ -13,6 +13,7 @@ use crate::Loaded;
 use crate::modpacks::ModpackImport;
 
 use super::super::accounts::AccountsPanel;
+#[cfg(feature = "dev-tools")]
 use super::super::download_debug::DownloadDebug;
 use super::super::instances::ContentIndexDebug;
 use super::super::java::JavaPanel;
@@ -33,9 +34,10 @@ pub(in crate::panel) struct RootInit {
     pub(in crate::panel) theme: ThemeChoice,
     pub(in crate::panel) game_language: GameLanguageField,
     pub(in crate::panel) modpack: Entity<ModpackImport>,
-    pub(in crate::panel) download_debug: Entity<DownloadDebug>,
-    pub(in crate::panel) content_index: Entity<ContentIndexDebug>,
     pub(in crate::panel) download_sources: DownloadSources,
     pub(in crate::panel) accounts: Entity<AccountsPanel>,
     pub(in crate::panel) java: Entity<JavaPanel>,
+    #[cfg(feature = "dev-tools")]
+    pub(in crate::panel) download_debug: Entity<DownloadDebug>,
+    pub(in crate::panel) content_index: Entity<ContentIndexDebug>,
 }

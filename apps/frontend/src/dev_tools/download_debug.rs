@@ -1,18 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Live download diagnostics and a standalone transfer through the shared engine.
+//! Live diagnostics and standalone probes through the Core download facade.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use axlauncher_core::desktop::downloads::{
-    self, Cancellation, DownloadCenter, DownloadTaskKind, StageKind, TaskId, TaskOutcome,
+    DownloadCenter, TaskId,
+    debug::{self, ProbeError, ProbeStats},
 };
-use axlauncher_core::desktop::settings::DownloadOptions;
-use axlauncher_core::download_spi::{DownloadJob, FileDownloader, TransferStats};
-use axlauncher_core::network_spi::DownloadProtocol;
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::desktop::{bootstrap::DataRoot, settings::DownloadOptions};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, AsyncApp, BackgroundExecutor, Button, ButtonVariants, Context,
@@ -22,19 +20,19 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-#[path = "diagnostics/batch.rs"]
+#[path = "batch.rs"]
 mod batch;
-#[path = "diagnostics/state.rs"]
+#[path = "download_state.rs"]
 mod state;
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(300);
 
 pub(super) struct DownloadDebug {
-    paths: Option<DataDir>,
+    paths: Option<DataRoot>,
     options: DownloadOptions,
     url: Entity<InputState>,
     batch: Entity<batch::BatchDebug>,
-    stats: TransferStats,
+    stats: ProbeStats,
     status: ProbeStatus,
     active: Option<TaskId>,
     center: DownloadCenter,
@@ -70,7 +68,7 @@ impl ProbeStatus {
 
 impl DownloadDebug {
     pub(super) fn new(
-        paths: Option<DataDir>,
+        paths: Option<DataRoot>,
         options: DownloadOptions,
         center: DownloadCenter,
         window: &mut Window,
@@ -87,7 +85,7 @@ impl DownloadDebug {
             options,
             url,
             batch,
-            stats: downloads::stats(),
+            stats: debug::stats(),
             status: ProbeStatus::Idle,
             active: None,
             center,
@@ -97,7 +95,7 @@ impl DownloadDebug {
 
     pub(super) fn configure(
         &mut self,
-        paths: Option<DataDir>,
+        paths: Option<DataRoot>,
         options: DownloadOptions,
         cx: &mut Context<'_, Self>,
     ) {
@@ -113,7 +111,7 @@ impl DownloadDebug {
     }
 
     fn sample(&mut self) {
-        self.stats = downloads::stats();
+        self.stats = debug::stats();
     }
     fn batch_changed(&mut self, batch: Entity<batch::BatchDebug>, cx: &mut Context<'_, Self>) {
         if batch.read(cx).is_running() {
@@ -180,44 +178,41 @@ impl DownloadDebug {
         let Some(paths) = self.paths.as_ref() else {
             return;
         };
-        let destination = paths.path(DataPath::DownloadProbe).to_owned();
         let url = self.url.read(cx).value().trim().to_owned();
         if url.is_empty() {
             self.status = ProbeStatus::Failed(tr(cx, "download-debug.url.required").into());
             cx.notify();
             return;
         }
-        let owner = match self.center.begin(
-            DownloadTaskKind::Diagnostic,
+        let (id, transfer) = match debug::probe(
+            &self.center,
+            paths,
+            &self.options,
             tr(cx, "download-debug.start"),
-            &[StageKind::ContentFiles],
+            url,
         ) {
-            Ok(owner) => owner,
+            Ok(probe) => probe,
             Err(error) => {
                 self.finish_download_probe(ProbeStatus::Failed(error.to_string()), cx);
                 return;
             }
         };
-        let stage = owner.stages().stage(StageKind::ContentFiles);
-        stage.start();
-        stage.set_expected(1, 0);
-        let downloader = stage.downloader(&self.options, paths);
         self.status = ProbeStatus::Running;
-        self.active = Some(owner.id());
+        self.active = Some(id);
         self.monitor_downloads(cx);
         let task = cx.background_spawn(async move {
-            let status = run_probe(url, destination, downloader, owner.cancellation());
-            let outcome = match status {
-                ProbeStatus::Complete(_) => TaskOutcome::Completed,
-                ProbeStatus::Cancelled => TaskOutcome::Cancelled,
-                _ => TaskOutcome::Failed,
-            };
-            owner.finish(outcome);
-            status
+            match transfer() {
+                Ok(path) => ProbeStatus::Complete(path),
+                Err(ProbeError::Cancelled) => ProbeStatus::Cancelled,
+                Err(error) => ProbeStatus::Failed(error.to_string()),
+            }
         });
         cx.spawn(async move |view, cx| {
             let status = task.await;
-            let _ = view.update(cx, |view, cx| view.finish_download_probe(status, cx));
+            view.update(cx, |view, cx| view.finish_download_probe(status, cx))
+                .unwrap_or_else(
+                    |error| tracing::debug!(%error, "Download probe reply outlived the view"),
+                );
         })
         .detach();
         cx.notify();
@@ -242,15 +237,18 @@ impl DownloadDebug {
         h_flex()
             .flex_wrap()
             .gap_4()
-            .child(Label::new(protocol_label(stats.protocol)).text_sm())
+            .child(Label::new(stats.protocol()).text_sm())
             .child(
                 Label::new(format!(
                     "{} / {} active streams",
-                    stats.active_connections, stats.connection_limit
+                    stats.active_connections(),
+                    stats.connection_limit()
                 ))
                 .text_sm(),
             )
-            .child(Label::new(format!("{} streams per file", stats.connections_per_file)).text_sm())
+            .child(
+                Label::new(format!("{} streams per file", stats.connections_per_file())).text_sm(),
+            )
     }
 
     fn status_color(&self, cx: &App) -> Hsla {
@@ -313,50 +311,3 @@ impl Render for DownloadDebug {
             .child(self.batch.clone())
     }
 }
-
-fn protocol_label(protocol: DownloadProtocol) -> &'static str {
-    match protocol {
-        DownloadProtocol::Http2 => "HTTP/2",
-        DownloadProtocol::Http1 => "HTTP/1.1",
-        DownloadProtocol::Automatic => "Automatic HTTP",
-    }
-}
-
-fn run_probe(
-    url: String,
-    destination: PathBuf,
-    downloader: impl FileDownloader,
-    cancel: Cancellation,
-) -> ProbeStatus {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            return ProbeStatus::Failed(format!("Cannot start the download runtime: {error}"));
-        }
-    };
-    runtime.block_on(async {
-        let job = DownloadJob {
-            sources: &[&url],
-            destination: &destination,
-            sha1: None,
-            sha1_alternatives: &[],
-            size: None,
-            mode: axlauncher_core::download_spi::DownloadMode::Standalone,
-        };
-        tokio::select! {
-            biased;
-            () = cancel.cancelled() => ProbeStatus::Cancelled,
-            result = downloader.download(job, None) => match result {
-                Ok(()) => ProbeStatus::Complete(destination.clone()),
-                Err(error) => ProbeStatus::Failed(error.to_string()),
-            },
-        }
-    })
-}
-
-#[cfg(test)]
-#[path = "../../../../../tests/apps/frontend/src/panel/downloads/diagnostics.rs"]
-mod tests;

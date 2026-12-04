@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::storage::GameLayout;
+use axlauncher_storage::GameLayout;
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
-use axlauncher_core::install::loader;
-use axlauncher_core::launch::{Target, plan};
-use axlauncher_core::state::profile::{Game, Profile, StagedProfile, discover};
-use axlauncher_core::storage::{ManagedFile, write_atomic};
+use axlauncher_install::loader;
+use axlauncher_launch::{Target, plan};
+use axlauncher_state::profile::{Game, Profile, StagedProfile, discover};
+use axlauncher_storage::{ManagedFile, write_atomic};
 use serde_json::json;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -151,7 +151,7 @@ fn publish(staging: StagedProfile, version: &Version) -> (PathBuf, PathBuf) {
         GameLayout::Axolotl,
     );
     write_atomic(
-        &game.version_path(&version.id, axlauncher_core::storage::VersionPath::Document),
+        &game.version_path(&version.id, axlauncher_storage::VersionPath::Document),
         &serde_json::to_vec(version).unwrap(),
     )
     .unwrap();

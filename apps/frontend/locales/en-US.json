@@ -361,6 +361,8 @@
   "navigation.discover": "Discover",
   "navigation.download-debug": "Download debug",
   "navigation.downloads": "Downloads",
+  "navigation.dismiss-feedback": "Dismiss",
+  "navigation.instance-content": "Instance content",
   "navigation.home": "Home",
   "navigation.instances": "Instances",
   "navigation.reload": "Reload",

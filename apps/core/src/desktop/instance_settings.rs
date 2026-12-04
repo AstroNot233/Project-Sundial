@@ -26,12 +26,21 @@ use super::{
     instances::{DesktopInstances, InstanceChange, InstanceFolderMove},
 };
 
-pub use axlauncher_worker::Cancellation as EditCancellation;
 pub use axlauncher_worker::instance_settings::InstanceHeap;
 
 mod facade;
 mod native;
 pub use facade::{submit_deletion, submit_heap, submit_isolation, submit_rename};
+
+/// Cancels a pending desktop edit without granting the caller commit access.
+#[derive(Clone, Default)]
+pub struct EditCancellation(axlauncher_worker::Cancellation);
+
+impl EditCancellation {
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+}
 
 /// Portable folder-name validation without a filesystem read.
 pub fn validate_folder_name(name: &str) -> std::io::Result<()> {
@@ -265,7 +274,7 @@ fn commit_heap(
         instance.id(),
         instance.heap,
         memory,
-        || cancel.begin_commit(),
+        || cancel.0.begin_commit(),
     )
     .map_err(EditError::Instance)?;
     let saved = saved.memory();
@@ -308,7 +317,7 @@ fn commit_name(
         instance.id(),
         &instance.name,
         name,
-        || cancel.begin_commit(),
+        || cancel.0.begin_commit(),
     )
     .map_err(EditError::Instance)?;
     if saved.instance.name != instance.name {
@@ -350,7 +359,7 @@ pub fn rename_with_folder(
         &instance.name,
         &name,
         folder,
-        || cancel.begin_commit(),
+        || cancel.0.begin_commit(),
     )
     .map_err(EditError::Instance)?;
     let display_name_changed = name != instance.name;
@@ -390,7 +399,7 @@ fn checked(
     on_worker(async {
         tokio::select! {
             biased;
-            () = cancel.cancelled() => Err(EditError::Cancelled),
+            () = cancel.0.cancelled() => Err(EditError::Cancelled),
             reply = check_edit(data, edit) => reply,
         }
     })

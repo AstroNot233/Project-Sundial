@@ -8,11 +8,11 @@ use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle};
 use axlauncher_core::desktop::installation::{
     InstallEvent, InstallOutcome, InstallRequest, InstallState, InstallTarget, InstallTerminal,
 };
-use axlauncher_core::event::{
+use axlauncher_download_spi::{DownloadJob, FileDownloader};
+use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
     Registration,
 };
-use axlauncher_download_spi::{DownloadJob, FileDownloader};
 use axlauncher_install::prepare::Progress;
 use axlauncher_network::MirrorSettings;
 use axlauncher_state::profile::{Game, Profile, StagedProfile};
@@ -308,27 +308,23 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
 fn assert_cancelled_install(fixture: &Fixture, events: &DesktopEvents, request: InstallRequest) {
     let (url, stalled) = local_file(true);
     manifest(&fixture.data, &url);
-    let task = events
-        .download_center()
-        .begin(
-            axlauncher_core::desktop::downloads::DownloadTaskKind::Install {
-                purpose: axlauncher_core::desktop::installation::InstallPurpose::Profile,
-            },
-            "Cancelled fixture",
-            &[axlauncher_core::desktop::downloads::StageKind::GameMetadata],
-        )
-        .unwrap();
-    let cancellation = task.cancellation();
-    let cancelled = request.with_task(task.stages());
-    let (_observer, _terminal, mut observed) = observe_install(events, &cancelled);
+    let center = events.download_center();
+    let (_observer, _terminal, mut observed) = observe_install(events, &request);
     let result = std::thread::scope(|scope| {
-        let installing = scope.spawn(move || cancelled.install(fixture.root.path()));
+        let installing = scope.spawn(move || request.install(fixture.root.path()));
         stalled.ready.recv_timeout(DEADLINE).unwrap();
-        cancellation.cancel();
+        let (_, tasks) = center.snapshot();
+        let running = tasks.iter().find(|task| task.cancellable()).unwrap();
+        assert!(center.cancel(running.id()));
         installing.join().unwrap()
     });
     assert_eq!(result.unwrap_err(), "Installation cancelled.");
     assert_install_outcome(&mut observed, InstallOutcome::Canceled);
+    assert!(
+        center.snapshot().1.iter().any(|task| {
+            task.state() == axlauncher_core::desktop::downloads::TaskState::Cancelled
+        })
+    );
     assert!(fixture.data.game().lock(GameAccess::Launch).is_ok());
 }
 
@@ -362,8 +358,8 @@ fn observe_install(
     events: &DesktopEvents,
     request: &InstallRequest,
 ) -> (
-    axlauncher_core::event::ScopedRegistration,
-    axlauncher_core::event::ScopedRegistration,
+    axlauncher_event::ScopedRegistration,
+    axlauncher_event::ScopedRegistration,
     InstallationObservation,
 ) {
     let (sent, received) = mpsc::channel();
