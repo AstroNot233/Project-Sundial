@@ -32,15 +32,33 @@ function run(command: "discover" | "refresh" | "verify", source: string, env: No
   });
 }
 
-function refresh(mode: "lookup-fails" | "merge-pending"): SpawnSyncReturns<string> {
+function refresh(
+  mode: "lookup-fails" | "merge-pending" | "merge-null-sha" | "conflict" | "conflict-already-published" | "conflict-race",
+): SpawnSyncReturns<string> {
   const source = `
+    let reads = 0;
     globalThis.fetch = async (url, options) => {
       if (url.endsWith('/pulls/92')) {
-        if (${JSON.stringify(mode)} === 'lookup-fails') return new Response(null, {status: 403});
+        reads += 1;
+        const mode = ${JSON.stringify(mode)};
+        if (mode === 'lookup-fails') return new Response(null, {status: 403});
+        if (mode === 'merge-null-sha') {
+          return Response.json({number: 92, state: 'open', base: {ref: 'main'}, head: {sha: '${HEAD}'}, mergeable: true, merge_commit_sha: null});
+        }
+        if (mode === 'conflict' || mode === 'conflict-already-published') {
+          return Response.json({number: 92, state: 'open', base: {ref: 'main'}, head: {sha: '${HEAD}'}, mergeable: false, merge_commit_sha: null});
+        }
+        if (mode === 'conflict-race') {
+          const mergeable = reads === 1 ? false : null;
+          return Response.json({number: 92, state: 'open', base: {ref: 'main'}, head: {sha: '${HEAD}'}, mergeable, merge_commit_sha: null});
+        }
         return Response.json({number: 92, state: 'open', base: {ref: 'main'}, head: {sha: '${HEAD}'}, mergeable: null});
       }
       if (url.endsWith('/commits/${HEAD}/status')) {
-        return Response.json({statuses: [{context: 'Weekly debt quota', state: 'success'}]});
+        const prior = ${JSON.stringify(mode)} === 'conflict-already-published'
+          ? {context: 'Weekly debt quota', state: 'failure', description: 'Pull request conflicts with main'}
+          : {context: 'Weekly debt quota', state: 'success'};
+        return Response.json({statuses: [prior]});
       }
       if (url.endsWith('/statuses/${HEAD}') && options.method === 'POST') {
         process.stdout.write(options.body);
@@ -64,6 +82,39 @@ void test("an unresolved merge tree publishes pending", () => {
   const result = refresh("merge-pending");
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /"state":"pending"/);
+  const unmaterialized = refresh("merge-null-sha");
+  assert.equal(unmaterialized.status, 0, unmaterialized.stderr);
+  assert.match(unmaterialized.stdout, /"state":"pending"/);
+});
+
+void test("a conflicting pull request publishes failure without failing refresh", () => {
+  const result = refresh("conflict");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /"state":"failure","description":"Pull request conflicts with main"/);
+  assert.match(result.stderr, /PR #92 conflicts with main/);
+
+  const deduplicated = refresh("conflict-already-published");
+  assert.equal(deduplicated.status, 0, deduplicated.stderr);
+  assert.equal(deduplicated.stdout, "");
+
+  const raced = refresh("conflict-race");
+  assert.equal(raced.status, 0, raced.stderr);
+  assert.match(raced.stdout, /"state":"pending"/);
+});
+
+void test("verify still rejects a conflicting pull request when ruleset delegation is inactive", () => {
+  const source = `
+    globalThis.fetch = async (url) => {
+      if (url.includes('/rules/branches/main?')) return Response.json([]);
+      if (url.endsWith('/pulls/92')) {
+        return Response.json({number: 92, state: 'open', base: {ref: 'main'}, head: {sha: '${HEAD}'}, mergeable: false, merge_commit_sha: null});
+      }
+      throw new Error('Unexpected GitHub request');
+    };
+  `;
+  const result = run("verify", source, { DEBT_PR_NUMBER: "92", DEBT_HEAD_SHA: HEAD });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Pull request #92 conflicts with main/);
 });
 
 void test("aggregate CI delegates approval checks only when the live status is required", () => {

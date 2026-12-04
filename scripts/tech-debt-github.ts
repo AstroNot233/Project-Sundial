@@ -203,11 +203,11 @@ function targetsMain(data: JsonObject): boolean {
 
 function candidate(data: JsonObject): Candidate {
   const number = prNumber(data.number);
-  if (data.mergeable === null) {
-    throw new Pending(`GitHub is preparing the merge tree for PR #${String(number)}`);
+  if (data.mergeable !== null && typeof data.mergeable !== "boolean") {
+    throw new Error("GitHub did not return pull request mergeability");
   }
   if (data.mergeable !== true || data.merge_commit_sha === null) {
-    throw new Error(`GitHub has no current merge tree for PR #${String(number)}`);
+    throw new Pending(`GitHub is preparing the merge tree for PR #${String(number)}`);
   }
   const labels = data.labels;
   if (!Array.isArray(labels)) {
@@ -228,10 +228,21 @@ async function pullRequest(api: GitHub, item: Candidate): Promise<PullRequest> {
     approvedBy, approvedByMaintainers: new Set(eligible.filter(({ valid }) => valid).map(({ login }) => login)) };
 }
 
+function fetchMergeRef(root: string, ref: string, shallow: boolean): void {
+  try {
+    git(root, ["fetch", "--no-tags", ...(shallow ? ["--depth=2"] : []), "origin", ref]);
+  } catch (error) {
+    if (String(error).includes("couldn't find remote ref")) {
+      throw new Pending("The GitHub merge tree changed during evaluation");
+    }
+    throw error;
+  }
+}
+
 function mergeTree(root: string, item: Candidate): string {
   const ref = `refs/pull/${String(item.number)}/merge`;
   const shallow = git(root, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
-  git(root, ["fetch", "--no-tags", ...(shallow ? ["--depth=2"] : []), "origin", ref]);
+  fetchMergeRef(root, ref, shallow);
   const merge = sha(git(root, ["rev-parse", "FETCH_HEAD"]).trim());
   if (merge !== item.merge || git(root, ["rev-parse", `${merge}^1`]).trim() !== item.base
       || git(root, ["rev-parse", `${merge}^2`]).trim() !== item.head) {
@@ -261,10 +272,27 @@ function sameApprovals(left: ReadonlySet<string>, right: ReadonlySet<string>): b
   return left.size === right.size && [...left].every((login) => right.has(login));
 }
 
+function isComputingMergeTree(data: JsonObject): boolean {
+  return targetsMain(data) && (data.mergeable === null || (data.mergeable === true && data.merge_commit_sha === null));
+}
+
+async function reportConflict(api: GitHub, number: number, head: string, publish: boolean): Promise<void> {
+  if (!publish) {
+    throw new Error(`Pull request #${String(number)} conflicts with main`);
+  }
+  await api.publish(head, "failure", "Pull request conflicts with main", async () => {
+    const data = object(await api.read(`/pulls/${String(number)}`));
+    if (!targetsMain(data) || sha(object(data.head).sha) !== head || data.mergeable !== false) {
+      throw new Pending("Pull request state changed while conflicts were checked");
+    }
+  });
+  process.stderr.write(`PR #${String(number)} conflicts with main\n`);
+}
+
 async function readPullRequest(api: GitHub, number: number): Promise<JsonObject> {
   const path = `/pulls/${String(number)}`;
   let data = object(await api.read(path));
-  for (let attempt = 1; data.mergeable === null && attempt < REQUEST_TRIES; attempt += 1) {
+  for (let attempt = 1; isComputingMergeTree(data) && attempt < REQUEST_TRIES; attempt += 1) {
     await setTimeout(MERGE_RETRY_MS);
     data = object(await api.read(path));
   }
@@ -282,6 +310,10 @@ async function refresh(api: GitHub, root: string, number: number, fallbackHead: 
     head = sha(object(data.head).sha);
     if (!publish && head !== fallbackHead) {
       throw new Pending("The pull request head changed after CI started");
+    }
+    if (data.mergeable === false) {
+      await reportConflict(api, number, head, publish);
+      return;
     }
     const item = candidate(data);
     if (git(root, ["rev-parse", "HEAD"]).trim() !== item.base && publish) {
@@ -302,11 +334,11 @@ async function refresh(api: GitHub, root: string, number: number, fallbackHead: 
     }
   } catch (error) {
     if (publish) {
-      const state = error instanceof Pending ? "pending"
-        : checkedCandidate && !(error instanceof GitHubReadError) ? "failure" : "error";
+      const prFailure = checkedCandidate && !(error instanceof GitHubReadError);
+      const state: Status = error instanceof Pending ? "pending" : prFailure ? "failure" : "error";
       const details = state === "pending" ? "Waiting for current GitHub pull request state" : "Weekly debt quota could not be verified";
       await api.publish(head, state, details);
-      if (state === "pending") {
+      if (state !== "error") {
         process.stderr.write(`${String(error)}\n`);
         return;
       }
