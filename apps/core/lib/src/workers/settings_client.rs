@@ -8,7 +8,7 @@ use axlauncher_storage::{DataDir, DataPath};
 use tracing::Instrument;
 
 use crate::instance_settings::{Edit, Reply};
-use crate::{Event, Image, Service, WorkerKind};
+use crate::{Event, Image, Request, Service, WorkerKind};
 
 type Worker = Arc<Service<Reply>>;
 type ScopeKey = (PathBuf, PathBuf, PathBuf);
@@ -75,7 +75,7 @@ pub async fn validate(data: &DataDir, edit: &Edit) -> Result<Reply, String> {
     let data = data.clone();
     let edit = edit.clone();
     let result = async {
-        let mut request = tokio::task::spawn_blocking(move || {
+        let request = tokio::task::spawn_blocking(move || {
             WORKERS
                 .get()
                 .ok_or("The embedded settings worker is unavailable.")?
@@ -84,12 +84,7 @@ pub async fn validate(data: &DataDir, edit: &Edit) -> Result<Reply, String> {
         })
         .await
         .map_err(|error| error.to_string())??;
-        let mut validated = None;
-        loop {
-            if let Some(result) = validation_result(&mut validated, request.next().await) {
-                break result;
-            }
-        }
+        receive_validation(request).await
     }
     .instrument(span)
     .await;
@@ -97,6 +92,15 @@ pub async fn validate(data: &DataDir, edit: &Edit) -> Result<Reply, String> {
         .histogram(metric::WORKER_REQUEST_DURATION)
         .observe(started.elapsed());
     result
+}
+
+async fn receive_validation(mut request: Request<Reply>) -> Result<Reply, String> {
+    let mut validated = None;
+    loop {
+        if let Some(result) = validation_result(&mut validated, request.next().await) {
+            return result;
+        }
+    }
 }
 
 fn validation_result(
