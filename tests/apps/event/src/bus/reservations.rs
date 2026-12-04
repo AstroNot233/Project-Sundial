@@ -15,8 +15,23 @@ async fn a_reserved_event_identity_is_routed_only_to_its_callback() {
         )
         .unwrap();
 
-    let watched_event = watched.envelope(EventOrigin::System, Sample(7), None);
-    let other_event = other.envelope(EventOrigin::System, Sample(8), None);
+    let version = std::num::NonZeroU64::MIN;
+    let watched_event = watched
+        .envelope(EventOrigin::System, Sample(7), None)
+        .with_state_version(version);
+    let other_event = other.envelope(
+        EventOrigin::System,
+        Sample(8),
+        Some(watched_event.metadata()),
+    );
+    assert_eq!(watched_event.metadata().id, watched.id());
+    assert_eq!(
+        watched_event.metadata().schema_version,
+        Sample::SCHEMA_VERSION
+    );
+    assert_eq!(watched_event.metadata().state_version, Some(version));
+    assert_eq!(other_event.metadata().causation_id, Some(watched.id()));
+    assert_eq!(other_event.metadata().state_version, None);
     let first = watched.publish(watched_event, |_| {}).ok().unwrap();
     let second = other.publish(other_event, |_| {}).ok().unwrap();
 

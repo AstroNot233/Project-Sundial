@@ -36,7 +36,7 @@ impl AccountCommitted {
 impl EventPayload for AccountCommitted {
     const CATEGORY: EventCategory = EventCategory::Account;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 #[derive(Debug)]
@@ -224,7 +224,7 @@ pub enum AccountSessionApplied {
 impl EventPayload for AccountSessionApplied {
     const CATEGORY: EventCategory = EventCategory::Account;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 /// Tracks the last account root accepted into the view across service replacements.
@@ -268,7 +268,7 @@ pub struct AccountRequestSettled;
 impl EventPayload for AccountRequestSettled {
     const CATEGORY: EventCategory = EventCategory::Account;
     const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 impl AccountRequestSettled {
@@ -290,7 +290,7 @@ impl LaunchAccountSettled {
 impl EventPayload for LaunchAccountSettled {
     const CATEGORY: EventCategory = EventCategory::Account;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 pub(super) async fn resolve_for_launch(

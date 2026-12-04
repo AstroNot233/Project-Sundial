@@ -22,7 +22,7 @@ library's `serve` entry initializes its own subscriber and file sink from
 Structured fields use stable names: `event_id`, `event_kind`, `event_phase`,
 `event_scope`, `trace_id`, `span_id`, `parent_span_id`, `operation`,
 `outcome`, `duration_ms`, `worker_kind`, `worker_id`, `worker_state`,
-`instance_revision`, `instance_change` and `error_kind`.
+`state_version`, `instance_change` and `error_kind`.
 
 `Secret`, `Redacted` and `UrlSummary` are the only approved wrappers for values
 that could carry credentials. `UrlSummary` retains scheme, host and port only;
@@ -68,7 +68,7 @@ allowlist and routing table are:
 | --- | --- |
 | `app` | `axlauncher_core`, `axlauncher_domain`, `axlauncher_spi`, `axlauncher_observability`, `axlauncher_host`, platform crates, `axlauncher_mmc_convert`, and the fallback for third-party or unknown targets |
 | `ui` | `axlauncher_ui`, `axlauncher_frontend`, `axlauncher_content_render` |
-| `event` | `axlauncher_event` |
+| `event` | `axlauncher_event`, `axlauncher_scheduler`, `axlauncher_scheduler_backend` |
 | `storage` | `axlauncher_storage`, `axlauncher_storage_layout`, `axlauncher_state` |
 | `accounts` | `axlauncher_accounts` |
 | `downloads` | `axlauncher_download_engine`, `axlauncher_download_spi` |

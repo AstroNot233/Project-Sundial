@@ -3,8 +3,11 @@
 `axlauncher_event` owns typed lifecycle dispatch. `EventPayload` declares a
 category, phase and nonzero schema version for each Rust payload type.
 `EventEnvelope::new` assigns a UUID and a wall-clock timestamp.
+The publisher uses `with_state_version` on a new, caused or reserved envelope
+when its payload represents committed state in that scope.
 `EventEnvelope::caused_by` takes a new scope and copies the cause's correlation
-ID into the new envelope. Scope keys use variants and opaque UUIDs. Rust type
+ID into the new envelope. Each event declares its own state version. Scope keys
+use variants and opaque UUIDs. Rust type
 identity selects callbacks. The type name in diagnostics is a compile-time
 label for this process. `Observed` classifies a payload whose typed state
 describes one of several stages or outcomes.

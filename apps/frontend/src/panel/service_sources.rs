@@ -2,21 +2,35 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::settings::{
-    DownloadSource, SettingsCommandError, SettingsSnapshot, SourcePreference,
+    DownloadOptions, DownloadSource, SettingsCommandError, SettingsRequest, SettingsSnapshot,
+    SourcePreference,
 };
+use axlauncher_scheduler::UiKey;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Context, Disableable, Entity, GroupBox, IndexPath, IntoElement,
-    Label, Select, SelectEvent, SelectItem, SelectState, SharedString, Switch, Window, h_flex,
-    v_flex,
+    App, Context, Entity, IndexPath, IntoElement, Label, Select, SelectEvent, SelectItem,
+    SelectState, SharedString, Window, v_flex,
 };
 
 use crate::i18n::tr;
 
 use super::RootView;
 
+const FALLEN_PROXY: UiKey = "settings.fallen-proxy";
+const DOWNLOAD_SOURCE_METADATA: &str = "settings.download-source.metadata";
+const DOWNLOAD_SOURCE_FILES: &str = "settings.download-source.files";
+const DOWNLOAD_SOURCE_MAVEN: &str = "settings.download-source.maven-central";
+
+fn download_source_key(source: DownloadSource) -> &'static str {
+    match source {
+        DownloadSource::MinecraftMetadata => DOWNLOAD_SOURCE_METADATA,
+        DownloadSource::MinecraftFiles => DOWNLOAD_SOURCE_FILES,
+        DownloadSource::MavenCentral => DOWNLOAD_SOURCE_MAVEN,
+    }
+}
+
 #[derive(Clone, Copy)]
-struct SourceOption(SourcePreference, &'static str);
+pub(in crate::panel) struct SourceOption(SourcePreference, &'static str);
 
 impl SelectItem for SourceOption {
     type Value = SourcePreference;
@@ -44,7 +58,7 @@ fn source_options(cx: &App) -> Vec<SourceOption> {
     ]
 }
 
-type SourceSelect = Entity<SelectState<Vec<SourceOption>>>;
+pub(in crate::panel) type SourceSelect = Entity<SelectState<Vec<SourceOption>>>;
 
 fn current_source(source: DownloadSource, settings: Option<&SettingsSnapshot>) -> SourcePreference {
     settings.map_or(SourcePreference::default(), |settings| {
@@ -65,10 +79,10 @@ fn new_source_select(
 }
 
 pub(in crate::panel) struct DownloadSources {
-    metadata: SourceSelect,
-    files: SourceSelect,
-    maven_central: SourceSelect,
-    error: Option<String>,
+    pub(in crate::panel) metadata: SourceSelect,
+    pub(in crate::panel) files: SourceSelect,
+    pub(in crate::panel) maven_central: SourceSelect,
+    pub(in crate::panel) error: Option<String>,
 }
 
 impl DownloadSources {
@@ -174,7 +188,7 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         let Some(service) = self
-            .settings_service
+            .settings_client
             .clone()
             .filter(|_| !self.settings_readonly())
         else {
@@ -187,123 +201,71 @@ impl RootView {
             return;
         }
 
-        let saved = service.set_download_source(field, value);
-        self.finish_source_save(saved, window, cx);
+        self.submit_settings(
+            download_source_key(field),
+            service.submit(SettingsRequest::DownloadSource(field, value)),
+            Self::apply_source_save,
+            window,
+            cx,
+        );
     }
 
-    fn save_fallen_proxy(
+    pub(in crate::panel) fn save_fallen_proxy(
         &mut self,
         enabled: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(service) = self
-            .settings_service
+            .settings_client
             .clone()
             .filter(|_| !self.settings_readonly())
         else {
             return;
         };
-        let saved = service.set_fallen_proxy(enabled);
-        if saved.is_ok() {
-            self.invalidate_inspection();
-        }
-        self.finish_source_save(saved, window, cx);
+        self.submit_settings(
+            FALLEN_PROXY,
+            service.submit(SettingsRequest::FallenProxy(enabled)),
+            Self::apply_source_save,
+            window,
+            cx,
+        );
     }
 
-    fn finish_source_save(
+    fn apply_source_save(
         &mut self,
-        saved: Result<SettingsSnapshot, SettingsCommandError>,
+        result: Result<(), SettingsCommandError>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let error = match saved {
-            Ok(settings) => {
-                self.set_settings(Some(settings), cx);
-                None
-            }
-            Err(error) => Some(format!("Could not save the source preference. {error}")),
-        };
+        let error = result
+            .err()
+            .map(|error| format!("Could not save the source preference. {error}"));
         self.download_sources
             .sync(self.settings.as_ref(), error, window, cx);
         cx.notify();
     }
 
-    pub(in crate::panel) fn render_service_sources(
-        &self,
+    pub(in crate::panel) fn set_settings(
+        &mut self,
+        settings: Option<SettingsSnapshot>,
         cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let sources = &self.download_sources;
-        let disabled = self.settings_readonly();
-        GroupBox::new()
-            .id("service-sources")
-            .title(
-                Label::new(tr(cx, "settings.sources.title"))
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .child(source_select(
-                                tr(cx, "settings.sources.metadata"),
-                                "download-metadata-source",
-                                &sources.metadata,
-                                disabled,
-                            ))
-                            .child(source_select(
-                                tr(cx, "settings.sources.files"),
-                                "download-file-source",
-                                &sources.files,
-                                disabled,
-                            ))
-                            .child(source_select(
-                                tr(cx, "settings.sources.maven"),
-                                "maven-central-source",
-                                &sources.maven_central,
-                                disabled,
-                            )),
-                    )
-                    .child(self.render_fallen_proxy(cx, disabled))
-                    .when_some(sources.error.clone(), |column, error| {
-                        column.child(
-                            Label::new(error)
-                                .id("download-source-error")
-                                .text_xs()
-                                .text_color(cx.theme().danger),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn render_fallen_proxy(&self, cx: &mut Context<'_, Self>, disabled: bool) -> impl IntoElement {
-        v_flex()
-            .gap_1()
-            .pt_2()
-            .child(
-                Switch::new("fallen-proxy")
-                    .label(tr(cx, "settings.sources.fallen-proxy.label"))
-                    .checked(self.fallen_proxy().is_some())
-                    .disabled(disabled)
-                    .on_change(cx.listener(|view, enabled, window, cx| {
-                        view.save_fallen_proxy(*enabled, window, cx);
-                    })),
-            )
-            .child(
-                Label::new(tr(cx, "settings.sources.fallen-proxy.description"))
-                    .id("fallen-proxy-description")
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground),
-            )
+    ) {
+        let options = DownloadOptions::from_snapshot(settings.as_ref());
+        self.profile_creation.update(cx, |form, cx| {
+            form.configure(self.paths.is_some(), options.clone(), cx)
+        });
+        self.download_debug.update(cx, |debug, cx| {
+            debug.configure(self.paths.clone(), options, cx)
+        });
+        self.accounts.update(cx, |accounts, _| {
+            accounts.configure_sign_in(settings.as_ref())
+        });
+        self.settings = settings;
     }
 }
 
-fn source_select(
+pub(in crate::panel) fn source_select(
     label: &'static str,
     id: &'static str,
     select: &SourceSelect,

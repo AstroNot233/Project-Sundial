@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use axlauncher_core::desktop::modpacks::ManualFilePrompt;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, AsyncWindowContext, Button, ButtonVariants, Context, Disableable,
@@ -13,18 +14,21 @@ use axlauncher_ui::{
 use crate::i18n::tr;
 
 use crate::file_picker::choose_file;
-use crate::modpacks::service::ManualFile;
 
 #[derive(Default)]
 pub(super) struct ManualDownloads {
-    pending: Vec<ManualFile>,
+    pending: Vec<ManualFilePrompt>,
     chosen: BTreeMap<String, PathBuf>,
     picking: bool,
     error: Option<String>,
 }
 
 impl ManualDownloads {
-    pub(super) fn replace_pending(view: &Entity<Self>, mut files: Vec<ManualFile>, app: &mut App) {
+    pub(super) fn replace_pending(
+        view: &Entity<Self>,
+        mut files: Vec<ManualFilePrompt>,
+        app: &mut App,
+    ) {
         files.sort_unstable_by(|left, right| left.path().cmp(right.path()));
         view.update(app, |manual, cx| {
             manual
@@ -45,7 +49,7 @@ impl ManualDownloads {
         self.chosen.clone()
     }
 
-    fn row(&self, file: &ManualFile, cx: &mut Context<'_, Self>) -> AnyElement {
+    fn row(&self, file: &ManualFilePrompt, cx: &mut Context<'_, Self>) -> AnyElement {
         let path = file.path().to_owned();
         let muted = cx.theme().muted_foreground;
         let chosen = self

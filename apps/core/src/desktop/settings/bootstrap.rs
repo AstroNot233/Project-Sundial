@@ -9,8 +9,11 @@ use axlauncher_observability::ShutdownReport;
 use axlauncher_state::profile::{ProfileDiscovery, discover};
 use axlauncher_storage::{DataDir, DataPath};
 
-use super::{DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus};
-use crate::desktop::configuration::{SettingsOriginView, SettingsSnapshot, load};
+use super::super::events::{
+    DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
+};
+use super::SettingsClient;
+use super::configuration::{SettingsOriginView, SettingsSnapshot, load};
 
 /// The resolved launcher data directory passed through the bootstrap boundary.
 pub type DataDirectory = DataDir;
@@ -27,6 +30,7 @@ pub struct StartupSnapshot {
     pub state: StartupState,
     pub profiles: ProfileDiscovery,
     pub events: DesktopEvents,
+    pub settings: Option<SettingsClient>,
 }
 
 /// The launcher data directory selected by the environment.
@@ -90,6 +94,21 @@ pub fn load_startup(paths: DataDir) -> StartupState {
     }
 }
 
+/// Loads one data root and binds its settings command client to the desktop
+/// event context. Core owns the client construction; the frontend receives
+/// the typed command surface.
+pub fn load_startup_with_events(
+    paths: DataDir,
+    events: &DesktopEvents,
+) -> (StartupState, Option<SettingsClient>) {
+    let state = load_startup(paths);
+    let client = state
+        .paths
+        .clone()
+        .map(|paths| SettingsClient::new(paths, events));
+    (state, client)
+}
+
 /// Starts the desktop event lifecycle and observes the startup stages.
 pub fn start(
     paths: io::Result<DataDir>,
@@ -133,10 +152,16 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
     lifecycle.observe(Stage::Identity, account);
     lifecycle.observe(Stage::Accounts, account);
     lifecycle.observe(Stage::ContentProviders, StageStatus::Deferred);
+    let events = lifecycle.events();
+    let settings = state
+        .paths
+        .clone()
+        .map(|paths| SettingsClient::new(paths, &events));
     StartupSnapshot {
         state,
         profiles,
-        events: lifecycle.events(),
+        events,
+        settings,
     }
 }
 
@@ -156,5 +181,5 @@ fn settings_status(origin: Option<&SettingsOriginView>) -> StageStatus {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/src/desktop/events/bootstrap.rs"]
+#[path = "../../../../../tests/apps/core/src/desktop/settings/bootstrap.rs"]
 mod tests;

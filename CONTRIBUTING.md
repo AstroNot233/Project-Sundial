@@ -208,6 +208,7 @@ tweakers, or refers to an external artifact requires additional translation.
 | `apps/core` | System crates for installation, launch, persistence, networking, and other launcher services. The root crate re-exports these systems. |
 | `apps/ui` | Palette, theme installation, and the GPUI Kit components used by the launcher |
 | `apps/frontend` | Application state, layouts, windows, and provider selection |
+| `shared/scheduler*` | Frontend-facing scheduling and the backend command pipeline |
 | `platforms/*` | Thin executable entry points for Windows, Linux, and macOS |
 | `tests` | Repository policy and cross-crate contract tests |
 

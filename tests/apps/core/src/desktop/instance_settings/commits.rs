@@ -15,7 +15,7 @@ use crate::desktop::{
     java,
 };
 
-struct Commits(mpsc::Sender<InstanceCommit>);
+struct Commits(mpsc::Sender<(u64, InstanceCommit)>);
 
 impl PostHook<InstanceCommitted> for Commits {
     async fn after(
@@ -23,7 +23,8 @@ impl PostHook<InstanceCommitted> for Commits {
         event: &EventEnvelope<InstanceCommitted>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        self.0.send(event.payload().commit()).unwrap();
+        let version = event.metadata().state_version.unwrap().get();
+        self.0.send((version, event.payload().commit())).unwrap();
         Ok(())
     }
 }
@@ -51,7 +52,7 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
         .create("Original", profile::Game::new("1.21.11"))
         .unwrap();
     assert_eq!(
-        updates.recv_timeout(DEADLINE).unwrap().change(),
+        updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Created(InstanceCreation::New)
     );
     let discovery = profile::discover(data.path(DataPath::Profiles));
@@ -67,7 +68,7 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
     )
     .unwrap();
     check_heap_commit(&instances, &current);
-    for (revision, expected) in [
+    for (expected_version, expected) in [
         (
             2,
             InstanceChange::Renamed {
@@ -77,9 +78,9 @@ fn concurrent_rename_checks_the_original_value_and_reports_only_the_winner() {
         ),
         (3, InstanceChange::HeapChanged(MaximumHeap::new(2048))),
     ] {
-        let event = updates.recv_timeout(DEADLINE).unwrap();
+        let (version, event) = updates.recv_timeout(DEADLINE).unwrap();
         assert_eq!(event.instance(), Some(current.uuid()));
-        assert_eq!(event.revision(), revision);
+        assert_eq!(version, expected_version);
         assert_eq!(event.change(), expected);
     }
     assert!(updates.try_recv().is_err());
@@ -106,7 +107,7 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
         .create("Original", profile::Game::new("1.21.11"))
         .unwrap();
     assert_eq!(
-        updates.recv_timeout(DEADLINE).unwrap().change(),
+        updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Created(InstanceCreation::New)
     );
     let discovery = profile::discover(data.path(DataPath::Profiles));
@@ -129,7 +130,7 @@ fn unchanged_instance_edits_publish_no_commit_and_release_capacity() {
 
     commit_name(&instances, &target, "Renamed", &EditCancellation::default()).unwrap();
     assert_eq!(
-        updates.recv_timeout(DEADLINE).unwrap().change(),
+        updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Renamed {
             display_name_changed: true,
             folder: None,
@@ -205,7 +206,7 @@ fn java_preference_observations_follow_changes_and_registration_removal() {
         .create("Instance", profile::Game::new("1.21.11"))
         .unwrap();
     assert_eq!(
-        updates.recv_timeout(DEADLINE).unwrap().change(),
+        updates.recv_timeout(DEADLINE).unwrap().1.change(),
         InstanceChange::Created(InstanceCreation::New)
     );
     let profile = profile::read(&directory).unwrap().unwrap();
@@ -220,7 +221,7 @@ fn java_preference_observations_follow_changes_and_registration_removal() {
         InstanceChange::JavaPreferenceChanged { automatic: false },
         InstanceChange::JavaCatalogChanged,
     ] {
-        assert_eq!(updates.recv_timeout(DEADLINE).unwrap().change(), expected);
+        assert_eq!(updates.recv_timeout(DEADLINE).unwrap().1.change(), expected);
     }
     assert!(updates.try_recv().is_err());
 }

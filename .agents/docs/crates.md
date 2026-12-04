@@ -31,8 +31,9 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Event output | Core's desktop lifecycle implements the `spi::Telemetry` event sink. | Recording remains behind `Telemetry::record(Event)`. Command metrics belong to `observability`. |
 | Structured logs, spans, metrics, hooks and file logging | `observability` owns the shared vocabulary, secret-redaction wrappers, process-local metric registry and the thin file-logging engine: a bounded writer thread, functional-module routing, local-date file slicing, capability-handle filesystem access and a retention cleaner. | Use `axlauncher_observability` directly. Network and worker crates may record the same metrics; event dispatch still belongs to `event` and Core. The file sink and cleaner accept a caller-supplied `&Path`/`PathBuf` log root, so **there is no `axlauncher_observability -> axlauncher_storage_layout` dependency edge**; callers pass `DataPath::Logs`. |
 | In-process lifecycle dispatch | `event` owns typed envelopes, scoped queues, runtime callbacks and dispatch diagnostics. Core owns the desktop event context and is the only production publisher. | Use `core::desktop::events` for application composition and `core::event` for scoped registrations. There is no compile-time registration inventory. Core's `spi::Telemetry` adapter remains the output sink. |
+| Scheduler library family | `axlauncher_scheduler` owns the frontend-facing `FrontendScheduler`, `Reply`, `UiKey` and `SchedulerError`; `axlauncher_scheduler_backend` owns the backend `BackendScheduler`, lanes, `Pipeline`, `Command`, `Handler` and `Finalizer`. Both are pure libraries at `shared/scheduler` and `shared/scheduler-backend`. | Use the frontend package from UI code and the backend package from `axlauncher_core`. The frontend package exposes no backend type, so a UI build cannot name a queue, handler, finalizer or pipeline. Neither package owns state or publishes events. |
 | Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and owns panel-scoped event subscriptions. | Frontend code imports components through `axlauncher_ui`, calls system APIs through `core`, and keeps each panel's event handles in its `PanelSubscriptions` owner. |
-| Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | The [modpack service](../../apps/frontend/src/modpacks/service.rs) invokes the built-in plugin with a catalog capability and executes its credential-free plan through the existing system APIs. Core observes publication of the staged profile after State makes it discoverable. The service accepts a progress callback. The desktop view owns subscriptions and presentation. |
+| Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | Use `core::desktop::modpacks` for inspection and installation. Core invokes the built-in plugin with a catalog capability, executes its credential-free plan, downloads and verifies files, writes bundled files atomically, and publishes the staged profile through `core::desktop::instances`. The frontend receives only facade views and an install handle, subscribes to latest-value progress, and renders the reserved terminal outcome. |
 
 The frontend passes a `DataDir` snapshot to desktop workers. Instance discovery
 and manifest access belong to `state`.
@@ -162,7 +163,7 @@ queueing and transfer.
 | `axlauncher_ui` | [ui](../../apps/ui/src/lib.rs) | Palette, theme installation and component re-exports. |
 | `axlauncher_content_render` | [content-render](../../apps/ui/content-render/src/lib.rs) | UI library for native Markdown and HTML rendering, with shared link and image handling. It uses `axlauncher_ui` for rendering and an injected asynchronous image transport. Callers can supply a document base URL. Each document owns up to 128 image requests, charges its 128 MiB pixel budget during decoding, and releases its image assets on destruction. The library bounds concurrent loads and decodes. HTTP access stays with `network`. |
 | `axlauncher_frontend` | [frontend](../../apps/frontend/src/lib.rs) | Root view, interaction state, windows and UI task lifecycle. |
-| `axlauncher_modpack` | [modpack](../../apps/plugins/modpack/src/lib.rs) | Registered readers for modpack distribution inputs, plus file selection and override planning. It may depend on provider contracts, never their implementations. |
+| `axlauncher_modpack` | [modpack](../../apps/plugins/modpack/src/lib.rs) | Pure readers for modpack distribution inputs, plus file selection and override planning. It may depend on provider contracts, never their implementations. Core owns acquisition, staging and publication. |
 | `axlauncher_mmc_convert` | [mmc-convert](../../tools/mmc-convert/src/main.rs) | Standalone conversion of selected MultiMC exports with custom launch components into native, isolated profiles. It uses the modpack archive reader and the core facade. |
 | `axlauncher_platform_windows` | [Windows](../../platforms/windows/src/main.rs) | Windows executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
 | `axlauncher_platform_linux` | [Linux](../../platforms/linux/src/main.rs) | Linux executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
@@ -203,11 +204,13 @@ queueing and transfer.
    Instance content uses launcher SPI, download SPI and the content index, with Core supplying the desktop adapters.
    App-facing code accesses the contracts through `core`, without an edge to
    another provider implementation.
-   Only Core links to `axlauncher_event` in production and only Core composes
-   or publishes the desktop bus. Frontend passes its Core event context to
-   desktop services, reserves request completion slots and registers scoped
-   subscriptions; it cannot name `EventBus` or publish. Workers can report
-   only their versioned typed replies and cannot publish into the desktop bus.
+   Only Core, the scheduler backend package and the scheduler frontend package
+   link to `axlauncher_event` in production, and only Core composes or
+   publishes the desktop bus. Frontend
+   passes its Core event context to desktop services, reserves request
+   completion slots and registers scoped subscriptions; it cannot name
+   `EventBus` or publish. Workers can report only their versioned typed replies
+   and cannot publish into the desktop bus.
    No production crate outside Core may hold an optional bus or a second
    callback path for event-covered state.
    State and launch may depend on storage for managed paths and atomic writes. Only
@@ -390,6 +393,15 @@ queue records telemetry overload rejections. Admitted events keep their IDs
 across handler attempts. An attempt that ends without reporting an outcome
 publishes one failed terminal instead of losing the result.
 
+A modpack import follows the same admission rule. Core reserves one system
+terminal before planning and publishes best-effort progress in an opaque
+installation scope. The frontend keeps only the latest progress sample. The
+terminal is published after staged publication commits the new instance, or
+after the attempt pauses for manual files, fails or is cancelled. The request
+keeps manual-file prompts and its resumable staging state behind
+`core::desktop::modpacks::ModpackInstallHandle`; provider URLs never enter an
+event payload.
+
 Each launch attempt reserves a launch scope and one terminal identity before
 the front end subscribes. The attempt publishes `Requested`, `Prepared`,
 `Starting` and `Running` only after the corresponding transition, then exactly
@@ -447,9 +459,9 @@ durable account, instance, install, launch or worker state:
   prompt, not committed account state; `AccountCommitted` records the worker
   commit, and `AccountRequestSettled` plus `AccountSessionApplied` carry the
   view's durable facts.
-- The modpack pack-planning progress callback and the download diagnostics rate
-  sample have no desktop event because no other scope consumes them. Transfer
-  statistics and pack selection remain in the view that owns the request.
+- The download diagnostics rate sample has no desktop event because no other
+  scope consumes it. Transfer statistics remain in the view that owns the
+  request.
 - Initial settings, path, account and profile discovery loads at startup or an
   explicit reload are boundary reads. They establish the snapshot before the
   scoped subscription generation, so they are not refresh triggers for

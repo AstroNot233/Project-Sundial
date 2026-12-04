@@ -65,8 +65,10 @@ pub enum DownloadSource {
 }
 
 /// A single preference change that leaves other settings untouched.
+#[derive(Debug, Clone)]
 pub enum SettingsChange {
     Theme(ThemeChoice),
+    LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
@@ -192,6 +194,7 @@ impl SettingsData {
     pub fn apply_change(&mut self, change: SettingsChange) {
         match change {
             SettingsChange::Theme(theme) => self.theme = theme,
+            SettingsChange::LauncherLanguage(language) => self.set_launcher_language(language),
             SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
             SettingsChange::DownloadSource(source, preference) => {
                 self.set_download_source(source, preference);
