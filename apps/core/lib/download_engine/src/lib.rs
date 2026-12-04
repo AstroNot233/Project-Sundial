@@ -79,3 +79,7 @@ mod range_splitting;
 #[cfg(test)]
 #[path = "../../../../../tests/apps/core/lib/download_engine/src/lib/assets.rs"]
 mod assets;
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/lib/download_engine/src/lib/asset_ranges.rs"]
+mod asset_ranges;

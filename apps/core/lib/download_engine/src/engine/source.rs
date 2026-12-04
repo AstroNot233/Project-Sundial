@@ -16,14 +16,14 @@ use url::{Origin, Url};
 
 use super::DownloadPolicy;
 use crate::resources::Quotas;
-use crate::weighted::WeightedConnections;
+use crate::weighted::{FileShare, WeightedConnections};
 use axlauncher_download_spi::{DownloadFailure, DownloadMode};
 
 pub(super) struct SourceResources<'a> {
     policy: &'a DownloadPolicy,
     resources: &'a TransferResources,
     hosts: &'a Quotas<String>,
-    http1_connections: &'a [WeightedConnections; 2],
+    connection_shares: &'a [WeightedConnections; 2],
 }
 
 impl<'a> SourceResources<'a> {
@@ -31,13 +31,13 @@ impl<'a> SourceResources<'a> {
         policy: &'a DownloadPolicy,
         resources: &'a TransferResources,
         hosts: &'a Quotas<String>,
-        http1_connections: &'a [WeightedConnections; 2],
+        connection_shares: &'a [WeightedConnections; 2],
     ) -> Self {
         Self {
             policy,
             resources,
             hosts,
-            http1_connections,
+            connection_shares,
         }
     }
 }
@@ -73,10 +73,14 @@ pub(super) struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    pub(super) fn new(url: Cow<'a, str>, mode: DownloadMode) -> Self {
+    pub(super) fn new(url: Cow<'a, str>, job: DownloadJob<'_>) -> Self {
         let parsed = Url::parse(&url)
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https"));
+        // Mirror rate limits count every request for an object, so assets
+        // from a mirror keep one whole-object request.
+        let whole =
+            job.mode == DownloadMode::MinecraftAsset && !job.sources.contains(&url.as_ref());
         Self {
             url,
             origin: parsed.as_ref().map(Url::origin),
@@ -85,7 +89,7 @@ impl<'a> Source<'a> {
             delay: None,
             cooldown_jitter: cooldown_jitter(),
             error: None,
-            mode: if mode == DownloadMode::MinecraftAsset {
+            mode: if whole {
                 TransferMode::Whole
             } else {
                 TransferMode::default()
@@ -142,10 +146,8 @@ impl<'a> Source<'a> {
         } else {
             engine.policy.protocol
         };
-        let share = (protocol == DownloadProtocol::Http1).then(|| {
-            engine.http1_connections[lane as usize]
-                .register(job.size, engine.policy.connections_per_file.get())
-        });
+        let buffered = check.is_none().then(|| SmallAsset::for_job(job)).flatten();
+        let share = self.file_share(engine, job, protocol, buffered.is_some());
         let transfer = Transfer {
             resources: engine.resources,
             protocol,
@@ -159,9 +161,7 @@ impl<'a> Source<'a> {
             lane,
         };
         written.store(self.written, Ordering::Relaxed);
-        if check.is_none()
-            && let Some(asset) = SmallAsset::for_job(job)
-        {
+        if let Some(asset) = buffered {
             return transfer.buffered_asset(asset, written).await;
         }
         let strategy = FileTransfer {
@@ -176,6 +176,26 @@ impl<'a> Source<'a> {
             receive_to_disk(strategy, job, &mut self.staging, &mut self.mode, wait).await?;
         self.verify_stage(&mut staging, job, check).await?;
         Ok(staging)
+    }
+
+    /// Registers a file that splits its ranges by the connections other files leave free.
+    ///
+    /// Ranged assets join HTTP/1.1 files, so the last large objects of a batch
+    /// spread across connections. A buffered asset makes one request and may
+    /// hedge it, which a single-connection share would block.
+    fn file_share<'r>(
+        &self,
+        engine: &SourceResources<'r>,
+        job: DownloadJob<'_>,
+        protocol: DownloadProtocol,
+        buffered: bool,
+    ) -> Option<FileShare<'r>> {
+        let ranged_asset =
+            job.mode == DownloadMode::MinecraftAsset && !matches!(self.mode, TransferMode::Whole);
+        (!buffered && (protocol == DownloadProtocol::Http1 || ranged_asset)).then(|| {
+            engine.connection_shares[Lane::for_mode(job.mode) as usize]
+                .register(job.size, engine.policy.connections_per_file.get())
+        })
     }
 
     fn settle_progress(&mut self, written: &AtomicU64) {

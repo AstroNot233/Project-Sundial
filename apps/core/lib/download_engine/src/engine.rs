@@ -33,7 +33,7 @@ pub struct DownloadEngine {
     resources: TransferResources,
     hosts: Quotas<String>,
     destinations: Quotas<PathBuf>,
-    http1_connections: [WeightedConnections; 2],
+    connection_shares: [WeightedConnections; 2],
 }
 
 impl Default for DownloadEngine {
@@ -53,7 +53,7 @@ impl DownloadEngine {
             ),
             hosts: Quotas::default(),
             destinations: Quotas::default(),
-            http1_connections: std::array::from_fn(|_| {
+            connection_shares: std::array::from_fn(|_| {
                 WeightedConnections::new(policy.connections.get(), policy.min_split.get())
             }),
             policy,
@@ -69,7 +69,7 @@ impl DownloadEngine {
     /// Changes global connection admission immediately for queued jobs.
     pub fn set_connection_limit(&self, limit: NonZeroUsize) {
         self.resources.set_connection_limit(limit);
-        for lane in &self.http1_connections {
+        for lane in &self.connection_shares {
             lane.set_limit(limit.get());
         }
     }
@@ -186,13 +186,13 @@ impl DownloadEngine {
     ) -> Result<AtomicFile, DownloadFailure> {
         let mut sources: Vec<_> = ordered_sources(network, job.sources, has_digest(job, verify))
             .into_iter()
-            .map(|url| Source::new(url, job.mode))
+            .map(|url| Source::new(url, job))
             .collect();
         let resources = SourceResources::new(
             &self.policy,
             &self.resources,
             &self.hosts,
-            &self.http1_connections,
+            &self.connection_shares,
         );
         let mut wait = WaitBudget::default();
         while let Some(source) = self.ready_source(&mut sources, &mut wait).await {

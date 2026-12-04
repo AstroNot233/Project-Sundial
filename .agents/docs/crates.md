@@ -80,16 +80,19 @@ validation.
 
 File transfers use HTTP/1.1 by default, including range requests. HTTP/2 is
 available through an explicit download policy. Metadata negotiates HTTP normally.
-Minecraft asset objects negotiate HTTP and issue one whole-object transfer per
-request. Their request quota caps them at 256 concurrent transfers within the
-shared host and global quotas. The asset queue keeps more jobs ready so retries
+Minecraft asset objects negotiate HTTP. Their request quota caps them at 256
+concurrent transfers within the shared host and global quotas. The asset queue keeps more jobs ready so retries
 can wait without occupying a request slot, and it starts the largest objects
 first. Objects up to 64 KiB with a known length and one SHA-1 use the shared
 buffer budget, verify before staging, and promote atomically. Without a speed
 cap, such an object that has not arrived two seconds after admission gets one
 duplicate request, within a global limit of 32, and the first verified copy
 wins. Each admitted attempt fails as retryable after eight seconds. Larger
-objects stream through the same whole-file path.
+objects from the original source use ranged transfers and the same weighted
+connection shares as HTTP/1.1 files, so the last large objects of a batch split
+across free connections. Assets from a mirror source stay whole-object
+transfers, one request per attempt, because mirror rate limits count each
+request for an object.
 Negotiated and HTTP/2 file transfers rotate across eight independent connection
 pools. Each pool lets one request per origin establish its connection before
 the rest of a burst, uses 16 MiB connection and 4 MiB stream windows, and closes
@@ -97,7 +100,8 @@ a connection that misses a keepalive ping for five seconds.
 Modpack payloads and other transfers alternate new connection admissions when
 both are ready. Either queue may use the full shared limit on its own.
 Ranged transfers start with one range covering the entire file. The threshold
-is 32 KiB for HTTP/1.1 and 4 MiB for HTTP/2 or automatic protocol selection.
+is 32 KiB for files with a weighted share and 4 MiB for other HTTP/2 or
+negotiated transfers.
 Only standalone jobs probe for an unknown size. When files compete for
 connections, the scheduler reserves one connection per admitted file and
 allocates spare capacity by remaining bytes. When a file can open another

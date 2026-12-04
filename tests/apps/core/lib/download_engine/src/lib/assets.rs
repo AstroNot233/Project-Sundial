@@ -61,25 +61,22 @@ fn asset<'a>(path: &'a Path, size: u64, sha1: &'a str) -> DownloadJob<'a> {
 }
 
 #[test]
-fn both_buffered_and_streamed_assets_use_whole_object_requests() {
+fn a_buffered_asset_uses_one_whole_object_request() {
     paused(async {
         let root = test_tempfile::tempdir().unwrap();
         let path = root.path().join("asset");
-        let sizes = [
-            (65536, "1adc95bebe9eea8c112d40cd04ab7a8d75c4f961"),
-            (65537, "98cb09a876245bf113424e8114af2ba9ba9f2658"),
-        ];
-        for (size, sha1) in sizes {
-            let bytes = Bytes::from(vec![0; size]);
-            let network = AssetNetwork::new(bytes.clone());
-            network.release.close();
-            DownloadEngine::default()
-                .download(&network, asset(&path, size as u64, sha1))
-                .await
-                .unwrap();
-            assert_eq!(network.started.get(), 1);
-            assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        }
+        let bytes = Bytes::from(vec![0; 65536]);
+        let network = AssetNetwork::new(bytes.clone());
+        network.release.close();
+        DownloadEngine::default()
+            .download(
+                &network,
+                asset(&path, 65536, "1adc95bebe9eea8c112d40cd04ab7a8d75c4f961"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(network.started.get(), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
     });
 }
 
