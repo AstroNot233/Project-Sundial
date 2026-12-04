@@ -200,9 +200,9 @@ impl Command for SettingsCommand {
 /// The module's single settings handler.
 pub(super) struct SettingsHandler(pub(super) DataDir);
 
-/// The handler's source label, priority and deadline.
+/// Allows time for cold worker startup and validation before the commit boundary.
 pub(super) const SETTINGS_HANDLER: CallbackOptions =
-    CallbackOptions::new("settings", 0, Duration::from_secs(5));
+    CallbackOptions::new("settings", 0, Duration::from_secs(30));
 
 impl Handler<SettingsCommand> for SettingsHandler {
     fn handle<'work>(

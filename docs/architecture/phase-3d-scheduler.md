@@ -166,9 +166,10 @@ progress subscription and read-only results.
 
 The settings handler validates the requested heap through the embedded settings
 worker. The request contains only the heap choice; the expected current value
-stays in Core. The settings finalizer compares it against the latest document
-under the same writer lock used by ordinary settings commands. Both commands
-share the per-root scheduler lane and the same committed version sequence.
+stays in Core. The settings handler deadline includes cold worker startup and
+the validation reply. The finalizer compares the expected heap against the
+latest document under the same writer lock used by ordinary settings commands.
+Both commands share the per-root scheduler lane and committed version sequence.
 Cancelling before finalization leaves the document unchanged. After
 finalization starts, the reliable terminal determines the outcome.
 
