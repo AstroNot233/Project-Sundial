@@ -15,6 +15,14 @@ use url::Url;
 pub const DEFAULT_CONCURRENCY: usize = 256;
 pub const DEFAULT_FILE_CONNECTIONS: usize = 16;
 
+/// How an individual download is opened and scheduled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DownloadMode {
+    Standalone,
+    Batch,
+    MinecraftAsset,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct DownloadJob<'a> {
     pub sources: &'a [&'a str],
@@ -22,11 +30,12 @@ pub struct DownloadJob<'a> {
     pub sha1: Option<&'a str>,
     pub sha1_alternatives: &'a [String],
     pub size: Option<u64>,
-    pub batch: bool,
+    pub mode: DownloadMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingFile {
+    pub mode: DownloadMode,
     pub url: String,
     pub path: PathBuf,
     pub sha1: Option<String>,
@@ -256,7 +265,7 @@ pub fn batch<'a>(
                         sha1: file.sha1.as_deref(),
                         sha1_alternatives: &file.sha1_alternatives,
                         size: file.size,
-                        batch: true,
+                        mode: file.mode,
                     },
                     None,
                 )

@@ -344,7 +344,7 @@ fn run_probe(
             sha1: None,
             sha1_alternatives: &[],
             size: None,
-            batch: false,
+            mode: axlauncher_core::download_spi::DownloadMode::Standalone,
         };
         tokio::select! {
             biased;

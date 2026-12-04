@@ -29,6 +29,7 @@ pub(super) fn run_batch(
     let files: Vec<_> = links
         .into_iter()
         .map(|link| MissingFile {
+            mode: axlauncher_core::download_spi::DownloadMode::Batch,
             url: link.url,
             path: ManagedFile::DownloadBatchOutput(link.line).path(&directory),
             sha1: None,

@@ -3,7 +3,7 @@
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 
-use axlauncher_download_spi::{DownloadJob, ExtraDigest, PackOrigins, TransferStats};
+use axlauncher_download_spi::{DownloadJob, DownloadMode, ExtraDigest, PackOrigins, TransferStats};
 use axlauncher_network::{MirrorSettings, ReqwestNetwork};
 use serde::{Deserialize, Serialize};
 
@@ -107,7 +107,7 @@ pub struct File {
     sha1: Option<String>,
     sha1_alternatives: Vec<String>,
     size: Option<u64>,
-    batch: bool,
+    mode: DownloadMode,
     digest: Option<ExtraDigest>,
 }
 
@@ -171,7 +171,7 @@ impl File {
             sha1: job.sha1.map(str::to_owned),
             sha1_alternatives: job.sha1_alternatives.to_vec(),
             size: job.size,
-            batch: job.batch,
+            mode: job.mode,
             digest,
         })
     }
@@ -201,7 +201,7 @@ impl File {
             sha1: self.sha1.as_deref(),
             sha1_alternatives: &self.sha1_alternatives,
             size: self.size,
-            batch: self.batch,
+            mode: self.mode,
         }
     }
 

@@ -17,7 +17,7 @@ use url::{Origin, Url};
 use super::DownloadPolicy;
 use crate::resources::Quotas;
 use crate::weighted::WeightedConnections;
-use axlauncher_download_spi::DownloadFailure;
+use axlauncher_download_spi::{DownloadFailure, DownloadMode};
 
 pub(super) struct SourceResources<'a> {
     policy: &'a DownloadPolicy,
@@ -45,7 +45,7 @@ use crate::DownloadJob;
 use crate::ranges::{FileTransfer, TransferMode};
 use crate::retry::{Attempts, Delay, WaitBudget, cooldown_jitter};
 use crate::stage::Stage;
-use crate::transfer::{Transfer, TransferError, TransferResources};
+use crate::transfer::{SmallAsset, Transfer, TransferError, TransferResources};
 use crate::verify::{Verification, has_digest, verify};
 
 #[derive(Clone, Copy)]
@@ -72,7 +72,7 @@ pub(super) struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    pub(super) fn new(url: Cow<'a, str>) -> Self {
+    pub(super) fn new(url: Cow<'a, str>, mode: DownloadMode) -> Self {
         let parsed = Url::parse(&url)
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https"));
@@ -84,7 +84,11 @@ impl<'a> Source<'a> {
             delay: None,
             cooldown_jitter: cooldown_jitter(),
             error: None,
-            mode: TransferMode::default(),
+            mode: if mode == DownloadMode::MinecraftAsset {
+                TransferMode::Whole
+            } else {
+                TransferMode::default()
+            },
             staging: None,
             written: 0,
             integrity_retry_used: false,
@@ -102,14 +106,13 @@ impl<'a> Source<'a> {
         wait: &mut WaitBudget,
         written: &Arc<AtomicU64>,
     ) -> Result<AtomicFile, TransferError> {
-        let mut staging = self
-            .receive(engine, network, job, has_digest(job, check), wait, written)
-            .await?;
-        if let Err(error) = self.verify_stage(&mut staging, job, check).await {
-            written.store(0, Ordering::Relaxed);
-            return Err(error);
+        let result = self
+            .receive(engine, network, job, check, wait, written)
+            .await;
+        if result.is_err() {
+            self.settle_progress(written);
         }
-        Ok(staging)
+        result
     }
 
     async fn receive(
@@ -117,7 +120,7 @@ impl<'a> Source<'a> {
         engine: &SourceResources<'_>,
         network: &impl Network,
         job: DownloadJob<'_>,
-        has_digest: bool,
+        check: Option<&Verification>,
         wait: &mut WaitBudget,
         written: &Arc<AtomicU64>,
     ) -> Result<AtomicFile, TransferError> {
@@ -131,61 +134,55 @@ impl<'a> Source<'a> {
             .connections_per_host
             .min(network.download_connection_limit(host));
         let host = engine.hosts.for_key(host.clone(), limit);
-        let share = (engine.policy.protocol == DownloadProtocol::Http1).then(|| {
+        let asset = job.mode == DownloadMode::MinecraftAsset;
+        let protocol = if asset {
+            DownloadProtocol::Automatic
+        } else {
+            engine.policy.protocol
+        };
+        let share = (protocol == DownloadProtocol::Http1).then(|| {
             engine
                 .http1_connections
                 .register(job.size, engine.policy.connections_per_file.get())
         });
         let transfer = Transfer {
             resources: engine.resources,
-            protocol: engine.policy.protocol,
+            protocol,
             network,
             source: &self.url,
             origin,
             attempts: &self.attempts,
             host: &host,
             share: share.as_ref(),
+            asset,
         };
         written.store(self.written, Ordering::Relaxed);
-        let mut staging = match self.staging.take() {
-            Some(staging) => staging,
-            None => Stage::create(job.destination).await?,
-        };
-        let result = FileTransfer {
+        if check.is_none()
+            && let Some(asset) = SmallAsset::for_job(job)
+        {
+            return transfer.buffered_asset(asset, written).await;
+        }
+        let strategy = FileTransfer {
             transfer: &transfer,
             parallelism: engine.policy.connections_per_file.get(),
             min_split: engine.policy.min_split.get(),
-            has_digest,
-            probe_unknown: !job.batch,
+            has_digest: has_digest(job, check),
+            probe_unknown: job.mode == DownloadMode::Standalone,
             written,
-        }
-        .run(
-            job.destination,
-            job.size,
-            &mut staging,
-            &mut self.mode,
-            wait,
-        )
-        .await;
-        match result {
-            Ok(()) => Ok(staging),
-            Err(error) => self.receive_failed(staging, error, written),
-        }
+        };
+        let mut staging =
+            receive_to_disk(strategy, job, &mut self.staging, &mut self.mode, wait).await?;
+        self.verify_stage(&mut staging, job, check).await?;
+        Ok(staging)
     }
 
-    fn receive_failed(
-        &mut self,
-        staging: AtomicFile,
-        error: TransferError,
-        written: &AtomicU64,
-    ) -> Result<AtomicFile, TransferError> {
+    fn settle_progress(&mut self, written: &AtomicU64) {
         if matches!(self.mode, TransferMode::Paused(_)) {
-            self.staging = Some(staging);
             self.written = written.load(Ordering::Relaxed);
         } else {
+            self.written = 0;
             written.store(0, Ordering::Relaxed);
         }
-        Err(error)
     }
 
     async fn verify_stage(
@@ -312,6 +309,29 @@ impl<'a> Source<'a> {
         };
         format!("{error} ({origin}, {requests} requests{exhausted})")
     }
+}
+
+async fn receive_to_disk(
+    transfer: FileTransfer<'_, '_, impl Network>,
+    job: DownloadJob<'_>,
+    paused: &mut Option<AtomicFile>,
+    mode: &mut TransferMode,
+    wait: &mut WaitBudget,
+) -> Result<AtomicFile, TransferError> {
+    let mut staging = match paused.take() {
+        Some(staging) => staging,
+        None => Stage::create(job.destination).await?,
+    };
+    if let Err(error) = transfer
+        .run(job.destination, job.size, &mut staging, mode, wait)
+        .await
+    {
+        if matches!(mode, TransferMode::Paused(_)) {
+            *paused = Some(staging);
+        }
+        return Err(error);
+    }
+    Ok(staging)
 }
 
 pub(super) fn source_failure(sources: &[Source<'_>], originals: &[&str]) -> DownloadFailure {

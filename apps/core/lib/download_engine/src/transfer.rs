@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use axlauncher_download_spi::DEFAULT_CONCURRENCY;
 use axlauncher_network_spi::{
     ByteRange, DownloadBody, DownloadEtag, DownloadProtocol, DownloadRepresentation,
     DownloadResponse, FetchError, Network, RangeRequest, ResponseRange,
@@ -21,10 +22,13 @@ use crate::stage::Stage;
 use crate::weighted::{FileShare, ShareLease};
 
 mod segment;
+mod small_asset;
 pub(crate) use segment::{CopyResult, SegmentActivity};
+pub(crate) use small_asset::SmallAsset;
 
 pub(crate) struct TransferResources {
     connections: Quota,
+    asset_requests: Quota,
     buffers: Quota,
     bandwidth: Bandwidth,
     bytes_received: AtomicU64,
@@ -40,6 +44,9 @@ impl TransferResources {
         let slots = (buffer_bytes.get() / BUFFER_BYTES).max(1);
         Self {
             connections: Quota::new(connections),
+            asset_requests: Quota::new(
+                NonZeroUsize::new(DEFAULT_CONCURRENCY).unwrap_or(NonZeroUsize::MIN),
+            ),
             buffers: Quota::new(NonZeroUsize::new(slots).unwrap()),
             bandwidth: Bandwidth::new(rate),
             bytes_received: AtomicU64::new(0),
@@ -76,6 +83,7 @@ pub(crate) struct Transfer<'a, Net> {
     pub(crate) attempts: &'a Attempts,
     pub(crate) host: &'a Quota,
     pub(crate) share: Option<&'a FileShare<'a>>,
+    pub(crate) asset: bool,
 }
 
 #[derive(Debug)]
@@ -159,6 +167,7 @@ pub(crate) struct Connection<'a, Body> {
     // Closes the response body before admitting another request.
     _host: Lease,
     _global: Lease,
+    _asset: Option<Lease>,
     _share: Option<ShareLease<'a>>,
 }
 
@@ -206,6 +215,11 @@ impl<Net: Network> Transfer<'_, Net> {
             None => None,
         };
         let host = self.host.acquire().await;
+        let asset = if self.asset {
+            Some(self.resources.asset_requests.acquire().await)
+        } else {
+            None
+        };
         let global = self.resources.connections.acquire().await;
         self.check_cooldown()?;
         if recovery && !self.attempts.dispatch_recovery() {
@@ -229,6 +243,7 @@ impl<Net: Network> Transfer<'_, Net> {
             response,
             _host: host,
             _global: global,
+            _asset: asset,
             _share: share,
         })
     }

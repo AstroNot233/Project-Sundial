@@ -80,6 +80,12 @@ validation.
 
 File transfers use HTTP/1.1 by default, including range requests. HTTP/2 is
 available through an explicit download policy. Metadata negotiates HTTP normally.
+Minecraft asset objects negotiate HTTP and issue one whole-object transfer per
+request. Their request quota caps them at 256 concurrent transfers within the
+shared host and global quotas. The asset queue keeps more jobs ready so retries
+can wait without occupying a request slot. Objects up to 64 KiB with a known
+length and one SHA-1 use the shared buffer budget, verify before staging, and
+promote atomically. Larger objects stream through the same whole-file path.
 Ranged transfers start with one range covering the entire file. The threshold
 is 32 KiB for HTTP/1.1 and 4 MiB for HTTP/2 or automatic protocol selection.
 Only standalone jobs probe for an unknown size. When files compete for

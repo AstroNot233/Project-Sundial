@@ -150,7 +150,7 @@ async fn download(
                 sha1: Some(&object.sha1),
                 sha1_alternatives: &[],
                 size: object.size,
-                batch: true,
+                mode: axlauncher_download_spi::DownloadMode::Batch,
             },
             None,
         )

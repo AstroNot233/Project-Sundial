@@ -74,3 +74,7 @@ mod range_recovery;
 #[cfg(test)]
 #[path = "../../../../../tests/apps/core/lib/download_engine/src/lib/range_splitting.rs"]
 mod range_splitting;
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/lib/download_engine/src/lib/assets.rs"]
+mod assets;

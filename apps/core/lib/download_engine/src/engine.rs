@@ -184,7 +184,7 @@ impl DownloadEngine {
     ) -> Result<AtomicFile, DownloadFailure> {
         let mut sources: Vec<_> = ordered_sources(network, job.sources, has_digest(job, verify))
             .into_iter()
-            .map(Source::new)
+            .map(|url| Source::new(url, job.mode))
             .collect();
         let resources = SourceResources::new(
             &self.policy,

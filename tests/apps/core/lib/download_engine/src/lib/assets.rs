@@ -1,0 +1,193 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::cell::Cell;
+use std::num::NonZeroUsize;
+use std::path::Path;
+
+use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadMode};
+use axlauncher_network_spi::{DownloadBody, DownloadResponse, FetchError, RangeRequest};
+use bytes::Bytes;
+use futures::{StreamExt, stream};
+use tokio::sync::{Semaphore, oneshot};
+
+use super::{
+    DownloadEngine, DownloadJob, DownloadPolicy, DownloadProtocol, Network, test_tempfile,
+};
+use crate::retry_tests::{PRIMARY, Script, job, paused, poll_until, whole};
+
+struct AssetNetwork {
+    body: Bytes,
+    started: Cell<usize>,
+    release: Semaphore,
+}
+
+impl AssetNetwork {
+    fn new(body: Bytes) -> Self {
+        Self {
+            body,
+            started: Cell::new(0),
+            release: Semaphore::new(0),
+        }
+    }
+}
+
+impl Network for AssetNetwork {
+    async fn fetch(&self, _: &str) -> Result<Vec<u8>, FetchError> {
+        panic!("assets use file transfers")
+    }
+
+    async fn open_download(
+        &self,
+        _: &str,
+        protocol: DownloadProtocol,
+        range: Option<RangeRequest<'_>>,
+    ) -> Result<DownloadResponse<impl DownloadBody>, FetchError> {
+        assert_eq!(protocol, DownloadProtocol::Automatic);
+        assert!(range.is_none());
+        self.started.set(self.started.get() + 1);
+        // Closing the gate releases both current and future requests.
+        assert!(self.release.acquire().await.is_err());
+        Ok(whole(self.body.clone(), false))
+    }
+}
+
+fn asset<'a>(path: &'a Path, size: u64, sha1: &'a str) -> DownloadJob<'a> {
+    DownloadJob {
+        mode: DownloadMode::MinecraftAsset,
+        sha1: Some(sha1),
+        ..job(path, &[PRIMARY], size)
+    }
+}
+
+#[test]
+fn both_buffered_and_streamed_assets_use_whole_object_requests() {
+    paused(async {
+        let root = test_tempfile::tempdir().unwrap();
+        let path = root.path().join("asset");
+        let sizes = [
+            (65536, "1adc95bebe9eea8c112d40cd04ab7a8d75c4f961"),
+            (65537, "98cb09a876245bf113424e8114af2ba9ba9f2658"),
+        ];
+        for (size, sha1) in sizes {
+            let bytes = Bytes::from(vec![0; size]);
+            let network = AssetNetwork::new(bytes.clone());
+            network.release.close();
+            DownloadEngine::default()
+                .download(&network, asset(&path, size as u64, sha1))
+                .await
+                .unwrap();
+            assert_eq!(network.started.get(), 1);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
+fn asset_requests_respect_the_asset_global_and_host_caps() {
+    paused(check_concurrency(
+        300,
+        NonZeroUsize::MAX,
+        DEFAULT_CONCURRENCY,
+    ));
+    paused(check_concurrency(8, NonZeroUsize::MAX, 8));
+    paused(check_concurrency(256, NonZeroUsize::new(16).unwrap(), 16));
+}
+
+async fn check_concurrency(global: usize, host: NonZeroUsize, expected: usize) {
+    let root = test_tempfile::tempdir().unwrap();
+    let engine = DownloadEngine::new(DownloadPolicy {
+        connections: NonZeroUsize::new(global).unwrap(),
+        connections_per_host: host,
+        ..DownloadPolicy::default()
+    });
+    let network = AssetNetwork::new(Bytes::from_static(b"abc"));
+    let count = expected + 8;
+    let jobs =
+        stream::iter(0..count).map(|index| download_fixture(&engine, &network, root.path(), index));
+    let mut run = Box::pin(jobs.buffer_unordered(count).collect::<Vec<_>>());
+    poll_until(&mut run, || network.started.get() == expected).await;
+    assert_eq!(engine.stats().active_connections, expected);
+    network.release.close();
+    assert!(run.await.iter().all(Result::is_ok));
+    assert_eq!(network.started.get(), count);
+}
+
+async fn download_fixture(
+    engine: &DownloadEngine,
+    network: &AssetNetwork,
+    root: &Path,
+    index: usize,
+) -> Result<(), String> {
+    let path = root.join(index.to_string());
+    engine
+        .download(
+            network,
+            asset(&path, 3, "a9993e364706816aba3e25717850c26c9cd0d89d"),
+        )
+        .await
+}
+
+#[test]
+fn buffered_asset_retries_bad_content_and_never_commits_it() {
+    paused(async {
+        let root = test_tempfile::tempdir().unwrap();
+        let path = root.path().join("asset");
+        std::fs::write(&path, b"old").unwrap();
+        let requests = Cell::new(0);
+        let network = Script(|_: &str, _: Option<RangeRequest<'_>>| {
+            requests.set(requests.get() + 1);
+            // Exercise the streaming length check without a Content-Length.
+            let bytes: &[u8] = match requests.get() {
+                1 => b"oversize",
+                _ => b"bad",
+            };
+            let mut response = whole(bytes, false);
+            response.length = None;
+            Ok(response)
+        });
+        let error = DownloadEngine::default()
+            .download(
+                &network,
+                asset(&path, 3, "a9993e364706816aba3e25717850c26c9cd0d89d"),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.contains("SHA-1 mismatch"), "{error}");
+        assert_eq!(requests.get(), 2);
+        assert_eq!(std::fs::read(path).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    });
+}
+
+#[test]
+fn cancelling_an_asset_releases_its_request_without_replacing_the_file() {
+    paused(async {
+        let root = test_tempfile::tempdir().unwrap();
+        let path = root.path().join("asset");
+        std::fs::write(&path, b"old").unwrap();
+        let engine = DownloadEngine::default();
+        let network = AssetNetwork::new(Bytes::from_static(b"abc"));
+        let (cancel, cancelled) = oneshot::channel();
+        let written = std::sync::Arc::default();
+        let request = asset(&path, 3, "a9993e364706816aba3e25717850c26c9cd0d89d");
+        let mut download = Box::pin(engine.download_job(
+            &network,
+            request,
+            None,
+            async {
+                cancelled.await.unwrap();
+            },
+            || panic!("cancelled asset must not commit"),
+            &written,
+        ));
+        poll_until(&mut download, || network.started.get() == 1).await;
+        cancel.send(()).unwrap();
+        assert_eq!(
+            download.await.unwrap_err().to_string(),
+            "Download cancelled."
+        );
+        assert_eq!(engine.stats().active_connections, 0);
+        assert_eq!(std::fs::read(path).unwrap(), b"old");
+    });
+}

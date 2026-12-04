@@ -155,7 +155,7 @@ fn download_job<'a>(sources: &'a [&'a str], destination: &'a Path) -> DownloadJo
         sha1: Some(CLIENT_HASH),
         sha1_alternatives: &[],
         size: Some(3),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     }
 }
 

@@ -305,7 +305,7 @@ fn transfer(url: &str, destination: &Path) -> DownloadCommand {
                 sha1: Some("a9993e364706816aba3e25717850c26c9cd0d89d"),
                 sha1_alternatives: &[],
                 size: Some(3),
-                batch: true,
+                mode: axlauncher_download_spi::DownloadMode::Batch,
             },
             None,
         )
