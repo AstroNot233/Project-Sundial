@@ -75,12 +75,47 @@ fn rewrite_stream(
             index += 2;
             continue;
         }
+        if let Some(consumed) = copy_macro_tokens(&trees, index, &mut output) {
+            index += consumed;
+            continue;
+        }
         if let Some(tree) = trees.get(index) {
             output.push(rewrite_tree(tree.clone(), count, errors));
         }
         index += 1;
     }
     TokenStream::from_iter(output)
+}
+
+fn copy_macro_tokens(
+    trees: &[TokenTree],
+    index: usize,
+    output: &mut Vec<TokenTree>,
+) -> Option<usize> {
+    let prev = index.checked_sub(1).and_then(|pos| trees.get(pos))?;
+    if !matches!(prev, TokenTree::Ident(_)) {
+        return None;
+    }
+    let bang = trees.get(index)?;
+    if !matches!(
+        bang,
+        TokenTree::Punct(punct) if punct.as_char() == '!' && punct.spacing() == Spacing::Alone
+    ) {
+        return None;
+    }
+    if is_ident(Some(prev), "macro_rules")
+        && let (Some(name @ TokenTree::Ident(_)), Some(body @ TokenTree::Group(_))) =
+            (trees.get(index + 1), trees.get(index + 2))
+    {
+        output.extend([bang.clone(), name.clone(), body.clone()]);
+        return Some(3);
+    }
+    let body = trees.get(index + 1)?;
+    if !matches!(body, TokenTree::Group(_)) {
+        return None;
+    }
+    output.extend([bang.clone(), body.clone()]);
+    Some(2)
 }
 
 fn strip_compat_attribute(
@@ -150,15 +185,17 @@ fn inspect_compat_attribute(bracket: &Group) -> Option<Result<(), ValidationErro
 }
 
 fn match_compat_path(tokens: &[TokenTree]) -> Option<usize> {
-    let mut cursor = 0;
-    if has_double_colon(tokens, cursor) {
-        cursor += 2;
+    if is_ident(tokens.first(), "compat") {
+        return Some(1);
     }
-    if is_ident(tokens.get(cursor), "axlauncher_attributes") && has_double_colon(tokens, cursor + 1)
+    let start = if has_double_colon(tokens, 0) { 2 } else { 0 };
+    if is_ident(tokens.get(start), "axlauncher_attributes")
+        && has_double_colon(tokens, start + 1)
+        && is_ident(tokens.get(start + 3), "compat")
     {
-        cursor += 3;
+        return Some(start + 4);
     }
-    is_ident(tokens.get(cursor), "compat").then_some(cursor + 1)
+    None
 }
 
 fn is_ident(tree: Option<&TokenTree>, expected: &str) -> bool {

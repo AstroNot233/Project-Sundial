@@ -105,6 +105,9 @@ fn detects_unmarked_serde_alias_schema_ranges_and_legacy_items() {
 
     let renamed_macro = "use axlauncher_attributes::compat as hidden_marker;";
     assert!(!audit_snippet("fixture.rs", renamed_macro, false).is_empty());
+
+    let file_mod = r#"#[compat(reason = "File module", remove_when = "Schema 2")] mod sub;"#;
+    assert!(!audit_snippet("fixture.rs", file_mod, false).is_empty());
 }
 
 #[test]
@@ -158,6 +161,8 @@ fn attribute_macros_expand_on_items_fields_variants_and_match_arms() {
 
     #[axlauncher_attributes::compat_scope]
     fn evaluate(choice: SmokeChoice) -> u32 {
+        let untouched = stringify!(#[compat(reason = "", remove_when = "")]);
+        assert!(untouched.contains("compat"));
         match choice {
             #[compat(reason = "Smoke match arm", remove_when = "Schema 2")]
             SmokeChoice::Legacy(number) => number + legacy_helper(),

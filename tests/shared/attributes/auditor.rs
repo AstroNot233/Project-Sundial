@@ -189,6 +189,12 @@ impl<'ast> Visit<'ast> for Auditor<'_> {
 
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
         let state = self.enter_item(&node.attrs, Some(&node.ident));
+        if state.0 && node.content.is_none() {
+            self.record(
+                node.ident.span(),
+                "place #[compat(...)] on items inside the module file or use an inline `mod` block",
+            );
+        }
         visit::visit_item_mod(self, node);
         self.leave_item(state);
     }

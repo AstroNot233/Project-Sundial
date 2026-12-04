@@ -25,10 +25,6 @@ use axlauncher_domain::maven;
 use axlauncher_spi::{LoaderError, LoaderFile, LoaderKind, LoaderProfile};
 use serde_json::{Map, Value};
 
-#[axlauncher_attributes::compat(
-    reason = "Forge installers before 1.12.2 build 2851 embed versionInfo and a universal JAR in install_profile.json instead of a separate version.json and processor recipe",
-    remove_when = "Forge v1 inline installer support (pre-1.12.2 build 2851) is dropped"
-)]
 mod forge_inline;
 
 /// The installation document every modern installer carries.

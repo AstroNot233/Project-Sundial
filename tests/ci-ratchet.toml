@@ -5,14 +5,14 @@
 # Never edit a number by hand without the matching code change.
 schema_version = 1
 counter_version = 15
-measured_at = "8b0c8a78e3e5235513deba9ccf0cbba40ef1d06f"
+measured_at = "1b9b646789074de731bece9f4cc8a4c2d8414bff"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
 allow_expect_prod = 14
 allow_expect_test = 0
 expect_total = 0
-compat_branches = 135
+compat_branches = 131
 unsafe_code_tokens = 19
 unsafe_attributes = 6
 unsafe_blocks = 13

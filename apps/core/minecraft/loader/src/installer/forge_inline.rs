@@ -30,6 +30,10 @@ struct UniversalJar {
     archive_path: String,
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Forge installers before 1.12.2 build 2851 embed versionInfo and a universal JAR in install_profile.json instead of a separate version.json and processor recipe",
+    remove_when = "Forge v1 inline installer support (pre-1.12.2 build 2851) is dropped"
+)]
 pub(super) fn parse(
     archive: &mut InstallerArchive<'_>,
     document: &Value,

@@ -15,10 +15,12 @@ import {
 import { computeMetrics } from "../../scripts/ratchet-metrics.ts";
 import { RepositorySnapshot } from "../../scripts/ratchet-snapshot.ts";
 
-const EXPECTED_MARKERS = 3;
+const EXPECTED_MARKERS = 5;
 const LINE_THREE = 3;
 const LINE_EIGHT = 8;
 const LINE_SIXTEEN = 16;
+const LINE_NINETEEN = 19;
+const LINE_TWENTY_TWO = 22;
 
 void test("counts production #[compat(...)] markers while ignoring comments, strings and tests", () => {
   const productionSample = [
@@ -40,6 +42,12 @@ void test("counts production #[compat(...)] markers while ignoring comments, str
     "#[compat(reason = \"second\", remove_when = \"1.19+\")]",
     "fn second() {}",
     "",
+    "#[ compat(reason = \"spaced\", remove_when = \"1.20+\")]",
+    "fn spaced() {}",
+    "",
+    "#[::axlauncher_attributes::compat(reason = \"rooted\", remove_when = \"1.21+\")]",
+    "fn rooted() {}",
+    "",
   ].join("\n");
 
   const root = createRepository({
@@ -57,6 +65,8 @@ void test("counts production #[compat(...)] markers while ignoring comments, str
       { path: "apps/example/src/lib.rs", line: LINE_THREE },
       { path: "apps/example/src/lib.rs", line: LINE_EIGHT },
       { path: "apps/example/src/lib.rs", line: LINE_SIXTEEN },
+      { path: "apps/example/src/lib.rs", line: LINE_NINETEEN },
+      { path: "apps/example/src/lib.rs", line: LINE_TWENTY_TWO },
     ]);
   } finally {
     removeRepository(root);

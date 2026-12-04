@@ -103,7 +103,7 @@ first-principles redesign, subtract-before-add, and premise-checking.
   write a test. Make CI fail on violations and wire new tooling into an actual task.
 - Tag every compatibility branch in production Rust with
   `#[compat(reason = "...", remove_when = "...")]` (plus optional `issue = "AXL-..."`)
-  on its owning item (`fn`, `struct`, `enum`, `mod`, `const`, `impl`), or place
+  on its owning item (`fn`, `struct`, `enum`, inline `mod`, `const`, `impl`), or place
   `#[compat_scope]` above `#[derive(...)]` on the enclosing item to mark a
   `struct` field, `enum` variant or `match` arm. Never alias `compat` or
   `compat_scope` in `use` declarations. Every marker counts toward the

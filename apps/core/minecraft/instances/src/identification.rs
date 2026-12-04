@@ -65,16 +65,8 @@ pub(super) fn identify(
     let minecraft = ancestor
         .or_else(|| client_version(game, folder))
         .or_else(|| JarReader.game_id(&game.version_path(&jar, VersionPath::ClientJar)))
-        .or_else(|| legacy_encoded_base(encoded_base));
+        .or(encoded_base);
     (Game { minecraft, loader }, issue)
-}
-
-#[axlauncher_attributes::compat(
-    reason = "Pre-1.14 client JARs lack embedded version.json and externally flattened profiles may omit clientVersion",
-    remove_when = "Identification of externally flattened pre-1.14 Forge and NeoForge folders without clientVersion is dropped"
-)]
-fn legacy_encoded_base(encoded_base: Option<String>) -> Option<String> {
-    encoded_base
 }
 
 fn client_version(game: &GameDir, folder: &str) -> Option<String> {

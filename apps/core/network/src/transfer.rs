@@ -40,10 +40,7 @@ pub(super) async fn open(
     Ok(describe(response).await?)
 }
 
-#[axlauncher_attributes::compat(
-    reason = "Work around CurseForge edge.forgecdn.net returning HTTP 404 on ranged GET instead of redirecting",
-    remove_when = "edge.forgecdn.net redirects HTTP Range requests normally"
-)]
+// CurseForge edge.forgecdn.net answers ranged GETs with HTTP 404 instead of redirecting.
 #[derive(Debug, Clone)]
 pub(super) struct RangeRedirect {
     host: &'static str,
@@ -51,10 +48,6 @@ pub(super) struct RangeRedirect {
     allows: fn(&Url) -> bool,
 }
 
-#[axlauncher_attributes::compat(
-    reason = "Work around CurseForge edge.forgecdn.net returning HTTP 404 on ranged GET instead of redirecting",
-    remove_when = "edge.forgecdn.net redirects HTTP Range requests normally"
-)]
 impl RangeRedirect {
     pub(super) fn new(host: &'static str, client: Client, allows: fn(&Url) -> bool) -> Self {
         Self {
