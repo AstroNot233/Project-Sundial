@@ -209,10 +209,11 @@ tweakers, or refers to an external artifact requires additional translation.
 |---|---|
 | `apps/core/domain` and `apps/core/spi` | Shared domain values and launcher, network, and download provider contracts |
 | `apps/core` | System crates for installation, launch, persistence, networking, and other launcher services. The root crate re-exports these systems. |
-| `apps/ui` | Palette, theme installation, and the GPUI Kit components used by the launcher |
-| `apps/frontend` | Application state, layouts, windows, and provider selection |
+| `frontend/ui` | Palette, theme installation, and the GPUI Kit components used by the launcher |
+| `frontend/content-render` | Native Markdown and HTML rendering |
+| `frontend/app` | Application state, layouts, windows, and provider selection |
 | `shared/scheduler*` | Frontend-facing scheduling and the backend command pipeline |
-| `platforms/*` | Thin executable entry points for Windows, Linux, and macOS |
+| `host/{linux,macos,windows}` | Thin executable entry points for Windows, Linux, and macOS |
 | `tests` | Repository policy and cross-crate contract tests |
 
 Core callers use SPI ports such as `Network`, `Storage`, and `Launcher`.
@@ -323,7 +324,7 @@ The workspace uses `gpui-kit 0.10.0`, with `gpui-pre 0.3.12` as its pinned
 Zed GPUI snapshot. The same release family provides `gpui-base` for component
 behaviour, `gpui-component` for styled components, and `gpui-kit-assets` for
 Lucide icons. Upgrade GPUI Kit and its pinned GPUI snapshot together so the
-components remain compatible. `apps/ui` owns the direct dependency. Other
+components remain compatible. `frontend/ui` owns the direct dependency. Other
 crates use the `axlauncher_ui` re-exports.
 
 ## Code rules
@@ -515,7 +516,7 @@ wrote part of the change. See `AGENTS.md` for the full convention.
 
 ## Desktop translations
 
-The desktop launcher reads bundled string catalogs in `apps/frontend/locales/`.
+The desktop launcher reads bundled string catalogs in `frontend/app/locales/`.
 JSON catalogs in that directory are embedded at build time. Use a stable,
 feature-scoped key in `en-US.json`, and add it to each translation catalog.
 Put complete sentences in the catalog. Named arguments such as `{code}` may be

@@ -21,7 +21,7 @@ that skill's directory.
 
 - `cargo-workflows` matches the Rust workspace: `Cargo.lock` is committed,
   `rust-toolchain.toml` pins the toolchain, and CI runs `cargo nextest`.
-- `gpui-kit` matches `apps/ui`, which depends on the workspace `gpui-kit` crate
+- `gpui-kit` matches `frontend/ui`, which depends on the workspace `gpui-kit` crate
   and re-exports `gpui_kit` for the desktop frontend.
 - `gpui-kit-design-guides` is the normative companion to `gpui-kit`. The root
   guide points UI work at the `gpui-kit` skill, which requires the Design
@@ -33,7 +33,7 @@ that skill's directory.
 
 - `webapp-testing`: the repository has no web, Playwright, Puppeteer or
   WebDriver surface.
-- `refactoring-ui` and `ui-ux-pro-max`: `apps/ui` is a Rust GPUI crate, not a
+- `refactoring-ui` and `ui-ux-pro-max`: `frontend/ui` is a Rust GPUI crate, not a
   web UI library.
 - `orchestration`: the repository does not document an Orca worker workflow for
   contributors.

@@ -88,7 +88,9 @@ void test("only code files drive the analysis", () => {
 void test("a crate directory drops the lib grouping", () => {
   assert.equal(crateDirectory("apps/core/state/src/profile.rs"), "apps/core/state");
   assert.equal(crateDirectory("apps/core/lib/accounts/src/lib.rs"), "apps/core/lib/accounts");
-  assert.equal(crateDirectory("apps/frontend/src/lib.rs"), "apps/frontend");
+  assert.equal(crateDirectory("frontend/app/src/lib.rs"), "frontend/app");
+  assert.equal(crateDirectory("frontend/content-render/src/images/svg.rs"), "frontend/content-render");
+  assert.equal(crateDirectory("host/windows/src/main.rs"), "host/windows");
   assert.equal(crateDirectory("host/entry/src/lib.rs"), "host/entry");
   assert.equal(crateDirectory("shared/scheduler/src/lib.rs"), "shared/scheduler");
   assert.equal(
@@ -120,9 +122,10 @@ void test("module labels follow the triage script", () => {
   assert.equal(moduleOf("tests/apps/core/spi/src/lib.rs"), "domain");
   assert.equal(moduleOf("apps/core/content/mod_metadata/src/lib.rs"), "mod-metadata");
   assert.equal(moduleOf("apps/core/content/content_index/src/lib.rs"), "content");
-  assert.equal(moduleOf("apps/frontend/src/lib.rs"), "frontend");
-  assert.equal(moduleOf("apps/ui/src/lib.rs"), "ui");
-  assert.equal(moduleOf("platforms/windows/build.rs"), "platforms");
+  assert.equal(moduleOf("frontend/app/src/lib.rs"), "frontend");
+  assert.equal(moduleOf("frontend/ui/src/lib.rs"), "ui");
+  assert.equal(moduleOf("tests/frontend/content-render/src/images.rs"), "ui");
+  assert.equal(moduleOf("host/windows/build.rs"), "platforms");
   assert.equal(moduleOf("host/entry/src/lib.rs"), "platforms");
   assert.equal(moduleOf("tests/host/entry/src/lib.rs"), "platforms");
   assert.equal(moduleOf("shared/scheduler/src/lib.rs"), "scheduler");
@@ -147,6 +150,8 @@ void test("a mirrored test resolves to its crate", () => {
   );
   assert.equal(mirroredCrate("tests/tests/spi_contract.rs"), undefined);
   assert.equal(mirroredCrate("apps/core/state/src/profile.rs"), undefined);
+  assert.equal(mirroredCrate("tests/frontend/app/src/discover.rs"), "frontend/app");
+  assert.equal(mirroredCrate("tests/frontend/content-render/tests/document.rs"), "frontend/content-render");
 });
 
 void test("a mirrored test is grouped before a dependent one", () => {

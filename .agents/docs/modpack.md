@@ -329,7 +329,7 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
   display progress from the same task. With `dev-tools` enabled, Download
   Debug samples global transfer statistics while a diagnostic probe runs.
   [Desktop modpack service](../../apps/core/src/desktop/modpacks/service.rs) ·
-  [Download Debug](../../apps/frontend/src/dev_tools/download_debug.rs)
+  [Download Debug](../../frontend/app/src/dev_tools/download_debug.rs)
 - Keep Modrinth, CurseForge, and MultiMC exports as distribution inputs to a
   new instance. MultiMC exports contribute bundled files and game requirements
   to the same plan. Converting installed foreign launcher data belongs in an

@@ -20,12 +20,9 @@ const WORKER_VARIABLES: [&str; 6] = [
 ];
 
 const PLATFORM_MAINS: [(&str, &str); 3] = [
-    (
-        "windows",
-        include_str!("../../platforms/windows/src/main.rs"),
-    ),
-    ("linux", include_str!("../../platforms/linux/src/main.rs")),
-    ("macos", include_str!("../../platforms/macos/src/main.rs")),
+    ("windows", include_str!("../../host/windows/src/main.rs")),
+    ("linux", include_str!("../../host/linux/src/main.rs")),
+    ("macos", include_str!("../../host/macos/src/main.rs")),
 ];
 
 #[test]
@@ -101,7 +98,7 @@ fn platform_manifests_depend_only_on_the_host() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for (platform, _) in PLATFORM_MAINS {
         let manifest =
-            fs::read_to_string(root.join("platforms").join(platform).join("Cargo.toml")).unwrap();
+            fs::read_to_string(root.join("host").join(platform).join("Cargo.toml")).unwrap();
         assert!(manifest.contains("axlauncher_host = { workspace = true }"));
         assert!(!manifest.contains("axlauncher_frontend"));
     }
@@ -110,5 +107,5 @@ fn platform_manifests_depend_only_on_the_host() {
 #[test]
 fn the_shared_platform_entry_fragment_is_gone() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    assert!(!root.join("platforms/entry.rs").exists());
+    assert!(!root.join("platforms").exists());
 }

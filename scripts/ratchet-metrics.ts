@@ -302,14 +302,14 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
   metric(
     "frontend_test_count",
     "floor",
-    "Code-only Rust test attributes under `tests/apps/frontend/`.",
-    (snapshot) => rustTestsUnder(snapshot, "tests/apps/frontend/"),
+    "Code-only Rust test attributes under `tests/frontend/app/`.",
+    (snapshot) => rustTestsUnder(snapshot, "tests/frontend/app/"),
   ),
   metric(
     "ui_component_test_count",
     "floor",
-    "Code-only Rust test attributes under `tests/apps/ui/content-render/`.",
-    (snapshot) => rustTestsUnder(snapshot, "tests/apps/ui/content-render/"),
+    "Code-only Rust test attributes under `tests/frontend/content-render/`.",
+    (snapshot) => rustTestsUnder(snapshot, "tests/frontend/content-render/"),
   ),
 ];
 

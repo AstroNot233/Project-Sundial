@@ -186,14 +186,14 @@ queueing and transfer.
 | `axlauncher_launch` | [launch](../../apps/core/minecraft/launch/src/lib.rs) | Building and executing a command from prepared files. JAR extraction uses the crate-local `NativeReader` interface. |
 | `axlauncher_core` | [core](../../apps/core/src/lib.rs) | Typed desktop facades and the host bootstrap port. Delegates operations to owners without re-exporting their crates. |
 | `axlauncher_host` | [host](../../host/entry/src/lib.rs) | Process bootstrap for platform shells; starts Core and the frontend and takes embedded worker images directly from `axlauncher_worker`. |
-| `axlauncher_ui` | [ui](../../apps/ui/src/lib.rs) | Palette, theme installation and component re-exports. |
-| `axlauncher_content_render` | [content-render](../../apps/ui/content-render/src/lib.rs) | UI library for native Markdown and HTML rendering, with shared link and image handling. It uses `axlauncher_ui` for rendering and an injected asynchronous image transport. Callers can supply a document base URL. Each document owns up to 128 image requests, charges its 128 MiB pixel budget during decoding, and releases its image assets on destruction. The library bounds concurrent loads and decodes. HTTP access stays with `network`. |
-| `axlauncher_frontend` | [frontend](../../apps/frontend/src/lib.rs) | Root view, interaction state, windows and UI task lifecycle. |
+| `axlauncher_ui` | [ui](../../frontend/ui/src/lib.rs) | Palette, theme installation and component re-exports. |
+| `axlauncher_content_render` | [content-render](../../frontend/content-render/src/lib.rs) | UI library for native Markdown and HTML rendering, with shared link and image handling. It uses `axlauncher_ui` for rendering and an injected asynchronous image transport. Callers can supply a document base URL. Each document owns up to 128 image requests, charges its 128 MiB pixel budget during decoding, and releases its image assets on destruction. The library bounds concurrent loads and decodes. HTTP access stays with `network`. |
+| `axlauncher_frontend` | [frontend](../../frontend/app/src/lib.rs) | Root view, interaction state, windows and UI task lifecycle. |
 | `axlauncher_modpack` | [modpack](../../apps/plugins/modpack/src/lib.rs) | Pure readers for modpack distribution inputs, plus file selection and override planning. It may depend on provider contracts, never their implementations. Core owns acquisition, staging and publication. |
 | `axlauncher_mmc_convert` | [mmc-convert](../../tools/mmc-convert/src/main.rs) | Standalone conversion of selected MultiMC exports into native, isolated profiles. It uses the archive reader and backend owners directly, without Core, the desktop scheduler or the event bus. |
-| `axlauncher_platform_windows` | [Windows](../../platforms/windows/src/main.rs) | Windows executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
-| `axlauncher_platform_linux` | [Linux](../../platforms/linux/src/main.rs) | Linux executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
-| `axlauncher_platform_macos` | [macOS](../../platforms/macos/src/main.rs) | macOS executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_windows` | [Windows](../../host/windows/src/main.rs) | Windows executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_linux` | [Linux](../../host/linux/src/main.rs) | Linux executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_macos` | [macOS](../../host/macos/src/main.rs) | macOS executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
 | `axlauncher_attributes` | [attributes](../../shared/attributes/src/lib.rs) | Zero-dependency compile-time `#[compat]` and `#[compat_scope]` proc-macro markers for tracked compatibility branches. |
 | `axlauncher_policy_tests` | [tests](../../tests/tests) | Repository policies, architecture checks and cross-crate SPI contract tests. |
 

@@ -12,8 +12,8 @@ use syn::{
 const CORE: &str = "axlauncher_core";
 const CORE_LIB: &str = include_str!("../../../apps/core/src/lib.rs");
 const DOWNLOAD_CONTRACT: &str = include_str!("../../../apps/core/src/downloads/contract.rs");
-const FRONTEND_PANEL: &str = include_str!("../../../apps/frontend/src/panel.rs");
-const FRONTEND_SHELL: &str = include_str!("../../../apps/frontend/src/panel/shell.rs");
+const FRONTEND_PANEL: &str = include_str!("../../../frontend/app/src/panel.rs");
+const FRONTEND_SHELL: &str = include_str!("../../../frontend/app/src/panel/shell.rs");
 
 #[derive(Default)]
 struct Boundary {
@@ -198,7 +198,7 @@ fn the_debug_route_and_download_port_require_dev_tools() {
 
 #[test]
 fn frontend_production_uses_only_the_desktop_facade_and_brand() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontend/app/src");
     let mut violations = Vec::new();
     check(&root, &root, &mut violations);
     violations.sort_unstable();

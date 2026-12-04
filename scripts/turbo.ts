@@ -35,7 +35,7 @@ function main(argv: readonly string[]): number {
     return 1;
   }
 
-  const filters = ["--filter=./apps/*", ...platformFilters(process.platform)];
+  const filters = ["--filter=./apps/*", "--filter=./frontend/*", ...platformFilters(process.platform)];
   const result = spawnSync("turbo", ["run", task, ...filters, ...rest], {
     stdio: "inherit",
     shell: process.platform === "win32",

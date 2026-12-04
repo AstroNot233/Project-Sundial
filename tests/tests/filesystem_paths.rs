@@ -12,11 +12,10 @@ use syn::{Expr, Item, Lit, Stmt, UseTree};
 mod rules;
 
 use rules::{
-    allowed, chooses_system_directory, directory_key, filesystem_arguments,
+    SOURCE_ROOTS, allowed, chooses_system_directory, directory_key, filesystem_arguments,
     imports_directory_api_glob, reads_environment,
 };
 
-const SOURCE_ROOTS: [&str; 4] = ["apps", "platforms", "shared", "tools"];
 const STORAGE: [&str; 2] = ["apps/core/storage/src/", "apps/core/storage/layout/src/"];
 const MAX_LITERAL_RESOLUTION_DEPTH: usize = 16;
 

@@ -3,7 +3,7 @@
 
 # macOS packaging
 
-The Rust binary is `axlauncher` from `platforms/macos`. A `.app` bundle needs
+The Rust binary is `axlauncher` from `host/macos`. A `.app` bundle needs
 three things around it; this directory holds the ones that live in the repo.
 
 ## Layout a bundle must have
@@ -67,5 +67,5 @@ committed. Wire them into CI as repository secrets when distribution starts.
 
 ## Not verified
 
-The Rust code in `platforms/macos` has not been compiled on a Mac: the
+The Rust code in `host/macos` has not been compiled on a Mac: the
 development machine is Windows. The first macOS CI run is what will confirm it.

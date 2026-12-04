@@ -1,5 +1,15 @@
 use syn::UseTree;
 
+pub(super) const SOURCE_ROOTS: [&str; 7] = [
+    "apps",
+    "frontend",
+    "host/linux",
+    "host/macos",
+    "host/windows",
+    "shared",
+    "tools",
+];
+
 const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
     (
         "apps/core/lib/installation/src/runtime.rs",

@@ -1,6 +1,6 @@
 {
   "rust-analyzer.vfs.extraIncludes": [
     "${workspaceFolder}/tests",
-    "${workspaceFolder}/platforms"
+    "${workspaceFolder}/host"
   ]
 }
