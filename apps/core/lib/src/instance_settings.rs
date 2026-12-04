@@ -5,20 +5,20 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::settings_client::validate;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum Edit {
     GlobalHeap(GlobalHeap),
     InstanceHeap(InstanceHeap),
     Rename(String),
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub enum GlobalHeap {
     Automatic,
     ManualMib(u32),
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub enum InstanceHeap {
     Inherit,
     ManualMib(u32),

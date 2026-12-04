@@ -8,10 +8,11 @@
 //! event capacity before the owner writes the document, then publishes the
 //! committed snapshot.
 
+use axlauncher_domain::memory::MemoryAllocation;
 use axlauncher_event::{EventEnvelope, EventOrigin, EventScope};
 use axlauncher_network::{MirrorHosts, MirrorPreference, MirrorSettings, ReqwestNetwork};
 use axlauncher_network_spi::{Network, ServiceHost};
-use axlauncher_scheduler_backend::Pipeline;
+use axlauncher_scheduler_backend::{Cancellation, Pipeline};
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::super::downloads::{DownloadRoute, Downloads};
@@ -20,10 +21,12 @@ use super::configuration::{self, summarize};
 
 use super::DataDirectorySummary;
 use super::DownloadSource;
+use super::GlobalHeap;
 use super::SettingsSnapshot;
 use super::SourcePreference;
 use super::command::{
-    SETTINGS_HANDLER, SettingsCommand, SettingsHandler, SettingsReply, SettingsRequest,
+    SETTINGS_HANDLER, SettingsCommand, SettingsEdit, SettingsHandler, SettingsReply,
+    SettingsRequest,
 };
 use super::finalize::SettingsFinalizer;
 use axlauncher_state::SettingsError;
@@ -35,16 +38,26 @@ pub struct SettingsClient {
     pipeline: Pipeline<SettingsCommand, SettingsFinalizer>,
 }
 
+/// Cancels a heap edit only before the settings pipeline starts finalization.
+pub struct SettingsCancellation(Cancellation);
+
+impl SettingsCancellation {
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+}
+
 impl SettingsClient {
     pub(in crate::desktop) fn new(data: DataDir, events: &DesktopEvents) -> Self {
         let root = events.root_events(data.path(DataPath::Root));
         let scope = root.scope().event_scope();
+        let handler = SettingsHandler(data.clone());
         let finalizer = SettingsFinalizer {
             data,
             root,
             events: events.clone(),
         };
-        let pipeline = events.command_pipeline(finalizer, SETTINGS_HANDLER, SettingsHandler);
+        let pipeline = events.command_pipeline(finalizer, SETTINGS_HANDLER, handler);
         Self { scope, pipeline }
     }
 
@@ -65,8 +78,26 @@ impl SettingsClient {
         self.pipeline.submit(EventEnvelope::new(
             self.scope,
             EventOrigin::User,
-            SettingsCommand { request },
+            SettingsCommand(SettingsEdit::Preferences(request)),
         ))
+    }
+
+    /// Validates and queues a heap edit against the value originally displayed.
+    pub fn submit_global_heap(
+        &self,
+        expected: MemoryAllocation,
+        choice: GlobalHeap,
+    ) -> (SettingsReply, SettingsCancellation) {
+        let cancellation = Cancellation::default();
+        let reply = self.pipeline.submit_cancellable(
+            EventEnvelope::new(
+                self.scope,
+                EventOrigin::User,
+                SettingsCommand(SettingsEdit::GlobalHeap { expected, choice }),
+            ),
+            cancellation.clone(),
+        );
+        (reply, SettingsCancellation(cancellation))
     }
 }
 

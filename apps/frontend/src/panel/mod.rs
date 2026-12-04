@@ -410,7 +410,12 @@ impl RootView {
         &self,
         key: UiKey,
         reply: SettingsReply,
-        apply: fn(&mut Self, Result<(), SettingsCommandError>, &mut Window, &mut Context<'_, Self>),
+        apply: impl FnOnce(
+            &mut Self,
+            Result<(), SettingsCommandError>,
+            &mut Window,
+            &mut Context<'_, Self>,
+        ) + 'static,
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) {

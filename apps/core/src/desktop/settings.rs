@@ -14,6 +14,7 @@ pub use axlauncher_state::{
     DownloadSource, LauncherLanguage, MinecraftRoot, SETTINGS_SCHEMA_VERSION, SourcePreference,
     ThemeChoice,
 };
+pub use axlauncher_worker::instance_settings::GlobalHeap;
 pub use command::{
     SettingsChangeView, SettingsCommandError, SettingsCommitted, SettingsOutcome, SettingsReply,
     SettingsRequest, SettingsRequestSettled,
@@ -21,4 +22,4 @@ pub use command::{
 pub use configuration::{
     DataDirectorySummary, ServiceSourceOptions, SettingsOriginView, SettingsSnapshot,
 };
-pub use facade::{DownloadOptions, SettingsClient, fallen_proxy};
+pub use facade::{DownloadOptions, SettingsCancellation, SettingsClient, fallen_proxy};

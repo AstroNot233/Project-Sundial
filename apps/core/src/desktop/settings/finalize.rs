@@ -11,7 +11,7 @@ use axlauncher_state::{self as state, SettingsOrigin};
 use axlauncher_storage::{DataDir, DataPath, Directory};
 
 use super::super::events::{DesktopEvents, RootEvents, fatal_delivery, publish_reserved};
-use super::command::{PreparedSettings, SettingsCommand};
+use super::command::{PreparedSettings, SettingsCommand, SettingsMutation};
 use super::{
     SettingsChangeView, SettingsCommandError, SettingsCommitted, SettingsOutcome,
     SettingsRequestSettled, SettingsSnapshot,
@@ -131,18 +131,21 @@ fn commit_settings(
     paths: DataDir,
     prepared: PreparedSettings,
 ) -> Result<Option<SettingsCommit>, SettingsCommandError> {
-    let PreparedSettings {
-        view,
-        changes,
-        roots,
-    } = prepared;
+    let PreparedSettings { view, mutation } = prepared;
     let mut resolved = None;
     let result = state::try_update_settings(paths.path(DataPath::Root), |data| {
-        if let Some(roots) = roots {
-            resolved = roots.apply(&paths, data)?;
-        }
-        for change in changes {
-            data.apply_change(change);
+        match mutation {
+            SettingsMutation::Roots(roots) => resolved = roots.apply(&paths, data)?,
+            SettingsMutation::Changes(changes) => {
+                for change in changes {
+                    data.apply_change(change);
+                }
+            }
+            SettingsMutation::Heap { expected, memory } => {
+                if !data.replace_memory_if_current(expected, memory) {
+                    return Err(state::SettingsError::ChangedMemory);
+                }
+            }
         }
         Ok(())
     })?;

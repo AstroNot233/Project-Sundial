@@ -3,9 +3,6 @@
 
 //! A shared dialog for editing a single heap preference.
 
-use std::sync::Arc;
-
-use axlauncher_core::desktop::instance_settings::EditCancellation;
 use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_core::domain::memory::MaximumHeap;
 use axlauncher_core::storage::PhysicalMemory;
@@ -13,13 +10,13 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, AsyncWindowContext, Button, ButtonVariants, ClickEvent, Context, Disableable,
     Entity, InputEvent, InputState, IntoElement, Label, NumberInput, RadioGroup, Render, Slider,
-    SliderEvent, SliderState, Task, WeakEntity, Window, WindowExt, h_flex, v_flex,
+    SliderEvent, SliderState, WeakEntity, Window, WindowExt, h_flex, v_flex,
 };
 
 use crate::i18n::{interpolate, language, text, tr};
+use crate::panel::memory_edits::{MemoryCancel, MemorySave};
 
-type Save = Task<Result<(), String>>;
-type Commit = dyn Fn(Option<MaximumHeap>, Arc<EditCancellation>, &mut App) -> Result<Save, String>;
+type Commit = dyn Fn(Option<MaximumHeap>, &mut Window, &mut App) -> Result<MemorySave, String>;
 
 pub(in crate::panel) enum MemoryEditorTarget {
     Global,
@@ -50,8 +47,7 @@ pub(in crate::panel) fn open(
     suggested: MaximumHeap,
     window: &mut Window,
     cx: &mut App,
-    commit: impl Fn(Option<MaximumHeap>, Arc<EditCancellation>, &mut App) -> Result<Save, String>
-    + 'static,
+    commit: impl Fn(Option<MaximumHeap>, &mut Window, &mut App) -> Result<MemorySave, String> + 'static,
 ) {
     let editor = cx.new(|cx| {
         MemoryEditor::new(
@@ -86,7 +82,7 @@ struct MemoryEditor {
     input: Entity<InputState>,
     slider: Entity<SliderState>,
     error: Option<String>,
-    pending: Option<Arc<EditCancellation>>,
+    pending: Option<MemoryCancel>,
     dismissed: bool,
 }
 
@@ -159,9 +155,8 @@ impl MemoryEditor {
             return;
         }
         self.error = None;
-        let cancel = Arc::new(EditCancellation::default());
-        let task = match (self.commit)(heap, cancel.clone(), cx) {
-            Ok(task) => task,
+        let (task, cancel) = match (self.commit)(heap, window, cx) {
+            Ok(save) => save,
             Err(error) => {
                 self.error = Some(error);
                 cx.notify();
@@ -208,7 +203,7 @@ impl MemoryEditor {
     fn dismiss(&mut self) {
         self.dismissed = true;
         if let Some(cancel) = &self.pending {
-            cancel.cancel();
+            cancel();
         }
     }
 

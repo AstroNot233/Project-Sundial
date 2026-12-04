@@ -8,7 +8,7 @@ use axlauncher_storage::{DataDir, DataPath};
 use tracing::Instrument;
 
 use crate::instance_settings::{Edit, Reply};
-use crate::{Cancellation, Event, Image, Service, WorkerKind};
+use crate::{Event, Image, Service, WorkerKind};
 
 type Worker = Arc<Service<Reply>>;
 type ScopeKey = (PathBuf, PathBuf, PathBuf);
@@ -68,23 +68,27 @@ pub(crate) fn take_workers() -> Vec<Worker> {
 }
 
 /// One edit is validated by a worker that never receives paths or documents.
-pub async fn validate(data: &DataDir, edit: &Edit, cancel: &Cancellation) -> Result<Reply, String> {
-    if !cancel.is_pending() {
-        return Err("The settings edit was cancelled.".into());
-    }
-    let worker = WORKERS
-        .get()
-        .ok_or("The embedded settings worker is unavailable.")?
-        .for_data(data)?;
+pub async fn validate(data: &DataDir, edit: &Edit) -> Result<Reply, String> {
     let started = Instant::now();
     let metrics = Metrics::global();
     let span = tracing::info_span!("worker.settings.validate");
+    let data = data.clone();
+    let edit = edit.clone();
     let result = async {
-        let mut request = worker.request(data, edit)?;
-        tokio::select! {
-            biased;
-            () = cancel.cancelled() => Err("The settings edit was cancelled.".into()),
-            reply = receive(async || request.next().await) => reply,
+        let mut request = tokio::task::spawn_blocking(move || {
+            WORKERS
+                .get()
+                .ok_or("The embedded settings worker is unavailable.")?
+                .for_data(&data)?
+                .request(&data, edit)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        let mut validated = None;
+        loop {
+            if let Some(result) = validation_result(&mut validated, request.next().await) {
+                break result;
+            }
         }
     }
     .instrument(span)
@@ -95,17 +99,19 @@ pub async fn validate(data: &DataDir, edit: &Edit, cancel: &Cancellation) -> Res
     result
 }
 
-async fn receive(mut next: impl AsyncFnMut() -> Option<Event<Reply>>) -> Result<Reply, String> {
-    let mut validated = None;
-    loop {
-        match next().await {
-            Some(Event::Reply(reply)) if validated.is_none() => validated = Some(reply),
-            Some(Event::Finished(Ok(()))) if validated.is_some() => {
-                return Ok(validated.expect("settings worker reply"));
-            }
-            Some(Event::Finished(Err(error))) => return Err(error),
-            _ => return Err("The settings worker sent an invalid reply.".into()),
+fn validation_result(
+    validated: &mut Option<Reply>,
+    frame: Option<Event<Reply>>,
+) -> Option<Result<Reply, String>> {
+    let invalid = || "The settings worker sent an invalid reply.".into();
+    match frame {
+        Some(Event::Reply(reply)) if validated.is_none() => {
+            *validated = Some(reply);
+            None
         }
+        Some(Event::Finished(Ok(()))) => Some(validated.take().ok_or_else(invalid)),
+        Some(Event::Finished(Err(error))) => Some(Err(error)),
+        _ => Some(Err(invalid())),
     }
 }
 

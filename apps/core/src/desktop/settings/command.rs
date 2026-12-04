@@ -8,14 +8,22 @@ use std::path::PathBuf;
 use std::time::Duration;
 use uuid::Uuid;
 
+use axlauncher_domain::memory::MemoryAllocation;
 use axlauncher_domain::normalize_game_language;
 use axlauncher_event::{
     CallbackOptions, EventCategory, EventEnvelope, EventPayload, LifecyclePhase,
 };
-use axlauncher_scheduler_backend::{Command, Handler, HandlerOutcome, Reply, SchedulerError};
+use axlauncher_scheduler_backend::{
+    Cancellation, Command, CommandContext, Handler, HandlerOutcome, Reply, SchedulerError,
+};
 use axlauncher_state::SettingsChange;
+use axlauncher_storage::DataDir;
+use axlauncher_worker::instance_settings::{Edit, ValidatedEdit};
 
-use super::{DownloadSource, LauncherLanguage, SettingsSnapshot, SourcePreference, ThemeChoice};
+use super::super::instance_settings::{EditError, check_edit, different_edit};
+use super::{
+    DownloadSource, GlobalHeap, LauncherLanguage, SettingsSnapshot, SourcePreference, ThemeChoice,
+};
 
 /// A settings document write that was committed and published.
 #[derive(Debug, Clone)]
@@ -77,6 +85,7 @@ pub enum SettingsCommandError {
     Scheduler(SchedulerError),
     Settings(axlauncher_state::SettingsError),
     InvalidGameLanguage,
+    HeapEdit(EditError),
 }
 
 impl std::fmt::Display for SettingsCommandError {
@@ -87,6 +96,7 @@ impl std::fmt::Display for SettingsCommandError {
             Self::InvalidGameLanguage => {
                 formatter.write_str("The game language is not a valid locale code.")
             }
+            Self::HeapEdit(error) => error.fmt(formatter),
         }
     }
 }
@@ -116,6 +126,7 @@ pub enum SettingsChangeView {
     DownloadConcurrency(NonZeroU32),
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
+    GlobalHeap(MemoryAllocation),
     Environment {
         theme: Option<ThemeChoice>,
         default_game_language: Option<String>,
@@ -147,15 +158,31 @@ pub type SettingsReply = Reply<Option<EventEnvelope<SettingsCommitted>>, Setting
 #[derive(Debug, Clone)]
 pub struct PreparedSettings {
     pub(super) view: SettingsChangeView,
-    pub(super) changes: Vec<SettingsChange>,
-    pub(super) roots: Option<super::roots::RootChange>,
+    pub(super) mutation: SettingsMutation,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum SettingsMutation {
+    Changes(Vec<SettingsChange>),
+    Roots(super::roots::RootChange),
+    Heap {
+        expected: MemoryAllocation,
+        memory: MemoryAllocation,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum SettingsEdit {
+    Preferences(SettingsRequest),
+    GlobalHeap {
+        expected: MemoryAllocation,
+        choice: GlobalHeap,
+    },
 }
 
 /// The command type entering the settings pipeline.
 #[derive(Debug, Clone)]
-pub struct SettingsCommand {
-    pub(super) request: SettingsRequest,
-}
+pub struct SettingsCommand(pub(super) SettingsEdit);
 
 impl EventPayload for SettingsCommand {
     const CATEGORY: EventCategory = EventCategory::System;
@@ -171,7 +198,7 @@ impl Command for SettingsCommand {
 }
 
 /// The module's single settings handler.
-pub(super) struct SettingsHandler;
+pub(super) struct SettingsHandler(pub(super) DataDir);
 
 /// The handler's source label, priority and deadline.
 pub(super) const SETTINGS_HANDLER: CallbackOptions =
@@ -181,23 +208,46 @@ impl Handler<SettingsCommand> for SettingsHandler {
     fn handle<'work>(
         &'work self,
         command: &'work EventEnvelope<SettingsCommand>,
-        _: axlauncher_scheduler_backend::CommandContext<()>,
+        context: CommandContext<()>,
         prepared: &'work mut Option<PreparedSettings>,
     ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, SettingsCommandError>> {
-        let result = prepare(command).map(|prepared_settings| {
-            *prepared = Some(prepared_settings);
-            HandlerOutcome::Continue
-        });
-        Box::pin(async move { result })
+        Box::pin(async move {
+            *prepared = Some(match &command.payload().0 {
+                SettingsEdit::Preferences(request) => prepare(request)?,
+                SettingsEdit::GlobalHeap { expected, choice } => {
+                    prepare_heap(&self.0, *expected, *choice, context.cancellation()).await?
+                }
+            });
+            Ok(HandlerOutcome::Continue)
+        })
     }
 }
 
-/// Validates one request and builds its staged change list.
-pub(super) fn prepare(
-    command: &EventEnvelope<SettingsCommand>,
+async fn prepare_heap(
+    data: &DataDir,
+    expected: MemoryAllocation,
+    choice: GlobalHeap,
+    cancellation: &Cancellation,
 ) -> Result<PreparedSettings, SettingsCommandError> {
+    let edit = Edit::GlobalHeap(choice);
+    let accepted = tokio::select! {
+        biased;
+        () = cancellation.cancelled() => return Err(SchedulerError::Cancelled.into()),
+        reply = check_edit(data, &edit) => reply.map_err(SettingsCommandError::HeapEdit)?,
+    };
+    let ValidatedEdit::GlobalHeap(memory) = accepted else {
+        return Err(SettingsCommandError::HeapEdit(different_edit()));
+    };
+    Ok(PreparedSettings {
+        view: SettingsChangeView::GlobalHeap(memory),
+        mutation: SettingsMutation::Heap { expected, memory },
+    })
+}
+
+/// Validates one request and builds its staged change list.
+fn prepare(request: &SettingsRequest) -> Result<PreparedSettings, SettingsCommandError> {
     use super::roots::RootChange;
-    match &command.payload().request {
+    match request {
         SettingsRequest::Workspace(path) => Ok(root(
             SettingsChangeView::Workspace,
             RootChange::Workspace(path.clone()),
@@ -248,16 +298,14 @@ pub(super) fn prepare(
 fn root(view: SettingsChangeView, change: super::roots::RootChange) -> PreparedSettings {
     PreparedSettings {
         view,
-        changes: Vec::new(),
-        roots: Some(change),
+        mutation: SettingsMutation::Roots(change),
     }
 }
 
 fn single(view: SettingsChangeView, change: SettingsChange) -> PreparedSettings {
     PreparedSettings {
         view,
-        changes: vec![change],
-        roots: None,
+        mutation: SettingsMutation::Changes(vec![change]),
     }
 }
 
@@ -281,7 +329,6 @@ fn environment(
             theme: *theme,
             default_game_language: language,
         },
-        changes,
-        roots: None,
+        mutation: SettingsMutation::Changes(changes),
     })
 }
