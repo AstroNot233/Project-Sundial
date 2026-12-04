@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 const SETTINGS_FINALIZE: &str = include_str!("../../apps/core/src/desktop/settings/finalize.rs");
 const SETTINGS_COMMAND: &str = include_str!("../../apps/core/src/desktop/settings/command.rs");
 const SETTINGS_FACADE: &str = include_str!("../../apps/core/src/desktop/settings/facade.rs");
-const ENVIRONMENT: &str = include_str!("../../apps/frontend/src/panel/environment/mod.rs");
+const ENVIRONMENT: &str = include_str!("../../apps/frontend/src/panel/environment.rs");
 const LANGUAGE: &str = include_str!("../../apps/frontend/src/panel/environment/language.rs");
 const SOURCES: &str = include_str!("../../apps/frontend/src/panel/service_sources.rs");
 const GLOBAL_HEAP: &str = include_str!("../../apps/frontend/src/panel/java/memory.rs");

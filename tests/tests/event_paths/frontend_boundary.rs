@@ -12,7 +12,7 @@ use syn::{
 const CORE: &str = "axlauncher_core";
 const CORE_LIB: &str = include_str!("../../../apps/core/src/lib.rs");
 const DOWNLOAD_CONTRACT: &str = include_str!("../../../apps/core/src/downloads/contract.rs");
-const FRONTEND_PANEL: &str = include_str!("../../../apps/frontend/src/panel/mod.rs");
+const FRONTEND_PANEL: &str = include_str!("../../../apps/frontend/src/panel.rs");
 const FRONTEND_SHELL: &str = include_str!("../../../apps/frontend/src/panel/shell.rs");
 
 #[derive(Default)]

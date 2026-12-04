@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use proc_macro2::{Span, TokenTree};
 use syn::spanned::Spanned;
@@ -18,6 +19,22 @@ use rules::{
 const SOURCE_ROOTS: [&str; 4] = ["apps", "platforms", "shared", "tools"];
 const STORAGE: [&str; 2] = ["apps/core/storage/src/", "apps/core/storage/layout/src/"];
 const MAX_LITERAL_RESOLUTION_DEPTH: usize = 16;
+
+#[test]
+fn tracked_rust_modules_use_named_files() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(["ls-files", "-z", "--", ":(glob)**/mod.rs"])
+        .output()
+        .expect("list tracked module files with Git");
+    assert!(output.status.success(), "git ls-files failed: {output:?}");
+    let paths = String::from_utf8_lossy(&output.stdout).replace('\0', "\n");
+    assert!(
+        paths.is_empty(),
+        "Use <module>.rs instead of <module>/mod.rs:\n{paths}"
+    );
+}
 
 #[test]
 fn launcher_paths_are_not_rebuilt_by_consumers() {

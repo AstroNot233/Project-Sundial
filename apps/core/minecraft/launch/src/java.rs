@@ -257,8 +257,8 @@ fn inventory(roots: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/minecraft/launch/src/java/selection.rs"]
+#[path = "../../../../../tests/apps/core/minecraft/launch/src/java/selection.rs"]
 mod selection_tests;
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/minecraft/launch/src/java/mod.rs"]
+#[path = "../../../../../tests/apps/core/minecraft/launch/src/java.rs"]
 mod tests;

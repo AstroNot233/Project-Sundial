@@ -33,14 +33,14 @@ pub(crate) mod accounts;
 mod activity;
 mod construction;
 #[cfg(feature = "dev-tools")]
-#[path = "../dev_tools/content_debug.rs"]
+#[path = "dev_tools/content_debug.rs"]
 mod content_debug;
 #[cfg(feature = "dev-tools")]
-#[path = "../dev_tools/download_debug.rs"]
+#[path = "dev_tools/download_debug.rs"]
 mod download_debug;
-#[path = "downloads/limits.rs"]
+#[path = "panel/downloads/limits.rs"]
 mod download_limits;
-#[path = "downloads/page.rs"]
+#[path = "panel/downloads/page.rs"]
 mod downloads;
 mod environment;
 mod instances;
