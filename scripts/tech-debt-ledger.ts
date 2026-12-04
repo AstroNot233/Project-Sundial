@@ -6,6 +6,7 @@ import { METRIC_DEFINITIONS } from "./ratchet-metrics.ts";
 import type { Direction } from "./ratchet-types.ts";
 
 export const LEDGER_PATH = "docs/tech-debt-ledger.toml";
+export class DebtValidationError extends Error {}
 const HOURS_IN_DAY = 24;
 const MINUTES_IN_HOUR = 60;
 const SECONDS_IN_MINUTE = 60;
