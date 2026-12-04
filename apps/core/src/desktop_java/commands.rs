@@ -129,13 +129,14 @@ impl Finalizer<JavaOperation> for JavaFinalizer {
     fn reserve(
         &self,
         command: &EventEnvelope<JavaOperation>,
-    ) -> Result<Self::Slots, SchedulerError> {
-        self.events
+    ) -> Result<Self::Slots, JavaOperationError> {
+        Ok(self
+            .events
             .try_reserve(command.metadata().scope)
             .map_err(|error| match error {
                 ReserveError::Closed => SchedulerError::Closed,
                 ReserveError::TimedOut => SchedulerError::Busy,
-            })
+            })?)
     }
 
     fn commit(

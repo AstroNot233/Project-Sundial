@@ -154,8 +154,10 @@ impl ContentObservation {
     }
 
     pub(super) async fn settle_progress(&mut self) {
-        if let Some(delivery) = self.last_progress.take() {
-            let _ = delivery.wait().await;
+        if let Some(delivery) = self.last_progress.take()
+            && let Err(error) = delivery.wait().await
+        {
+            tracing::debug!(%error, "content refresh progress delivery was interrupted");
         }
     }
 

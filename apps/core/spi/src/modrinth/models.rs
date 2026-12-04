@@ -152,39 +152,6 @@ pub struct Collection {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct ContentPlan {
-    pub primary: ResolvedContent,
-    pub dependencies: Vec<ResolvedContent>,
-    pub skipped: Vec<SkippedContent>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ResolvedContent {
-    pub project_id: String,
-    pub version_id: String,
-    pub dependent_on_version_id: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct SkippedContent {
-    pub project_id: String,
-    pub version_id: Option<String>,
-    pub dependent_on_version_id: Option<String>,
-    pub reason: SkippedReason,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SkippedReason {
-    AlreadyInstalled,
-    DuplicateProject,
-    ConflictingDependency,
-    NoCompatibleVersion,
-    MissingVersion,
-    QuiltFabricApi,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 pub struct Disclosures {
     pub disclosures: Vec<Disclosure>,
 }

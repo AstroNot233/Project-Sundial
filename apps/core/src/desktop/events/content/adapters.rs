@@ -165,9 +165,12 @@ pub(super) fn spawn_remote<R: Send + 'static, F: Future<Output = R>>(
 ) -> oneshot::Receiver<R> {
     let (finish, outcome) = oneshot::channel();
     // Worker adapter futures borrow the worker pipe and are confined to this thread.
-    let _ = std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name("axlauncher-content-remote".into())
-        .spawn(move || run_remote(finish, unavailable, work));
+        .spawn(move || run_remote(finish, unavailable, work))
+    {
+        tracing::warn!(%error, "could not start content remote thread");
+    }
     outcome
 }
 
@@ -180,9 +183,15 @@ fn run_remote<R, F: Future<Output = R>>(
         .enable_all()
         .max_blocking_threads(1)
         .build();
-    let Ok(runtime) = runtime else {
-        let _ = finish.send(unavailable);
-        return;
+    let runtime = match runtime {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::warn!(%error, "could not start content remote runtime");
+            if finish.send(unavailable).is_err() {
+                tracing::trace!("content remote receiver closed");
+            }
+            return;
+        }
     };
     let result = runtime.block_on(async {
         tokio::select! {
@@ -191,8 +200,10 @@ fn run_remote<R, F: Future<Output = R>>(
             result = work() => Some(result),
         }
     });
-    if let Some(result) = result {
-        let _ = finish.send(result);
+    if let Some(result) = result
+        && finish.send(result).is_err()
+    {
+        tracing::trace!("content remote receiver closed");
     }
 }
 

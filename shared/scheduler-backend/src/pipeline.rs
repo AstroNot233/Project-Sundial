@@ -46,7 +46,7 @@ pub trait Finalizer<C: Command>: Send + Sync + 'static {
     type Slots: Send + 'static;
     type Committed: Send + 'static;
 
-    fn reserve(&self, command: &EventEnvelope<C>) -> Result<Self::Slots, SchedulerError>;
+    fn reserve(&self, command: &EventEnvelope<C>) -> Result<Self::Slots, C::Error>;
 
     fn progress(&self, _command: &EventMetadata, _progress: C::Progress) {}
 
@@ -294,7 +294,7 @@ where
     F: Finalizer<C>,
 {
     match std::panic::catch_unwind(AssertUnwindSafe(|| finalizer.reserve(command))) {
-        Ok(result) => result.map_err(Into::into),
+        Ok(result) => result,
         Err(_) => finalizer.diverged(command.metadata(), "reservation panicked"),
     }
 }

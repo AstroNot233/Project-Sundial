@@ -122,11 +122,15 @@ impl DesktopContent {
         }
         observe.terminal.outcome = outcome;
         observe.terminal.revision = self.tasks.next_revision();
-        if let Some(delivery) = observe.publish() {
-            let _ = delivery.wait().await;
+        if let Some(delivery) = observe.publish()
+            && let Err(error) = delivery.wait().await
+        {
+            tracing::warn!(%error, "content operation terminal delivery was interrupted");
         }
         drop(hold);
-        let _ = reply.send(result);
+        if reply.send(result).is_err() {
+            tracing::trace!("content operation reply receiver closed");
+        }
         if let Err(error) = self.refresh(&instance, RefreshMode::Normal) {
             tracing::debug!(?error, "content metadata follow-up was not admitted");
         }
@@ -136,8 +140,10 @@ impl DesktopContent {
 async fn sync_inventory(instance: &ContentInstance) {
     let instance = instance.clone();
     let result = tokio::task::spawn_blocking(move || round::sync_inventory(&instance)).await;
-    if !matches!(result, Ok(Ok(()))) {
-        tracing::warn!("content was changed but the local inventory could not be saved");
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "could not save changed content inventory"),
+        Err(error) => tracing::warn!(%error, "content inventory task stopped"),
     }
 }
 
@@ -156,6 +162,7 @@ impl OperationObservation {
 
 impl Drop for OperationObservation {
     fn drop(&mut self) {
-        let _ = self.publish();
+        // The bus owns delivery once published, even without a waiting receiver.
+        drop(self.publish());
     }
 }

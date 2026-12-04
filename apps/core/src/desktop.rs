@@ -52,19 +52,18 @@ const EVENT_SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 pub mod modrinth {
     pub use axlauncher_spi::modrinth::{
         AllProjects, Amount, AnalyticsEvent, Batch, BulkUpdate, CatalogError, Category, Collection,
-        CollectionId, Comparison, ContentPlan, ContentRequest, ContentType, CountryCode,
-        Dependencies, DependencyType, DerivativeSource, Disclosure, Disclosures, DonationPlatform,
-        Facet, FacetField, ForgeLoader, ForgeUpdates, GameVersion, GameVersionFilter,
-        GameVersionType, HashAlgorithm, HashBatch, HashLookup, IndividualUpdate, IndividualUpdates,
-        License, LicenseId, LicenseText, LinkPlatform, Loader, LoaderFieldQuery, LoaderValue,
-        MavenCoordinate, MavenMetadata, MavenPom, MavenResult, MavenVersioning, MavenVersions,
-        Member, ModernHit, ModernProject, ModernSearchPage, Organization, PaymentInterval,
-        PaymentMethod, PlatformRevenue, Project, ProjectCheck, ProjectGalleryImage, ProjectHit,
-        ProjectKey, ProjectLicense, ProjectVersions, Redirect, ResolutionPreferences,
-        ResolvedContent, RevenuePoint, RevenueRange, Search, SearchMethod, SearchPage,
-        SearchResult, SearchSort, SkippedContent, SkippedReason, Statistics, TeamId, UpdateFilters,
-        User, UserHit, UserKey, Version, VersionDependency, VersionFile, VersionFilters,
-        VersionHashes, VersionId, VersionKey, VersionSearch, VersionType,
+        CollectionId, Comparison, CountryCode, Dependencies, DependencyType, DerivativeSource,
+        Disclosure, Disclosures, DonationPlatform, Facet, FacetField, ForgeLoader, ForgeUpdates,
+        GameVersion, GameVersionFilter, GameVersionType, HashAlgorithm, HashBatch, HashLookup,
+        IndividualUpdate, IndividualUpdates, License, LicenseId, LicenseText, LinkPlatform, Loader,
+        LoaderFieldQuery, LoaderValue, MavenCoordinate, MavenMetadata, MavenPom, MavenResult,
+        MavenVersioning, MavenVersions, Member, ModernHit, ModernProject, ModernSearchPage,
+        Organization, PaymentInterval, PaymentMethod, PlatformRevenue, Project, ProjectCheck,
+        ProjectGalleryImage, ProjectHit, ProjectKey, ProjectLicense, ProjectVersions, Redirect,
+        RevenuePoint, RevenueRange, Search, SearchMethod, SearchPage, SearchResult, SearchSort,
+        Statistics, TeamId, UpdateFilters, User, UserHit, UserKey, Version, VersionDependency,
+        VersionFile, VersionFilters, VersionHashes, VersionId, VersionKey, VersionSearch,
+        VersionType,
     };
     pub use axlauncher_worker::modrinth::{DesktopModrinth, ModrinthLease};
 }

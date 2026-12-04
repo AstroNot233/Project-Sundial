@@ -105,7 +105,9 @@ impl ContentTasks {
         let requested = self.revision();
         let mut read = self.start_list(runtime, data, instance, &source);
         while !read.covers(&source, requested) {
-            let _ = read.result().await;
+            if let Err(error) = read.result().await {
+                tracing::debug!(%error, "superseded content list read failed");
+            }
             read = self.start_list(runtime, data, instance, &source);
         }
         read.result().await

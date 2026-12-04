@@ -50,11 +50,6 @@ pub(super) fn select(origin: &Url, operation: &Operation) -> Selection {
                 json_string(&query.projects).map(|value| parameter(&mut url, "project_ids", value));
             ids.and_then(|()| versions(url, &query.filters))
         }
-        Operation::ResolveContent(query) => {
-            Route::post(path(origin, &["v3", "content", "resolve"]), query, |body| {
-                parse(body).map(Payload::Content)
-            })
-        }
         Operation::Disclosures(project) => Ok(get!(
             origin,
             ["v3", "project", project.as_str(), "disclosures"],
