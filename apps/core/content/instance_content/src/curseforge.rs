@@ -10,9 +10,7 @@ use axlauncher_content_index::{
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;
 
-use axlauncher_spi::curseforge::{
-    CatalogError, File, FileHash, FileReleaseType, Mod, ModLoaderType,
-};
+use axlauncher_spi::curseforge::{CatalogError, File, FileHash, FileReleaseType, Mod};
 
 use super::{RemoteCoverage, database, file_reads::LocalHash, ports::CurseForgeCatalog};
 
@@ -49,7 +47,7 @@ impl<'a, C: CurseForgeCatalog> Fallback<'a, C> {
         let Some(catalog) = self.catalog else {
             return Ok(());
         };
-        let hashes: Vec<_> = locals.iter().map(|local| local.sha1().clone()).collect();
+        let hashes: Vec<_> = locals.iter().map(LocalHash::digest).collect();
         let missed: BTreeSet<_> = database(index.clone(), move |session| {
             Ok(session
                 .lookup_misses(&hashes, Platform::Modrinth)?
@@ -101,7 +99,6 @@ struct Batch {
     projects: Vec<ProjectRecord>,
     lookups: Vec<Lookup>,
     updates: Vec<UpdateRecord>,
-    fingerprints: Vec<(Sha1, u32)>,
     installed: BTreeMap<u32, BTreeSet<Channel>>,
 }
 
@@ -113,7 +110,7 @@ async fn resolve(
     mode: Freshen,
     stop: &CancellationToken,
 ) -> Result<(), Error> {
-    let hashes: Vec<_> = locals.iter().map(|local| local.sha1().clone()).collect();
+    let hashes: Vec<_> = locals.iter().map(LocalHash::digest).collect();
     let (needed, fingerprints, cached) = database(index.clone(), move |session| {
         let needed = session.lookup_needs(&hashes, PLATFORM, mode)?;
         let mut fingerprints = BTreeMap::new();
@@ -129,10 +126,9 @@ async fn resolve(
     })
     .await?;
     let mut batch = Batch::default();
-    batch.add_cached(cached)?;
-    batch
-        .identify(catalog, locals, &needed, &fingerprints, stop)
-        .await?;
+    batch.add_cached(cached, locals)?;
+    let inputs = fingerprint_inputs(index, locals, &needed, &fingerprints, stop).await?;
+    batch.identify(catalog, inputs).await?;
     let requested = batch.requests(index, target, mode).await?;
     if !requested.is_empty() {
         let projects = catalog
@@ -144,6 +140,32 @@ async fn resolve(
         database(index.clone(), move |session| batch.store(&session)).await?;
     }
     Ok(())
+}
+
+async fn fingerprint_inputs<'a>(
+    index: &ContentIndex,
+    locals: &'a [LocalHash],
+    needed: &BTreeSet<Sha1>,
+    cached: &BTreeMap<Sha1, u32>,
+    stop: &CancellationToken,
+) -> Result<Vec<(&'a LocalHash, u32)>, IndexError> {
+    let mut inputs = Vec::new();
+    let mut computed = Vec::new();
+    for file in locals.iter().filter(|file| file.is_in(needed)) {
+        if let Some(fingerprint) = file.cached_fingerprint(cached) {
+            inputs.push((file, fingerprint));
+        } else if let Some(fingerprint) = file.fingerprint(stop).await {
+            computed.push((file.digest(), fingerprint));
+            inputs.push((file, fingerprint));
+        }
+    }
+    if !computed.is_empty() {
+        database(index.clone(), move |session| {
+            session.store_fingerprints(&computed)
+        })
+        .await?;
+    }
+    Ok(inputs)
 }
 
 impl Batch {
@@ -170,46 +192,49 @@ impl Batch {
             || !self.projects.is_empty()
             || !self.lookups.is_empty()
             || !self.updates.is_empty()
-            || !self.fingerprints.is_empty()
     }
 
     fn store(&self, index: &IndexSession<'_>) -> Result<(), IndexError> {
-        index.store_with_fingerprints(
-            &self.versions,
-            &self.projects,
-            &self.lookups,
-            &self.updates,
-            &self.fingerprints,
-        )
+        index.store(&self.versions, &self.projects, &self.lookups, &self.updates)
     }
 
-    fn add_cached(&mut self, cached: Vec<Option<InstalledMatch>>) -> Result<(), Error> {
-        for version in cached
+    fn add_cached(
+        &mut self,
+        cached: Vec<Option<InstalledMatch>>,
+        locals: &[LocalHash],
+    ) -> Result<(), Error> {
+        let installed = cached
             .into_iter()
-            .flatten()
-            .filter(|entry| entry.platform == PLATFORM)
-        {
-            self.installed
-                .entry(project_id(&version.project)?)
-                .or_default()
-                .insert(version.channel);
+            .zip(locals)
+            .filter_map(|(record, local)| {
+                let record = record.filter(|record| record.platform == PLATFORM)?;
+                let update_channel = local.is_mod().then_some(record.channel);
+                Some((record.project, update_channel))
+            });
+        for (project, update_channel) in installed {
+            self.add_installed(&project, update_channel)?;
         }
+        Ok(())
+    }
+
+    fn add_installed(
+        &mut self,
+        project: &ProjectRef,
+        update_channel: Option<Channel>,
+    ) -> Result<(), CatalogError> {
+        // Every match needs project metadata. Only mods contribute compatibility targets.
+        self.installed
+            .entry(project_id(project)?)
+            .or_default()
+            .extend(update_channel);
         Ok(())
     }
 
     async fn identify(
         &mut self,
         catalog: &impl CurseForgeCatalog,
-        locals: &[LocalHash],
-        needed: &BTreeSet<Sha1>,
-        cached: &BTreeMap<Sha1, u32>,
-        stop: &CancellationToken,
+        inputs: Vec<(&LocalHash, u32)>,
     ) -> Result<(), Error> {
-        let mut inputs = Vec::new();
-        for file in locals.iter().filter(|file| file.is_in(needed)) {
-            self.add_fingerprint(file, file.cached_fingerprint(cached), stop, &mut inputs)
-                .await;
-        }
         if inputs.is_empty() {
             return Ok(());
         }
@@ -224,35 +249,15 @@ impl Batch {
         Ok(())
     }
 
-    async fn add_fingerprint<'a>(
-        &mut self,
-        file: &'a LocalHash,
-        cached: Option<u32>,
-        stop: &CancellationToken,
-        inputs: &mut Vec<(&'a LocalHash, u32)>,
-    ) {
-        let fingerprint = match cached {
-            Some(value) => Some(value),
-            None => file.fingerprint(stop).await,
-        };
-        if let Some(fingerprint) = fingerprint {
-            self.fingerprints.push((file.sha1().clone(), fingerprint));
-            inputs.push((file, fingerprint));
-        }
-    }
-
     fn accept(&mut self, local: &LocalHash, matches: &[File]) -> Result<(), Error> {
         let version = match_file(matches, local).map(version).transpose()?;
         self.lookups.push(Lookup {
-            sha1: local.sha1().clone(),
+            sha1: local.digest(),
             platform: PLATFORM,
             version: version.as_ref().map(|version| version.reference.clone()),
         });
         if let Some(version) = version {
-            self.installed
-                .entry(project_id(&version.project)?)
-                .or_default()
-                .insert(version.channel);
+            self.add_installed(&version.project, local.is_mod().then_some(version.channel))?;
             self.versions.push(version);
         }
         Ok(())
@@ -285,7 +290,7 @@ impl Batch {
         targets: Vec<Target>,
     ) -> Result<(), Error> {
         for target in targets {
-            let candidate = compatible(catalog, &project, &target).await?;
+            let candidate = project::compatible(catalog, &project, &target).await?;
             self.updates.push(UpdateRecord {
                 key: UpdateKey {
                     project: reference.clone(),
@@ -429,41 +434,6 @@ fn channel(release_type: Option<FileReleaseType>) -> Option<Channel> {
         FileReleaseType::Alpha => Some(Channel::Alpha),
         FileReleaseType::Unknown(_) => None,
     }
-}
-
-async fn compatible(
-    catalog: &impl CurseForgeCatalog,
-    project: &Mod,
-    target: &Target,
-) -> Result<Option<VersionRecord>, Error> {
-    let loaders = super::targets::curseforge(target);
-    let ids = compatible_ids(project, target, &loaders);
-    if ids.is_empty() {
-        return Ok(None);
-    }
-    let candidates = catalog.files(&ids).await?;
-    newest(candidates.iter().filter(|file| {
-        file.is_available && file.mod_id == project.id && ids.binary_search(&file.id).is_ok()
-    }))
-    .map_err(Into::into)
-}
-
-fn compatible_ids(project: &Mod, target: &Target, loaders: &[ModLoaderType]) -> Vec<u32> {
-    project
-        .latest_files_indexes
-        .iter()
-        .filter(|entry| {
-            entry.game_version == target.minecraft()
-                && entry
-                    .mod_loader
-                    .is_some_and(|loader| loaders.iter().any(|kind| *kind as u8 == loader))
-                && channel(Some(entry.release_type))
-                    .is_some_and(|channel| channel <= target.channel())
-        })
-        .map(|entry| entry.file_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
 }
 
 #[cfg(test)]

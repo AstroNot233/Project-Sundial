@@ -20,6 +20,12 @@ use super::{
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
+const INDEXED_KINDS: [ResourceKind; 4] = [
+    ResourceKind::Mod,
+    ResourceKind::ResourcePack,
+    ResourceKind::ShaderPack,
+    ResourceKind::DataPack,
+];
 
 type Sample = Option<(Vec<ContentEntry>, usize, usize)>;
 
@@ -110,10 +116,9 @@ pub(super) fn sync_inventory(instance: &ContentInstance) -> Result<(), ContentEr
 impl Round {
     fn scan(instance: &ContentInstance) -> Result<(Self, Vec<ContentPath>), ContentError> {
         let target = instance.target()?;
-        let resources = profile::scan_kind(instance.game_directory(), ResourceKind::Mod)?;
+        let files = scan_files(instance.game_directory())?;
         let cache = instance.read_cache()?;
-        let (inventory, queue) =
-            Inventory::from_scan(&cache, resources.into_iter().filter_map(scan_file));
+        let (inventory, queue) = Inventory::from_scan(&cache, files);
         let update = local_update_state(target.as_ref());
         Ok((
             Self {
@@ -217,8 +222,20 @@ impl CacheWrite {
     }
 }
 
-fn scan_file(resource: Resource) -> Option<(ScanFile, bool)> {
-    let toggle = profile::toggle_state(ResourceKind::Mod, &resource.relative_path)?;
+fn scan_files(directory: &Path) -> io::Result<Vec<(ScanFile, ResourceKind, bool)>> {
+    let mut files = Vec::new();
+    for kind in INDEXED_KINDS {
+        files.extend(
+            profile::scan_kind(directory, kind)?
+                .into_iter()
+                .filter_map(scan_file),
+        );
+    }
+    Ok(files)
+}
+
+fn scan_file(resource: Resource) -> Option<(ScanFile, ResourceKind, bool)> {
+    let toggle = profile::toggle_state(resource.kind, &resource.relative_path)?;
     let counterpart = ContentPath::new(toggle.counterpart).ok();
     let scan = ScanFile::new(
         ContentPath::new(resource.relative_path).ok()?,
@@ -226,5 +243,5 @@ fn scan_file(resource: Resource) -> Option<(ScanFile, bool)> {
         resource.modified.and_then(unix_nanos),
         counterpart,
     );
-    Some((scan, toggle.enabled))
+    Some((scan, resource.kind, toggle.enabled))
 }

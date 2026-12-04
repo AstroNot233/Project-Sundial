@@ -10,7 +10,9 @@ use axlauncher_storage::{
     ContentWriterLock, DataDir, ManagedFile, move_file, recycle_file, remove_file_permanently,
 };
 
-use super::{ResourceKind, ToggleState, folders, is_link, relative_path, toggle_state};
+use super::{
+    ResourceKind, ToggleState, content_kind, folders, is_link, relative_path, toggle_state,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContentFileStamp {
@@ -86,7 +88,7 @@ pub enum ContentFileError {
     Io(#[from] io::Error),
 }
 
-/// An existing mod file or its containing mods directory in the selected instance.
+/// An existing content archive or the mods directory in the selected instance.
 pub fn content_location(
     paths: &DataDir,
     directory: &Path,
@@ -102,12 +104,19 @@ pub fn content_file_location(
     directory: &Path,
     relative: Option<&str>,
 ) -> Result<PathBuf, ContentFileError> {
-    let mods = ModsDirectory::new(directory)?;
     let Some(relative) = relative else {
-        return Ok(mods.path);
+        return Ok(ModsDirectory::new(directory)?.path);
     };
-    let (name, _) = mods.mod_file(relative)?;
-    let path = mods.path.join(name);
+    let (parent, name) = relative
+        .rsplit_once('/')
+        .filter(|_| relative_path(relative) && content_kind(relative).is_some())
+        .ok_or(ContentFileError::InvalidPath)?;
+    let mut path = directory.to_path_buf();
+    for part in parent.split('/') {
+        path.push(part);
+        require_directory(&path)?;
+    }
+    path.push(name);
     let metadata = fs::symlink_metadata(&path)?;
     if !metadata.is_file() || is_link(&metadata) {
         return Err(ContentFileError::InvalidPath);

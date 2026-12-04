@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use axlauncher_core::desktop::content::{ContentEntry, ContentSelection, UpdateState};
+use axlauncher_core::desktop::content::{
+    ContentEntry, ContentSelection, ResourceKind, UpdateState,
+};
 use axlauncher_ui::Context;
 
 use super::ContentIndexDebug;
@@ -47,10 +49,15 @@ impl Selection {
 }
 
 impl ContentIndexDebug {
+    pub(super) fn selectable_entries(&self) -> impl Iterator<Item = &ContentEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.kind() == ResourceKind::Mod)
+    }
+
     pub(super) fn select_all(&mut self, selected: bool, cx: &mut Context<'_, Self>) {
         self.selected.0 = if selected {
-            self.entries
-                .iter()
+            self.selectable_entries()
                 .map(|entry| entry.relative_path.clone())
                 .collect()
         } else {
@@ -62,7 +69,10 @@ impl ContentIndexDebug {
     pub(super) fn select_row(&mut self, path: &str, selected: bool, cx: &mut Context<'_, Self>) {
         if !selected {
             self.selected.0.remove(path);
-        } else if self.entries.iter().any(|entry| entry.relative_path == path) {
+        } else if self
+            .selectable_entries()
+            .any(|entry| entry.relative_path == path)
+        {
             self.selected.0.insert(path.to_owned());
         }
         cx.notify();
@@ -79,7 +89,7 @@ impl ContentIndexDebug {
     }
 
     fn eligible_upgrades(&self, selected: bool) -> impl Iterator<Item = &ContentEntry> {
-        self.entries.iter().filter(move |entry| {
+        self.selectable_entries().filter(move |entry| {
             (!selected || self.selected.contains(&entry.relative_path))
                 && matches!(
                     entry.catalog_details().update,

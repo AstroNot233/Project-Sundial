@@ -16,7 +16,6 @@ struct Records<'a> {
     projects: &'a [ProjectRecord],
     lookups: &'a [Lookup],
     updates: &'a [UpdateRecord],
-    fingerprints: &'a [(Sha1, u32)],
 }
 
 impl IndexSession<'_> {
@@ -34,7 +33,6 @@ impl IndexSession<'_> {
                 projects: std::slice::from_ref(project),
                 lookups: &[],
                 updates,
-                fingerprints: &[],
             };
             self.store_records(transaction, now, records)?;
             self.store_replacement_icon(transaction, project, icon, now)
@@ -69,23 +67,11 @@ impl IndexSession<'_> {
         lookups: &[Lookup],
         updates: &[UpdateRecord],
     ) -> Result<(), IndexError> {
-        self.store_with_fingerprints(versions, projects, lookups, updates, &[])
-    }
-
-    pub fn store_with_fingerprints(
-        &self,
-        versions: &[VersionRecord],
-        projects: &[ProjectRecord],
-        lookups: &[Lookup],
-        updates: &[UpdateRecord],
-        fingerprints: &[(Sha1, u32)],
-    ) -> Result<(), IndexError> {
         let records = Records {
             versions,
             projects,
             lookups,
             updates,
-            fingerprints,
         };
         self.write(|transaction, now| self.store_records(transaction, now, records))
     }
@@ -109,9 +95,6 @@ impl IndexSession<'_> {
         for update in records.updates {
             store_update(transaction, update, now, self.ttl(now, CHECK_TTL))?;
         }
-        for (sha1, fingerprint) in records.fingerprints {
-            store_fingerprint(transaction, sha1, *fingerprint, now)?;
-        }
         Ok(())
     }
 
@@ -123,21 +106,23 @@ impl IndexSession<'_> {
         })
     }
 
-    pub fn store_fingerprint(&self, sha1: &Sha1, fingerprint: u32) -> Result<(), IndexError> {
-        self.write(|transaction, now| store_fingerprint(transaction, sha1, fingerprint, now))
+    /// Saves fingerprints derived from local files independently of catalog results.
+    pub fn store_fingerprints(&self, fingerprints: &[(Sha1, u32)]) -> Result<(), IndexError> {
+        self.write(|transaction, now| write_fingerprints(transaction, fingerprints, now))
     }
 }
 
-fn store_fingerprint(
+fn write_fingerprints(
     connection: &Connection,
-    sha1: &Sha1,
-    fingerprint: u32,
+    fingerprints: &[(Sha1, u32)],
     now: i64,
 ) -> Result<(), IndexError> {
-    touch(connection, sha1, now)?;
-    connection
-        .prepare_cached("UPDATE file SET fingerprint = ?1 WHERE sha1 = ?2")?
-        .execute(params![fingerprint, sha1.as_str()])?;
+    let mut update =
+        connection.prepare_cached("UPDATE file SET fingerprint = ?1 WHERE sha1 = ?2")?;
+    for (sha1, fingerprint) in fingerprints {
+        touch(connection, sha1, now)?;
+        update.execute(params![fingerprint, sha1.as_str()])?;
+    }
     Ok(())
 }
 

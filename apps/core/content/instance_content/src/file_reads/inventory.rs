@@ -7,6 +7,7 @@ use std::path::Path;
 use axlauncher_content_index::{
     Cache, CacheRow, ContentPath, FileStamp, HashedFile, ScanFile, Sha1, plan, unix_nanos,
 };
+use axlauncher_domain::ResourceKind;
 
 use crate::{ContentEntry, UpdateState};
 
@@ -20,6 +21,7 @@ pub struct Inventory {
 }
 
 struct InventoryFile {
+    kind: ResourceKind,
     size: u64,
     stamp: Option<FileStamp>,
     sha1: Option<Sha1>,
@@ -31,11 +33,11 @@ impl Inventory {
     /// The current files and the paths that still need hashing.
     pub fn from_scan(
         cache: &Cache,
-        files: impl IntoIterator<Item = (ScanFile, bool)>,
+        files: impl IntoIterator<Item = (ScanFile, ResourceKind, bool)>,
     ) -> (Self, Vec<ContentPath>) {
-        let mut enabled = BTreeMap::new();
-        let scans = files.into_iter().map(|(scan, active)| {
-            enabled.insert(scan.path().clone(), active);
+        let mut states = BTreeMap::new();
+        let scans = files.into_iter().map(|(scan, kind, enabled)| {
+            states.insert(scan.path().clone(), (kind, enabled));
             scan
         });
         let plan = plan(cache, scans);
@@ -43,11 +45,13 @@ impl Inventory {
             .reused
             .into_iter()
             .map(|(path, row)| {
+                let (kind, enabled) = states[&path];
                 let entry = InventoryFile {
+                    kind,
                     size: row.stamp.size,
                     stamp: Some(row.stamp),
                     sha1: row.sha1,
-                    enabled: enabled[&path],
+                    enabled,
                     verify: false,
                 };
                 (path, entry)
@@ -56,14 +60,16 @@ impl Inventory {
         let mut queue = Vec::with_capacity(plan.needs_hash.len());
         for file in plan.needs_hash {
             let (path, size, stamp) = file.into_parts();
+            let (kind, enabled) = states[&path];
             let previous = cache.get(&path).filter(|row| Some(row.stamp) == stamp);
             let sha1 = previous.and_then(|row| row.sha1.clone());
             files.insert(
                 path.clone(),
                 InventoryFile {
+                    kind,
                     size,
                     stamp,
-                    enabled: enabled[&path],
+                    enabled,
                     verify: sha1.is_some(),
                     sha1,
                 },
@@ -88,6 +94,7 @@ impl Inventory {
             let sha1 = file.sha1.as_ref().filter(|_| !file.verify)?.clone();
             Some(LocalHash::new(
                 sha1,
+                file.kind,
                 directory.join(path.as_str()),
                 file.stamp,
                 None,
@@ -115,6 +122,7 @@ impl Inventory {
             });
         let hash = LocalHash::new(
             hashed.sha1.clone(),
+            file.kind,
             directory.join(path.as_str()),
             file.stamp,
             Some(hashed.filtered_length),
@@ -132,6 +140,7 @@ impl Inventory {
             .map(|(path, file)| {
                 ContentEntry::local(
                     path.as_str(),
+                    file.kind,
                     file.size,
                     file.sha1.clone(),
                     file.enabled,

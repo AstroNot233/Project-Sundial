@@ -6,6 +6,18 @@
 pub mod maven;
 pub mod memory;
 
+/// The kind of local Minecraft resource represented by an inventory entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceKind {
+    Mod,
+    ResourcePack,
+    ShaderPack,
+    DataPack,
+    Schematic,
+    World,
+    Screenshot,
+}
+
 /// Instance names are visible text, independent of the instance directory.
 pub fn is_visible_instance_name(name: &str) -> bool {
     !name.trim().is_empty() && !name.chars().any(char::is_control)

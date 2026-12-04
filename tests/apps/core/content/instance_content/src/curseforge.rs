@@ -4,11 +4,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axlauncher_content_index::{FileStamp, unix_nanos};
+use axlauncher_domain::ResourceKind;
 use axlauncher_storage::DataDir;
 
 use super::*;
 use crate::ports::FingerprintMatches;
-use axlauncher_spi::curseforge::{FileFilters, Page, PageRequest};
+use axlauncher_spi::curseforge::{FileFilters, ModLoaderType, Page, PageRequest};
 
 const HASH: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const FINGERPRINT: u32 = 1_621_425_345;
@@ -18,6 +19,8 @@ const OTHER_HASH: &str = "a000000000000000000000000000000000000000";
 struct Fake {
     failure: Option<CatalogError>,
     calls: AtomicUsize,
+    matches_pack: bool,
+    project: Option<&'static str>,
 }
 
 impl CurseForgeCatalog for Fake {
@@ -34,13 +37,25 @@ impl CurseForgeCatalog for Fake {
         true
     }
 
-    async fn fingerprints(&self, _: &[u32]) -> Result<FingerprintMatches, CatalogError> {
+    async fn fingerprints(&self, fingerprints: &[u32]) -> Result<FingerprintMatches, CatalogError> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        self.failure.map_or_else(|| Ok(BTreeMap::new()), Err)
+        if let Some(error) = self.failure {
+            return Err(error);
+        }
+        if self.matches_pack && fingerprints.contains(&FINGERPRINT) {
+            let pack = file(Some(HASH), 1, 3, "2026-01-01T00:00:00Z");
+            return Ok(BTreeMap::from([(FINGERPRINT, vec![pack])]));
+        }
+        Ok(BTreeMap::new())
     }
 
-    async fn projects(&self, _: &[u32]) -> Result<Vec<Mod>, CatalogError> {
-        Ok(Vec::new())
+    async fn projects(&self, ids: &[u32]) -> Result<Vec<Mod>, CatalogError> {
+        Ok(self
+            .project
+            .filter(|_| ids.contains(&5))
+            .into_iter()
+            .map(|project| serde_json::from_str(project).unwrap())
+            .collect())
     }
     async fn files(&self, _: &[u32]) -> Result<Vec<File>, CatalogError> {
         Ok(Vec::new())
@@ -69,7 +84,15 @@ async fn fingerprinting_requires_a_definite_modrinth_miss_and_reuses_the_stored_
     let (_root, index, path, stamp) = setup();
     let fake = Fake::default();
     let sha1 = HASH.parse::<Sha1>().unwrap();
-    let local = || LocalHash::new(sha1.clone(), path.clone(), Some(stamp), None);
+    let local = || {
+        LocalHash::new(
+            sha1.clone(),
+            ResourceKind::Mod,
+            path.clone(),
+            Some(stamp),
+            None,
+        )
+    };
     let stop = CancellationToken::new();
     let mut fallback = Fallback::new(Some(&fake));
     fallback
@@ -102,19 +125,80 @@ async fn fingerprinting_requires_a_definite_modrinth_miss_and_reuses_the_stored_
 }
 
 #[tokio::test]
-async fn errors_skip_the_rest_of_the_round_and_keep_fingerprints_and_lookups_unwritten() {
+async fn curseforge_only_packs_get_project_metadata_without_mod_updates() {
     let (_root, index, path, stamp) = setup();
-    let sha1 = HASH.parse::<Sha1>().unwrap();
+    let sha1: Sha1 = HASH.parse().unwrap();
     miss(&index, &sha1);
+    let fake = Fake {
+        matches_pack: true,
+        project: Some(
+            r#"{
+            "id": 5, "gameId": 432, "name": "Example data pack", "slug": "example", "summary": "Example", "links": {},
+            "latestFilesIndexes": [{"gameVersion": "1.20.1", "fileId": 2, "releaseType": 1, "modLoader": 1}]
+        }"#,
+        ),
+        ..Fake::default()
+    };
+    let mut fallback = Fallback::new(Some(&fake));
+    let local = LocalHash::new(
+        sha1.clone(),
+        ResourceKind::DataPack,
+        path,
+        Some(stamp),
+        None,
+    );
+    let target = Target::new(vec!["forge".into()], "1.20.1".into(), Channel::Release);
+    fallback
+        .resolve(
+            &index,
+            vec![local],
+            Some(&target),
+            Freshen::Expired,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    let mut entries = [crate::ContentEntry::local(
+        "datapacks/example.zip",
+        ResourceKind::DataPack,
+        3,
+        Some(sha1),
+        true,
+        crate::UpdateState::Unchecked,
+    )];
+    crate::ContentEntry::read_metadata(&mut entries, &index, Some(&target));
+    assert_eq!(
+        entries[0].catalog_details().project_name,
+        Some("Example data pack")
+    );
+    assert_eq!(
+        entries[0].state,
+        crate::ContentState::Identified(Platform::CurseForge)
+    );
+    let updates = index
+        .session()
+        .unwrap()
+        .project_updates(&ProjectRef::new(PLATFORM, 5))
+        .unwrap();
+    assert!(updates.is_empty());
+}
+
+#[tokio::test]
+async fn errors_skip_the_round_but_preserve_fingerprints_for_the_next_lookup() {
     for failure in [
         CatalogError::MissingApiKey,
         CatalogError::InvalidApiKey,
+        CatalogError::InvalidResponse,
         CatalogError::FingerprintIndexUnavailable,
         CatalogError::RateLimited {
             retry_after_seconds: 5,
         },
         CatalogError::AccessDenied { status: 403 },
     ] {
+        let (_root, index, path, stamp) = setup();
+        let sha1 = HASH.parse::<Sha1>().unwrap();
+        miss(&index, &sha1);
         assert_skipped(&index, &path, stamp, &sha1, failure).await;
     }
 }
@@ -130,7 +214,15 @@ async fn assert_skipped(
         failure: Some(failure),
         ..Fake::default()
     };
-    let local = || LocalHash::new(sha1.clone(), path.to_owned(), Some(stamp), None);
+    let local = || {
+        LocalHash::new(
+            sha1.clone(),
+            ResourceKind::Mod,
+            path.to_owned(),
+            Some(stamp),
+            None,
+        )
+    };
     let stop = CancellationToken::new();
     let mut fallback = Fallback::new(Some(&fake));
     for _ in 0..2 {
@@ -143,7 +235,10 @@ async fn assert_skipped(
         fallback.coverage(),
         RemoteCoverage::CurseForgeSkipped | RemoteCoverage::RateLimited { .. }
     ));
-    assert_eq!(index.session().unwrap().fingerprint(sha1).unwrap(), None);
+    assert_eq!(
+        index.session().unwrap().fingerprint(sha1).unwrap(),
+        Some(FINGERPRINT)
+    );
     assert_eq!(
         index
             .session()
@@ -153,6 +248,14 @@ async fn assert_skipped(
         std::slice::from_ref(sha1)
     );
     assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
+
+    std::fs::remove_file(path).unwrap();
+    let recovered = Fake::default();
+    Fallback::new(Some(&recovered))
+        .resolve(index, vec![local()], None, Freshen::Expired, &stop)
+        .await
+        .unwrap();
+    assert_eq!(recovered.calls.load(Ordering::Relaxed), 1);
 }
 
 fn miss(index: &ContentIndex, sha1: &Sha1) {
@@ -183,7 +286,13 @@ fn file(hash: Option<&str>, id: u32, length: u64, date: &str) -> File {
 #[test]
 fn fingerprints_reject_sha1_collisions_and_ambiguous_length_matches() {
     let (_root, _, path, stamp) = setup();
-    let local = LocalHash::new(HASH.parse().unwrap(), path, Some(stamp), None);
+    let local = LocalHash::new(
+        HASH.parse().unwrap(),
+        ResourceKind::Mod,
+        path,
+        Some(stamp),
+        None,
+    );
     let date = "2026-01-01T00:00:00Z";
     let wrong = file(Some(OTHER_HASH), 1, 3, date);
     assert!(match_file(&[wrong], &local).is_none());
@@ -215,7 +324,7 @@ fn compatible_indexes_match_the_exact_game_loader_and_channel() {
         Channel::Beta,
     );
     assert_eq!(
-        compatible_ids(
+        project::compatible_ids(
             &project,
             &target,
             &[ModLoaderType::NeoForge, ModLoaderType::Forge]

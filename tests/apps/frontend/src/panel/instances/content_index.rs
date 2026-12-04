@@ -138,11 +138,21 @@ fn binding_prunes_selection_and_busy_states_disable_mutations() {
 
 #[cfg(debug_assertions)]
 fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentIndexDebug>) {
+    use axlauncher_core::desktop::content::{ResourceKind, UpdateState};
+
     assert!(!panel.mutation_disabled());
     panel.select_all(true, cx);
     assert_eq!(panel.selected.len(), 49);
+    let pack = ContentEntry::local(
+        "resourcepacks/textures.zip",
+        ResourceKind::ResourcePack,
+        3,
+        None,
+        true,
+        UpdateState::NotApplicable,
+    );
     let list = ContentList {
-        entries: vec![fixture_row(1)],
+        entries: vec![fixture_row(1), pack],
         refresh: None,
         revision: 1,
     };
@@ -171,6 +181,9 @@ fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentI
     panel.working = false;
     panel.select_all(false, cx);
     assert!(panel.selected.is_empty());
+    panel.select_all(true, cx);
+    assert_eq!(panel.selected.len(), 1);
+    assert!(!panel.selected.contains("resourcepacks/textures.zip"));
 }
 
 #[cfg(debug_assertions)]
@@ -433,20 +446,16 @@ fn populated(
 
 #[cfg(debug_assertions)]
 fn fixture_row(index: usize) -> ContentEntry {
-    use axlauncher_core::desktop::content::{ContentState, Platform, UpdateState};
+    use axlauncher_core::desktop::content::{ContentState, Platform, ResourceKind, UpdateState};
 
-    ContentEntry {
-        relative_path: format!("mods/example-{index}.jar"),
-        enabled: true,
-        size_bytes: 3,
-        sha1: None,
-        state: ContentState::Identified(Platform::Modrinth),
-        update: UpdateState::Unchecked,
-        project: None,
-        version: None,
-        latest: None,
-        project_stale: false,
-        icon: None,
-        required_by: Vec::new(),
-    }
+    let mut entry = ContentEntry::local(
+        &format!("mods/example-{index}.jar"),
+        ResourceKind::Mod,
+        3,
+        None,
+        true,
+        UpdateState::Unchecked,
+    );
+    entry.state = ContentState::Identified(Platform::Modrinth);
+    entry
 }

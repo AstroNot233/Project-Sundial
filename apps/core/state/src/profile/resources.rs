@@ -10,18 +10,9 @@ use std::time::SystemTime;
 
 use axlauncher_storage::ManagedFile;
 
-use super::is_link;
+pub use axlauncher_domain::ResourceKind;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResourceKind {
-    Mod,
-    ResourcePack,
-    ShaderPack,
-    DataPack,
-    Schematic,
-    World,
-    Screenshot,
-}
+use super::is_link;
 
 const RESOURCE_KINDS: [ResourceKind; 7] = [
     ResourceKind::Mod,
@@ -72,15 +63,38 @@ pub fn toggle_state(kind: ResourceKind, path: &str) -> Option<ToggleState> {
 /// Only schematics recurse. World entries come from `level.dat` and screenshots
 /// from PNG files. The scan uses filesystem metadata without opening archives.
 pub fn scan_resources(root: &Path) -> io::Result<Vec<Resource>> {
-    scan_inventory(root, &RESOURCE_KINDS)
+    scan_inventory(root, RESOURCE_KINDS)
+}
+
+/// Classifies a cached relative path using the indexed archive locations.
+pub fn content_kind(path: &str) -> Option<ResourceKind> {
+    let (parent, _) = path.rsplit_once('/')?;
+    let kind = match parent {
+        "mods" => ResourceKind::Mod,
+        "resourcepacks" => ResourceKind::ResourcePack,
+        "shaderpacks" => ResourceKind::ShaderPack,
+        "datapacks" => ResourceKind::DataPack,
+        _ => {
+            let world = parent.strip_prefix("saves/")?.strip_suffix("/datapacks")?;
+            if world.is_empty() || world.contains('/') {
+                return None;
+            }
+            ResourceKind::DataPack
+        }
+    };
+    toggle_base_path(kind, path)?;
+    Some(kind)
 }
 
 /// The sorted local inventory for one resource kind.
 pub fn scan_kind(root: &Path, kind: ResourceKind) -> io::Result<Vec<Resource>> {
-    scan_inventory(root, &[kind])
+    scan_inventory(root, [kind])
 }
 
-fn scan_inventory(root: &Path, kinds: &[ResourceKind]) -> io::Result<Vec<Resource>> {
+fn scan_inventory(
+    root: &Path,
+    kinds: impl IntoIterator<Item = ResourceKind>,
+) -> io::Result<Vec<Resource>> {
     let metadata = fs::symlink_metadata(root)?;
     if !metadata.is_dir() || is_link(&metadata) {
         return Err(io::Error::new(
@@ -89,7 +103,7 @@ fn scan_inventory(root: &Path, kinds: &[ResourceKind]) -> io::Result<Vec<Resourc
         ));
     }
     let mut resources = Vec::new();
-    for &kind in kinds {
+    for kind in kinds {
         collect_kind(root, kind, &mut resources)?;
     }
     resources.sort_unstable_by(|a, b| a.relative_path.cmp(&b.relative_path));
@@ -108,7 +122,7 @@ fn collect_kind(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) 
     };
     scan_folder(root, folder, kind, resources)?;
     if kind == ResourceKind::DataPack {
-        scan_saves(root, kind, resources)?;
+        skip_unreadable(scan_saves(root, kind, resources))?;
     }
     Ok(())
 }
@@ -191,7 +205,12 @@ fn scan_saves(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) ->
         };
         let relative_path = format!("saves/{name}");
         if kind == ResourceKind::DataPack {
-            return scan_folder(root, &format!("{relative_path}/datapacks"), kind, resources);
+            return skip_unreadable(scan_folder(
+                root,
+                &format!("{relative_path}/datapacks"),
+                kind,
+                resources,
+            ));
         }
         let level = entry.path().join("level.dat");
         if fs::symlink_metadata(level)
@@ -209,6 +228,15 @@ fn scan_saves(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) ->
     })
 }
 
+// Save-local data packs are optional to the inventory. Directories that the
+// user cannot read must not prevent other content from being discovered.
+fn skip_unreadable(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
+        result => result,
+    }
+}
+
 fn visit(
     directory: &Path,
     mut entry: impl FnMut(fs::DirEntry, fs::Metadata) -> io::Result<()>,
@@ -223,7 +251,7 @@ fn visit(
     }
     for item in fs::read_dir(directory)? {
         let item = item?;
-        match item.metadata() {
+        match fs::symlink_metadata(item.path()) {
             Ok(metadata) if !is_link(&metadata) => entry(item, metadata)?,
             Ok(_) => (),
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
