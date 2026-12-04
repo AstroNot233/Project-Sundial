@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Publish PR impact
+
+on:
+  # Resolve PRs from GitHub metadata. The signal provides no code or artifact.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [PR impact]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  resolve:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      targets: ${{ steps.pr.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Resolve current pull requests
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/workflow-pull-request.ts impact
+
+  report:
+    needs: resolve
+    if: needs.resolve.outputs.targets != '[]'
+    permissions:
+      contents: read
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(needs.resolve.outputs.targets) }}
+    uses: ./.github/workflows/pr-impact-report.yml
+    with:
+      number: ${{ matrix.pr.number }}
+      head: ${{ matrix.pr.head }}
+      base: ${{ matrix.pr.base }}

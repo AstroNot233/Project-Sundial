@@ -16,6 +16,8 @@ import type {
 } from "./impact-report.ts";
 import { modulesForPaths } from "./pull-request-labels.ts";
 
+export const ANALYZER = "codegraph@1.6.4";
+
 /// How deep `codegraph affected` follows imports. A mirrored test file is one
 /// import away from its source, and one more reaches a module-level test block
 /// that names the source, so five is ample while keeping the search finite.
@@ -296,11 +298,12 @@ export function touchedCycles(
   cycles: readonly Cycle[],
   changedFiles: readonly string[],
 ): readonly Cycle[] {
+  const changed = new Set(changedFiles);
   return cycles.filter(
     (cycle) =>
       cycle.every(
         (path) => !GENERATED_DIRECTORIES.some((directory) => path.startsWith(directory)),
-      ) && cycle.some((path) => changedFiles.includes(path)),
+      ) && cycle.some((path) => changed.has(path)),
   );
 }
 

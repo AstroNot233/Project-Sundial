@@ -10,25 +10,24 @@ name: Triage
 on:
   issues:
     types: [opened, edited]
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited]
-  pull_request_review:
-    types: [submitted, dismissed]
+  # The signal supplies GitHub run metadata. Labeling reads live GitHub data.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [PR triage input]
+    types: [completed]
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
-
-concurrency:
-  group: triage-${{ github.event.issue.number || github.event.pull_request.number }}
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
   issue:
     name: Label issue
     if: github.event_name == 'issues'
     runs-on: ubuntu-latest
+    concurrency:
+      group: triage-issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,10 +45,14 @@ jobs:
           ISSUE_BODY: ${{ github.event.issue.body }}
         run: node scripts/apply-issue-labels.ts
 
-  pull-request:
-    name: Label pull request
-    if: github.event_name == 'pull_request_target'
+  resolve:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review')
     runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.pr.outputs.targets }}
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,31 +62,40 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: package.json
+          package-manager-cache: false
 
+      - name: Resolve current pull requests
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/workflow-pull-request.ts triage
+
+  pull-request:
+    name: Label pull request
+    needs: resolve
+    if: needs.resolve.outputs.targets != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(needs.resolve.outputs.targets) }}
+    concurrency:
+      group: triage-pr-${{ matrix.pr.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
       - name: Apply labels
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ matrix.pr.number }}
         run: node scripts/apply-pull-request-labels.ts
-
-  review:
-    name: Review state
-    if: github.event_name == 'pull_request_review'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Mark reviewed
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REVIEW_STATE: ${{ github.event.review.state }}
-        run: |
-          set -euo pipefail
-          # No checkout in this job, so gh cannot infer the repository.
-          if [ "$REVIEW_STATE" = "dismissed" ]; then
-            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
-              --remove-label "status: reviewed" --add-label "status: unreviewed"
-          elif [ "$REVIEW_STATE" != "commented" ]; then
-            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
-              --remove-label "status: unreviewed" --add-label "status: reviewed"
-          fi

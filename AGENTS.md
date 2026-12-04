@@ -140,6 +140,13 @@ During development, target the change. For example, use
 `cargo nextest run -p axlauncher_policy_tests` for SPI and repository contracts,
 or `pnpm test:scripts` for scripts.
 
+Run `pnpm ratchet:check` after changes that can affect tracked metrics,
+including adding tests. Stage new files before measuring because the ratchet
+counts Git-tracked files. An improvement also fails CI until you run
+`pnpm ratchet:update` and include the updated `tests/ci-ratchet.toml` in the
+same change. Fix regressions at the source. Use `--allow-debt` only with
+explicit owner approval.
+
 Before reporting completion, run the following from the repository root.
 Report any check that failed or could not run and give the reason.
 
