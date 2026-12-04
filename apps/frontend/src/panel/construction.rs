@@ -15,6 +15,7 @@ impl RootView {
             instances,
             events,
             settings,
+            modpacks,
         } = startup;
         let ui = ui_scheduler(cx);
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
@@ -23,7 +24,7 @@ impl RootView {
         let profile_creation = Self::new_profile_creation(&loaded, window, cx);
         let (theme, language) = environment::settings_appearance(loaded.settings.as_ref());
         let game_language = Self::new_game_language_field(language, window, cx);
-        let modpack = Self::new_modpack_import(&loaded, window, cx);
+        let modpack = Self::new_modpack_import(modpacks, ui.clone(), &loaded, window, cx);
         let download_debug = Self::new_download_debug(
             loaded.paths.clone(),
             loaded.settings.as_ref(),

@@ -86,6 +86,7 @@ pub struct Downloads {
     data: DataDir,
     route: Route,
     progress: Option<Arc<TransferProgress>>,
+    cancel: Option<Cancellation>,
 }
 
 impl Downloads {
@@ -94,11 +95,18 @@ impl Downloads {
             data,
             route,
             progress: None,
+            cancel: None,
         }
     }
 
     pub fn with_progress(mut self, progress: Arc<TransferProgress>) -> Self {
         self.progress = Some(progress);
+        self
+    }
+
+    /// Requests cancellation while retaining ownership until the worker settles the transfer.
+    pub fn with_cancellation(mut self, cancel: Cancellation) -> Self {
+        self.cancel = Some(cancel);
         self
     }
 
@@ -165,13 +173,15 @@ async fn drain_transfer(
     mut cancel: Option<Cancellation>,
     mut progress: Option<&mut Record>,
 ) -> Result<(), DownloadFailure> {
-    let mut missing = false;
+    let mut terminal = None;
     let mut invalid = false;
     let mut reply = next_reply(&mut request, &mut cancel).await;
     while let Some(Event::Reply(frame)) = reply {
         match frame {
-            Reply::Progress(bytes) if !missing => update_progress(progress.as_deref_mut(), bytes),
-            Reply::NotFound if !missing => missing = true,
+            Reply::Progress(bytes) if terminal.is_none() => {
+                update_progress(progress.as_deref_mut(), bytes)
+            }
+            Reply::NotFound | Reply::Cancelled if terminal.is_none() => terminal = Some(frame),
             _ => {
                 invalid = true;
                 request.cancel();
@@ -180,15 +190,14 @@ async fn drain_transfer(
         reply = next_reply(&mut request, &mut cancel).await;
     }
     if let Some(Event::Finished(result)) = reply {
-        if invalid || (missing && result.is_ok()) {
+        if invalid || (terminal.is_some() && result.is_ok()) {
             return Err("The download worker sent an invalid reply.".into());
         }
-        let failure = if missing {
-            DownloadFailure::NotFound
-        } else {
-            DownloadFailure::Other
-        };
-        return result.map_err(failure);
+        return result.map_err(|message| match terminal {
+            Some(Reply::Cancelled) => DownloadFailure::Cancelled,
+            Some(Reply::NotFound) => DownloadFailure::NotFound(message),
+            _ => DownloadFailure::Other(message),
+        });
     }
     request.wait_for_process().await;
     Err("The download worker exited without a terminal reply.".into())
@@ -228,6 +237,9 @@ impl FileDownloader for Downloads {
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
     ) -> Result<(), DownloadFailure> {
+        if self.cancel.as_ref().is_some_and(Cancellation::is_cancelled) {
+            return Err(DownloadFailure::Cancelled);
+        }
         let mut progress = self
             .progress
             .as_ref()
@@ -251,7 +263,7 @@ impl FileDownloader for Downloads {
                 .map_err(|error| error.to_string())?
                 .with_progress(progress.is_some());
             let response = worker.request(&self.data, transfer_command(transfer))?;
-            drain_transfer(response, None, progress.as_mut()).await
+            drain_transfer(response, self.cancel.clone(), progress.as_mut()).await
         }
         .instrument(span)
         .await;

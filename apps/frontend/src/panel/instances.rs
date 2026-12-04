@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceId, InstanceRoot},
-    instance_settings::{self, EditCancellation, InstanceHeap, InstanceTarget},
+    instance_settings::{self, InstanceHeap, InstanceTarget},
     instances::DesktopInstances,
     launching::LaunchJob,
 };
@@ -20,7 +20,7 @@ use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, Input,
-    IntoElement, Label, Sizable, Task, WeakEntity, Window, h_flex, v_flex,
+    IntoElement, Label, Sizable, WeakEntity, Window, h_flex, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -258,8 +258,8 @@ impl RootView {
             suggested,
             window,
             cx,
-            move |heap, cancel, cx| {
-                Self::start_instance_memory_edit(view.clone(), edit.clone(), heap, cancel, cx)
+            move |heap, _, cx| {
+                Self::start_instance_memory_edit(view.clone(), edit.clone(), heap, cx)
             },
         );
     }
@@ -268,9 +268,8 @@ impl RootView {
         &mut self,
         edit: InstanceMemoryEdit,
         heap: Option<MaximumHeap>,
-        cancel: Arc<EditCancellation>,
         cx: &mut Context<'_, Self>,
-    ) -> Result<Task<Result<(), String>>, String> {
+    ) -> Result<super::memory_edits::MemorySave, String> {
         let InstanceMemoryEdit {
             paths,
             scope,
@@ -293,7 +292,6 @@ impl RootView {
         let events = self.events.clone();
         Ok(self.save_memory(
             scope,
-            cancel,
             cx,
             move |cancel| {
                 instance_settings::set_instance_heap(&paths, &events, &selected, choice, cancel)
@@ -315,11 +313,10 @@ impl RootView {
         view: WeakEntity<Self>,
         edit: InstanceMemoryEdit,
         heap: Option<MaximumHeap>,
-        cancel: Arc<EditCancellation>,
         cx: &mut App,
-    ) -> Result<Task<Result<(), String>>, String> {
+    ) -> Result<super::memory_edits::MemorySave, String> {
         view.update(cx, |view, cx| {
-            view.commit_instance_memory_edit(edit, heap, cancel, cx)
+            view.commit_instance_memory_edit(edit, heap, cx)
         })
         .map_err(|error| error.to_string())?
     }

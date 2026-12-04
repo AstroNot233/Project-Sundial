@@ -231,7 +231,7 @@ impl DownloadEngine {
 }
 
 fn cancelled_error() -> DownloadFailure {
-    "Download cancelled.".into()
+    DownloadFailure::Cancelled
 }
 
 #[cfg(all(test, feature = "worker"))]

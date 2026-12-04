@@ -4,26 +4,29 @@
 use std::collections::BTreeSet;
 use std::io;
 
-use axlauncher_core::desktop::modpacks::{ModpackInspectView, ModpackInstallHandle};
+use axlauncher_core::desktop::modpacks::{
+    ModpackCancellation, ModpackClient, ModpackInspectView, ModpackResume,
+};
 use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::state::profile::ProfileFolderName;
+use axlauncher_scheduler::FrontendScheduler;
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, AsyncWindowContext, Button, ButtonVariants, Context, Disableable,
-    Entity, EventEmitter, FocusHandle, InputState, IntoElement, KeyDownEvent, Label, Pagination,
-    Render, WeakEntity, Window, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, Entity,
+    EventEmitter, FocusHandle, InputState, IntoElement, KeyDownEvent, Label, Pagination, Render,
+    Window, h_flex, v_flex,
 };
 
 use super::destination::Destination;
-use crate::file_picker::choose_file;
 use crate::i18n::tr;
 
 mod controls;
+mod inspection;
 mod install;
 mod manual;
 mod progress;
-use controls::{inspect_path, option_checkbox, preview_title, restricted_download_option};
+use controls::{option_checkbox, preview_title, restricted_download_option};
 use manual::ManualDownloads;
 use progress::Progress;
 
@@ -36,11 +39,14 @@ impl EventEmitter<ImportEvent> for ModpackImport {}
 const OPTIONAL_PAGE_SIZE: usize = 10;
 
 pub(crate) struct ModpackImport {
+    client: ModpackClient,
+    ui: FrontendScheduler,
     focus_scope: FocusHandle,
     trigger: FocusHandle,
     preview_focus: FocusHandle,
     folder_name: Entity<InputState>,
     destination: Destination,
+    generation: u64,
     state: State,
     error: Option<String>,
     root_data_packs: bool,
@@ -51,7 +57,7 @@ enum State {
     Idle,
     Inspecting,
     Preview(Preview),
-    Installing(Preview, Progress, ModpackInstallHandle),
+    Installing(Preview, Progress, ModpackCancellation),
 }
 
 struct Preview {
@@ -59,7 +65,7 @@ struct Preview {
     selected: BTreeSet<String>,
     auto_download_restricted: bool,
     manual: Entity<ManualDownloads>,
-    pending: Option<Box<ModpackInstallHandle>>,
+    pending: Option<ModpackResume>,
     page: usize,
 }
 
@@ -77,16 +83,24 @@ impl Preview {
 }
 
 impl ModpackImport {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    pub(crate) fn new(
+        client: ModpackClient,
+        ui: FrontendScheduler,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         let folder_name =
             cx.new(|cx| InputState::new(window, cx).placeholder("Enter a folder name"));
         cx.observe(&folder_name, |_, _, cx| cx.notify()).detach();
         Self {
+            client,
+            ui,
             focus_scope: cx.focus_handle(),
             trigger: cx.focus_handle(),
             preview_focus: cx.focus_handle(),
             folder_name,
             destination: Destination::new(window, cx),
+            generation: 0,
             state: State::Idle,
             error: None,
             root_data_packs: false,
@@ -171,7 +185,7 @@ impl ModpackImport {
                     || preview
                         .pending
                         .as_ref()
-                        .is_some_and(|install| install.is_minecraft()),
+                        .is_some_and(ModpackResume::is_minecraft),
                 invalid_name.as_ref(),
                 cx,
             ))
@@ -307,45 +321,6 @@ impl ModpackImport {
         }
     }
 
-    fn choose_modpack(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if !matches!(self.state, State::Idle) || !self.enabled {
-            return;
-        }
-        self.state = State::Inspecting;
-        self.error = None;
-        self.root_data_packs = false;
-        let selection = choose_file(tr(cx, "modpacks.choose-archive"), cx);
-        let executor = cx.background_executor().clone();
-        cx.spawn_in(window, async move |view, cx| {
-            let result = inspect_path(selection.await, executor).await;
-            complete_preview(view, cx, result);
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn finish_modpack_preview(
-        &mut self,
-        result: Result<Option<ModpackInspectView>, String>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let pack = match result {
-            Ok(Some(pack)) => pack,
-            other => {
-                self.error = other.err();
-                self.state = State::Idle;
-                self.focus_modpack(window, cx);
-                return;
-            }
-        };
-        self.folder_name.update(cx, |input, cx| {
-            input.set_value(pack.name().to_owned(), window, cx)
-        });
-        self.state = State::Preview(Preview::new(pack, cx));
-        self.focus_modpack(window, cx);
-    }
-
     fn select_modpack_option(
         &mut self,
         (id, checked): &(String, bool),
@@ -389,8 +364,8 @@ impl ModpackImport {
         self.focus_modpack(window, cx);
     }
     fn cancel_or_close(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let State::Installing(_, _, handle) = &self.state {
-            handle.cancel();
+        if let State::Installing(_, _, cancellation) = &self.state {
+            cancellation.cancel();
             return;
         }
         self.close_modpack(window, cx);
@@ -414,6 +389,16 @@ impl ModpackImport {
         cx.notify();
     }
 
+    pub(crate) fn set_root(&mut self, enabled: bool, unchanged: bool, cx: &mut Context<'_, Self>) {
+        if !unchanged {
+            self.generation = self.generation.wrapping_add(1);
+            self.state = State::Idle;
+            self.error = None;
+            self.root_data_packs = false;
+        }
+        self.set_enabled(enabled, cx);
+    }
+
     pub(crate) fn configure_roots(
         &mut self,
         settings: Option<&SettingsSnapshot>,
@@ -429,14 +414,4 @@ impl ModpackImport {
             cx.notify();
         }
     }
-}
-
-fn complete_preview(
-    view: WeakEntity<ModpackImport>,
-    cx: &mut AsyncWindowContext,
-    result: Result<Option<ModpackInspectView>, String>,
-) {
-    let _ = view.update_in(cx, |view, window, cx| {
-        view.finish_modpack_preview(result, window, cx)
-    });
 }

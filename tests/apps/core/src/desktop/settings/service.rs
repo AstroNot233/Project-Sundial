@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use axlauncher_domain::memory::MemoryAllocation;
 use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
     ScopedRegistration,
@@ -13,11 +14,11 @@ use axlauncher_storage::{DataPath, Document};
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
-use crate::desktop::settings::{DownloadSource, SourcePreference};
+use crate::desktop::instance_settings::EditError;
 use crate::desktop::settings::{
-    SettingsChangeView, SettingsClient, SettingsCommandError, SettingsCommitted,
+    DownloadSource, SettingsChangeView, SettingsClient, SettingsCommandError, SettingsCommitted,
     SettingsOriginView, SettingsOutcome, SettingsReply, SettingsRequest, SettingsRequestSettled,
-    ThemeChoice,
+    SourcePreference, ThemeChoice,
 };
 use axlauncher_scheduler_backend::SchedulerError;
 
@@ -245,6 +246,50 @@ fn an_invalid_language_publishes_one_failed_terminal() {
             .default_game_language(),
         ""
     );
+}
+
+#[test]
+fn unavailable_heap_worker_settles_without_a_fallback_write() {
+    let fixture = fixture();
+    let (pending, _) = fixture
+        .service
+        .submit_global_heap(MemoryAllocation::Automatic, GlobalHeap::ManualMib(2048));
+    assert!(matches!(
+        reply(pending),
+        Err(SettingsCommandError::HeapEdit(EditError::Worker(_)))
+    ));
+    assert_unversioned_terminal(&fixture, SettingsOutcome::Failed);
+    assert!(
+        !Document::Settings
+            .path(fixture.data.path(DataPath::Root))
+            .exists()
+    );
+}
+
+#[test]
+fn cancelling_a_queued_heap_edit_settles_once_without_a_write() {
+    let fixture = fixture();
+    let root = fixture.data.path(DataPath::Root);
+    let lock = Document::Settings.lock(root).unwrap();
+    let before = fixture
+        .service
+        .submit(SettingsRequest::Theme(ThemeChoice::Light));
+    let (pending, cancel) = fixture
+        .service
+        .submit_global_heap(MemoryAllocation::Automatic, GlobalHeap::ManualMib(2048));
+    cancel.cancel();
+    drop(lock);
+    reply(before).unwrap().unwrap();
+    fixture.commits.recv_timeout(DEADLINE).unwrap();
+    fixture.settled.recv_timeout(DEADLINE).unwrap();
+    assert!(matches!(
+        reply(pending),
+        Err(SettingsCommandError::Scheduler(SchedulerError::Cancelled))
+    ));
+    assert_unversioned_terminal(&fixture, SettingsOutcome::Failed);
+    let saved = SettingsClient::load(&fixture.data).unwrap();
+    assert_eq!(saved.theme(), ThemeChoice::Light);
+    assert_eq!(saved.memory(), MemoryAllocation::Automatic);
 }
 
 fn assert_unversioned_terminal(fixture: &Fixture, outcome: SettingsOutcome) {

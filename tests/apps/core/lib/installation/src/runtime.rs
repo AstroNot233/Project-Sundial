@@ -10,20 +10,15 @@ use super::*;
 use axlauncher_network_spi::{FetchError, Network};
 
 const RAW_BODY: &[u8] = b"java binary";
-const PLAIN_BODY: &[u8] = b"plain file";
+pub(super) const PLAIN_BODY: &[u8] = b"plain file";
 
-fn sha1(bytes: &[u8]) -> String {
-    axlauncher_network::verify(bytes, &hex_sha1(bytes));
-    hex_sha1(bytes)
-}
-
-fn hex_sha1(bytes: &[u8]) -> String {
+pub(super) fn sha1(bytes: &[u8]) -> String {
     let mut hash = crate::test_sha1::Sha1::new();
     hash.update(bytes);
     hash.digest().to_string()
 }
 
-fn lzma(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn lzma(bytes: &[u8]) -> Vec<u8> {
     let options = xz2::stream::LzmaOptions::new_preset(6).expect("options");
     let stream = xz2::stream::Stream::new_lzma_encoder(&options).expect("encoder");
     let mut encoder = xz2::write::XzEncoder::new_stream(Vec::new(), stream);
@@ -31,8 +26,8 @@ fn lzma(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().expect("finish")
 }
 
-struct FakeNetwork {
-    responses: BTreeMap<String, Vec<u8>>,
+pub(super) struct FakeNetwork {
+    pub(super) responses: BTreeMap<String, Vec<u8>>,
 }
 
 impl Network for FakeNetwork {
@@ -44,7 +39,7 @@ impl Network for FakeNetwork {
     }
 }
 
-fn block_on<F: std::future::Future>(future: F) -> F::Output {
+pub(super) fn block_on<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -206,7 +201,7 @@ fn a_runtime_lands_with_verified_files_and_an_executable_java() {
 /// Installs once, so later assertions start from a tree this launcher made.
 fn install_once(platform: &str, root: &Path) -> (PathBuf, BTreeMap<String, Vec<u8>>) {
     let (_, responses) = fixture(platform);
-    let installed = block_on(install(
+    block_on(install(
         &FakeNetwork {
             responses: responses.clone(),
         },
@@ -215,7 +210,6 @@ fn install_once(platform: &str, root: &Path) -> (PathBuf, BTreeMap<String, Vec<u
         |_| {},
     ))
     .expect("install");
-    let _ = installed;
     (root.join("java-runtime-delta"), responses)
 }
 

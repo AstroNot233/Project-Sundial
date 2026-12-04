@@ -31,8 +31,9 @@ fn desktop_window(
         palette: Palette::Dark,
         instances: crate::scan_instances(Some(&data), loaded.settings.as_ref()),
         loaded,
-        events,
+        events: events.clone(),
         settings,
+        modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&events),
     };
     cx.update(|cx| {
         Palette::Dark.install(cx);
@@ -257,8 +258,8 @@ fn register_minecraft(
     events: &DesktopEvents,
     root: std::path::PathBuf,
 ) -> axlauncher_core::desktop::settings::SettingsSnapshot {
-    use axlauncher_core::desktop::settings::{
-        SettingsRequest, bootstrap::load_startup_with_events,
+    use axlauncher_core::desktop::{
+        bootstrap::load_startup_with_events, settings::SettingsRequest,
     };
     let (_, client) = load_startup_with_events(data.clone(), events);
     futures::executor::block_on(

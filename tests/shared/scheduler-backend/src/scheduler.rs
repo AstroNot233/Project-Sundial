@@ -8,7 +8,7 @@ use crate::{BackendScheduler, Limits};
 use axlauncher_event::{
     EventCategory, EventEnvelope, EventId, EventOrigin, EventPayload, EventScope, LifecyclePhase,
 };
-use axlauncher_scheduler::SchedulerError;
+use axlauncher_scheduler::{CallbackOptions, SchedulerError};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -29,6 +29,37 @@ fn new_id() -> EventId {
     EventEnvelope::new(EventScope::System, EventOrigin::User, Marker)
         .metadata()
         .id
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum QueryError {
+    InvalidArchive,
+    Scheduler(SchedulerError),
+}
+
+impl From<SchedulerError> for QueryError {
+    fn from(error: SchedulerError) -> Self {
+        Self::Scheduler(error)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn query_errors_are_not_deadlines() {
+    let backend = backend();
+    let query = || EventEnvelope::new(EventScope::System, EventOrigin::User, Marker);
+    let options = CallbackOptions::new("inspect", 0, Duration::from_secs(1));
+    let reply = backend.query(query(), options, |_| async {
+        Err::<(), _>(QueryError::InvalidArchive)
+    });
+    assert_eq!(reply.await, Err(QueryError::InvalidArchive));
+
+    let reply = backend.query(query(), options, |_| {
+        std::future::pending::<Result<(), QueryError>>()
+    });
+    assert_eq!(
+        reply.await,
+        Err(QueryError::Scheduler(SchedulerError::TimedOut("inspect")))
+    );
 }
 
 #[tokio::test]

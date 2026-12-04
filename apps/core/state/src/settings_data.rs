@@ -79,7 +79,10 @@ pub struct SettingsData {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     minecraft_roots: Vec<MinecraftRoot>,
     /// Maximum active connections across the shared engine.
-    #[serde(default = "default_download_connections")]
+    #[serde(
+        default = "default_download_connections",
+        deserialize_with = "read_download_connections"
+    )]
     download_connections: NonZeroU32,
     /// Shared transfer cap in bytes per second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,6 +232,12 @@ impl SettingsData {
 
 const fn default_use_doh() -> bool {
     true
+}
+
+fn read_download_connections<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<NonZeroU32, D::Error> {
+    Ok(NonZeroU32::new(u32::deserialize(value)?).unwrap_or_else(default_download_connections))
 }
 
 fn default_download_connections() -> NonZeroU32 {

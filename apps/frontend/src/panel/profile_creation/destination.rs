@@ -1,14 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::Loaded;
-use crate::modpacks::{ImportEvent, ModpackImport};
 use axlauncher_core::desktop::installation::{InstallRequest, InstallTarget};
-use axlauncher_core::desktop::modpacks::DesktopModpacks;
 use axlauncher_core::desktop::settings::{MinecraftRoot, SettingsSnapshot};
 use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::state::profile::Game;
-use axlauncher_ui::{AppContext, Context, Entity, Window};
+use axlauncher_ui::{AppContext, Context, Window};
 use tokio::sync::watch;
 
 use super::{super::RootView, ProfileCreation};
@@ -32,68 +29,6 @@ impl ProfileCreation {
 }
 
 impl RootView {
-    pub(in crate::panel) fn new_modpack_import(
-        loaded: &Loaded,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<ModpackImport> {
-        let modpack = cx.new(|cx| ModpackImport::new(window, cx));
-        modpack.update(cx, |view, cx| {
-            view.set_enabled(loaded.paths.is_some(), cx);
-            view.configure_roots(loaded.settings.as_ref(), window, cx);
-        });
-        cx.subscribe_in(&modpack, window, Self::modpack_event)
-            .detach();
-        modpack
-    }
-
-    pub(in crate::panel) fn modpack_event(
-        &mut self,
-        view: &Entity<ModpackImport>,
-        event: &ImportEvent,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let ImportEvent::InstallRequested = event;
-        self.install_modpack(view, window, cx);
-    }
-
-    pub(in crate::panel) fn modpack_download_action(
-        &mut self,
-        _: &Entity<super::super::downloads::DownloadsPanel>,
-        action: &super::super::downloads::ManualAction,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        use super::super::downloads::ManualAction;
-        let options = SettingsSnapshot::download_options(self.settings.as_ref());
-        match *action {
-            ManualAction::Skip(id) => self.modpack.update(cx, |view, cx| {
-                view.skip_manual_files(id, options, self.events.clone(), window, cx);
-            }),
-            ManualAction::Abandon(id) => self.modpack.update(cx, |view, cx| {
-                view.abandon_download(id, window, cx);
-            }),
-        }
-    }
-
-    fn install_modpack(
-        &mut self,
-        view: &Entity<ModpackImport>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(paths) = self.paths.clone() else {
-            return;
-        };
-        let options = SettingsSnapshot::download_options(self.settings.as_ref());
-        let events = self.events.clone();
-        let service = DesktopModpacks::new(paths, &events);
-        view.update(cx, |view, cx| {
-            view.install(service, options, events, window, cx)
-        });
-    }
-
     pub(in crate::panel) fn install_new_minecraft(
         &mut self,
         root: MinecraftRoot,

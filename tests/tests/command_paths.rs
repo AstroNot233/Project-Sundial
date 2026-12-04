@@ -13,6 +13,8 @@ const SETTINGS_FACADE: &str = include_str!("../../apps/core/src/desktop/settings
 const ENVIRONMENT: &str = include_str!("../../apps/frontend/src/panel/environment/mod.rs");
 const LANGUAGE: &str = include_str!("../../apps/frontend/src/panel/environment/language.rs");
 const SOURCES: &str = include_str!("../../apps/frontend/src/panel/service_sources.rs");
+const GLOBAL_HEAP: &str = include_str!("../../apps/frontend/src/panel/java/memory.rs");
+const INSTANCE_SETTINGS: &str = include_str!("../../apps/core/src/desktop/instance_settings.rs");
 const SETTINGS_COMMANDS: &str =
     include_str!("../../apps/frontend/src/panel/environment/settings_commands.rs");
 const SETTINGS_COMMANDS_STATE: &str =
@@ -91,6 +93,7 @@ fn settings_frontend_submits_and_never_blocks() {
         SOURCES,
         SETTINGS_COMMANDS,
         SETTINGS_COMMANDS_STATE,
+        GLOBAL_HEAP,
     ] {
         for banned in [
             "update_settings",
@@ -108,6 +111,9 @@ fn settings_frontend_submits_and_never_blocks() {
     assert!(ENVIRONMENT.contains("submit_settings("));
     assert!(LANGUAGE.contains("submit_settings("));
     assert!(SOURCES.contains("submit_settings("));
+    assert!(GLOBAL_HEAP.contains("submit_global_heap("));
+    assert!(!INSTANCE_SETTINGS.contains("set_global_heap("));
+    assert!(!INSTANCE_SETTINGS.contains("state::try_update_settings"));
     assert!(ENVIRONMENT.contains("SettingsRequest"));
 }
 
@@ -152,6 +158,41 @@ fn the_frontend_cannot_name_the_backend_scheduler() {
             "{path:?} names the internal settings wiring"
         );
     });
+}
+
+#[test]
+fn modpack_queries_and_installs_enter_through_the_facade() {
+    let root = repository_root();
+    let frontend = root.join("apps/frontend/src");
+    for_each_rust_file(&frontend, &mut |path, source| {
+        for banned in [
+            "DesktopModpacks",
+            "ModpackInstallHandle",
+            "ModpackClient::new",
+            "StagedInstance",
+        ] {
+            assert!(!source.contains(banned), "{path:?} names {banned}");
+        }
+    });
+    for_each_rust_file(&frontend.join("modpacks"), &mut |path, source| {
+        for banned in [
+            "block_on(",
+            "background_spawn(",
+            "EventBus",
+            "spawn_blocking(",
+        ] {
+            assert!(!source.contains(banned), "{path:?} uses {banned}");
+        }
+    });
+    let facade = include_str!("../../apps/core/src/desktop/modpacks/facade.rs");
+    assert!(facade.contains(".query(") && facade.contains(".submit_cancellable("));
+    let java = include_str!("../../apps/frontend/src/panel/java/install_events.rs");
+    assert!(java.contains("ModpackInstallTerminal") && java.contains("self.refresh(cx)"));
+    for owner in ["command.rs", "install.rs", "acquisition.rs"] {
+        let source =
+            fs::read_to_string(root.join("apps/core/src/desktop/modpacks").join(owner)).unwrap();
+        assert!(!source.contains("DesktopEvents") && !source.contains("publish_reserved"));
+    }
 }
 
 #[test]

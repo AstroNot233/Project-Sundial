@@ -76,7 +76,8 @@ impl Downloads {
         cancel: Cancellation,
     ) -> Result<(), String> {
         if !cancel.is_pending() {
-            return Err("Download cancelled.".into());
+            reply.send(Reply::Cancelled)?;
+            return Err(DownloadFailure::Cancelled.to_string());
         }
         let network = self.network(transfer.route(), transfer.dns())?;
         let file = transfer.file();
@@ -95,8 +96,10 @@ impl Downloads {
             .run(operation, reply, &written, transfer.tracks_progress())
             .await;
         reply.status(Reply::Stats(DownloadEngine::shared().stats()));
-        if matches!(&result, Err(DownloadFailure::NotFound(_))) {
-            reply.send(Reply::NotFound)?;
+        match &result {
+            Err(DownloadFailure::NotFound(_)) => reply.send(Reply::NotFound)?,
+            Err(DownloadFailure::Cancelled) => reply.send(Reply::Cancelled)?,
+            _ => (),
         }
         result.map_err(|error| error.to_string())
     }

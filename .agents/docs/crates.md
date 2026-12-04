@@ -34,7 +34,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | In-process lifecycle dispatch | `event` owns typed envelopes, scoped queues, runtime callbacks and dispatch diagnostics. Core owns the desktop event context and is the only production publisher. | Use `core::desktop::events` for application composition and `core::event` for scoped registrations. There is no compile-time registration inventory. Core's `spi::Telemetry` adapter remains the output sink. |
 | Scheduler library family | `axlauncher_scheduler` owns the frontend-facing `FrontendScheduler`, `Reply`, `UiKey` and `SchedulerError`; `axlauncher_scheduler_backend` owns the backend `BackendScheduler`, lanes, `Pipeline`, `Command`, `Handler` and `Finalizer`. Both are pure libraries at `shared/scheduler` and `shared/scheduler-backend`. | Use the frontend package from UI code and the backend package from `axlauncher_core`. The frontend package exposes no backend type, so a UI build cannot name a queue, handler, finalizer or pipeline. Neither package owns state or publishes events. |
 | Desktop UI and startup environment | `ui` directly depends on gpui-kit. `frontend` wires the window, displays the active paths, and owns panel-scoped event subscriptions. | Frontend code imports components through `axlauncher_ui`, calls system APIs through `core`, and keeps each panel's event handles in its `PanelSubscriptions` owner. |
-| Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | Use `core::desktop::modpacks` for inspection and installation. Core invokes the built-in plugin with a catalog capability, executes its credential-free plan, downloads and verifies files, writes bundled files atomically, and publishes a staged workspace profile or native Minecraft version through the corresponding Core service. The frontend receives only facade views and an install handle, subscribes to latest-value progress, and renders the reserved terminal outcome. |
+| Selected modpack archives | `modpack` reads the user-selected archive and interprets the manifest and payload, including portable MultiMC instance exports with standard game components. | Use `core::desktop::modpacks::ModpackClient` for asynchronous inspection, installation and resume. Core plans with a catalog capability, acquires and verifies files in private staging, and promotes a workspace profile or native Minecraft version through the owning API during pipeline finalization. |
 
 The frontend passes a `DataDir` snapshot to desktop workers. Each layout's
 owner handles its own instance discovery and manifest access.
@@ -412,21 +412,19 @@ identity, so an attempt does not hold a scope lane of its own. The states name
 request and retry, preparation, download transfer, loader and processor work,
 verification and finalization. The profile refresh and Java panel consume the
 terminal outcome through that event path; no install completion callback
-reaches the view. Modpack game preparation publishes its own outcome and
-staged publication publishes the instance creation. Account and Java request
+reaches the view. Account and Java request
 completions follow the same shared-scope, event-identity rule. The bounded
 queue records telemetry overload rejections. Admitted events keep their IDs
 across handler attempts. An attempt that ends without reporting an outcome
 publishes one failed terminal instead of losing the result.
 
-A modpack import follows the same admission rule. Core reserves one system
-terminal before planning and publishes best-effort progress in an opaque
-installation scope. The frontend keeps only the latest progress sample. The
-terminal is published after staged publication commits the new instance, or
-after the attempt pauses for manual files, fails or is cancelled. The request
-keeps manual-file prompts and its resumable staging state behind
-`core::desktop::modpacks::ModpackInstallHandle`; provider URLs never enter an
-event payload.
+Each modpack attempt reserves one reliable terminal in the system scope
+before admission. The pipeline projects the latest progress in the attempt's
+installation scope and resolves the private reply after terminal delivery.
+The finalizer promotes a complete pack under the owning root's commit order
+and publishes the versioned instance creation there. Core keeps suspended
+staging private. The reply carries the manual prompts and an opaque,
+single-use resume token. Provider URLs are not event payloads.
 
 Each launch attempt reserves a launch scope and one terminal identity before
 the front end subscribes. The attempt publishes `Requested`, `Prepared`,

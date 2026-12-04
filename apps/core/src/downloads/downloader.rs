@@ -26,6 +26,13 @@ impl StageDownloader {
         self.0
     }
 
+    pub(in crate::desktop) fn with_cancellation(
+        self,
+        cancel: axlauncher_worker::Cancellation,
+    ) -> Self {
+        Self(self.0.with_cancellation(cancel))
+    }
+
     pub fn hold(&self) -> impl Send + use<> {
         self.0.hold()
     }

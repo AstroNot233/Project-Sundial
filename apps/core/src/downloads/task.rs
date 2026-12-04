@@ -65,8 +65,15 @@ impl TaskOwner {
         self.task.cancellation()
     }
 
-    pub fn needs_action(&self, action: NeedsAction) {
-        self.task.set_state(TaskState::NeedsAction(action));
+    pub fn needs_action(&self, action: NeedsAction) -> bool {
+        let mut suspended = false;
+        self.task.inner.update(self.id(), |entry| {
+            suspended = self.task.cancellation.is_pending();
+            suspended
+                && std::mem::replace(&mut entry.state, TaskState::NeedsAction(action))
+                    != TaskState::NeedsAction(action)
+        });
+        suspended
     }
 
     pub fn resume(&self) {
@@ -168,6 +175,14 @@ impl StageHandle {
     pub fn fail(&self) {
         self.transition(StageState::Failed);
     }
+    pub(in crate::desktop) fn settle(&self, success: bool) {
+        self.transition(if success {
+            StageState::Done
+        } else {
+            StageState::Failed
+        });
+    }
+
     pub fn skip(&self) {
         self.transition(StageState::Skipped);
     }

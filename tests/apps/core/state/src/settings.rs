@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::test_support::TempRoot;
+use axlauncher_domain::memory::MemoryAllocation;
 
 #[test]
 fn concurrent_updates_keep_both_language_and_theme() {
@@ -180,46 +181,22 @@ fn heap_edits_preserve_old_v1_envelopes_and_non_memory_values() {
     });
     let path = seed(temp.path(), &old.to_string());
     let memory = MemoryAllocation::Manual(axlauncher_domain::memory::MaximumHeap::new(16).unwrap());
-    let latest =
-        set_memory_if_current(temp.path(), MemoryAllocation::Automatic, memory, || true).unwrap();
-    assert_eq!(latest.theme(), ThemeChoice::Light);
-    assert_eq!(latest.memory(), memory);
+    let latest = update_settings(temp.path(), |data| {
+        assert!(data.replace_memory_if_current(MemoryAllocation::Automatic, memory));
+    })
+    .unwrap();
+    assert!(latest.changed);
+    assert_eq!(latest.data.theme(), ThemeChoice::Light);
+    assert_eq!(latest.data.memory(), memory);
     old["data"]["memory"] = serde_json::json!({"mode": "manual", "maximum_mib": 16});
     let read = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(read(), old);
-    assert!(matches!(
-        set_memory_if_current(temp.path(), MemoryAllocation::Automatic, memory, || true),
-        Err(SettingsError::ChangedMemory)
-    ));
-    assert!(matches!(
-        set_memory_if_current(temp.path(), memory, MemoryAllocation::Automatic, || false),
-        Err(SettingsError::Cancelled)
-    ));
+    let unchanged = update_settings(temp.path(), |data| {
+        assert!(data.replace_memory_if_current(memory, memory));
+    })
+    .unwrap();
+    assert!(!unchanged.changed);
     assert_eq!(read(), old);
-    set_memory_if_current(temp.path(), memory, MemoryAllocation::Automatic, || true).unwrap();
-    old["data"]["memory"] = serde_json::json!({"mode": "automatic"});
-    assert_eq!(read(), old);
-}
-
-#[test]
-fn a_heap_edit_refuses_unknown_schema_without_interpreting_its_payload() {
-    let temp = TempRoot::new();
-    let old = r#"{"schema_version":2,"data":["foreign"]}"#;
-    let path = seed(temp.path(), old);
-    assert_eq!(
-        load_settings(temp.path()).unwrap().origin,
-        SettingsOrigin::ReadOnlyOtherSchema { found: 2 }
-    );
-    assert!(matches!(
-        set_memory_if_current(
-            temp.path(),
-            MemoryAllocation::Automatic,
-            MemoryAllocation::Automatic,
-            || true
-        ),
-        Err(SettingsError::RefusedSchema { found: 2, .. })
-    ));
-    assert_eq!(fs::read_to_string(path).unwrap(), old);
 }
 #[test]
 fn an_unreadable_document_is_quarantined_and_defaults_apply() {
@@ -374,5 +351,44 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
         )
         .expect("parse settings");
         assert_eq!(document["data"]["launcher_language"], "en-US");
+    }
+}
+
+#[test]
+fn a_saved_download_limit_survives_renaming_and_other_settings_edits() {
+    for (legacy, current, expected) in [(12, None, 12), (0, None, 256), (12, Some(40), 40)] {
+        let temp = TempRoot::new();
+        let mut old = serde_json::json!({
+            "schema_version": 1,
+            "data": {"max_concurrent_downloads": legacy, "theme": "dark"}
+        });
+        if let Some(limit) = current {
+            old["data"]["download_connections"] = limit.into();
+        }
+        let path = seed(temp.path(), &old.to_string());
+        assert_eq!(
+            load_settings(temp.path())
+                .unwrap()
+                .data
+                .download_limits()
+                .0
+                .get(),
+            expected
+        );
+        update_settings(temp.path(), |data| {
+            data.apply_change(SettingsChange::Theme(ThemeChoice::Light));
+        })
+        .unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert!(saved["data"].get("max_concurrent_downloads").is_none());
+        assert_eq!(
+            load_settings(temp.path())
+                .unwrap()
+                .data
+                .download_limits()
+                .0
+                .get(),
+            expected
+        );
     }
 }

@@ -19,7 +19,7 @@ use axlauncher_event::{
     ScopedRegistration, TraceRecord,
 };
 use axlauncher_observability::{HookRegistry, Metrics};
-use axlauncher_scheduler_backend::{BackendScheduler, Limits};
+use axlauncher_scheduler_backend::{BackendScheduler, Limits, Reply, SchedulerError};
 use tokio::{
     runtime::Handle,
     sync::{Mutex as AsyncMutex, OwnedMutexGuard},
@@ -144,6 +144,25 @@ impl DesktopEvents {
         F: axlauncher_scheduler_backend::Finalizer<C>,
     {
         command_pipeline(&self.commands, finalizer, options, handler)
+    }
+
+    pub(super) fn query<Q, T, E, F>(
+        &self,
+        query: EventEnvelope<Q>,
+        options: axlauncher_event::CallbackOptions,
+        read: impl FnOnce(Q) -> F + Send + 'static,
+    ) -> Reply<T, E>
+    where
+        Q: EventPayload + Clone,
+        T: Send + 'static,
+        E: From<SchedulerError> + Send + 'static,
+        F: Future<Output = Result<T, E>> + Send,
+    {
+        self.commands.query(query, options, read)
+    }
+
+    pub(super) fn spawn_cleanup(&self, task: impl Future<Output = ()> + Send + 'static) {
+        drop(self.runtime.spawn(task));
     }
 
     pub(in crate::desktop) fn close_commands(&self) {

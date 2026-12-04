@@ -13,11 +13,9 @@ use axlauncher_install::prepare::Progress;
 use axlauncher_storage::{AtomicFile, ManagedFile, open_for_read};
 use futures::stream::{self, StreamExt};
 use serde::Deserialize;
-use tokio::sync::Semaphore;
 
 use super::{RuntimeError, RuntimeFile, safe_join};
 
-const CONCURRENT_DECODES: usize = 4;
 const LZMA_MEMORY_LIMIT: u64 = 256 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -48,7 +46,6 @@ pub(super) async fn place_files(
         .iter()
         .filter(|(_, file)| file.downloads.is_some())
         .count();
-    let decoders = Semaphore::new(CONCURRENT_DECODES);
     let limit = if concurrency == 0 {
         DEFAULT_CONCURRENCY
     } else {
@@ -57,24 +54,19 @@ pub(super) async fn place_files(
     let mut results = stream::iter(files)
         .map(|(name, file)| async {
             let counted = file.downloads.is_some();
-            place(downloader, directory, &decoders, name, file)
+            place(downloader, directory, name, file)
                 .await
                 .map(|()| counted)
         })
         .buffer_unordered(limit);
     let mut processed = 0;
     report(Progress::Downloading { processed, total });
-    let mut failure = None;
     while let Some(result) = results.next().await {
-        match result {
-            Ok(true) => report_file(report, &mut processed, total),
-            Ok(false) => (),
-            Err(error) => {
-                failure.get_or_insert(error);
-            }
+        if result? {
+            report_file(report, &mut processed, total);
         }
     }
-    failure.map_or(Ok(()), Err)
+    Ok(())
 }
 
 fn report_file(report: &mut impl FnMut(Progress), processed: &mut usize, total: usize) {
@@ -88,7 +80,6 @@ fn report_file(report: &mut impl FnMut(Progress), processed: &mut usize, total: 
 async fn place(
     files: &impl FileDownloader,
     directory: &Path,
-    decoders: &Semaphore,
     name: String,
     file: RuntimeFile,
 ) -> Result<(), RuntimeError> {
@@ -116,18 +107,9 @@ async fn place(
         })?;
         let packed = ManagedFile::RuntimePackedObject(&name).path(directory);
         download(files, &packed, &lzma).await?;
-        let _decode = decoders
-            .acquire()
-            .await
-            .map_err(|error| RuntimeError::Malformed {
-                reason: error.to_string(),
-            })?;
-        let output = target.clone();
-        tokio::task::spawn_blocking(move || decode(packed, output, raw))
-            .await
-            .map_err(|error| RuntimeError::Malformed {
-                reason: error.to_string(),
-            })??;
+        // Finish the decode and publication in the locked worker poll. A detached
+        // decoder can outlive cancellation and write into a later installation.
+        decode_packed(&packed, &target, &raw)?;
     } else if let Some(raw) = downloads.raw {
         download(files, &target, &raw).await?;
     }
@@ -161,8 +143,25 @@ async fn download(
         })
 }
 
-fn decode(packed: PathBuf, target: PathBuf, raw: Object) -> Result<(), RuntimeError> {
-    let source = open_for_read(&packed).map_err(|error| write_error(packed.clone(), error))?;
+fn decode_packed(packed: &Path, target: &Path, raw: &Object) -> Result<(), RuntimeError> {
+    let result = decode(packed, target, raw);
+    match fs::remove_file(packed) {
+        Ok(()) => result,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => result,
+        Err(error) => {
+            if result.is_err() {
+                eprintln!(
+                    "Could not remove packed runtime object {}: {error}",
+                    packed.display()
+                );
+            }
+            result.and(Err(write_error(packed.to_owned(), error)))
+        }
+    }
+}
+
+fn decode(packed: &Path, target: &Path, raw: &Object) -> Result<(), RuntimeError> {
+    let source = open_for_read(packed).map_err(|error| write_error(packed.to_owned(), error))?;
     let stream = xz2::stream::Stream::new_lzma_decoder(LZMA_MEMORY_LIMIT).map_err(|error| {
         RuntimeError::Malformed {
             reason: error.to_string(),
@@ -170,24 +169,23 @@ fn decode(packed: PathBuf, target: PathBuf, raw: Object) -> Result<(), RuntimeEr
     })?;
     let decoder = xz2::read::XzDecoder::new_stream(source, stream);
     let mut file =
-        AtomicFile::new(&target).map_err(|source| write_error(target.clone(), source))?;
+        AtomicFile::new(target).map_err(|source| write_error(target.to_owned(), source))?;
     let limit = raw.size.map_or(u64::MAX, |size| size.saturating_add(1));
     let written = io::copy(&mut decoder.take(limit), file.file())
-        .map_err(|source| write_error(target.clone(), source))?;
+        .map_err(|source| write_error(target.to_owned(), source))?;
     let reader = file
         .rewind()
-        .map_err(|source| write_error(target.clone(), source))?;
+        .map_err(|source| write_error(target.to_owned(), source))?;
     if raw.size.is_some_and(|size| size != written)
         || !axlauncher_network::verify_reader(reader, &raw.sha1)
-            .map_err(|source| write_error(target.clone(), source))?
+            .map_err(|source| write_error(target.to_owned(), source))?
     {
         return Err(RuntimeError::Verify {
             path: target.display().to_string(),
         });
     }
-    file.commit(&target)
-        .map_err(|source| write_error(target, source))?;
-    fs::remove_file(&packed).map_err(|source| write_error(packed, source))
+    file.commit(target)
+        .map_err(|source| write_error(target.to_owned(), source))
 }
 
 fn verified_file(path: &Path, sha1: &str) -> Result<bool, RuntimeError> {
@@ -225,3 +223,7 @@ fn make_executable(path: &Path) -> Result<(), RuntimeError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../../../../tests/apps/core/lib/installation/src/runtime/objects.rs"]
+mod tests;

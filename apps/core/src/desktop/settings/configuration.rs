@@ -177,7 +177,7 @@ impl SettingsSnapshot {
     }
 
     /// Hands transfer limits and name resolution to the clients started next.
-    pub(super) fn apply_network_settings(settings: Option<&Self>) {
+    pub(in crate::desktop) fn apply_network_settings(settings: Option<&Self>) {
         let defaults = Self::default();
         let settings = settings.unwrap_or(&defaults);
         axlauncher_worker::downloads::configure_limits(
@@ -206,19 +206,6 @@ impl SettingsSnapshot {
 
     pub fn is_read_only(&self) -> bool {
         self.origin.is_read_only()
-    }
-
-    /// Reflects a memory edit that the instance settings service already committed.
-    pub fn replace_memory_if_current(
-        &mut self,
-        expected: MemoryAllocation,
-        memory: MemoryAllocation,
-    ) -> bool {
-        if !self.data.replace_memory_if_current(expected, memory) {
-            return false;
-        }
-        self.origin = SettingsOriginView::Stored;
-        true
     }
 
     pub(crate) fn from_state(data: SettingsData, origin: SettingsOrigin) -> Self {

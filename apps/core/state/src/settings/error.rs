@@ -14,7 +14,6 @@ pub enum SettingsError {
     RefusedUnreadable { path: PathBuf },
     InvalidPreference(io::Error),
     ChangedMemory,
-    Cancelled,
 }
 
 impl fmt::Display for SettingsError {
@@ -46,7 +45,6 @@ impl fmt::Display for SettingsError {
                 "The global memory setting changed. Reopen the editor to continue."
             ),
             Self::InvalidPreference(error) => error.fmt(formatter),
-            Self::Cancelled => write!(formatter, "The settings edit was cancelled."),
         }
     }
 }

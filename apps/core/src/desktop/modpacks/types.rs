@@ -9,11 +9,13 @@ use std::io;
 use std::num::NonZeroU16;
 use std::sync::Arc;
 
-use axlauncher_event::{EventCategory, EventPayload, EventScope, LifecyclePhase, ReserveError};
+use crate::desktop::downloads::{DownloadsClosed, TaskId};
+use axlauncher_event::{EventCategory, EventPayload, EventScope, LifecyclePhase};
 use axlauncher_install::prepare::Progress as GameProgress;
 use axlauncher_modpack::{OptionId, Pack, PackSource};
-
-use crate::desktop::downloads::DownloadsClosed;
+use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
+use tokio::sync::oneshot;
+use uuid::Uuid;
 
 /// A selectable file in an inspected pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +186,8 @@ pub enum ModpackGameStage {
     Downloading { processed: usize, total: usize },
     Loader,
     Java,
+    RuntimeFiles { processed: usize, total: usize },
+    Processors,
     CheckingFiles,
     Finishing,
 }
@@ -196,9 +200,11 @@ impl From<GameProgress> for ModpackGameStage {
                 Self::Downloading { processed, total }
             }
             GameProgress::Loader => Self::Loader,
-            GameProgress::Java | GameProgress::RuntimeFiles { .. } | GameProgress::Processors => {
-                Self::Java
+            GameProgress::Java => Self::Java,
+            GameProgress::RuntimeFiles { processed, total } => {
+                Self::RuntimeFiles { processed, total }
             }
+            GameProgress::Processors => Self::Processors,
             GameProgress::CheckingFiles => Self::CheckingFiles,
             GameProgress::Finishing => Self::Finishing,
         }
@@ -237,17 +243,48 @@ pub enum ModpackTerminalOutcome {
 /// The one reliable terminal event for a modpack attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModpackInstallTerminal {
-    pub(super) attempt: EventScope,
     pub(super) outcome: ModpackTerminalOutcome,
 }
 
 impl ModpackInstallTerminal {
-    pub const fn attempt(&self) -> EventScope {
-        self.attempt
-    }
-
     pub fn outcome(&self) -> &ModpackTerminalOutcome {
         &self.outcome
+    }
+}
+
+/// The private result paired with a modpack attempt's delivered terminal.
+pub struct ModpackInstallResult {
+    pub(super) terminal: ModpackInstallTerminal,
+    pub(super) manual_files: Vec<ManualFilePrompt>,
+    pub(super) resume: Option<ModpackResume>,
+}
+
+/// A private-result token identifying an attempt that can be resumed once.
+#[derive(Clone)]
+pub struct ModpackResume {
+    pub(super) key: Uuid,
+    pub(super) _lease: Arc<oneshot::Sender<()>>,
+    pub(super) minecraft: bool,
+    pub(super) task: TaskId,
+}
+
+impl ModpackResume {
+    pub fn task_id(&self) -> TaskId {
+        self.task
+    }
+
+    pub fn is_minecraft(&self) -> bool {
+        self.minecraft
+    }
+}
+
+impl ModpackInstallResult {
+    pub fn outcome(&self) -> &ModpackTerminalOutcome {
+        self.terminal.outcome()
+    }
+
+    pub fn into_resume(self) -> (Option<ModpackResume>, Vec<ManualFilePrompt>) {
+        (self.resume, self.manual_files)
     }
 }
 
@@ -269,43 +306,58 @@ impl fmt::Display for ModpackInspectError {
 
 impl std::error::Error for ModpackInspectError {}
 
-/// Admission or input failure before a modpack attempt starts.
-#[derive(Debug)]
-pub enum ModpackInstallError {
-    Admission(ReserveError),
-    DownloadsClosed(DownloadsClosed),
-    Folder(io::Error),
-    UnknownOption(String),
+impl From<SchedulerError> for ModpackInspectError {
+    fn from(error: SchedulerError) -> Self {
+        Self(error.to_string())
+    }
 }
 
-impl fmt::Display for ModpackInstallError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Admission(error) => error.fmt(formatter),
-            Self::DownloadsClosed(error) => error.fmt(formatter),
-            Self::Folder(error) => error.fmt(formatter),
-            Self::UnknownOption(option) => {
-                write!(formatter, "The modpack option {option:?} is not available.")
-            }
+/// A modpack attempt's admission or execution error.
+#[derive(Debug, thiserror::Error)]
+pub enum ModpackInstallError {
+    #[error(transparent)]
+    Scheduler(#[from] SchedulerError),
+    #[error(transparent)]
+    DownloadsClosed(#[from] DownloadsClosed),
+    #[error(transparent)]
+    Folder(#[from] io::Error),
+    #[error("The modpack option {0:?} is not available.")]
+    UnknownOption(String),
+    #[error("{0}")]
+    Preparation(String),
+    #[error("This modpack attempt is no longer waiting for manual files.")]
+    ResumeUnavailable,
+}
+
+/// Cancels one modpack command and identifies its progress subscription.
+pub struct ModpackCancellation {
+    pub(super) signal: Cancellation,
+    pub(super) submitted: bool,
+    scope: EventScope,
+}
+
+impl Default for ModpackCancellation {
+    fn default() -> Self {
+        Self {
+            signal: Cancellation::default(),
+            submitted: false,
+            scope: EventScope::Installation(uuid::Uuid::new_v4()),
         }
     }
 }
 
-impl std::error::Error for ModpackInstallError {}
+impl ModpackCancellation {
+    pub fn scope(&self) -> EventScope {
+        self.scope
+    }
 
-impl From<ReserveError> for ModpackInstallError {
-    fn from(error: ReserveError) -> Self {
-        Self::Admission(error)
+    pub fn cancel(&self) {
+        self.signal.cancel();
     }
 }
 
-impl From<io::Error> for ModpackInstallError {
-    fn from(error: io::Error) -> Self {
-        Self::Folder(error)
+impl Drop for ModpackCancellation {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }
-
-/// A handle is no longer awaiting a run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the modpack install handle has no active attempt")]
-pub struct ModpackRunError;

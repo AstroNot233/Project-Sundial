@@ -66,7 +66,7 @@ pub(crate) fn should_report(stage: Progress) -> bool {
     }
 }
 
-fn runtime_files(processed: usize, total: usize, cx: &axlauncher_ui::App) -> String {
+pub(crate) fn runtime_files(processed: usize, total: usize, cx: &axlauncher_ui::App) -> String {
     crate::i18n::interpolate(
         tr(cx, "install.progress.runtime-files"),
         &[

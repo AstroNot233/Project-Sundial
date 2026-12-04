@@ -202,6 +202,7 @@ impl PackOrigins {
 /// Failure details needed by callers choosing whether to try another artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadFailure {
+    Cancelled,
     NotFound(String),
     Other(String),
 }
@@ -221,6 +222,7 @@ impl From<&str> for DownloadFailure {
 impl fmt::Display for DownloadFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Cancelled => formatter.write_str("Download cancelled."),
             Self::NotFound(message) | Self::Other(message) => formatter.write_str(message),
         }
     }

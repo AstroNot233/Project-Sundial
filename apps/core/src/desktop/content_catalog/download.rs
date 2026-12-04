@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use axlauncher_download_spi::FileDownloader;
+use axlauncher_download_spi::{DownloadFailure, FileDownloader};
 use axlauncher_instance_content::operations::DownloadSource;
 use axlauncher_storage::DataDir;
 
@@ -83,15 +83,17 @@ impl VersionFile {
         let stage = owner.stages().stage(StageKind::ContentFiles);
         stage.start();
         stage.set_expected(1, source.size);
-        let downloader = stage.pack_downloader(&data, source.origins);
-        let cancel = owner.cancellation();
-        let result = on_worker(async {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => Err(CatalogDownloadError::Cancelled),
-                result = download(source, &downloader, destination) => result.map_err(CatalogDownloadError::Failed),
-            }
-        }).map_err(|error| CatalogDownloadError::Failed(error.to_string())).and_then(std::convert::identity);
+        let downloader = stage
+            .pack_downloader(&data, source.origins)
+            .with_cancellation(owner.cancellation());
+        let result = on_worker(download(source, &downloader, destination))
+            .map_err(|error| CatalogDownloadError::Failed(error.to_string()))
+            .and_then(|result| {
+                result.map_err(|error| match error {
+                    DownloadFailure::Cancelled => CatalogDownloadError::Cancelled,
+                    error => CatalogDownloadError::Failed(error.to_string()),
+                })
+            });
         owner.finish(match result {
             Ok(()) => TaskOutcome::Completed,
             Err(CatalogDownloadError::Cancelled) => TaskOutcome::Cancelled,
@@ -105,11 +107,8 @@ async fn download(
     source: &DownloadSource,
     downloader: &impl FileDownloader,
     destination: &Path,
-) -> Result<(), String> {
-    source
-        .download(downloader, destination)
-        .await
-        .map_err(|error| error.to_string())
+) -> Result<(), DownloadFailure> {
+    source.download(downloader, destination).await
 }
 
 #[cfg(test)]

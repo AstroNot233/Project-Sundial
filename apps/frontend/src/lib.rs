@@ -15,6 +15,7 @@ use axlauncher_core::BRAND_NAME;
 use axlauncher_core::desktop::bootstrap::StartupSnapshot;
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
 use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
+use axlauncher_core::desktop::modpacks::ModpackClient;
 use axlauncher_core::desktop::settings::{
     SETTINGS_SCHEMA_VERSION, SettingsClient, SettingsOriginView, SettingsSnapshot, ThemeChoice,
 };
@@ -64,6 +65,7 @@ pub(crate) struct Startup {
     pub(crate) instances: Vec<(InstanceRoot, InstanceDiscovery)>,
     pub(crate) events: DesktopEvents,
     pub(crate) settings: Option<SettingsClient>,
+    pub(crate) modpacks: ModpackClient,
 }
 
 impl Startup {
@@ -80,6 +82,7 @@ impl Startup {
             instances: snapshot.instances,
             events: snapshot.events,
             settings: snapshot.settings,
+            modpacks: snapshot.modpacks,
         }
     }
 }

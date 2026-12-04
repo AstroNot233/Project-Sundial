@@ -73,9 +73,7 @@ fn desktop_does_not_fall_back_to_in_process_installation() {
             ),
         )
         .unwrap();
-    let error = request
-        .prepare(|_| panic!("the host ran an installation without an image"))
-        .unwrap_err();
+    let error = request.install(temp.path()).unwrap_err();
     assert!(error.contains("installation worker is unavailable"));
     assert_eq!(
         received.recv_timeout(Duration::from_secs(5)).unwrap(),

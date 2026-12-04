@@ -39,28 +39,31 @@ impl StagedMinecraftPack {
         self.target.directory()
     }
 
+    #[cfg(test)]
+    pub(in crate::desktop) fn staging_path(&self) -> &Path {
+        self.target.stage.staging()
+    }
+
     pub fn check_pack_path(&self, relative: &str) -> std::io::Result<()> {
         self.target.check_pack_path(relative)
     }
 
-    /// Prepares the shared game files and the staged version without publishing.
-    ///
-    /// The root install lock is held only while the installer runs, so pack
-    /// files can download alongside it and manual files never keep the root locked.
-    pub fn prepare(
+    pub(super) fn configure(
         &self,
-        request: InstallRequest,
-        report: impl FnMut(Progress),
-    ) -> Result<String, String> {
-        request.prepare_stage(&self.target, report)
+        data: &DataDir,
+        command: worker::Command,
+    ) -> Result<worker::Command, String> {
+        let lock = self.target.lock(data)?;
+        Ok(command.with_minecraft(self.target.worker_target(), lock))
     }
 
     /// Publishes a prepared pack under a fresh root install lock.
-    pub fn publish(
+    pub(in crate::desktop) fn publish(
         self,
         data: &DataDir,
         events: &DesktopEvents,
         target: &InstallTarget,
+        cause: &axlauncher_event::EventMetadata,
     ) -> Result<PathBuf, String> {
         let staged = self.target;
         let instances = staged.instances(data, events);
@@ -70,9 +73,10 @@ impl StagedMinecraftPack {
         let _lock = staged.lock(data)?;
         let instance = staged.instance();
         let path = staged.publish(data, target.0.game_version(), target.is_loader(), None)?;
-        commit.publish(
+        commit.publish_caused(
             Some(instance),
             InstanceChange::Created(InstanceCreation::Modpack),
+            Some(cause),
         );
         Ok(path)
     }
@@ -198,21 +202,6 @@ impl InstallRequest {
     ) -> Result<PathBuf, String> {
         let staged = NativeStage::new(&self.data, root, name)?;
         self.install_stage(staged, report)
-    }
-
-    fn prepare_stage(
-        self,
-        staged: &NativeStage,
-        report: impl FnMut(Progress),
-    ) -> Result<String, String> {
-        let lock = staged.lock(&self.data)?;
-        let target = staged.worker_target();
-        self.run(
-            InstallPurpose::GamePreparation,
-            report,
-            |command| Ok(command.with_minecraft(target, lock)),
-            |installed, _| installed,
-        )
     }
 
     fn install_stage(

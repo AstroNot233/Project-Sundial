@@ -149,7 +149,7 @@ fn register_minecraft(
     parent: &Path,
     lifecycle: &DesktopLifecycle,
 ) -> (axlauncher_state::MinecraftRoot, axlauncher_storage::GameDir) {
-    use crate::desktop::settings::{SettingsRequest, bootstrap::load_startup_with_events};
+    use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};
     use axlauncher_storage::{GameDir, GameLayout};
 
     let directory = parent.join("minecraft");

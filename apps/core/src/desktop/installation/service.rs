@@ -25,9 +25,11 @@ use super::{
 };
 
 pub use super::downloads::InstallPurpose;
+pub use axlauncher_worker::Cancellation as InstallCancellation;
 
 mod minecraft;
 mod observe;
+mod preparation;
 mod stages;
 
 use super::downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskOwner, TaskStages};
@@ -37,6 +39,7 @@ use stages::InstallStages;
 pub use minecraft::{MinecraftPackSource, StagedMinecraftPack};
 use observe::Observation;
 pub use observe::{InstallEvent, InstallOutcome, InstallRetry, InstallState, InstallTerminal};
+pub(in crate::desktop) use preparation::{Preparation, prepare_shared};
 
 /// What a profile asks to install, independent of the version ID produced by a loader.
 pub struct InstallTarget(worker::Target, Option<String>);
@@ -250,6 +253,11 @@ impl InstallRequest {
         let tracking = InstallStages::new(stages.clone());
         let installed =
             self.run_worker(configure, &stages, &tracking, &mut observation, &mut report);
+        let installed = if stages.cancellation().is_cancelled() || observation.was_cancelled() {
+            Err("Installation cancelled.".into())
+        } else {
+            installed
+        };
         match &installed {
             Ok(_) => tracking.done(),
             Err(_) if !stages.cancellation().is_cancelled() => tracking.fail(),

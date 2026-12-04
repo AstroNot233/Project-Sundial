@@ -229,6 +229,7 @@ pub enum Reply {
     Stats(TransferStats),
     Progress(u64),
     NotFound,
+    Cancelled,
 }
 
 #[cfg(test)]

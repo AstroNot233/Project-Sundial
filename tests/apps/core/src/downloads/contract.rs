@@ -79,7 +79,7 @@ async fn a_pending_import_can_resume_with_the_same_task_after_skipping_files() {
     let stages = owner.stages();
     let manual = stages.stage(StageKind::ManualFiles);
     manual.start();
-    owner.needs_action(NeedsAction::ManualFiles { count: 2 });
+    assert!(owner.needs_action(NeedsAction::ManualFiles { count: 2 }));
     assert_eq!(
         center.snapshot().1[0].state(),
         TaskState::NeedsAction(NeedsAction::ManualFiles { count: 2 })

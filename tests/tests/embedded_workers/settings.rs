@@ -1,5 +1,6 @@
 use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::desktop::{
+    bootstrap::load_startup_with_events,
     events::{DesktopEvents, DesktopLifecycle},
     instance_settings::{self, EditCancellation, EditError, InstanceTarget},
     java,
@@ -15,6 +16,9 @@ use axlauncher_worker::instance_settings::{
 };
 
 use super::*;
+
+#[path = "settings/global_heap.rs"]
+mod global_heap;
 
 fn allocation(mib: u32) -> MemoryAllocation {
     MemoryAllocation::Manual(MaximumHeap::new(mib).unwrap())
@@ -54,7 +58,14 @@ fn packaged_settings_edits_preserve_scope_and_do_not_affect_launch() {
     settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
         &fixture, &instance, &events,
     );
-    settings_edits_keep_inheritance_explicit_and_rename_in_place(&fixture, &instance, &events);
+    let (_, client) = load_startup_with_events(fixture.data.clone(), &events);
+    let client = client.unwrap();
+    global_heap::assert_shared_settings_lane(&fixture, &client);
+    global_heap::assert_no_op_and_rejections_leave_the_document_unchanged(&fixture, &client);
+    fixture.wait_for_cleanup();
+    settings_edits_keep_inheritance_explicit_and_rename_in_place(
+        &fixture, &instance, &events, &client,
+    );
     rename_with_folder(&fixture, &events);
     Images::begin_shutdown().reap();
 }
@@ -85,6 +96,7 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
     fixture: &Fixture,
     instance: &InstanceTarget,
     events: &DesktopEvents,
+    client: &SettingsClient,
 ) {
     let marker = Document::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
@@ -102,16 +114,9 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
             allocation(2048),
         ),
     ] {
-        assert_eq!(
-            instance_settings::set_global_heap(
-                &fixture.data,
-                baseline,
-                choice,
-                &EditCancellation::default(),
-            )
-            .unwrap(),
-            expected
-        );
+        let (pending, _) = client.submit_global_heap(baseline, choice);
+        let saved = run(pending).unwrap().unwrap();
+        assert_eq!(saved.payload().snapshot().memory(), expected);
         assert_eq!(fs::read(&marker).unwrap(), original);
     }
     assert_eq!(
@@ -126,13 +131,8 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
         &EditCancellation::default(),
     )
     .unwrap();
-    instance_settings::set_global_heap(
-        &fixture.data,
-        allocation(2048),
-        GlobalHeap::ManualMib(4096),
-        &EditCancellation::default(),
-    )
-    .unwrap();
+    let (pending, _) = client.submit_global_heap(allocation(2048), GlobalHeap::ManualMib(4096));
+    run(pending).unwrap().unwrap();
     assert_eq!(instance_memory(&fixture.data), MaximumHeap::new(2048));
     reset_and_rename(fixture, instance.directory(), events);
     fixture.wait_for_cleanup();

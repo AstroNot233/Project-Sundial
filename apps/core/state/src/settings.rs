@@ -17,10 +17,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_domain::memory::MemoryAllocation;
 use axlauncher_storage::{Document, ManagedFile, write_atomic};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::document::Schema;
 
@@ -100,14 +99,31 @@ pub fn load_settings(root: &Path) -> Result<LoadedSettings, SettingsError> {
             },
         });
     }
-    let document = match serde_json::from_slice::<SettingsDocument>(&bytes) {
+    let document = match serde_json::from_slice::<RawSettings>(&bytes)
+        .and_then(|mut document| read_settings_data(&mut document.data))
+    {
         Ok(document) => document,
         Err(_) => return quarantine(path, ManagedFile::SettingsQuarantine.path(root)),
     };
     Ok(LoadedSettings {
-        data: document.data,
+        data: document,
         origin: SettingsOrigin::Stored,
     })
+}
+
+#[derive(Deserialize, Serialize)]
+struct RawSettings {
+    schema_version: u32,
+    data: Map<String, Value>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+fn read_settings_data(raw: &mut Map<String, Value>) -> serde_json::Result<SettingsData> {
+    if let Some(previous) = raw.remove("max_concurrent_downloads") {
+        raw.entry("download_connections").or_insert(previous);
+    }
+    serde_json::from_value(Value::Object(raw.clone()))
 }
 
 fn quarantine(path: PathBuf, invalid: PathBuf) -> Result<LoadedSettings, SettingsError> {
@@ -122,66 +138,6 @@ fn quarantine(path: PathBuf, invalid: PathBuf) -> Result<LoadedSettings, Setting
         data,
         origin: SettingsOrigin::Quarantined { path: invalid },
     })
-}
-
-/// A memory edit preserves the latest unrelated settings and envelope fields.
-pub fn set_memory_if_current(
-    root: &Path,
-    expected: MemoryAllocation,
-    memory: MemoryAllocation,
-    begin_commit: impl FnOnce() -> bool,
-) -> Result<SettingsData, SettingsError> {
-    let _guard = lock_settings(root)?;
-    let path = Document::Settings.path(root);
-    let (mut data, mut document) = editable_settings(&path)?;
-    if !data.replace_memory_if_current(expected, memory) {
-        return Err(SettingsError::ChangedMemory);
-    }
-    document["data"]["memory"] = serde_json::to_value(memory).expect("memory serializes");
-    if !begin_commit() {
-        return Err(SettingsError::Cancelled);
-    }
-    write_document(&path, &document)?;
-    Ok(data)
-}
-
-fn editable_settings(path: &Path) -> Result<(SettingsData, Value), SettingsError> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let data = SettingsData::default();
-            let document = SettingsDocument {
-                schema_version: SETTINGS_SCHEMA_VERSION,
-                data: data.clone(),
-            };
-            return Ok((
-                data,
-                serde_json::to_value(document).expect("settings serialize"),
-            ));
-        }
-        Err(source) => {
-            return Err(SettingsError::Read {
-                path: path.to_owned(),
-                source,
-            });
-        }
-    };
-    let unreadable = || SettingsError::RefusedUnreadable {
-        path: path.to_owned(),
-    };
-    let schema: Schema = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    if schema.schema_version != SETTINGS_SCHEMA_VERSION {
-        return Err(SettingsError::RefusedSchema {
-            path: path.to_owned(),
-            found: schema.schema_version,
-        });
-    }
-    let parsed: SettingsDocument = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    let document: Value = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    if !document.get("data").is_some_and(Value::is_object) {
-        return Err(unreadable());
-    }
-    Ok((parsed.data, document))
 }
 
 fn write_settings(path: &Path, data: &SettingsData) -> Result<(), SettingsError> {

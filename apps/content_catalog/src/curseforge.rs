@@ -249,8 +249,11 @@ impl<N: AuthNetwork> Catalog<N> {
             return Err(CatalogError::InvalidRequest);
         }
         let url = endpoint(path);
-        let batches: Vec<Vec<T>> = stream::iter(ids.chunks(limit))
+        let requests: Vec<_> = ids
+            .chunks(limit)
             .map(|chunk| self.batch_chunk(&url, field, chunk))
+            .collect();
+        let batches: Vec<Vec<T>> = stream::iter(requests)
             .buffered(BATCH_CONCURRENCY)
             .try_collect()
             .await?;

@@ -109,19 +109,27 @@ fn create_profiles(instances: &DesktopInstances) -> (PathBuf, Profile) {
     let game = Game::new("1.21.11");
     assert!(instances.create(" ", game.clone()).is_err());
     let first = instances.create("First", game.clone()).unwrap();
-    let staged = instances.stage().unwrap();
+    let staged = StagedProfile::new(instances.data.path(DataPath::Profiles)).unwrap();
     let folder = ProfileFolderName::new("imported").unwrap();
-    let second = staged
-        .publish_named(
+    let second = instances
+        .publish_staged(
+            &staged,
             Profile::new("Imported", Some(game.clone())),
             "1.21.11",
             &folder,
+            None,
         )
         .unwrap();
-    let failed = instances.stage().unwrap();
+    let failed = StagedProfile::new(instances.data.path(DataPath::Profiles)).unwrap();
     assert!(
-        failed
-            .publish_named(Profile::new("Conflict", Some(game)), "1.21.11", &folder)
+        instances
+            .publish_staged(
+                &failed,
+                Profile::new("Conflict", Some(game)),
+                "1.21.11",
+                &folder,
+                None
+            )
             .is_err()
     );
     (first, profile::read(&second).unwrap().unwrap())

@@ -133,6 +133,51 @@ All desktop event schemas advance for the header change. Existing progress
 observations carry no committed settings or profile version. The content
 index still uses its own revision to reject late refresh samples.
 
+## PR3: modpack attempts
+
+Desktop bootstrap injects `ModpackClient`. Archive inspection uses the
+backend scheduler's read-only query path and parses the selected archive off
+the event executor. The install and resume commands share one handler and
+finalizer. Each attempt uses a fresh installation scope for progress, a
+cancellation signal and a reliable System-scope terminal reservation made
+before admission. The Java panel uses that terminal to refresh provisioned
+runtimes without starting a second install event chain.
+
+The handler plans with Core's CurseForge catalog capability and prepares a
+private staged instance. It routes shared game preparation through the
+existing worker adapter. Pack and game progress combine into latest-value
+samples and flow through the pipeline. The finalizer arbitrates cancellation
+before entering promotion. It reserves instance change capacity and publishes
+the workspace profile or native Minecraft version under the existing per-root
+commit guard with the next state version. Progress and terminals are
+correlated to the attempt and carry no profile-root version. Replies settle
+after reliable terminal delivery. The
+scheduler limits one attempt to 24 hours; ordinary acquisition errors remain
+resumable.
+
+A manual file or retriable preparation failure can suspend an attempt. Core
+holds the staged data and returns an opaque resume token and private prompts.
+Resuming consumes the token and uses a fresh attempt, reusing the staged
+files and any completed game preparation. Releasing the token releases the
+private staging. The frontend holds the cancellation capability, scoped
+progress subscription and read-only results.
+
+## PR4: global heap edits
+
+The settings handler validates the requested heap through the embedded settings
+worker. The request contains only the heap choice; the expected current value
+stays in Core. The settings handler deadline includes cold worker startup and
+the validation reply. The finalizer compares the expected heap against the
+latest document under the same writer lock used by ordinary settings commands.
+Both commands share the per-root scheduler lane and committed version sequence.
+Cancelling before finalization leaves the document unchanged. After
+finalization starts, the reliable terminal determines the outcome.
+
+The heap editor applies committed snapshots through the ordinary settings reply
+projection. The editor's scope guards its feedback, while the settings scope
+and version guard the snapshot. Per-instance overrides retain their own edit
+path and are not rewritten.
+
 ## Known gaps
 
 - The main-thread `load_at` reads in `panel/mod.rs` and
