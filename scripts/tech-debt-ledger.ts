@@ -34,10 +34,6 @@ const AGGREGATES: Readonly<Record<string, string>> = {
   prod_panic: "panic_family_total",
   prod_todo: "panic_family_total",
   prod_unimplemented: "panic_family_total",
-  files_over_500: "files_at_or_above_400",
-  files_at_or_above_480: "files_at_or_above_400",
-  files_at_or_above_450: "files_at_or_above_400",
-  duplicate_extra_versions: "duplicate_crate_names",
   policy_test_count: "rust_test_count",
   frontend_test_count: "rust_test_count",
   ui_component_test_count: "rust_test_count",
@@ -184,7 +180,7 @@ function week(row: Table, key: string): string {
 
 const GITHUB_LOGIN = /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/i;
 const ISSUE = /^[A-Z][A-Z\d]*-[1-9]\d*$/;
-const EVIDENCE = /^[^:\\\p{Cc}]+:[1-9]\d*$/u;
+const EVIDENCE = /^(?:base:)?[^:\\\p{Cc}]+:[1-9]\d*$/u;
 const ENTRY_FIELDS = ["id", "kind", "metric", "opened_week", "author", "issue", "severity", "effort", "status"];
 const CLOSURE_FIELDS = ["before", "after", "closed_week", "settles_week", "verified_by", "evidence"];
 
@@ -257,6 +253,10 @@ function parseExemption(row: Table): Exemption {
     : exemption;
 }
 
+export function exemptionKey({ pr, week }: Exemption): string {
+  return `${String(pr)}@${week}`;
+}
+
 function distinct<T>(values: readonly T[], key: (value: T) => string | number): readonly T[] {
   const seen = new Set<string | number>();
   for (const value of values) {
@@ -279,7 +279,7 @@ export function parseLedger(text: string): Ledger {
     startWeek: week(root, "enforcement_start_week"),
     entries: distinct(rows(root, "entry").map(parseEntry), ({ id }) => id),
     pauses: distinct(rows(root, "pause").map(parsePause), ({ week: pausedWeek }) => pausedWeek),
-    exemptions: distinct(rows(root, "exemption").map(parseExemption), ({ pr }) => pr),
+    exemptions: distinct(rows(root, "exemption").map(parseExemption), exemptionKey),
   };
 }
 

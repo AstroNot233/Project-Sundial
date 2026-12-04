@@ -6,6 +6,7 @@ export interface Offender {
   readonly path: string;
   readonly line?: number;
   readonly detail?: string;
+  readonly subject?: string;
 }
 
 /// The measured value of one ratchet metric.

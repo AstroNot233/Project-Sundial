@@ -4,7 +4,7 @@
 import ts from "typescript";
 import type { Offender } from "./ratchet-types.ts";
 
-export const NODE_TEST_FILE = /^scripts\/[^/]+\.test\.ts$/;
+export const NODE_TEST_FILE = /^(?:tests\/)?scripts\/[^/]+\.test\.ts$/;
 const TEST_FUNCTIONS = new Set(["test", "it", "default"]);
 const TEST_MODIFIERS = new Set(["only", "skip", "todo"]);
 
