@@ -151,8 +151,7 @@ impl RootView {
         if !same_data {
             self.bind_account_events(cx);
         }
-        self.modpack
-            .update(cx, |view, cx| view.set_enabled(self.paths.is_some(), cx));
+        self.sync_modpack_root(same_data && same_instances, cx);
         let language = loaded
             .settings
             .as_ref()

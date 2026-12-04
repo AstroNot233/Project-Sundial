@@ -21,7 +21,6 @@ pub enum InstallPurpose {
     Profile,
     NewInstance,
     Repair,
-    GamePreparation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

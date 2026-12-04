@@ -20,6 +20,7 @@ use crate::modpacks::destination::Destination;
 
 mod destination;
 mod minecraft;
+mod modpack_import;
 mod view;
 
 const AUTOMATIC: &str = "";

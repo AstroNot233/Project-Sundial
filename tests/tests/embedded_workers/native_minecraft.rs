@@ -5,14 +5,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::{
+    bootstrap::load_startup_with_events,
     events::{DesktopEvents, DesktopLifecycle},
     installation::{InstallRequest, InstallTarget},
     instance_model::{Instance, InstanceRoot, discover_root},
     instance_settings::{EditCancellation, InstanceTarget},
     launching::{LaunchFailure, LaunchJob, Player},
-    settings::{
-        DownloadOptions, SettingsRequest, SettingsSnapshot, bootstrap::load_startup_with_events,
-    },
+    settings::{DownloadOptions, SettingsRequest, SettingsSnapshot},
 };
 use axlauncher_install::prepare::Progress;
 use axlauncher_launch::{Session, version};

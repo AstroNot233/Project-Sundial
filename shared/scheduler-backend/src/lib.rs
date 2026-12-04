@@ -7,6 +7,7 @@
 //! its only production consumer. It never names an owner or the production
 //! event bus; the `Finalizer` callbacks supplied by core perform both.
 
+mod context;
 mod lane;
 mod limits;
 mod pipeline;
@@ -16,6 +17,7 @@ pub use axlauncher_scheduler::{
     CallbackOptions, EventEnvelope, EventId, EventMetadata, EventOrigin, EventPayload, EventScope,
     HandlerOutcome, Reply, SchedulerError,
 };
+pub use context::{Cancellation, CommandContext};
 pub use limits::Limits;
-pub use pipeline::{Command, DispatchObservation, Finalizer, Handler, Pipeline, PreparedResult};
+pub use pipeline::{Command, DispatchObservation, Finalizer, Handler, Pipeline};
 pub use scheduler::BackendScheduler;

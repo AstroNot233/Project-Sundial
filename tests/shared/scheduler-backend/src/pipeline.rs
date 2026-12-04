@@ -13,6 +13,9 @@ use axlauncher_event::{
 };
 use axlauncher_scheduler::{CallbackOptions, HandlerOutcome, Reply, SchedulerError};
 
+#[path = "pipeline/cancellation.rs"]
+mod cancellation;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Sample(u8);
 
@@ -32,6 +35,7 @@ impl From<SchedulerError> for Failure {
 }
 
 impl Command for Sample {
+    type Progress = ();
     type Prepared = u8;
     type Output = u8;
     type Error = Failure;
@@ -44,11 +48,12 @@ struct Ordered {
 }
 
 impl Handler<Sample> for Ordered {
-    fn handle(
-        &self,
-        _: &EventEnvelope<Sample>,
-        prepared: &mut Option<u8>,
-    ) -> futures::future::BoxFuture<'_, Result<HandlerOutcome, Failure>> {
+    fn handle<'work>(
+        &'work self,
+        _: &'work EventEnvelope<Sample>,
+        _: CommandContext<()>,
+        prepared: &'work mut Option<u8>,
+    ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, Failure>> {
         *prepared = Some(self.priority as u8);
         self.seen
             .lock()
@@ -66,11 +71,12 @@ impl Handler<Sample> for Ordered {
 struct Failing;
 
 impl Handler<Sample> for Failing {
-    fn handle(
-        &self,
-        _: &EventEnvelope<Sample>,
-        _: &mut Option<u8>,
-    ) -> futures::future::BoxFuture<'_, Result<HandlerOutcome, Failure>> {
+    fn handle<'work>(
+        &'work self,
+        _: &'work EventEnvelope<Sample>,
+        _: CommandContext<()>,
+        _: &'work mut Option<u8>,
+    ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, Failure>> {
         Box::pin(async { Err(Failure) })
     }
 }
@@ -78,11 +84,12 @@ impl Handler<Sample> for Failing {
 struct Slow;
 
 impl Handler<Sample> for Slow {
-    fn handle(
-        &self,
-        _: &EventEnvelope<Sample>,
-        _: &mut Option<u8>,
-    ) -> futures::future::BoxFuture<'_, Result<HandlerOutcome, Failure>> {
+    fn handle<'work>(
+        &'work self,
+        _: &'work EventEnvelope<Sample>,
+        _: CommandContext<()>,
+        _: &'work mut Option<u8>,
+    ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, Failure>> {
         Box::pin(async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             Ok(HandlerOutcome::Continue)
@@ -93,11 +100,12 @@ impl Handler<Sample> for Slow {
 struct Panics;
 
 impl Handler<Sample> for Panics {
-    fn handle(
-        &self,
-        _: &EventEnvelope<Sample>,
-        _: &mut Option<u8>,
-    ) -> futures::future::BoxFuture<'_, Result<HandlerOutcome, Failure>> {
+    fn handle<'work>(
+        &'work self,
+        _: &'work EventEnvelope<Sample>,
+        _: CommandContext<()>,
+        _: &'work mut Option<u8>,
+    ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, Failure>> {
         Box::pin(async { panic!("handler panic") })
     }
 }
@@ -121,16 +129,22 @@ struct Recording {
     committed: Mutex<usize>,
     published: Mutex<usize>,
     observed: Mutex<usize>,
+    commit_gate: Option<(tokio::sync::Notify, tokio::sync::Notify)>,
 }
 
 impl Recording {
     fn new() -> Arc<Self> {
+        Self::with_gate(None)
+    }
+
+    fn with_gate(commit_gate: Option<(tokio::sync::Notify, tokio::sync::Notify)>) -> Arc<Self> {
         Arc::new(Self {
             bus: EventBus::new(BusConfig::default()).unwrap(),
             reserved: Mutex::new(0),
             committed: Mutex::new(0),
             published: Mutex::new(0),
             observed: Mutex::new(0),
+            commit_gate,
         })
     }
 
@@ -138,6 +152,14 @@ impl Recording {
         *counter
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn wait_before_commit(&self, prepared: u8) -> Result<u8, Failure> {
+        if let Some((started, release)) = &self.commit_gate {
+            started.notify_one();
+            release.notified().await;
+        }
+        Ok(prepared)
     }
 }
 
@@ -167,7 +189,7 @@ impl Finalizer<Sample> for Arc<Recording> {
             .committed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
-        Box::pin(async move { Ok(prepared) })
+        Box::pin(self.wait_before_commit(prepared))
     }
 
     fn publish(

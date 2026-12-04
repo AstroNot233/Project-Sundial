@@ -5,78 +5,48 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::io::{self, Seek};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_modpack::{Download, InstallPlan};
-use axlauncher_network::verify_reader;
-use axlauncher_state::{
-    MinecraftRoot,
-    profile::{Game, Profile, ProfileFolderName},
-};
-use axlauncher_storage::{AtomicFile, DataDir, open_for_read};
+use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
+use axlauncher_state::MinecraftRoot;
+use axlauncher_state::profile::{Game, Profile, ProfileFolderName};
+use axlauncher_storage::{AtomicFile, DataDir};
 use futures::{StreamExt, stream};
 
-use super::{Cancellation, ManualFilePrompt, ModpackPackState};
+use super::{ManualFilePrompt, ModpackPackState, blocking};
 use crate::desktop::{
     downloads,
-    events::DesktopEvents,
     installation::{MinecraftPackSource, StagedMinecraftPack},
-    instances::{DesktopInstances, StagedInstance},
+    instances::DesktopInstances,
 };
+
+mod manual;
+mod staging;
+use manual::{offer_manual, supply_manual_files};
+use staging::Staging;
 
 pub(super) struct StagedPack {
     plan: InstallPlan,
     downloads: downloads::Downloads,
-    staging: PackStage,
+    staging: Staging,
     remaining: Vec<usize>,
     manual: Vec<ManualFilePrompt>,
     ready: bool,
-}
-
-enum PackStage {
-    Profile(StagedInstance),
-    /// Shared with the thread that prepares Minecraft while pack files download.
-    Minecraft(Arc<StagedMinecraftPack>),
-}
-
-impl PackStage {
-    fn directory(&self) -> &Path {
-        match self {
-            Self::Profile(stage) => stage.directory(),
-            Self::Minecraft(stage) => stage.directory(),
-        }
-    }
-
-    fn check_path(&self, relative: &str) -> io::Result<()> {
-        match self {
-            Self::Profile(_) => Ok(()),
-            Self::Minecraft(stage) => stage.check_pack_path(relative),
-        }
-    }
 }
 
 impl StagedPack {
     pub(super) fn new(
         plan: InstallPlan,
         data: &DataDir,
-        events: &DesktopEvents,
-        minecraft: Option<(&MinecraftRoot, &str, MinecraftPackSource)>,
+        minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
     ) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
         let downloads = downloads::for_pack(data.clone(), plan.download_origins());
-        let staging = match minecraft {
-            Some((root, name, source)) => PackStage::Minecraft(Arc::new(StagedMinecraftPack::new(
-                data, root, name, source,
-            )?)),
-            None => PackStage::Profile(
-                DesktopInstances::new(data.clone(), events)
-                    .stage()
-                    .map_err(|error| error.to_string())?,
-            ),
-        };
+        let staging = Staging::new(data, minecraft)?;
         for file in plan.downloads() {
             staging
                 .check_path(file.path())
@@ -100,62 +70,110 @@ impl StagedPack {
         self.manual.clone()
     }
 
-    pub(super) fn prepare(
-        &mut self,
-        local: &BTreeMap<String, PathBuf>,
+    pub(super) async fn prepare(
+        mut self,
+        local: BTreeMap<String, PathBuf>,
         concurrency: usize,
-        cancellation: &Cancellation,
-        report: &impl Fn(ModpackPackState),
-    ) -> Result<(), String> {
-        let result = self.prepare_files(local, concurrency, cancellation, report);
-        if result.is_err() && !cancellation.is_cancelled() {
-            report(ModpackPackState::Failed);
+        cancellation: Cancellation,
+        report: impl Fn(ModpackPackState) + Clone + Send + Sync + 'static,
+    ) -> Result<(Self, Option<String>), SchedulerError> {
+        self = self.supply(local, &report).await?;
+        if cancellation.is_cancelled() {
+            return Err(SchedulerError::Cancelled);
         }
-        result
+        let (pack, error) = if self.remaining.is_empty() {
+            (self, None)
+        } else {
+            let signal = cancellation.clone();
+            let report = report.clone();
+            self.acquire_downloads(concurrency, signal, report).await?
+        };
+        if cancellation.is_cancelled() {
+            return Err(SchedulerError::Cancelled);
+        }
+        if error.is_some() {
+            report(ModpackPackState::Failed);
+            return Ok((pack, error));
+        }
+        if !pack.manual.is_empty() {
+            report(ModpackPackState::ManualFiles);
+            return Ok((pack, None));
+        }
+        pack.prepare_bundled(&report).await
     }
 
-    fn prepare_files(
-        &mut self,
-        local: &BTreeMap<String, PathBuf>,
-        concurrency: usize,
-        cancellation: &Cancellation,
-        report: &impl Fn(ModpackPackState),
-    ) -> Result<(), String> {
-        if !self.manual.is_empty() {
-            report(ModpackPackState::Supplying);
+    async fn supply(
+        mut self,
+        local: BTreeMap<String, PathBuf>,
+        report: &(impl Fn(ModpackPackState) + Sync),
+    ) -> Result<Self, SchedulerError> {
+        if self.manual.is_empty() {
+            return Ok(self);
+        }
+        report(ModpackPackState::Supplying);
+        blocking(move || {
             self.manual = supply_manual_files(
                 std::mem::take(&mut self.manual),
                 &self.plan,
                 self.staging.directory(),
-                local,
+                &local,
             );
-        }
-        if !self.remaining.is_empty() {
+            self
+        })
+        .await
+    }
+
+    async fn acquire_downloads(
+        mut self,
+        concurrency: usize,
+        cancellation: Cancellation,
+        report: impl Fn(ModpackPackState) + Send + 'static,
+    ) -> Result<(Self, Option<String>), SchedulerError> {
+        let transfers = TransferScope(Cancellation::default());
+        let signal = transfers.0.clone();
+        let run = move || {
             let downloads = self.downloads.clone();
             let _lease = downloads.hold();
-            super::super::on_worker(download_remaining(
-                self,
-                &downloads,
-                concurrency,
-                cancellation,
-                report,
-            ))
-            .map_err(|error| error.to_string())??;
+            let transfers =
+                download_remaining(&mut self, &downloads, concurrency, &signal, &report);
+            let error = crate::desktop::on_worker(transfers)
+                .map_err(|error| error.to_string())
+                .and_then(|result| result)
+                .err();
+            (self, error)
+        };
+        let work = blocking(run);
+        tokio::pin!(work);
+        tokio::select! {
+            result = &mut work => result,
+            () = cancellation.cancelled() => {
+                transfers.0.cancel();
+                work.await
+            }
         }
-        if cancellation.is_cancelled() {
-            return Err("Modpack installation cancelled.".to_owned());
+    }
+
+    async fn prepare_bundled(
+        mut self,
+        report: &(impl Fn(ModpackPackState) + Sync),
+    ) -> Result<(Self, Option<String>), SchedulerError> {
+        if self.ready {
+            report(ModpackPackState::Ready);
+            return Ok((self, None));
         }
-        if !self.manual.is_empty() {
-            report(ModpackPackState::ManualFiles);
-            return Ok(());
-        }
-        if !self.ready {
-            report(ModpackPackState::Copying);
-            self.write_bundled()?;
-            self.ready = true;
-        }
-        report(ModpackPackState::Ready);
-        Ok(())
+        report(ModpackPackState::Copying);
+        let write = move || {
+            let result = self.write_bundled();
+            self.ready = result.is_ok();
+            (self, result.err())
+        };
+        let (pack, error) = blocking(write).await?;
+        report(if error.is_some() {
+            ModpackPackState::Failed
+        } else {
+            ModpackPackState::Ready
+        });
+        Ok((pack, error))
     }
 
     fn write_bundled(&self) -> Result<(), String> {
@@ -175,18 +193,11 @@ impl StagedPack {
     }
 
     pub(super) fn minecraft_stage(&self) -> Option<Arc<StagedMinecraftPack>> {
-        match &self.staging {
-            PackStage::Minecraft(stage) => Some(Arc::clone(stage)),
-            PackStage::Profile(_) => None,
-        }
+        self.staging.minecraft()
     }
 
     pub(super) fn into_minecraft(self) -> Result<StagedMinecraftPack, String> {
-        let PackStage::Minecraft(stage) = self.staging else {
-            return Err("Expected a Minecraft pack stage.".into());
-        };
-        Arc::into_inner(stage)
-            .ok_or_else(|| "Minecraft preparation is still using the pack stage.".to_owned())
+        self.staging.into_minecraft()
     }
 
     #[cfg(test)]
@@ -196,17 +207,25 @@ impl StagedPack {
 
     pub(super) fn publish(
         &self,
+        instances: &DesktopInstances,
         game: &Game,
         version: &str,
         folder: &ProfileFolderName,
+        cause: &axlauncher_event::EventMetadata,
     ) -> Result<PathBuf, String> {
         let profile = Profile::new(self.plan.name(), Some(game.clone()));
-        let PackStage::Profile(stage) = &self.staging else {
-            return Err("Expected an Axolotl workspace stage.".into());
-        };
-        stage
-            .publish_named(profile, version, folder)
+        let stage = self.staging.profile()?;
+        instances
+            .publish_staged(stage, profile, version, folder, Some(cause))
             .map_err(|error| error.to_string())
+    }
+}
+
+struct TransferScope(Cancellation);
+
+impl Drop for TransferScope {
+    fn drop(&mut self) {
+        self.0.cancel();
     }
 }
 
@@ -290,64 +309,6 @@ async fn acquire(
     }
 }
 
-fn supply_manual_files(
-    files: Vec<ManualFilePrompt>,
-    plan: &InstallPlan,
-    directory: &Path,
-    local: &BTreeMap<String, PathBuf>,
-) -> Vec<ManualFilePrompt> {
-    files
-        .into_iter()
-        .filter_map(|file| supply_file(file, plan, directory, local))
-        .collect()
-}
-
-fn supply_file(
-    file: ManualFilePrompt,
-    plan: &InstallPlan,
-    directory: &Path,
-    local: &BTreeMap<String, PathBuf>,
-) -> Option<ManualFilePrompt> {
-    let Some(source) = local.get(file.path()) else {
-        return Some(file);
-    };
-    let Some(download) = plan
-        .downloads()
-        .iter()
-        .find(|download| download.path() == file.path())
-    else {
-        return Some(ManualFilePrompt {
-            reason: Some("The selected file is not part of this modpack plan.".to_owned()),
-            ..file
-        });
-    };
-    match copy_verified(source, &directory.join(file.path()), download) {
-        Ok(()) => None,
-        Err(error) => Some(ManualFilePrompt {
-            reason: Some(error.to_string()),
-            ..file
-        }),
-    }
-}
-
-fn offer_manual(
-    file: &Download,
-    reason: Option<String>,
-) -> Result<Option<ManualFilePrompt>, String> {
-    let Some(url) = file.manual_url() else {
-        return Err(format!(
-            "{}: {}",
-            file.path(),
-            reason.as_deref().unwrap_or("no download source")
-        ));
-    };
-    Ok(Some(ManualFilePrompt {
-        path: file.path().into(),
-        url: url.into(),
-        reason,
-    }))
-}
-
 async fn download(
     downloader: &impl FileDownloader,
     destination: &Path,
@@ -366,27 +327,6 @@ async fn download(
         .download(job, file.extra_digest())
         .await
         .map_err(|error| error.to_string())
-}
-
-fn copy_verified(source: &Path, destination: &Path, download: &Download) -> io::Result<()> {
-    let mut source = open_for_read(source)?;
-    if !source.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "select a regular file",
-        ));
-    }
-    let mut staged = AtomicFile::new(destination)?;
-    io::copy(&mut source, staged.file())?;
-    let file = staged.rewind()?;
-    if let Some(expected) = download.sha1()
-        && !verify_reader(&mut *file, expected)?
-    {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "SHA-1 mismatch"));
-    }
-    file.rewind()?;
-    download.verify(file)?;
-    staged.commit(destination)
 }
 
 #[cfg(test)]

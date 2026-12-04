@@ -36,7 +36,7 @@ pub struct SettingsClient {
 }
 
 impl SettingsClient {
-    pub(super) fn new(data: DataDir, events: &DesktopEvents) -> Self {
+    pub(in crate::desktop) fn new(data: DataDir, events: &DesktopEvents) -> Self {
         let root = events.root_events(data.path(DataPath::Root));
         let scope = root.scope().event_scope();
         let finalizer = SettingsFinalizer {

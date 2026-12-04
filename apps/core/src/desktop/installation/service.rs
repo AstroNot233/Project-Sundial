@@ -26,6 +26,7 @@ use super::{
 
 mod minecraft;
 mod observe;
+mod preparation;
 
 pub use axlauncher_worker::Cancellation as InstallCancellation;
 pub use minecraft::{MinecraftPackSource, StagedMinecraftPack};
@@ -33,6 +34,7 @@ use observe::Observation;
 pub use observe::{
     InstallEvent, InstallOutcome, InstallPurpose, InstallRetry, InstallState, InstallTerminal,
 };
+pub(in crate::desktop) use preparation::prepare_shared;
 
 /// What a profile asks to install, independent of the version ID produced by a loader.
 pub struct InstallTarget(worker::Target, Option<String>);
@@ -177,16 +179,6 @@ impl InstallRequest {
             |_| {},
             Ok,
             |installed| finish_profile(directory, is_loader, installed),
-        )
-    }
-
-    /// Prepares a shared game version for a staged modpack before it can publish.
-    pub fn prepare(self, report: impl FnMut(Progress)) -> Result<String, String> {
-        self.run(
-            InstallPurpose::GamePreparation,
-            report,
-            Ok,
-            std::convert::identity,
         )
     }
 

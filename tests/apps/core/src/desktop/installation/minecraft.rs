@@ -8,7 +8,18 @@ use axlauncher_storage::VersionPath;
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
 use crate::desktop::instance_model::{InstanceRoot, discover_root};
-use crate::desktop::settings::{SettingsRequest, bootstrap::load_startup_with_events};
+use crate::desktop::modpacks::ModpackProgressEvent;
+use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};
+use axlauncher_event::{EventEnvelope, EventOrigin, EventScope};
+
+fn cause() -> axlauncher_event::EventMetadata {
+    *EventEnvelope::new(
+        EventScope::System,
+        EventOrigin::User,
+        ModpackProgressEvent::default(),
+    )
+    .metadata()
+}
 
 #[test]
 fn native_pack_publishes_overrides_and_game_files_together_or_drops_the_stage() {
@@ -34,7 +45,7 @@ fn native_pack_publishes_overrides_and_game_files_together_or_drops_the_stage() 
         assert!(pack.check_pack_path("config/game.toml").is_ok());
         let stage = pack.target.stage.staging().to_owned();
         let tree = pack.target.tree.clone();
-        let result = pack.publish(&data, &lifecycle.events(), &vanilla());
+        let result = pack.publish(&data, &lifecycle.events(), &vanilla(), &cause());
         if valid {
             assert_published(&data, &registered, &tree, name, result.unwrap());
         } else {
@@ -55,7 +66,7 @@ fn native_pack_publication_takes_the_root_install_lock_again() {
     let tree = pack.target.tree.clone();
     let held = tree.lock(GameAccess::Install).unwrap();
     assert!(
-        pack.publish(&data, &lifecycle.events(), &vanilla())
+        pack.publish(&data, &lifecycle.events(), &vanilla(), &cause())
             .is_err()
     );
     drop(held);

@@ -8,12 +8,12 @@ use std::io;
 use axlauncher_observability::ShutdownReport;
 use axlauncher_storage::{DataDir, DataPath, Directory};
 
-use super::super::events::{
+use super::events::{
     DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
 };
-use super::super::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
-use super::SettingsClient;
-use super::configuration::{SettingsOriginView, SettingsSnapshot, load};
+use super::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
+use super::modpacks::ModpackClient;
+use super::settings::{SettingsClient, SettingsOriginView, SettingsSnapshot};
 
 /// The resolved launcher data directory passed through the bootstrap boundary.
 pub type DataDirectory = DataDir;
@@ -31,6 +31,7 @@ pub struct StartupSnapshot {
     pub instances: Vec<(InstanceRoot, InstanceDiscovery)>,
     pub events: DesktopEvents,
     pub settings: Option<SettingsClient>,
+    pub modpacks: ModpackClient,
 }
 
 /// The launcher data directory selected by the environment.
@@ -83,7 +84,7 @@ fn finish_logging(report: Option<ShutdownReport>, require_sink: bool) -> bool {
 
 /// Reads settings for a selected data root without observing lifecycle stages.
 fn load_startup(mut paths: DataDir) -> StartupState {
-    let (settings, mut notice) = match load(&paths) {
+    let (settings, mut notice) = match SettingsClient::load(&paths) {
         Ok(loaded) => (Some(loaded), None),
         Err(error) => (None, Some(error.to_string())),
     };
@@ -117,6 +118,11 @@ pub fn load_startup_with_events(
         .clone()
         .map(|paths| SettingsClient::new(paths, events));
     (state, client)
+}
+
+/// Binds the modpack command surface to the desktop event context.
+pub fn modpack_client(events: &DesktopEvents) -> ModpackClient {
+    ModpackClient::new(events)
 }
 
 /// Starts the desktop event lifecycle and observes the startup stages.
@@ -174,11 +180,13 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
         .paths
         .clone()
         .map(|paths| SettingsClient::new(paths, &events));
+    let modpacks = modpack_client(&events);
     StartupSnapshot {
         state,
         instances,
         events,
         settings,
+        modpacks,
     }
 }
 
@@ -199,5 +207,5 @@ fn settings_status(origin: Option<&SettingsOriginView>, has_notice: bool) -> Sta
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/src/desktop/settings/bootstrap.rs"]
+#[path = "../../../tests/apps/core/src/bootstrap.rs"]
 mod tests;

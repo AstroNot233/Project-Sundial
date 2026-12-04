@@ -37,7 +37,7 @@ const CONTENT_DEBUG: &str =
 const CONTENT_ACTIONS: &str =
     include_str!("../../apps/frontend/src/panel/instances/content_index/actions.rs");
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
-const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/desktop/settings/bootstrap.rs");
+const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/bootstrap.rs");
 
 #[test]
 fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {
@@ -88,8 +88,9 @@ fn panels_own_their_subscription_lifecycle() {
     assert!(!ACCOUNTS.contains("AccountCommitted"));
     assert!(ACCOUNTS_STATE.contains("account_events.subscribe("));
     assert!(!ACCOUNTS_STATE.contains("account_events.subscribe_latest("));
-    assert!(JAVA.contains("subscribe_latest"));
-    assert!(!JAVA.contains("install_events"));
+    let install_events = include_str!("../../apps/frontend/src/panel/java/install_events.rs");
+    assert!(JAVA.contains("watch_installs") && install_events.contains("subscribe_latest"));
+    assert!(!JAVA.contains("install_events:"));
     assert!(INSTANCE_CHANGES.contains("PanelSubscriptions"));
     assert!(INSTANCE_CHANGES.contains("subscribe_mapped"));
 }

@@ -18,6 +18,8 @@ use super::{
     supply_manual_files, test_zip as zip,
 };
 use crate::desktop::curseforge::DesktopCurseForge;
+use crate::desktop::instances::DesktopInstances;
+use crate::desktop::modpacks::ModpackProgressEvent;
 
 fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
     let archive = root.join("fixture.mrpack");
@@ -53,10 +55,10 @@ fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
     .unwrap()
 }
 
-#[test]
-fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
+#[tokio::test]
+async fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
     use crate::desktop::installation::MinecraftPackSource;
-    use crate::desktop::settings::{SettingsRequest, bootstrap::load_startup_with_events};
+    use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};
     use axlauncher_storage::{GameDir, GameLayout};
 
     let temp = tempfile::tempdir().unwrap();
@@ -81,15 +83,13 @@ fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
         version_id: "1".into(),
         file_name: Some("fixture.mrpack".into()),
     };
-    let mut pack = StagedPack::new(
-        plan,
-        &data,
-        &lifecycle.events(),
-        Some((root, "Fixture", source)),
-    )
-    .unwrap();
-    pack.prepare(&BTreeMap::new(), 1, &Cancellation::default(), &|_| {})
+    let pack =
+        StagedPack::new(plan, &data, Some((root.clone(), "Fixture".into(), source))).unwrap();
+    let (pack, error) = pack
+        .prepare(BTreeMap::new(), 1, Cancellation::default(), |_| {})
+        .await
         .unwrap();
+    assert!(error.is_none());
     let staged = pack.staging.directory().to_owned();
     assert_eq!(
         fs::read(staged.join("config/bundled.txt")).unwrap(),
@@ -102,7 +102,7 @@ fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
         },
     );
     assert!(!game.versions().join("Fixture").exists());
-    drop(pack);
+    std::thread::spawn(move || drop(pack)).join().unwrap();
     assert!(!staged.exists());
 }
 
@@ -144,7 +144,13 @@ fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_dire
     let data = DataDir::isolated(root.path()).unwrap();
     let instances = data.path(DataPath::Profiles);
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let pack = StagedPack::new(plan, &data, None).unwrap();
+    let desktop = DesktopInstances::new(data.clone(), &lifecycle.events());
+    let cause = axlauncher_event::EventEnvelope::new(
+        desktop.scope(),
+        axlauncher_event::EventOrigin::User,
+        ModpackProgressEvent::default(),
+    );
     let collision = instances.join("Fixture");
     fs::create_dir(&collision).unwrap();
     let folder = ProfileFolderName::new("Fixture").unwrap();
@@ -152,12 +158,17 @@ fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_dire
     fs::write(pack.staging.directory().join("prepared"), b"pack content").unwrap();
 
     assert!(folder.check_available(instances).is_err());
-    assert!(pack.publish(&game, "1.20.1", &folder).is_err());
+    assert!(
+        pack.publish(&desktop, &game, "1.20.1", &folder, cause.metadata())
+            .is_err()
+    );
     assert_eq!(fs::read_dir(&collision).unwrap().count(), 0);
     assert!(discover(instances).instances.is_empty());
 
     let folder = ProfileFolderName::new("My modpack save").unwrap();
-    let directory = pack.publish(&game, "1.20.1", &folder).unwrap();
+    let directory = pack
+        .publish(&desktop, &game, "1.20.1", &folder, cause.metadata())
+        .unwrap();
     assert_eq!(directory, instances.join("My modpack save"));
     assert_eq!(
         fs::read(directory.join("prepared")).unwrap(),
@@ -208,8 +219,7 @@ fn retry_only_requests_failed_pack_downloads() {
     let temp = tempfile::tempdir().unwrap();
     let plan = fixture(temp.path(), &[("first.jar", 3), ("second.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
-    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let mut pack = StagedPack::new(plan, &data, None).unwrap();
     let cancellation = Cancellation::default();
     let first = FileServer {
         unreachable: Some("first.jar"),
@@ -257,8 +267,7 @@ fn downloads_largest_first_and_reports_processed_bytes() {
         ],
     );
     let data = DataDir::isolated(temp.path()).unwrap();
-    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let mut pack = StagedPack::new(plan, &data, None).unwrap();
     let cancellation = Cancellation::default();
     let server = FileServer {
         unreachable: Some("medium.jar"),
@@ -306,8 +315,7 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
     let temp = tempfile::tempdir().unwrap();
     let plan = fixture(temp.path(), &[("failed.jar", 10), ("success.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
-    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let mut pack = StagedPack::new(plan, &data, None).unwrap();
     let cancellation = Cancellation::default();
     let server = FileServer {
         unreachable: Some("failed.jar"),
@@ -361,8 +369,7 @@ fn cancellation_stops_pending_pack_downloads() {
     let temp = tempfile::tempdir().unwrap();
     let plan = fixture(temp.path(), &[("blocked.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
-    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let mut pack = StagedPack::new(plan, &data, None).unwrap();
     let cancellation = Cancellation::default();
     cancellation.cancel();
     let result = futures::executor::block_on(download_remaining(

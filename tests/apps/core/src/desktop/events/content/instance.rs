@@ -9,7 +9,7 @@ use axlauncher_storage::{GameAccess, GameDir, GameLayout, VersionPath};
 
 use super::*;
 use crate::desktop::instance_model::{InstanceRoot, discover_root};
-use crate::desktop::settings::{SettingsRequest, bootstrap::load_startup_with_events};
+use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};
 
 struct Minecraft {
     _temp: tempfile::TempDir,
