@@ -18,8 +18,8 @@ use futures::{StreamExt, stream};
 use crate::desktop::downloads::{StageKind, TaskStages};
 
 use super::{
-    InstanceUpgradeMod, InstanceUpgradeModAction, VersionRef,
-    versions::{cache_verified_versions, fetch_versions},
+    InstanceUpgradeMod, InstanceUpgradeModAction, VersionRef, seed::seed_installed,
+    versions::fetch_versions,
 };
 
 pub(super) struct StagedModFile {
@@ -97,7 +97,7 @@ pub(in crate::desktop) async fn apply_upgrade_mods(
         .with_cancellation(cancel.clone());
     let _lease = modern.hold();
     apply_mod_changes(staged, mods, &versions, [&modern, &forge]).await?;
-    cache_verified_versions(
+    seed_installed(
         data,
         versions.into_values().filter_map(|version| {
             let published = version.ok()?;

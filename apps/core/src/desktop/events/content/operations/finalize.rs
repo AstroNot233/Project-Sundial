@@ -10,15 +10,17 @@ use futures::future::BoxFuture;
 
 use crate::desktop::events::{DesktopEvents, fatal_delivery, publish_reserved};
 
-use super::{
+use super::super::{
     ContentInstance, ContentOperationTerminal, ContentOutput, ContentTasks, DirectoryHold,
-    OperationError, OperationOutcome, RefreshMode,
+    OperationError, OperationOutcome, RefreshMode, round,
+};
+use super::{
+    ContentWriter,
     command::{ContentCommand, Prepared, Report},
-    operations::{ContentWriter, download_task::PendingDownload},
-    round,
+    download_task::PendingDownload,
 };
 
-pub(super) struct ContentFinalizer {
+pub(in crate::desktop::events::content) struct ContentFinalizer {
     events: DesktopEvents,
     bus: EventBus,
     tasks: Arc<ContentTasks>,
@@ -30,7 +32,7 @@ impl ContentFinalizer {
     }
 }
 
-pub(super) struct ContentSlots {
+pub(in crate::desktop::events::content) struct ContentSlots {
     terminal: Reservation,
     hold: DirectoryHold,
 }
@@ -126,7 +128,7 @@ fn commit_prepared(
     instance: &ContentInstance,
     prepared: Prepared,
 ) -> Result<(Report, OperationOutcome), OperationError> {
-    if writer.tasks.shutdown().is_cancelled() {
+    if writer.tasks.is_shutting_down() {
         return Err(OperationError::Cancelled);
     }
     let (result, owner) = match prepared {
@@ -187,5 +189,5 @@ fn settle(
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/src/desktop/events/content/finalize.rs"]
+#[path = "../../../../../../../tests/apps/core/src/desktop/events/content/operations/finalize.rs"]
 mod tests;

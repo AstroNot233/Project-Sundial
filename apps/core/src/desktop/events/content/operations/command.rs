@@ -12,19 +12,27 @@ use futures::future::BoxFuture;
 
 use crate::desktop::downloads::{DownloadCenter, DownloadTaskKind};
 
-use super::{
-    ContentInstance, ContentOperationKind, ContentOutput, ContentRemoval, ContentSelection,
-    ContentTasks, OperationError, RemovalReport, SetEnabledOutcome, SwitchOutcome, SwitchReport,
-    UpgradeReport, VersionRef,
-    adapters::on_remote,
-    operations::{
-        download_task::PendingDownload,
-        switch::stage_switch,
-        upgrade::{self, StagedItem},
-    },
-    replacement::StagedReplacement,
-    runtime,
+use super::super::{
+    ContentInstance, ContentOperationKind, ContentRemoval, ContentSelection, ContentTasks,
+    OperationError, RemovalReport, SetEnabledOutcome, SwitchOutcome, SwitchReport, UpgradeReport,
+    VersionRef, adapters::on_remote, replacement::StagedReplacement, runtime,
 };
+use super::{
+    download_task::PendingDownload,
+    switch::stage_switch,
+    upgrade::{self, StagedItem},
+};
+
+#[path = "submit.rs"]
+mod submit;
+pub use submit::ContentOperation;
+
+/// The result and inventory revision produced by a content mutation.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ContentOutput<R> {
+    pub report: R,
+    pub revision: u64,
+}
 
 pub(super) const CONTENT_HANDLER: CallbackOptions =
     CallbackOptions::new("content-mutation", 0, Duration::from_hours(24));
@@ -47,7 +55,7 @@ impl ContentRequest {
     }
 }
 
-pub(super) struct ContentCommand {
+pub(in crate::desktop::events::content) struct ContentCommand {
     pub(super) data: DataDir,
     pub(super) instance: ContentInstance,
     pub(super) request: ContentRequest,
@@ -66,14 +74,14 @@ impl Command for ContentCommand {
     type Error = OperationError;
 }
 
-pub(super) enum Prepared {
+pub(in crate::desktop::events::content) enum Prepared {
     Remove(Vec<ContentSelection>, ContentRemoval),
     SetEnabled(ContentSelection, bool),
     Switch(PendingDownload, SwitchDownload),
     Upgrade(PendingDownload, Vec<StagedItem>),
 }
 
-pub(super) enum Report {
+pub(in crate::desktop::events::content) enum Report {
     Remove(RemovalReport),
     SetEnabled(SetEnabledOutcome),
     Switch(SwitchReport),
@@ -179,10 +187,11 @@ impl Handler<ContentCommand> for ContentHandler {
         prepared: &'work mut Option<Prepared>,
     ) -> BoxFuture<'work, Result<HandlerOutcome, OperationError>> {
         Box::pin(async move {
+            let shutdown = self.tasks.shutdown();
             *prepared = Some(tokio::select! {
                 biased;
                 () = context.cancellation().cancelled() => return Err(OperationError::Cancelled),
-                () = self.tasks.shutdown().cancelled() => return Err(OperationError::Cancelled),
+                () = shutdown.cancelled() => return Err(OperationError::Cancelled),
                 result = self.prepare(command.payload(), &context) => result?,
             });
             Ok(HandlerOutcome::Continue)
@@ -207,5 +216,5 @@ impl Staged {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/src/desktop/events/content/command.rs"]
+#[path = "../../../../../../../tests/apps/core/src/desktop/events/content/operations/command.rs"]
 mod tests;

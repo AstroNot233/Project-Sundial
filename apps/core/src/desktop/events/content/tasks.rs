@@ -4,14 +4,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Condvar, Mutex, MutexGuard,
+    Arc, Mutex, MutexGuard,
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
 
 use axlauncher_event::{EventBus, EventScope, ReserveError};
 use axlauncher_storage::DataDir;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -25,16 +25,15 @@ mod access;
 mod list_reads;
 mod project_refresh;
 
-use access::DirectoryAccess;
 pub(in crate::desktop) use access::DirectoryHold;
+use access::{DirectoryAccess, RefreshSettlement};
 
 const MAX_ACTIVE_REFRESHES: usize = 2;
 const MAX_ADMITTED_REFRESHES: usize = 8;
 
 pub(in crate::desktop) struct ContentTasks {
     state: Arc<Mutex<State>>,
-    idle: Condvar,
-    refresh_settled: Notify,
+    settled: Arc<RefreshSettlement>,
     active: Semaphore,
     shutdown: CancellationToken,
     revision: AtomicU64,
@@ -103,8 +102,7 @@ impl ContentTasks {
     pub(in crate::desktop) fn new() -> Self {
         Self {
             state: Arc::default(),
-            idle: Condvar::new(),
-            refresh_settled: Notify::new(),
+            settled: Arc::default(),
             active: Semaphore::new(MAX_ACTIVE_REFRESHES),
             shutdown: CancellationToken::new(),
             revision: AtomicU64::new(0),
@@ -113,7 +111,7 @@ impl ContentTasks {
     }
 
     pub(in crate::desktop) fn scope(&self, path: &Path) -> EventScope {
-        let mut state = self.lock_state();
+        let mut state = lock_state(&self.state);
         EventScope::Instance(
             *state
                 .scopes
@@ -159,7 +157,7 @@ impl ContentTasks {
     }
 
     fn slot(&self, instance: &ContentInstance) -> Option<Arc<Slot>> {
-        let state = self.lock_state();
+        let state = lock_state(&self.state);
         state
             .refreshes
             .get(instance.game_directory())
@@ -184,7 +182,7 @@ impl ContentTasks {
     ) -> Result<RefreshTicket, RefreshError> {
         let runtime = runtime().ok_or(RefreshError::Runtime)?;
         let scope = self.scope(instance.directory());
-        let mut state = self.lock_state();
+        let mut state = lock_state(&self.state);
         if state.closed {
             return Err(RefreshError::Closed);
         }
@@ -228,24 +226,23 @@ impl ContentTasks {
     }
 
     pub(in crate::desktop) fn close(&self) {
-        self.lock_state().closed = true;
+        lock_state(&self.state).closed = true;
         self.shutdown.cancel();
     }
 
-    fn lock_state(&self) -> MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    pub(super) fn shutdown(&self) -> CancellationToken {
+        self.shutdown.clone()
     }
 
-    pub(super) fn shutdown(&self) -> &CancellationToken {
-        &self.shutdown
+    pub(super) fn is_shutting_down(&self) -> bool {
+        self.shutdown.is_cancelled()
     }
+}
 
-    fn wake_refresh_waiters(&self) {
-        self.idle.notify_all();
-        self.refresh_settled.notify_waiters();
-    }
+fn lock_state(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl State {
@@ -357,7 +354,7 @@ impl Job {
     }
 
     fn finish_or_repeat(&mut self, outcome: RefreshOutcome) -> Option<RefreshMode> {
-        let mut state = self.tasks.lock_state();
+        let mut state = lock_state(&self.tasks.state);
         let active = state
             .refreshes
             .get_mut(self.instance.game_directory())
@@ -372,14 +369,14 @@ impl Job {
             outcome
         });
         state.refreshes.remove(self.instance.game_directory());
-        self.tasks.wake_refresh_waiters();
+        self.tasks.settled.notify();
         None
     }
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
-        let mut state = self.tasks.lock_state();
+        let mut state = lock_state(&self.tasks.state);
         let path = self.instance.game_directory();
         if state
             .refreshes
@@ -387,7 +384,7 @@ impl Drop for Job {
             .is_some_and(|active| active.slot.ticket() == self.slot.ticket())
         {
             state.refreshes.remove(path);
-            self.tasks.wake_refresh_waiters();
+            self.tasks.settled.notify();
         }
     }
 }

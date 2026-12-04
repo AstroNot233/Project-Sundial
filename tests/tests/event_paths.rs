@@ -33,7 +33,7 @@ const EVENT_README: &str = include_str!("../../apps/event/README.md");
 const CONTENT_TASKS: &str = include_str!("../../apps/core/src/desktop/events/content/tasks.rs");
 const CONTENT_OBSERVE: &str = include_str!("../../apps/core/src/desktop/events/content/observe.rs");
 const CONTENT_FINALIZE: &str =
-    include_str!("../../apps/core/src/desktop/events/content/finalize.rs");
+    include_str!("../../apps/core/src/desktop/events/content/operations/finalize.rs");
 const DESKTOP_LIFECYCLE: &str = include_str!("../../apps/core/src/desktop/events/lifecycle.rs");
 const CONTENT_DEBUG: &str =
     include_str!("../../apps/frontend/src/panel/instances/content_index.rs");

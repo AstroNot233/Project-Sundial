@@ -7,17 +7,17 @@ use axlauncher_scheduler_backend::Cancellation;
 
 use crate::desktop::{bootstrap::content_client, events::DesktopLifecycle};
 
-use super::super::{
+use super::*;
+use crate::desktop::content::{
     RefreshMode,
     tests::{DEADLINE, fixture, pause_finishing, wait_finishing},
 };
-use super::*;
 
 struct Fixture {
     _root: tempfile::TempDir,
     _lifecycle: DesktopLifecycle,
     events: crate::desktop::events::DesktopEvents,
-    content: super::super::DesktopContent,
+    content: crate::desktop::content::DesktopContent,
     instance: ContentInstance,
 }
 

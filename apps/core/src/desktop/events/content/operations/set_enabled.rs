@@ -4,34 +4,8 @@
 use axlauncher_content_index::Cache;
 use axlauncher_state::profile::ContentFileError;
 
-use super::super::SetEnabledOutcome;
-use super::super::{
-    ContentSelection,
-    command::{ContentRequest, Report},
-};
-use super::{
-    ContentInstance, ContentOperation, ContentWriter, DesktopContent, OperationError,
-    OperationOutcome,
-};
-
-impl DesktopContent {
-    /// Enables or disables an indexed mod using its filename counterpart.
-    pub fn set_enabled(
-        &self,
-        instance: &ContentInstance,
-        selection: ContentSelection,
-        enabled: bool,
-    ) -> Result<ContentOperation<SetEnabledOutcome>, OperationError> {
-        self.submit(
-            instance,
-            ContentRequest::SetEnabled(selection, enabled),
-            |report| match report {
-                Report::SetEnabled(report) => Some(report),
-                _ => None,
-            },
-        )
-    }
-}
+use super::super::{ContentInstance, ContentSelection, SetEnabledOutcome};
+use super::{ContentWriter, OperationError, OperationOutcome};
 
 impl ContentWriter {
     pub(in super::super) fn set_selected_enabled(

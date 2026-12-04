@@ -81,6 +81,7 @@ fn published(id: &str, name: &str, direct: bool) -> PublishedVersion {
         size: 3,
         sha1: Some(NEW_SHA1.into()),
         digest: None,
+        fingerprint: None,
     });
     PublishedVersion {
         record: record(id, name),

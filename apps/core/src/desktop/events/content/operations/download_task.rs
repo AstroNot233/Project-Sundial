@@ -37,7 +37,7 @@ impl PendingDownload {
         Ok(Self {
             owner: Some(owner),
             command,
-            shutdown: tasks.shutdown().clone(),
+            shutdown: tasks.shutdown(),
         })
     }
 

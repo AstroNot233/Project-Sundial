@@ -117,6 +117,7 @@ fn fixture(
             size: 3,
             sha1: Some(SHA1.into()),
             digest: Some(extra_digest(origins)),
+            fingerprint: None,
         }),
         file_name,
     };

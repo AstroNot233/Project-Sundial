@@ -4,14 +4,8 @@
 use axlauncher_content_index::Cache;
 use axlauncher_state::profile::ContentFileError;
 
-use super::super::{
-    ContentSelection,
-    command::{ContentRequest, Report},
-};
-use super::{
-    ContentInstance, ContentOperation, ContentRemoval, ContentWriter, DesktopContent,
-    OperationError, OperationOutcome, RemovedContent,
-};
+use super::super::{ContentInstance, ContentSelection};
+use super::{ContentRemoval, ContentWriter, OperationError, OperationOutcome, RemovedContent};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RemovalOutcome {
@@ -31,24 +25,6 @@ pub struct RemovalItem {
 #[derive(Debug, PartialEq, Eq)]
 pub struct RemovalReport {
     pub items: Vec<RemovalItem>,
-}
-
-impl DesktopContent {
-    pub fn remove(
-        &self,
-        instance: &ContentInstance,
-        items: Vec<ContentSelection>,
-        removal: ContentRemoval,
-    ) -> Result<ContentOperation<RemovalReport>, OperationError> {
-        self.submit(
-            instance,
-            ContentRequest::Remove(items, removal),
-            |report| match report {
-                Report::Remove(report) => Some(report),
-                _ => None,
-            },
-        )
-    }
 }
 
 impl ContentWriter {

@@ -8,8 +8,8 @@ use crate::desktop::{
     events::DesktopLifecycle,
 };
 
-use super::super::tests::fixture;
 use super::*;
+use crate::desktop::content::tests::fixture;
 
 #[test]
 fn cancellation_of_a_download_after_commit_begins_is_ignored() {

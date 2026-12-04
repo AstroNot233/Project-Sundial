@@ -18,31 +18,8 @@ use axlauncher_download_spi::{FileDownloader, PackOrigins};
 use axlauncher_instance_content::{enabled_projects, operations::PublishedVersion};
 use axlauncher_storage::DataDir;
 
-use super::super::{
-    ContentSelection,
-    command::{ContentRequest, Report},
-};
-use super::{
-    ContentInstance, ContentOperation, ContentWriter, DesktopContent, OperationError,
-    OperationOutcome,
-};
-
-impl DesktopContent {
-    pub fn upgrade(
-        &self,
-        instance: &ContentInstance,
-        items: Vec<ContentSelection>,
-    ) -> Result<ContentOperation<UpgradeReport>, OperationError> {
-        self.submit(
-            instance,
-            ContentRequest::Upgrade(items),
-            |report| match report {
-                Report::Upgrade(report) => Some(report),
-                _ => None,
-            },
-        )
-    }
-}
+use super::super::{ContentInstance, ContentSelection};
+use super::{ContentWriter, OperationOutcome};
 
 impl ContentWriter {
     pub(in super::super) fn commit_upgrade(

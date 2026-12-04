@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::{ContentInstance, ContentSelection, OperationError};
-use super::{transfers::StagedModFile, versions::cache_verified_versions};
+use super::{seed::seed_installed, transfers::StagedModFile};
 use crate::desktop::content::{ContentTasks, ProjectRef, SwitchOutcome, VersionRef};
 use axlauncher_content_index::{Cache, IndexError, IndexSession, VersionRecord};
 use axlauncher_domain::is_portable_directory_name;
@@ -98,7 +98,7 @@ impl StagedReplacement {
             .files(data)
             .and_then(|files| files.replace(request))
             .map_err(SwitchOutcome::from_file)?;
-        cache_verified_versions(data, [(self.record, self.source)]);
+        seed_installed(data, [(self.record, self.source)]);
         Ok((replaced, self.missing_required))
     }
 }

@@ -14,6 +14,14 @@ pub use axlauncher_domain::ResourceKind;
 
 use super::is_link;
 
+pub(super) fn relative_path(path: &str) -> bool {
+    !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..") && !part.ends_with(['.', ' ']))
+}
+
 const RESOURCE_KINDS: [ResourceKind; 7] = [
     ResourceKind::Mod,
     ResourceKind::ResourcePack,
@@ -23,6 +31,7 @@ const RESOURCE_KINDS: [ResourceKind; 7] = [
     ResourceKind::World,
     ResourceKind::Screenshot,
 ];
+pub(super) const MODS_FOLDER: &str = "mods";
 const DISABLED_SUFFIX: &str = ".disabled";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +79,7 @@ pub fn scan_resources(root: &Path) -> io::Result<Vec<Resource>> {
 pub fn content_kind(path: &str) -> Option<ResourceKind> {
     let (parent, _) = path.rsplit_once('/')?;
     let kind = match parent {
-        "mods" => ResourceKind::Mod,
+        MODS_FOLDER => ResourceKind::Mod,
         "resourcepacks" => ResourceKind::ResourcePack,
         "shaderpacks" => ResourceKind::ShaderPack,
         "datapacks" => ResourceKind::DataPack,
@@ -112,7 +121,7 @@ fn scan_inventory(
 
 fn collect_kind(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) -> io::Result<()> {
     let folder = match kind {
-        ResourceKind::Mod => "mods",
+        ResourceKind::Mod => MODS_FOLDER,
         ResourceKind::ResourcePack => "resourcepacks",
         ResourceKind::ShaderPack => "shaderpacks",
         ResourceKind::DataPack => "datapacks",

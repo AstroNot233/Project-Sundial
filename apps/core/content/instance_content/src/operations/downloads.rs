@@ -16,6 +16,7 @@ pub struct DownloadSource {
     pub size: u64,
     pub sha1: Option<String>,
     pub digest: Option<ExtraDigest>,
+    pub fingerprint: Option<u32>,
 }
 
 impl DownloadSource {
@@ -42,6 +43,7 @@ impl DownloadSource {
             size: file.size,
             sha1,
             digest,
+            fingerprint: None,
         })
     }
 
@@ -78,6 +80,7 @@ impl DownloadSource {
             size: file.file_length,
             sha1,
             digest,
+            fingerprint: file.file_fingerprint,
         })
     }
 

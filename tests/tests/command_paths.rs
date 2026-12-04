@@ -207,11 +207,11 @@ fn content_mutations_enter_through_the_injected_facade() {
             assert!(!source.contains(bypass), "{path:?} uses {bypass}");
         }
     });
-    let client = include_str!("../../apps/core/src/desktop/events/content/client.rs");
+    let client = include_str!("../../apps/core/src/desktop/events/content/operations/client.rs");
     assert!(client.contains(".command_pipeline("));
-    let facade = include_str!("../../apps/core/src/desktop/events/content/operations.rs");
+    let facade = include_str!("../../apps/core/src/desktop/events/content/operations/submit.rs");
     assert!(facade.contains(".try_submit_cancellable("));
-    let handler = include_str!("../../apps/core/src/desktop/events/content/command.rs");
+    let handler = include_str!("../../apps/core/src/desktop/events/content/operations/command.rs");
     for bypass in ["DesktopEvents", "publish_reserved", "hold_mutation"] {
         assert!(!handler.contains(bypass));
     }

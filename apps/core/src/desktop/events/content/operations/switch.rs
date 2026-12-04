@@ -13,14 +13,8 @@ use super::super::{
 use crate::desktop::content::{ContentError, ProjectRef, SwitchOutcome, SwitchReport, VersionRef};
 use crate::desktop::downloads::{StageKind, TaskStages};
 
-use super::super::{
-    ContentSelection,
-    command::{ContentRequest, Report},
-};
-use super::{
-    ContentInstance, ContentOperation, ContentWriter, DesktopContent, OperationError,
-    OperationOutcome,
-};
+use super::super::{ContentInstance, ContentSelection};
+use super::{ContentWriter, OperationOutcome};
 
 impl SwitchReport {
     fn failed(outcome: SwitchOutcome) -> Self {
@@ -37,24 +31,6 @@ impl SwitchReport {
             succeeded,
             failed: 1 - succeeded,
         }
-    }
-}
-
-impl DesktopContent {
-    pub fn switch(
-        &self,
-        instance: &ContentInstance,
-        selection: ContentSelection,
-        version: VersionRef,
-    ) -> Result<ContentOperation<SwitchReport>, OperationError> {
-        self.submit(
-            instance,
-            ContentRequest::Switch(selection, version),
-            |report| match report {
-                Report::Switch(report) => Some(report),
-                _ => None,
-            },
-        )
     }
 }
 

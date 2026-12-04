@@ -20,6 +20,7 @@ use crate::desktop::{
 const OLD: &str = "mods/example.jar.disabled";
 const NEW: &str = "mods/next.jar.disabled";
 const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+const FINGERPRINT: u32 = 17;
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -119,7 +120,7 @@ fn published(direct: bool) -> PublishedVersion {
         is_available: direct,
         game_versions: vec![],
         file_date: None,
-        file_fingerprint: None,
+        file_fingerprint: Some(FINGERPRINT),
         release_type: Some(FileReleaseType::Release),
         download_count: None,
         is_server_pack: None,
@@ -203,9 +204,10 @@ fn switch_preserves_disabled_state_and_seeds_the_downloaded_version() {
     );
     assert_eq!(fs::read(instance.directory().join(NEW)).unwrap(), b"def");
     assert!(!instance.directory().join(OLD).exists());
-    let record = ContentIndex::new(&content.data)
-        .session()
-        .unwrap()
+    let index = ContentIndex::new(&content.data);
+    let session = index.session().unwrap();
+    assert_eq!(session.fingerprint(&digest).unwrap(), Some(FINGERPRINT));
+    let record = session
         .describe(&[digest], None)
         .unwrap()
         .remove(0)

@@ -8,15 +8,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axlauncher_event::{EventBus, EventId, EventScope};
-use axlauncher_scheduler_backend::Pipeline;
 use axlauncher_state::profile::DiscoveryError;
 use axlauncher_storage::DataDir;
 use tokio::runtime::{Builder, Runtime};
 
 mod adapters;
-mod client;
-mod command;
-mod finalize;
 mod instance;
 pub(in crate::desktop) mod instance_upgrade;
 mod listing;
@@ -26,6 +22,8 @@ mod project;
 #[path = "operations/replacement.rs"]
 mod replacement;
 mod round;
+#[path = "operations/seed.rs"]
+mod seed;
 mod selection;
 mod tasks;
 pub(in crate::desktop) mod transfers;
@@ -41,7 +39,6 @@ pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
     VersionSummary,
 };
-pub use client::ContentClient;
 pub use instance::ContentInstance;
 pub use listing::ContentList;
 pub use observe::{
@@ -49,8 +46,8 @@ pub use observe::{
     ContentStage, OperationOutcome, RefreshKind, RefreshOutcome,
 };
 pub use operations::{
-    BackupOutcome, ContentOperation, ContentOutput, ContentRemoval, RemovalItem, RemovalOutcome,
-    RemovalReport, RemovedContent,
+    BackupOutcome, ContentClient, ContentOperation, ContentOutput, ContentRemoval, RemovalItem,
+    RemovalOutcome, RemovalReport, RemovedContent,
 };
 pub use selection::ContentSelection;
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
@@ -186,7 +183,7 @@ pub struct DesktopContent {
     data: DataDir,
     bus: EventBus,
     tasks: Arc<ContentTasks>,
-    pipeline: Pipeline<command::ContentCommand, finalize::ContentFinalizer>,
+    pipeline: operations::ContentPipeline,
 }
 
 impl DesktopContent {

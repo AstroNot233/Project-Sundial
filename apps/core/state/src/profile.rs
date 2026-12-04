@@ -9,32 +9,40 @@ use std::{fmt, fs, io};
 use axlauncher_domain::{is_visible_instance_name, memory::MaximumHeap};
 use axlauncher_storage::{Document, write_atomic};
 
+use resources::relative_path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::document::Schema;
 
+mod content_changes;
 mod content_files;
+#[path = "profile/content_changes/journal.rs"]
+mod content_journal;
 mod create;
 mod discovery;
 mod folders;
 mod game;
 mod installation;
+mod resource_directory;
 mod resources;
 mod staged;
 mod update;
 mod upgrade;
+pub use content_changes::{
+    ContentAddition, ContentBasis, ContentChangeError, ContentChangeSet, content_basis,
+};
 pub use content_files::{
-    BackupOutcome, ContentFileError, ContentFileStamp, ContentFiles, ContentRemoval,
-    ContentReplacement, ContentStage, RemovedContent, ReplacedContent, content_file_location,
-    content_location, is_enabled_mod_filename, lock_content_files, remove_content, replace_content,
-    set_content_enabled, stage_content,
+    BackupOutcome, ContentFiles, ContentRemoval, ContentReplacement, ContentStage, RemovedContent,
+    ReplacedContent, content_file_location, content_location, lock_content_files, remove_content,
+    replace_content, set_content_enabled, stage_content,
 };
 pub use create::create;
 pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover};
 pub use folders::{ProfileFolderName, delete_folder, open_folder};
 pub use game::{Game, Loader};
 pub use installation::{mark_failed, mark_installed};
+pub use resource_directory::{ContentFileError, ContentFileStamp, is_enabled_mod_filename};
 pub use resources::{
     Resource, ResourceKind, ToggleState, content_kind, count_enabled_mods, scan_kind,
     scan_resources, toggle_state,
@@ -189,14 +197,6 @@ fn validate_game(game: &Game) -> Result<(), String> {
         .chain(game.version_id.as_deref())
         .find(|id| !axlauncher_domain::is_version_id(id));
     invalid.map_or(Ok(()), |id| Err(format!("invalid game version id {id:?}")))
-}
-
-fn relative_path(path: &str) -> bool {
-    !path.contains(['\\', ':'])
-        && !path.chars().any(char::is_control)
-        && path
-            .split('/')
-            .all(|part| !matches!(part, "" | "." | "..") && !part.ends_with(['.', ' ']))
 }
 
 fn invalid(path: &Path, reason: impl Into<String>) -> DiscoveryError {

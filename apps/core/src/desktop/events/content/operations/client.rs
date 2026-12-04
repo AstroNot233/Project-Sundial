@@ -4,13 +4,13 @@
 use std::sync::Arc;
 
 use axlauncher_event::EventBus;
-use axlauncher_scheduler_backend::Pipeline;
 
 use crate::desktop::{data::DataRoot, events::DesktopEvents};
 
+use super::super::{ContentTasks, DesktopContent};
 use super::{
-    ContentTasks, DesktopContent,
-    command::{CONTENT_HANDLER, ContentCommand, ContentHandler},
+    ContentPipeline,
+    command::{CONTENT_HANDLER, ContentHandler},
     finalize::ContentFinalizer,
 };
 
@@ -19,7 +19,7 @@ use super::{
 pub struct ContentClient {
     bus: EventBus,
     tasks: Arc<ContentTasks>,
-    pipeline: Pipeline<ContentCommand, ContentFinalizer>,
+    pipeline: ContentPipeline,
 }
 
 impl ContentClient {
