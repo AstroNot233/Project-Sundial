@@ -19,7 +19,15 @@ impl Default for Cancellation {
 
 impl Cancellation {
     pub fn cancel(&self) {
-        self.transition(Phase::Cancelled);
+        self.try_cancel();
+    }
+
+    pub fn try_cancel(&self) -> bool {
+        self.transition(Phase::Cancelled)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.0.borrow() == Phase::Cancelled
     }
 
     pub fn is_pending(&self) -> bool {
@@ -32,6 +40,13 @@ impl Cancellation {
 
     pub fn begin_commit(&self) -> bool {
         self.transition(Phase::Committing)
+    }
+
+    pub fn abort_commit(&self) -> bool {
+        self.0.send_if_modified(|phase| {
+            *phase == Phase::Committing
+                && std::mem::replace(phase, Phase::Pending) == Phase::Committing
+        })
     }
 
     pub fn confirm_commit(&self) {

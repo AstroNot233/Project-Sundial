@@ -25,7 +25,7 @@ use super::observation::Attempt;
 use super::state::{Completed, InstallInputs, PendingInstall, RunContext};
 use super::*;
 use crate::desktop::events::{DesktopEvents, DesktopLifecycle};
-use crate::desktop::settings::DownloadOptions;
+use crate::desktop::settings::SettingsSnapshot;
 
 const MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
 const COORDINATE: &str = "1.20.1-47.1.5";
@@ -193,7 +193,7 @@ fn cancellation_publishes_latest_progress_and_one_reserved_terminal() {
             ("Cancelled pack", None),
             &BTreeSet::new(),
             true,
-            DownloadOptions::from_snapshot(None),
+            SettingsSnapshot::download_options(None),
             BTreeMap::new(),
         )
         .unwrap();
@@ -281,7 +281,12 @@ fn unreported_game_download_ticks_do_not_replace_named_stages() {
     attempt.finish(ModpackTerminalOutcome::Cancelled);
 }
 
-fn staged_pending(root: &Path, data: &DataDir, events: &DesktopEvents) -> Box<PendingInstall> {
+fn staged_pending(
+    root: &Path,
+    data: &DataDir,
+    events: &DesktopEvents,
+    task: &crate::desktop::downloads::TaskStages,
+) -> Box<PendingInstall> {
     let archive = root.join("empty.mrpack");
     modrinth_pack(
         &archive,
@@ -297,7 +302,7 @@ fn staged_pending(root: &Path, data: &DataDir, events: &DesktopEvents) -> Box<Pe
         &crate::desktop::curseforge::DesktopCurseForge,
     ))
     .unwrap();
-    let staged = StagedPack::new(plan, data, events, None).unwrap();
+    let staged = StagedPack::new(plan, data, events, None, task.clone()).unwrap();
     fs::write(staged.staging_directory().join("marker"), b"staged").unwrap();
     Box::new(PendingInstall {
         pack: staged,
@@ -311,7 +316,7 @@ fn install_inputs(folder: &str) -> InstallInputs {
     InstallInputs {
         folder: ProfileFolderName::new(folder).unwrap(),
         local: BTreeMap::new(),
-        options: DownloadOptions::from_snapshot(None),
+        options: SettingsSnapshot::download_options(None),
     }
 }
 
@@ -321,12 +326,22 @@ fn a_folder_conflict_keeps_the_staged_pack_for_a_later_folder() {
     let data = DataDir::isolated(root.path()).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let pending = staged_pending(root.path(), &data, &events);
+    use crate::desktop::downloads::{DownloadTaskKind, StageKind};
+    let owner = events
+        .download_center()
+        .begin(
+            DownloadTaskKind::Modpack,
+            "Recovered",
+            &[StageKind::Overrides, StageKind::Publish],
+        )
+        .unwrap();
+    let pending = staged_pending(root.path(), &data, &events, &owner.stages());
     fs::create_dir(data.path(DataPath::Profiles).join("Blocked")).unwrap();
     let scope = EventScope::Installation(uuid::Uuid::new_v4());
     let terminal = events.try_reserve(EventScope::System).unwrap();
     let attempt = Mutex::new(Attempt::new(&events, scope, terminal));
     let context = RunContext {
+        task: owner.stages(),
         minecraft: None,
         data: data.clone(),
         events,

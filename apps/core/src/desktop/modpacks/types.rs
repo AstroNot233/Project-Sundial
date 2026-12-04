@@ -13,7 +13,7 @@ use axlauncher_event::{EventCategory, EventPayload, EventScope, LifecyclePhase, 
 use axlauncher_install::prepare::Progress as GameProgress;
 use axlauncher_modpack::{OptionId, Pack, PackSource};
 
-use crate::desktop::installation::InstallCancellation;
+use crate::desktop::downloads::DownloadsClosed;
 
 /// A selectable file in an inspected pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,7 +196,9 @@ impl From<GameProgress> for ModpackGameStage {
                 Self::Downloading { processed, total }
             }
             GameProgress::Loader => Self::Loader,
-            GameProgress::Java => Self::Java,
+            GameProgress::Java | GameProgress::RuntimeFiles { .. } | GameProgress::Processors => {
+                Self::Java
+            }
             GameProgress::CheckingFiles => Self::CheckingFiles,
             GameProgress::Finishing => Self::Finishing,
         }
@@ -271,6 +273,7 @@ impl std::error::Error for ModpackInspectError {}
 #[derive(Debug)]
 pub enum ModpackInstallError {
     Admission(ReserveError),
+    DownloadsClosed(DownloadsClosed),
     Folder(io::Error),
     UnknownOption(String),
 }
@@ -279,6 +282,7 @@ impl fmt::Display for ModpackInstallError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Admission(error) => error.fmt(formatter),
+            Self::DownloadsClosed(error) => error.fmt(formatter),
             Self::Folder(error) => error.fmt(formatter),
             Self::UnknownOption(option) => {
                 write!(formatter, "The modpack option {option:?} is not available.")
@@ -305,35 +309,3 @@ impl From<io::Error> for ModpackInstallError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the modpack install handle has no active attempt")]
 pub struct ModpackRunError;
-
-/// Stops pack transfer and game preparation before profile publication.
-#[derive(Clone, Default)]
-pub struct Cancellation {
-    cancelled: tokio::sync::watch::Sender<bool>,
-    install: InstallCancellation,
-}
-
-impl Cancellation {
-    pub(super) fn cancel(&self) {
-        self.cancelled.send_replace(true);
-        self.install.cancel();
-    }
-
-    pub(super) fn is_cancelled(&self) -> bool {
-        *self.cancelled.borrow()
-    }
-
-    pub(super) async fn cancelled(&self) {
-        let mut cancelled = self.cancelled.subscribe();
-        if *cancelled.borrow_and_update() {
-            return;
-        }
-        if cancelled.wait_for(|cancelled| *cancelled).await.is_err() {
-            tracing::debug!("modpack cancellation channel closed");
-        }
-    }
-
-    pub(super) fn install(&self) -> InstallCancellation {
-        self.install.clone()
-    }
-}

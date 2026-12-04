@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::downloads::File;
 use crate::path::DataRoots;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Target {
     game_version: String,
     loader: Option<(LoaderKind, Option<String>)>,
@@ -228,7 +228,7 @@ impl Command {
     }
 }
 
-pub use crate::installer_client::{install, install_traced};
+pub use crate::installer_client::{install, install_traced, lock_runtime};
 
 #[derive(Deserialize, Serialize)]
 pub enum Reply {
@@ -238,6 +238,13 @@ pub enum Reply {
     Download {
         callback: u64,
         file: File,
+    },
+    HoldRuntime {
+        callback: u64,
+        directory: NativePath,
+    },
+    ReleaseRuntime {
+        directory: NativePath,
     },
     RegisterJava {
         callback: u64,

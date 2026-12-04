@@ -177,6 +177,8 @@ impl Install<'_> {
             }
             Err(error) => return Err(error.to_string()),
         };
+        self.relay
+            .progress(axlauncher_install::prepare::Progress::Processors);
         let source = ProcessorSource {
             minecraft: base,
             client: Some(client),

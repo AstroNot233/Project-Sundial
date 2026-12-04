@@ -39,7 +39,14 @@ impl<Transport: Network> FileDownloader for Direct<'_, Transport> {
     ) -> Result<(), DownloadFailure> {
         let verify = digest.map(verify::extra_digest);
         DownloadEngine::shared()
-            .download_job(self.0, job, verify.as_ref(), pending(), || true)
+            .download_job(
+                self.0,
+                job,
+                verify.as_ref(),
+                pending(),
+                || true,
+                &std::sync::Arc::default(),
+            )
             .await
     }
 }

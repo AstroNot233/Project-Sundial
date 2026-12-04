@@ -1,0 +1,349 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! One candidate source and its resumable transfer attempt.
+
+use std::borrow::Cow;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::Duration;
+
+use axlauncher_network_spi::{DownloadProtocol, FetchError, Network};
+use axlauncher_storage::AtomicFile;
+use url::{Origin, Url};
+
+use super::DownloadPolicy;
+use crate::resources::Quotas;
+use crate::weighted::WeightedConnections;
+use axlauncher_download_spi::DownloadFailure;
+
+pub(super) struct SourceResources<'a> {
+    policy: &'a DownloadPolicy,
+    resources: &'a TransferResources,
+    hosts: &'a Quotas<String>,
+    http1_connections: &'a WeightedConnections,
+}
+
+impl<'a> SourceResources<'a> {
+    pub(super) fn new(
+        policy: &'a DownloadPolicy,
+        resources: &'a TransferResources,
+        hosts: &'a Quotas<String>,
+        http1_connections: &'a WeightedConnections,
+    ) -> Self {
+        Self {
+            policy,
+            resources,
+            hosts,
+            http1_connections,
+        }
+    }
+}
+use crate::DownloadJob;
+use crate::ranges::{FileTransfer, TransferMode};
+use crate::retry::{Attempts, Delay, WaitBudget, cooldown_jitter};
+use crate::stage::Stage;
+use crate::transfer::{Transfer, TransferError, TransferResources};
+use crate::verify::{Verification, has_digest, verify};
+
+#[derive(Clone, Copy)]
+pub(super) struct SourcePriority {
+    pub(super) delay: Duration,
+    pub(super) used: bool,
+    status: Option<u16>,
+}
+
+pub(super) struct Source<'a> {
+    url: Cow<'a, str>,
+    origin: Option<Origin>,
+    host: Option<String>,
+    attempts: Attempts,
+    delay: Option<Delay>,
+    cooldown_jitter: Duration,
+    error: Option<TransferError>,
+    mode: TransferMode,
+    staging: Option<AtomicFile>,
+    written: u64,
+    integrity_retry_used: bool,
+    exhausted: bool,
+    done: bool,
+}
+
+impl<'a> Source<'a> {
+    pub(super) fn new(url: Cow<'a, str>) -> Self {
+        let parsed = Url::parse(&url)
+            .ok()
+            .filter(|url| matches!(url.scheme(), "http" | "https"));
+        Self {
+            url,
+            origin: parsed.as_ref().map(Url::origin),
+            host: parsed.as_ref().and_then(Url::host_str).map(str::to_owned),
+            attempts: Attempts::default(),
+            delay: None,
+            cooldown_jitter: cooldown_jitter(),
+            error: None,
+            mode: TransferMode::default(),
+            staging: None,
+            written: 0,
+            integrity_retry_used: false,
+            exhausted: false,
+            done: false,
+        }
+    }
+
+    pub(super) async fn attempt(
+        &mut self,
+        engine: &SourceResources<'_>,
+        network: &impl Network,
+        job: DownloadJob<'_>,
+        check: Option<&Verification>,
+        wait: &mut WaitBudget,
+        written: &Arc<AtomicU64>,
+    ) -> Result<AtomicFile, TransferError> {
+        let mut staging = self
+            .receive(engine, network, job, has_digest(job, check), wait, written)
+            .await?;
+        if let Err(error) = self.verify_stage(&mut staging, job, check).await {
+            written.store(0, Ordering::Relaxed);
+            return Err(error);
+        }
+        Ok(staging)
+    }
+
+    async fn receive(
+        &mut self,
+        engine: &SourceResources<'_>,
+        network: &impl Network,
+        job: DownloadJob<'_>,
+        has_digest: bool,
+        wait: &mut WaitBudget,
+        written: &Arc<AtomicU64>,
+    ) -> Result<AtomicFile, TransferError> {
+        let (Some(host), Some(origin)) = (self.host.as_ref(), self.origin.as_ref()) else {
+            return Err(TransferError::Open(FetchError::Fatal(
+                "invalid download URL".into(),
+            )));
+        };
+        let limit = engine
+            .policy
+            .connections_per_host
+            .min(network.download_connection_limit(host));
+        let host = engine.hosts.for_key(host.clone(), limit);
+        let share = (engine.policy.protocol == DownloadProtocol::Http1).then(|| {
+            engine
+                .http1_connections
+                .register(job.size, engine.policy.connections_per_file.get())
+        });
+        let transfer = Transfer {
+            resources: engine.resources,
+            protocol: engine.policy.protocol,
+            network,
+            source: &self.url,
+            origin,
+            attempts: &self.attempts,
+            host: &host,
+            share: share.as_ref(),
+        };
+        written.store(self.written, Ordering::Relaxed);
+        let mut staging = match self.staging.take() {
+            Some(staging) => staging,
+            None => Stage::create(job.destination).await?,
+        };
+        let result = FileTransfer {
+            transfer: &transfer,
+            parallelism: engine.policy.connections_per_file.get(),
+            min_split: engine.policy.min_split.get(),
+            has_digest,
+            probe_unknown: !job.batch,
+            written,
+        }
+        .run(
+            job.destination,
+            job.size,
+            &mut staging,
+            &mut self.mode,
+            wait,
+        )
+        .await;
+        match result {
+            Ok(()) => Ok(staging),
+            Err(error) => self.receive_failed(staging, error, written),
+        }
+    }
+
+    fn receive_failed(
+        &mut self,
+        staging: AtomicFile,
+        error: TransferError,
+        written: &AtomicU64,
+    ) -> Result<AtomicFile, TransferError> {
+        if matches!(self.mode, TransferMode::Paused(_)) {
+            self.staging = Some(staging);
+            self.written = written.load(Ordering::Relaxed);
+        } else {
+            written.store(0, Ordering::Relaxed);
+        }
+        Err(error)
+    }
+
+    async fn verify_stage(
+        &mut self,
+        staging: &mut AtomicFile,
+        job: DownloadJob<'_>,
+        check: Option<&Verification>,
+    ) -> Result<(), TransferError> {
+        let result = verify(staging, job, check).await;
+        if matches!(result, Err(TransferError::IntegrityMismatch(_))) {
+            self.mode = TransferMode::Whole;
+        }
+        result
+    }
+
+    pub(super) async fn ready(
+        &mut self,
+        SourcePriority { delay, status, .. }: SourcePriority,
+        wait: &mut WaitBudget,
+    ) -> bool {
+        if delay.is_zero() {
+            return true;
+        }
+        if wait.allows(delay) {
+            wait.wait(delay).await;
+        } else {
+            self.done = true;
+            self.exhausted = true;
+            let error = status.map_or(TransferError::RetryWaitExceeded, TransferError::CoolingDown);
+            self.error.get_or_insert(error);
+        }
+        false
+    }
+
+    pub(super) fn priority(&self, resources: &TransferResources) -> Option<SourcePriority> {
+        if self.done {
+            return None;
+        }
+        let server = self
+            .origin
+            .as_ref()
+            .and_then(|origin| resources.cooldown(origin, self.cooldown_jitter));
+        let local = self.delay.map_or(Duration::ZERO, Delay::remaining);
+        let delay = server.map_or(local, |(_, remaining)| local.max(remaining));
+        Some(SourcePriority {
+            delay,
+            used: self.attempts.request_count() != 0,
+            status: server.map(|(status, _)| status),
+        })
+    }
+
+    pub(super) fn failed(&mut self, error: TransferError) {
+        let cooling = matches!(error, TransferError::CoolingDown(_));
+        let retry_integrity = matches!(error, TransferError::IntegrityMismatch(_))
+            && !std::mem::replace(&mut self.integrity_retry_used, true);
+        if error.retryable() || retry_integrity || cooling {
+            self.exhausted = !self.attempts.can_recover();
+            self.delay = (!self.exhausted && !error.origin_throttle())
+                .then(|| self.attempts.backoff(error.retry_hint()));
+        } else {
+            self.done = true;
+            self.exhausted = matches!(
+                error,
+                TransferError::RangeWaitExceeded(_)
+                    | TransferError::RecoveryExhausted
+                    | TransferError::RangeRecoveryExhausted(_)
+            );
+        }
+        self.done |= self.exhausted;
+        if !cooling || self.error.is_none() {
+            self.error = Some(error);
+        }
+    }
+
+    pub(super) fn failure_rank(&self) -> Option<u8> {
+        Some(match self.error.as_ref()? {
+            TransferError::IntegrityMismatch(_) | TransferError::Invalid(_) => 4,
+            TransferError::RecoveryExhausted
+            | TransferError::RangeRecoveryExhausted(_)
+            | TransferError::RangeWaitExceeded(_)
+            | TransferError::Body(_) => 3,
+            TransferError::Open(FetchError::HttpRetryable { .. }) => 2,
+            TransferError::CoolingDown(_) | TransferError::RetryWaitExceeded => 0,
+            _ => 1,
+        })
+    }
+
+    pub(super) fn not_found(&self) -> bool {
+        matches!(
+            self.error,
+            Some(TransferError::Open(FetchError::Rejected {
+                status: 404,
+                ..
+            }))
+        )
+    }
+
+    fn is_original(&self, originals: &[&str]) -> bool {
+        originals.contains(&self.url.as_ref())
+    }
+
+    fn permits_missing(&self, originals: &[&str]) -> bool {
+        self.not_found()
+            || (!self.is_original(originals)
+                && !self.integrity_retry_used
+                && mirror_unavailable(self.error.as_ref()))
+    }
+
+    pub(super) fn describe_failure(&self) -> String {
+        let error = self.error.as_ref().expect("attempted source");
+        let origin = self
+            .origin
+            .as_ref()
+            .map_or_else(|| "invalid source".into(), Origin::ascii_serialization);
+        let requests = self.attempts.request_count();
+        let exhausted = if self.exhausted
+            && !matches!(
+                error,
+                TransferError::RecoveryExhausted | TransferError::RangeRecoveryExhausted(_)
+            ) {
+            ", retry budget exhausted"
+        } else {
+            ""
+        };
+        format!("{error} ({origin}, {requests} requests{exhausted})")
+    }
+}
+
+pub(super) fn source_failure(sources: &[Source<'_>], originals: &[&str]) -> DownloadFailure {
+    // A caller can explicitly list the same URL that the mirror policy supplies.
+    let missing = sources
+        .iter()
+        .find(|source| source.is_original(originals) && source.not_found());
+    if let Some(missing) = missing
+        && sources
+            .iter()
+            .all(|source| source.permits_missing(originals))
+    {
+        return DownloadFailure::NotFound(missing.describe_failure());
+    }
+    let Some(source) = sources
+        .iter()
+        .filter_map(|source| Some((source.failure_rank()?, source)))
+        .max_by_key(|(rank, _)| *rank)
+        .map(|(_, source)| source)
+    else {
+        return "no download source supplied".into();
+    };
+    DownloadFailure::Other(source.describe_failure())
+}
+
+fn mirror_unavailable(error: Option<&TransferError>) -> bool {
+    match error {
+        Some(
+            TransferError::RangeRecoveryExhausted(error) | TransferError::RangeWaitExceeded(error),
+        ) => mirror_unavailable(Some(error)),
+        Some(TransferError::CoolingDown(_) | TransferError::RetryWaitExceeded) => true,
+        Some(error) => error.retryable(),
+        None => false,
+    }
+}

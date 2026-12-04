@@ -110,6 +110,9 @@ impl SettingsFinalizer {
         command: &EventMetadata,
         commit: SettingsCommit,
     ) -> EventEnvelope<SettingsCommitted> {
+        if matches!(commit.view, SettingsChangeView::DownloadLimits { .. }) {
+            SettingsSnapshot::apply_download_limits(Some(&commit.snapshot));
+        }
         let version = self.root.advance_state_version();
         let event = slot
             .envelope(

@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
+use axlauncher_event::{EventId, EventScope, Reservation};
 use axlauncher_modpack::{ModpackPlugin, OptionId, Pack, PlanOptions};
 use axlauncher_state::{MinecraftRoot, profile::ProfileFolderName};
 use axlauncher_storage::{DataDir, DataPath};
@@ -18,10 +18,14 @@ use super::install::{install_new, install_pending};
 use super::observation::Attempt;
 use super::state::{Completed, InstallInputs, PendingInstall, RunContext};
 use super::types::{
-    Cancellation, ManualFilePrompt, ModpackInspectError, ModpackInspectView, ModpackInstallError,
+    ManualFilePrompt, ModpackInspectError, ModpackInspectView, ModpackInstallError,
     ModpackRunError, ModpackTerminalOutcome,
 };
+use crate::desktop::downloads::{
+    Cancellation, DownloadTaskKind, NeedsAction, StageKind, TaskId, TaskOutcome, TaskOwner,
+};
 use crate::desktop::events::DesktopEvents;
+use crate::desktop::installation::GAME_STAGES;
 use crate::desktop::settings::DownloadOptions;
 
 /// The desktop-facing modpack acquisition service.
@@ -72,10 +76,13 @@ impl DesktopModpacks {
             folder,
             local,
             options,
+            name,
             &self.events,
         )?;
+        let (active, task) = active;
         Ok(ModpackInstallHandle::new(
             RunContext {
+                task,
                 data: self.data.clone(),
                 events: self.events.clone(),
                 minecraft: minecraft.map(|root| (root, name.to_owned())),
@@ -98,7 +105,7 @@ pub(super) struct HandleInner {
 
 enum HandleState {
     Active(Box<Active>),
-    Suspended(Box<PendingInstall>),
+    Suspended(Box<PendingInstall>, TaskOwner),
     Running(Cancellation),
     Finished,
 }
@@ -110,7 +117,7 @@ struct Active {
     options: DownloadOptions,
     scope: EventScope,
     terminal: Reservation,
-    cancellation: Cancellation,
+    owner: TaskOwner,
 }
 
 enum Source {
@@ -128,19 +135,34 @@ impl Active {
         folder: ProfileFolderName,
         local: BTreeMap<String, PathBuf>,
         options: DownloadOptions,
+        name: &str,
         events: &DesktopEvents,
-    ) -> Result<Self, ReserveError> {
+    ) -> Result<(Self, crate::desktop::downloads::TaskStages), ModpackInstallError> {
         let scope = EventScope::Installation(Uuid::new_v4());
         let terminal = events.try_reserve(EventScope::System)?;
-        Ok(Self {
-            source,
-            folder,
-            local,
-            options,
-            scope,
-            terminal,
-            cancellation: Cancellation::default(),
-        })
+        let mut stages = vec![StageKind::ResolvePack, StageKind::PackFiles];
+        stages.extend(GAME_STAGES);
+        stages.extend([
+            StageKind::ManualFiles,
+            StageKind::Overrides,
+            StageKind::Publish,
+        ]);
+        let owner = events
+            .begin_download(DownloadTaskKind::Modpack, name, &stages)
+            .map_err(ModpackInstallError::DownloadsClosed)?;
+        let task = owner.stages();
+        Ok((
+            Self {
+                source,
+                folder,
+                local,
+                options,
+                scope,
+                terminal,
+                owner,
+            },
+            task,
+        ))
     }
 }
 
@@ -172,13 +194,23 @@ impl ModpackInstallHandle {
         Some(active.terminal.id())
     }
 
-    /// Cancels the current attempt before it commits a profile.
+    /// Cancels active work or releases a suspended import's staging directory.
     pub fn cancel(&self) {
-        match &*self.lock() {
-            HandleState::Active(active) => active.cancellation.cancel(),
+        let mut state = self.lock();
+        match &*state {
+            HandleState::Active(active) => active.owner.cancellation().cancel(),
             HandleState::Running(cancellation) => cancellation.cancel(),
-            HandleState::Suspended(_) | HandleState::Finished => {}
+            HandleState::Suspended(_, _) => {
+                let suspended = std::mem::replace(&mut *state, HandleState::Finished);
+                drop(state);
+                drop(suspended);
+            }
+            HandleState::Finished => (),
         }
+    }
+
+    pub fn task_id(&self) -> TaskId {
+        self.inner.run.task.id()
     }
 
     pub fn is_minecraft(&self) -> bool {
@@ -186,13 +218,13 @@ impl ModpackInstallHandle {
     }
 
     pub fn is_suspended(&self) -> bool {
-        matches!(&*self.lock(), HandleState::Suspended(_))
+        matches!(&*self.lock(), HandleState::Suspended(_, _))
     }
 
     /// Files the user must supply before a suspended handle can continue.
     pub fn manual_files(&self) -> Vec<ManualFilePrompt> {
         match &*self.lock() {
-            HandleState::Suspended(pending) => pending.pack.manual_files(),
+            HandleState::Suspended(pending, _) => pending.pack.manual_files(),
             _ => Vec::new(),
         }
     }
@@ -204,6 +236,24 @@ impl ModpackInstallHandle {
         options: DownloadOptions,
         local: BTreeMap<String, PathBuf>,
     ) -> Result<(), ModpackInstallError> {
+        self.resume_with(folder, options, local, false)
+    }
+
+    pub fn skip_manual_and_resume(
+        &self,
+        folder: &str,
+        options: DownloadOptions,
+    ) -> Result<(), ModpackInstallError> {
+        self.resume_with(folder, options, BTreeMap::new(), true)
+    }
+
+    fn resume_with(
+        &self,
+        folder: &str,
+        options: DownloadOptions,
+        local: BTreeMap<String, PathBuf>,
+        skip: bool,
+    ) -> Result<(), ModpackInstallError> {
         if let Some((_, name)) = &self.inner.run.minecraft
             && name != folder
         {
@@ -214,20 +264,25 @@ impl ModpackInstallHandle {
         }
         let folder = ProfileFolderName::new(folder)?;
         let mut state = self.lock();
-        if !matches!(&*state, HandleState::Suspended(_)) {
+        if !matches!(&*state, HandleState::Suspended(_, _)) {
             return Err(ModpackInstallError::Folder(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "This modpack attempt is not waiting for manual files.",
             )));
         }
         let terminal = self.inner.run.events.try_reserve(EventScope::System)?;
-        let HandleState::Suspended(pending) = std::mem::replace(&mut *state, HandleState::Finished)
+        let HandleState::Suspended(mut pending, owner) =
+            std::mem::replace(&mut *state, HandleState::Finished)
         else {
             return Err(ModpackInstallError::Folder(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "This modpack attempt is not waiting for manual files.",
             )));
         };
+        if skip {
+            pending.pack.skip_manual_files();
+        }
+        owner.resume();
         *state = HandleState::Active(Box::new(Active {
             source: Source::Pending(pending),
             folder,
@@ -235,7 +290,7 @@ impl ModpackInstallHandle {
             options,
             scope: EventScope::Installation(Uuid::new_v4()),
             terminal,
-            cancellation: Cancellation::default(),
+            owner,
         }));
         Ok(())
     }
@@ -243,41 +298,65 @@ impl ModpackInstallHandle {
     /// Runs the current attempt. Mutating work happens off the UI thread.
     pub fn run(&self) -> Result<(), ModpackRunError> {
         let active = self.take_active()?;
-        let (completed, attempt) = self.execute(active);
+        let (completed, attempt, owner) = self.execute(active);
         let attempt = attempt.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let outcome = match completed {
-            Completed::Installed { root_data_packs } => {
-                *self.lock() = HandleState::Finished;
-                ModpackTerminalOutcome::Installed { root_data_packs }
-            }
+        attempt.finish(self.finish(completed, owner));
+        Ok(())
+    }
+
+    fn finish(&self, completed: Completed, owner: TaskOwner) -> ModpackTerminalOutcome {
+        let (outcome, task) = match completed {
+            Completed::Installed { root_data_packs } => (
+                ModpackTerminalOutcome::Installed { root_data_packs },
+                TaskOutcome::Completed,
+            ),
             Completed::NeedsFiles {
                 pending,
                 files,
                 error,
-            } => {
-                *self.lock() = HandleState::Suspended(pending);
-                ModpackTerminalOutcome::NeedsFiles {
-                    manual_files: files.len(),
-                    error,
-                }
-            }
-            Completed::Failed(reason) => {
-                *self.lock() = HandleState::Finished;
-                ModpackTerminalOutcome::Failed { reason }
-            }
-            Completed::Cancelled => {
-                *self.lock() = HandleState::Finished;
-                ModpackTerminalOutcome::Cancelled
-            }
+            } => return self.suspend(pending, files.len(), error, owner),
+            Completed::Failed(reason) => (
+                ModpackTerminalOutcome::Failed { reason },
+                TaskOutcome::Failed,
+            ),
+            Completed::Cancelled => (ModpackTerminalOutcome::Cancelled, TaskOutcome::Cancelled),
         };
-        attempt.finish(outcome);
-        Ok(())
+        *self.lock() = HandleState::Finished;
+        owner.finish(task);
+        outcome
+    }
+
+    fn suspend(
+        &self,
+        pending: Box<PendingInstall>,
+        count: usize,
+        error: Option<String>,
+        owner: TaskOwner,
+    ) -> ModpackTerminalOutcome {
+        let action = if count > 0 {
+            NeedsAction::ManualFiles { count }
+        } else {
+            NeedsAction::Retry
+        };
+        let mut state = self.lock();
+        if owner.cancellation().is_cancelled() {
+            *state = HandleState::Finished;
+            drop(state);
+            owner.finish(TaskOutcome::Cancelled);
+            return ModpackTerminalOutcome::Cancelled;
+        }
+        owner.needs_action(action);
+        *state = HandleState::Suspended(pending, owner);
+        ModpackTerminalOutcome::NeedsFiles {
+            manual_files: count,
+            error,
+        }
     }
 
     fn take_active(&self) -> Result<Active, ModpackRunError> {
         let mut state = self.lock();
         let running = match &*state {
-            HandleState::Active(active) => active.cancellation.clone(),
+            HandleState::Active(active) => active.owner.cancellation(),
             _ => return Err(ModpackRunError),
         };
         match std::mem::replace(&mut *state, HandleState::Running(running)) {
@@ -296,7 +375,7 @@ impl ModpackInstallHandle {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn execute(&self, active: Active) -> (Completed, Mutex<Attempt>) {
+    fn execute(&self, active: Active) -> (Completed, Mutex<Attempt>, TaskOwner) {
         let Active {
             source,
             folder,
@@ -304,8 +383,9 @@ impl ModpackInstallHandle {
             options,
             scope,
             terminal,
-            cancellation,
+            owner,
         } = active;
+        let cancellation = owner.cancellation();
         let attempt = Mutex::new(Attempt::new(&self.inner.run.events, scope, terminal));
         let completed = match source {
             Source::New {
@@ -337,6 +417,6 @@ impl ModpackInstallHandle {
                 &cancellation,
             ),
         };
-        (completed, attempt)
+        (completed, attempt, owner)
     }
 }

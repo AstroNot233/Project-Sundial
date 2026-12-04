@@ -1,6 +1,10 @@
 //! Runs the launcher's embedded libraries in on-demand worker processes.
 
 pub mod accounts;
+#[path = "downloads/client.rs"]
+mod download_client;
+#[path = "downloads/progress.rs"]
+mod download_progress;
 pub mod downloads;
 #[path = "workers/installation.rs"]
 pub mod installation;

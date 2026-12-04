@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::{
+    downloads::TaskId,
     events::DesktopEvents,
     modpacks::{
         DesktopModpacks, ModpackInstallError, ModpackInstallHandle, ModpackInstallTerminal,
@@ -31,11 +32,58 @@ struct InstallStep {
 }
 
 impl ModpackImport {
-    pub(crate) fn install_progress(&self) -> Option<(&str, Progress)> {
-        match &self.state {
-            State::Installing(preview, progress, _) => Some((preview.pack.name(), *progress)),
-            _ => None,
+    pub(crate) fn skip_manual_files(
+        &mut self,
+        id: TaskId,
+        options: DownloadOptions,
+        events: DesktopEvents,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !self.owns_pending(id) {
+            return;
         }
+        let folder = self.folder_name.read(cx).value();
+        let State::Preview(mut preview) = std::mem::replace(&mut self.state, State::Idle) else {
+            return;
+        };
+        let Some(handle) = preview.pending.take() else {
+            self.state = State::Preview(preview);
+            return;
+        };
+        match handle.skip_manual_and_resume(folder.as_ref(), options) {
+            Ok(()) => self.start_install(preview, *handle, events, window, cx),
+            Err(error) => {
+                self.error = Some(error.to_string());
+                preview.pending = Some(handle);
+                self.state = State::Preview(preview);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn abandon_download(
+        &mut self,
+        id: TaskId,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !self.owns_pending(id) || self.manual_picker_open(cx) {
+            return;
+        }
+        let State::Preview(preview) = &mut self.state else {
+            return;
+        };
+        if let Some(handle) = preview.pending.take() {
+            handle.cancel();
+        }
+        ManualDownloads::replace_pending(&preview.manual, Vec::new(), cx);
+        self.error = Some(tr(cx, "modpacks.progress.cancelled").to_owned());
+        self.focus_modpack(window, cx);
+    }
+
+    fn owns_pending(&self, id: TaskId) -> bool {
+        matches!(&self.state, State::Preview(preview) if preview.pending.as_ref().is_some_and(|pending| pending.task_id() == id))
     }
 
     pub(crate) fn install(

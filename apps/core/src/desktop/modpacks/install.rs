@@ -11,10 +11,12 @@ use std::thread;
 use axlauncher_modpack::{OptionId, Pack, PlanOptions};
 use axlauncher_storage::DataPath;
 
+use super::Cancellation;
 use super::acquisition::StagedPack;
 use super::observation::Attempt;
 use super::state::{Completed, InstallInputs, PendingInstall, RunContext};
-use super::types::{Cancellation, ModpackGameState, ModpackPackState};
+use super::types::{ModpackGameState, ModpackPackState};
+use crate::desktop::downloads::StageKind;
 use crate::desktop::installation::{
     InstallRequest, InstallTarget, MinecraftPackSource, StagedMinecraftPack,
 };
@@ -39,10 +41,13 @@ pub(super) fn install_new(
     {
         return Completed::Failed(error.to_string());
     }
+    let resolving = context.task.stage(StageKind::ResolvePack);
+    resolving.start();
     let plan = match plan_pack(&pack, &selected, policy, attempt, cancellation) {
         Ok(plan) => plan,
         Err(outcome) => return outcome,
     };
+    resolving.done();
     let mut game = axlauncher_state::profile::Game::new(plan.game().minecraft());
     if let Some((kind, version)) = plan.game().loader() {
         game = game.with_loader(kind.as_str(), Some(version.to_owned()));
@@ -59,7 +64,13 @@ pub(super) fn install_new(
             },
         )
     });
-    let staged = match StagedPack::new(plan, &context.data, &context.events, minecraft) {
+    let staged = match StagedPack::new(
+        plan,
+        &context.data,
+        &context.events,
+        minecraft,
+        context.task.clone(),
+    ) {
         Ok(staged) => staged,
         Err(error) => return Completed::Failed(error),
     };
@@ -138,9 +149,11 @@ pub(super) fn install_pending(
         && let Some(version) = pending.version.take()
     {
         lock(attempt).pack(ModpackPackState::Publishing);
-        if cancellation.is_cancelled() {
+        if !context.task.begin_commit() {
             return Completed::Cancelled;
         }
+        let publishing = context.task.stage(StageKind::Publish);
+        publishing.start();
         if context.minecraft.is_some() {
             return publish_minecraft(context, *pending);
         }
@@ -149,6 +162,8 @@ pub(super) fn install_pending(
                 root_data_packs: pending.pack.has_root_data_packs(),
             },
             Err(error) => {
+                context.task.abort_commit();
+                context.task.reset_stage(StageKind::Publish);
                 pending.version = Some(version);
                 pending_outcome(pending, Some(error))
             }
@@ -195,11 +210,12 @@ fn prepare(
     if pending.version.is_some() {
         lock(attempt).game(ModpackGameState::Ready);
         return (
-            pending
-                .pack
-                .prepare(local, options.concurrency(), cancellation, &|state| {
-                    lock(attempt).pack(state)
-                }),
+            pending.pack.prepare(
+                local,
+                axlauncher_download_spi::DEFAULT_CONCURRENCY,
+                cancellation,
+                &|state| lock(attempt).pack(state),
+            ),
             None,
         );
     }
@@ -221,17 +237,16 @@ fn prepare_together(
     attempt: &Mutex<Attempt>,
     cancellation: &Cancellation,
 ) -> (Result<(), String>, Result<String, String>) {
-    let concurrency = options.concurrency();
+    let concurrency = axlauncher_download_spi::DEFAULT_CONCURRENCY;
     let retry = std::mem::replace(&mut pending.game_attempted, true);
+    if retry {
+        context.task.reset_install_stages();
+    }
     let request = InstallTarget::for_game(&pending.game)
         .ok_or_else(|| "No supported installer for this game.".to_owned())
         .and_then(|target| {
             InstallRequest::new(&context.data, target, options, &context.events)
-                .map(|request| {
-                    request
-                        .with_retry(retry)
-                        .with_cancellation(cancellation.install())
-                })
+                .map(|request| request.with_retry(retry).with_task(context.task.clone()))
                 .map_err(|error| error.to_string())
         });
     let minecraft = pending.pack.minecraft_stage();

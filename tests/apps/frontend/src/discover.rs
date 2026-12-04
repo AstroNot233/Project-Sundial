@@ -9,6 +9,7 @@ use super::*;
 #[test]
 fn pressing_enter_on_an_empty_project_input_shows_validation() {
     let app = TestAppContext::single();
+    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
     let (handle, debug) = app.update(|cx| {
         kit::init(cx);
         kit::open_window(
@@ -20,7 +21,9 @@ fn pressing_enter_on_an_empty_project_input_shows_validation() {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Discover::new(None, window, cx)),
+            |window, cx| {
+                cx.new(|cx| Discover::new(None, lifecycle.events().download_center(), window, cx))
+            },
         )
         .unwrap()
     });
@@ -109,10 +112,11 @@ fn provider_sort_labels_match_their_catalog_orderings() {
 #[test]
 fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
     let app = TestAppContext::single();
+    let lifecycle = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
     let (handle, discover) = app.update(|cx| {
         kit::init(cx);
         kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Discover::new(None, window, cx))
+            cx.new(|cx| Discover::new(None, lifecycle.events().download_center(), window, cx))
         })
         .unwrap()
     });

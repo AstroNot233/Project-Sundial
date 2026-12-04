@@ -3,7 +3,7 @@
 
 //! The settings command, its one module handler and its staged change list.
 
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU16, NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::time::Duration;
 use uuid::Uuid;
@@ -113,7 +113,10 @@ pub enum SettingsChangeView {
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
-    DownloadConcurrency(NonZeroU32),
+    DownloadLimits {
+        connections: NonZeroU32,
+        bytes_per_second: Option<NonZeroU64>,
+    },
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
     Environment {
@@ -131,7 +134,10 @@ pub enum SettingsRequest {
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
-    DownloadConcurrency(NonZeroU32),
+    DownloadLimits {
+        connections: NonZeroU32,
+        bytes_per_second: Option<NonZeroU64>,
+    },
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
     Environment {
@@ -224,10 +230,20 @@ pub(super) fn prepare(
                 SettingsChange::DefaultGameLanguage(language),
             ))
         }
-        SettingsRequest::DownloadConcurrency(maximum) => Ok(single(
-            SettingsChangeView::DownloadConcurrency(*maximum),
-            SettingsChange::DownloadConcurrency(maximum.get()),
-        )),
+        SettingsRequest::DownloadLimits {
+            connections,
+            bytes_per_second,
+        } => Ok(PreparedSettings {
+            view: SettingsChangeView::DownloadLimits {
+                connections: *connections,
+                bytes_per_second: *bytes_per_second,
+            },
+            changes: vec![
+                SettingsChange::DownloadConnections(*connections),
+                SettingsChange::DownloadSpeedLimit(*bytes_per_second),
+            ],
+            roots: None,
+        }),
         SettingsRequest::DownloadSource(source, preference) => Ok(single(
             SettingsChangeView::DownloadSource(*source, *preference),
             SettingsChange::DownloadSource(*source, *preference),

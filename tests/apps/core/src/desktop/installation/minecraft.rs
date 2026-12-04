@@ -8,6 +8,7 @@ use axlauncher_storage::VersionPath;
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
 use crate::desktop::instance_model::{InstanceRoot, discover_root};
+use crate::desktop::settings::SettingsSnapshot;
 use crate::desktop::settings::{SettingsRequest, bootstrap::load_startup_with_events};
 
 #[test]
@@ -85,7 +86,7 @@ fn native_repair_reserves_the_version_and_shared_working_directory() {
     let request = InstallRequest::new(
         &data,
         InstallTarget::for_instance(&instance).unwrap(),
-        DownloadOptions::from_snapshot(None),
+        SettingsSnapshot::download_options(None),
         &lifecycle.events(),
     )
     .unwrap();

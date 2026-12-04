@@ -24,15 +24,19 @@ use super::{
     settings::{DownloadOptions, SettingsClient},
 };
 
+pub use super::downloads::InstallPurpose;
+
 mod minecraft;
 mod observe;
+mod stages;
 
-pub use axlauncher_worker::Cancellation as InstallCancellation;
+use super::downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskOwner, TaskStages};
+pub(super) use stages::GAME_STAGES;
+use stages::InstallStages;
+
 pub use minecraft::{MinecraftPackSource, StagedMinecraftPack};
 use observe::Observation;
-pub use observe::{
-    InstallEvent, InstallOutcome, InstallPurpose, InstallRetry, InstallState, InstallTerminal,
-};
+pub use observe::{InstallEvent, InstallOutcome, InstallRetry, InstallState, InstallTerminal};
 
 /// What a profile asks to install, independent of the version ID produced by a loader.
 pub struct InstallTarget(worker::Target, Option<String>);
@@ -115,7 +119,7 @@ pub struct InstallRequest {
     options: DownloadOptions,
     events: DesktopEvents,
     terminal: Option<Reservation>,
-    cancellation: InstallCancellation,
+    task: Option<TaskStages>,
     scope: EventScope,
     instance: Option<InstanceId>,
     retry: bool,
@@ -135,7 +139,7 @@ impl InstallRequest {
             options,
             events: events.clone(),
             terminal: Some(events.try_reserve(EventScope::System)?),
-            cancellation: InstallCancellation::default(),
+            task: None,
             scope,
             instance: None,
             retry: false,
@@ -147,8 +151,8 @@ impl InstallRequest {
         self
     }
 
-    pub fn with_cancellation(mut self, cancellation: InstallCancellation) -> Self {
-        self.cancellation = cancellation;
+    pub fn with_task(mut self, task: TaskStages) -> Self {
+        self.task = Some(task);
         self
     }
 
@@ -176,7 +180,11 @@ impl InstallRequest {
             InstallPurpose::Profile,
             |_| {},
             Ok,
-            |installed| finish_profile(directory, is_loader, installed),
+            |installed, stages| {
+                let installed =
+                    installed.and_then(|version| begin_publish(stages).map(|()| version));
+                finish_profile(directory, is_loader, installed)
+            },
         )
     }
 
@@ -186,7 +194,7 @@ impl InstallRequest {
             InstallPurpose::GamePreparation,
             report,
             Ok,
-            std::convert::identity,
+            |installed, _| installed,
         )
     }
 
@@ -201,7 +209,7 @@ impl InstallRequest {
             InstallPurpose::Repair,
             report,
             |command| setup.map(|(job, lock)| command.with_minecraft(job, lock)),
-            |result| result.map(|_| ()),
+            |result, stages| result.and_then(|_| finish_repair(stages)),
         )
     }
 
@@ -210,9 +218,12 @@ impl InstallRequest {
         purpose: InstallPurpose,
         mut report: impl FnMut(Progress),
         configure: impl FnOnce(worker::Command) -> Result<worker::Command, String>,
-        finish: impl FnOnce(Result<String, String>) -> Result<T, String>,
+        finish: impl FnOnce(Result<String, String>, &TaskStages) -> Result<T, String>,
     ) -> Result<T, String> {
-        let terminal = self.terminal.take().expect("install terminal reservation");
+        let terminal = self
+            .terminal
+            .take()
+            .ok_or("No reserved install terminal is available.")?;
         let mut observation = Observation::new(
             &self.events,
             self.scope,
@@ -222,51 +233,130 @@ impl InstallRequest {
             self.retry,
         );
         let _span = operation_span("install", observation.trace()).entered();
+        let (owner, stages) = match self.task.take().map_or_else(
+            || {
+                self.begin_task(purpose)
+                    .map(|owner| (owner.stages(), Some(owner)))
+            },
+            |stages| Ok((stages, None)),
+        ) {
+            Ok((stages, owner)) => (owner, stages),
+            Err(error) => {
+                observation.finish(InstallOutcome::Failed, None, Some(error.clone()));
+                return Err(error);
+            }
+        };
+        observation.started();
+        let tracking = InstallStages::new(stages.clone());
+        let installed =
+            self.run_worker(configure, &stages, &tracking, &mut observation, &mut report);
+        match &installed {
+            Ok(_) => tracking.done(),
+            Err(_) if !stages.cancellation().is_cancelled() => tracking.fail(),
+            Err(_) => (),
+        }
+        finish_install(purpose, installed, finish, stages, owner, observation)
+    }
+
+    fn begin_task(&self, purpose: InstallPurpose) -> Result<TaskOwner, String> {
+        let mut planned = GAME_STAGES.to_vec();
+        if matches!(
+            purpose,
+            InstallPurpose::Profile | InstallPurpose::NewInstance
+        ) {
+            planned.push(StageKind::Publish);
+        }
+        self.events
+            .begin_download(
+                DownloadTaskKind::Install { purpose },
+                &self.target.key(),
+                &planned,
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    fn run_worker(
+        &self,
+        configure: impl FnOnce(worker::Command) -> Result<worker::Command, String>,
+        stages: &TaskStages,
+        tracking: &InstallStages,
+        observation: &mut Observation<'_>,
+        report: &mut impl FnMut(Progress),
+    ) -> Result<String, String> {
+        let cancellation = stages.cancellation();
+        if cancellation.is_cancelled() {
+            return Err("Installation cancelled.".into());
+        }
         let command = configure(worker::Command::new(
             &self.data,
-            self.target.0,
+            self.target.0.clone(),
             self.options.mirrors(),
-            self.options.concurrency(),
+            axlauncher_download_spi::DEFAULT_CONCURRENCY,
             java::install_snapshot(&self.data),
-        ));
-        let cancellation = self.cancellation.clone();
-        let trace = observation.trace();
-        let trace = axlauncher_observability::TraceContext::from_parts(
-            trace.trace_id,
-            trace.span_id,
-            trace.parent_span_id,
-        );
-        observation.started();
-        let installed = command.and_then(|command| {
-            on_worker(worker::install_traced(
-                Some(trace),
-                &self.data,
-                command,
-                self.options.downloader(&self.data),
-                cancellation,
-                |path, major| java::register_provisioned(&self.data, &path, major),
-                |update| observation.update(update, &mut report),
-            ))
-            .unwrap_or_else(|error| Err(error.to_string()))
-        });
-        let resolved = match purpose {
-            InstallPurpose::NewInstance | InstallPurpose::Repair => None,
-            _ => installed.as_ref().ok().cloned(),
-        };
-        let result = finish(installed);
-        let outcome = if result.is_ok() {
-            InstallOutcome::Ready
-        } else if (!self.cancellation.is_pending() && !self.cancellation.is_saving())
-            || observation.was_cancelled()
-        {
-            InstallOutcome::Canceled
-        } else {
-            InstallOutcome::Failed
-        };
-        let reason = result.as_ref().err().cloned();
-        observation.finish(outcome, resolved, reason);
-        result
+        ))?;
+        on_worker(worker::install_traced(
+            Some(observation.trace()),
+            &self.data,
+            command,
+            |_| {
+                Ok(stages
+                    .stage(tracking.active()?)
+                    .downloader(&self.options, &self.data)
+                    .into_worker())
+            },
+            cancellation,
+            |path, major| java::register_provisioned(&self.data, &path, major),
+            |update| {
+                tracking.update(&update);
+                observation.update(update, report);
+            },
+        ))
+        .map_err(|error| error.to_string())?
     }
+}
+
+fn finish_repair(stages: &TaskStages) -> Result<(), String> {
+    if stages.begin_commit() {
+        Ok(())
+    } else {
+        Err("Installation cancelled.".into())
+    }
+}
+
+fn begin_publish(stages: &TaskStages) -> Result<(), String> {
+    if !stages.begin_commit() {
+        return Err("Installation cancelled.".into());
+    }
+    stages.stage(StageKind::Publish).start();
+    Ok(())
+}
+
+fn finish_install<T>(
+    purpose: InstallPurpose,
+    installed: Result<String, String>,
+    finish: impl FnOnce(Result<String, String>, &TaskStages) -> Result<T, String>,
+    stages: TaskStages,
+    owner: Option<TaskOwner>,
+    observation: Observation<'_>,
+) -> Result<T, String> {
+    let resolved = match purpose {
+        InstallPurpose::NewInstance | InstallPurpose::Repair => None,
+        _ => installed.as_ref().ok().cloned(),
+    };
+    let result = finish(installed, &stages);
+    let (outcome, task) = if result.is_ok() {
+        (InstallOutcome::Ready, TaskOutcome::Completed)
+    } else if stages.cancellation().is_cancelled() || observation.was_cancelled() {
+        (InstallOutcome::Canceled, TaskOutcome::Cancelled)
+    } else {
+        (InstallOutcome::Failed, TaskOutcome::Failed)
+    };
+    let reason = result.as_ref().err().cloned();
+    observation.finish(outcome, resolved, reason);
+    if let Some(owner) = owner {
+        owner.finish(task);
+    }
+    result
 }
 
 fn repair_command(

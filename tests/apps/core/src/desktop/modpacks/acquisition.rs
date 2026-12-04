@@ -81,11 +81,13 @@ fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
         version_id: "1".into(),
         file_name: Some("fixture.mrpack".into()),
     };
+    let owner = test_owner(&lifecycle.events());
     let mut pack = StagedPack::new(
         plan,
         &data,
         &lifecycle.events(),
         Some((root, "Fixture", source)),
+        owner.stages(),
     )
     .unwrap();
     pack.prepare(&BTreeMap::new(), 1, &Cancellation::default(), &|_| {})
@@ -144,7 +146,14 @@ fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_dire
     let data = DataDir::isolated(root.path()).unwrap();
     let instances = data.path(DataPath::Profiles);
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let pack = StagedPack::new(
+        plan,
+        &data,
+        &lifecycle.events(),
+        None,
+        test_owner(&lifecycle.events()).stages(),
+    )
+    .unwrap();
     let collision = instances.join("Fixture");
     fs::create_dir(&collision).unwrap();
     let folder = ProfileFolderName::new("Fixture").unwrap();
@@ -209,7 +218,14 @@ fn retry_only_requests_failed_pack_downloads() {
     let plan = fixture(temp.path(), &[("first.jar", 3), ("second.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let mut pack = StagedPack::new(
+        plan,
+        &data,
+        &lifecycle.events(),
+        None,
+        test_owner(&lifecycle.events()).stages(),
+    )
+    .unwrap();
     let cancellation = Cancellation::default();
     let first = FileServer {
         unreachable: Some("first.jar"),
@@ -258,7 +274,14 @@ fn downloads_largest_first_and_reports_processed_bytes() {
     );
     let data = DataDir::isolated(temp.path()).unwrap();
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let mut pack = StagedPack::new(
+        plan,
+        &data,
+        &lifecycle.events(),
+        None,
+        test_owner(&lifecycle.events()).stages(),
+    )
+    .unwrap();
     let cancellation = Cancellation::default();
     let server = FileServer {
         unreachable: Some("medium.jar"),
@@ -307,7 +330,14 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
     let plan = fixture(temp.path(), &[("failed.jar", 10), ("success.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let mut pack = StagedPack::new(
+        plan,
+        &data,
+        &lifecycle.events(),
+        None,
+        test_owner(&lifecycle.events()).stages(),
+    )
+    .unwrap();
     let cancellation = Cancellation::default();
     let server = FileServer {
         unreachable: Some("failed.jar"),
@@ -362,7 +392,14 @@ fn cancellation_stops_pending_pack_downloads() {
     let plan = fixture(temp.path(), &[("blocked.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let mut pack = StagedPack::new(plan, &data, &lifecycle.events(), None).unwrap();
+    let mut pack = StagedPack::new(
+        plan,
+        &data,
+        &lifecycle.events(),
+        None,
+        test_owner(&lifecycle.events()).stages(),
+    )
+    .unwrap();
     let cancellation = Cancellation::default();
     cancellation.cancel();
     let result = futures::executor::block_on(download_remaining(
@@ -373,4 +410,22 @@ fn cancellation_stops_pending_pack_downloads() {
         &|_| {},
     ));
     assert_eq!(result.unwrap_err(), "Modpack installation cancelled.");
+}
+
+fn test_owner(
+    events: &crate::desktop::events::DesktopEvents,
+) -> crate::desktop::downloads::TaskOwner {
+    use crate::desktop::downloads::{DownloadTaskKind, StageKind};
+    events
+        .download_center()
+        .begin(
+            DownloadTaskKind::Modpack,
+            "Fixture",
+            &[
+                StageKind::PackFiles,
+                StageKind::ManualFiles,
+                StageKind::Overrides,
+            ],
+        )
+        .unwrap()
 }

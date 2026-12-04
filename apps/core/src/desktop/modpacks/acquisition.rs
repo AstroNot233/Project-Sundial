@@ -21,7 +21,7 @@ use futures::{StreamExt, stream};
 
 use super::{Cancellation, ManualFilePrompt, ModpackPackState};
 use crate::desktop::{
-    downloads,
+    downloads::{StageKind, TaskStages},
     events::DesktopEvents,
     installation::{MinecraftPackSource, StagedMinecraftPack},
     instances::{DesktopInstances, StagedInstance},
@@ -29,7 +29,8 @@ use crate::desktop::{
 
 pub(super) struct StagedPack {
     plan: InstallPlan,
-    downloads: downloads::Downloads,
+    stages: TaskStages,
+    data: DataDir,
     staging: PackStage,
     remaining: Vec<usize>,
     manual: Vec<ManualFilePrompt>,
@@ -64,9 +65,9 @@ impl StagedPack {
         data: &DataDir,
         events: &DesktopEvents,
         minecraft: Option<(&MinecraftRoot, &str, MinecraftPackSource)>,
+        stages: TaskStages,
     ) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
-        let downloads = downloads::for_pack(data.clone(), plan.download_origins());
         let staging = match minecraft {
             Some((root, name, source)) => PackStage::Minecraft(Arc::new(StagedMinecraftPack::new(
                 data, root, name, source,
@@ -84,12 +85,18 @@ impl StagedPack {
         }
         Ok(Self {
             plan,
-            downloads,
+            stages,
+            data: data.clone(),
             staging,
             remaining,
             manual: Vec::new(),
             ready: false,
         })
+    }
+
+    pub(super) fn skip_manual_files(&mut self) {
+        self.manual.clear();
+        self.stages.stage(StageKind::ManualFiles).skip();
     }
 
     pub(super) fn is_ready(&self) -> bool {
@@ -121,7 +128,8 @@ impl StagedPack {
         cancellation: &Cancellation,
         report: &impl Fn(ModpackPackState),
     ) -> Result<(), String> {
-        if !self.manual.is_empty() {
+        let needed_manual = !self.manual.is_empty();
+        if needed_manual {
             report(ModpackPackState::Supplying);
             self.manual = supply_manual_files(
                 std::mem::take(&mut self.manual),
@@ -131,7 +139,10 @@ impl StagedPack {
             );
         }
         if !self.remaining.is_empty() {
-            let downloads = self.downloads.clone();
+            let stage = self.stages.stage(StageKind::PackFiles);
+            stage.start();
+            stage.set_expected(self.plan.downloads().len(), 0);
+            let downloads = stage.pack_downloader(&self.data, self.plan.download_origins());
             let _lease = downloads.hold();
             super::super::on_worker(download_remaining(
                 self,
@@ -141,17 +152,31 @@ impl StagedPack {
                 report,
             ))
             .map_err(|error| error.to_string())??;
+            stage.done();
         }
         if cancellation.is_cancelled() {
             return Err("Modpack installation cancelled.".to_owned());
         }
         if !self.manual.is_empty() {
+            let stage = self.stages.stage(StageKind::ManualFiles);
+            stage.start();
+            stage.set_expected(self.manual.len(), 0);
             report(ModpackPackState::ManualFiles);
             return Ok(());
         }
+        if needed_manual {
+            self.stages.stage(StageKind::ManualFiles).done();
+        }
+        self.finish_pack(report)
+    }
+
+    fn finish_pack(&mut self, report: &impl Fn(ModpackPackState)) -> Result<(), String> {
         if !self.ready {
+            let stage = self.stages.stage(StageKind::Overrides);
+            stage.start();
             report(ModpackPackState::Copying);
             self.write_bundled()?;
+            stage.done();
             self.ready = true;
         }
         report(ModpackPackState::Ready);

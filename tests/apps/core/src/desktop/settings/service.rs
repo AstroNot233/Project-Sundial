@@ -13,8 +13,9 @@ use axlauncher_storage::{DataPath, Document};
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
+use crate::desktop::settings::{DownloadSource, SourcePreference};
 use crate::desktop::settings::{
-    DownloadOptions, SettingsChangeView, SettingsClient, SettingsCommandError, SettingsCommitted,
+    SettingsChangeView, SettingsClient, SettingsCommandError, SettingsCommitted,
     SettingsOriginView, SettingsOutcome, SettingsReply, SettingsRequest, SettingsRequestSettled,
     ThemeChoice,
 };
@@ -267,9 +268,10 @@ fn environment_and_source_commands_commit_once() {
     let _ = fixture.commits.recv_timeout(DEADLINE).unwrap();
     let _ = fixture.settled.recv_timeout(DEADLINE).unwrap();
 
-    reply(fixture.service.submit(SettingsRequest::DownloadConcurrency(
-        NonZeroU32::new(24).unwrap(),
-    )))
+    reply(fixture.service.submit(SettingsRequest::DownloadLimits {
+        connections: NonZeroU32::new(24).unwrap(),
+        bytes_per_second: std::num::NonZeroU64::new(8192),
+    }))
     .unwrap();
     reply(fixture.service.submit(SettingsRequest::DownloadSource(
         DownloadSource::MinecraftMetadata,
@@ -279,12 +281,9 @@ fn environment_and_source_commands_commit_once() {
     reply(fixture.service.submit(SettingsRequest::FallenProxy(true))).unwrap();
 
     let loaded = SettingsClient::load(&fixture.data).unwrap();
-    assert_eq!(loaded.max_concurrent_downloads(), 24);
+    assert_eq!(loaded.download_connections().get(), 24);
     assert!(loaded.service_sources().fallen_proxy());
-    assert_eq!(
-        DownloadOptions::from_snapshot(Some(&loaded)).concurrency(),
-        24
-    );
+    assert_eq!(loaded.download_speed_limit().unwrap().get(), 8192);
 }
 
 #[test]

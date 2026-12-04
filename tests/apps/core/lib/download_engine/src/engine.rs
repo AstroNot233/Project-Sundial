@@ -8,6 +8,7 @@ use tokio::sync::oneshot;
 use super::*;
 use crate::retry_tests::{PRIMARY, Script, job, paused, whole};
 use crate::test_tempfile;
+use std::time::Duration;
 
 #[test]
 fn cancelling_during_verification_waits_for_disk_work_without_publishing() {
@@ -24,6 +25,7 @@ fn cancelling_during_verification_waits_for_disk_work_without_publishing() {
         let (release, waiting) = std::sync::mpsc::channel();
         let verify = blocked_verification(started, waiting);
         let cancel = Cancellation::default();
+        let written = Arc::default();
         let mut operation = engine
             .download_job(
                 &network,
@@ -31,6 +33,7 @@ fn cancelling_during_verification_waits_for_disk_work_without_publishing() {
                 Some(&verify),
                 cancel.cancelled(),
                 || cancel.begin_commit(),
+                &written,
             )
             .boxed_local();
         let result = futures::future::select(&mut operation, observed).await;
@@ -86,6 +89,7 @@ fn cancellation_after_the_commit_point_reports_the_publication_result() {
                 None,
                 cancel.cancelled(),
                 publish,
+                &Arc::default(),
             )
             .await
             .unwrap();

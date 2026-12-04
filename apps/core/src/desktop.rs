@@ -9,6 +9,16 @@ use std::num::NonZeroU16;
 pub mod accounts;
 pub mod content_catalog;
 pub use content_catalog::desktop_service as curseforge;
+#[path = "downloads/center.rs"]
+mod download_center;
+#[path = "downloads/options.rs"]
+mod download_options;
+#[path = "downloads/task.rs"]
+mod download_task;
+#[path = "downloads/downloader.rs"]
+mod download_transfer;
+#[path = "downloads/contract.rs"]
+pub mod downloads;
 pub mod events;
 #[path = "desktop/installation/service.rs"]
 pub mod installation;
@@ -27,18 +37,6 @@ pub use events::content;
 pub use settings::bootstrap;
 
 const EVENT_SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
-
-pub mod downloads {
-    use axlauncher_download_spi::PackOrigins;
-    use axlauncher_storage::DataDir;
-
-    pub use axlauncher_worker::downloads::{Downloads, Route as DownloadRoute, stats};
-
-    /// Pack transfers share the download worker and use the provider's approved origins.
-    pub fn for_pack(data: DataDir, origins: PackOrigins) -> Downloads {
-        Downloads::new(data, DownloadRoute::Pack(origins))
-    }
-}
 
 pub mod modrinth {
     pub use axlauncher_spi::modrinth::{

@@ -4,7 +4,7 @@
 use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
-use super::{DesktopEvents, Progress, worker};
+use super::{DesktopEvents, InstallPurpose, Progress, worker};
 use crate::desktop::instance_model::InstanceId;
 use axlauncher_event::{
     EventCategory, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
@@ -15,14 +15,6 @@ use axlauncher_observability::{TraceContext, metric};
 use crate::desktop::events::publish_reserved;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstallPurpose {
-    Profile,
-    NewInstance,
-    Repair,
-    GamePreparation,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallRetry {
@@ -38,6 +30,8 @@ pub enum InstallState {
     Downloading { processed: usize, total: usize },
     Loader,
     Processing,
+    RuntimeFiles { processed: usize, total: usize },
+    Processors,
     Verifying,
     Finalizing,
     Retrying(InstallRetry),
@@ -225,19 +219,11 @@ impl<'a> Observation<'a> {
     }
 
     fn progress(&mut self, progress: Progress, now: Instant) {
-        let final_sample = matches!(
-            progress,
-            Progress::Downloading {
-                processed,
-                total
-            } if processed == total
-        );
         if self.last_progress.is_some_and(|(time, last)| {
             last == progress
-                || (matches!(progress, Progress::Downloading { .. })
-                    && matches!(last, Progress::Downloading { .. })
-                    && now.duration_since(time) < PROGRESS_INTERVAL
-                    && !final_sample)
+                || (file_sample(progress).is_some_and(|(processed, total)| processed < total)
+                    && std::mem::discriminant(&last) == std::mem::discriminant(&progress)
+                    && now.duration_since(time) < PROGRESS_INTERVAL)
         }) {
             return;
         }
@@ -270,6 +256,14 @@ impl<'a> Observation<'a> {
     }
 }
 
+fn file_sample(progress: Progress) -> Option<(usize, usize)> {
+    match progress {
+        Progress::Downloading { processed, total }
+        | Progress::RuntimeFiles { processed, total } => Some((processed, total)),
+        _ => None,
+    }
+}
+
 fn progress_state(progress: Progress) -> InstallState {
     match progress {
         Progress::Version => InstallState::Preparing,
@@ -278,6 +272,10 @@ fn progress_state(progress: Progress) -> InstallState {
         }
         Progress::Loader => InstallState::Loader,
         Progress::Java => InstallState::Processing,
+        Progress::RuntimeFiles { processed, total } => {
+            InstallState::RuntimeFiles { processed, total }
+        }
+        Progress::Processors => InstallState::Processors,
         Progress::CheckingFiles => InstallState::Verifying,
         Progress::Finishing => InstallState::Finalizing,
     }

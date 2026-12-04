@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use self::content::{ContentTasks, DesktopContent, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
 use self::pipeline::command_pipeline;
+use super::downloads::DownloadCenter;
 use axlauncher_storage::DataDir;
 
 pub mod content;
@@ -47,6 +48,7 @@ pub use workers::WorkerEvent;
 #[derive(Clone)]
 pub struct DesktopEvents {
     bus: EventBus,
+    downloads: DownloadCenter,
     runtime: Handle,
     roots: Arc<Mutex<HashMap<EventRoot, Arc<RootEvents>>>>,
     content: Arc<ContentTasks>,
@@ -122,6 +124,7 @@ impl DesktopEvents {
     ) -> Self {
         Self {
             commands: BackendScheduler::new(runtime.clone(), Limits::default()),
+            downloads: DownloadCenter::new(bus.clone(), runtime),
             bus,
             runtime: runtime.clone(),
             roots: Arc::default(),
@@ -152,7 +155,29 @@ impl DesktopEvents {
     }
 
     pub(super) fn content_service(&self, data: DataDir) -> DesktopContent {
-        DesktopContent::bind(data, self.bus.clone(), Arc::clone(&self.content))
+        DesktopContent::bind(
+            data,
+            self.bus.clone(),
+            Arc::clone(&self.content),
+            self.downloads.clone(),
+        )
+    }
+
+    pub fn download_center(&self) -> DownloadCenter {
+        self.downloads.clone()
+    }
+
+    pub(super) fn begin_download(
+        &self,
+        kind: super::downloads::DownloadTaskKind,
+        label: &str,
+        stages: &[super::downloads::StageKind],
+    ) -> Result<super::downloads::TaskOwner, super::downloads::DownloadsClosed> {
+        self.downloads.begin(kind, label, stages)
+    }
+
+    fn close_downloads(&self) {
+        self.downloads.close();
     }
 
     fn close_content(&self) {

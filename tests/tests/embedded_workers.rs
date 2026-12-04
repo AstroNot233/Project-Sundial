@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use axlauncher_download_spi::DownloadJob;
 use axlauncher_storage::{DataDir, DataPath, Directory, Document};
 use axlauncher_worker::accounts::{Action, Change, Command, Method, Reply};
-use axlauncher_worker::downloads::{Route, Transfer};
+use axlauncher_worker::downloads::{Command as DownloadCommand, Route, Transfer};
 use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
 
 #[path = "embedded_workers/accounts.rs"]
@@ -295,20 +295,22 @@ fn worker_shutdown_reaps_a_live_download_before_removing_its_library() {
     assert!(run(finish(&mut request)).is_err());
 }
 
-fn transfer(url: &str, destination: &Path) -> Transfer {
-    Transfer::new(
-        Route::default(),
-        DownloadJob {
-            sources: &[url],
-            destination,
-            sha1: Some("a9993e364706816aba3e25717850c26c9cd0d89d"),
-            sha1_alternatives: &[],
-            size: Some(3),
-            batch: true,
-        },
-        None,
-    )
-    .unwrap()
+fn transfer(url: &str, destination: &Path) -> DownloadCommand {
+    DownloadCommand::Transfer(Box::new(
+        Transfer::new(
+            Route::default(),
+            DownloadJob {
+                sources: &[url],
+                destination,
+                sha1: Some("a9993e364706816aba3e25717850c26c9cd0d89d"),
+                sha1_alternatives: &[],
+                size: Some(3),
+                batch: true,
+            },
+            None,
+        )
+        .unwrap(),
+    ))
 }
 
 struct LocalFile {

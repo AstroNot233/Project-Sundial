@@ -6,20 +6,26 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use axlauncher_core::download_spi::{DownloadOutcome, FileDownloader, MissingFile};
-use axlauncher_core::storage::{DataDir, ManagedFile};
+use axlauncher_core::desktop::downloads::{
+    DownloadCenter, DownloadTaskKind, StageKind, TaskId, TaskOutcome,
+};
+use axlauncher_core::download_spi::DownloadOutcome;
+use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
     Focusable, IntoElement, Label, Pagination, Render, Sizable, Textarea, TextareaState, Window,
     div, h_flex, v_flex,
 };
-use futures::{FutureExt, StreamExt};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 use crate::i18n::tr;
 
 use super::DownloadOptions;
+
+#[path = "batch/run.rs"]
+mod run;
+use run::run_batch;
 
 const RESULTS_PER_PAGE: usize = 10;
 
@@ -32,7 +38,8 @@ pub(super) struct BatchDebug {
     result_page: usize,
     counts: Counts,
     phase: Phase,
-    cancel: Option<oneshot::Sender<()>>,
+    active: Option<TaskId>,
+    center: DownloadCenter,
     outcomes: Option<mpsc::UnboundedReceiver<DownloadOutcome>>,
 }
 
@@ -50,7 +57,6 @@ struct Counts {
 enum Phase {
     Idle,
     Running,
-    Cancelling,
     Finished(BatchReport),
     Failed(String),
 }
@@ -58,6 +64,7 @@ enum Phase {
 struct BatchReport {
     directory: PathBuf,
     cancelled: bool,
+    failed: bool,
 }
 
 struct Link {
@@ -69,6 +76,7 @@ impl BatchDebug {
     pub(super) fn new(
         paths: Option<DataDir>,
         options: DownloadOptions,
+        center: DownloadCenter,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -83,7 +91,8 @@ impl BatchDebug {
             result_page: 1,
             counts: Counts::default(),
             phase: Phase::Idle,
-            cancel: None,
+            active: None,
+            center,
             outcomes: None,
         }
     }
@@ -103,7 +112,7 @@ impl BatchDebug {
     }
 
     pub(super) fn is_running(&self) -> bool {
-        matches!(self.phase, Phase::Running | Phase::Cancelling)
+        matches!(self.phase, Phase::Running)
     }
 
     pub(super) fn sample(&mut self, cx: &mut Context<'_, Self>) {
@@ -135,7 +144,6 @@ impl BatchDebug {
             Phase::Idle => return None,
             Phase::Failed(ref error) => return Some(error.clone()),
             Phase::Running => "Downloading",
-            Phase::Cancelling => "Cancelling",
             Phase::Finished(ref report) if report.cancelled => "Cancelled",
             Phase::Finished(_) => "Finished",
         };
@@ -162,36 +170,48 @@ impl BatchDebug {
             return;
         };
         let links = parse_links(&self.input.read(cx).value());
-        self.result_page = 1;
-        self.rows = links
-            .iter()
-            .map(|link| BatchRow {
-                line: link.line,
-                result: None,
-            })
-            .collect();
-        self.counts = Counts::default();
+        self.set_links(&links);
         if links.is_empty() {
             self.phase = Phase::Failed("Enter at least one download URL.".into());
             cx.notify();
             return;
         }
-        let downloader = self.options.downloader(&paths);
-        let concurrency = self.options.concurrency();
-        let (cancel, cancellation) = oneshot::channel();
+        let owner = match self.center.begin(
+            DownloadTaskKind::Diagnostic,
+            tr(cx, "download-debug.batch.start"),
+            &[StageKind::ContentFiles],
+        ) {
+            Ok(owner) => owner,
+            Err(error) => {
+                self.finish_batch_probe(Err(error.to_string()), cx);
+                return;
+            }
+        };
+        let stage = owner.stages().stage(StageKind::ContentFiles);
+        stage.start();
+        stage.set_expected(links.len(), 0);
+        let downloader = stage.downloader(&self.options, &paths);
+        let concurrency = axlauncher_core::download_spi::DEFAULT_CONCURRENCY;
         let (report, outcomes) = mpsc::unbounded_channel();
         self.phase = Phase::Running;
-        self.cancel = Some(cancel);
+        self.active = Some(owner.id());
         self.outcomes = Some(outcomes);
         let task = cx.background_spawn(async move {
-            run_batch(
+            let result = run_batch(
                 &paths,
                 links,
                 &downloader,
                 concurrency,
-                cancellation,
+                owner.cancellation(),
                 report,
-            )
+            );
+            let outcome = match &result {
+                Ok(report) if report.cancelled => TaskOutcome::Cancelled,
+                Ok(report) if !report.failed => TaskOutcome::Completed,
+                _ => TaskOutcome::Failed,
+            };
+            owner.finish(outcome);
+            result
         });
         cx.spawn(async move |view, cx| {
             let result = task.await;
@@ -201,6 +221,18 @@ impl BatchDebug {
         cx.notify();
     }
 
+    fn set_links(&mut self, links: &[Link]) {
+        self.result_page = 1;
+        self.rows = links
+            .iter()
+            .map(|link| BatchRow {
+                line: link.line,
+                result: None,
+            })
+            .collect();
+        self.counts = Counts::default();
+    }
+
     fn finish_batch_probe(
         &mut self,
         result: Result<BatchReport, String>,
@@ -208,15 +240,14 @@ impl BatchDebug {
     ) {
         self.drain_outcomes();
         self.outcomes = None;
-        self.cancel = None;
+        self.active = None;
         self.phase = result.map_or_else(Phase::Failed, Phase::Finished);
         cx.notify();
     }
 
     fn cancel_batch_probe(&mut self, cx: &mut Context<'_, Self>) {
-        if let Some(cancel) = self.cancel.take() {
-            let _ = cancel.send(());
-            self.phase = Phase::Cancelling;
+        if let Some(id) = self.active {
+            self.center.cancel(id);
             cx.notify();
         }
     }
@@ -271,7 +302,7 @@ impl BatchDebug {
                     Button::new("cancel-batch-download")
                         .label(tr(cx, "download-debug.batch.cancel"))
                         .ghost()
-                        .disabled(self.cancel.is_none())
+                        .disabled(self.active.is_none())
                         .on_click(cx.listener(|view, _, _, cx| view.cancel_batch_probe(cx))),
                 )
             })
@@ -419,65 +450,6 @@ fn output_line(path: &Path) -> usize {
         .expect("numeric batch output name")
 }
 
-fn run_batch(
-    data: &DataDir,
-    links: Vec<Link>,
-    downloader: &impl FileDownloader,
-    concurrency: usize,
-    cancellation: oneshot::Receiver<()>,
-    report: mpsc::UnboundedSender<DownloadOutcome>,
-) -> Result<BatchReport, String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| error.to_string())?;
-    let directory = data
-        .new_download_debug_batch()
-        .map_err(|error| format!("Cannot create the batch output directory: {error}"))?;
-    let files: Vec<_> = links
-        .into_iter()
-        .map(|link| MissingFile {
-            url: link.url,
-            path: ManagedFile::DownloadBatchOutput(link.line).path(&directory),
-            sha1: None,
-            sha1_alternatives: Vec::new(),
-            size: None,
-        })
-        .collect();
-    let cancelled = runtime.block_on(transfer_batch(
-        &files,
-        downloader,
-        concurrency,
-        cancellation,
-        report,
-    ))?;
-    Ok(BatchReport {
-        directory,
-        cancelled,
-    })
-}
-
-async fn transfer_batch(
-    files: &[MissingFile],
-    downloader: &impl FileDownloader,
-    concurrency: usize,
-    cancellation: oneshot::Receiver<()>,
-    report: mpsc::UnboundedSender<DownloadOutcome>,
-) -> Result<bool, String> {
-    let downloads = downloader
-        .batch(files, concurrency)
-        .take_until(cancellation.map(|_| ()));
-    let mut downloads = std::pin::pin!(downloads);
-    let mut processed = 0;
-    while let Some(outcome) = downloads.next().await {
-        if report.send(outcome).is_err() {
-            return Ok(true);
-        }
-        processed += 1;
-    }
-    Ok(processed < files.len())
-}
-
 #[cfg(test)]
-#[path = "../../../../../tests/apps/frontend/src/panel/download_debug/batch.rs"]
+#[path = "../../../../../../tests/apps/frontend/src/panel/downloads/diagnostics/batch.rs"]
 mod tests;

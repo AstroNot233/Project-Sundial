@@ -3,12 +3,9 @@
 
 use crate::Loaded;
 use crate::modpacks::{ImportEvent, ModpackImport};
+use axlauncher_core::desktop::installation::{InstallRequest, InstallTarget};
 use axlauncher_core::desktop::modpacks::DesktopModpacks;
 use axlauncher_core::desktop::settings::{MinecraftRoot, SettingsSnapshot};
-use axlauncher_core::desktop::{
-    installation::{InstallRequest, InstallTarget},
-    settings::DownloadOptions,
-};
 use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::state::profile::Game;
 use axlauncher_ui::{AppContext, Context, Entity, Window};
@@ -47,8 +44,6 @@ impl RootView {
         });
         cx.subscribe_in(&modpack, window, Self::modpack_event)
             .detach();
-        cx.observe(&modpack, Self::modpack_download_changed)
-            .detach();
         modpack
     }
 
@@ -63,6 +58,25 @@ impl RootView {
         self.install_modpack(view, window, cx);
     }
 
+    pub(in crate::panel) fn modpack_download_action(
+        &mut self,
+        _: &Entity<super::super::downloads::DownloadsPanel>,
+        action: &super::super::downloads::ManualAction,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        use super::super::downloads::ManualAction;
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
+        match *action {
+            ManualAction::Skip(id) => self.modpack.update(cx, |view, cx| {
+                view.skip_manual_files(id, options, self.events.clone(), window, cx);
+            }),
+            ManualAction::Abandon(id) => self.modpack.update(cx, |view, cx| {
+                view.abandon_download(id, window, cx);
+            }),
+        }
+    }
+
     fn install_modpack(
         &mut self,
         view: &Entity<ModpackImport>,
@@ -72,9 +86,7 @@ impl RootView {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        let options = axlauncher_core::desktop::settings::DownloadOptions::from_snapshot(
-            self.settings.as_ref(),
-        );
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
         let events = self.events.clone();
         let service = DesktopModpacks::new(paths, &events);
         view.update(cx, |view, cx| {
@@ -95,7 +107,7 @@ impl RootView {
             cx.notify();
             return;
         };
-        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
         let request = match InstallRequest::new(data, target, options, &self.events) {
             Ok(request) => request,
             Err(error) => {

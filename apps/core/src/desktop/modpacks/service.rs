@@ -15,8 +15,8 @@ mod observation;
 mod state;
 mod types;
 
+use super::downloads::Cancellation;
 pub use handle::{DesktopModpacks, ModpackInstallHandle};
-pub(super) use types::Cancellation;
 pub use types::{
     ManualFilePrompt, ModpackGameStage, ModpackGameState, ModpackInspectError, ModpackInspectView,
     ModpackInstallError, ModpackInstallTerminal, ModpackOptionView, ModpackPackState,

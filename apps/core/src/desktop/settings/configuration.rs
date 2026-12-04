@@ -121,6 +121,15 @@ pub struct SettingsSnapshot {
 }
 
 impl SettingsSnapshot {
+    pub fn download_options(settings: Option<&Self>) -> super::DownloadOptions {
+        let sources = settings.map(Self::service_sources).unwrap_or_default();
+        super::DownloadOptions::from_preferences(
+            sources.preference(DownloadSource::MinecraftMetadata),
+            sources.preference(DownloadSource::MinecraftFiles),
+            sources.preference(DownloadSource::MavenCentral),
+        )
+    }
+
     pub fn theme(&self) -> ThemeChoice {
         self.data.theme()
     }
@@ -154,8 +163,21 @@ impl SettingsSnapshot {
         self.data.memory()
     }
 
-    pub fn max_concurrent_downloads(&self) -> u32 {
-        self.data.max_concurrent_downloads()
+    pub fn download_connections(&self) -> std::num::NonZeroU32 {
+        self.data.download_limits().0
+    }
+
+    pub fn download_speed_limit(&self) -> Option<std::num::NonZeroU64> {
+        self.data.download_limits().1
+    }
+
+    pub(super) fn apply_download_limits(settings: Option<&Self>) {
+        let defaults = Self::default();
+        let settings = settings.unwrap_or(&defaults);
+        axlauncher_worker::downloads::configure_limits(
+            settings.download_connections(),
+            settings.download_speed_limit(),
+        );
     }
 
     pub fn service_sources(&self) -> ServiceSourceOptions {

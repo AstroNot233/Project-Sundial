@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::settings::{
-    DownloadOptions, DownloadSource, SettingsCommandError, SettingsRequest, SettingsSnapshot,
-    SourcePreference,
+    DownloadSource, SettingsCommandError, SettingsRequest, SettingsSnapshot, SourcePreference,
 };
 use axlauncher_scheduler::UiKey;
 use axlauncher_ui::prelude::*;
@@ -252,7 +251,7 @@ impl RootView {
         settings: Option<SettingsSnapshot>,
         cx: &mut Context<'_, Self>,
     ) {
-        let options = DownloadOptions::from_snapshot(settings.as_ref());
+        let options = SettingsSnapshot::download_options(settings.as_ref());
         self.profile_creation.update(cx, |form, cx| {
             form.configure(self.paths.is_some(), options.clone(), cx)
         });

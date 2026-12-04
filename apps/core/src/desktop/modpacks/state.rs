@@ -21,6 +21,7 @@ use crate::desktop::settings::DownloadOptions;
 pub(super) struct RunContext {
     pub(super) data: DataDir,
     pub(super) events: DesktopEvents,
+    pub(super) task: crate::desktop::downloads::TaskStages,
     pub(super) minecraft: Option<(MinecraftRoot, String)>,
 }
 

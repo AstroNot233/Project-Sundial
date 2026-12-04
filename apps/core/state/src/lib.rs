@@ -11,8 +11,11 @@
 mod document;
 pub mod javas;
 pub mod jobs;
+#[path = "settings/minecraft_root.rs"]
+mod minecraft_root;
 pub mod profile;
 mod settings;
+mod settings_data;
 #[cfg(test)]
 #[path = "../../../../tests/apps/core/state/src/test_support.rs"]
 mod test_support;

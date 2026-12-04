@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
+use std::time::Duration;
 
 use super::*;
 use axlauncher_network_spi::{FetchError, Network};
@@ -44,17 +45,39 @@ impl Network for FakeNetwork {
 }
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
-    use std::task::{Context, Poll, Waker};
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
 
-    let waker = Waker::noop();
-    let mut context = Context::from_waker(waker);
-    let mut future = std::pin::pin!(future);
-    loop {
-        match future.as_mut().poll(&mut context) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => std::thread::yield_now(),
+impl axlauncher_download_spi::FileDownloader for FakeNetwork {
+    async fn download(
+        &self,
+        job: axlauncher_download_spi::DownloadJob<'_>,
+        _: Option<axlauncher_download_spi::ExtraDigest>,
+    ) -> Result<(), axlauncher_download_spi::DownloadFailure> {
+        let source = job.sources.first().ok_or("missing object URL")?;
+        let bytes = self
+            .fetch(source)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !job.sha1.is_some_and(|sha1| verify(&bytes, sha1)) {
+            return Err("Invalid object digest".into());
         }
+        axlauncher_storage::write_atomic(job.destination, &bytes)
+            .map_err(|error| error.to_string().into())
     }
+}
+
+fn install(
+    network: &FakeNetwork,
+    root: &Path,
+    major: u32,
+    report: impl FnMut(Progress),
+) -> impl std::future::Future<Output = Result<InstalledRuntime, RuntimeError>> {
+    super::install(network, network, &LocalRuntimeLock, root, major, 4, report)
 }
 
 fn temp() -> PathBuf {

@@ -1,14 +1,16 @@
 //! Download requests contain configuration and file descriptors, never file bodies.
 
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 
 use axlauncher_download_spi::{DownloadJob, ExtraDigest, PackOrigins, TransferStats};
 use axlauncher_network::{MirrorSettings, ReqwestNetwork};
 use serde::{Deserialize, Serialize};
 
-mod client;
-pub use client::{Downloads, stats};
-pub(crate) use client::{close, configure, wait_closed};
+pub(crate) use super::download_client::DownloadLease;
+pub use super::download_client::{Downloads, configure_limits, stats};
+pub(crate) use super::download_client::{close, configure, wait_closed};
+pub use super::download_progress::{ProgressSnapshot, TransferProgress};
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Route {
@@ -41,10 +43,59 @@ impl Route {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    revision: u64,
+    connections: NonZeroU32,
+    speed: Option<NonZeroU64>,
+}
+
+impl Limits {
+    pub(crate) const fn new(
+        revision: u64,
+        connections: NonZeroU32,
+        speed: Option<NonZeroU64>,
+    ) -> Self {
+        Self {
+            revision,
+            connections,
+            speed,
+        }
+    }
+
+    pub const fn revision(self) -> u64 {
+        self.revision
+    }
+    pub const fn connections(self) -> NonZeroU32 {
+        self.connections
+    }
+    pub const fn speed(self) -> Option<NonZeroU64> {
+        self.speed
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            connections: NonZeroU32::new(256).unwrap_or(NonZeroU32::MIN),
+            speed: None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Command {
+    Transfer(Box<Transfer>),
+    Configure(Limits),
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Transfer {
     route: Route,
     file: File,
+    progress: bool,
+    limits: Limits,
 }
 
 /// A download job descriptor without transport configuration or credentials.
@@ -69,11 +120,34 @@ impl Transfer {
         Ok(Self::with_file(route, File::new(job, digest)?))
     }
 
-    pub(super) fn with_file(route: Route, mut file: File) -> Self {
+    pub(crate) fn with_file(route: Route, mut file: File) -> Self {
         if route == Route::Pack(PackOrigins::CurseForge) {
             file.add_curseforge_alternates();
         }
-        Self { route, file }
+        Self {
+            route,
+            file,
+            progress: false,
+            limits: Limits::default(),
+        }
+    }
+
+    pub(crate) fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    pub(crate) fn with_progress(mut self, progress: bool) -> Self {
+        self.progress = progress;
+        self
+    }
+
+    pub fn tracks_progress(&self) -> bool {
+        self.progress
     }
 
     pub fn route(&self) -> &Route {
@@ -131,6 +205,14 @@ impl File {
         }
     }
 
+    pub(crate) fn destination(&self) -> &std::path::Path {
+        &self.destination
+    }
+
+    pub(crate) fn size(&self) -> Option<u64> {
+        self.size
+    }
+
     pub fn digest(&self) -> Option<ExtraDigest> {
         self.digest
     }
@@ -139,6 +221,7 @@ impl File {
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Reply {
     Stats(TransferStats),
+    Progress(u64),
     NotFound,
 }
 
