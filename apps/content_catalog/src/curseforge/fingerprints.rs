@@ -53,13 +53,15 @@ fn merge_matches(
         return Err(CatalogError::FingerprintIndexUnavailable);
     }
     for ExactMatch { id, file } in result.exact_matches {
+        // CurseForge can return candidates from outside the requested game or batch.
+        if file.game_id != MINECRAFT_GAME_ID {
+            continue;
+        }
         let fingerprint = file.file_fingerprint.ok_or(CatalogError::InvalidResponse)?;
-        if file.game_id != MINECRAFT_GAME_ID
-            || file.mod_id != id
-            || file.id == 0
-            || id == 0
-            || requested.binary_search(&fingerprint).is_err()
-        {
+        if requested.binary_search(&fingerprint).is_err() {
+            continue;
+        }
+        if file.mod_id != id || file.id == 0 || id == 0 {
             return Err(CatalogError::InvalidResponse);
         }
         matches.entry(fingerprint).or_default().push(file);

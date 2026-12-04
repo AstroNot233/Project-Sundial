@@ -99,7 +99,6 @@ struct Batch {
     projects: Vec<ProjectRecord>,
     lookups: Vec<Lookup>,
     updates: Vec<UpdateRecord>,
-    fingerprints: Vec<(Sha1, u32)>,
     installed: BTreeMap<u32, BTreeSet<Channel>>,
 }
 
@@ -128,9 +127,8 @@ async fn resolve(
     .await?;
     let mut batch = Batch::default();
     batch.add_cached(cached, locals)?;
-    batch
-        .identify(catalog, locals, &needed, &fingerprints, stop)
-        .await?;
+    let inputs = fingerprint_inputs(index, locals, &needed, &fingerprints, stop).await?;
+    batch.identify(catalog, inputs).await?;
     let requested = batch.requests(index, target, mode).await?;
     if !requested.is_empty() {
         let projects = catalog
@@ -142,6 +140,32 @@ async fn resolve(
         database(index.clone(), move |session| batch.store(&session)).await?;
     }
     Ok(())
+}
+
+async fn fingerprint_inputs<'a>(
+    index: &ContentIndex,
+    locals: &'a [LocalHash],
+    needed: &BTreeSet<Sha1>,
+    cached: &BTreeMap<Sha1, u32>,
+    stop: &CancellationToken,
+) -> Result<Vec<(&'a LocalHash, u32)>, IndexError> {
+    let mut inputs = Vec::new();
+    let mut computed = Vec::new();
+    for file in locals.iter().filter(|file| file.is_in(needed)) {
+        if let Some(fingerprint) = file.cached_fingerprint(cached) {
+            inputs.push((file, fingerprint));
+        } else if let Some(fingerprint) = file.fingerprint(stop).await {
+            computed.push((file.digest(), fingerprint));
+            inputs.push((file, fingerprint));
+        }
+    }
+    if !computed.is_empty() {
+        database(index.clone(), move |session| {
+            session.store_fingerprints(&computed)
+        })
+        .await?;
+    }
+    Ok(inputs)
 }
 
 impl Batch {
@@ -168,17 +192,10 @@ impl Batch {
             || !self.projects.is_empty()
             || !self.lookups.is_empty()
             || !self.updates.is_empty()
-            || !self.fingerprints.is_empty()
     }
 
     fn store(&self, index: &IndexSession<'_>) -> Result<(), IndexError> {
-        index.store_with_fingerprints(
-            &self.versions,
-            &self.projects,
-            &self.lookups,
-            &self.updates,
-            &self.fingerprints,
-        )
+        index.store(&self.versions, &self.projects, &self.lookups, &self.updates)
     }
 
     fn add_cached(
@@ -216,16 +233,8 @@ impl Batch {
     async fn identify(
         &mut self,
         catalog: &impl CurseForgeCatalog,
-        locals: &[LocalHash],
-        needed: &BTreeSet<Sha1>,
-        cached: &BTreeMap<Sha1, u32>,
-        stop: &CancellationToken,
+        inputs: Vec<(&LocalHash, u32)>,
     ) -> Result<(), Error> {
-        let mut inputs = Vec::new();
-        for file in locals.iter().filter(|file| file.is_in(needed)) {
-            self.add_fingerprint(file, file.cached_fingerprint(cached), stop, &mut inputs)
-                .await;
-        }
         if inputs.is_empty() {
             return Ok(());
         }
@@ -238,23 +247,6 @@ impl Batch {
             )?;
         }
         Ok(())
-    }
-
-    async fn add_fingerprint<'a>(
-        &mut self,
-        file: &'a LocalHash,
-        cached: Option<u32>,
-        stop: &CancellationToken,
-        inputs: &mut Vec<(&'a LocalHash, u32)>,
-    ) {
-        let fingerprint = match cached {
-            Some(value) => Some(value),
-            None => file.fingerprint(stop).await,
-        };
-        if let Some(fingerprint) = fingerprint {
-            self.fingerprints.push((file.digest(), fingerprint));
-            inputs.push((file, fingerprint));
-        }
     }
 
     fn accept(&mut self, local: &LocalHash, matches: &[File]) -> Result<(), Error> {

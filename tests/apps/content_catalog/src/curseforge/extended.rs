@@ -27,15 +27,24 @@ fn fingerprint_queries_split_input_and_preserve_exact_collisions() {
 }
 
 #[test]
+fn fingerprint_lookup_keeps_valid_matches_when_the_response_contains_unrelated_files() {
+    let mut foreign = matched(10, 18);
+    foreign["file"]["gameId"] = json!(1);
+    let client = catalog([fingerprint_response(
+        &[9, 10, 11],
+        json!({"isCacheBuilt": true, "exactMatches": [foreign, matched(12, 19), matched(9, 17)]}),
+    )]);
+    let result = block_on(client.match_fingerprints(&[10, 9, 11])).unwrap();
+    assert_eq!(result.keys().copied().collect::<Vec<_>>(), [9]);
+    assert_eq!(result[&9][0].id, 17);
+}
+
+#[test]
 fn fingerprint_lookup_distinguishes_an_unready_index_and_invalid_results() {
     let expected = [
         (
             json!({"isCacheBuilt": false, "exactMatches": []}),
             CatalogError::FingerprintIndexUnavailable,
-        ),
-        (
-            json!({"isCacheBuilt": true, "exactMatches": [matched(10, 17)]}),
-            CatalogError::InvalidResponse,
         ),
         (
             json!({"isCacheBuilt": true, "exactMatches": [{"id": 25, "file": matched(9, 17)["file"]}]}),

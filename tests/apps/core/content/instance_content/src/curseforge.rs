@@ -185,19 +185,20 @@ async fn curseforge_only_packs_get_project_metadata_without_mod_updates() {
 }
 
 #[tokio::test]
-async fn errors_skip_the_rest_of_the_round_and_keep_fingerprints_and_lookups_unwritten() {
-    let (_root, index, path, stamp) = setup();
-    let sha1 = HASH.parse::<Sha1>().unwrap();
-    miss(&index, &sha1);
+async fn errors_skip_the_round_but_preserve_fingerprints_for_the_next_lookup() {
     for failure in [
         CatalogError::MissingApiKey,
         CatalogError::InvalidApiKey,
+        CatalogError::InvalidResponse,
         CatalogError::FingerprintIndexUnavailable,
         CatalogError::RateLimited {
             retry_after_seconds: 5,
         },
         CatalogError::AccessDenied { status: 403 },
     ] {
+        let (_root, index, path, stamp) = setup();
+        let sha1 = HASH.parse::<Sha1>().unwrap();
+        miss(&index, &sha1);
         assert_skipped(&index, &path, stamp, &sha1, failure).await;
     }
 }
@@ -234,7 +235,10 @@ async fn assert_skipped(
         fallback.coverage(),
         RemoteCoverage::CurseForgeSkipped | RemoteCoverage::RateLimited { .. }
     ));
-    assert_eq!(index.session().unwrap().fingerprint(sha1).unwrap(), None);
+    assert_eq!(
+        index.session().unwrap().fingerprint(sha1).unwrap(),
+        Some(FINGERPRINT)
+    );
     assert_eq!(
         index
             .session()
@@ -244,6 +248,14 @@ async fn assert_skipped(
         std::slice::from_ref(sha1)
     );
     assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
+
+    std::fs::remove_file(path).unwrap();
+    let recovered = Fake::default();
+    Fallback::new(Some(&recovered))
+        .resolve(index, vec![local()], None, Freshen::Expired, &stop)
+        .await
+        .unwrap();
+    assert_eq!(recovered.calls.load(Ordering::Relaxed), 1);
 }
 
 fn miss(index: &ContentIndex, sha1: &Sha1) {
