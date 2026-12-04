@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadMode, FileDownloader};
+use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadMode, FileDownloader, MissingFile};
 use axlauncher_install::{
     assets::{AssetIndexDocument, missing_flat_copies},
     prepare::{
@@ -114,9 +114,10 @@ pub(crate) async fn prepare_reporting(
         placement.staged_client,
     );
     let total = files.len();
-    let (assets, files): (Vec<_>, Vec<_>) = files
+    let (mut assets, files): (Vec<_>, Vec<_>) = files
         .into_iter()
         .partition(|file| file.mode == DownloadMode::MinecraftAsset);
+    largest_first(&mut assets);
     if total > 0 {
         report(Progress::Downloading {
             processed: 0,
@@ -152,6 +153,11 @@ pub(crate) async fn prepare_reporting(
         ));
     }
     Ok(prepared)
+}
+
+/// Starts the large sound files first so they do not finish after the small objects.
+fn largest_first(assets: &mut [MissingFile]) {
+    assets.sort_by_key(|asset| std::cmp::Reverse(asset.size));
 }
 
 fn materialise_flat(
