@@ -31,7 +31,7 @@
     "architecture": "node scripts/architecture.ts --allow .deslop-please.allow",
     "hooks": "prek run --all-files",
     "hooks:install": "prek install",
-    "test:scripts": "node --test scripts/*.test.ts"
+    "test:scripts": "node --test scripts/*.test.ts tests/scripts/*.test.ts"
   },
   "devDependencies": {
     "turbo": "~2.11.13",

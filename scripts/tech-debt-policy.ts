@@ -3,10 +3,10 @@
 
 import { isDeepStrictEqual } from "node:util";
 import {
-  adjacentWeek, aggregate, DIRECTIONS, movement,
+  adjacentWeek, aggregate, DIRECTIONS, exemptionKey, movement,
 } from "./tech-debt-ledger.ts";
 import type { ClosedEntry, Exemption, Ledger, OpenEntry } from "./tech-debt-ledger.ts";
-import type { Baseline } from "./ratchet-baseline.ts";
+import type { MetricValue } from "./ratchet-types.ts";
 
 const WEEKLY_QUOTA = 3;
 const MAX_HOTFIXES = 2;
@@ -32,15 +32,19 @@ function savedFields(entry: OpenEntry | ClosedEntry): OpenEntry {
   return { id, kind, metric, openedWeek, author, issue, severity, effort, status: "open" };
 }
 
-function newClosures(base: Ledger, candidate: Ledger, currentWeek: string): ClosedEntry[] {
+function recordedDuringPR(week: string, pr: PullRequest): boolean {
+  return week >= pr.openedWeek && week <= pr.currentWeek;
+}
+
+function newClosures(base: Ledger, candidate: Ledger, pr: PullRequest): ClosedEntry[] {
   const previous = new Map(base.entries.map((entry) => [entry.id, entry]));
   const closures: ClosedEntry[] = [];
   for (const entry of candidate.entries) {
     const original = previous.get(entry.id);
     previous.delete(entry.id);
     if (original === undefined) {
-      if (entry.status !== "open" || entry.openedWeek !== currentWeek) {
-        throw new Error(`${entry.id} must be registered open in the current week`);
+      if (entry.status !== "open" || !recordedDuringPR(entry.openedWeek, pr)) {
+        throw new Error(`${entry.id} must be registered open during the pull request`);
       }
       continue;
     }
@@ -50,8 +54,8 @@ function newClosures(base: Ledger, candidate: Ledger, currentWeek: string): Clos
       }
       continue;
     }
-    if (!isDeepStrictEqual(original, savedFields(entry)) || entry.closedWeek !== currentWeek) {
-      throw new Error(`${entry.id} must preserve its registration and close in the current week`);
+    if (!isDeepStrictEqual(original, savedFields(entry)) || !recordedDuringPR(entry.closedWeek, pr)) {
+      throw new Error(`${entry.id} must preserve its registration and close during the pull request`);
     }
     closures.push(entry);
   }
@@ -77,7 +81,10 @@ export interface PullRequest {
   readonly number: number;
   readonly author: string;
   readonly labels: readonly string[];
+  readonly openedWeek: string;
   readonly currentWeek: string;
+  readonly approvedBy: ReadonlySet<string>;
+  readonly approvedByMaintainers: ReadonlySet<string>;
 }
 
 export interface WeeklyAudit {
@@ -98,21 +105,34 @@ interface PullRequestChanges {
 
 function validateApprovals(base: Ledger, candidate: Ledger, pr: PullRequest): Exemption | undefined {
   for (const pause of addedRecords(base.pauses, candidate.pauses, ({ week }) => week)) {
-    if (pause.approvedWeek !== pr.currentWeek || pause.approvedBy === pr.author) {
-      throw new Error("A pause requires a separate approver and must be recorded in its approval week");
+    if (!recordedDuringPR(pause.approvedWeek, pr) || pause.week <= pr.currentWeek
+        || pause.approvedBy === pr.author || !pr.approvedByMaintainers.has(pause.approvedBy)) {
+      throw new Error("A future pause requires an approving review from the named maintainer");
     }
   }
-  const exemptions = addedRecords(base.exemptions, candidate.exemptions, ({ pr: number }) => number);
+  const exemptions = addedRecords(base.exemptions, candidate.exemptions, exemptionKey);
   for (const exemption of exemptions) {
-    if (exemption.pr !== pr.number || exemption.week !== pr.currentWeek
-        || exemption.approvedBy === pr.author || !pr.labels.includes(exemption.label)) {
-      throw new Error("An exemption requires the matching PR label, current week and a separate approver");
+    if (exemption.pr !== pr.number || !recordedDuringPR(exemption.week, pr) || exemption.approvedBy === pr.author) {
+      throw new Error("An exemption must reference its pull request, a recorded week and a separate maintainer");
+    }
+    if (exemption.week === pr.currentWeek && !pr.approvedByMaintainers.has(exemption.approvedBy)) {
+      throw new Error("An exemption requires an approving review from the named maintainer on the designated PR");
+    }
+    if (exemption.week === pr.currentWeek && !pr.labels.includes(exemption.label)) {
+      throw new Error("A new current-week exemption requires its matching GitHub label");
+    }
+    if (exemption.week < pr.currentWeek && exemption.label === "hotfix") {
+      throw new Error("Remove the expired hotfix record before merging or renew it for the current week");
     }
   }
-  if (hotfixes(candidate, pr.currentWeek) > MAX_HOTFIXES) {
-    throw new Error(`At most ${String(MAX_HOTFIXES)} hotfix deferrals are allowed per ISO week`);
+  for (const week of new Set(exemptions.map((exemption) => exemption.week))) {
+    if (hotfixes(candidate, week) > MAX_HOTFIXES) {
+      throw new Error(`At most ${String(MAX_HOTFIXES)} hotfix deferrals are allowed per ISO week`);
+    }
   }
-  return exemptions[0];
+  return candidate.exemptions.find((exemption) => exemption.pr === pr.number
+    && exemption.week === pr.currentWeek && pr.labels.includes(exemption.label)
+    && exemption.approvedBy !== pr.author && pr.approvedByMaintainers.has(exemption.approvedBy));
 }
 
 export function pullRequestChanges(base: Ledger, candidate: Ledger, pr: PullRequest): PullRequestChanges {
@@ -120,7 +140,7 @@ export function pullRequestChanges(base: Ledger, candidate: Ledger, pr: PullRequ
     throw new Error("The enforcement start week is immutable after activation");
   }
   const exemption = validateApprovals(base, candidate, pr);
-  const closures = newClosures(base, candidate, pr.currentWeek);
+  const closures = newClosures(base, candidate, pr);
   const previousWeek = adjacentWeek(pr.currentWeek, "previous");
   const previous = audit(base, previousWeek);
   const settlements = closures.filter(({ settlesWeek }) => settlesWeek !== undefined);
@@ -129,27 +149,31 @@ export function pullRequestChanges(base: Ledger, candidate: Ledger, pr: PullRequ
     throw new Error("Late credit can only settle the outstanding quota from the previous week");
   }
   for (const closure of closures) {
-    if (closure.verifiedBy === pr.author) {
-      throw new Error(`${closure.id} requires review by someone other than the PR author`);
+    if (closure.closedWeek < pr.currentWeek && closure.settlesWeek === undefined) {
+      throw new Error(`${closure.id} requires settles_week to credit a previous week`);
+    }
+    if (closure.verifiedBy === pr.author || !pr.approvedBy.has(closure.verifiedBy)) {
+      throw new Error(`${closure.id} requires an approving review from the named independent verifier`);
     }
   }
   return { closures, exemption, result: audit(candidate, previousWeek) };
 }
 
-function number(baseline: Baseline, metric: string): number {
-  const value = baseline.numbers.get(metric);
+function number(metrics: ReadonlyMap<string, MetricValue>, metric: string): number {
+  const value = metrics.get(metric)?.actual;
   if (value === undefined) {
     throw new Error(`Missing ratchet metric ${metric}`);
   }
   return value;
 }
 
-export function validateRatchetCredit(closures: readonly ClosedEntry[], base: Baseline, candidate: Baseline): void {
+export function validateRatchetCredit(
+  closures: readonly ClosedEntry[],
+  base: ReadonlyMap<string, MetricValue>,
+  candidate: ReadonlyMap<string, MetricValue>,
+): void {
   if (closures.length === 0) {
     return;
-  }
-  if (base.counterVersion !== candidate.counterVersion) {
-    throw new Error("Debt credit requires the same ratchet counter version on both sides");
   }
   const delta = new Map<string, number>();
   for (const metric of DIRECTIONS.keys()) {
@@ -164,7 +188,8 @@ export function validateRatchetCredit(closures: readonly ClosedEntry[], base: Ba
     if (entry.before !== number(base, metric) || entry.after !== number(candidate, metric)) {
       throw new Error(`${entry.id} values must match the base and candidate ratchet baselines`);
     }
-    for (const key of new Set([metric, aggregate(metric)])) {
+    const creditMetric = metric === "duplicate_crate_names" ? "duplicate_extra_versions" : aggregate(metric);
+    for (const key of new Set([metric, creditMetric])) {
       const remaining = (delta.get(key) ?? 0) - 1;
       if (remaining < 0) {
         throw new Error(`${entry.id} has insufficient net improvement in ${key}`);
