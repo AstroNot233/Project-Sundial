@@ -35,7 +35,7 @@ pub struct StageHandle {
 }
 
 impl DownloadCenter {
-    pub fn begin(
+    pub(in crate::desktop) fn begin(
         &self,
         kind: DownloadTaskKind,
         label: &str,
@@ -95,9 +95,6 @@ impl Drop for TaskOwner {
 }
 
 impl TaskStages {
-    pub fn id(&self) -> TaskId {
-        self.id
-    }
     pub fn stage(&self, kind: StageKind) -> StageHandle {
         StageHandle {
             task: self.clone(),

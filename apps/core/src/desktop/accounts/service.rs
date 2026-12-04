@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The desktop account service and its committed observations.
+//! The desktop account facade and its committed observations.
 
 use std::sync::Arc;
 use std::{fmt, num::NonZeroU16};
@@ -12,7 +12,10 @@ use axlauncher_event::{
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_observability::{TraceContext, instrument_result, metric};
 use axlauncher_storage::{DataDir, DataPath};
-use axlauncher_worker::{DesktopAccounts as Worker, ObserveCommit};
+use axlauncher_worker::{
+    DesktopAccounts as Worker, ObserveCommit,
+    accounts::{Action, Identity, Reply},
+};
 use uuid::Uuid;
 
 use super::data::DataRoot;
@@ -20,15 +23,18 @@ use super::events::{DesktopEvents, RequestCompletion, RootEvents, RootScope, pub
 
 pub use axlauncher_network_spi::ServiceHost as SignInProxy;
 pub use axlauncher_worker::accounts::{
-    Account, AccountCommit, AccountId, AccountKey, AccountSnapshot, Action, Change, ChoiceId,
-    CommittedChange, Identity, LauncherAccount, LauncherId, Method, Persistence, Profile, Reply,
-    SelectionChange, SignInCommit,
+    Account, AccountCommit, AccountId, AccountKey, AccountSnapshot, Change, ChoiceId,
+    CommittedChange, LauncherAccount, LauncherId, Method, Persistence, Profile, SelectionChange,
 };
+mod sign_in;
+pub use sign_in::{SignInCommit, SignInOutcome, SignInRequest, SignInStage};
 
 /// Local launch identity for diagnostics; never contains a live access token.
 #[derive(Clone)]
+#[cfg(feature = "dev-tools")]
 pub struct PreviewSession(pub(super) axlauncher_launch::plan::Session);
 
+#[cfg(feature = "dev-tools")]
 impl PreviewSession {
     pub fn offline(name: impl Into<String>) -> Self {
         Self(axlauncher_launch::plan::Session::offline(name.into()))
@@ -100,6 +106,7 @@ pub fn for_root(data: impl Into<DataRoot>, events: &DesktopEvents) -> Arc<Deskto
 }
 
 impl DesktopAccounts {
+    #[cfg(feature = "dev-tools")]
     pub fn preview(&self, account: &Account, proxy: Option<SignInProxy>) -> PreviewSession {
         PreviewSession(
             crate::launch_accounts::preview(account, &self.worker.data_dir())
@@ -162,16 +169,16 @@ impl DesktopAccounts {
 
     pub async fn sign_in(
         &self,
-        action: Action,
+        request: SignInRequest,
         commit: &SignInCommit,
-        stage: impl FnMut(Reply),
-    ) -> Result<Option<Reply>, AccountRequestError> {
+        stage: impl FnMut(SignInStage),
+    ) -> Result<Option<SignInOutcome>, AccountRequestError> {
         let metrics = self.events.metrics();
         metrics.counter(metric::ACCOUNT_REQUESTS).inc();
         let result = instrument_result(
             "account.sign_in",
             TraceContext::root(),
-            self.sign_in_inner(action, commit, stage),
+            self.sign_in_inner(request.into(), commit, stage),
         )
         .await;
         if result.is_err() {
@@ -184,14 +191,14 @@ impl DesktopAccounts {
         &self,
         action: Action,
         commit: &SignInCommit,
-        stage: impl FnMut(Reply),
-    ) -> Result<Option<Reply>, AccountRequestError> {
+        mut stage: impl FnMut(SignInStage),
+    ) -> Result<Option<SignInOutcome>, AccountRequestError> {
         if !commit.is_pending() {
             return Ok(None);
         }
         let receipt = tokio::select! {
             biased;
-            () = commit.cancelled() => {
+            () = commit.0.cancelled() => {
                 if let Action::Choose { choice, .. } = action {
                     self.discard_choice(choice);
                 }
@@ -199,10 +206,30 @@ impl DesktopAccounts {
             }
             receipt = self.commit_receipt() => receipt?,
         };
-        self.worker
-            .sign_in(action, commit, receipt, stage)
+        let reply = self
+            .worker
+            .sign_in(action, &commit.0, receipt, |reply| match reply {
+                Reply::Saving => commit.0.confirm_commit(),
+                Reply::Browser { url } => stage(SignInStage::Browser { url }),
+                Reply::Device { url, code } => stage(SignInStage::Device { url, code }),
+                _ => (),
+            })
             .await
-            .map_err(AccountRequestError::Worker)
+            .map_err(AccountRequestError::Worker)?;
+        match reply {
+            Some(Reply::Snapshot { snapshot, .. }) => Ok(Some(SignInOutcome::Saved(snapshot))),
+            Some(Reply::Profiles { choice, profiles }) if commit.is_pending() => {
+                Ok(Some(SignInOutcome::Profiles { choice, profiles }))
+            }
+            Some(Reply::Profiles { choice, .. }) => {
+                self.discard_choice(choice);
+                Ok(None)
+            }
+            None => Ok(None),
+            _ => Err(AccountRequestError::Worker(
+                "The account worker sent an invalid sign-in result.".into(),
+            )),
+        }
     }
 
     pub(super) async fn resolve(

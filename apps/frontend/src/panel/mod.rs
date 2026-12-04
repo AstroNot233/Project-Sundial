@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 
-use axlauncher_core::desktop::accounts::{PreviewSession, SignInProxy};
+#[cfg(feature = "dev-tools")]
+use axlauncher_core::desktop::accounts::PreviewSession;
+use axlauncher_core::desktop::accounts::SignInProxy;
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::events::{DesktopEvents, EventOrigin, EventScope};
 use axlauncher_core::desktop::settings::{
@@ -15,10 +17,11 @@ use axlauncher_core::desktop::settings::{
     fallen_proxy,
 };
 use axlauncher_scheduler::{FrontendScheduler, UiKey};
-use axlauncher_ui::{AppContext, Context, Entity, InputEvent, InputState, Task, Window};
+#[cfg(feature = "dev-tools")]
+use axlauncher_ui::InputEvent;
+use axlauncher_ui::{AppContext, Context, Entity, InputState, Task, Window};
 
 use crate::Loaded;
-use crate::content_debug::ContentDebug;
 use crate::discover::Discover;
 use crate::event_subscriptions::PanelSubscriptions;
 use crate::installations::Installation;
@@ -29,7 +32,11 @@ use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
 pub(crate) mod accounts;
 mod activity;
 mod construction;
-#[path = "downloads/diagnostics.rs"]
+#[cfg(feature = "dev-tools")]
+#[path = "../dev_tools/content_debug.rs"]
+mod content_debug;
+#[cfg(feature = "dev-tools")]
+#[path = "../dev_tools/download_debug.rs"]
 mod download_debug;
 #[path = "downloads/limits.rs"]
 mod download_limits;
@@ -52,6 +59,7 @@ pub(crate) struct RootView {
     ui: FrontendScheduler,
     paths: Option<DataRoot>,
     notice: Option<String>,
+    operation_feedback: Option<Result<String, String>>,
     settings: Option<SettingsSnapshot>,
     settings_client: Option<SettingsClient>,
     last_settings_commit: Option<(EventScope, NonZeroU64)>,
@@ -67,13 +75,16 @@ pub(crate) struct RootView {
     instance_subscriptions: instances::InstanceBindings,
     java: Entity<java::JavaPanel>,
     modpack: Entity<ModpackImport>,
-    download_debug: Entity<download_debug::DownloadDebug>,
     downloads: Entity<downloads::DownloadsPanel>,
-    content_debug: Entity<ContentDebug>,
+    #[cfg(feature = "dev-tools")]
+    download_debug: Entity<download_debug::DownloadDebug>,
+    #[cfg(feature = "dev-tools")]
+    content_debug: Entity<content_debug::ContentDebug>,
     content_index: Entity<instances::ContentIndexDebug>,
     discover: Entity<Discover>,
     download_limits: download_limits::DownloadLimits,
     download_sources: service_sources::DownloadSources,
+    #[cfg(feature = "dev-tools")]
     inspection: instances::launch::Inspection,
     memory_edits: memory_edits::MemoryEdits,
     installations: HashMap<PathBuf, HashMap<String, Installation>>,
@@ -89,8 +100,9 @@ pub(crate) struct RootView {
 
 impl RootView {
     fn initialize_events(&mut self, cx: &mut Context<'_, Self>) {
-        let player_input = self.player_input.clone();
-        cx.subscribe(&player_input, Self::player_changed).detach();
+        #[cfg(feature = "dev-tools")]
+        cx.subscribe(&self.player_input, Self::player_changed)
+            .detach();
         self.bind_account_events(cx);
         self.bind_instance_events(cx);
         self.record_loaded_selection(None);
@@ -101,10 +113,11 @@ impl RootView {
         self.page == shell::Page::Instances
     }
 
-    fn debug_page_is_open(&self) -> bool {
-        self.page == shell::Page::Debug
+    fn content_page_is_open(&self) -> bool {
+        self.page == shell::Page::Content
     }
 
+    #[cfg(feature = "dev-tools")]
     fn java_changed(
         &mut self,
         _: Entity<java::JavaPanel>,
@@ -119,6 +132,7 @@ impl RootView {
         cx.notify();
     }
 
+    #[cfg(feature = "dev-tools")]
     fn player_changed(
         &mut self,
         _: Entity<InputState>,
@@ -135,6 +149,7 @@ impl RootView {
         self.accounts.read(cx).player_name(cx)
     }
 
+    #[cfg(feature = "dev-tools")]
     fn preview_session(&self, cx: &Context<'_, Self>) -> PreviewSession {
         self.accounts.read(cx).preview_session(cx)
     }
@@ -144,6 +159,7 @@ impl RootView {
     }
 
     /// Drops the diagnostics preview, because what it described has changed.
+    #[cfg(feature = "dev-tools")]
     fn invalidate_inspection(&mut self) {
         self.inspection = instances::launch::Inspection::default();
     }
@@ -179,10 +195,10 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         match result {
-            Ok(directory) => self
-                .activity
-                .success(format!("Created {name} at {}", directory.display())),
-            Err(error) => self.activity.error(error),
+            Ok(directory) => {
+                self.show_operation_success(format!("Created {name} at {}", directory.display()))
+            }
+            Err(error) => self.show_operation_error(error),
         }
         cx.notify();
     }
@@ -193,6 +209,7 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         self.record_loaded_selection(previous);
+        #[cfg(feature = "dev-tools")]
         self.invalidate_inspection();
         self.defer_content_index(cx);
         cx.notify();
@@ -202,8 +219,21 @@ impl RootView {
         previous: Option<axlauncher_core::desktop::instance_model::InstanceId>,
     ) {
         if let Err(error) = self.publish_instance_selection(previous, EventOrigin::System) {
-            self.activity.error(error.to_string());
+            self.show_operation_error(error.to_string());
         }
+    }
+
+    fn show_operation_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        #[cfg(feature = "dev-tools")]
+        self.activity.error(message.clone());
+        self.operation_feedback = Some(Err(message));
+    }
+
+    fn show_operation_success(&mut self, message: String) {
+        #[cfg(feature = "dev-tools")]
+        self.activity.success(message.clone());
+        self.operation_feedback = Some(Ok(message));
     }
 
     fn settings_readonly(&self) -> bool {

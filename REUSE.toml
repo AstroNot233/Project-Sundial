@@ -39,6 +39,9 @@ path = [
   "apps/core/src/desktop_java/runtime_view.rs",
   "apps/core/src/desktop_data.rs",
   "apps/core/src/desktop_discovery.rs",
+  "apps/core/src/host_bootstrap.rs",
+  "apps/core/src/desktop/accounts/sign_in.rs",
+  "apps/core/src/downloads/debug.rs",
   "apps/core/src/desktop/launching/player.rs",
   "apps/core/src/desktop/launching/preflight.rs",
   "apps/core/spi/src/mc_version.rs",
@@ -60,6 +63,8 @@ path = [
   "tests/apps/core/src/desktop/modpacks/native.rs",
   "tests/apps/frontend/src/modpacks/service.rs",
   "tests/tests/event_paths/frontend_boundary.rs",
+  "tests/tests/event_paths/dev_tools_graph.rs",
+  "tests/tests/event_paths/dependency_graph.rs",
   "tests/shared/scheduler-backend/src/pipeline/cancellation.rs",
 ]
 SPDX-FileCopyrightText = "2026 Axolotl Team"

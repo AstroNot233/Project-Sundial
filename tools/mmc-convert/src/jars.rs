@@ -6,10 +6,10 @@ use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 
-use axlauncher_core::launch::Version;
-use axlauncher_core::launch::version::{Downloads, GameDownload};
-use axlauncher_core::storage::{AtomicFile, GameDir, VersionPath};
+use axlauncher_launch::Version;
+use axlauncher_launch::version::{Downloads, GameDownload};
 use axlauncher_modpack::MultiMcExport;
+use axlauncher_storage::{AtomicFile, GameDir, VersionPath};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 

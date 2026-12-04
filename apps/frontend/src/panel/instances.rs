@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::events::{EventOrigin, EventScope, ReserveError};
-use axlauncher_core::desktop::settings::MaximumHeap;
-use axlauncher_core::desktop::settings::SettingsSnapshot;
+use axlauncher_core::desktop::settings::{MaximumHeap, SettingsSnapshot};
 use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceId, InstanceRoot},
     instance_settings::{InstanceHeap, InstanceTarget, submit_heap},
@@ -44,6 +43,7 @@ pub(super) use content_index::{
 };
 mod folders;
 mod instance_row;
+#[cfg(feature = "dev-tools")]
 pub(super) mod launch;
 mod rename;
 mod upgrade;
@@ -173,7 +173,7 @@ impl RootView {
         ) {
             Ok(event) => event,
             Err(error) => {
-                self.activity.error(error.to_string());
+                self.show_operation_error(error.to_string());
                 cx.notify();
                 return;
             }

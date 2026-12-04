@@ -8,21 +8,21 @@ mod base;
 mod jars;
 mod patches;
 
-use axlauncher_core::storage::GameLayout;
+use axlauncher_storage::GameLayout;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use axlauncher_core::install::loader;
-use axlauncher_core::launch::{Target, chain, version};
-use axlauncher_core::network::ReqwestNetwork;
-use axlauncher_core::state::profile::{Game, Profile, StagedProfile};
-use axlauncher_core::storage::{
+use axlauncher_download_engine::Direct;
+use axlauncher_install::loader;
+use axlauncher_install_runtime::prepare;
+use axlauncher_launch::{Target, chain, version};
+use axlauncher_modpack::MultiMcExport;
+use axlauncher_network::ReqwestNetwork;
+use axlauncher_state::profile::{Game, Profile, StagedProfile};
+use axlauncher_storage::{
     AtomicFile, DataDir, DataPath, GameAccess, GameDir, ManagedFile, VersionPath, write_atomic,
 };
-use axlauncher_download_engine::Direct;
-use axlauncher_install_runtime::prepare;
-use axlauncher_modpack::MultiMcExport;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 

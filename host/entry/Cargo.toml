@@ -11,11 +11,13 @@ repository.workspace = true
 license.workspace = true
 
 [features]
+dev-tools = ["axlauncher_frontend/dev-tools"]
 logging-smoke = []
 
 [dependencies]
 axlauncher_core = { workspace = true }
 axlauncher_frontend = { workspace = true }
+axlauncher_worker = { workspace = true }
 tracing = { workspace = true }
 
 [lints]

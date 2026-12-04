@@ -10,8 +10,8 @@ use axlauncher_core::desktop::settings::{
     DownloadSource, SettingsClient, SettingsCommitted, SettingsReply, SettingsRequest,
     SourcePreference, ThemeChoice,
 };
-use axlauncher_core::storage::DataDir;
 use axlauncher_scheduler::Reply;
+use axlauncher_storage::DataDir;
 use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -131,11 +131,11 @@ fn settings_commits(
 
 #[test]
 fn a_reload_retries_when_a_newer_settings_commit_was_already_rendered() {
-    use axlauncher_core::state::profile::{self, Game};
+    use axlauncher_state::profile::{self, Game};
 
     let root = test_tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
-    let (startup, lifecycle) = axlauncher_core::desktop::bootstrap::start(Ok(data)).unwrap();
+    let (startup, lifecycle) = axlauncher_core::host_bootstrap::start(Ok(data)).unwrap();
     let events = lifecycle.events();
     let paths = startup.state.paths.clone().unwrap();
     let request = DataRootRequest::Reload(paths.clone());

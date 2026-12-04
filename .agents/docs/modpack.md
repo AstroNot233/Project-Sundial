@@ -325,11 +325,11 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
   for both destinations. A registered Minecraft root holds its install lock
   during game preparation and again during publication. Manual file selection
   runs with the lock released. The service verifies file digests and publishes
-  once the staged game and pack are ready. Import and Download debug
-  display the same task progress. Download debug samples the engine's global
-  transfer statistics while an import is running.
+  once the staged game and pack are ready. The import and the Downloads page
+  display progress from the same task. With `dev-tools` enabled, Download
+  Debug samples global transfer statistics while a diagnostic probe runs.
   [Desktop modpack service](../../apps/core/src/desktop/modpacks/service.rs) ·
-  [Download debug](../../apps/frontend/src/panel/download_debug.rs)
+  [Download Debug](../../apps/frontend/src/dev_tools/download_debug.rs)
 - Keep Modrinth, CurseForge, and MultiMC exports as distribution inputs to a
   new instance. MultiMC exports contribute bundled files and game requirements
   to the same plan. Converting installed foreign launcher data belongs in an

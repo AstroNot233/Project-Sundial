@@ -3,8 +3,8 @@ use axlauncher_core::desktop::{
     instance_model::{InstanceDirectorySnapshot, InstanceRoot, discover_root},
     instance_queries::{DirectoryCheck, check_directories},
 };
-use axlauncher_core::state::profile::{self, Game};
-use axlauncher_core::storage::{DataDir, DataPath, Directory};
+use axlauncher_state::profile::{self, Game};
+use axlauncher_storage::{DataDir, DataPath, Directory};
 
 use super::*;
 

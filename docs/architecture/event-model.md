@@ -81,6 +81,9 @@ scheduler instance and pipeline, injects the core facade and subscription
 handles into the frontend, and drains the backend instance on exit. The
 frontend constructs its own role instance. Host may decide process mode and
 startup order; it must not implement domain rules or mutate launcher state.
+The host resolves and starts Core through `core::host_bootstrap` and embeds
+images from the worker owner. Frontend code uses `core::desktop`, not the
+host bootstrap port or lower-level crates.
 
 ### Scheduler
 

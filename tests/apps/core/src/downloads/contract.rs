@@ -30,7 +30,7 @@ async fn shutdown_cancels_work_and_rejects_new_tasks() {
     assert!(owner.cancellation().is_cancelled());
     assert!(
         center
-            .begin(DownloadTaskKind::Diagnostic, "Probe", &[])
+            .begin(DownloadTaskKind::CatalogFile, "Catalog download", &[])
             .is_err()
     );
     drop(owner);
@@ -58,7 +58,7 @@ fn center() -> DownloadCenter {
 fn begin(center: &DownloadCenter) -> TaskOwner {
     center
         .begin(
-            DownloadTaskKind::Diagnostic,
+            DownloadTaskKind::CatalogFile,
             "Probe",
             &[StageKind::ContentFiles],
         )

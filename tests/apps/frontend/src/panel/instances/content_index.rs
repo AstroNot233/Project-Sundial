@@ -16,8 +16,8 @@ fn project_references_open_their_provider_with_the_id() {
 #[cfg(debug_assertions)]
 fn the_content_project_event_navigates_to_discover() {
     use axlauncher_core::desktop::events::DesktopLifecycle;
-    use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::{DataDir, DataPath};
+    use axlauncher_state::profile::{self, Game};
+    use axlauncher_storage::{DataDir, DataPath};
     use axlauncher_ui::{Palette, WindowOptions, kit};
     use gpui::TestAppContext;
 
@@ -44,7 +44,7 @@ fn the_content_project_event_navigates_to_discover() {
         kit::init(cx);
         Palette::Dark.install(cx);
         kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| debug_with_rows(startup, window, cx))
+            cx.new(|cx| content_with_rows(startup, window, cx))
         })
         .unwrap()
     });
@@ -192,7 +192,7 @@ fn assert_late_progress_does_not_replace_loaded_content(
     cx: &mut Context<'_, ContentIndexDebug>,
 ) {
     use axlauncher_core::desktop::content::{ContentStage, RefreshKind};
-    use axlauncher_core::event::{EventEnvelope, EventOrigin};
+    use axlauncher_event::{EventEnvelope, EventOrigin};
 
     let scope = EventScope::System;
     let canceled = ContentRefreshTerminal {
@@ -258,10 +258,10 @@ fn populated_table_leaves_room_for_the_toolbar_and_spans_the_header() {
 
 #[test]
 #[cfg(debug_assertions)]
-fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
+fn wheel_scroll_reaches_the_final_row_without_moving_the_content_page() {
     use axlauncher_core::desktop::events::DesktopLifecycle;
-    use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::{DataDir, DataPath};
+    use axlauncher_state::profile::{self, Game};
+    use axlauncher_storage::{DataDir, DataPath};
     use axlauncher_ui::{Palette, WindowOptions, kit, px, size};
     use gpui::{TestAppContext, VisualTestContext};
 
@@ -287,7 +287,7 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
         kit::init(cx);
         Palette::Dark.install(cx);
         kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| debug_with_rows(startup, window, cx))
+            cx.new(|cx| content_with_rows(startup, window, cx))
         })
         .unwrap()
     });
@@ -296,7 +296,7 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
     let _ = window.update(|window, cx| window.draw(cx));
     verify_table_scrolling(&mut window);
     verify_row_actions(&mut window);
-    use axlauncher_core::state::LauncherLanguage;
+    use axlauncher_core::desktop::settings::LauncherLanguage;
     for (width, language) in [
         (1150., LauncherLanguage::SimplifiedChinese),
         (720., LauncherLanguage::SimplifiedChinese),
@@ -398,13 +398,13 @@ fn verify_table_scrolling(window: &mut gpui::VisualTestContext) {
 }
 
 #[cfg(debug_assertions)]
-fn debug_with_rows(
+fn content_with_rows(
     startup: crate::Startup,
     window: &mut Window,
     cx: &mut Context<'_, RootView>,
 ) -> RootView {
     let mut root = RootView::new(startup, window, cx);
-    root.page = crate::panel::shell::Page::Debug;
+    root.page = crate::panel::shell::Page::Content;
     root.sync_content_index(window, cx);
     root.content_index.update(cx, |panel, _| {
         panel.list_task = None;
@@ -419,8 +419,8 @@ fn populated(
     window: &mut Window,
     cx: &mut Context<'_, ContentIndexDebug>,
 ) -> ContentIndexDebug {
-    use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::{DataDir, DataPath};
+    use axlauncher_state::profile::{self, Game};
+    use axlauncher_storage::{DataDir, DataPath};
 
     let mut view = ContentIndexDebug::new(events, window, cx);
     let root = tempfile::tempdir().unwrap();

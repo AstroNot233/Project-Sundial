@@ -51,7 +51,7 @@ impl RootView {
             return;
         };
         let Some(target) = InstallTarget::for_profile(&entry) else {
-            self.activity.error(format!(
+            self.show_operation_error(format!(
                 "Loader {} is not available in this build yet.",
                 game.loader().map_or("", |loader| loader.kind())
             ));
@@ -111,7 +111,7 @@ impl RootView {
         let job = match installations::start(paths, destination, target, options, observation, cx) {
             Ok(job) => job,
             Err(error) => {
-                self.activity.error(error.to_string());
+                self.show_operation_error(error.to_string());
                 cx.notify();
                 return;
             }
@@ -272,6 +272,7 @@ impl RootView {
                 .is_some_and(|current| current.workspace() == paths.workspace())
         {
             self.check_instance_directories(cx);
+            #[cfg(feature = "dev-tools")]
             self.invalidate_inspection();
         }
         self.set_installation(game_root, key, installation, cx);
@@ -467,6 +468,7 @@ impl RootView {
         launch: Launch,
         cx: &mut Context<'_, Self>,
     ) {
+        #[cfg(feature = "dev-tools")]
         self.activity.record_launch(directory, version, &launch);
         self.launches
             .insert(directory.to_path_buf(), (version.to_owned(), launch));

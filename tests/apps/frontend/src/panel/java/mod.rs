@@ -3,7 +3,7 @@
 
 use super::{Activity, JavaPanel, Operation, catalog_rows};
 use axlauncher_core::desktop::events::DesktopLifecycle;
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, DataPath};
 
 trait RunOperation {
     fn run(
@@ -123,7 +123,7 @@ fn java_panel_saves_a_preference_for_only_the_selected_native_root() {
     use axlauncher_core::desktop::{
         bootstrap::load_startup_with_events, settings::SettingsRequest,
     };
-    use axlauncher_core::storage::{GameDir, GameLayout, VersionPath};
+    use axlauncher_storage::{GameDir, GameLayout, VersionPath};
 
     let fixture = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(fixture.path().join("launcher")).unwrap();

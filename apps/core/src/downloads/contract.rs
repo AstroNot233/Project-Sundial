@@ -12,13 +12,17 @@ use uuid::Uuid;
 pub use super::download_options::DownloadOptions;
 
 pub use super::download_center::DownloadCenter;
-pub use super::download_task::{StageHandle, TaskOwner, TaskStages};
-pub use super::download_transfer::StageDownloader;
-pub use axlauncher_worker::Cancellation;
-pub use axlauncher_worker::downloads::stats;
+pub(super) use super::download_task::{TaskOwner, TaskStages};
+pub(super) use super::download_transfer::StageDownloader;
+use axlauncher_worker::Cancellation;
 
-pub fn debug_directory(data: &super::data::DataRoot) -> axlauncher_storage::DataDir {
-    data.0.clone()
+#[cfg(feature = "dev-tools")]
+#[path = "debug.rs"]
+pub mod debug;
+
+/// Total received bytes for the Downloads page's throughput sample.
+pub fn bytes_received() -> u64 {
+    axlauncher_worker::downloads::stats().bytes_received
 }
 
 pub(super) fn minecraft(

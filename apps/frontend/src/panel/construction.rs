@@ -25,18 +25,13 @@ impl RootView {
         let (theme, language) = environment::settings_appearance(loaded.settings.as_ref());
         let game_language = Self::new_game_language_field(language, window, cx);
         let modpack = Self::new_modpack_import(modpacks, ui.clone(), &loaded, window, cx);
-        let download_debug = Self::new_download_debug(
-            loaded.paths.clone(),
-            loaded.settings.as_ref(),
-            events.download_center(),
-            window,
-            cx,
-        );
-        let content_index = Self::new_content_index(events.clone(), window, cx);
         let download_sources = Self::new_download_sources(loaded.settings.as_ref(), window, cx);
         let accounts =
             Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);
         let java = Self::new_java_panel(loaded.paths.clone(), events.clone(), cx);
+        #[cfg(feature = "dev-tools")]
+        let download_debug = Self::new_download_debug(&loaded, &events, window, cx);
+        let content_index = Self::new_content_index(events.clone(), window, cx);
         let mut view = Self::assemble(
             RootInit {
                 loaded,
@@ -51,11 +46,12 @@ impl RootView {
                 theme,
                 game_language,
                 modpack,
-                download_debug,
-                content_index,
                 download_sources,
                 accounts,
                 java,
+                #[cfg(feature = "dev-tools")]
+                download_debug,
+                content_index,
             },
             window,
             cx,
@@ -66,55 +62,41 @@ impl RootView {
     }
 
     fn assemble(init: RootInit, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let RootInit {
-            loaded,
-            instances,
-            events,
-            ui,
-            settings_client,
-            root_input,
-            workspace_input,
-            player_input,
-            profile_creation,
-            theme,
-            game_language,
-            modpack,
-            download_debug,
-            content_index,
-            download_sources,
-            accounts,
-            java,
-        } = init;
+        let loaded = init.loaded;
         Self {
             page: shell::Page::Home,
             sidebar_collapsed: false,
-            downloads: Self::new_downloads(&events, window, cx),
-            discover: Self::new_discover(&loaded, &events, window, cx),
-            events,
-            ui,
-            game_language,
+            downloads: Self::new_downloads(&init.events, window, cx),
+            discover: Self::new_discover(&loaded, &init.events, window, cx),
+            #[cfg(feature = "dev-tools")]
+            download_debug: init.download_debug,
+            #[cfg(feature = "dev-tools")]
+            content_debug: cx.new(|cx| content_debug::ContentDebug::new(window, cx)),
+            content_index: init.content_index,
+            events: init.events,
+            ui: init.ui,
+            game_language: init.game_language,
             download_limits: Self::new_download_limits(&loaded, window, cx),
             paths: loaded.paths,
             notice: loaded.notice,
+            operation_feedback: None,
             settings: loaded.settings,
-            settings_client,
+            settings_client: init.settings_client,
             last_settings_commit: None,
-            theme,
-            root_input,
-            workspace_input,
+            theme: init.theme,
+            root_input: init.root_input,
+            workspace_input: init.workspace_input,
             root_editing: false,
-            player_input,
-            accounts,
-            profile_creation,
-            instances: instances::InstancesState::new(instances),
+            player_input: init.player_input,
+            accounts: init.accounts,
+            profile_creation: init.profile_creation,
+            instances: instances::InstancesState::new(init.instances),
             instance_operations: instances::InstanceOperations::default(),
             instance_subscriptions: instances::InstanceBindings::default(),
-            java,
-            modpack,
-            download_debug,
-            content_debug: cx.new(|cx| ContentDebug::new(window, cx)),
-            content_index,
-            download_sources,
+            java: init.java,
+            modpack: init.modpack,
+            download_sources: init.download_sources,
+            #[cfg(feature = "dev-tools")]
             inspection: instances::launch::Inspection::default(),
             memory_edits: memory_edits::MemoryEdits::default(),
             installations: HashMap::new(),
@@ -206,6 +188,7 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) -> Entity<java::JavaPanel> {
         let panel = cx.new(|cx| java::JavaPanel::new(paths, events, cx));
+        #[cfg(feature = "dev-tools")]
         cx.subscribe(&panel, Self::java_changed).detach();
         cx.observe(&panel, |_, _, cx| cx.notify()).detach();
         panel

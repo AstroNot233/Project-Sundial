@@ -8,7 +8,7 @@ use axlauncher_core::desktop::accounts::{
     root_scope,
 };
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, RootScope};
-use axlauncher_core::event::{
+use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
     ScopedRegistration,
 };

@@ -693,7 +693,6 @@ dependencies = [
  "axlauncher_loader",
  "axlauncher_mc_version",
  "axlauncher_minecraft_instances",
- "axlauncher_mod_metadata",
  "axlauncher_modpack",
  "axlauncher_network",
  "axlauncher_network_spi",
@@ -767,8 +766,11 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_content_render",
  "axlauncher_core",
- "axlauncher_download_engine",
+ "axlauncher_event",
+ "axlauncher_launch",
  "axlauncher_scheduler",
+ "axlauncher_state",
+ "axlauncher_storage",
  "axlauncher_ui",
  "futures",
  "gpui-pre",
@@ -786,6 +788,7 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_core",
  "axlauncher_frontend",
+ "axlauncher_worker",
  "tracing",
 ]
 
@@ -932,10 +935,16 @@ name = "axlauncher_mmc_convert"
 version = "0.1.0"
 dependencies = [
  "axlauncher_attributes",
- "axlauncher_core",
  "axlauncher_download_engine",
+ "axlauncher_install",
  "axlauncher_install_runtime",
+ "axlauncher_launch",
+ "axlauncher_loader",
  "axlauncher_modpack",
+ "axlauncher_network",
+ "axlauncher_spi",
+ "axlauncher_state",
+ "axlauncher_storage",
  "serde",
  "serde_json",
  "tempfile",
@@ -1058,6 +1067,7 @@ dependencies = [
  "axlauncher_domain",
  "axlauncher_download_engine",
  "axlauncher_download_spi",
+ "axlauncher_event",
  "axlauncher_install",
  "axlauncher_install_runtime",
  "axlauncher_launch",

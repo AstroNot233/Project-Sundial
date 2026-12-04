@@ -5,8 +5,12 @@
 
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_launch::plan::{Session, YggdrasilAgent};
-use axlauncher_storage::{DataDir, DataPath};
-use axlauncher_worker::accounts::{Account, AccountId, Identity};
+use axlauncher_storage::DataDir;
+#[cfg(feature = "dev-tools")]
+use axlauncher_storage::DataPath;
+#[cfg(feature = "dev-tools")]
+use axlauncher_worker::accounts::Account;
+use axlauncher_worker::accounts::{AccountId, Identity};
 
 /// A session ready for Minecraft, with the verified third-party agent when needed.
 pub(crate) async fn prepare(
@@ -37,7 +41,8 @@ pub(crate) async fn prepare(
 }
 
 /// A local diagnostic session built without reading or refreshing credentials.
-pub fn preview(account: &Account, data: &DataDir) -> Session {
+#[cfg(feature = "dev-tools")]
+pub(crate) fn preview(account: &Account, data: &DataDir) -> Session {
     let uuid = account.id().uuid().simple().to_string();
     match account.id() {
         AccountId::Offline(_) => Session::offline_profile(account.name(), uuid),

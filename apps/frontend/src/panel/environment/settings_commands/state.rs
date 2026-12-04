@@ -74,6 +74,7 @@ impl RootView {
                 || snapshot.service_sources().fallen_proxy()
                     != saved.service_sources().fallen_proxy()
         }) {
+            #[cfg(feature = "dev-tools")]
             self.invalidate_inspection();
         }
         let selected = saved.launcher_language();
@@ -221,10 +222,11 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.debug_page_is_open() {
+        if self.content_page_is_open() {
             self.sync_content_index(window, cx);
         }
         self.record_loaded_selection(previous_selection);
+        #[cfg(feature = "dev-tools")]
         self.invalidate_inspection();
 
         let root_text = Self::data_root_text(self.paths.as_ref());

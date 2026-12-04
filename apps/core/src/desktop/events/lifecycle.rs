@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 use super::observability::{DiagnosticSignal, Instrumentation};
 use super::{DesktopEvents, InstrumentationEvent, workers};
-use crate::WorkerImages;
+use axlauncher_worker::Images;
 
 struct LoggingTelemetry;
 
@@ -148,11 +148,7 @@ impl DesktopLifecycle {
 
     /// Closes admission and stops workers while final reserved events can still drain.
     pub fn begin_shutdown(&mut self) -> Option<JoinHandle<()>> {
-        self.shutdown_with(
-            |_| {},
-            WorkerImages::begin_shutdown,
-            |workers| workers.reap(),
-        )
+        self.shutdown_with(|_| {}, Images::begin_shutdown, |workers| workers.reap())
     }
 
     fn shutdown_with<T: Send + 'static>(

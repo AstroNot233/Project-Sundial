@@ -1,18 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{path::Path, sync::mpsc, time::Duration};
+use std::{
+    path::Path,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 use axlauncher_core::desktop::{
     events::{DesktopEvents, DesktopLifecycle},
     instances::DesktopInstances,
 };
-use axlauncher_core::event::{
+use axlauncher_event::{
     CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventEnvelope, EventHandler,
     HandlerOutcome, PostHook, Registration,
 };
-use axlauncher_core::state::profile::{self, Game};
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_state::profile::{self, Game};
+use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_ui::{AnyWindowHandle, AppContext, Entity, Palette, WindowOptions, kit};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -50,6 +54,26 @@ fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<
 }
 
 #[test]
+fn profile_creation_failure_reaches_the_normal_page_feedback() {
+    let fixture = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(fixture.path()).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let app = TestAppContext::single();
+    let view = desktop(&app, data, lifecycle.events());
+    app.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.show_creation("Fixture", Err("Profile could not be created".into()), cx);
+            assert_eq!(
+                view.operation_feedback,
+                Some(Err("Profile could not be created".into()))
+            );
+        });
+    });
+    app.run_until_parked();
+    app.quit();
+}
+
+#[test]
 fn entering_instances_and_reactivating_the_window_discover_external_profiles() {
     use crate::panel::shell::Page;
 
@@ -69,15 +93,26 @@ fn entering_instances_and_reactivating_the_window_discover_external_profiles() {
             view.navigate(Page::Instances, window, cx);
         });
     });
-    cx.run_until_parked();
+    wait_for_instance(&cx, &view, &first);
     assert_selection(&cx, &view, Some(&first));
     visual.deactivate_window();
     let second = profile::create(&profiles, "Added while inactive", Game::new("1.20.1")).unwrap();
     visual.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    assert!(cx.read(|cx| view.read(cx).instances.find(&second).is_some()));
+    wait_for_instance(&cx, &view, &second);
     assert_selection(&cx, &view, Some(&first));
     cx.quit();
+}
+
+fn wait_for_instance(cx: &TestAppContext, view: &Entity<RootView>, directory: &Path) {
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        cx.run_until_parked();
+        if cx.read(|cx| view.read(cx).instances.find(directory).is_some()) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "instance was not discovered");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 struct RetryRemoval;
@@ -194,7 +229,7 @@ fn assert_ignores_deliveries(
 
 #[test]
 fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection() {
-    use axlauncher_core::storage::{GameDir, GameLayout, VersionPath, canonical_game_path};
+    use axlauncher_storage::{GameDir, GameLayout, VersionPath, canonical_game_path};
 
     let fixture = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(fixture.path().join("data")).unwrap();

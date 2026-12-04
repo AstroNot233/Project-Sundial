@@ -14,10 +14,10 @@ use std::io;
 use std::rc::Rc;
 use std::thread::JoinHandle;
 
-use axlauncher_core::desktop::bootstrap::{self, DataDirectory};
 use axlauncher_core::desktop::events::{DesktopEventStartupError, DesktopLifecycle};
+use axlauncher_core::host_bootstrap::{self as bootstrap, DataDirectory};
 
-pub use axlauncher_core::WorkerImages;
+pub use axlauncher_worker::Images as WorkerImages;
 
 /// Embeds the six worker images in the calling platform binary.
 #[macro_export]

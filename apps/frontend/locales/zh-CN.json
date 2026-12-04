@@ -361,6 +361,8 @@
   "navigation.discover": "发现",
   "navigation.download-debug": "下载调试",
   "navigation.downloads": "下载",
+  "navigation.dismiss-feedback": "关闭",
+  "navigation.instance-content": "实例内容",
   "navigation.home": "主页",
   "navigation.instances": "实例",
   "navigation.reload": "重新加载",

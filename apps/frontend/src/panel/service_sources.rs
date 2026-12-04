@@ -276,9 +276,10 @@ impl RootView {
     ) {
         let options = SettingsSnapshot::download_options(settings.as_ref());
         self.profile_creation.update(cx, |form, cx| {
-            form.configure(self.paths.is_some(), options.clone(), cx)
+            form.configure(self.paths.is_some(), options, cx)
         });
-        self.configure_download_debug(options, cx);
+        #[cfg(feature = "dev-tools")]
+        self.configure_download_debug(SettingsSnapshot::download_options(settings.as_ref()), cx);
         self.accounts.update(cx, |accounts, _| {
             accounts.configure_sign_in(settings.as_ref())
         });

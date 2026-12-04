@@ -11,6 +11,7 @@ repository.workspace = true
 license.workspace = true
 
 [features]
+dev-tools = ["axlauncher_host/dev-tools"]
 logging-smoke = ["axlauncher_host/logging-smoke"]
 
 [[bin]]

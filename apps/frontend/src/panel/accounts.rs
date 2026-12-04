@@ -6,9 +6,11 @@
 use std::sync::Arc;
 
 pub(crate) use axlauncher_core::desktop::accounts::DesktopAccounts;
+#[cfg(feature = "dev-tools")]
+use axlauncher_core::desktop::accounts::PreviewSession;
 use axlauncher_core::desktop::accounts::{
     Account, AccountRootSession, AccountSnapshot, AccountSnapshotSlot, Change,
-    LaunchAccountSettled, LauncherId, PreviewSession, SignInCommit, SignInProxy, for_root,
+    LaunchAccountSettled, LauncherId, SignInCommit, SignInProxy, for_root,
 };
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::events::DesktopEvents;
@@ -187,6 +189,7 @@ impl AccountsPanel {
         }
     }
 
+    #[cfg(feature = "dev-tools")]
     pub(super) fn preview_session(&self, cx: &App) -> PreviewSession {
         let Some(account) = self.selected() else {
             return PreviewSession::offline(self.player_name(cx));
