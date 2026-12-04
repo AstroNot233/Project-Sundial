@@ -9,10 +9,11 @@ use super::*;
 #[test]
 fn separate_metadata_labels_have_distinct_accessibility_ids() {
     let app = TestAppContext::single();
+    let events = axlauncher_core::desktop::events::DesktopLifecycle::start().unwrap();
     let (handle, _) = app.update(|cx| {
         kit::init(cx);
         kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Discover::new(None, window, cx))
+            cx.new(|cx| Discover::new(None, events.events().download_center(), window, cx))
         })
         .unwrap()
     });

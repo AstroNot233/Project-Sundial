@@ -9,6 +9,7 @@ use axlauncher_download_spi::{DownloadFailure, ExtraDigest, FileDownloader};
 use axlauncher_network_spi::Network;
 
 mod blocking;
+mod connections;
 mod engine;
 mod ranges;
 mod resources;
@@ -39,7 +40,14 @@ impl<Transport: Network> FileDownloader for Direct<'_, Transport> {
     ) -> Result<(), DownloadFailure> {
         let verify = digest.map(verify::extra_digest);
         DownloadEngine::shared()
-            .download_job(self.0, job, verify.as_ref(), pending(), || true)
+            .download_job(
+                self.0,
+                job,
+                verify.as_ref(),
+                pending(),
+                || true,
+                &std::sync::Arc::default(),
+            )
             .await
     }
 }
@@ -67,3 +75,11 @@ mod range_recovery;
 #[cfg(test)]
 #[path = "../../../../../tests/apps/core/lib/download_engine/src/lib/range_splitting.rs"]
 mod range_splitting;
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/lib/download_engine/src/lib/assets.rs"]
+mod assets;
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/lib/download_engine/src/lib/asset_ranges.rs"]
+mod asset_ranges;

@@ -1,7 +1,8 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use axlauncher_network::DnsResolution;
 use axlauncher_network::auth::AuthHttp;
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_network_spi::auth::AuthNetwork;
@@ -31,12 +32,12 @@ fn run() -> i32 {
     let account_worker = RefCell::new(None);
     serve(move |command: Command, reply, cancel| {
         let request = command.into_parts().map_err(|error| error.to_string());
-        let worker = request.and_then(|(data, action)| {
-            for_root(&account_worker, data).map(|worker| (worker, action))
+        let worker = request.and_then(|(data, dns, action)| {
+            for_root(&account_worker, data).map(|worker| (worker, dns, action))
         });
         async move {
-            let (worker, action) = worker?;
-            worker.handle(action, reply, cancel).await
+            let (worker, dns, action) = worker?;
+            worker.handle(dns, action, reply, cancel).await
         }
     })
 }
@@ -61,6 +62,8 @@ fn for_root(slot: &WorkerSlot, data: DataDir) -> Result<Rc<Accounts<SystemCreden
 struct Accounts<Store> {
     service: AccountService<Store>,
     choices: RefCell<login::Choices>,
+    /// The host's latest name-resolution choice for new sign-in clients.
+    dns: Cell<DnsResolution>,
 }
 
 impl<Store: CredentialStore + 'static> Accounts<Store> {
@@ -68,15 +71,18 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
         Ok(Self {
             service: AccountService::new(data, store)?,
             choices: RefCell::new(login::Choices::default()),
+            dns: Cell::default(),
         })
     }
 
     async fn handle(
         self: Rc<Self>,
+        dns: DnsResolution,
         action: Action,
         reply: Responder<Reply>,
         cancel: Cancellation,
     ) -> Result<(), String> {
+        self.dns.set(dns);
         let commit = SignInCommit::reporting(cancel.clone(), move || reply.send(Reply::Saving));
         let outcome = self.dispatch(action, reply, &cancel, &commit).await;
         self.update_retention(reply.retention()).await;
@@ -255,7 +261,7 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
         if !key.id().is_online() {
             return reply.send(self.offline_reply(key, cancel)?);
         }
-        let network = auth(proxy)?;
+        let network = auth(self.dns.get(), proxy)?;
         reply.send(self.launch_reply(key, &network, cancel).await?)
     }
 
@@ -334,8 +340,8 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
     }
 }
 
-fn auth(proxy: Option<ServiceHost>) -> Result<AuthHttp, String> {
-    AuthHttp::desktop()
+fn auth(dns: DnsResolution, proxy: Option<ServiceHost>) -> Result<AuthHttp, String> {
+    AuthHttp::desktop(dns)
         .map(|network| network.with_fallen_proxy(proxy))
         .map_err(|_| "Could not initialize online sign-in.".to_owned())
 }

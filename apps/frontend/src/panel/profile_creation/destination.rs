@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_core::desktop::installation::{InstallRequest, InstallTarget};
 use axlauncher_core::desktop::settings::{MinecraftRoot, SettingsSnapshot};
-use axlauncher_core::desktop::{
-    installation::{InstallRequest, InstallTarget},
-    settings::DownloadOptions,
-};
 use axlauncher_core::install::prepare::Progress;
 use axlauncher_core::state::profile::Game;
 use axlauncher_ui::{AppContext, Context, Window};
@@ -45,7 +42,7 @@ impl RootView {
             cx.notify();
             return;
         };
-        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
         let request = match InstallRequest::new(data, target, options, &self.events) {
             Ok(request) => request,
             Err(error) => {

@@ -13,7 +13,7 @@ use axlauncher_storage::{DataDir, DataPath};
 use futures::executor::block_on;
 
 use super::super::finalize::ModpackFinalizer;
-use super::super::install::{PendingInstall, PrepareGame};
+use super::super::install::{PendingInstall, game::PrepareGame};
 use super::super::{
     ModpackGameStage, ModpackGameState, ModpackInstallTerminal, ModpackProgressEvent,
     ModpackTerminalOutcome,
@@ -22,7 +22,7 @@ use super::*;
 use crate::desktop::{
     events::DesktopLifecycle,
     instances::{DesktopInstances, InstanceChange, InstanceCommitted, InstanceCreation},
-    settings::DownloadOptions,
+    settings::{DownloadOptions, SettingsSnapshot},
 };
 
 #[path = "inspect.rs"]
@@ -51,7 +51,7 @@ impl Fixture {
         let lifecycle = DesktopLifecycle::start().unwrap();
         let events = lifecycle.events();
         let suspended = Suspended::default();
-        let mut handler = ModpackHandler::new(suspended.clone());
+        let mut handler = ModpackHandler::new(suspended.clone(), events.download_center());
         handler.prepare_game = game;
         let pipeline = events.command_pipeline(
             ModpackFinalizer::new(events.clone(), suspended.clone()),
@@ -114,7 +114,7 @@ impl Fixture {
 }
 
 fn options() -> DownloadOptions {
-    DownloadOptions::from_snapshot(None)
+    SettingsSnapshot::download_options(None)
 }
 
 fn zip(path: &Path, manifest: &str, content: &str) {
@@ -137,7 +137,7 @@ fn game_ready(
     _: axlauncher_event::EventMetadata,
     _: crate::desktop::installation::InstallCancellation,
     _: Option<std::sync::Arc<crate::desktop::installation::StagedMinecraftPack>>,
-    progress: super::super::install::ProgressReporter,
+    progress: super::super::install::game::ProgressReporter,
 ) -> futures::future::BoxFuture<'static, Result<String, String>> {
     Box::pin(async move {
         progress.game(Progress::Version);
@@ -152,7 +152,7 @@ fn game_waiting(
     _: axlauncher_event::EventMetadata,
     cancellation: crate::desktop::installation::InstallCancellation,
     _: Option<std::sync::Arc<crate::desktop::installation::StagedMinecraftPack>>,
-    progress: super::super::install::ProgressReporter,
+    progress: super::super::install::game::ProgressReporter,
 ) -> futures::future::BoxFuture<'static, Result<String, String>> {
     Box::pin(async move {
         progress.game(Progress::Version);
@@ -340,11 +340,11 @@ async fn a_folder_conflict_keeps_staged_files_for_the_next_attempt() {
         ProfileFolderName::new("Recovered").unwrap(),
         plan,
         None,
+        super::super::install::begin_task(&fixture.events.download_center(), "Fixture").unwrap(),
     )
     .await
     .unwrap();
-    pending.version = Some(VERSION.into());
-    fs::write(pending.pack.staging_directory().join("kept"), b"staged").unwrap();
+    fs::write(pending.seed_prepared_game(VERSION).join("kept"), b"staged").unwrap();
     let resume = fixture.suspended.keep(pending, &fixture.events);
     fs::create_dir(fixture.profiles().join("Blocked")).unwrap();
     let result = fixture.attempt(ModpackRequest::resume(

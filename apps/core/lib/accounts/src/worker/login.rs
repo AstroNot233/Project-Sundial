@@ -56,7 +56,7 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
         self.service
             .require_launcher(target.launcher, target.expected)
             .map_err(|error| error.to_string())?;
-        let network = auth(proxy)?;
+        let network = auth(self.dns.get(), proxy)?;
         let verified = tokio::select! {
             biased;
             () = commit.cancelled() => return reply.send(Reply::Cancelled),
@@ -77,7 +77,7 @@ impl<Store: CredentialStore + 'static> Accounts<Store> {
         reply: Responder<Reply>,
         commit: &SignInCommit,
     ) -> Result<(), String> {
-        let network = auth(None)?;
+        let network = auth(self.dns.get(), None)?;
         let (target, outcome) = tokio::select! {
             biased;
             () = commit.cancelled() => return reply.send(Reply::Cancelled),

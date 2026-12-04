@@ -28,8 +28,8 @@ pub struct AuthHttp {
 }
 
 impl AuthHttp {
-    pub fn desktop() -> Result<Self, TransportError> {
-        let resolver = super::dns::DohResolver::new(super::DohConfig::default())
+    pub fn desktop(dns: super::DnsResolution) -> Result<Self, TransportError> {
+        let resolver = super::dns::DohResolver::new(super::DohConfig::for_resolution(dns))
             .map_err(|_| TransportError::Unavailable)?;
         reqwest::Client::builder()
             .dns_resolver(std::sync::Arc::new(resolver))

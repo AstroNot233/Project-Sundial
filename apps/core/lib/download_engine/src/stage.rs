@@ -14,7 +14,10 @@ use tokio::sync::Mutex;
 use crate::blocking::blocking;
 use crate::resources::Lease;
 
-pub(crate) struct Stage(Arc<Mutex<File>>);
+pub(crate) struct Stage {
+    file: Arc<Mutex<File>>,
+    written: Arc<AtomicU64>,
+}
 
 impl Stage {
     pub(crate) async fn create(destination: &Path) -> io::Result<AtomicFile> {
@@ -22,8 +25,11 @@ impl Stage {
         blocking(move || AtomicFile::new(&destination)).await
     }
 
-    pub(crate) fn new(staging: &mut AtomicFile) -> io::Result<Self> {
-        Ok(Self(Arc::new(Mutex::new(staging.file().try_clone()?))))
+    pub(crate) fn new(staging: &mut AtomicFile, written: &Arc<AtomicU64>) -> io::Result<Self> {
+        Ok(Self {
+            file: Arc::new(Mutex::new(staging.file().try_clone()?)),
+            written: Arc::clone(written),
+        })
     }
 
     pub(crate) async fn write(
@@ -33,12 +39,14 @@ impl Stage {
         buffer: Arc<Lease>,
         written: Arc<AtomicU64>,
     ) -> io::Result<()> {
-        let mut file = self.0.clone().lock_owned().await;
+        let mut file = self.file.clone().lock_owned().await;
+        let total = self.written.clone();
         blocking(move || {
             let _buffer = buffer;
             file.seek(SeekFrom::Start(position))?;
             file.write_all(&bytes)?;
             written.store(position + bytes.len() as u64, Ordering::Relaxed);
+            total.fetch_add(bytes.len() as u64, Ordering::Relaxed);
             Ok(())
         })
         .await
@@ -46,6 +54,6 @@ impl Stage {
 
     pub(crate) async fn drain(&self) {
         // A paused range can drop its future while the blocking write still owns the lock.
-        drop(self.0.lock().await);
+        drop(self.file.lock().await);
     }
 }

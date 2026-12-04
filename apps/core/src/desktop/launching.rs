@@ -30,6 +30,7 @@ use axlauncher_storage::{DataDir, DataPath, GameAccess};
 
 use crate::launch_accounts;
 
+use super::downloads::untracked;
 use super::{
     accounts::{self, AccountKey, AccountRequestError, DesktopAccounts},
     content::DirectoryHold,
@@ -459,7 +460,7 @@ async fn saved_session(
 ) -> Result<Session, String> {
     let identity = service.resolve(key, fallen_proxy.clone()).await?;
     let data = service.data_dir();
-    launch_accounts::prepare(identity, key.id(), &data, &options.downloader(&data))
+    launch_accounts::prepare(identity, key.id(), &data, &untracked(&data, &options))
         .await
         .map(|session| session.with_fallen_proxy(fallen_proxy))
 }

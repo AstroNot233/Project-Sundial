@@ -1,4 +1,4 @@
-use axlauncher_core::desktop::{modpacks::ModpackClient, settings::DownloadOptions};
+use axlauncher_core::desktop::{modpacks::ModpackClient, settings::SettingsSnapshot};
 use axlauncher_scheduler::FrontendScheduler;
 use axlauncher_ui::{AppContext, Context, Entity, Window};
 
@@ -27,9 +27,22 @@ impl RootView {
         });
         cx.subscribe_in(&modpack, window, Self::modpack_event)
             .detach();
-        cx.observe(&modpack, Self::modpack_download_changed)
-            .detach();
         modpack
+    }
+
+    pub(in crate::panel) fn modpack_download_action(
+        &mut self,
+        _: &Entity<crate::panel::downloads::DownloadsPanel>,
+        action: &crate::panel::downloads::ManualAction,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        use crate::panel::downloads::ManualAction;
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
+        self.modpack.update(cx, |view, cx| match *action {
+            ManualAction::Skip(id) => view.skip_manual_files(id, options, &self.events, window, cx),
+            ManualAction::Abandon(id) => view.abandon_download(id, window, cx),
+        });
     }
 
     fn modpack_event(
@@ -43,7 +56,7 @@ impl RootView {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
         view.update(cx, |view, cx| {
             view.install(paths, options, &self.events, window, cx)
         });

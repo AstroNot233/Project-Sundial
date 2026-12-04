@@ -4,10 +4,11 @@
 use axlauncher_content_index::Cache;
 use axlauncher_state::profile::ContentFileError;
 
+use super::super::ContentSelection;
 use super::super::SetEnabledOutcome;
 use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, ContentSelection, DesktopContent,
-    OperationError, OperationOutcome,
+    ContentInstance, ContentOperation, ContentOperationKind, DesktopContent, OperationError,
+    OperationOutcome,
 };
 
 impl DesktopContent {

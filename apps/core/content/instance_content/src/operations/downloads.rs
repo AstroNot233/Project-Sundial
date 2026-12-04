@@ -92,7 +92,7 @@ impl DownloadSource {
             sha1: self.sha1.as_deref(),
             sha1_alternatives: &[],
             size: Some(self.size),
-            batch: false,
+            mode: axlauncher_download_spi::DownloadMode::Standalone,
         }
     }
 

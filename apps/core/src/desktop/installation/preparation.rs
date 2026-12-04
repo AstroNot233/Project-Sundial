@@ -4,19 +4,34 @@ use axlauncher_event::EventMetadata;
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 
 use super::{
-    DataDir, DownloadOptions, InstallCancellation, InstallTarget, Progress, StagedMinecraftPack,
-    java, on_worker, worker,
+    DataDir, DownloadOptions, InstallCancellation, InstallStages, InstallTarget, Progress,
+    StagedMinecraftPack, TaskStages, java, on_worker, worker,
 };
 
+pub(in crate::desktop) struct Preparation<'a> {
+    pub data: &'a DataDir,
+    pub target: InstallTarget,
+    pub options: DownloadOptions,
+    pub cause: &'a EventMetadata,
+    pub cancellation: InstallCancellation,
+    pub stage: Option<&'a StagedMinecraftPack>,
+    pub task: &'a TaskStages,
+}
+
 pub(in crate::desktop) fn prepare_shared(
-    data: &DataDir,
-    target: InstallTarget,
-    options: DownloadOptions,
-    cause: &EventMetadata,
-    cancellation: InstallCancellation,
-    stage: Option<&StagedMinecraftPack>,
+    preparation: Preparation<'_>,
     report: impl FnMut(Progress),
 ) -> Result<String, String> {
+    let Preparation {
+        data,
+        target,
+        options,
+        cause,
+        cancellation,
+        stage,
+        task,
+    } = preparation;
+    let tracking = InstallStages::new(task.clone());
     let trace = TraceContext::from_parts(
         cause.trace.trace_id,
         cause.trace.span_id,
@@ -30,7 +45,7 @@ pub(in crate::desktop) fn prepare_shared(
         data,
         target.0,
         options.mirrors(),
-        options.concurrency(),
+        axlauncher_download_spi::DEFAULT_CONCURRENCY,
         java::install_snapshot(data),
     );
     let command = match stage {
@@ -38,15 +53,17 @@ pub(in crate::desktop) fn prepare_shared(
         None => Ok(command),
     };
     let result = command.and_then(|command| {
-        run_preparation(data, command, options, trace, cancellation.clone(), report)
+        run_preparation(
+            data,
+            command,
+            options,
+            trace,
+            cancellation.clone(),
+            (&tracking, task),
+            report,
+        )
     });
-    let completed = if result.is_ok() {
-        metric::INSTALL_READY
-    } else if cancellation.is_pending() {
-        metric::INSTALL_FAILED
-    } else {
-        metric::INSTALL_CANCELLED
-    };
+    let (result, completed) = preparation_outcome(result, &cancellation, &tracking);
     metrics.counter(completed).inc();
     metrics
         .histogram(metric::INSTALL_DURATION)
@@ -60,24 +77,50 @@ fn run_preparation(
     options: DownloadOptions,
     trace: TraceContext,
     cancellation: InstallCancellation,
+    (tracking, task): (&InstallStages, &TaskStages),
     mut report: impl FnMut(Progress),
 ) -> Result<String, String> {
-    if !cancellation.is_pending() {
-        return Err("Installation cancelled.".into());
-    }
-    let update = |update| {
-        if let worker::Update::Progress(progress) = update {
-            report(progress);
-        }
-    };
     on_worker(worker::install_traced(
         Some(trace),
         data,
         command,
-        options.downloader(data),
+        |_| {
+            Ok(task
+                .stage(tracking.active()?)
+                .downloader(&options, data)
+                .into_worker())
+        },
         cancellation,
         |path, major| java::register_provisioned(data, &path, major),
-        update,
+        |update| {
+            tracking.update(&update);
+            report_update(update, &mut report);
+        },
     ))
     .map_err(|error| error.to_string())?
+}
+
+fn report_update(update: worker::Update, report: &mut impl FnMut(Progress)) {
+    if let worker::Update::Progress(progress) = update {
+        report(progress);
+    }
+}
+
+fn preparation_outcome(
+    result: Result<String, String>,
+    cancellation: &InstallCancellation,
+    tracking: &InstallStages,
+) -> (Result<String, String>, &'static str) {
+    if cancellation.is_cancelled() {
+        (
+            Err("Installation cancelled.".into()),
+            metric::INSTALL_CANCELLED,
+        )
+    } else if result.is_ok() {
+        tracking.done();
+        (result, metric::INSTALL_READY)
+    } else {
+        tracking.fail();
+        (result, metric::INSTALL_FAILED)
+    }
 }

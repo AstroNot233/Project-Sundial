@@ -7,15 +7,17 @@ use axlauncher_content_index::ContentIndex;
 use axlauncher_instance_content::enabled_projects;
 use axlauncher_storage::DataDir;
 
+use super::super::replacement::{Installed, StagedReplacement, fetch_versions, stage_download};
+use super::download_task::start_publish;
 use crate::desktop::content::{
     ContentError, ProjectRef, SwitchOutcome, SwitchReport, VersionRef, adapters::on_remote,
 };
-use crate::desktop::downloads::for_pack;
+use crate::desktop::downloads::{DownloadTaskKind, StageKind, TaskStages};
 
+use super::super::ContentSelection;
 use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, ContentSelection, DesktopContent,
-    OperationError, OperationOutcome, operation_error,
-    replacement::{Installed, StagedReplacement, fetch_versions, stage_download},
+    ContentInstance, ContentOperation, ContentOperationKind, DesktopContent, OperationError,
+    OperationOutcome, operation_error,
 };
 
 impl SwitchReport {
@@ -43,10 +45,13 @@ impl DesktopContent {
         selection: ContentSelection,
         version: VersionRef,
     ) -> Result<ContentOperation<SwitchReport>, OperationError> {
-        self.operate(
+        self.operate_download(
             instance,
             ContentOperationKind::Switch,
-            move |content, instance| content.run_switch(instance, selection, version),
+            DownloadTaskKind::ContentSwitch,
+            move |content, instance, stages| {
+                content.run_switch(instance, selection, version, stages)
+            },
         )
     }
 
@@ -55,21 +60,30 @@ impl DesktopContent {
         instance: ContentInstance,
         selection: ContentSelection,
         version: VersionRef,
+        stages: TaskStages,
     ) -> Result<(SwitchReport, OperationOutcome), OperationError> {
-        let listed = self.list(&instance).await.map_err(operation_error)?;
+        let cancel = stages.cancellation();
+        let listed = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(OperationError::Cancelled),
+            result = self.list(&instance) => result.map_err(operation_error)?,
+        };
+        let remote = stages.clone();
         let enabled = enabled_projects(&listed.entries);
         let data = self.data.clone();
         let remote_instance = instance.clone();
-        let stage =
-            on_remote(move || stage_switch(data, remote_instance, selection, version, enabled))
-                .await
-                .map_err(operation_error)?;
+        let stage = on_remote(move || async move {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Ok(None),
+                result = stage_switch(data, remote_instance, selection, version, enabled, remote) => result.map(Some),
+            }
+        }).await.map_err(operation_error)?.ok_or(OperationError::Cancelled)?;
         let applied = match stage {
-            Ok(staged) => tokio::task::spawn_blocking(move || {
-                staged.commit(&self.data, &self.tasks, &instance)
-            })
-            .await
-            .map_err(|_| OperationError::Runtime)?,
+            Ok(staged) => {
+                start_publish(&stages)?;
+                self.apply_switch(instance, staged).await?
+            }
             Err(outcome) => Err(outcome),
         };
         let report = match applied {
@@ -83,6 +97,18 @@ impl DesktopContent {
         let terminal = report.terminal();
         Ok((report, terminal))
     }
+    async fn apply_switch(
+        self,
+        instance: ContentInstance,
+        staged: StagedReplacement,
+    ) -> Result<
+        Result<(axlauncher_state::profile::ReplacedContent, Vec<ProjectRef>), SwitchOutcome>,
+        OperationError,
+    > {
+        tokio::task::spawn_blocking(move || staged.commit(&self.data, &self.tasks, &instance))
+            .await
+            .map_err(|_| OperationError::Runtime)
+    }
 }
 
 async fn stage_switch(
@@ -91,6 +117,7 @@ async fn stage_switch(
     selection: ContentSelection,
     version: VersionRef,
     enabled: BTreeSet<ProjectRef>,
+    stages: TaskStages,
 ) -> Result<Result<StagedReplacement, SwitchOutcome>, ContentError> {
     instance.target()?;
     let cache = instance.read_cache()?;
@@ -111,7 +138,10 @@ async fn stage_switch(
     let Some(origins) = published.origins() else {
         return Ok(Err(SwitchOutcome::ManualOnly));
     };
-    let downloader = for_pack(data.clone(), origins);
+    let stage = stages.stage(StageKind::ContentFiles);
+    stage.start();
+    stage.set_expected(1, 0);
+    let downloader = stage.pack_downloader(&data, origins);
     let _lease = downloader.hold();
     Ok(stage_download(
         &data,

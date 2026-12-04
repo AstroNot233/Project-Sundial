@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::test_support::TempRoot;
+use axlauncher_domain::memory::MemoryAllocation;
 
 #[test]
 fn concurrent_updates_keep_both_language_and_theme() {
@@ -11,10 +12,10 @@ fn concurrent_updates_keep_both_language_and_theme() {
     load_settings(root).unwrap();
     let start = std::sync::Barrier::new(2);
     let language = |settings: &mut SettingsData| {
-        settings.default_game_language = "zh_cn".into();
+        settings.apply_change(SettingsChange::DefaultGameLanguage("zh_cn".into()));
     };
     let theme = |settings: &mut SettingsData| {
-        settings.theme = ThemeChoice::Light;
+        settings.apply_change(SettingsChange::Theme(ThemeChoice::Light));
     };
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -27,8 +28,8 @@ fn concurrent_updates_keep_both_language_and_theme() {
         });
     });
     let saved = load_settings(root).unwrap().data;
-    assert_eq!(saved.theme, ThemeChoice::Light);
-    assert_eq!(saved.default_game_language, "zh_cn");
+    assert_eq!(saved.theme(), ThemeChoice::Light);
+    assert_eq!(saved.default_game_language(), "zh_cn");
 }
 
 fn seed(root: &Path, contents: &str) -> PathBuf {
@@ -75,11 +76,9 @@ fn minecraft_root_registration_keeps_its_id_when_settings_reopen() {
 #[test]
 fn a_saved_theme_roundtrips() {
     let temp = TempRoot::new();
-    let data = SettingsData {
-        default_game_language: "zh_cn".into(),
-        theme: ThemeChoice::Light,
-        ..SettingsData::default()
-    };
+    let mut data = SettingsData::default();
+    data.apply_change(SettingsChange::DefaultGameLanguage("zh_cn".into()));
+    data.apply_change(SettingsChange::Theme(ThemeChoice::Light));
 
     save_settings(temp.path(), &data).expect("save");
     let loaded = load_settings(temp.path()).expect("load");
@@ -89,20 +88,37 @@ fn a_saved_theme_roundtrips() {
 }
 
 #[test]
+fn doh_defaults_to_on_and_can_be_disabled_in_existing_settings() {
+    let temp = TempRoot::new();
+    seed(
+        temp.path(),
+        r#"{"schema_version":1,"data":{"theme":"light"}}"#,
+    );
+    assert!(load_settings(temp.path()).unwrap().data.use_doh());
+    update_settings(temp.path(), |settings| {
+        settings.apply_change(SettingsChange::Doh(false));
+    })
+    .unwrap();
+    let loaded = load_settings(temp.path()).unwrap();
+    assert!(!loaded.data.use_doh());
+    assert_eq!(loaded.data.theme(), ThemeChoice::Light);
+}
+
+#[test]
 fn fallen_proxy_defaults_to_off_and_can_be_enabled_in_existing_settings() {
     let temp = TempRoot::new();
     seed(
         temp.path(),
         r#"{"schema_version":1,"data":{"theme":"light"}}"#,
     );
-    assert!(!load_settings(temp.path()).unwrap().data.use_fallen_proxy);
+    assert!(!load_settings(temp.path()).unwrap().data.use_fallen_proxy());
     update_settings(temp.path(), |settings| {
-        settings.use_fallen_proxy = true;
+        settings.apply_change(SettingsChange::FallenProxy(true));
     })
     .unwrap();
     let loaded = load_settings(temp.path()).unwrap();
-    assert!(loaded.data.use_fallen_proxy);
-    assert_eq!(loaded.data.theme, ThemeChoice::Light);
+    assert!(loaded.data.use_fallen_proxy());
+    assert_eq!(loaded.data.theme(), ThemeChoice::Light);
 }
 
 #[test]
@@ -147,8 +163,8 @@ fn malformed_memory_settings_do_not_quarantine_other_preferences() {
         let loaded = load_settings(temp.path()).unwrap();
         assert_eq!(loaded.origin, SettingsOrigin::Stored);
         assert_eq!(loaded.data.memory(), MemoryAllocation::Automatic);
-        assert_eq!(loaded.data.theme, ThemeChoice::Light);
-        assert_eq!(loaded.data.default_game_language, "zh_cn");
+        assert_eq!(loaded.data.theme(), ThemeChoice::Light);
+        assert_eq!(loaded.data.default_game_language(), "zh_cn");
         assert_eq!(fs::read_to_string(path).unwrap(), json);
     }
 }
@@ -254,7 +270,7 @@ fn saving_preserves_fields_written_by_a_newer_build() {
     );
 
     let mut settings = load_settings(temp.path()).expect("load").data;
-    settings.theme = ThemeChoice::Dark;
+    settings.apply_change(SettingsChange::Theme(ThemeChoice::Dark));
     save_settings(temp.path(), &settings).expect("save");
 
     let text = fs::read_to_string(temp.path().join("settings.json")).expect("read");
@@ -287,7 +303,7 @@ fn the_launcher_language_defaults_and_persists_independently_of_minecraft() {
         data.launcher_language(),
         LauncherLanguage::SimplifiedChinese
     );
-    assert_eq!(data.default_game_language, "ja_jp");
+    assert_eq!(data.default_game_language(), "ja_jp");
     let document: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(document["data"]["launcher_language"], "zh-CN");
 }
@@ -307,15 +323,15 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
         let loaded = load_settings(root).unwrap();
         assert_eq!(loaded.origin, SettingsOrigin::Stored);
         assert_eq!(loaded.data.launcher_language(), LauncherLanguage::English);
-        assert_eq!(loaded.data.theme, ThemeChoice::Light);
-        assert_eq!(loaded.data.default_game_language, "ja_jp");
+        assert_eq!(loaded.data.theme(), ThemeChoice::Light);
+        assert_eq!(loaded.data.default_game_language(), "ja_jp");
 
         let saved = update_settings(root, |data| {
             data.apply_change(SettingsChange::Theme(ThemeChoice::Dark));
         })
         .unwrap();
-        assert_eq!(saved.data.theme, ThemeChoice::Dark);
-        assert_eq!(saved.data.default_game_language, "ja_jp");
+        assert_eq!(saved.data.theme(), ThemeChoice::Dark);
+        assert_eq!(saved.data.default_game_language(), "ja_jp");
         let document: Value = serde_json::from_slice(
             &fs::read(Document::Settings.path(root)).expect("read settings"),
         )
@@ -335,5 +351,44 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
         )
         .expect("parse settings");
         assert_eq!(document["data"]["launcher_language"], "en-US");
+    }
+}
+
+#[test]
+fn a_saved_download_limit_survives_renaming_and_other_settings_edits() {
+    for (legacy, current, expected) in [(12, None, 12), (0, None, 256), (12, Some(40), 40)] {
+        let temp = TempRoot::new();
+        let mut old = serde_json::json!({
+            "schema_version": 1,
+            "data": {"max_concurrent_downloads": legacy, "theme": "dark"}
+        });
+        if let Some(limit) = current {
+            old["data"]["download_connections"] = limit.into();
+        }
+        let path = seed(temp.path(), &old.to_string());
+        assert_eq!(
+            load_settings(temp.path())
+                .unwrap()
+                .data
+                .download_limits()
+                .0
+                .get(),
+            expected
+        );
+        update_settings(temp.path(), |data| {
+            data.apply_change(SettingsChange::Theme(ThemeChoice::Light));
+        })
+        .unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert!(saved["data"].get("max_concurrent_downloads").is_none());
+        assert_eq!(
+            load_settings(temp.path())
+                .unwrap()
+                .data
+                .download_limits()
+                .0
+                .get(),
+            expected
+        );
     }
 }

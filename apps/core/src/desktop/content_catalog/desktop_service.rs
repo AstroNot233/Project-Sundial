@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axlauncher_content_catalog::curseforge::Catalog;
+use axlauncher_network::DnsResolution;
 use axlauncher_network::auth::AuthHttp;
 use axlauncher_network_spi::auth::{ApiKey, AuthNetwork, TransportError};
 use axlauncher_observability::{Metrics, metric};
@@ -19,7 +20,11 @@ pub use axlauncher_spi::curseforge::{
     FileFilters, ModLoaderType, ModpackCatalog, Page, PageRequest,
 };
 
-static CATALOG: Mutex<Option<Arc<Catalog<AuthHttp>>>> = Mutex::new(None);
+type CatalogCache = Mutex<Option<Arc<Catalog<AuthHttp>>>>;
+
+// One client per resolution choice, so a settings change applies to the next lookup.
+static DOH_CATALOG: CatalogCache = Mutex::new(None);
+static SYSTEM_CATALOG: CatalogCache = Mutex::new(None);
 
 pub(crate) fn cached_catalog<N: AuthNetwork>(
     cache: &Mutex<Option<Arc<Catalog<N>>>>,
@@ -38,7 +43,14 @@ pub(crate) fn cached_catalog<N: AuthNetwork>(
 }
 
 fn catalog() -> Result<Arc<Catalog<AuthHttp>>, CatalogError> {
-    cached_catalog(&CATALOG, crate::secrets::curseforge(), AuthHttp::desktop)
+    let dns = axlauncher_worker::dns_resolution();
+    let cache = match dns {
+        DnsResolution::Doh => &DOH_CATALOG,
+        DnsResolution::System => &SYSTEM_CATALOG,
+    };
+    cached_catalog(cache, crate::secrets::curseforge(), || {
+        AuthHttp::desktop(dns)
+    })
 }
 
 /// A catalog capability; it does not own or return the launcher secret.

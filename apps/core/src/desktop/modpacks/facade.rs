@@ -40,7 +40,7 @@ impl ModpackClient {
         let pipeline = events.command_pipeline(
             ModpackFinalizer::new(events.clone(), suspended.clone()),
             INSTALL_HANDLER,
-            ModpackHandler::new(suspended),
+            ModpackHandler::new(suspended, events.download_center()),
         );
         Self {
             events: events.clone(),

@@ -72,7 +72,7 @@ impl StagedMinecraftPack {
             .map_err(|error| error.to_string())?;
         let _lock = staged.lock(data)?;
         let instance = staged.instance();
-        let path = staged.publish(data, target.0.game_version(), target.is_loader(), || true)?;
+        let path = staged.publish(data, target.0.game_version(), target.is_loader(), None)?;
         commit.publish_caused(
             Some(instance),
             InstanceChange::Created(InstanceCreation::Modpack),
@@ -175,7 +175,7 @@ impl NativeStage {
         data: &DataDir,
         base: &str,
         loader_expected: bool,
-        begin_commit: impl FnOnce() -> bool,
+        stages: Option<&TaskStages>,
     ) -> Result<PathBuf, String> {
         require_registration(data, &self.root)?;
         if loader_expected
@@ -185,8 +185,8 @@ impl NativeStage {
         {
             return Err("The loader did not produce a staged version document.".into());
         }
-        if !begin_commit() {
-            return Err("Installation cancelled.".into());
+        if let Some(stages) = stages {
+            begin_publish(stages)?;
         }
         self.stage.publish(base).map_err(|error| error.to_string())
     }
@@ -218,16 +218,14 @@ impl InstallRequest {
         let target = staged.worker_target();
         let base = self.target.0.game_version().to_owned();
         let loader_expected = self.target.is_loader();
-        let cancellation = self.cancellation.clone();
-        let begin_commit = move || cancellation.begin_commit();
         let data = self.data.clone();
         self.with_instance(Some(instance)).run(
             InstallPurpose::NewInstance,
             report,
             |command| Ok(command.with_minecraft(target, Arc::clone(&lock))),
-            |installed| {
+            |installed, stages| {
                 installed?;
-                let path = staged.publish(&data, &base, loader_expected, begin_commit)?;
+                let path = staged.publish(&data, &base, loader_expected, Some(stages))?;
                 commit.publish(
                     Some(instance),
                     InstanceChange::Created(InstanceCreation::New),

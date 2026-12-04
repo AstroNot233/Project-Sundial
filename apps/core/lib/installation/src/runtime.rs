@@ -12,27 +12,28 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
 
+use axlauncher_download_spi::FileDownloader;
 use axlauncher_network::verify;
 use axlauncher_network_spi::{FetchError, FetchKind, Network};
-use axlauncher_storage::{Document, write_atomic};
-use futures::stream::{self, StreamExt};
+#[cfg(test)]
+use axlauncher_storage::Document;
+
 use serde::Deserialize;
 
 use axlauncher_install::prepare::Progress;
 
+mod lock;
+mod objects;
 mod record;
+
+pub use lock::{LocalRuntimeLock, RuntimeLock};
+use objects::{Downloads, place_files};
 
 /// The index of every runtime Mojang publishes.
 const RUNTIME_INDEX: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
-
-/// How many runtime files are fetched at once.
-const RUNTIME_CONCURRENCY: usize = 8;
-const LOCK_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 /// The Java executable's file name on this platform.
 const JAVA_BIN: &str = if cfg!(windows) { "java.exe" } else { "java" };
@@ -83,17 +84,33 @@ pub struct InstalledRuntime {
 #[derive(Debug)]
 pub enum RuntimeError {
     /// No published runtime exists for this Java major.
-    Unsupported { major: u32 },
+    Unsupported {
+        major: u32,
+    },
     /// This platform is not one Mojang publishes runtimes for.
     UnsupportedPlatform,
+    Transfer {
+        path: PathBuf,
+        reason: String,
+    },
     /// A fetch failed.
-    Fetch { url: String, source: FetchError },
+    Fetch {
+        url: String,
+        source: FetchError,
+    },
     /// A fetched document or object is not what its hash says it is.
-    Verify { path: String },
+    Verify {
+        path: String,
+    },
     /// A document did not parse.
-    Malformed { reason: String },
+    Malformed {
+        reason: String,
+    },
     /// A file could not be written.
-    Write { path: PathBuf, source: io::Error },
+    Write {
+        path: PathBuf,
+        source: io::Error,
+    },
 }
 
 impl fmt::Display for RuntimeError {
@@ -104,6 +121,9 @@ impl fmt::Display for RuntimeError {
                     formatter,
                     "no published Java runtime provides version {major}"
                 )
+            }
+            Self::Transfer { path, reason } => {
+                write!(formatter, "cannot download {}: {reason}", path.display())
             }
             Self::UnsupportedPlatform => {
                 formatter.write_str("this platform has no published Java runtime")
@@ -126,7 +146,8 @@ impl std::error::Error for RuntimeError {
             Self::Unsupported { .. }
             | Self::UnsupportedPlatform
             | Self::Verify { .. }
-            | Self::Malformed { .. } => None,
+            | Self::Malformed { .. }
+            | Self::Transfer { .. } => None,
         }
     }
 }
@@ -179,101 +200,67 @@ impl RuntimeFile {
     }
 }
 
-#[derive(Deserialize)]
-struct Downloads {
-    #[serde(default)]
-    raw: Option<Object>,
-    #[serde(default)]
-    lzma: Option<Object>,
-}
-
-#[derive(Deserialize)]
-struct Object {
-    url: String,
-    sha1: String,
-}
-
 /// A runtime for `major` is fetched once and reused: a directory carrying this
 /// launcher's completion marker is accepted as the installed answer.
 pub async fn install(
     network: &impl Network,
+    files: &impl FileDownloader,
+    lock: &impl RuntimeLock,
     runtimes: &Path,
     major: u32,
+    concurrency: usize,
     mut report: impl FnMut(Progress),
 ) -> Result<InstalledRuntime, RuntimeError> {
     let component = component_for(major).ok_or(RuntimeError::Unsupported { major })?;
     let platform = platform().ok_or(RuntimeError::UnsupportedPlatform)?;
     let directory = runtimes.join(component);
-    let _lock = wait_for_runtime(&directory).await?;
+    let guard = lock.hold(&directory).await?;
+    let result = install_locked(
+        network,
+        files,
+        &directory,
+        (platform, component, major),
+        concurrency,
+        &mut report,
+    )
+    .await;
+    let release = lock.release(guard);
+    result.and_then(|runtime| release.map(|()| runtime))
+}
+
+async fn install_locked(
+    network: &impl Network,
+    files: &impl FileDownloader,
+    directory: &Path,
+    (platform, component, major): (&str, &str, u32),
+    concurrency: usize,
+    report: &mut impl FnMut(Progress),
+) -> Result<InstalledRuntime, RuntimeError> {
     report(Progress::Version);
 
     let entry = runtime_entry(network, platform, component, major).await?;
 
-    let java = executable_in(&directory, platform);
+    let java = executable_in(directory, platform);
     // A verified installation can be reused without fetching the file manifest.
-    if let Some(recorded) = record::read(&directory)
+    if let Some(recorded) = record::read(directory)
         && java.is_file()
-        && record::matches(&directory, &recorded)
+        && record::matches(directory, &recorded)
     {
         return Ok(installed(java, &entry.version.name, major, component));
     }
 
-    record::invalidate(&directory)?;
+    record::invalidate(directory)?;
     let manifest = runtime_manifest(network, &entry.manifest).await?;
     let recorded = record::from_manifest(&manifest.files);
-    place_files(network, &directory, manifest.files, &mut report).await?;
+    place_files(files, directory, manifest.files, concurrency, report).await?;
     if !java.is_file() {
         return Err(RuntimeError::Malformed {
             reason: format!("the runtime has no {}", java.display()),
         });
     }
-    record::publish(&directory, &recorded)?;
+    record::publish(directory, &recorded)?;
     report(Progress::Finishing);
     Ok(installed(java, &entry.version.name, major, component))
-}
-
-async fn wait_for_runtime(directory: &Path) -> Result<fs::File, RuntimeError> {
-    loop {
-        match Document::RuntimeReceipt
-            .lock(directory)
-            .map_err(io::Error::from)
-        {
-            Ok(lock) => return Ok(lock),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                tokio::time::sleep(LOCK_RETRY_DELAY).await;
-            }
-            Err(source) => {
-                return Err(RuntimeError::Write {
-                    path: directory.to_owned(),
-                    source,
-                });
-            }
-        }
-    }
-}
-
-async fn place_files(
-    network: &impl Network,
-    directory: &Path,
-    files: BTreeMap<String, RuntimeFile>,
-    report: &mut impl FnMut(Progress),
-) -> Result<(), RuntimeError> {
-    let total = files.len();
-    report(Progress::Downloading {
-        processed: 0,
-        total,
-    });
-    let mut processed = 0;
-    let mut results = stream::iter(files)
-        .map(|(name, file)| async move { place(network, directory, &name, &file).await })
-        .buffer_unordered(RUNTIME_CONCURRENCY);
-    while let Some(result) = results.next().await {
-        result?;
-        processed += 1;
-        report(Progress::Downloading { processed, total });
-    }
-
-    Ok(())
 }
 
 /// Fetches and verifies the manifest a runtime entry names.
@@ -318,87 +305,6 @@ pub fn home_of(directory: &Path, platform: &str) -> PathBuf {
     directory.to_path_buf()
 }
 
-/// Writes one runtime file, verified.
-async fn place(
-    network: &impl Network,
-    directory: &Path,
-    name: &str,
-    file: &RuntimeFile,
-) -> Result<(), RuntimeError> {
-    let target = safe_join(directory, name).ok_or_else(|| RuntimeError::Malformed {
-        reason: format!("{name:?} is not a path inside the runtime"),
-    })?;
-
-    if file.kind == "directory" {
-        return fs::create_dir_all(&target).map_err(|source| RuntimeError::Write {
-            path: target,
-            source,
-        });
-    }
-    if file.kind == "link" {
-        // Mojang's manifests list symlinks for the license files inside each
-        // legal directory. A JVM runs without them, and creating links needs
-        // privileges a desktop app does not have everywhere, so the entry is
-        // skipped rather than failing the whole runtime download.
-        return Ok(());
-    }
-
-    let Some(downloads) = file.downloads.as_ref() else {
-        return Ok(());
-    };
-    let Some(bytes) = object_bytes(network, downloads).await? else {
-        return Ok(());
-    };
-
-    write_atomic(&target, &bytes).map_err(|source| RuntimeError::Write {
-        path: target.clone(),
-        source,
-    })?;
-    if file.executable {
-        make_executable(&target)?;
-    }
-    Ok(())
-}
-
-/// The bytes one manifest object stands for, decompressed when it is packed.
-async fn object_bytes(
-    network: &impl Network,
-    downloads: &Downloads,
-) -> Result<Option<Vec<u8>>, RuntimeError> {
-    let Some(lzma) = &downloads.lzma else {
-        return match &downloads.raw {
-            Some(raw) => Ok(Some(
-                verified(network, &raw.url, &raw.sha1, FetchKind::File).await?,
-            )),
-            None => Ok(None),
-        };
-    };
-
-    let compressed = verified(network, &lzma.url, &lzma.sha1, FetchKind::File).await?;
-    // Mojang stores the object behind `lzma` as an LZMA-alone stream, not an
-    // XZ container; an XZ decoder rejects the first bytes of every one.
-    let stream = xz2::stream::Stream::new_lzma_decoder(u64::MAX).map_err(|error| {
-        RuntimeError::Malformed {
-            reason: format!("cannot start the LZMA decoder: {error}"),
-        }
-    })?;
-    let mut decoder = xz2::read::XzDecoder::new_stream(compressed.as_slice(), stream);
-    let mut decoded = Vec::new();
-    std::io::Read::read_to_end(&mut decoder, &mut decoded).map_err(|error| {
-        RuntimeError::Malformed {
-            reason: format!("{} does not decompress: {error}", lzma.url),
-        }
-    })?;
-    if let Some(raw) = &downloads.raw
-        && !verify(&decoded, &raw.sha1)
-    {
-        return Err(RuntimeError::Verify {
-            path: raw.url.clone(),
-        });
-    }
-    Ok(Some(decoded))
-}
-
 /// One object, fetched and checked against its hash.
 async fn verified(
     network: &impl Network,
@@ -417,29 +323,6 @@ async fn verified(
         .await
 }
 
-fn make_executable(path: &Path) -> Result<(), RuntimeError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(path)
-            .map_err(|source| RuntimeError::Write {
-                path: path.to_path_buf(),
-                source,
-            })?
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).map_err(|source| RuntimeError::Write {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-    }
-    Ok(())
-}
-
 /// A manifest path, checked to stay under the runtime directory.
 pub(super) fn safe_join(root: &Path, name: &str) -> Option<PathBuf> {
     let mut relative = PathBuf::new();
@@ -449,7 +332,9 @@ pub(super) fn safe_join(root: &Path, name: &str) -> Option<PathBuf> {
             _ => return None,
         }
     }
-    Some(root.join(relative))
+    let path = root.join(relative);
+    (path != root && !path.starts_with(axlauncher_storage::ManagedFile::RuntimeStaging.path(root)))
+        .then_some(path)
 }
 
 async fn runtime_entry(

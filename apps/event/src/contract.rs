@@ -94,6 +94,7 @@ pub enum EventScope {
     Launch(Uuid),
     Worker(Uuid),
     Ui(Uuid),
+    Downloads,
     System,
 }
 
@@ -108,6 +109,7 @@ impl EventScope {
             Self::Launch(_) => ScopeKind::Launch,
             Self::Worker(_) => ScopeKind::Worker,
             Self::Ui(_) => ScopeKind::Ui,
+            Self::Downloads => ScopeKind::Downloads,
             Self::System => ScopeKind::System,
         }
     }
@@ -123,6 +125,7 @@ pub enum ScopeKind {
     Launch,
     Worker,
     Ui,
+    Downloads,
     System,
 }
 
@@ -137,6 +140,7 @@ impl ScopeKind {
             Self::Launch => "Launch",
             Self::Worker => "Worker",
             Self::Ui => "Ui",
+            Self::Downloads => "Downloads",
             Self::System => "System",
         }
     }

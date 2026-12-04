@@ -58,7 +58,10 @@ async fn desktop_auth_rejects_http_without_connecting() {
     let mut request = Request::new(&url, "test");
     request.set_api_key(&key);
 
-    let result = AuthHttp::desktop().unwrap().send(request).await;
+    let result = AuthHttp::desktop(crate::DnsResolution::Doh)
+        .unwrap()
+        .send(request)
+        .await;
 
     assert!(matches!(result, Err(TransportError::Unavailable)));
     assert_eq!(

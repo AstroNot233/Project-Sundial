@@ -13,7 +13,7 @@ pub(super) struct Suspended(Arc<Mutex<HashMap<Uuid, PendingInstall>>>);
 
 impl Suspended {
     pub(super) fn keep(&self, pending: PendingInstall, events: &DesktopEvents) -> ModpackResume {
-        let minecraft = pending.native_name.is_some();
+        let (task, minecraft) = pending.identity();
         let key = Uuid::new_v4();
         let (lease, released) = oneshot::channel();
         self.0
@@ -25,6 +25,7 @@ impl Suspended {
             key,
             _lease: Arc::new(lease),
             minecraft,
+            task,
         }
     }
 
