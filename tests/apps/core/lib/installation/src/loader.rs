@@ -5,9 +5,11 @@ use super::*;
 use axlauncher_install::loader::check_files;
 use axlauncher_network_spi::{FetchError, Network};
 use axlauncher_spi::LoaderFile;
+use axlauncher_storage::GameLayout;
 
 fn profile(id: &str) -> LoaderProfile {
     LoaderProfile {
+        installer_recipe: None,
         version_id: id.into(),
         document: format!(r#"{{"id":"{id}"}}"#).into_bytes(),
         files: Vec::new(),
@@ -26,7 +28,7 @@ fn temp() -> PathBuf {
 #[test]
 fn a_profile_lands_where_a_launch_looks_for_it() {
     let root = temp();
-    let game = GameDir::standalone(&root);
+    let game = GameDir::new(&root, GameLayout::Axolotl);
     let parent = game.version_path("1.21.11", VersionPath::Document);
     write(
         &parent,
@@ -51,7 +53,7 @@ fn a_profile_lands_where_a_launch_looks_for_it() {
         "the parent's client jar runs"
     );
     let client =
-        axlauncher_install::assets::client_jar(&game, &installed).expect("client download");
+        axlauncher_install::assets::client_jar(&game, &installed, None).expect("client download");
     assert_eq!(client.path, root.join("versions/1.21.11/1.21.11.jar"));
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -65,7 +67,7 @@ fn the_files_a_loader_brings_are_written_under_the_root() {
         bytes: b"jar".to_vec(),
     }];
 
-    let placed = place(&GameDir::standalone(&root), &profile).expect("place");
+    let placed = place(&GameDir::new(&root, GameLayout::Axolotl), &profile).expect("place");
 
     assert_eq!(placed.files, 1);
     assert_eq!(
@@ -93,7 +95,7 @@ fn a_file_path_that_leaves_the_root_is_refused() {
             bytes: Vec::new(),
         }];
 
-        let error = place(&GameDir::standalone(&root), &profile).expect_err(path);
+        let error = place(&GameDir::new(&root, GameLayout::Axolotl), &profile).expect_err(path);
         assert!(matches!(error, PlaceError::InvalidPath { .. }), "{path}");
     }
     let _ = std::fs::remove_dir_all(&root);
@@ -105,7 +107,8 @@ fn an_id_that_would_replace_the_vanilla_document_is_refused() {
     let mut inherited = profile("1.20.1");
     inherited.document = br#"{"id":"1.20.1","inheritsFrom":"1.20.1"}"#.to_vec();
 
-    let error = place(&GameDir::standalone(&root), &inherited).expect_err("would replace vanilla");
+    let error = place(&GameDir::new(&root, GameLayout::Axolotl), &inherited)
+        .expect_err("would replace vanilla");
 
     assert!(matches!(error, PlaceError::InvalidId { .. }), "{error}");
     let _ = std::fs::remove_dir_all(&root);
@@ -123,7 +126,7 @@ fn an_id_that_cannot_be_a_directory_is_refused() {
         "../x",
         &"x".repeat(MAX_ID_LEN + 1),
     ] {
-        let error = place(&GameDir::standalone(&root), &profile(id)).expect_err(id);
+        let error = place(&GameDir::new(&root, GameLayout::Axolotl), &profile(id)).expect_err(id);
         assert!(matches!(error, PlaceError::InvalidId { .. }), "{id:?}");
     }
     let _ = std::fs::remove_dir_all(&root);
@@ -217,6 +220,7 @@ impl axlauncher_spi::ModLoader for FakeLoader {
             ""
         };
         Ok(LoaderResolution::Profile(LoaderProfile {
+            installer_recipe: None,
             version_id: format!("fabric-loader-0.20.1-{}", request.game_version),
             document: format!(
                 r#"{{"id":"fabric-loader-0.20.1-{}","inheritsFrom":"{}","mainClass":"net.example.Fabric"{processors}}}"#,
@@ -260,7 +264,7 @@ fn vanilla_root() -> PathBuf {
         CLIENT_JAR.len()
     );
     write(
-        &GameDir::standalone(&root).version_path("1.21.11", VersionPath::Document),
+        &GameDir::new(&root, GameLayout::Axolotl).version_path("1.21.11", VersionPath::Document),
         document.as_bytes(),
     )
     .expect("vanilla document");
@@ -281,7 +285,7 @@ fn install_once(
             downloader: &axlauncher_download_engine::Direct(network),
             loader,
             java,
-            game_root: &GameDir::standalone(root),
+            game_root: &GameDir::new(root, GameLayout::Axolotl),
             request: request(),
             target: &target,
             concurrency: 1,
@@ -317,7 +321,7 @@ fn installing_a_loader_writes_the_profile_and_its_files() {
 
     assert_eq!(installed.version_id, "fabric-loader-0.20.1-1.21.11");
     assert!(installed.prepared.is_complete(), "{:?}", installed.prepared);
-    let game = GameDir::standalone(&root);
+    let game = GameDir::new(&root, GameLayout::Axolotl);
     assert!(
         game.version_path(&installed.version_id, VersionPath::Document)
             .is_file()

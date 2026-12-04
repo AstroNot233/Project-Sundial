@@ -7,11 +7,15 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::io::{self, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_modpack::{Download, InstallPlan};
 use axlauncher_network::verify_reader;
-use axlauncher_state::profile::{Game, Profile, ProfileFolderName};
+use axlauncher_state::{
+    MinecraftRoot,
+    profile::{Game, Profile, ProfileFolderName},
+};
 use axlauncher_storage::{AtomicFile, DataDir, open_for_read};
 use futures::{StreamExt, stream};
 
@@ -19,16 +23,39 @@ use super::{Cancellation, ManualFilePrompt, ModpackPackState};
 use crate::desktop::{
     downloads,
     events::DesktopEvents,
+    installation::{MinecraftPackSource, StagedMinecraftPack},
     instances::{DesktopInstances, StagedInstance},
 };
 
 pub(super) struct StagedPack {
     plan: InstallPlan,
     downloads: downloads::Downloads,
-    staging: StagedInstance,
+    staging: PackStage,
     remaining: Vec<usize>,
     manual: Vec<ManualFilePrompt>,
     ready: bool,
+}
+
+enum PackStage {
+    Profile(StagedInstance),
+    /// Shared with the thread that prepares Minecraft while pack files download.
+    Minecraft(Arc<StagedMinecraftPack>),
+}
+
+impl PackStage {
+    fn directory(&self) -> &Path {
+        match self {
+            Self::Profile(stage) => stage.directory(),
+            Self::Minecraft(stage) => stage.directory(),
+        }
+    }
+
+    fn check_path(&self, relative: &str) -> io::Result<()> {
+        match self {
+            Self::Profile(_) => Ok(()),
+            Self::Minecraft(stage) => stage.check_pack_path(relative),
+        }
+    }
 }
 
 impl StagedPack {
@@ -36,15 +63,29 @@ impl StagedPack {
         plan: InstallPlan,
         data: &DataDir,
         events: &DesktopEvents,
+        minecraft: Option<(&MinecraftRoot, &str, MinecraftPackSource)>,
     ) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
         let downloads = downloads::for_pack(data.clone(), plan.download_origins());
+        let staging = match minecraft {
+            Some((root, name, source)) => PackStage::Minecraft(Arc::new(StagedMinecraftPack::new(
+                data, root, name, source,
+            )?)),
+            None => PackStage::Profile(
+                DesktopInstances::new(data.clone(), events)
+                    .stage()
+                    .map_err(|error| error.to_string())?,
+            ),
+        };
+        for file in plan.downloads() {
+            staging
+                .check_path(file.path())
+                .map_err(|error| error.to_string())?;
+        }
         Ok(Self {
             plan,
             downloads,
-            staging: DesktopInstances::new(data.clone(), events)
-                .stage()
-                .map_err(|error| error.to_string())?,
+            staging,
             remaining,
             manual: Vec::new(),
             ready: false,
@@ -120,6 +161,7 @@ impl StagedPack {
     fn write_bundled(&self) -> Result<(), String> {
         self.plan
             .write_bundled_files(|path, input| {
+                self.staging.check_path(path)?;
                 let destination = self.staging.directory().join(path);
                 let mut file = AtomicFile::new(&destination)?;
                 io::copy(input, file.file())?;
@@ -130,6 +172,21 @@ impl StagedPack {
 
     pub(super) fn has_root_data_packs(&self) -> bool {
         self.plan.has_root_data_packs()
+    }
+
+    pub(super) fn minecraft_stage(&self) -> Option<Arc<StagedMinecraftPack>> {
+        match &self.staging {
+            PackStage::Minecraft(stage) => Some(Arc::clone(stage)),
+            PackStage::Profile(_) => None,
+        }
+    }
+
+    pub(super) fn into_minecraft(self) -> Result<StagedMinecraftPack, String> {
+        let PackStage::Minecraft(stage) = self.staging else {
+            return Err("Expected a Minecraft pack stage.".into());
+        };
+        Arc::into_inner(stage)
+            .ok_or_else(|| "Minecraft preparation is still using the pack stage.".to_owned())
     }
 
     #[cfg(test)]
@@ -144,7 +201,10 @@ impl StagedPack {
         folder: &ProfileFolderName,
     ) -> Result<PathBuf, String> {
         let profile = Profile::new(self.plan.name(), Some(game.clone()));
-        self.staging
+        let PackStage::Profile(stage) = &self.staging else {
+            return Err("Expected an Axolotl workspace stage.".into());
+        };
+        stage
             .publish_named(profile, version, folder)
             .map_err(|error| error.to_string())
     }

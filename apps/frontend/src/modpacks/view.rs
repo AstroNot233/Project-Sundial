@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::io;
 
 use axlauncher_core::desktop::modpacks::{ModpackInspectView, ModpackInstallHandle};
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::state::profile::ProfileFolderName;
 
 use axlauncher_ui::prelude::*;
@@ -14,6 +15,7 @@ use axlauncher_ui::{
     Render, WeakEntity, Window, h_flex, v_flex,
 };
 
+use super::destination::Destination;
 use crate::file_picker::choose_file;
 use crate::i18n::tr;
 
@@ -38,6 +40,7 @@ pub(crate) struct ModpackImport {
     trigger: FocusHandle,
     preview_focus: FocusHandle,
     folder_name: Entity<InputState>,
+    destination: Destination,
     state: State,
     error: Option<String>,
     root_data_packs: bool,
@@ -83,6 +86,7 @@ impl ModpackImport {
             trigger: cx.focus_handle(),
             preview_focus: cx.focus_handle(),
             folder_name,
+            destination: Destination::new(window, cx),
             state: State::Idle,
             error: None,
             root_data_packs: false,
@@ -162,10 +166,16 @@ impl ModpackImport {
             )
             .child(controls::folder_field(
                 &self.folder_name,
-                progress.is_some() || !self.enabled,
+                progress.is_some()
+                    || !self.enabled
+                    || preview
+                        .pending
+                        .as_ref()
+                        .is_some_and(|install| install.is_minecraft()),
                 invalid_name.as_ref(),
                 cx,
             ))
+            .children(self.pack_destination(locked, cx))
             .when(!pack.options().is_empty(), |column| {
                 column.child(self.render_modpack_options(preview, locked, cx))
             })
@@ -190,6 +200,16 @@ impl ModpackImport {
                 cx,
             ))
             .into_any_element()
+    }
+
+    fn pack_destination(&self, locked: bool, cx: &App) -> Option<AnyElement> {
+        self.destination.has_minecraft().then(|| {
+            v_flex()
+                .gap_1()
+                .child(Label::new(tr(cx, "instances.create.destination")).text_sm())
+                .child(self.destination.render(locked || !self.enabled, cx))
+                .into_any_element()
+        })
     }
 
     fn render_modpack_options(
@@ -391,6 +411,16 @@ impl ModpackImport {
     }
     pub(crate) fn set_enabled(&mut self, enabled: bool, cx: &mut Context<'_, Self>) {
         self.enabled = enabled;
+        cx.notify();
+    }
+
+    pub(crate) fn configure_roots(
+        &mut self,
+        settings: Option<&SettingsSnapshot>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.destination.configure(settings, window, cx);
         cx.notify();
     }
     fn set_automatic(&mut self, enabled: &bool, _: &mut Window, cx: &mut Context<'_, Self>) {

@@ -7,7 +7,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use axlauncher_state::profile::{Game, ProfileFolderName};
+use axlauncher_state::{
+    MinecraftRoot,
+    profile::{Game, ProfileFolderName},
+};
 use axlauncher_storage::DataDir;
 
 use super::acquisition::StagedPack;
@@ -18,6 +21,7 @@ use crate::desktop::settings::DownloadOptions;
 pub(super) struct RunContext {
     pub(super) data: DataDir,
     pub(super) events: DesktopEvents,
+    pub(super) minecraft: Option<(MinecraftRoot, String)>,
 }
 
 pub(super) struct PendingInstall {

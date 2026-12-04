@@ -28,9 +28,9 @@ SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]
 path = [
-  "apps/core/mc_version/**",
+  "apps/core/minecraft/mc_version/**",
   "apps/core/spi/src/mc_version.rs",
-  "tests/apps/core/mc_version/**",
+  "tests/apps/core/minecraft/mc_version/**",
   "tests/apps/core/spi/src/mc_version.rs",
   "tests/apps/frontend/src/modpacks/service.rs",
 ]
@@ -46,9 +46,9 @@ SPDX-License-Identifier = "GPL-3.0-only"
 path = [
   "apps/core/lib/**",
   "apps/core/network/src/metadata.rs",
-  "apps/core/install/src/loader.rs",
-  "apps/core/install/src/prepare.rs",
-  "apps/core/install/src/vanilla.rs",
+  "apps/core/minecraft/install/src/loader.rs",
+  "apps/core/minecraft/install/src/prepare.rs",
+  "apps/core/minecraft/install/src/vanilla.rs",
   "apps/core/spi/download/**",
   "apps/core/spi/network/Cargo.toml",
   "apps/core/spi/network/src/lib.rs",

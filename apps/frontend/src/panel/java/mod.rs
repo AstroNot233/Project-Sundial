@@ -29,6 +29,7 @@ mod instance;
 pub(super) mod memory;
 mod operation;
 pub(super) use instance::InstancePicker;
+pub(super) use operation::preference_owner;
 use operation::{Activity, Operation, OperationError};
 
 pub(super) struct JavaPanel {

@@ -223,6 +223,8 @@
   "instances.create.minecraft.retry": "Retry Minecraft versions",
   "instances.create.minecraft.search": "Search versions or types",
   "instances.create.name": "Instance name",
+  "instances.create.destination": "Install in",
+  "instances.create.loader.unsupported": "This loader is unavailable for installation.",
   "instances.create.status.empty": "No versions available",
   "instances.create.status.failed": "Versions unavailable",
   "instances.create.status.loading": "Loading versions…",
@@ -240,6 +242,7 @@
   "instances.no-version": "No Minecraft version",
   "instances.offline-player": "Offline player name",
   "instances.select": "Select",
+  "instances.repair": "Repair",
   "instances.select-name": "Select {name}",
   "instances.title": "Instances",
   "instances.create.minecraft.type.release": "Release",
@@ -328,6 +331,11 @@
   "settings.memory.maximum": "{heap} MiB maximum",
   "settings.memory.title": "Minecraft memory",
   "settings.memory.unavailable": "Settings unavailable",
+  "settings.minecraft-roots.add": "Add Folder…",
+  "settings.minecraft-roots.choose": "Choose a Minecraft root",
+  "settings.minecraft-roots.remove": "Remove",
+  "settings.minecraft-roots.remove-name": "Remove registration for {path}",
+  "settings.minecraft-roots.title": "Minecraft roots",
   "settings.notice.quarantined": "settings.json was unreadable. It was moved to {path} and defaults were applied.",
   "settings.notice.read-only": "settings.json uses schema {found}, but this build writes schema {supported}. Defaults are in use and the file was left untouched.",
   "settings.origin.created": "created with defaults",
@@ -354,5 +362,7 @@
   "settings.sources.official": "Official only",
   "settings.sources.title": "Service sources",
   "settings.theme.light": "Light theme",
-  "settings.title": "Environment & settings"
+  "settings.title": "Environment & settings",
+  "settings.workspace.default": "Use Default",
+  "settings.workspace.label": "Workspace"
 }

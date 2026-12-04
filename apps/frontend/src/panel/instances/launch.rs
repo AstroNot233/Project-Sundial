@@ -57,15 +57,15 @@ enum Output {
 
 impl RootView {
     fn selected_version(&self) -> Option<&str> {
-        let game = self.instances.selected()?.profile.game()?;
-        game.effective_version()
+        let game = self.instances.selected()?.game()?;
+        game.version()
     }
 
     fn inspect_launch(&mut self, preview: bool, cx: &mut Context<'_, Self>) {
         let Some(entry) = self.instances.selected() else {
             return;
         };
-        if self.java_write_pending(entry.profile.id(), cx) {
+        if self.java_write_pending(entry, cx) {
             return;
         }
         let Some(job) = self.launch_job(entry, self.player_name(cx)) else {

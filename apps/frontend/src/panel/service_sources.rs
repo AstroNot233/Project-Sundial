@@ -8,8 +8,9 @@ use axlauncher_core::desktop::settings::{
 use axlauncher_scheduler::UiKey;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    App, Context, Entity, IndexPath, IntoElement, Label, Select, SelectEvent, SelectItem,
-    SelectState, SharedString, Window, v_flex,
+    ActiveTheme, AnyElement, App, Context, Disableable, Entity, GroupBox, IndexPath, IntoElement,
+    Label, Select, SelectEvent, SelectItem, SelectState, SharedString, Switch, Window, h_flex,
+    v_flex,
 };
 
 use crate::i18n::tr;
@@ -286,3 +287,78 @@ pub(in crate::panel) fn source_select(
 #[cfg(test)]
 #[path = "../../../../tests/apps/frontend/src/panel/service_sources.rs"]
 mod tests;
+
+impl RootView {
+    pub(in crate::panel) fn render_service_sources(
+        &self,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let sources = &self.download_sources;
+        let disabled = self.settings_readonly();
+        GroupBox::new()
+            .id("service-sources")
+            .title(
+                Label::new(tr(cx, "settings.sources.title"))
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_4()
+                            .child(source_select(
+                                tr(cx, "settings.sources.metadata"),
+                                "download-metadata-source",
+                                &sources.metadata,
+                                disabled,
+                            ))
+                            .child(source_select(
+                                tr(cx, "settings.sources.files"),
+                                "download-file-source",
+                                &sources.files,
+                                disabled,
+                            ))
+                            .child(source_select(
+                                tr(cx, "settings.sources.maven"),
+                                "maven-central-source",
+                                &sources.maven_central,
+                                disabled,
+                            )),
+                    )
+                    .child(self.render_fallen_proxy(cx, disabled))
+                    .when_some(sources.error.clone(), |column, error| {
+                        column.child(
+                            Label::new(error)
+                                .id("download-source-error")
+                                .text_xs()
+                                .text_color(cx.theme().danger),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn render_fallen_proxy(&self, cx: &mut Context<'_, Self>, disabled: bool) -> impl IntoElement {
+        v_flex()
+            .gap_1()
+            .pt_2()
+            .child(
+                Switch::new("fallen-proxy")
+                    .label(tr(cx, "settings.sources.fallen-proxy.label"))
+                    .checked(self.fallen_proxy().is_some())
+                    .disabled(disabled)
+                    .on_change(cx.listener(|view, enabled, window, cx| {
+                        view.save_fallen_proxy(*enabled, window, cx);
+                    })),
+            )
+            .child(
+                Label::new(tr(cx, "settings.sources.fallen-proxy.description"))
+                    .id("fallen-proxy-description")
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground),
+            )
+    }
+}

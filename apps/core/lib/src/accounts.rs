@@ -1,6 +1,5 @@
 //! Account view data and private account requests, without credential-store references.
 
-use std::path::PathBuf;
 use std::{fmt, fmt::Display};
 
 use axlauncher_network_spi::ServiceHost;
@@ -242,18 +241,20 @@ pub enum Method {
 
 #[derive(Serialize, Deserialize)]
 pub struct Command {
-    #[serde(with = "crate::path")]
-    root: PathBuf,
+    roots: crate::path::DataRoots,
     action: Action,
 }
 
 impl Command {
-    pub fn new(root: PathBuf, action: Action) -> Self {
-        Self { root, action }
+    pub fn new(data: &axlauncher_storage::DataDir, action: Action) -> Self {
+        Self {
+            roots: crate::path::DataRoots::capture(data),
+            action,
+        }
     }
 
-    pub fn into_parts(self) -> (PathBuf, Action) {
-        (self.root, self.action)
+    pub fn into_parts(self) -> std::io::Result<(axlauncher_storage::DataDir, Action)> {
+        Ok((self.roots.rebuild()?, self.action))
     }
 }
 

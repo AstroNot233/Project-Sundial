@@ -9,9 +9,11 @@ mod command;
 pub(crate) mod configuration;
 mod facade;
 mod finalize;
+mod roots;
 
 pub use axlauncher_state::{
-    DownloadSource, LauncherLanguage, SETTINGS_SCHEMA_VERSION, SourcePreference, ThemeChoice,
+    DownloadSource, LauncherLanguage, MinecraftRoot, SETTINGS_SCHEMA_VERSION, SourcePreference,
+    ThemeChoice,
 };
 pub use command::{
     SettingsChangeView, SettingsCommandError, SettingsCommitted, SettingsOutcome, SettingsReply,

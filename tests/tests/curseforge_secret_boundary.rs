@@ -43,7 +43,7 @@ fn frontend_and_plugin_do_not_receive_or_resolve_the_key() {
 #[test]
 fn modpack_acquisition_does_not_resolve_the_curseforge_key() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let service = root.join("apps/core/src/desktop/modpacks.rs");
+    let service = root.join("apps/core/src/desktop/modpacks/service.rs");
     assert_credential_free(&service, &fs::read_to_string(&service).unwrap());
     for_rust_file(
         &root.join("apps/core/src/desktop/modpacks"),

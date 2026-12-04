@@ -68,7 +68,7 @@ fn selections(instance: &ContentInstance) -> Vec<ContentSelection> {
         .collect();
     Cache::default()
         .save(
-            instance.directory(),
+            &instance.cache_path(),
             &rows,
             unix_nanos(SystemTime::now()).unwrap(),
             false,

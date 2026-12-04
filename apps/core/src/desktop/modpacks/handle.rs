@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
 use axlauncher_modpack::{ModpackPlugin, OptionId, Pack, PlanOptions};
-use axlauncher_state::profile::ProfileFolderName;
+use axlauncher_state::{MinecraftRoot, profile::ProfileFolderName};
 use axlauncher_storage::{DataDir, DataPath};
 use uuid::Uuid;
 
@@ -51,14 +51,16 @@ impl DesktopModpacks {
     pub fn begin_install(
         &self,
         pack: &ModpackInspectView,
-        folder: &str,
+        (name, minecraft): (&str, Option<MinecraftRoot>),
         selected: &BTreeSet<String>,
         auto_download_restricted: bool,
         options: DownloadOptions,
         local: BTreeMap<String, PathBuf>,
     ) -> Result<ModpackInstallHandle, ModpackInstallError> {
-        let folder = ProfileFolderName::new(folder)?;
-        folder.check_available(self.data.path(DataPath::Profiles))?;
+        let folder = ProfileFolderName::new(name)?;
+        if minecraft.is_none() {
+            folder.check_available(self.data.path(DataPath::Profiles))?;
+        }
         let selected = pack.selected_options(selected)?;
         let active = Active::new(
             Source::New {
@@ -76,6 +78,7 @@ impl DesktopModpacks {
             RunContext {
                 data: self.data.clone(),
                 events: self.events.clone(),
+                minecraft: minecraft.map(|root| (root, name.to_owned())),
             },
             HandleState::Active(Box::new(active)),
         ))
@@ -178,6 +181,10 @@ impl ModpackInstallHandle {
         }
     }
 
+    pub fn is_minecraft(&self) -> bool {
+        self.inner.run.minecraft.is_some()
+    }
+
     pub fn is_suspended(&self) -> bool {
         matches!(&*self.lock(), HandleState::Suspended(_))
     }
@@ -197,6 +204,14 @@ impl ModpackInstallHandle {
         options: DownloadOptions,
         local: BTreeMap<String, PathBuf>,
     ) -> Result<(), ModpackInstallError> {
+        if let Some((_, name)) = &self.inner.run.minecraft
+            && name != folder
+        {
+            return Err(ModpackInstallError::Folder(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The staged Minecraft folder cannot be changed.",
+            )));
+        }
         let folder = ProfileFolderName::new(folder)?;
         let mut state = self.lock();
         if !matches!(&*state, HandleState::Suspended(_)) {

@@ -1,15 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Projects committed changes and session selections into the active instance view.
+//! Projects each registered root's ordered events into the instance list.
 
+use std::collections::HashSet;
 use std::num::NonZeroU64;
 
+use axlauncher_core::desktop::instance_model::{Instance, InstanceId, InstanceRoot};
 use axlauncher_core::desktop::instances::{
     InstanceChange, InstanceCommit, InstanceCommitted, InstanceCreation, InstanceFolderMove,
     InstanceSelectionSlot, InstanceSessionApplied,
 };
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::event::{EventEnvelope, EventOrigin, EventScope};
+use axlauncher_core::storage::DataDir;
 use axlauncher_ui::Context;
 
 use super::RootView;
@@ -22,46 +26,81 @@ type Projection = (
     Option<InstanceSelectionSlot>,
 );
 
-pub(super) struct InstanceSubscriptions {
-    pub(super) scope: EventScope,
+pub(in crate::panel) struct InstanceSubscriptions {
+    root: InstanceRoot,
+    selected_after: Option<NonZeroU64>,
+    last_commit: Option<NonZeroU64>,
     _subscriptions: PanelSubscriptions,
+}
+
+impl InstanceSubscriptions {
+    pub(super) fn record_selection(&mut self, version: Option<NonZeroU64>) {
+        self.selected_after = version;
+    }
 }
 
 impl RootView {
     pub(in crate::panel) fn bind_instance_events(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(service) = self.desktop_instances() else {
-            self.instances.subscriptions = None;
+        let Some(paths) = self.paths.clone() else {
+            self.instance_subscriptions.clear();
             return;
         };
+        let mut active = HashSet::new();
+        let roots: Vec<_> = SettingsSnapshot::instance_roots(self.settings.as_ref()).collect();
+        for root in roots {
+            let scope = root.scope(&paths, &self.events);
+            active.insert(scope);
+            self.bind_instance_root(root, scope, &paths, cx);
+        }
+        self.instance_subscriptions
+            .retain(|scope, _| active.contains(scope));
+    }
+
+    fn bind_instance_root(
+        &mut self,
+        root: InstanceRoot,
+        scope: EventScope,
+        paths: &DataDir,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self
-            .instances
-            .subscriptions
-            .as_ref()
-            .is_some_and(|subscriptions| subscriptions.scope == service.scope())
+            .instance_subscriptions
+            .get(&scope)
+            .is_some_and(|binding| binding.root == root)
         {
             return;
         }
-        self.instances.last_commit = None;
-        self.instances.selected_after = service.state_version();
-        let events = self.events.clone();
-        let mut subscriptions = PanelSubscriptions::new(service.scope());
+        let binding = self.subscribe_instances(root, scope, paths, cx);
+        self.instance_subscriptions.insert(scope, binding);
+    }
+
+    fn subscribe_instances(
+        &mut self,
+        root: InstanceRoot,
+        scope: EventScope,
+        paths: &DataDir,
+        cx: &mut Context<'_, Self>,
+    ) -> InstanceSubscriptions {
+        let mut subscriptions = PanelSubscriptions::new(scope);
         subscriptions.subscribe_mapped(
-            &events,
+            &self.events,
             "instance-view-commit",
             project,
             Self::instance_committed,
             cx,
         );
         subscriptions.subscribe(
-            &events,
+            &self.events,
             "instance-view-selection",
             Self::instance_session_applied,
             cx,
         );
-        self.instances.subscriptions = Some(InstanceSubscriptions {
-            scope: service.scope(),
+        InstanceSubscriptions {
+            selected_after: root.state_version(paths, &self.events),
+            root,
+            last_commit: None,
             _subscriptions: subscriptions,
-        });
+        }
     }
 
     fn instance_committed(
@@ -69,83 +108,110 @@ impl RootView {
         (scope, version, commit, selection): Projection,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(service) = self.desktop_instances() else {
+        let Some(binding) = self.instance_subscriptions.get_mut(&scope) else {
             return;
         };
-        if scope != service.scope() || Some(version) <= self.instances.last_commit {
+        if Some(version) <= binding.last_commit {
             return;
         }
-        self.instances.last_commit = Some(version);
+        binding.last_commit = Some(version);
+        let root = binding.root.clone();
+        let select_created = Some(version) > binding.selected_after;
         match commit.change() {
             InstanceChange::JavaPreferenceChanged { .. } | InstanceChange::JavaCatalogChanged => {
-                self.project_java_commit(commit, service.data_root());
+                self.project_java_commit(commit);
             }
             _ => {
-                self.project_profile_commit(commit, selection);
+                self.project_root_commit(&root, commit, selection, select_created);
+                self.refresh_java_after_folder_change(&root, commit.change(), cx);
                 self.defer_content_index(cx);
             }
         }
         cx.notify();
     }
 
-    fn project_java_commit(
-        &mut self,
-        commit: InstanceCommit,
-        root: axlauncher_core::desktop::events::RootScope,
+    fn refresh_java_after_folder_change(
+        &self,
+        root: &InstanceRoot,
+        change: InstanceChange,
+        cx: &mut Context<'_, Self>,
     ) {
-        let selected = self
-            .instances
-            .selected()
-            .and_then(|entry| entry.profile.id().parse().ok());
-        if commit.data_root() == root
+        if matches!(
+            change,
+            InstanceChange::Renamed {
+                folder: Some(_),
+                ..
+            } | InstanceChange::Removed(_)
+        ) && matches!(root, InstanceRoot::Minecraft(_))
+        {
+            self.java.update(cx, |panel, cx| panel.refresh(cx));
+        }
+    }
+
+    fn project_java_commit(&mut self, commit: InstanceCommit) {
+        if self
+            .desktop_instances()
+            .is_some_and(|service| commit.data_root() == service.data_root())
             && commit
                 .instance()
-                .is_none_or(|instance| Some(instance) == selected)
+                .is_none_or(|instance| Some(instance) == self.selected_instance_id())
         {
             self.invalidate_inspection();
         }
     }
 
-    fn project_profile_commit(
+    fn project_root_commit(
         &mut self,
+        root: &InstanceRoot,
         commit: InstanceCommit,
         selection: Option<InstanceSelectionSlot>,
+        select_created: bool,
     ) {
         let Some(paths) = self.paths.clone() else {
             return;
         };
+        let relevant = self
+            .instances
+            .selected()
+            .is_none_or(|entry| entry.location().belongs_to(root));
         let old = self.selected_instance_id();
-        let moved = self.selected_folder_move(commit.change());
-        self.instances.refresh_for(Some(&paths), &paths);
+        let moved = relevant
+            .then(|| self.selected_folder_move(commit.change()))
+            .flatten();
+        self.instances.refresh_root(&paths, root);
+        if !relevant {
+            return;
+        }
         if let Some(moved) = moved {
-            self.select_moved(old.as_deref(), |path| moved.moved_to(path));
+            self.select_moved(commit.instance(), |path| moved.moved_to(path));
         }
         let origin = if let InstanceChange::Created(source) = commit.change() {
-            self.profile_created(source, commit);
+            self.instance_created(source, commit.instance(), select_created);
             EventOrigin::User
         } else {
             EventOrigin::System
         };
-        let next = self.instances.selected().map(|entry| entry.profile.id());
-        let applied = selection.is_some_and(|slot| slot.applied(old.as_deref(), next, origin));
-        if !applied {
+        let next = self.selected_instance_id();
+        let applied = selection.is_some_and(|slot| slot.applied(old, next, origin));
+        if !applied
+            || self
+                .instances
+                .selected()
+                .is_some_and(|entry| !entry.location().belongs_to(root))
+        {
             self.invalidate_inspection();
         }
     }
 
-    fn profile_created(&mut self, source: InstanceCreation, commit: InstanceCommit) {
-        let id = commit.instance().expect("created profile ID").to_string();
-        let entry = self.instances.find_by_id(&id);
-        if source == InstanceCreation::Modpack
-            && let Some(entry) = entry
-        {
-            self.activity
-                .success(format!("Installed {}", entry.profile.instance.name));
+    fn instance_created(&mut self, source: InstanceCreation, id: Option<InstanceId>, select: bool) {
+        let Some(entry) = id.and_then(|id| self.instances.find_by_id(id)) else {
+            return;
+        };
+        if source == InstanceCreation::Modpack {
+            self.activity.success(format!("Installed {}", entry.name()));
         }
-        if self.instances.last_commit > self.instances.selected_after
-            && let Some(entry) = entry
-        {
-            let directory = entry.directory.clone();
+        if select {
+            let directory = entry.location().directory().to_path_buf();
             self.instances.select(&directory);
         }
     }
@@ -155,9 +221,13 @@ impl RootView {
         event: &EventEnvelope<InstanceSessionApplied>,
         cx: &mut Context<'_, Self>,
     ) {
-        if self
-            .desktop_instances()
-            .is_some_and(|service| service.scope() == event.metadata().scope)
+        let Some(paths) = &self.paths else {
+            return;
+        };
+        let selected = self.instances.selected();
+        let root = self.selected_root();
+        if root.scope(paths, &self.events) == event.metadata().scope
+            && selected.map(Instance::id) == event.payload().selected()
         {
             self.invalidate_inspection();
             cx.notify();
@@ -173,21 +243,23 @@ impl RootView {
             return None;
         };
         let selected = self.instances.selected()?;
-        moved.moved_from(&selected.directory).then_some(moved)
+        moved
+            .moved_from(selected.location().directory())
+            .then_some(moved)
     }
 
     fn select_moved(
         &mut self,
-        instance: Option<&str>,
+        id: Option<InstanceId>,
         matches_folder: impl Fn(&std::path::Path) -> bool,
     ) {
-        if let Some(entry) =
-            self.instances.discovered.instances.iter().find(|entry| {
-                Some(entry.profile.id()) == instance && matches_folder(&entry.directory)
-            })
-        {
-            let directory = entry.directory.clone();
-            self.instances.select(&directory);
+        let target = self
+            .instances
+            .entries()
+            .find(|entry| Some(entry.id()) == id && matches_folder(entry.location().directory()))
+            .map(|entry| entry.location().directory().to_path_buf());
+        if let Some(target) = target {
+            self.instances.select(&target);
         }
     }
 }

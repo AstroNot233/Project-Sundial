@@ -20,13 +20,14 @@ use axlauncher_core::event::{
     PostHook, Registration,
 };
 use axlauncher_core::launch::plan::Session;
-use axlauncher_core::state::profile::{self, Game, discover};
+use axlauncher_core::state::profile::{self, Game};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Context, Entity};
 use gpui::TestAppContext;
 
 use super::*;
 use crate::launches;
+use axlauncher_core::desktop::instance_model::{InstanceId, InstanceRoot, discover_root};
 
 #[path = "event_subscriptions/delivery.rs"]
 mod delivery;
@@ -36,7 +37,7 @@ const DEADLINE: Duration = Duration::from_secs(10);
 #[derive(Default)]
 struct Recorder {
     commits: Vec<EventScope>,
-    selections: Vec<Option<String>>,
+    selections: Vec<Option<InstanceId>>,
     subscriptions: PanelSubscriptions,
     queued: Option<EventSubscription>,
 }
@@ -94,12 +95,7 @@ impl Recorder {
         event: &EventEnvelope<InstanceSessionApplied>,
         _: &mut Context<'_, Self>,
     ) {
-        self.selections.push(
-            event
-                .payload()
-                .selected()
-                .map(|selected| selected.to_string()),
-        );
+        self.selections.push(event.payload().selected());
     }
 }
 
@@ -252,16 +248,23 @@ fn latest_subscriptions_coalesce_a_state_storm() {
     });
     let observed = Arc::new(AtomicUsize::new(0));
     let _observer = observe_selections(&events, instances.scope(), Arc::clone(&observed));
-    let first = "00000000-0000-0000-0000-000000000001".to_owned();
-    let second = "00000000-0000-0000-0000-000000000002".to_owned();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let first = InstanceId::from_profile("00000000-0000-0000-0000-000000000001").unwrap();
+    let second = InstanceId::from_profile("00000000-0000-0000-0000-000000000002").unwrap();
     for index in 0..32 {
         let (previous, selected) = if index % 2 == 0 {
-            (second.as_str(), first.as_str())
+            (second, first)
         } else {
-            (first.as_str(), second.as_str())
+            (first, second)
         };
-        let event = instances
-            .prepare_selection(Some(previous), Some(selected), EventOrigin::User)
+        let event = InstanceRoot::Workspace
+            .prepare_selection(
+                &data,
+                &events,
+                Some(previous),
+                Some(selected),
+                EventOrigin::User,
+            )
             .unwrap()
             .unwrap();
         event.applied();
@@ -298,18 +301,19 @@ fn a_launch_terminal_keeps_its_own_reliable_channel() {
         Game::new("1.21.11"),
     )
     .unwrap();
-    let discovered = discover(data.path(DataPath::Profiles));
+    let discovered = discover_root(&data, &InstanceRoot::Workspace);
     let entry = discovered
         .instances
         .iter()
-        .find(|entry| entry.directory == directory)
+        .find(|entry| entry.location().directory() == directory)
         .unwrap();
-    let job = LaunchJob::for_profile(&data, entry, "Player".into(), None).unwrap();
+    let job = LaunchJob::for_instance(&data, entry, "Player".into(), None).unwrap();
     let cx = TestAppContext::single();
     let launch = cx
         .update(|cx| {
             launches::start(
                 job,
+                directory,
                 Player::Offline(Session::offline("Player")),
                 DownloadOptions::from_snapshot(None),
                 &events,

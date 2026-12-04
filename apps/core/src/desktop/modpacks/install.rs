@@ -15,7 +15,9 @@ use super::acquisition::StagedPack;
 use super::observation::Attempt;
 use super::state::{Completed, InstallInputs, PendingInstall, RunContext};
 use super::types::{Cancellation, ModpackGameState, ModpackPackState};
-use crate::desktop::installation::{InstallRequest, InstallTarget};
+use crate::desktop::installation::{
+    InstallRequest, InstallTarget, MinecraftPackSource, StagedMinecraftPack,
+};
 use crate::desktop::settings::DownloadOptions;
 
 pub(super) fn install_new(
@@ -30,37 +32,34 @@ pub(super) fn install_new(
     if cancellation.is_cancelled() {
         return Completed::Cancelled;
     }
-    if let Err(error) = inputs
-        .folder
-        .check_available(context.data.path(DataPath::Profiles))
+    if context.minecraft.is_none()
+        && let Err(error) = inputs
+            .folder
+            .check_available(context.data.path(DataPath::Profiles))
     {
         return Completed::Failed(error.to_string());
     }
-    lock(attempt).pack(ModpackPackState::Planning);
-    let planning = crate::desktop::on_worker(async {
-        tokio::select! {
-            biased;
-            () = cancellation.cancelled() => Err("Modpack installation cancelled.".to_owned()),
-            result = pack.plan(&selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
-                result.map_err(|error| error.to_string()),
-        }
-    });
-    if cancellation.is_cancelled() {
-        return Completed::Cancelled;
-    }
-    let plan = match planning {
-        Ok(Ok(plan)) => plan,
-        Ok(Err(error)) => return Completed::Failed(error),
-        Err(error) => return Completed::Failed(error.to_string()),
+    let plan = match plan_pack(&pack, &selected, policy, attempt, cancellation) {
+        Ok(plan) => plan,
+        Err(outcome) => return outcome,
     };
-    if cancellation.is_cancelled() {
-        return Completed::Cancelled;
-    }
     let mut game = axlauncher_state::profile::Game::new(plan.game().minecraft());
     if let Some((kind, version)) = plan.game().loader() {
         game = game.with_loader(kind.as_str(), Some(version.to_owned()));
     }
-    let staged = match StagedPack::new(plan, &context.data, &context.events) {
+    let minecraft = context.minecraft.as_ref().map(|(root, name)| {
+        (
+            root,
+            name.as_str(),
+            MinecraftPackSource {
+                provider: pack.source().label().to_owned(),
+                project_id: None,
+                version_id: pack.version().to_owned(),
+                file_name: pack.file_name().map(str::to_owned),
+            },
+        )
+    });
+    let staged = match StagedPack::new(plan, &context.data, &context.events, minecraft) {
         Ok(staged) => staged,
         Err(error) => return Completed::Failed(error),
     };
@@ -78,6 +77,30 @@ pub(super) fn install_new(
     )
 }
 
+fn plan_pack(
+    pack: &Pack,
+    selected: &BTreeSet<OptionId>,
+    policy: PlanOptions,
+    attempt: &Mutex<Attempt>,
+    cancellation: &Cancellation,
+) -> Result<axlauncher_modpack::InstallPlan, Completed> {
+    lock(attempt).pack(ModpackPackState::Planning);
+    let planning = crate::desktop::on_worker(async {
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => Err("Modpack installation cancelled.".to_owned()),
+            result = pack.plan(selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
+                result.map_err(|error| error.to_string()),
+        }
+    });
+    if cancellation.is_cancelled() {
+        return Err(Completed::Cancelled);
+    }
+    planning
+        .map_err(|error| Completed::Failed(error.to_string()))?
+        .map_err(Completed::Failed)
+}
+
 pub(super) fn install_pending(
     context: &RunContext,
     mut pending: Box<PendingInstall>,
@@ -88,9 +111,10 @@ pub(super) fn install_pending(
     if cancellation.is_cancelled() {
         return Completed::Cancelled;
     }
-    if let Err(error) = inputs
-        .folder
-        .check_available(context.data.path(DataPath::Profiles))
+    if context.minecraft.is_none()
+        && let Err(error) = inputs
+            .folder
+            .check_available(context.data.path(DataPath::Profiles))
     {
         return pending_outcome(pending, Some(error.to_string()));
     }
@@ -117,6 +141,9 @@ pub(super) fn install_pending(
         if cancellation.is_cancelled() {
             return Completed::Cancelled;
         }
+        if context.minecraft.is_some() {
+            return publish_minecraft(context, *pending);
+        }
         return match pending.pack.publish(&pending.game, &version, &folder) {
             Ok(_) => Completed::Installed {
                 root_data_packs: pending.pack.has_root_data_packs(),
@@ -132,6 +159,20 @@ pub(super) fn install_pending(
         (files, game) => files.or(game),
     };
     pending_outcome(pending, error)
+}
+
+fn publish_minecraft(context: &RunContext, pending: PendingInstall) -> Completed {
+    let root_data_packs = pending.pack.has_root_data_packs();
+    let published = InstallTarget::for_game(&pending.game)
+        .ok_or("No supported installer for this game.".to_owned())
+        .and_then(|target| {
+            let stage = pending.pack.into_minecraft()?;
+            stage.publish(&context.data, &context.events, &target)
+        });
+    match published {
+        Ok(_) => Completed::Installed { root_data_packs },
+        Err(error) => Completed::Failed(error),
+    }
 }
 
 fn pending_outcome(pending: Box<PendingInstall>, error: Option<String>) -> Completed {
@@ -193,12 +234,15 @@ fn prepare_together(
                 })
                 .map_err(|error| error.to_string())
         });
+    let minecraft = pending.pack.minecraft_stage();
     thread::scope(|scope| {
         // Java processors may block while running. The game worker stays
         // independent and is joined before the pack can publish.
         let worker = thread::Builder::new()
             .name("modpack-game".into())
-            .spawn_scoped(scope, move || prepare_game(request, attempt, cancellation));
+            .spawn_scoped(scope, move || {
+                prepare_game(request, minecraft.as_deref(), attempt, cancellation)
+            });
         let files = pending
             .pack
             .prepare(local, concurrency, cancellation, &|state| {
@@ -217,13 +261,16 @@ fn prepare_together(
 
 fn prepare_game(
     request: Result<InstallRequest, String>,
+    minecraft: Option<&StagedMinecraftPack>,
     attempt: &Mutex<Attempt>,
     cancellation: &Cancellation,
 ) -> Result<String, String> {
-    let result = request.and_then(|request| {
-        request.prepare(|stage| {
-            lock(attempt).game(ModpackGameState::Preparing(stage.into()));
-        })
+    let progress = |stage: axlauncher_install::prepare::Progress| {
+        lock(attempt).game(ModpackGameState::Preparing(stage.into()));
+    };
+    let result = request.and_then(|request| match minecraft {
+        Some(stage) => stage.prepare(request, progress),
+        None => request.prepare(progress),
     });
     if !cancellation.is_cancelled() {
         let state = if result.is_ok() {

@@ -16,7 +16,7 @@ use axlauncher_network::verify;
 use axlauncher_network_spi::{FetchKind, Network};
 use axlauncher_storage::{GameDir, VersionPath, write_atomic};
 
-use crate::prepare::prepare_reporting;
+use crate::prepare::{Placement, prepare_reporting};
 
 /// Installation uses the shared game root and reuses files already in place.
 ///
@@ -36,7 +36,7 @@ pub async fn install(
     prepare_reporting(
         network,
         downloader,
-        game_root,
+        Placement::shared(game_root),
         &version,
         target,
         concurrency,
@@ -58,8 +58,20 @@ pub(crate) async fn ensure_version(
         Err(error) => return Err(error.to_string()),
     }
 
+    let (version, bytes) = fetch_version(network, id).await?;
+    let path = game_root.version_path(id, VersionPath::Document);
+    write_atomic(&path, &bytes)
+        .map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
+    Ok(version)
+}
+
+pub(crate) async fn fetch_version(
+    network: &impl Network,
+    id: &str,
+) -> Result<(Version, Vec<u8>), String> {
+    check_id(id)?;
     let entry = find_version(network, id).await?;
-    let (version, bytes) = network
+    network
         .fetch_with(entry.url(), FetchKind::Metadata, |response| {
             let bytes = response
                 .map_err(|error| format!("Cannot fetch the Minecraft {id} manifest: {error}"))?;
@@ -72,11 +84,7 @@ pub(crate) async fn ensure_version(
                 .map_err(|error| format!("Cannot read the Minecraft {id} manifest: {error}"))?;
             Ok((vanilla_client(version, id)?, bytes))
         })
-        .await?;
-    let path = game_root.version_path(id, VersionPath::Document);
-    write_atomic(&path, &bytes)
-        .map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
-    Ok(version)
+        .await
 }
 
 #[cfg(test)]

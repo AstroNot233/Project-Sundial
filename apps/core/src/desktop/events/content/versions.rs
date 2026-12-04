@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use axlauncher_content_index::{Cache, ContentIndex, Platform};
+use axlauncher_content_index::{ContentIndex, Platform};
 use axlauncher_instance_content::operations::{
     VersionPage, VersionQuery, VersionSelection, candidates,
 };
@@ -15,7 +15,7 @@ use crate::desktop::curseforge::DesktopCurseForge;
 use super::{
     ContentEntry, ContentError, ContentInstance, ContentList, DesktopContent,
     adapters::{ModrinthPort, on_remote},
-    listing::{cached_mods, content_target, read_profile},
+    listing::cached_mods,
 };
 
 impl DesktopContent {
@@ -44,7 +44,7 @@ async fn list_versions(
     relative_path: String,
     query: VersionQuery,
 ) -> Result<VersionPage, ContentError> {
-    let target = content_target(&read_profile(&instance)?);
+    let target = instance.target()?;
     let selection = read_version_selection(
         &ContentIndex::new(&data),
         &instance,
@@ -81,7 +81,7 @@ fn read_version_selection(
     let selected = match snapshot {
         Some(list) => ContentEntry::version_selection(index, path, &list.entries),
         None => {
-            let cache = Cache::read(instance.directory())?;
+            let cache = instance.read_cache()?;
             VersionSelection::read(
                 index,
                 path,

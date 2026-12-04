@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_domain::memory::MemoryAllocation;
 use axlauncher_state::{
-    self as state, DownloadSource, LauncherLanguage, SettingsData, SettingsError, SettingsOrigin,
-    SourcePreference, ThemeChoice,
+    self as state, DownloadSource, LauncherLanguage, MinecraftRoot, SettingsData, SettingsError,
+    SettingsOrigin, SourcePreference, ThemeChoice,
 };
 use axlauncher_storage::{DataDir, DataPath, Document};
 
@@ -70,6 +70,7 @@ impl ServiceSourceOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataDirectorySummary {
     root: PathBuf,
+    workspace: PathBuf,
     profiles: PathBuf,
     game_root: PathBuf,
     versions: PathBuf,
@@ -81,6 +82,10 @@ pub struct DataDirectorySummary {
 impl DataDirectorySummary {
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
     }
 
     pub fn profiles(&self) -> &Path {
@@ -128,6 +133,23 @@ impl SettingsSnapshot {
         self.data.default_game_language()
     }
 
+    pub fn workspace(&self) -> Option<&Path> {
+        self.data.workspace()
+    }
+
+    pub fn instance_roots(
+        settings: Option<&Self>,
+    ) -> impl Iterator<Item = crate::desktop::instance_model::InstanceRoot> + '_ {
+        use crate::desktop::instance_model::InstanceRoot;
+        let registered = settings.into_iter().flat_map(Self::minecraft_roots);
+        std::iter::once(InstanceRoot::Workspace)
+            .chain(registered.cloned().map(InstanceRoot::Minecraft))
+    }
+
+    pub fn minecraft_roots(&self) -> impl ExactSizeIterator<Item = &MinecraftRoot> {
+        self.data.minecraft_roots()
+    }
+
     pub fn memory(&self) -> MemoryAllocation {
         self.data.memory()
     }
@@ -136,15 +158,11 @@ impl SettingsSnapshot {
         self.data.max_concurrent_downloads()
     }
 
-    pub fn download_source(&self, source: DownloadSource) -> SourcePreference {
-        self.data.download_source(source)
-    }
-
     pub fn service_sources(&self) -> ServiceSourceOptions {
         ServiceSourceOptions {
-            metadata: self.download_source(DownloadSource::MinecraftMetadata),
-            files: self.download_source(DownloadSource::MinecraftFiles),
-            maven_central: self.download_source(DownloadSource::MavenCentral),
+            metadata: self.data.download_source(DownloadSource::MinecraftMetadata),
+            files: self.data.download_source(DownloadSource::MinecraftFiles),
+            maven_central: self.data.download_source(DownloadSource::MavenCentral),
             fallen_proxy: self.data.use_fallen_proxy(),
         }
     }
@@ -194,6 +212,7 @@ pub(crate) fn summarize(data: &DataDir) -> DataDirectorySummary {
     let game = data.game();
     DataDirectorySummary {
         root: data.path(DataPath::Root).to_owned(),
+        workspace: data.path(DataPath::Workspace).to_owned(),
         profiles: data.path(DataPath::Profiles).to_owned(),
         game_root: game.root().to_owned(),
         versions: game.versions().to_owned(),

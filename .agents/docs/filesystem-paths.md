@@ -15,11 +15,17 @@ in `state` for Java preferences.
 | --- | --- | --- |
 | Launcher application data | `AXLauncher` under the system user data directory | `DataDir::path(DataPath::Root)` |
 | Shared content metadata cache | `data/content.db` under the application data directory | `DataDir::path(DataPath::ContentIndex)` |
-| Instance content replacement | `.axl-staging` in the instance and `<old name>.axl-old` beside the old mod | `ManagedFile::InstanceContentStaging` and `ManagedFile::ReplacedContent` |
+| Axolotl instance content | `.axlcache` and `.axl-staging` in the instance | `ManagedFile::InstanceContentCache` and `ManagedFile::InstanceContentStaging` |
+| Minecraft instance content | `.axolotl/content-cache` and `.axolotl/content-staging` under the physical game directory | `minecraft_instances::ContentLocation` using `ManagedFile::MinecraftContentCache` and `ManagedFile::MinecraftContentStaging` |
+| Content replacement backup | `<old name>.axl-old` beside the old mod | `ManagedFile::ReplacedContent` |
 | Content project icons | An index-specific directory under `content-icon` in the launcher cache | `DataDir::path(DataPath::ContentIcons)`, `ManagedFile::ContentIconIndex` and `ManagedFile::ContentIcon` |
 | Launcher cache | `AXLauncher` under the system cache directory | `DataDir::path(DataPath::Cache)` |
 | Launcher logs | `logs` under the application data directory | `DataDir::path(DataPath::Logs)` |
-| Launcher user data (instances) | `profiles` under the application data directory | `DataDir::path(DataPath::Profiles)` |
+| Axolotl workspace | `.axolotl` under the application data directory | `DataDir::path(DataPath::Workspace)` |
+| Axolotl instances | `profiles` under the workspace | `DataDir::path(DataPath::Profiles)` |
+| Shared game tree | `meta` under the workspace | `DataDir::game()` |
+| Historical native archive cache | `cache/minecraft-natives` under the workspace | `GameDir::native_classifier_archive()` |
+| Third-party authentication agent | `authlib-injector/authlib-injector-1.2.8.jar` under the launcher cache | `DataDir::path(DataPath::AuthAgent)` |
 | Launcher temporary directory | A private `AXLauncher-*` directory per operation in the system temporary directory | `DataDir::scratch(ScratchSpace::Task)` (`DataPath::Temp` selects its parent) |
 | Worker library temporary directory | A private `AXLauncher-*` directory per worker under the launcher cache's `workers` directory | `DataDir::scratch(ScratchSpace::Worker)` |
 
@@ -38,10 +44,16 @@ are rejected. An override does not change system settings, create or move
 data, or persist across restarts. Work that has already started keeps the
 snapshot it received. Callers must not rebuild one from the app data path:
 that would discard other overrides.
+Workers reconstruct the host's resolved roots without probing them again.
+An unavailable directory is reported when an operation accesses it. For
+example, a disconnected task scratch directory does not prevent the use of
+worker scratch under the cache.
 
-Changing app data also changes paths derived from it, including the default
-instance directory. Cache and scratch defaults follow app data only in
-isolated mode; otherwise they keep their platform defaults.
+Changing app data also changes the default workspace. The desktop app reads
+the workspace preference from settings at startup and whenever it changes the
+app data root. Changing the workspace selects another location for instances
+and the shared game tree. Cache and scratch defaults follow app data only in
+isolated mode. Otherwise they keep their platform defaults.
 
 The account document uses the active app data root, including in portable
 packaging. The account worker scopes records to the current device and OS
@@ -60,24 +72,34 @@ native ID cannot claim an already-bound installation namespace.
 
 - Use `DataDir::game()` for the shared Minecraft tree, including the cache
   location used by both installation and native extraction. Use
-  `GameDir::isolated()` for an isolated instance and `GameDir::standalone()`
-  for a supplied game tree that has no shared cache. Never infer the cache
-  policy from a directory's name or parent.
+  `ManagedFile::InstanceRuntime` for a portable instance tree. Pass that path
+  to `GameDir::new()` with `GameLayout::Axolotl`, which keeps archives in its
+  Maven tree. Use `GameLayout::Minecraft` and the launcher cache for a
+  registered Minecraft tree. Use `GameDir::natives()` for extraction paths.
+- Resolve physical Minecraft registration paths through
+  `storage::canonical_game_path`. Where Windows can represent the path in
+  ordinary drive-letter form, use that form for game and installer classpaths.
 - Use `GameDir::version_path` and `GameDir::asset_path` for version and index
   locations. Pass a `GameDir` to the version reader so it resolves both the
-  requested document and its ancestors in the same tree.
+  requested document and its ancestors in the same tree. Use
+  `AssetPath::Resources` with the game's working directory for flat resources.
 - Use `GameDir::native_classifier_archive()` for archives selected from the
   manifest's `downloads.classifiers` map. In a shared tree, a classifier
   with a usable SHA-1 lives only in the cache. Trees without a shared cache
   and classifiers without a usable hash use the manifest's Maven path.
   Do not look for a copy in another location.
 - Use `Document` for writer coordination and paths of transactional documents,
-  and `ManagedFile` for other fixed file locations. Acquire game-tree and
+  and `ManagedFile` for other fixed file locations. Its Minecraft variants name
+  launcher-private paths in native Minecraft trees. Acquire game-tree and
   native extraction locks through `GameDir::lock`, never by opening a lock
   file at the call site. `Document::Profile` stores a separate lock for each
   instance directory in a `.profile-lock-*` file beside the instance. Keep
   lock files in place so concurrent writers to a restored instance acquire the
   same lock.
+- Use `ContentWriterLock` for content writes. In a Minecraft root the lock
+  lives under the root's `.axolotl/locks/` and is keyed by the physical game
+  directory. The launch holds shared game-use access for the same directory
+  until the child exits. A moved version folder carries no open lock file.
 - Create disposable scratch space through storage. Keep atomic writes,
   download staging, and profile publication beside the destination when they
   rely on a rename. The application scratch root is not a substitute for

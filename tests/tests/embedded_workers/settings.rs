@@ -176,15 +176,20 @@ fn settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
     events: &DesktopEvents,
 ) {
     let mut other = DataDir::isolated(fixture.root.path().join("second root")).unwrap();
-    let profiles = fixture.root.path().join("custom profiles");
+    let workspace = fixture.root.path().join("custom workspace");
     let cache = fixture.root.path().join("custom cache");
     other
-        .set_directory(Directory::UserData, Some(&profiles))
+        .set_directory(Directory::Workspace, Some(&workspace))
         .unwrap();
     other
         .set_directory(Directory::AppCache, Some(&cache))
         .unwrap();
-    profile::create(&profiles, "Other", profile::Game::new("1.21.11")).unwrap();
+    profile::create(
+        other.path(DataPath::Profiles),
+        "Other",
+        profile::Game::new("1.21.11"),
+    )
+    .unwrap();
     let instance = target(&other);
     let marker = Document::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
@@ -367,8 +372,11 @@ fn startup_inspection_preview_and_offline_launch_do_not_start_settings(
     )
     .unwrap();
     register_fixture_runtime(fixture);
-    let profiles = profile::discover(fixture.data.path(DataPath::Profiles));
-    let job = LaunchJob::for_profile(
+    let profiles = axlauncher_core::desktop::instance_model::discover_root(
+        &fixture.data,
+        &axlauncher_core::desktop::instance_model::InstanceRoot::Workspace,
+    );
+    let job = LaunchJob::for_instance(
         &fixture.data,
         &profiles.instances[0],
         "Player".into(),

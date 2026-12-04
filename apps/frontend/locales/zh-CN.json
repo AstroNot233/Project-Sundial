@@ -223,6 +223,8 @@
   "instances.create.minecraft.retry": "重新加载 Minecraft 版本",
   "instances.create.minecraft.search": "搜索版本或类型",
   "instances.create.name": "实例名称",
+  "instances.create.destination": "安装位置",
+  "instances.create.loader.unsupported": "暂不支持安装此加载器。",
   "instances.create.status.empty": "没有可用版本",
   "instances.create.status.failed": "无法获取版本",
   "instances.create.status.loading": "正在加载版本…",
@@ -240,6 +242,7 @@
   "instances.no-version": "未选择 Minecraft 版本",
   "instances.offline-player": "离线玩家名称",
   "instances.select": "选择",
+  "instances.repair": "修复",
   "instances.select-name": "选择 {name}",
   "instances.title": "实例",
   "instances.create.minecraft.type.release": "发行版",
@@ -328,6 +331,11 @@
   "settings.memory.maximum": "最大 {heap} MiB",
   "settings.memory.title": "Minecraft 内存",
   "settings.memory.unavailable": "无法读取设置",
+  "settings.minecraft-roots.add": "添加文件夹…",
+  "settings.minecraft-roots.choose": "选择 Minecraft 根目录",
+  "settings.minecraft-roots.remove": "移除",
+  "settings.minecraft-roots.remove-name": "取消登记 {path}",
+  "settings.minecraft-roots.title": "Minecraft 根目录",
   "settings.notice.quarantined": "无法读取 settings.json。已将文件移至 {path}，并使用默认设置。",
   "settings.notice.read-only": "settings.json 的架构版本是 {found}，此版本的启动器使用 {supported}。已使用默认设置，原文件未修改。",
   "settings.origin.created": "已使用默认设置创建",
@@ -354,5 +362,7 @@
   "settings.sources.official": "仅官方来源",
   "settings.sources.title": "服务来源",
   "settings.theme.light": "浅色主题",
-  "settings.title": "环境与设置"
+  "settings.title": "环境与设置",
+  "settings.workspace.default": "使用默认目录",
+  "settings.workspace.label": "工作区"
 }

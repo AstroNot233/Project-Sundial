@@ -66,7 +66,7 @@ impl ListReads {
         revision: u64,
         read: impl FnOnce() -> ReadResult + Send + 'static,
     ) -> ActiveRead {
-        let directory = source.instance.directory();
+        let directory = source.instance.game_directory();
         let mut active = self.active.lock().expect("content list reads");
         if let Some(read) = active.get(directory) {
             return read.clone();

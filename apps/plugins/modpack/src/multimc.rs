@@ -46,6 +46,7 @@ impl PackReader for Reader {
         let game = requirements(&export.components)?;
         let bundled = archive::bundled(game_files(&export.archive, &export.root)?)?;
         Ok(Pack {
+            file_name: None,
             source: PackSource::MultiMc,
             name: export.name,
             version: String::new(),

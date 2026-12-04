@@ -60,7 +60,9 @@ impl ModpackImport {
             return;
         };
         let local = preview.manual.read(cx).selected_paths();
-        let handle = match Self::install_handle(&service, &mut preview, &folder, options, local) {
+        let destination = (&*folder, self.destination.selected(cx));
+        let handle = match Self::install_handle(&service, &mut preview, destination, options, local)
+        {
             Ok(handle) => handle,
             Err(error) => {
                 self.error = Some(error.to_string());
@@ -75,21 +77,24 @@ impl ModpackImport {
     fn install_handle(
         service: &DesktopModpacks,
         preview: &mut Preview,
-        folder: &str,
+        destination: (
+            &str,
+            Option<axlauncher_core::desktop::settings::MinecraftRoot>,
+        ),
         options: DownloadOptions,
         local: BTreeMap<String, PathBuf>,
     ) -> Result<ModpackInstallHandle, ModpackInstallError> {
         let Some(handle) = preview.pending.take() else {
             return service.begin_install(
                 &preview.pack,
-                folder,
+                destination,
                 &preview.selected,
                 preview.auto_download_restricted,
                 options,
                 local,
             );
         };
-        if let Err(error) = handle.resume(folder, options, local) {
+        if let Err(error) = handle.resume(destination.0, options, local) {
             preview.pending = Some(handle);
             return Err(error);
         }

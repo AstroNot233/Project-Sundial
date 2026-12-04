@@ -9,7 +9,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 pub(super) struct Pending<Reply> {
     pub(super) sender: UnboundedSender<Event<Reply>>,
-    pub(super) lock: Option<Arc<File>>,
+    pub(super) lock: Option<Arc<[File]>>,
     pub(super) observe: Option<ReplyObserver<Reply>>,
 }
 

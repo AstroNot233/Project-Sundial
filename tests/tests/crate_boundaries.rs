@@ -74,6 +74,14 @@ fn core_system(package: &str, directory: &Path) -> bool {
         || directory.parent() == Some(Path::new("apps/core"))
         || (matches!(
             package,
+            "axlauncher_install"
+                | "axlauncher_launch"
+                | "axlauncher_loader"
+                | "axlauncher_mc_version"
+                | "axlauncher_minecraft_instances"
+        ) && directory.parent() == Some(Path::new("apps/core/minecraft")))
+        || (matches!(
+            package,
             "axlauncher_content_index" | "axlauncher_instance_content" | "axlauncher_mod_metadata"
         ) && directory.parent() == Some(Path::new("apps/core/content")))
 }
@@ -143,6 +151,7 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
             "axlauncher_ui" | "axlauncher_core" | "axlauncher_content_render"
         ),
         "axlauncher_modpack" => provider_contract(dependency),
+        "axlauncher_minecraft_instances" => minecraft_instances_edge(dependency),
         "axlauncher_mmc_convert" => matches!(
             dependency,
             "axlauncher_core"
@@ -153,6 +162,13 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_host" => matches!(dependency, "axlauncher_core" | "axlauncher_frontend"),
         _ => implementation_edge(owner, dependency),
     }
+}
+
+fn minecraft_instances_edge(dependency: &str) -> bool {
+    matches!(
+        dependency,
+        "axlauncher_domain" | "axlauncher_launch" | "axlauncher_mc_version" | "axlauncher_storage"
+    )
 }
 
 fn platform_dependency(owner: &str) -> Option<&'static str> {

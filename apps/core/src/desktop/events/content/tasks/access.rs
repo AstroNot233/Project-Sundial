@@ -42,7 +42,7 @@ impl DirectoryAccess {
     }
 
     fn allows_launch(&self) -> bool {
-        self.operation != Some(OperationPhase::Writing)
+        self.relocations == 0 && self.operation != Some(OperationPhase::Writing)
     }
 
     fn running(&self) -> bool {

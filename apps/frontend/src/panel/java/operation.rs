@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_core::desktop::java::{self, JavaCatalog, JavaRequestSettled};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Context};
@@ -61,6 +62,17 @@ pub(super) enum Operation {
         profile: String,
         path: Option<PathBuf>,
     },
+    SelectMinecraft {
+        instance: Box<Instance>,
+        path: Option<PathBuf>,
+    },
+}
+
+pub(in crate::panel) fn preference_owner(instance: &Instance) -> String {
+    instance.profile().map_or_else(
+        || format!("{:?}", instance.id()),
+        |profile| profile.id().to_owned(),
+    )
 }
 
 #[derive(Debug)]
@@ -77,6 +89,9 @@ impl Operation {
             Self::Discover => Activity::Discovering,
             Self::Remove(_) => Activity::Removing,
             Self::Select { profile, .. } => Activity::SavingProfile(profile.clone()),
+            Self::SelectMinecraft { instance, .. } => {
+                Activity::SavingProfile(preference_owner(instance))
+            }
             _ => Activity::SavingCatalog,
         }
     }
@@ -97,6 +112,9 @@ impl Operation {
             Self::Prefer { major, path } => java::set_preferred(paths, major, &path),
             Self::Select { profile, path } => {
                 java::set_profile_preference(paths, events, &profile, path.as_deref())
+            }
+            Self::SelectMinecraft { instance, path } => {
+                java::set_minecraft_preference(paths, events, &instance, path.as_deref())
             }
         };
         change.map_err(load_error)?;

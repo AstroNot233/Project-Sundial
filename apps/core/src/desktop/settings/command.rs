@@ -4,7 +4,9 @@
 //! The settings command, its one module handler and its staged change list.
 
 use std::num::{NonZeroU16, NonZeroU32};
+use std::path::PathBuf;
 use std::time::Duration;
+use uuid::Uuid;
 
 use axlauncher_domain::normalize_game_language;
 use axlauncher_event::{
@@ -13,24 +15,23 @@ use axlauncher_event::{
 use axlauncher_scheduler_backend::{Command, Handler, HandlerOutcome, Reply, SchedulerError};
 use axlauncher_state::SettingsChange;
 
-use super::super::events::RootScope;
 use super::{DownloadSource, LauncherLanguage, SettingsSnapshot, SourcePreference, ThemeChoice};
 
 /// A settings document write that was committed and published.
 #[derive(Debug, Clone)]
 pub struct SettingsCommitted {
-    pub(super) data_root: RootScope,
     pub(super) change: SettingsChangeView,
     pub(super) snapshot: SettingsSnapshot,
+    pub(super) paths: axlauncher_storage::DataDir,
 }
 
 impl SettingsCommitted {
-    pub const fn data_root(&self) -> RootScope {
-        self.data_root
-    }
-
     pub fn change(&self) -> &SettingsChangeView {
         &self.change
+    }
+
+    pub fn paths(&self) -> &axlauncher_storage::DataDir {
+        &self.paths
     }
 
     pub fn snapshot(&self) -> &SettingsSnapshot {
@@ -107,6 +108,8 @@ impl From<axlauncher_state::SettingsError> for SettingsCommandError {
 /// The kind of change carried by a committed settings event.
 #[derive(Debug, Clone)]
 pub enum SettingsChangeView {
+    Workspace,
+    MinecraftRoots,
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
@@ -122,6 +125,9 @@ pub enum SettingsChangeView {
 /// One settings mutation submitted through the backend scheduler.
 #[derive(Debug, Clone)]
 pub enum SettingsRequest {
+    Workspace(Option<PathBuf>),
+    AddMinecraftRoot(PathBuf),
+    RemoveMinecraftRoot(Uuid),
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
@@ -142,6 +148,7 @@ pub type SettingsReply = Reply<Option<EventEnvelope<SettingsCommitted>>, Setting
 pub struct PreparedSettings {
     pub(super) view: SettingsChangeView,
     pub(super) changes: Vec<SettingsChange>,
+    pub(super) roots: Option<super::roots::RootChange>,
 }
 
 /// The command type entering the settings pipeline.
@@ -187,8 +194,20 @@ impl Handler<SettingsCommand> for SettingsHandler {
 pub(super) fn prepare(
     command: &EventEnvelope<SettingsCommand>,
 ) -> Result<PreparedSettings, SettingsCommandError> {
-    let request = &command.payload().request;
-    match request {
+    use super::roots::RootChange;
+    match &command.payload().request {
+        SettingsRequest::Workspace(path) => Ok(root(
+            SettingsChangeView::Workspace,
+            RootChange::Workspace(path.clone()),
+        )),
+        SettingsRequest::AddMinecraftRoot(path) => Ok(root(
+            SettingsChangeView::MinecraftRoots,
+            RootChange::Add(path.clone()),
+        )),
+        SettingsRequest::RemoveMinecraftRoot(id) => Ok(root(
+            SettingsChangeView::MinecraftRoots,
+            RootChange::Remove(*id),
+        )),
         SettingsRequest::Theme(theme) => Ok(single(
             SettingsChangeView::Theme(*theme),
             SettingsChange::Theme(*theme),
@@ -224,10 +243,19 @@ pub(super) fn prepare(
     }
 }
 
+fn root(view: SettingsChangeView, change: super::roots::RootChange) -> PreparedSettings {
+    PreparedSettings {
+        view,
+        changes: Vec::new(),
+        roots: Some(change),
+    }
+}
+
 fn single(view: SettingsChangeView, change: SettingsChange) -> PreparedSettings {
     PreparedSettings {
         view,
         changes: vec![change],
+        roots: None,
     }
 }
 
@@ -252,5 +280,6 @@ fn environment(
             default_game_language: language,
         },
         changes,
+        roots: None,
     })
 }

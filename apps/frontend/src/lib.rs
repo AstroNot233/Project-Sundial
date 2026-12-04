@@ -14,10 +14,10 @@ use std::thread::JoinHandle;
 use axlauncher_core::BRAND_NAME;
 use axlauncher_core::desktop::bootstrap::StartupSnapshot;
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
+use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
 use axlauncher_core::desktop::settings::{
-    SETTINGS_SCHEMA_VERSION, SettingsClient, SettingsOriginView, ThemeChoice,
+    SETTINGS_SCHEMA_VERSION, SettingsClient, SettingsOriginView, SettingsSnapshot, ThemeChoice,
 };
-use axlauncher_core::state::profile::ProfileDiscovery;
 use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOptions, kit, px, size};
@@ -51,10 +51,17 @@ const APP_ID: &str = "com.axolotl.axlauncher";
 
 pub(crate) use axlauncher_core::desktop::bootstrap::StartupState as Loaded;
 
+pub(crate) fn scan_instances(
+    paths: Option<&DataDir>,
+    settings: Option<&SettingsSnapshot>,
+) -> Vec<(InstanceRoot, InstanceDiscovery)> {
+    discover_roots(paths, SettingsSnapshot::instance_roots(settings))
+}
+
 pub(crate) struct Startup {
     pub(crate) palette: Palette,
     pub(crate) loaded: Loaded,
-    pub(crate) profiles: ProfileDiscovery,
+    pub(crate) instances: Vec<(InstanceRoot, InstanceDiscovery)>,
     pub(crate) events: DesktopEvents,
     pub(crate) settings: Option<SettingsClient>,
 }
@@ -70,14 +77,14 @@ impl Startup {
         Self {
             palette,
             loaded: snapshot.state,
-            profiles: snapshot.profiles,
+            instances: snapshot.instances,
             events: snapshot.events,
             settings: snapshot.settings,
         }
     }
 }
 
-/// Opens the Axolotl Launcher window for an already-bootstrapped desktop.
+/// Opens the Axolotl Launcher window and runs the GPUI event loop.
 ///
 /// The host initializes logging, the event bus and the startup snapshot. This
 /// function owns GPUI state and window execution only.

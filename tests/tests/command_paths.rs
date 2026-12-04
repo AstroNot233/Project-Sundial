@@ -55,16 +55,16 @@ fn settings_finalization_owns_the_commit_and_publication() {
         .split_once("fn commit(")
         .expect("settings commit")
         .1;
-    let write = commit_section
-        .find("state::update_settings")
-        .expect("settings commit");
+    assert!(commit_section.contains("spawn_blocking(move || commit_settings("));
+    let (_, write) = SETTINGS_FINALIZE
+        .split_once("fn commit_settings(")
+        .expect("settings write");
+    assert!(write.contains("state::try_update_settings"));
     let publish_section = SETTINGS_FINALIZE
         .split_once("fn publish(")
         .expect("settings publish")
         .1;
-    let terminal = publish_section
-        .find("SettingsRequestSettled")
-        .expect("settings terminal");
+    assert!(publish_section.contains("SettingsRequestSettled"));
     assert!(
         SETTINGS_FINALIZE.find("fn reserve(").unwrap_or_default()
             < SETTINGS_FINALIZE.find("fn commit(").unwrap_or_default()
@@ -73,7 +73,6 @@ fn settings_finalization_owns_the_commit_and_publication() {
         SETTINGS_FINALIZE.find("fn commit(").unwrap_or_default()
             < SETTINGS_FINALIZE.find("fn publish(").unwrap_or_default()
     );
-    assert!(write < terminal);
     assert!(SETTINGS_FINALIZE.contains("tokio::task::spawn_blocking"));
     assert!(SETTINGS_FINALIZE.contains("fn observe("));
     assert!(!SETTINGS_COMMAND.contains("publish_reserved"));
