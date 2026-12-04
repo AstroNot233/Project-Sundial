@@ -474,5 +474,5 @@ fn runtime_title(runtime: &JavaRuntimeView) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/frontend/src/panel/java/mod.rs"]
+#[path = "../../../../tests/apps/frontend/src/panel/java.rs"]
 mod tests;

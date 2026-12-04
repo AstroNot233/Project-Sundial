@@ -245,13 +245,13 @@ fn validate(config: &FileSinkConfig) -> Result<(), FileSinkError> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/observability/src/file_sink/test_support.rs"]
+#[path = "../../../../tests/apps/core/observability/src/file_sink/test_support.rs"]
 mod test_support;
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/observability/src/file_sink.rs"]
+#[path = "../../../../tests/apps/core/observability/src/file_sink.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/observability/src/file_sink/lifecycle.rs"]
+#[path = "../../../../tests/apps/core/observability/src/file_sink/lifecycle.rs"]
 mod lifecycle_tests;

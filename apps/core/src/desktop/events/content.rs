@@ -21,7 +21,7 @@ mod listing;
 mod observe;
 mod operations;
 mod project;
-#[path = "operations/replacement.rs"]
+#[path = "content/operations/replacement.rs"]
 mod replacement;
 mod round;
 mod selection;
@@ -260,5 +260,5 @@ fn runtime() -> Option<&'static Runtime> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/apps/core/src/desktop/events/content.rs"]
+#[path = "../../../../../tests/apps/core/src/desktop/events/content.rs"]
 mod tests;
