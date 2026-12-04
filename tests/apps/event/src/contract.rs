@@ -46,3 +46,10 @@ fn caused_events_preserve_correlation_across_scopes() {
     assert_eq!(grandchild.trace.parent_span_id, Some(child.trace.span_id));
     assert_eq!(grandchild.origin, EventOrigin::Automation);
 }
+
+#[test]
+fn downloads_have_a_dedicated_scope() {
+    assert_eq!(EventScope::Downloads.kind(), ScopeKind::Downloads);
+    assert_eq!(EventScope::Downloads.kind().as_str(), "Downloads");
+    assert_ne!(EventScope::Downloads.kind(), EventScope::System.kind());
+}

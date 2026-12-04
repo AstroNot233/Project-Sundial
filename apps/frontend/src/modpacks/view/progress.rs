@@ -57,6 +57,10 @@ fn game_message(stage: ModpackGameStage, cx: &axlauncher_ui::App) -> String {
         ModpackGameStage::Version => tr(cx, "install.progress.manifest").into(),
         ModpackGameStage::Loader => tr(cx, "install.progress.loader").into(),
         ModpackGameStage::Java => tr(cx, "install.progress.java").into(),
+        ModpackGameStage::RuntimeFiles { processed, total } => {
+            crate::installation_progress::runtime_files(processed, total, cx)
+        }
+        ModpackGameStage::Processors => tr(cx, "install.progress.processors").into(),
         ModpackGameStage::CheckingFiles => tr(cx, "install.progress.checking").into(),
         ModpackGameStage::Downloading { processed, total } => crate::i18n::interpolate(
             tr(cx, "install.progress.downloading"),

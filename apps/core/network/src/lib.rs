@@ -18,12 +18,13 @@ use url::Url;
 
 pub mod auth;
 mod dns;
+mod file_pool;
 pub mod metadata;
 mod mirrors;
 pub mod project_images;
 mod transfer;
 
-pub use dns::{DohConfig, DohUpstream};
+pub use dns::{DnsResolution, DohConfig, DohUpstream};
 pub use mirrors::{MirrorHosts, MirrorPreference, MirrorSettings};
 
 /// A network provider that has not been given a transport yet.
@@ -42,9 +43,9 @@ impl Network for UnimplementedNetwork {
 #[derive(Debug, Clone)]
 pub struct ReqwestNetwork {
     client: reqwest::Client,
-    file_auto: reqwest::Client,
+    file_auto: file_pool::FilePool,
     file_http1: reqwest::Client,
-    file_http2: reqwest::Client,
+    file_http2: file_pool::FilePool,
     mirrors: Option<Arc<mirrors::Mirrors>>,
     request_policy: Option<fn(&Url) -> bool>,
     range_redirect: Option<transfer::RangeRedirect>,
@@ -54,9 +55,9 @@ impl ReqwestNetwork {
     /// A provider that sends every request through `client`.
     pub fn new(client: reqwest::Client) -> Self {
         Self {
-            file_auto: client.clone(),
+            file_auto: file_pool::FilePool::single(client.clone()),
             file_http1: client.clone(),
-            file_http2: client.clone(),
+            file_http2: file_pool::FilePool::single(client.clone()),
             client,
             mirrors: None,
             request_policy: None,
@@ -70,8 +71,11 @@ impl ReqwestNetwork {
     }
 
     /// The desktop client with the current download source preferences.
-    pub fn desktop_with_mirrors(settings: MirrorSettings) -> Result<Self, FetchError> {
-        Self::build(DohConfig::default(), settings, None, None)
+    pub fn desktop_with_mirrors(
+        settings: MirrorSettings,
+        dns: DnsResolution,
+    ) -> Result<Self, FetchError> {
+        Self::build(DohConfig::for_resolution(dns), settings, None, None)
     }
 
     /// Builds separate pools for metadata and file transfers with one DNS policy.
@@ -81,11 +85,12 @@ impl ReqwestNetwork {
 
     /// A desktop client scoped to the caller's allowed origins, including redirects.
     pub fn desktop_with_download_policy(
+        dns: DnsResolution,
         allow: fn(&Url) -> bool,
         range_redirect_host: Option<&'static str>,
     ) -> Result<Self, FetchError> {
         Self::build(
-            DohConfig::default(),
+            DohConfig::for_resolution(dns),
             MirrorSettings::default(),
             Some(allow),
             range_redirect_host,
@@ -128,9 +133,9 @@ impl ReqwestNetwork {
             .transpose()?;
         Ok(Self {
             client: build(builder().timeout(Duration::from_secs(120)))?,
-            file_auto: build(builder())?,
+            file_auto: file_pool::FilePool::build(builder)?,
             file_http1: build(builder().http1_only())?,
-            file_http2: build(builder().http2_prior_knowledge())?,
+            file_http2: file_pool::FilePool::build(|| builder().http2_prior_knowledge())?,
             mirrors: Some(Arc::new(mirrors::Mirrors::new(settings))),
             request_policy: allow,
             range_redirect,
@@ -295,21 +300,34 @@ async fn open_download_inner(
     range: Option<RangeRequest<'_>>,
 ) -> Result<DownloadResponse<impl DownloadBody>, FetchError> {
     network.check_target(url)?;
-    let (client, version) = match protocol {
-        DownloadProtocol::Automatic => (&network.file_auto, None),
-        DownloadProtocol::Http1 => (&network.file_http1, Some(reqwest::Version::HTTP_11)),
-        DownloadProtocol::Http2 => (&network.file_http2, Some(reqwest::Version::HTTP_2)),
+    let open = async |client: &reqwest::Client, version| {
+        transfer::open(
+            client,
+            url,
+            version,
+            range,
+            network.range_redirect.as_ref(),
+            || network.connect_failed(url),
+        )
+        .await
     };
-    transfer::open(
-        client,
-        url,
-        version,
-        range,
-        network.range_redirect.as_ref(),
-        || network.connect_failed(url),
-    )
-    .await
-    .map_err(FetchError::from)
+    let response = match protocol {
+        DownloadProtocol::Automatic => {
+            network
+                .file_auto
+                .send(url, async |client| open(client, None).await)
+                .await
+        }
+        DownloadProtocol::Http1 => open(&network.file_http1, Some(reqwest::Version::HTTP_11)).await,
+        DownloadProtocol::Http2 => {
+            let version = Some(reqwest::Version::HTTP_2);
+            network
+                .file_http2
+                .send(url, async |client| open(client, version).await)
+                .await
+        }
+    };
+    response.map_err(FetchError::from)
 }
 
 async fn fetch_alternate<T, E>(

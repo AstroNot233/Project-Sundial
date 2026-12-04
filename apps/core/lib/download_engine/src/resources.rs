@@ -38,19 +38,6 @@ impl Quota {
         }))
     }
 
-    pub(crate) fn set_limit(&self, limit: NonZeroUsize) {
-        self.0.usage.lock().expect("connection quota lock").limit = limit.get();
-        self.0.changed.notify_one();
-    }
-
-    pub(crate) fn active(&self) -> usize {
-        self.0.usage.lock().expect("connection quota lock").active
-    }
-
-    pub(crate) fn limit(&self) -> usize {
-        self.0.usage.lock().expect("connection quota lock").limit
-    }
-
     pub(crate) async fn acquire(&self) -> Lease {
         // Tokio's FIFO mutex keeps a single waiter at the head of each quota.
         let _position = self.0.queue.lock().await;
@@ -58,6 +45,11 @@ impl Quota {
             self.0.changed.notified().await;
         }
         Lease(self.clone())
+    }
+
+    /// Takes a free slot without waiting behind queued callers.
+    pub(crate) fn try_lease(&self) -> Option<Lease> {
+        self.try_acquire().then(|| Lease(self.clone()))
     }
 
     fn try_acquire(&self) -> bool {
@@ -128,6 +120,11 @@ impl Bandwidth {
             bucket.updated = Instant::now();
             self.changed.send_replace(());
         }
+    }
+
+    /// Whether a shared cap currently slows transfers down.
+    pub(crate) fn is_limited(&self) -> bool {
+        self.bucket.lock().expect("bandwidth lock").rate.is_some()
     }
 
     pub(crate) async fn acquire(&self, count: usize) {

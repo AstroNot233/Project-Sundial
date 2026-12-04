@@ -113,6 +113,7 @@ pub fn load_startup_with_events(
     events: &DesktopEvents,
 ) -> (StartupState, Option<SettingsClient>) {
     let state = load_startup(paths);
+    SettingsSnapshot::apply_network_settings(state.settings.as_ref());
     let client = state
         .paths
         .clone()
@@ -156,6 +157,7 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
             }
         }
     };
+    SettingsSnapshot::apply_network_settings(state.settings.as_ref());
     let instances = discover_roots(
         state.paths.as_ref(),
         SettingsSnapshot::instance_roots(state.settings.as_ref()),

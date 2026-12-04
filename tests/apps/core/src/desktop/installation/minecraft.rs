@@ -9,6 +9,7 @@ use super::*;
 use crate::desktop::events::DesktopLifecycle;
 use crate::desktop::instance_model::{InstanceRoot, discover_root};
 use crate::desktop::modpacks::ModpackProgressEvent;
+use crate::desktop::settings::SettingsSnapshot;
 use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};
 use axlauncher_event::{EventEnvelope, EventOrigin, EventScope};
 
@@ -96,7 +97,7 @@ fn native_repair_reserves_the_version_and_shared_working_directory() {
     let request = InstallRequest::new(
         &data,
         InstallTarget::for_instance(&instance).unwrap(),
-        DownloadOptions::from_snapshot(None),
+        SettingsSnapshot::download_options(None),
         &lifecycle.events(),
     )
     .unwrap();

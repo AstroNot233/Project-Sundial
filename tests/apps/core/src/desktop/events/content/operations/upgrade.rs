@@ -152,7 +152,7 @@ fn selections(
 }
 
 #[test]
-fn upgrades_download_four_at_a_time_and_replace_in_selection_order() {
+fn upgrades_download_concurrently_and_replace_in_selection_order() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let instance = fixture(&data);
@@ -185,7 +185,7 @@ fn upgrades_download_four_at_a_time_and_replace_in_selection_order() {
         &versions,
         [&downloads, &downloads],
     ));
-    assert_eq!(downloads.peak.get(), 4);
+    assert_eq!(downloads.peak.get(), 5);
     assert_eq!(downloads.started.get(), 5);
     let _operation = content.tasks.admit_operation(instance.directory()).unwrap();
     let (result, terminal) = content.commit_upgrade(&instance, staged);

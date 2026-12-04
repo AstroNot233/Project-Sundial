@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest, FileDownloader};
 use axlauncher_install::prepare::{Prepared, Progress};
@@ -8,7 +8,7 @@ use axlauncher_network::ReqwestNetwork;
 use axlauncher_spi::{LoaderKind, LoaderRequest};
 use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::downloads::File;
-use axlauncher_worker::installation::{Command, JavaPaths, Reply};
+use axlauncher_worker::installation::{Command, JavaPaths, NativePath, Reply};
 use axlauncher_worker::{Callbacks, Cancellation, Responder, serve_with_callbacks};
 
 use crate::{loader, runtime, vanilla};
@@ -92,10 +92,10 @@ impl FileDownloader for Relay {
 }
 
 async fn install(command: Command, relay: Relay, cancel: &Cancellation) -> Result<String, String> {
-    let (data, target, mirrors, concurrency, java, minecraft) =
+    let (data, target, (mirrors, dns), concurrency, java, minecraft) =
         command.into_install().map_err(|error| error.to_string())?;
     let network =
-        ReqwestNetwork::desktop_with_mirrors(mirrors).map_err(|error| error.to_string())?;
+        ReqwestNetwork::desktop_with_mirrors(mirrors, dns).map_err(|error| error.to_string())?;
     let install = Install {
         data,
         network,
@@ -221,9 +221,12 @@ impl Install<'_> {
         self.cancellable(async {
             let ready = runtime::install(
                 &self.network,
+                &self.relay,
+                &self.relay,
                 self.data.path(DataPath::JavaVersions),
                 major,
-                |stage| self.report_java(stage),
+                self.concurrency,
+                |stage| self.report_runtime(stage),
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -233,11 +236,11 @@ impl Install<'_> {
         .await
     }
 
-    fn report_java(&self, stage: Progress) {
-        self.relay.progress(match stage {
-            Progress::Downloading { .. } => stage,
-            _ => Progress::Java,
-        });
+    fn report_runtime(&self, stage: Progress) {
+        if let Progress::Downloading { processed, total } = stage {
+            self.relay
+                .progress(Progress::RuntimeFiles { processed, total });
+        }
     }
 
     async fn cancellable<T>(
@@ -262,5 +265,39 @@ fn ensure_complete(prepared: &Prepared) -> Result<(), String> {
             "Could not prepare {} file(s). {first}",
             prepared.failures.len()
         )),
+    }
+}
+
+impl runtime::RuntimeLock for Relay {
+    type Guard = PathBuf;
+
+    fn release(&self, directory: PathBuf) -> Result<(), runtime::RuntimeError> {
+        self.reply
+            .send(Reply::ReleaseRuntime {
+                directory: directory.clone().into(),
+            })
+            .map_err(|reason| runtime::RuntimeError::Write {
+                path: directory,
+                source: std::io::Error::other(reason),
+            })
+    }
+
+    async fn hold(&self, directory: &Path) -> Result<Self::Guard, runtime::RuntimeError> {
+        let path = NativePath::from(directory.to_owned());
+        let failure = |reason| runtime::RuntimeError::Write {
+            path: directory.to_owned(),
+            source: std::io::Error::other(reason),
+        };
+        self.callbacks
+            .request::<Result<(), String>>(|callback| {
+                self.reply.send(Reply::HoldRuntime {
+                    callback,
+                    directory: path.clone(),
+                })
+            })
+            .await
+            .map_err(failure)?
+            .map_err(failure)?;
+        Ok(directory.to_owned())
     }
 }

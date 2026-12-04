@@ -15,8 +15,8 @@ use bytes::Bytes;
 use futures::executor::block_on;
 use futures::{FutureExt, poll};
 
+use crate::connections::{Connections, Lane};
 use crate::ranges::MIN_RANGE_BYTES;
-use crate::resources::Quota;
 use crate::{DownloadEngine, DownloadJob, DownloadPolicy, test_tempfile};
 
 const MIB: u64 = 1024 * 1024;
@@ -147,7 +147,7 @@ fn the_first_range_covers_the_file_and_an_interrupted_tail_resumes() {
         sha1: None,
         sha1_alternatives: &[],
         size: Some(LENGTH),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     };
 
     tokio::runtime::Builder::new_current_thread()
@@ -194,7 +194,7 @@ fn a_small_http1_file_uses_parallel_ranges_without_a_tiny_tail() {
         sha1: None,
         sha1_alternatives: &[],
         size: Some(SMALL_FILE),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     };
 
     block_on(crate::range_identity::split_engine().download(&network, job)).unwrap();
@@ -245,7 +245,7 @@ fn explicitly_selected_http2_keeps_small_files_on_a_single_request() {
         sha1: None,
         sha1_alternatives: &[],
         size: Some(SMALL_FILE),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     };
 
     block_on(DownloadEngine::new(policy).download(&network, job)).unwrap();
@@ -269,7 +269,7 @@ fn an_ignored_range_restarts_as_a_whole_file() {
         sha1: None,
         sha1_alternatives: &[],
         size: None,
-        batch: false,
+        mode: axlauncher_download_spi::DownloadMode::Standalone,
     };
 
     block_on(engine.download(&network, job)).unwrap();
@@ -315,7 +315,7 @@ fn a_whole_download_uses_the_expected_size_even_when_the_response_length_is_wron
         sha1: None,
         sha1_alternatives: &[],
         size: Some(4),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     };
 
     for header in [2, 6] {
@@ -358,7 +358,7 @@ fn assert_multipart_without_digest(protocol: DownloadProtocol) {
         sha1: None,
         sha1_alternatives: &[],
         size: Some(LENGTH),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     };
 
     block_on(engine.download(&network, job)).unwrap();
@@ -387,7 +387,7 @@ fn a_batch_with_unknown_size_does_not_probe() {
         sha1: None,
         sha1_alternatives: &[],
         size: None,
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     };
 
     block_on(DownloadEngine::default().download(&network, job)).unwrap();
@@ -424,7 +424,7 @@ fn source_fallback_and_hash_reuse_preserve_a_verified_existing_file() {
         sha1: Some("a9993e364706816aba3e25717850c26c9cd0d89d"),
         sha1_alternatives: &[],
         size: Some(4),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     };
     let engine = DownloadEngine::default();
 
@@ -439,15 +439,15 @@ fn source_fallback_and_hash_reuse_preserve_a_verified_existing_file() {
 #[test]
 fn a_connection_increase_admits_waiters_before_the_first_releases() {
     block_on(async {
-        let quota = Quota::new(NonZeroUsize::MIN);
-        let first = quota.acquire().await;
-        let mut second = quota.acquire().boxed();
+        let quota = Connections::new(NonZeroUsize::MIN);
+        let first = quota.acquire(Lane::Regular).await;
+        let mut second = quota.acquire(Lane::Modpack).boxed();
         assert!(poll!(&mut second).is_pending());
         quota.set_limit(NonZeroUsize::new(2).unwrap());
         let second = second.await;
-        assert_eq!(quota.active(), 2);
+        assert_eq!(quota.usage(), (2, 2));
         drop((first, second));
-        assert_eq!(quota.active(), 0);
+        assert_eq!(quota.usage(), (0, 2));
     });
 }
 
@@ -471,7 +471,7 @@ fn disabling_a_speed_limit_wakes_pending_reads() {
                 sha1: None,
                 sha1_alternatives: &[],
                 size: Some(4),
-                batch: true,
+                mode: axlauncher_download_spi::DownloadMode::Batch,
             };
             let mut download = engine.download(&network, job).boxed_local();
             crate::retry_tests::poll_until(&mut download, || engine.stats().bytes_received == 4)

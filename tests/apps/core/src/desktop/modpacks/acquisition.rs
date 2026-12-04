@@ -21,7 +21,7 @@ use crate::desktop::curseforge::DesktopCurseForge;
 use crate::desktop::instances::DesktopInstances;
 use crate::desktop::modpacks::ModpackProgressEvent;
 
-fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
+pub(super) fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
     let archive = root.join("fixture.mrpack");
     let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
     zip.start_file(
@@ -83,8 +83,14 @@ async fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
         version_id: "1".into(),
         file_name: Some("fixture.mrpack".into()),
     };
-    let pack =
-        StagedPack::new(plan, &data, Some((root.clone(), "Fixture".into(), source))).unwrap();
+    let owner = test_owner();
+    let pack = StagedPack::new(
+        plan,
+        &data,
+        Some((root.clone(), "Fixture".into(), source)),
+        owner.stages(),
+    )
+    .unwrap();
     let (pack, error) = pack
         .prepare(BTreeMap::new(), 1, Cancellation::default(), |_| {})
         .await
@@ -144,7 +150,8 @@ fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_dire
     let data = DataDir::isolated(root.path()).unwrap();
     let instances = data.path(DataPath::Profiles);
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let pack = StagedPack::new(plan, &data, None).unwrap();
+    let owner = test_owner();
+    let pack = StagedPack::new(plan, &data, None, owner.stages()).unwrap();
     let desktop = DesktopInstances::new(data.clone(), &lifecycle.events());
     let cause = axlauncher_event::EventEnvelope::new(
         desktop.scope(),
@@ -219,7 +226,8 @@ fn retry_only_requests_failed_pack_downloads() {
     let temp = tempfile::tempdir().unwrap();
     let plan = fixture(temp.path(), &[("first.jar", 3), ("second.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
-    let mut pack = StagedPack::new(plan, &data, None).unwrap();
+    let owner = test_owner();
+    let mut pack = StagedPack::new(plan, &data, None, owner.stages()).unwrap();
     let cancellation = Cancellation::default();
     let first = FileServer {
         unreachable: Some("first.jar"),
@@ -267,7 +275,8 @@ fn downloads_largest_first_and_reports_processed_bytes() {
         ],
     );
     let data = DataDir::isolated(temp.path()).unwrap();
-    let mut pack = StagedPack::new(plan, &data, None).unwrap();
+    let owner = test_owner();
+    let mut pack = StagedPack::new(plan, &data, None, owner.stages()).unwrap();
     let cancellation = Cancellation::default();
     let server = FileServer {
         unreachable: Some("medium.jar"),
@@ -315,7 +324,8 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
     let temp = tempfile::tempdir().unwrap();
     let plan = fixture(temp.path(), &[("failed.jar", 10), ("success.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
-    let mut pack = StagedPack::new(plan, &data, None).unwrap();
+    let owner = test_owner();
+    let mut pack = StagedPack::new(plan, &data, None, owner.stages()).unwrap();
     let cancellation = Cancellation::default();
     let server = FileServer {
         unreachable: Some("failed.jar"),
@@ -369,7 +379,8 @@ fn cancellation_stops_pending_pack_downloads() {
     let temp = tempfile::tempdir().unwrap();
     let plan = fixture(temp.path(), &[("blocked.jar", 3)]);
     let data = DataDir::isolated(temp.path()).unwrap();
-    let mut pack = StagedPack::new(plan, &data, None).unwrap();
+    let owner = test_owner();
+    let mut pack = StagedPack::new(plan, &data, None, owner.stages()).unwrap();
     let cancellation = Cancellation::default();
     cancellation.cancel();
     let result = futures::executor::block_on(download_remaining(
@@ -380,4 +391,9 @@ fn cancellation_stops_pending_pack_downloads() {
         &|_| {},
     ));
     assert_eq!(result.unwrap_err(), "Modpack installation cancelled.");
+}
+
+fn test_owner() -> crate::desktop::downloads::TaskOwner {
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
+    super::super::install::begin_task(&lifecycle.events().download_center(), "Fixture").unwrap()
 }

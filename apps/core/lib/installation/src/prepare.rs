@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use axlauncher_download_spi::FileDownloader;
+use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadMode, FileDownloader, MissingFile};
 use axlauncher_install::{
     assets::{AssetIndexDocument, missing_flat_copies},
     prepare::{
@@ -22,7 +22,10 @@ use axlauncher_launch::Target;
 use axlauncher_launch::version::Version;
 use axlauncher_network_spi::{FetchKind, Network};
 use axlauncher_storage::{AssetPath, GameDir};
-use futures::StreamExt;
+use futures::{StreamExt, stream};
+
+// Deferred retries can wait here while other objects fill the engine's request quota.
+const ASSET_QUEUE_DEPTH: usize = 1024;
 
 /// Ensures the asset index document exists under `game_root`.
 ///
@@ -111,6 +114,10 @@ pub(crate) async fn prepare_reporting(
         placement.staged_client,
     );
     let total = files.len();
+    let (mut assets, files): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .partition(|file| file.mode == DownloadMode::MinecraftAsset);
+    largest_first(&mut assets);
     if total > 0 {
         report(Progress::Downloading {
             processed: 0,
@@ -118,14 +125,20 @@ pub(crate) async fn prepare_reporting(
         });
     }
     let mut processed = 0;
-    let outcomes = downloader
-        .batch(&files, concurrency)
-        .inspect(|_| {
-            processed += 1;
-            report(Progress::Downloading { processed, total });
-        })
-        .collect::<Vec<_>>()
-        .await;
+    let asset_depth = match concurrency {
+        0 | DEFAULT_CONCURRENCY => ASSET_QUEUE_DEPTH,
+        limit => limit.min(ASSET_QUEUE_DEPTH),
+    };
+    let outcomes = stream::select(
+        Box::pin(downloader.batch(&files, concurrency)),
+        Box::pin(downloader.batch(&assets, asset_depth)),
+    )
+    .inspect(|_| {
+        processed += 1;
+        report(Progress::Downloading { processed, total });
+    })
+    .collect::<Vec<_>>()
+    .await;
     report(Progress::Finishing);
     let mut prepared = summarise(&outcomes);
 
@@ -140,6 +153,11 @@ pub(crate) async fn prepare_reporting(
         ));
     }
     Ok(prepared)
+}
+
+/// Starts the large sound files first so they do not finish after the small objects.
+fn largest_first(assets: &mut [MissingFile]) {
+    assets.sort_by_key(|asset| std::cmp::Reverse(asset.size));
 }
 
 fn materialise_flat(

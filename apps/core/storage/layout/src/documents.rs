@@ -84,6 +84,8 @@ pub enum ManagedFile<'name> {
     InstanceMods,
     JobDocument(&'name str),
     DownloadBatchOutput(usize),
+    RuntimeStaging,
+    RuntimePackedObject(&'name str),
 }
 
 impl ManagedFile<'_> {
@@ -121,6 +123,10 @@ impl ManagedFile<'_> {
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
             Self::JobDocument(id) => directory.join(format!("{id}.json")),
+            Self::RuntimeStaging => directory.join(".axlauncher-staging"),
+            Self::RuntimePackedObject(name) => Self::RuntimeStaging
+                .path(directory)
+                .join(format!("{name}.lzma")),
             Self::DownloadBatchOutput(line) => directory.join(format!("{line}.bin")),
         }
     }

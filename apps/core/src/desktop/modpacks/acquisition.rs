@@ -11,15 +11,16 @@ use std::sync::Arc;
 
 use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_modpack::{Download, InstallPlan};
-use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
+use axlauncher_scheduler_backend::SchedulerError;
 use axlauncher_state::MinecraftRoot;
 use axlauncher_state::profile::{Game, Profile, ProfileFolderName};
 use axlauncher_storage::{AtomicFile, DataDir};
+use axlauncher_worker::Cancellation;
 use futures::{StreamExt, stream};
 
 use super::{ManualFilePrompt, ModpackPackState, blocking};
 use crate::desktop::{
-    downloads,
+    downloads::{StageKind, TaskStages},
     installation::{MinecraftPackSource, StagedMinecraftPack},
     instances::DesktopInstances,
 };
@@ -31,7 +32,8 @@ use staging::Staging;
 
 pub(super) struct StagedPack {
     plan: InstallPlan,
-    downloads: downloads::Downloads,
+    data: DataDir,
+    stages: TaskStages,
     staging: Staging,
     remaining: Vec<usize>,
     manual: Vec<ManualFilePrompt>,
@@ -43,9 +45,9 @@ impl StagedPack {
         plan: InstallPlan,
         data: &DataDir,
         minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
+        stages: TaskStages,
     ) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
-        let downloads = downloads::for_pack(data.clone(), plan.download_origins());
         let staging = Staging::new(data, minecraft)?;
         for file in plan.downloads() {
             staging
@@ -54,7 +56,8 @@ impl StagedPack {
         }
         Ok(Self {
             plan,
-            downloads,
+            data: data.clone(),
+            stages,
             staging,
             remaining,
             manual: Vec::new(),
@@ -68,6 +71,11 @@ impl StagedPack {
 
     pub(super) fn manual_files(&self) -> Vec<ManualFilePrompt> {
         self.manual.clone()
+    }
+
+    pub(super) fn skip_manual_files(&mut self) {
+        self.manual.clear();
+        self.stages.stage(StageKind::ManualFiles).skip();
     }
 
     pub(super) async fn prepare(
@@ -110,8 +118,10 @@ impl StagedPack {
         if self.manual.is_empty() {
             return Ok(self);
         }
+        let stage = self.stages.stage(StageKind::ManualFiles);
+        stage.start();
         report(ModpackPackState::Supplying);
-        blocking(move || {
+        let pack = blocking(move || {
             self.manual = supply_manual_files(
                 std::mem::take(&mut self.manual),
                 &self.plan,
@@ -120,7 +130,11 @@ impl StagedPack {
             );
             self
         })
-        .await
+        .await?;
+        if pack.manual.is_empty() {
+            stage.done();
+        }
+        Ok(pack)
     }
 
     async fn acquire_downloads(
@@ -129,10 +143,16 @@ impl StagedPack {
         cancellation: Cancellation,
         report: impl Fn(ModpackPackState) + Send + 'static,
     ) -> Result<(Self, Option<String>), SchedulerError> {
+        let stage = self.stages.stage(StageKind::PackFiles);
+        self.stages.reset_stage(StageKind::PackFiles);
+        stage.start();
         let transfers = TransferScope(Cancellation::default());
         let signal = transfers.0.clone();
+        let stage_downloader = stage.clone();
         let run = move || {
-            let downloads = self.downloads.clone();
+            let downloads = stage_downloader
+                .pack_downloader(&self.data, self.plan.download_origins())
+                .with_cancellation(signal.clone());
             let _lease = downloads.hold();
             let transfers =
                 download_remaining(&mut self, &downloads, concurrency, &signal, &report);
@@ -144,13 +164,17 @@ impl StagedPack {
         };
         let work = blocking(run);
         tokio::pin!(work);
-        tokio::select! {
+        let (pack, error) = tokio::select! {
             result = &mut work => result,
             () = cancellation.cancelled() => {
                 transfers.0.cancel();
                 work.await
             }
+        }?;
+        if !cancellation.is_cancelled() {
+            stage.settle(error.is_none());
         }
+        Ok((pack, error))
     }
 
     async fn prepare_bundled(
@@ -161,6 +185,9 @@ impl StagedPack {
             report(ModpackPackState::Ready);
             return Ok((self, None));
         }
+        self.stages.reset_stage(StageKind::Overrides);
+        let stage = self.stages.stage(StageKind::Overrides);
+        stage.start();
         report(ModpackPackState::Copying);
         let write = move || {
             let result = self.write_bundled();
@@ -168,6 +195,7 @@ impl StagedPack {
             (self, result.err())
         };
         let (pack, error) = blocking(write).await?;
+        stage.settle(pack.ready);
         report(if error.is_some() {
             ModpackPackState::Failed
         } else {
@@ -238,11 +266,11 @@ async fn download_remaining(
 ) -> Result<(), String> {
     let mut remaining = std::mem::take(&mut pack.remaining);
     let total = remaining.len();
-    let limit = if concurrency == 0 {
-        DEFAULT_CONCURRENCY
-    } else {
-        concurrency
-    };
+    let limit = std::num::NonZeroUsize::new(concurrency)
+        .map_or(DEFAULT_CONCURRENCY, std::num::NonZeroUsize::get);
+    if cancellation.is_cancelled() {
+        return Err("Modpack installation cancelled.".to_owned());
+    }
     let directory = pack.staging.directory();
     let files = pack.plan.downloads();
     let size = |index: usize| files[index].size_hint().unwrap_or(0);
@@ -252,11 +280,15 @@ async fn download_remaining(
         .copied()
         .map(size)
         .fold(0u64, u64::saturating_add);
-    let mut jobs =
-        stream::iter(remaining.into_iter().map(|index| async move {
-            (index, acquire(downloader, directory, &files[index]).await)
-        }))
-        .buffer_unordered(limit);
+    let mut jobs = stream::iter(remaining.into_iter().map(|index| async move {
+        let result = if cancellation.is_cancelled() {
+            Err("Modpack installation cancelled.".to_owned())
+        } else {
+            acquire(downloader, directory, &files[index]).await
+        };
+        (index, result)
+    }))
+    .buffer_unordered(limit);
     let report_progress = |processed, done_bytes| {
         report(ModpackPackState::Downloading {
             processed,
@@ -269,17 +301,10 @@ async fn download_remaining(
     let mut done_bytes = 0u64;
     let mut processed = 0;
     let mut failure = None;
-    loop {
-        let next = tokio::select! {
-            biased;
-            () = cancellation.cancelled() => {
-                return Err("Modpack installation cancelled.".to_owned());
-            }
-            next = jobs.next() => next,
-        };
-        let Some((index, result)) = next else {
-            break;
-        };
+    while let Some((index, result)) = jobs.next().await {
+        if cancellation.is_cancelled() {
+            continue;
+        }
         match result {
             Ok(file) => pack.manual.extend(file),
             Err(error) => {
@@ -290,6 +315,9 @@ async fn download_remaining(
         processed += 1;
         done_bytes = done_bytes.saturating_add(size(index));
         report_progress(processed, done_bytes);
+    }
+    if cancellation.is_cancelled() {
+        return Err("Modpack installation cancelled.".to_owned());
     }
     failure.map_or(Ok(()), Err)
 }
@@ -321,7 +349,7 @@ async fn download(
         sha1: file.sha1(),
         sha1_alternatives: &[],
         size: file.size_hint(),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::ModpackFile,
     };
     downloader
         .download(job, file.extra_digest())
@@ -335,3 +363,7 @@ use zip as test_zip;
 #[cfg(test)]
 #[path = "../../../../../tests/apps/core/src/desktop/modpacks/acquisition.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/src/desktop/modpacks/acquisition/download_mode.rs"]
+mod mode_tests;

@@ -169,6 +169,7 @@ impl DesktopLifecycle {
         tracing::info!("desktop shutdown requested");
         self.events.close_commands();
         self.worker_events.close();
+        self.events.close_downloads();
         self.events.close_content();
         let dispatch = self.dispatch.take().expect("active desktop event runtime");
         let workers = begin_workers();
@@ -183,6 +184,7 @@ impl Drop for DesktopLifecycle {
     fn drop(&mut self) {
         self.events.close_commands();
         self.worker_events.close();
+        self.events.close_downloads();
         self.events.close_content();
         let Some(dispatch) = self.dispatch.take() else {
             return;

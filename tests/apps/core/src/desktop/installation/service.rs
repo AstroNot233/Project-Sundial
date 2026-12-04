@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::desktop::settings::SettingsSnapshot;
 
 #[test]
 fn installation_keys_follow_the_profile_not_its_resolved_version() {
@@ -55,8 +56,13 @@ fn desktop_does_not_fall_back_to_in_process_installation() {
     let target = InstallTarget::for_game(&Game::new("1.21.11")).unwrap();
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let request =
-        InstallRequest::new(&data, target, DownloadOptions::from_snapshot(None), &events).unwrap();
+    let request = InstallRequest::new(
+        &data,
+        target,
+        SettingsSnapshot::download_options(None),
+        &events,
+    )
+    .unwrap();
     let (sent, received) = mpsc::channel();
     let _terminal = events
         .register_event(

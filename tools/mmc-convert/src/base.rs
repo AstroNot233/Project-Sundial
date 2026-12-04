@@ -83,8 +83,11 @@ impl LoaderInstall<'_> {
             Err(loader::LoaderInstallError::Java { required }) => {
                 runtime::install(
                     self.network,
+                    &Direct(self.network),
+                    &runtime::LocalRuntimeLock,
                     self.data.path(DataPath::JavaVersions),
                     required,
+                    0,
                     report,
                 )
                 .await?;

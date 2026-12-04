@@ -4,17 +4,14 @@ use axlauncher_event::{
 use axlauncher_scheduler_backend::{DispatchObservation, Finalizer, SchedulerError};
 
 use super::command::ModpackCommand;
-use super::install::PreparedInstall;
+use super::install::{PreparedInstall, Publication};
 use super::suspended::Suspended;
 use super::{
     ModpackInstallError, ModpackInstallResult, ModpackInstallTerminal, ModpackProgressEvent,
     ModpackTerminalOutcome,
 };
-use crate::desktop::{
-    events::{DesktopEvents, fatal_delivery, publish_reserved},
-    installation::InstallTarget,
-    instances::DesktopInstances,
-};
+use crate::desktop::events::{DesktopEvents, fatal_delivery, publish_reserved};
+use crate::desktop::instances::DesktopInstances;
 
 pub(super) struct ModpackFinalizer {
     events: DesktopEvents,
@@ -92,8 +89,15 @@ async fn commit_prepared(
     metadata: EventMetadata,
     suspended: Suspended,
 ) -> Result<ModpackInstallResult, ModpackInstallError> {
-    let result =
-        tokio::task::spawn_blocking(move || finish(prepared, &events, &metadata, &suspended)).await;
+    let result = tokio::task::spawn_blocking(move || {
+        let publication = prepared.publish(
+            |data| DesktopInstances::new(data, &events),
+            |pack, data, target| pack.publish(data, &events, target, &metadata).map(|_| ()),
+            &metadata,
+        );
+        finish(publication, &suspended, &events)
+    })
+    .await;
     match result {
         Ok(installed) => Ok(installed),
         Err(_) => fatal_delivery(&metadata, "modpack finalization was interrupted"),
@@ -101,69 +105,29 @@ async fn commit_prepared(
 }
 
 fn finish(
-    prepared: PreparedInstall,
-    events: &DesktopEvents,
-    metadata: &EventMetadata,
+    publication: Publication,
     suspended: &Suspended,
+    events: &DesktopEvents,
 ) -> ModpackInstallResult {
-    let PreparedInstall {
-        pending,
-        folder,
-        mut error,
-    } = prepared;
-    if error.is_none()
-        && pending.pack.is_ready()
-        && let Some(version) = &pending.version
-    {
-        if pending.native_name.is_some() {
-            return publish_minecraft(pending, events, metadata);
-        }
-        let instances = DesktopInstances::new(pending.data.clone(), events);
-        match pending
-            .pack
-            .publish(&instances, &pending.game, version, &folder, metadata)
-        {
-            Ok(_) => {
-                return settled(ModpackTerminalOutcome::Installed {
-                    root_data_packs: pending.pack.has_root_data_packs(),
-                });
-            }
-            Err(failure) => error = Some(failure),
-        }
-    }
-    let manual_files = pending.pack.manual_files();
-    let resume = suspended.keep(pending, events);
-    ModpackInstallResult {
-        terminal: ModpackInstallTerminal {
-            outcome: ModpackTerminalOutcome::NeedsFiles {
-                manual_files: manual_files.len(),
-                error,
+    match publication {
+        Publication::Settled(outcome) => settled(outcome),
+        Publication::NeedsFiles {
+            pending,
+            manual_files,
+            error,
+        } => ModpackInstallResult {
+            terminal: ModpackInstallTerminal {
+                outcome: ModpackTerminalOutcome::NeedsFiles {
+                    manual_files: manual_files.len(),
+                    error,
+                },
             },
+            manual_files,
+            resume: Some(suspended.keep(*pending, events)),
         },
-        manual_files,
-        resume: Some(resume),
     }
 }
 
-fn publish_minecraft(
-    pending: super::install::PendingInstall,
-    events: &DesktopEvents,
-    metadata: &EventMetadata,
-) -> ModpackInstallResult {
-    let root_data_packs = pending.pack.has_root_data_packs();
-    let published = InstallTarget::for_game(&pending.game)
-        .ok_or_else(|| "No supported installer for this game.".to_owned())
-        .and_then(|target| {
-            pending
-                .pack
-                .into_minecraft()?
-                .publish(&pending.data, events, &target, metadata)
-        });
-    match published {
-        Ok(_) => settled(ModpackTerminalOutcome::Installed { root_data_packs }),
-        Err(reason) => settled(ModpackTerminalOutcome::Failed { reason }),
-    }
-}
 fn settled(outcome: ModpackTerminalOutcome) -> ModpackInstallResult {
     ModpackInstallResult {
         terminal: ModpackInstallTerminal { outcome },
