@@ -250,6 +250,30 @@ fn a_stalled_asset_request_is_hedged_and_the_backup_wins() {
 }
 
 #[test]
+fn a_stalled_asset_retries_when_only_one_buffer_is_available() {
+    paused(async {
+        let root = test_tempfile::tempdir().unwrap();
+        let path = root.path().join("asset");
+        let network = StallingNetwork::new(1, HOUR);
+        let engine = DownloadEngine::new(DownloadPolicy {
+            buffer_bytes: NonZeroUsize::new(crate::resources::BUFFER_BYTES).unwrap(),
+            ..DownloadPolicy::default()
+        });
+        tokio::time::timeout(
+            std::time::Duration::from_secs(12),
+            engine.download(&network, asset(&path, 3, ABC_SHA1)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(network.started.get(), 2);
+        assert_eq!(engine.stats().active_connections, 0);
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+    });
+}
+
+#[test]
 fn stalled_asset_attempts_time_out_and_the_source_retries() {
     paused(async {
         let root = test_tempfile::tempdir().unwrap();

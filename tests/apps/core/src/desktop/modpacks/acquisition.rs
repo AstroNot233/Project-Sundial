@@ -21,7 +21,7 @@ use crate::desktop::curseforge::DesktopCurseForge;
 use crate::desktop::instances::DesktopInstances;
 use crate::desktop::modpacks::ModpackProgressEvent;
 
-fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
+pub(super) fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
     let archive = root.join("fixture.mrpack");
     let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
     zip.start_file(

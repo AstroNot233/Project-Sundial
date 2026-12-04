@@ -244,7 +244,6 @@ impl<Net: Network> Transfer<'_, Net> {
         if recovery && !self.attempts.dispatch_recovery() {
             return Err(TransferError::RecoveryExhausted);
         }
-        self.attempts.record_request();
         if let Some(activity) = activity {
             activity.mark_dispatched();
         }
@@ -261,6 +260,7 @@ impl<Net: Network> Transfer<'_, Net> {
         admission: Admission<'s>,
         range: Option<RangeRequest<'_>>,
     ) -> Result<Connection<'s, impl DownloadBody>, TransferError> {
+        self.attempts.record_request();
         let response = self
             .network
             .open_download(self.source, self.protocol, range)

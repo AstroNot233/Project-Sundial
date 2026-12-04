@@ -349,7 +349,7 @@ async fn download(
         sha1: file.sha1(),
         sha1_alternatives: &[],
         size: file.size_hint(),
-        mode: axlauncher_download_spi::DownloadMode::Batch,
+        mode: axlauncher_download_spi::DownloadMode::ModpackFile,
     };
     downloader
         .download(job, file.extra_digest())
@@ -363,3 +363,7 @@ use zip as test_zip;
 #[cfg(test)]
 #[path = "../../../../../tests/apps/core/src/desktop/modpacks/acquisition.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/src/desktop/modpacks/acquisition/download_mode.rs"]
+mod mode_tests;

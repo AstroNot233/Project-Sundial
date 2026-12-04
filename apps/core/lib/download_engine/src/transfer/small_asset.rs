@@ -20,7 +20,9 @@ use futures::future::{Either, select};
 
 use super::{Admission, Transfer, TransferError};
 use crate::blocking::blocking;
-use crate::resources::BUFFER_BYTES;
+use crate::resources::{BUFFER_BYTES, Lease};
+
+type BufferedBytes = (Vec<u8>, Lease);
 
 /// Most assets finish well under a second; a request this late has likely stalled.
 const HEDGE_DELAY: Duration = Duration::from_secs(2);
@@ -64,12 +66,13 @@ impl<Net: Network> Transfer<'_, Net> {
         received: &AtomicU64,
     ) -> Result<AtomicFile, TransferError> {
         let admission = self.admit(self.attempts.request_count() != 0, None).await?;
-        // The buffer covers whichever attempt delivers the bytes.
         let buffer = self.resources.buffers.acquire().await;
-        let bytes = if self.hedges_allowed() {
-            self.hedged_asset(admission, &asset, received).await?
+        let (bytes, buffer) = if self.hedges_allowed() {
+            self.hedged_asset(admission, buffer, &asset, received)
+                .await?
         } else {
-            self.receive_asset(admission, &asset, received).await?
+            self.receive_asset(admission, buffer, &asset, received)
+                .await?
         };
         received.store(bytes.len() as u64, Ordering::Relaxed);
         let destination = asset.destination.to_owned();
@@ -91,11 +94,12 @@ impl<Net: Network> Transfer<'_, Net> {
     async fn hedged_asset(
         &self,
         admission: Admission<'_>,
+        buffer: Lease,
         asset: &SmallAsset<'_>,
         received: &AtomicU64,
-    ) -> Result<Vec<u8>, TransferError> {
+    ) -> Result<BufferedBytes, TransferError> {
         let mut primary = pin!(within_deadline(
-            self.receive_asset(admission, asset, received)
+            self.receive_asset(admission, buffer, asset, received)
         ));
         tokio::select! {
             biased;
@@ -107,25 +111,29 @@ impl<Net: Network> Transfer<'_, Net> {
         };
         let backup = pin!(self.backup_asset(asset));
         match select(primary, backup).await {
-            Either::Left((Ok(bytes), _)) | Either::Right((Ok(bytes), _)) => Ok(bytes),
-            Either::Left((Err(error), backup)) => backup.await.or(Err(error)),
-            Either::Right((Err(_), primary)) => primary.await,
+            Either::Left((Ok(bytes), _)) | Either::Right((Some(bytes), _)) => Ok(bytes),
+            Either::Left((Err(error), backup)) => backup.await.ok_or(error),
+            Either::Right((None, primary)) => primary.await,
         }
     }
 
     /// A duplicate request that does not report progress or use a recovery.
-    async fn backup_asset(&self, asset: &SmallAsset<'_>) -> Result<Vec<u8>, TransferError> {
-        let admission = self.admit(false, None).await?;
-        let _buffer = self.resources.buffers.acquire().await;
-        within_deadline(self.receive_asset(admission, asset, &AtomicU64::default())).await
+    async fn backup_asset(&self, asset: &SmallAsset<'_>) -> Option<BufferedBytes> {
+        let admission = self.admit(false, None).await.ok()?;
+        // Only run a duplicate if the primary can keep its buffer.
+        let buffer = self.resources.buffers.try_lease()?;
+        within_deadline(self.receive_asset(admission, buffer, asset, &AtomicU64::default()))
+            .await
+            .ok()
     }
 
     async fn receive_asset(
         &self,
         admission: Admission<'_>,
+        buffer: Lease,
         asset: &SmallAsset<'_>,
         received: &AtomicU64,
-    ) -> Result<Vec<u8>, TransferError> {
+    ) -> Result<BufferedBytes, TransferError> {
         let mut connection = self.dispatch(admission, None).await?;
         if connection.response.range.is_some() {
             return Err(TransferError::Invalid(
@@ -138,8 +146,10 @@ impl<Net: Network> Transfer<'_, Net> {
                 .length
                 .is_none_or(|length| length == asset.size as u64),
         )?;
-        self.read_asset(&mut connection.response.body, asset, received)
-            .await
+        let bytes = self
+            .read_asset(&mut connection.response.body, asset, received)
+            .await?;
+        Ok((bytes, buffer))
     }
 
     async fn read_asset(
@@ -167,8 +177,8 @@ impl<Net: Network> Transfer<'_, Net> {
 }
 
 async fn within_deadline(
-    attempt: impl Future<Output = Result<Vec<u8>, TransferError>>,
-) -> Result<Vec<u8>, TransferError> {
+    attempt: impl Future<Output = Result<BufferedBytes, TransferError>>,
+) -> Result<BufferedBytes, TransferError> {
     tokio::time::timeout(ATTEMPT_DEADLINE, attempt)
         .await
         .unwrap_or_else(|_| {
