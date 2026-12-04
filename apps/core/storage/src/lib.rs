@@ -23,8 +23,8 @@ pub use folders::{
 };
 mod instance_folders;
 pub use instance_folders::{
-    MinecraftStaging, instance_move_is_active, is_reserved_instance_directory,
-    move_instance_folder, reserve_instance_move,
+    InstanceFolderSnapshot, MinecraftStaging, copy_instance_folder, instance_move_is_active,
+    is_reserved_instance_directory, move_instance_folder, reserve_instance_move,
 };
 
 /// Opens an existing file for sequential verification.

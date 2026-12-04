@@ -7,7 +7,10 @@ use axlauncher_content_index::ContentIndex;
 use axlauncher_instance_content::enabled_projects;
 use axlauncher_storage::DataDir;
 
-use super::super::replacement::{Installed, StagedReplacement, fetch_versions, stage_download};
+use super::super::{
+    replacement::{Installed, StagedReplacement, stage_download},
+    versions::fetch_versions,
+};
 use super::download_task::start_publish;
 use crate::desktop::content::{
     ContentError, ProjectRef, SwitchOutcome, SwitchReport, VersionRef, adapters::on_remote,

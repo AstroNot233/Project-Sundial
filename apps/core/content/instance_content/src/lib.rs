@@ -38,6 +38,7 @@ pub enum RemoteCoverage {
     Complete,
     CurseForgeSkipped,
     Offline,
+    TimedOut,
     RateLimited { retry_after_seconds: u32 },
     IndexUnavailable,
 }

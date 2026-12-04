@@ -16,6 +16,7 @@ use super::DesktopEvents;
 
 mod adapters;
 mod instance;
+pub(in crate::desktop) mod instance_upgrade;
 mod listing;
 mod observe;
 mod operations;
@@ -24,14 +25,15 @@ mod project;
 mod replacement;
 mod round;
 mod selection;
-pub use selection::ContentSelection;
 mod tasks;
+pub(in crate::desktop) mod transfers;
 mod versions;
 
 pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};
 pub use axlauncher_domain::ResourceKind;
 pub use axlauncher_instance_content::operations::{
-    CandidateScope, DownloadSource, VersionCandidate, VersionCursor, VersionPage, VersionQuery,
+    CandidateScope, DownloadSource, InstanceUpgradeMod, InstanceUpgradeModAction,
+    InstanceUpgradeModReason, VersionCandidate, VersionCursor, VersionPage, VersionQuery,
 };
 pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
@@ -47,6 +49,7 @@ pub use operations::{
     BackupOutcome, ContentOperation, ContentRemoval, RemovalItem, RemovalOutcome, RemovalReport,
     RemovedContent,
 };
+pub use selection::ContentSelection;
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
 pub(super) const FOLDER_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
 

@@ -326,6 +326,7 @@ async fn run_hashes(
         catalog,
         forge: None::<&UnusedCurseForge>,
         icons: &UnusedIcons,
+        include_icons: true,
         progress: &progress,
         mode,
         target,
@@ -334,104 +335,7 @@ async fn run_hashes(
     resolve(index.clone(), receive, context).await
 }
 
-#[tokio::test]
-async fn progressive_batches_cache_definite_omissions() {
-    let (_root, index) = index();
-    let catalog = Fake::default();
-    let hashes: Vec<_> = (0..130).map(hash).collect();
-    assert_eq!(
-        run(&index, &catalog, &hashes, Freshen::Expired).await,
-        RemoteCoverage::Modrinth
-    );
-    let requested = catalog.requested.lock().unwrap();
-    assert_eq!(
-        requested.iter().map(Vec::len).collect::<Vec<_>>(),
-        [16, 100, 14]
-    );
-    assert_eq!(
-        requested.iter().flatten().cloned().collect::<Vec<_>>(),
-        hashes.iter().map(ToString::to_string).collect::<Vec<_>>()
-    );
-    assert!(
-        index
-            .session()
-            .unwrap()
-            .lookup_needs(&hashes, MODRINTH, Freshen::Expired)
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        index
-            .session()
-            .unwrap()
-            .lookup_needs(&hashes, Platform::CurseForge, Freshen::Expired)
-            .unwrap(),
-        hashes
-    );
-}
-
-#[tokio::test]
-async fn provider_errors_and_incorrect_matches_leave_lookups_unresolved() {
-    let (_root, index) = index();
-    let hashes = [hash(1), hash(2)];
-    for error in [
-        CatalogError::Timeout,
-        CatalogError::Transport,
-        CatalogError::WorkerUnavailable,
-        CatalogError::WorkerProtocol,
-        CatalogError::InvalidRequest,
-        CatalogError::InvalidResponse,
-        CatalogError::NotFound,
-        CatalogError::AccessDenied { status: 403 },
-        CatalogError::Http { status: 500 },
-    ] {
-        let catalog = Fake {
-            lookup_error: Mutex::new(Some(error)),
-            ..Fake::default()
-        };
-        assert_eq!(
-            run(&index, &catalog, &hashes, Freshen::Expired).await,
-            RemoteCoverage::Offline
-        );
-        assert_eq!(
-            index
-                .session()
-                .unwrap()
-                .lookup_needs(&hashes, MODRINTH, Freshen::Expired)
-                .unwrap(),
-            hashes
-        );
-    }
-    let limited = Fake {
-        lookup_error: Mutex::new(Some(CatalogError::RateLimited {
-            retry_after_seconds: 7,
-        })),
-        ..Fake::default()
-    };
-    assert_eq!(
-        run(&index, &limited, &hashes, Freshen::Expired).await,
-        RemoteCoverage::RateLimited {
-            retry_after_seconds: 7
-        }
-    );
-    let wrong = Fake {
-        matched: Some(hashes[1].clone()),
-        wrong_hash: true,
-        ..Fake::default()
-    };
-    assert_eq!(
-        run(&index, &wrong, &hashes, Freshen::Expired).await,
-        RemoteCoverage::Offline
-    );
-    assert_eq!(
-        index
-            .session()
-            .unwrap()
-            .lookup_needs(&hashes, MODRINTH, Freshen::Expired)
-            .unwrap(),
-        hashes
-    );
-}
-
+#[path = "modrinth/lookups.rs"]
+mod lookups;
 #[path = "modrinth/project_cache.rs"]
 mod project_cache;

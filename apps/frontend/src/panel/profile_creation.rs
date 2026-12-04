@@ -11,48 +11,24 @@ use axlauncher_core::desktop::settings::{DownloadOptions, LauncherLanguage, Mine
 use axlauncher_ui::component::IndexPath;
 use axlauncher_ui::{
     App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter, InputEvent, InputState,
-    SearchableVec, SelectEvent, SelectItem, SelectState, SharedString, WeakEntity, Window,
+    SearchableVec, SelectEvent, SelectState, SharedString, WeakEntity, Window,
 };
 
 use crate::i18n::{language, text};
 use crate::modpacks::destination::Destination;
 
+mod choices;
 mod destination;
 mod minecraft;
 mod modpack_import;
 mod view;
 
+use choices::{Choice, loader_build_choices, loader_choices};
+
 const AUTOMATIC: &str = "";
 
 type Picker = SelectState<SearchableVec<Choice>>;
 type ChoiceEvent = SelectEvent<SearchableVec<Choice>>;
-
-#[derive(Clone)]
-struct Choice {
-    id: SharedString,
-    label: SharedString,
-}
-
-impl Choice {
-    fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-        }
-    }
-}
-
-impl SelectItem for Choice {
-    type Value = SharedString;
-
-    fn title(&self) -> SharedString {
-        self.label.clone()
-    }
-
-    fn value(&self) -> &Self::Value {
-        &self.id
-    }
-}
 
 #[derive(Default)]
 enum CatalogStatus {
@@ -134,6 +110,7 @@ pub(super) struct ProfileCreation {
     destination: Destination,
     install_progress: Option<InstallState>,
     enabled: bool,
+    upgrading: bool,
     options: DownloadOptions,
     events: DesktopEvents,
 }
@@ -194,11 +171,34 @@ impl ProfileCreation {
             destination,
             install_progress: None,
             enabled,
+            upgrading: false,
             options,
             events,
         };
         form.load_minecraft_versions(window, cx);
         form
+    }
+
+    pub(super) fn configure_upgrade(
+        &mut self,
+        name: String,
+        game: &GameSelection,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.upgrading = true;
+        self.name
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        self.manual_game.update(cx, |input, cx| {
+            input.set_value(game.minecraft().to_owned(), window, cx);
+        });
+        let Some(kind) = game.loader().and_then(|(kind, _)| LoaderKind::parse(kind)) else {
+            return;
+        };
+        let kind = SharedString::from(kind.as_str());
+        self.loader.update(cx, |picker, cx| {
+            picker.set_selected_value(&kind, window, cx)
+        });
     }
 
     pub(super) fn configure(
@@ -445,50 +445,6 @@ fn copy_selection(
 fn nonempty(value: &str) -> Option<&str> {
     let value = value.trim();
     (!value.is_empty()).then_some(value)
-}
-
-fn loader_choices(language: LauncherLanguage) -> SearchableVec<Choice> {
-    let mut choices = SearchableVec::new(vec![Choice::new(
-        GameSelection::VANILLA_KIND,
-        text(language, "instances.create.loader.vanilla"),
-    )]);
-    for kind in launching::supported_loaders() {
-        let label = match kind {
-            LoaderKind::Fabric => "Fabric",
-            LoaderKind::LegacyFabric => "Legacy Fabric",
-            LoaderKind::Quilt => "Quilt",
-            LoaderKind::Forge => "Forge",
-            LoaderKind::NeoForge => "NeoForge",
-            LoaderKind::OptiFine => "OptiFine",
-        };
-        choices.push(Choice::new(kind.as_str(), label));
-    }
-    choices
-}
-
-fn loader_build_choices(
-    kind: Option<LoaderKind>,
-    versions: &[LoaderBuild],
-    language: LauncherLanguage,
-) -> SearchableVec<Choice> {
-    let stability_label = if kind == Some(LoaderKind::Forge) {
-        text(language, "instances.create.loader.recommended")
-    } else {
-        text(language, "instances.create.loader.stable")
-    };
-    let mut choices = SearchableVec::new(vec![Choice::new(
-        AUTOMATIC,
-        text(language, "instances.create.loader.automatic"),
-    )]);
-    for version in versions {
-        let label = if version.is_stable() {
-            format!("{} · {stability_label}", version.version())
-        } else {
-            version.version().to_owned()
-        };
-        choices.push(Choice::new(version.version().to_owned(), label));
-    }
-    choices
 }
 
 #[cfg(test)]

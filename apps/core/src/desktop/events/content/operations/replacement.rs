@@ -1,28 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::collections::BTreeSet;
 
-use axlauncher_content_index::{
-    Cache, ContentIndex, IndexError, IndexSession, Lookup, Platform, VersionRecord,
-};
+use super::{ContentInstance, ContentSelection, OperationError};
+use super::{transfers::StagedModFile, versions::cache_verified_versions};
+use crate::desktop::content::{ContentTasks, ProjectRef, SwitchOutcome, VersionRef};
+use axlauncher_content_index::{Cache, IndexError, IndexSession, VersionRecord};
 use axlauncher_domain::is_portable_directory_name;
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_instance_content::{
     VersionSummary, missing_required,
-    operations::{DownloadSource, PublishedVersion, published_versions, replacement_name},
+    operations::{DownloadSource, PublishedVersion, replacement_name},
 };
 use axlauncher_state::profile::{
-    self, ContentFileError, ContentFileStamp, ContentReplacement, ReplacedContent,
+    ContentFileError, ContentFileStamp, ContentReplacement, ReplacedContent,
 };
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
-
-use crate::desktop::{content::adapters::ModrinthPort, curseforge::DesktopCurseForge};
-
-use super::{ContentInstance, ContentSelection, OperationError};
-use crate::desktop::content::{ContentTasks, ProjectRef, SwitchOutcome, VersionRef};
 
 impl SwitchOutcome {
     fn from_file(error: ContentFileError) -> Self {
@@ -71,8 +65,7 @@ impl Installed {
 }
 
 pub(super) struct StagedReplacement {
-    _directory: profile::ContentStage,
-    path: PathBuf,
+    file: StagedModFile,
     stamp: ContentFileStamp,
     old_path: String,
     new_name: String,
@@ -98,41 +91,16 @@ impl StagedReplacement {
         let request = ContentReplacement {
             old_relative_path: &self.old_path,
             expected: self.stamp,
-            staged: &self.path,
+            staged: self.file.path(),
             new_file_name: &self.new_name,
         };
         let replaced = instance
             .files(data)
             .and_then(|files| files.replace(request))
             .map_err(SwitchOutcome::from_file)?;
-        seed_version(data, self.record, self.source);
+        cache_verified_versions(data, [(self.record, self.source)]);
         Ok((replaced, self.missing_required))
     }
-}
-
-pub(super) async fn fetch_versions(
-    data: &DataDir,
-    versions: &[VersionRef],
-) -> BTreeMap<VersionRef, Result<PublishedVersion, String>> {
-    let references: BTreeSet<_> = versions.iter().cloned().collect();
-    let modern = references
-        .iter()
-        .any(|version| version.platform() == Some(Platform::Modrinth))
-        .then(|| DesktopModrinth::new(data.clone()))
-        .transpose();
-    let client = modern.as_ref().ok().and_then(Option::as_ref);
-    let _lease = client.map(DesktopModrinth::hold);
-    let port = client.map(ModrinthPort);
-    let mut result = published_versions(port.as_ref(), &DesktopCurseForge, &references).await;
-    if let Err(error) = &modern {
-        for (_, value) in result
-            .iter_mut()
-            .filter(|(reference, _)| reference.platform() == Some(Platform::Modrinth))
-        {
-            *value = Err(error.to_string());
-        }
-    }
-    result
 }
 
 pub(super) async fn stage_download(
@@ -162,15 +130,12 @@ pub(super) async fn stage_download(
         .files(data)
         .and_then(|files| files.stage())
         .map_err(SwitchOutcome::from_file)?;
-    let path = directory.path().join(file_name);
-    source
-        .download(downloader, &path)
+    let file = StagedModFile::download(directory, &file_name, &source, downloader)
         .await
         .map_err(|error| SwitchOutcome::DownloadFailed(error.to_string()))?;
     let missing_required = missing_required(enabled, &VersionSummary::from(&record));
     Ok(StagedReplacement {
-        _directory: directory,
-        path,
+        file,
         stamp: installed.stamp,
         old_path,
         new_name,
@@ -178,19 +143,6 @@ pub(super) async fn stage_download(
         source,
         missing_required,
     })
-}
-
-fn seed_version(data: &DataDir, record: VersionRecord, source: DownloadSource) {
-    let lookup = source.verified_sha1().and_then(|sha1| {
-        Some(Lookup {
-            sha1,
-            platform: record.reference.platform()?,
-            version: Some(record.reference.clone()),
-        })
-    });
-    let _ = ContentIndex::new(data)
-        .session()
-        .and_then(|session| session.store(&[record], &[], lookup.as_slice(), &[]));
 }
 
 #[cfg(test)]

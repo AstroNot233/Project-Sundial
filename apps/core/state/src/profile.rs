@@ -3,10 +3,8 @@
 
 //! Portable profile documents and their local resources.
 
-use std::fmt;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fmt, fs, io};
 
 use axlauncher_domain::{is_visible_instance_name, memory::MaximumHeap};
 use axlauncher_storage::{Document, write_atomic};
@@ -25,11 +23,12 @@ mod installation;
 mod resources;
 mod staged;
 mod update;
+mod upgrade;
 pub use content_files::{
     BackupOutcome, ContentFileError, ContentFileStamp, ContentFiles, ContentRemoval,
     ContentReplacement, ContentStage, RemovedContent, ReplacedContent, content_file_location,
-    content_location, lock_content_files, remove_content, replace_content, set_content_enabled,
-    stage_content,
+    content_location, is_enabled_mod_filename, lock_content_files, remove_content, replace_content,
+    set_content_enabled, stage_content,
 };
 pub use create::create;
 pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover};
@@ -44,6 +43,7 @@ pub use staged::StagedProfile;
 pub use update::{
     ProfileUpdateError, rename_if_current, rename_with_folder_if_current, set_memory_if_current,
 };
+pub use upgrade::InstanceUpgradeSnapshot;
 
 const SCHEMA_VERSION: u32 = 1;
 

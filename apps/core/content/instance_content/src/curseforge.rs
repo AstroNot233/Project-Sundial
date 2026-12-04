@@ -18,6 +18,7 @@ const PLATFORM: Platform = Platform::CurseForge;
 
 mod project;
 pub(crate) use project::fetch_project;
+use project::target_file_ids;
 
 pub(super) struct Fallback<'a, C> {
     catalog: Option<&'a C>,
@@ -273,24 +274,44 @@ impl Batch {
             .into_iter()
             .map(|project| (project.id, project))
             .collect();
+        let mut all_ids = BTreeSet::new();
+        let mut checks = Vec::new();
         for (id, targets) in requested {
             let project = projects.remove(&id).ok_or(CatalogError::InvalidResponse)?;
-            let reference = ProjectRef::new(PLATFORM, id);
-            self.add_project(catalog, project, reference, targets)
-                .await?;
+            let candidates = target_file_ids(&project, targets);
+            all_ids.extend(candidates.iter().flat_map(|(_, ids)| ids.iter().copied()));
+            checks.push((project, candidates));
+        }
+        let files = if all_ids.is_empty() {
+            BTreeMap::new()
+        } else {
+            let ids: Vec<_> = all_ids.into_iter().collect();
+            catalog
+                .files(&ids)
+                .await?
+                .into_iter()
+                .map(|file| (file.id, file))
+                .collect()
+        };
+        for (project, candidates) in checks {
+            self.add_project(project, candidates, &files)?;
         }
         Ok(())
     }
 
-    async fn add_project(
+    fn add_project(
         &mut self,
-        catalog: &impl CurseForgeCatalog,
         project: Mod,
-        reference: ProjectRef,
-        targets: Vec<Target>,
+        candidates: Vec<(Target, Vec<u32>)>,
+        files: &BTreeMap<u32, File>,
     ) -> Result<(), Error> {
-        for target in targets {
-            let candidate = project::compatible(catalog, &project, &target).await?;
+        let reference = ProjectRef::new(PLATFORM, project.id);
+        for (target, ids) in candidates {
+            let candidate = newest(
+                ids.iter()
+                    .filter_map(|id| files.get(id))
+                    .filter(|file| file.is_available && file.mod_id == project.id),
+            )?;
             self.updates.push(UpdateRecord {
                 key: UpdateKey {
                     project: reference.clone(),

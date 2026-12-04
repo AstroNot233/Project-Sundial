@@ -16,6 +16,17 @@ impl GameSelection {
     pub fn with_loader(self, kind: &str, version: Option<String>) -> Self {
         Self(self.0.with_loader(kind, version))
     }
+
+    pub fn minecraft(&self) -> &str {
+        &self.0.minecraft
+    }
+
+    pub fn loader(&self) -> Option<(&str, Option<&str>)> {
+        self.0
+            .loader
+            .as_ref()
+            .map(|loader| (loader.kind.as_str(), loader.version.as_deref()))
+    }
 }
 
 impl From<axlauncher_state::profile::Game> for GameSelection {

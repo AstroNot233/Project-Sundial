@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use axlauncher_storage::{move_instance_folder, stage_instance};
 
 use super::{
-    Profile, ProfileFolderName, ProfileWriteError, installation::set_ready, save, validate,
+    ContentStage, Profile, ProfileFolderName, ProfileWriteError, installation::set_ready, save,
+    validate,
 };
 
 /// A new instance that becomes discoverable only when it is published.
@@ -25,6 +26,11 @@ impl StagedProfile {
 
     pub fn directory(&self) -> &Path {
         &self.directory
+    }
+
+    /// Reserves a same-filesystem download directory outside the publishable tree.
+    pub fn stage_upgrade_download(&self) -> io::Result<ContentStage> {
+        ContentStage::new_in(self.staging.path())
     }
 
     /// A staged profile becomes visible with the version that was prepared for it.

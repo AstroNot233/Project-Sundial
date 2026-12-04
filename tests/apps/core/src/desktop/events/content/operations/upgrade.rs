@@ -11,7 +11,7 @@ use axlauncher_content_index::{
     CacheRow, Channel, ContentPath, FileStamp, Lookup, Platform, ProjectRef, Sha1, VersionRecord,
     unix_nanos,
 };
-use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest};
+use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest, PackOrigins};
 use axlauncher_instance_content::operations::DownloadSource;
 use axlauncher_storage::ManagedFile;
 

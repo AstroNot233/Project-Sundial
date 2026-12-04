@@ -46,6 +46,7 @@ mod folders;
 mod instance_row;
 pub(super) mod launch;
 mod rename;
+mod upgrade;
 
 use instance_row::RowAction;
 
@@ -397,6 +398,7 @@ impl RootView {
                     .gap_2()
                     .flex_wrap()
                     .children(self.instance_memory_button(entry, cx))
+                    .children(self.instance_upgrade_button(entry, cx))
                     .children(self.instance_isolation_button(entry, cx))
                     .children(self.rename_instance_button(entry, cx))
                     .children(self.instance_folder_buttons(entry, cx)),

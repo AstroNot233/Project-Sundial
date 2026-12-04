@@ -47,6 +47,11 @@ impl Render for ProfileCreation {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let disabled = !self.enabled || self.install_progress.is_some();
         v_flex()
+            .id(if self.upgrading {
+                "upgrade-profile-form"
+            } else {
+                "create-profile-form"
+            })
             .gap_2()
             .child(self.creation_fields(disabled, cx))
             .when(!self.manual, |column| {
@@ -68,9 +73,14 @@ impl ProfileCreation {
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         let has_loader = self.loader_kind(cx).is_some();
+        let name_label = if self.upgrading {
+            tr(cx, "instances.upgrade.copy-name-label")
+        } else {
+            tr(cx, "instances.create.name")
+        };
         let name = Input::new(&self.name)
             .id("new-profile-name")
-            .aria_label(tr(cx, "instances.create.name"))
+            .aria_label(name_label)
             .disabled(disabled);
         let loader = Select::new(&self.loader)
             .placeholder(tr(cx, "instances.create.loader.choose"))
@@ -80,8 +90,8 @@ impl ProfileCreation {
             .gap_3()
             .items_end()
             .flex_wrap()
-            .child(field("profile-name-label", tr(cx, "instances.create.name"), name).w_40())
-            .when(self.destination.has_minecraft(), |row| {
+            .child(field("profile-name-label", name_label, name).w_40())
+            .when(!self.upgrading && self.destination.has_minecraft(), |row| {
                 row.child(
                     field(
                         "profile-destination-label",
@@ -117,13 +127,20 @@ impl ProfileCreation {
                     .w_48(),
                 )
             })
-            .child(
-                Button::new("new-profile-create")
-                    .label(tr(cx, "instances.create.submit"))
-                    .primary()
-                    .disabled(disabled || self.profile(cx).is_none())
-                    .on_click(cx.listener(|form, _, _, cx| form.submit(cx))),
-            )
+            .child(self.submit_button(disabled, cx))
+    }
+
+    fn submit_button(&self, disabled: bool, cx: &mut Context<'_, Self>) -> Button {
+        let label = if self.upgrading {
+            "instances.upgrade.preview"
+        } else {
+            "instances.create.submit"
+        };
+        Button::new("new-profile-create")
+            .label(tr(cx, label))
+            .primary()
+            .disabled(disabled || self.profile(cx).is_none())
+            .on_click(cx.listener(|form, _, _, cx| form.submit(cx)))
     }
 
     fn version_mode_button(&self, disabled: bool, cx: &mut Context<'_, Self>) -> Button {

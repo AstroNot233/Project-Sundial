@@ -31,6 +31,7 @@ mod minecraft;
 mod observe;
 mod preparation;
 mod stages;
+mod upgrade;
 
 use super::downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskOwner, TaskStages};
 pub(super) use stages::GAME_STAGES;
@@ -40,6 +41,9 @@ pub use minecraft::{MinecraftPackSource, StagedMinecraftPack};
 use observe::Observation;
 pub use observe::{InstallEvent, InstallOutcome, InstallRetry, InstallState, InstallTerminal};
 pub(in crate::desktop) use preparation::{Preparation, prepare_shared};
+pub use upgrade::{
+    DesktopInstanceUpgrade, InstanceUpgradeMode, InstanceUpgradePlan, InstanceUpgradeProgress,
+};
 
 /// What a profile asks to install, independent of the version ID produced by a loader.
 pub struct InstallTarget(worker::Target, Option<String>);

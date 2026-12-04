@@ -322,7 +322,9 @@ fn outcome(outcome: RefreshOutcome, cx: &App) -> String {
         RefreshOutcome::Completed(RemoteCoverage::Complete | RemoteCoverage::Modrinth) => {
             "content-index.complete"
         }
-        RefreshOutcome::Completed(RemoteCoverage::Offline) => "content-index.offline",
+        RefreshOutcome::Completed(RemoteCoverage::Offline | RemoteCoverage::TimedOut) => {
+            "content-index.offline"
+        }
         RefreshOutcome::Completed(RemoteCoverage::IndexUnavailable) => {
             "content-index.index-unavailable"
         }

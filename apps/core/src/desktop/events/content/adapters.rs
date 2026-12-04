@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::time::Duration;
+
 use axlauncher_content_index::{ContentIndex, Freshen, Target};
 use axlauncher_instance_content::{
     ResolveContext, ResolveProgress,
@@ -31,6 +33,9 @@ use crate::desktop::{
 };
 
 use super::{ContentError, RefreshMode, RemoteCoverage};
+
+// Leave room in the five-second preview budget for the local inventory.
+const PREVIEW_CATALOG_BUDGET: Duration = Duration::from_millis(4400);
 
 pub(super) struct ModrinthPort<'a>(pub &'a DesktopModrinth);
 
@@ -132,9 +137,17 @@ pub(super) fn start_desktop(
     mode: RefreshMode,
     target: Option<Target>,
     stop: CancellationToken,
+    preview: bool,
 ) -> oneshot::Receiver<RemoteCoverage> {
-    spawn_remote(RemoteCoverage::Offline, move || {
-        resolve_desktop(data, hashes, progress, mode, target, stop)
+    spawn_remote(RemoteCoverage::Offline, move || async move {
+        let resolve = resolve_desktop(data, hashes, progress, mode, target, stop, preview);
+        if preview {
+            tokio::time::timeout(PREVIEW_CATALOG_BUDGET, resolve)
+                .await
+                .unwrap_or(RemoteCoverage::TimedOut)
+        } else {
+            resolve.await
+        }
     })
 }
 
@@ -190,6 +203,7 @@ async fn resolve_desktop(
     mode: RefreshMode,
     target: Option<Target>,
     stop: CancellationToken,
+    preview: bool,
 ) -> RemoteCoverage {
     let index = ContentIndex::new(&data);
     let Ok(catalog) = DesktopModrinth::new(data) else {
@@ -208,6 +222,7 @@ async fn resolve_desktop(
         mode,
         target: target.as_ref(),
         stop: &stop,
+        include_icons: !preview,
     };
     resolve(index, hashes, context).await
 }

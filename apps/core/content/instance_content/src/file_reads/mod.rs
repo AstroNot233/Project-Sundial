@@ -63,7 +63,7 @@ impl LocalHash {
         self.sha1.clone()
     }
 
-    pub(super) fn is_mod(&self) -> bool {
+    pub fn is_mod(&self) -> bool {
         self.kind == ResourceKind::Mod
     }
 

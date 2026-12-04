@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use axlauncher_content_index::{ContentIndex, Platform};
+use axlauncher_content_index::{ContentIndex, Lookup, Platform, VersionRecord};
 use axlauncher_instance_content::operations::{
-    VersionPage, VersionQuery, VersionSelection, candidates,
+    DownloadSource, PublishedVersion, VersionPage, VersionQuery, VersionSelection, candidates,
+    published_versions,
 };
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
@@ -13,7 +15,7 @@ use axlauncher_worker::modrinth::DesktopModrinth;
 use crate::desktop::curseforge::DesktopCurseForge;
 
 use super::{
-    ContentEntry, ContentError, ContentInstance, ContentList, DesktopContent,
+    ContentEntry, ContentError, ContentInstance, ContentList, DesktopContent, VersionRef,
     adapters::{ModrinthPort, on_remote},
     listing::cached_mods,
 };
@@ -91,4 +93,57 @@ fn read_version_selection(
         }
     };
     selected.map_err(|error| ContentError::Catalog(error.to_string()))
+}
+
+pub(super) async fn fetch_versions(
+    data: &DataDir,
+    versions: &[VersionRef],
+) -> BTreeMap<VersionRef, Result<PublishedVersion, String>> {
+    let references: BTreeSet<_> = versions.iter().cloned().collect();
+    let modern = references
+        .iter()
+        .any(|version| version.platform() == Some(Platform::Modrinth))
+        .then(|| DesktopModrinth::new(data.clone()))
+        .transpose();
+    let client = modern.as_ref().ok().and_then(Option::as_ref);
+    let _lease = client.map(DesktopModrinth::hold);
+    let port = client.map(ModrinthPort);
+    let mut result = published_versions(port.as_ref(), &DesktopCurseForge, &references).await;
+    if let Err(error) = &modern {
+        for (_, value) in result
+            .iter_mut()
+            .filter(|(reference, _)| reference.platform() == Some(Platform::Modrinth))
+        {
+            *value = Err(error.to_string());
+        }
+    }
+    result
+}
+
+pub(super) fn cache_verified_versions(
+    data: &DataDir,
+    downloads: impl IntoIterator<Item = (VersionRecord, DownloadSource)>,
+) {
+    let mut versions = Vec::new();
+    let mut lookups = Vec::new();
+    for (record, source) in downloads {
+        if let (Some(sha1), Some(platform)) = (source.verified_sha1(), record.reference.platform())
+        {
+            lookups.push(Lookup {
+                sha1,
+                platform,
+                version: Some(record.reference.clone()),
+            });
+        }
+        versions.push(record);
+    }
+    if versions.is_empty() {
+        return;
+    }
+    if let Err(error) = ContentIndex::new(data)
+        .session()
+        .and_then(|session| session.store(&versions, &[], &lookups, &[]))
+    {
+        tracing::debug!(%error, "could not cache verified mod downloads");
+    }
 }

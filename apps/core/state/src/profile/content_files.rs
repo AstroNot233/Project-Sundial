@@ -56,6 +56,10 @@ pub struct ReplacedContent {
 pub struct ContentStage(tempfile::TempDir);
 
 impl ContentStage {
+    pub(super) fn new_in(directory: &Path) -> io::Result<Self> {
+        tempfile::tempdir_in(directory).map(Self)
+    }
+
     pub fn path(&self) -> &Path {
         self.0.path()
     }
@@ -283,12 +287,12 @@ pub fn lock_content_files(
     })
 }
 
-struct ModsDirectory {
+pub(super) struct ModsDirectory {
     path: PathBuf,
 }
 
 impl ModsDirectory {
-    fn new(directory: &Path) -> Result<Self, ContentFileError> {
+    pub(super) fn new(directory: &Path) -> Result<Self, ContentFileError> {
         let path = ManagedFile::InstanceMods.path(directory);
         require_directory(&path).map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => ContentFileError::Changed,
@@ -305,7 +309,14 @@ impl ModsDirectory {
             .expect("managed mods directory name")
     }
 
-    fn mod_file<'a>(&self, path: &'a str) -> Result<(&'a str, ToggleState), ContentFileError> {
+    pub(super) fn file_path(&self, name: &str) -> PathBuf {
+        self.path.join(name)
+    }
+
+    pub(super) fn mod_file<'a>(
+        &self,
+        path: &'a str,
+    ) -> Result<(&'a str, ToggleState), ContentFileError> {
         let (folder, leaf) = path.split_once('/').ok_or(ContentFileError::InvalidPath)?;
         if folder != self.name() || leaf.contains('/') || !relative_path(path) {
             return Err(ContentFileError::InvalidPath);
@@ -314,19 +325,20 @@ impl ModsDirectory {
         Ok((leaf, state))
     }
 
-    fn replacement_path(&self, name: &str, enabled: bool) -> Result<String, ContentFileError> {
-        if !is_portable_directory_name(name) {
+    pub(super) fn replacement_path(
+        &self,
+        name: &str,
+        enabled: bool,
+    ) -> Result<String, ContentFileError> {
+        if !is_enabled_mod_filename(name) {
             return Err(ContentFileError::InvalidPath);
         }
         let path = format!("{}/{name}", self.name());
         let (_, state) = self.mod_file(&path)?;
-        if !state.enabled {
-            return Err(ContentFileError::InvalidPath);
-        }
         Ok(if enabled { path } else { state.counterpart })
     }
 
-    fn check_collision(&self, old: &str, target: &str) -> Result<(), ContentFileError> {
+    pub(super) fn check_collision(&self, old: &str, target: &str) -> Result<(), ContentFileError> {
         let collision = fs::read_dir(&self.path)?.try_fold(false, |found, entry| {
             let name = entry?.file_name();
             Ok::<_, io::Error>(found || (name != old && name.eq_ignore_ascii_case(target)))
@@ -336,6 +348,18 @@ impl ModsDirectory {
         }
         Ok(())
     }
+
+    pub(super) fn toggle(&self, name: &str, state: ToggleState) -> Result<(), ContentFileError> {
+        let (target, _) = self.mod_file(&state.counterpart)?;
+        self.check_collision(name, target)?;
+        move_file(&self.file_path(name), &self.file_path(target)).map_err(file_error)
+    }
+}
+
+/// A replacement must be a portable filename for an enabled mod archive.
+pub fn is_enabled_mod_filename(name: &str) -> bool {
+    is_portable_directory_name(name)
+        && toggle_state(ResourceKind::Mod, name).is_some_and(|state| state.enabled)
 }
 
 fn check_stamp(path: &Path, expected: ContentFileStamp) -> Result<(), ContentFileError> {
@@ -394,7 +418,7 @@ fn staging_error(error: io::Error) -> ContentFileError {
     file_error(error)
 }
 
-fn promote(
+pub(super) fn promote(
     old: &Path,
     staged: &Path,
     target: &Path,

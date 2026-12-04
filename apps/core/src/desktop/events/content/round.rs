@@ -11,7 +11,7 @@ use axlauncher_instance_content::ResolveProgress;
 use axlauncher_instance_content::file_reads::{HashQueue, Inventory, LocalHash};
 use axlauncher_state::profile::{self, Resource, ResourceKind};
 use axlauncher_storage::DataDir;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -29,6 +29,36 @@ const INDEXED_KINDS: [ResourceKind; 4] = [
 
 type Sample = Option<(Vec<ContentEntry>, usize, usize)>;
 
+enum Request {
+    Refresh(RefreshMode),
+    Preview(Option<Target>),
+}
+
+impl Request {
+    fn start_remote(
+        self,
+        data: &DataDir,
+        hashes: mpsc::UnboundedReceiver<LocalHash>,
+        progress: mpsc::UnboundedSender<ResolveProgress>,
+        source_target: Option<Target>,
+        stop: &CancellationToken,
+    ) -> Option<oneshot::Receiver<RemoteCoverage>> {
+        let (mode, target, preview) = match self {
+            Self::Refresh(mode) => (mode, source_target, false),
+            Self::Preview(target) => (RefreshMode::Normal, Some(target?), true),
+        };
+        Some(adapters::start_desktop(
+            data.clone(),
+            hashes,
+            progress,
+            mode,
+            target,
+            stop.clone(),
+            preview,
+        ))
+    }
+}
+
 struct Round {
     cache: Cache,
     inventory: Inventory,
@@ -45,7 +75,7 @@ pub(super) async fn run(
     mut publish: impl FnMut(ContentStage, Sample) + Send,
 ) -> RefreshOutcome {
     publish(ContentStage::Scanning, None);
-    match refresh(data, instance, stop, mode, &mut publish).await {
+    match refresh(data, instance, stop, Request::Refresh(mode), &mut publish).await {
         Ok(_) if stop.is_cancelled() => RefreshOutcome::Canceled,
         Ok(coverage) => RefreshOutcome::Completed(coverage),
         Err(error) => RefreshOutcome::Failed(error.into()),
@@ -56,7 +86,7 @@ async fn refresh(
     data: &DataDir,
     instance: &ContentInstance,
     stop: &CancellationToken,
-    mode: RefreshMode,
+    request: Request,
     publish: &mut (impl FnMut(ContentStage, Sample) + Send),
 ) -> Result<RemoteCoverage, ContentError> {
     let target = instance.clone();
@@ -66,20 +96,15 @@ async fn refresh(
     publish(ContentStage::Hashing, round.sample());
     let (send_hash, hashes) = mpsc::unbounded_channel();
     let (send_progress, mut progress) = mpsc::unbounded_channel();
-    round.send_cached(instance.game_directory(), &send_hash);
-    let remote = adapters::start_desktop(
-        data.clone(),
-        hashes,
-        send_progress,
-        mode,
-        round.target(),
-        stop.clone(),
-    );
+    let preview = matches!(&request, Request::Preview(_));
+    let remote = request.start_remote(data, hashes, send_progress, round.target(), stop);
     let mut work = HashWork {
         stop,
         send: send_hash,
         progress: &mut progress,
+        preview,
     };
+    round.send_cached(instance.game_directory(), &work);
     round
         .hash(instance.game_directory(), queue, &mut work, publish)
         .await?;
@@ -92,13 +117,25 @@ async fn refresh(
     }
     publish(ContentStage::Finishing, round.sample());
     save.await.map_err(|_| ContentError::Runtime)??;
-    Ok(remote.await.unwrap_or(RemoteCoverage::Offline))
+    match remote {
+        Some(remote) => Ok(remote.await.unwrap_or(RemoteCoverage::Offline)),
+        None => Ok(RemoteCoverage::Offline),
+    }
 }
 
 struct HashWork<'a> {
     stop: &'a CancellationToken,
     send: mpsc::UnboundedSender<LocalHash>,
     progress: &'a mut mpsc::UnboundedReceiver<ResolveProgress>,
+    preview: bool,
+}
+
+impl HashWork<'_> {
+    fn submit(&self, hash: LocalHash) {
+        if (!self.preview || hash.is_mod()) && self.send.send(hash).is_err() {
+            tracing::trace!("content catalog receiver closed");
+        }
+    }
 }
 
 struct CacheWrite {
@@ -111,6 +148,29 @@ struct CacheWrite {
 pub(super) fn sync_inventory(instance: &ContentInstance) -> Result<(), ContentError> {
     let (mut round, _) = Round::scan(instance)?;
     round.stage_cache().save(instance)
+}
+
+/// Reads a current, hashed inventory for a target-version preview.
+pub(super) async fn upgrade_entries(
+    data: &DataDir,
+    instance: &ContentInstance,
+    target: Option<Target>,
+) -> Result<(Vec<ContentEntry>, RemoteCoverage), ContentError> {
+    let mut entries = Vec::new();
+    let stop = CancellationToken::new();
+    let coverage = refresh(
+        data,
+        instance,
+        &stop,
+        Request::Preview(target),
+        &mut |_, sample| {
+            if let Some((sample, _, _)) = sample {
+                entries = sample;
+            }
+        },
+    )
+    .await?;
+    Ok((entries, coverage))
 }
 
 impl Round {
@@ -136,9 +196,9 @@ impl Round {
         self.target.clone()
     }
 
-    fn send_cached(&self, directory: &Path, send: &mpsc::UnboundedSender<LocalHash>) {
+    fn send_cached(&self, directory: &Path, work: &HashWork<'_>) {
         for hash in self.inventory.cached_hashes(directory) {
-            let _ = send.send(hash);
+            work.submit(hash);
         }
     }
 
@@ -157,7 +217,7 @@ impl Round {
                 result = hashes.next() => {
                     let Some(result) = result else { break };
                     let (path, result) = result.map_err(|_| ContentError::Runtime)?;
-                    self.record(directory, &path, result, &work.send);
+                    self.record(directory, &path, result, work);
                     self.sample_if_due(&mut last_sample, publish);
                 }
             }
@@ -188,10 +248,10 @@ impl Round {
         directory: &Path,
         path: &ContentPath,
         hashed: Option<axlauncher_content_index::HashedFile>,
-        send: &mpsc::UnboundedSender<LocalHash>,
+        work: &HashWork<'_>,
     ) {
         if let Some(hashed) = hashed {
-            let _ = send.send(self.inventory.record_hash(directory, path, hashed));
+            work.submit(self.inventory.record_hash(directory, path, hashed));
         }
     }
 

@@ -116,6 +116,13 @@ impl ContentInstance {
         }
     }
 
+    pub(super) fn workspace_profile(&self) -> Result<Profile, ContentError> {
+        let Owner::Profile(id) = &self.owner else {
+            return Err(ContentError::InstanceChanged);
+        };
+        self.profile(id)
+    }
+
     pub(super) fn location(
         &self,
         data: &DataDir,

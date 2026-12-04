@@ -62,6 +62,7 @@ pub struct ResolveContext<'a, M, C, I> {
     pub mode: Freshen,
     pub target: Option<&'a Target>,
     pub stop: &'a CancellationToken,
+    pub include_icons: bool,
 }
 
 async fn resolve_batches(
@@ -109,8 +110,10 @@ impl<'a, M: ModrinthCatalog, C: CurseForgeCatalog, I: IconSource> ResolveContext
             modrinth::check_updates(index, self.catalog, mods, target.clone(), self.mode).await?;
             let _ = self.progress.send(ResolveProgress::UpdatesChecked);
         }
-        icons::refresh_for_hashes(index, self.icons, hashes, self.stop).await;
-        let _ = self.progress.send(ResolveProgress::IconsChecked);
+        if self.include_icons {
+            icons::refresh_for_hashes(index, self.icons, hashes, self.stop).await;
+            let _ = self.progress.send(ResolveProgress::IconsChecked);
+        }
         Ok(())
     }
 }

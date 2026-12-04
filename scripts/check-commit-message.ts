@@ -43,8 +43,7 @@ const BOT_EMAIL_LOCAL = /^(?:bot|(?:[a-z0-9._%+-]{1,64}[-_.+])bot)$/iu;
 const MAX_IDENTITY = 300;
 // A full release range can exceed execFileSync's 1 MiB default; 64 MiB bounds
 // memory while leaving room for the commit messages themselves.
-// eslint-disable-next-line no-magic-numbers -- 64 MiB is the documented buffer.
-const MAX_OUTPUT = 64 * 1024 * 1024;
+const MAX_OUTPUT = 67_108_864;
 const NODE_ARGUMENT_OFFSET = 2;
 const NOT_FOUND = -1;
 

@@ -1115,6 +1115,8 @@ dependencies = [
  "atomicwrites",
  "axlauncher_spi",
  "axlauncher_storage_layout",
+ "cap-fs-ext",
+ "cap-std",
  "dirs 7.0.0",
  "dunce",
  "hex",

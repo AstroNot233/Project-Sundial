@@ -3,19 +3,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axlauncher_content_index::{Cache, ContentIndex, IndexError, IndexSession};
-use axlauncher_download_spi::{FileDownloader, PackOrigins};
-use axlauncher_instance_content::{enabled_projects, operations::PublishedVersion};
-use axlauncher_storage::DataDir;
-use futures::{StreamExt, stream};
-
-use super::super::replacement::{Installed, StagedReplacement, fetch_versions, stage_download};
+use super::super::{
+    replacement::{Installed, StagedReplacement, stage_download},
+    transfers::{mod_downloader, stage_in_selection_order},
+    versions::fetch_versions,
+};
 use super::download_task::start_publish;
 use crate::desktop::content::{
     ContentEntry, ContentError, ProjectRef, SwitchOutcome, UpdateState, UpgradeItem, UpgradeReport,
     VersionRef, adapters::on_remote,
 };
 use crate::desktop::downloads::{DownloadTaskKind, StageKind, TaskStages};
+use axlauncher_content_index::{Cache, ContentIndex, IndexError, IndexSession};
+use axlauncher_download_spi::{FileDownloader, PackOrigins};
+use axlauncher_instance_content::{enabled_projects, operations::PublishedVersion};
+use axlauncher_storage::DataDir;
 
 use super::super::ContentSelection;
 use super::{
@@ -195,22 +197,14 @@ async fn stage_batch(
     versions: &BTreeMap<VersionRef, Result<PublishedVersion, String>>,
     downloaders: [&impl FileDownloader; 2],
 ) -> Vec<StagedItem> {
-    let jobs = stream::iter(selections.into_iter().enumerate()).map(|(index, item)| async move {
+    stage_in_selection_order(selections, |item| async move {
         let result = stage_one(data, instance, enabled, item.plan, versions, downloaders).await;
-        (
-            index,
-            StagedItem {
-                path: item.path,
-                result,
-            },
-        )
-    });
-    let mut staged = jobs
-        .buffer_unordered(axlauncher_download_spi::DEFAULT_CONCURRENCY)
-        .collect::<Vec<_>>()
-        .await;
-    staged.sort_unstable_by_key(|(index, _)| *index);
-    staged.into_iter().map(|(_, item)| item).collect()
+        StagedItem {
+            path: item.path,
+            result,
+        }
+    })
+    .await
 }
 
 async fn stage_one(
@@ -219,7 +213,7 @@ async fn stage_one(
     enabled: &BTreeSet<ProjectRef>,
     plan: Result<(Installed, VersionRef), SwitchOutcome>,
     versions: &BTreeMap<VersionRef, Result<PublishedVersion, String>>,
-    [modern, forge]: [&impl FileDownloader; 2],
+    downloaders: [&impl FileDownloader; 2],
 ) -> Result<StagedReplacement, SwitchOutcome> {
     let (installed, reference) = plan?;
     let published = versions
@@ -227,11 +221,10 @@ async fn stage_one(
         .ok_or(SwitchOutcome::Changed)?
         .as_ref()
         .map_err(|error| SwitchOutcome::Failed(error.clone()))?;
-    let downloader = match published.origins() {
-        Some(PackOrigins::Modrinth) => modern,
-        Some(PackOrigins::CurseForge) => forge,
-        _ => return Err(SwitchOutcome::ManualOnly),
-    };
+    let downloader = published
+        .origins()
+        .and_then(|origins| mod_downloader(downloaders, origins))
+        .ok_or(SwitchOutcome::ManualOnly)?;
     stage_download(
         data,
         instance,
