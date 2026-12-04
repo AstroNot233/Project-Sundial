@@ -38,6 +38,7 @@ fn the_content_project_event_navigates_to_discover() {
         events: lifecycle.events(),
         settings: None,
         modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&lifecycle.events()),
+        content: axlauncher_core::desktop::bootstrap::content_client(&lifecycle.events()),
     };
     let app = TestAppContext::single();
     let (_, view) = app.update(|cx| {
@@ -281,6 +282,7 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
         events: lifecycle.events(),
         settings,
         modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&lifecycle.events()),
+        content: axlauncher_core::desktop::bootstrap::content_client(&lifecycle.events()),
     };
     let app = TestAppContext::single();
     let (handle, _) = app.update(|cx| {
@@ -422,7 +424,8 @@ fn populated(
     use axlauncher_core::state::profile::{self, Game};
     use axlauncher_core::storage::{DataDir, DataPath};
 
-    let mut view = ContentIndexDebug::new(events, window, cx);
+    let client = axlauncher_core::desktop::bootstrap::content_client(&events);
+    let mut view = ContentIndexDebug::new(events, client, window, cx);
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let profiles = data.path(DataPath::Profiles);

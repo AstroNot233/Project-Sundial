@@ -12,8 +12,8 @@ use axlauncher_storage::{DataDir, DataPath};
 
 use crate::desktop::{
     content::{
-        ContentInstance, DesktopContent, InstanceUpgradeMod, instance_upgrade::verify_upgrade_mods,
-        transfers::apply_upgrade_mods,
+        ContentClient, ContentInstance, DesktopContent, InstanceUpgradeMod,
+        instance_upgrade::verify_upgrade_mods, transfers::apply_upgrade_mods,
     },
     data::{DataRoot, GameSelection},
     downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskStages},
@@ -76,13 +76,16 @@ pub enum InstanceUpgradeMode {
 pub struct DesktopInstanceUpgrade {
     data: DataDir,
     events: DesktopEvents,
+    content: DesktopContent,
 }
 
 impl DesktopInstanceUpgrade {
     pub fn new(data: DataRoot, events: &DesktopEvents) -> Self {
+        let content = ContentClient::new(events).bind(data.clone());
         Self {
             data: data.0,
             events: events.clone(),
+            content,
         }
     }
 
@@ -100,7 +103,7 @@ impl DesktopInstanceUpgrade {
     ) -> Result<InstanceUpgradePlan, String> {
         let target = target.0;
         let started = Instant::now();
-        let content = DesktopContent::new(self.data.clone(), &self.events);
+        let content = &self.content;
         let _hold = content.hold_upgrade_source(&source).map_err(message)?;
         let expected = content.upgrade_source_profile(&source).map_err(message)?;
         validate_target(&expected, &target)?;
@@ -200,7 +203,7 @@ impl DesktopInstanceUpgrade {
         plan: &InstanceUpgradePlan,
         name: String,
     ) -> Result<(StagedProfile, Profile, InstanceUpgradeSnapshot), String> {
-        let content = DesktopContent::new(self.data.clone(), &self.events);
+        let content = &self.content;
         let _hold = content.hold_upgrade_source(&plan.source).map_err(message)?;
         let staged = StagedProfile::new(self.data.path(DataPath::Profiles)).map_err(message)?;
         let (profile, snapshot) = staged
@@ -243,7 +246,7 @@ impl DesktopInstanceUpgrade {
         version: &str,
         backup_name: String,
     ) -> Result<PathBuf, String> {
-        let content = DesktopContent::new(self.data.clone(), &self.events);
+        let content = &self.content;
         let hold = content.hold_upgrade_source(&plan.source).map_err(message)?;
         let instances = DesktopInstances::new(self.data.clone(), &self.events);
         let commits = instances

@@ -35,7 +35,7 @@ impl Fixture {
         let data = DataDir::isolated(root.path()).unwrap();
         let instance = fixture(&data);
         let lifecycle = DesktopLifecycle::start().unwrap();
-        let content = DesktopContent::new(data, &lifecycle.events());
+        let content = crate::desktop::bootstrap::content_client(&lifecycle.events()).bind(data);
         let path = instance.directory().join(OLD);
         fs::rename(instance.directory().join("mods/example.jar"), &path).unwrap();
         let metadata = path.metadata().unwrap();

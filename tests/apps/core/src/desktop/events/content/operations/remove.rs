@@ -31,7 +31,7 @@ fn revealing_requires_a_current_indexed_regular_mod() {
     let data = DataDir::isolated(root.path()).unwrap();
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let content = DesktopContent::new(data, &lifecycle.events());
+    let content = crate::desktop::bootstrap::content_client(&lifecycle.events()).bind(data);
     assert!(content.entry_path(&instance, FIRST).is_err());
     selections(&instance);
     let file = content.entry_path(&instance, FIRST).unwrap();
@@ -129,7 +129,7 @@ fn two_files_are_removed_before_the_terminal_and_private_result() {
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data, &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data);
     let (_hook, terminal, finish) = pause_operation(&events);
     let (_refresh_hook, refreshments) = terminals(&events);
     let operation = content
@@ -180,7 +180,7 @@ fn a_changed_file_does_not_prevent_removing_other_files() {
     let data = DataDir::isolated(root.path()).unwrap();
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let content = DesktopContent::new(data, &lifecycle.events());
+    let content = crate::desktop::bootstrap::content_client(&lifecycle.events()).bind(data);
     let selections = selections(&instance);
     fs::write(instance.directory().join(FIRST), b"different").unwrap();
     let operation = content
@@ -205,7 +205,7 @@ fn a_running_instance_refuses_removal() {
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data, &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data);
     let _hold = events
         .content_tasks()
         .hold_running(instance.directory())
@@ -224,7 +224,7 @@ fn an_active_refresh_settles_before_removal() {
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data, &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data);
     let (_terminal, terminal) = terminals(&events);
     let (progress_hook, progress, finish) = pause_finishing(&events, content.scope(&instance));
     content.refresh(&instance, RefreshMode::Normal).unwrap();

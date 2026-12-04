@@ -20,7 +20,8 @@ fn late_version_pages_cannot_replace_the_current_results() {
     let entry = profile::discover(profiles).instances.remove(0);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let source = Source {
-        service: DesktopContent::new(data, &lifecycle.events()),
+        service: axlauncher_core::desktop::bootstrap::content_client(&lifecycle.events())
+            .bind(data),
         instance: ContentInstance::new(&entry),
         path: "mods/example.jar".into(),
     };

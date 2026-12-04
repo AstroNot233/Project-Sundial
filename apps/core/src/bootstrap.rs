@@ -16,6 +16,7 @@ use axlauncher_observability::ShutdownReport;
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use axlauncher_storage::{DataDir, DataPath, Directory};
 
+use super::content::ContentClient;
 pub use super::data::DataRoot;
 use super::events::{
     DesktopEventStartupError, DesktopEvents, DesktopLifecycle, Stage, StageStatus,
@@ -41,6 +42,7 @@ pub struct StartupSnapshot {
     pub events: DesktopEvents,
     pub settings: Option<SettingsClient>,
     pub modpacks: ModpackClient,
+    pub content: ContentClient,
 }
 
 /// The launcher data directory selected by the environment.
@@ -263,6 +265,11 @@ pub fn modpack_client(events: &DesktopEvents) -> ModpackClient {
     ModpackClient::new(events)
 }
 
+/// Provides the desktop content client for the running event context.
+pub fn content_client(events: &DesktopEvents) -> ContentClient {
+    ContentClient::new(events)
+}
+
 /// Starts the desktop event lifecycle and observes the startup stages.
 pub fn start(
     paths: io::Result<DataDir>,
@@ -320,12 +327,14 @@ fn initialize(lifecycle: &mut DesktopLifecycle, paths: io::Result<DataDir>) -> S
         .clone()
         .map(|paths| SettingsClient::new(paths.0, &events));
     let modpacks = modpack_client(&events);
+    let content = content_client(&events);
     StartupSnapshot {
         state,
         instances,
         events,
         settings,
         modpacks,
+        content,
     }
 }
 

@@ -12,7 +12,7 @@ fn a_preview_only_plans_mods_in_a_mixed_content_instance() {
     std::fs::create_dir(&packs).unwrap();
     std::fs::write(packs.join("textures.zip"), b"pack").unwrap();
     let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
-    let content = DesktopContent::new(data, &lifecycle.events());
+    let content = crate::desktop::bootstrap::content_client(&lifecycle.events()).bind(data);
     let _hold = content.hold_upgrade_source(&instance).unwrap();
 
     let (mods, _) =

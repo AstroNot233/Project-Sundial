@@ -12,9 +12,8 @@ use axlauncher_state::profile::DiscoveryError;
 use axlauncher_storage::DataDir;
 use tokio::runtime::{Builder, Runtime};
 
-use super::DesktopEvents;
-
 mod adapters;
+mod client;
 mod instance;
 pub(in crate::desktop) mod instance_upgrade;
 mod listing;
@@ -39,6 +38,7 @@ pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
     VersionSummary,
 };
+pub use client::ContentClient;
 pub use instance::ContentInstance;
 pub use listing::ContentList;
 pub use observe::{
@@ -187,16 +187,6 @@ pub struct DesktopContent {
 }
 
 impl DesktopContent {
-    pub fn new(data: impl Into<crate::desktop::data::DataRoot>, events: &DesktopEvents) -> Self {
-        let (bus, tasks, downloads) = events.content_context();
-        Self {
-            data: data.into().0,
-            bus,
-            tasks,
-            downloads,
-        }
-    }
-
     pub fn scope(&self, instance: &ContentInstance) -> EventScope {
         self.tasks.scope(instance.directory())
     }

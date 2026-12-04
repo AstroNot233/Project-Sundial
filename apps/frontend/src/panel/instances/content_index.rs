@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content::{
-    ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal, DesktopContent,
-    Platform, ProjectRef, RefreshError, RefreshMode, RefreshOutcome, RefreshTicket,
+    ContentClient, ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal,
+    DesktopContent, Platform, ProjectRef, RefreshError, RefreshMode, RefreshOutcome, RefreshTicket,
 };
 use axlauncher_core::desktop::content_catalog::Provider;
 use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
@@ -86,6 +86,7 @@ impl SelectItem for Choice {
 
 pub(in crate::panel) struct ContentIndexDebug {
     events: DesktopEvents,
+    client: ContentClient,
     window: AnyWindowHandle,
     service: Option<DesktopContent>,
     choices: Vec<Choice>,
@@ -166,6 +167,7 @@ fn update_inventory(
 impl ContentIndexDebug {
     pub(in crate::panel) fn new(
         events: DesktopEvents,
+        client: ContentClient,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -173,6 +175,7 @@ impl ContentIndexDebug {
         cx.subscribe_in(&picker, window, Self::selected).detach();
         Self {
             events,
+            client,
             window: window.window_handle(),
             service: None,
             choices: Vec::new(),
@@ -209,7 +212,7 @@ impl ContentIndexDebug {
             .find(|choice| Some(choice.directory.as_path()) == previous)
             .or_else(|| choices.first())
             .cloned();
-        self.service = data.map(|data| DesktopContent::new(data, &self.events));
+        self.service = data.map(|data| self.client.bind(data));
         self.picker.update(cx, |picker, cx| {
             sync_picker(picker, choices.clone(), selected.as_ref(), window, cx)
         });

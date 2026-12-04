@@ -157,7 +157,7 @@ fn upgrades_download_concurrently_and_replace_in_selection_order() {
     let data = DataDir::isolated(root.path()).unwrap();
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let content = DesktopContent::new(data.clone(), &lifecycle.events());
+    let content = crate::desktop::bootstrap::content_client(&lifecycle.events()).bind(data.clone());
     let [good, bad, manual] = [
         published("good", "same.jar", true),
         published("bad", "fail.jar", true),

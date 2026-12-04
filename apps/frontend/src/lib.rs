@@ -13,6 +13,7 @@ use std::thread::JoinHandle;
 
 use axlauncher_core::BRAND_NAME;
 use axlauncher_core::desktop::bootstrap::StartupSnapshot;
+use axlauncher_core::desktop::content::ContentClient;
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
 use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot};
 use axlauncher_core::desktop::modpacks::ModpackClient;
@@ -61,6 +62,7 @@ pub(crate) struct Startup {
     pub(crate) events: DesktopEvents,
     pub(crate) settings: Option<SettingsClient>,
     pub(crate) modpacks: ModpackClient,
+    pub(crate) content: ContentClient,
 }
 
 impl Startup {
@@ -78,6 +80,7 @@ impl Startup {
             events: snapshot.events,
             settings: snapshot.settings,
             modpacks: snapshot.modpacks,
+            content: snapshot.content,
         }
     }
 }

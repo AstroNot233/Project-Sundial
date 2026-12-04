@@ -39,7 +39,7 @@ fn the_content_list_keeps_pack_paths_and_hashes_after_refresh() {
     }
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data, &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data);
     let (_terminal, terminal) = terminals(&events);
     content.refresh(&instance, RefreshMode::Normal).unwrap();
     assert!(matches!(

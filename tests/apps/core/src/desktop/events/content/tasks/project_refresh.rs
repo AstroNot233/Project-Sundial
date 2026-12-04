@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::desktop::content::{
-    DesktopContent, Platform,
+    Platform,
     tests::{DEADLINE, fixture},
 };
 use crate::desktop::events::DesktopLifecycle;
@@ -14,7 +14,7 @@ fn project_refreshes_coalesce_per_instance_and_cancel_for_directory_mutation() {
     let data = DataDir::isolated(root.path()).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data.clone(), &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data.clone());
     let tasks = events.content_tasks();
     let permit = tasks
         .active

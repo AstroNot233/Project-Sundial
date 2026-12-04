@@ -16,6 +16,7 @@ impl RootView {
             events,
             settings,
             modpacks,
+            content,
         } = startup;
         let ui = ui_scheduler(cx);
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
@@ -32,7 +33,7 @@ impl RootView {
             window,
             cx,
         );
-        let content_index = Self::new_content_index(events.clone(), window, cx);
+        let content_index = Self::new_content_index(events.clone(), content, window, cx);
         let download_sources = Self::new_download_sources(loaded.settings.as_ref(), window, cx);
         let accounts =
             Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);
