@@ -7,20 +7,25 @@ use std::future::Future;
 use std::num::NonZeroU16;
 
 pub mod accounts;
+#[path = "bootstrap.rs"]
+pub mod bootstrap;
 pub mod content_catalog;
 pub use content_catalog::desktop_service as curseforge;
 pub mod events;
+#[path = "desktop/installation/service.rs"]
 pub mod installation;
+#[path = "desktop/instance_model/model.rs"]
+pub mod instance_model;
 pub mod instance_settings;
 pub mod instances;
 pub mod java;
 pub mod launching;
+#[path = "desktop/modpacks/service.rs"]
 pub mod modpacks;
 pub use content_catalog::images as project_images;
 pub mod settings;
 
 pub use events::content;
-pub use settings::bootstrap;
 
 const EVENT_SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 

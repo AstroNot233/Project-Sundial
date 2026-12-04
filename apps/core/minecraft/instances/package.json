@@ -1,0 +1,10 @@
+{
+  "name": "@axlauncher/minecraft_instances",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "cargo build --locked -p axlauncher_minecraft_instances",
+    "lint": "cargo clippy --locked -p axlauncher_minecraft_instances --all-targets -- -D warnings",
+    "test": "cargo test --locked -p axlauncher_minecraft_instances"
+  }
+}

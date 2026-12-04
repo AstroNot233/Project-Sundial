@@ -9,7 +9,6 @@ use axlauncher_core::desktop::settings::{
     SourcePreference, ThemeChoice,
 };
 use axlauncher_core::event::EventEnvelope;
-use axlauncher_core::state::profile::discover;
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_scheduler::Reply;
 use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
@@ -34,14 +33,15 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
     let data = DataDir::isolated(root.path()).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let (loaded, settings) = crate::load_at(data.clone(), &events);
+    let (loaded, settings) = crate::load_at(data, &events);
     let client = settings.as_ref().unwrap().clone();
     let startup = Startup {
         palette: Palette::Dark,
-        profiles: discover(data.path(DataPath::Profiles)),
+        instances: crate::scan_instances(loaded.paths.as_ref(), loaded.settings.as_ref()),
         loaded,
         events: events.clone(),
         settings,
+        modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&events),
     };
     let app = TestAppContext::single();
     let (handle, view) = app.update(|cx| {
@@ -53,17 +53,9 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
         .unwrap()
     });
     let mut window = VisualTestContext::from_window(handle, &app);
-    let (older, newer) = settings_commits(&client);
-    let foreign = DataDir::isolated(root.path().join("other")).unwrap();
-    let (_, foreign) = crate::load_at(foreign, &events);
-    let foreign = reply(
-        foreign
-            .unwrap()
-            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
-    )
-    .unwrap()
-    .unwrap()
-    .with_state_version(std::num::NonZeroU64::MAX);
+    let workspace = root.path().join("workspace");
+    let (older, newer) = settings_commits(&client, workspace.clone());
+    let foreign = foreign_settings_commit(root.path(), &events);
     for commit in [
         Some(newer.clone()),
         Some(older),
@@ -76,6 +68,14 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
         assert_eq!(app.read(|cx| view.read(cx).theme), ThemeChoice::Light);
         assert!(app.read(|cx| {
             view.read(cx)
+                .paths
+                .as_ref()
+                .unwrap()
+                .path(DataPath::Workspace)
+                == workspace
+        }));
+        assert!(app.read(|cx| {
+            view.read(cx)
                 .settings
                 .as_ref()
                 .unwrap()
@@ -84,6 +84,22 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
         }));
     }
     app.quit();
+}
+
+fn foreign_settings_commit(
+    root: &std::path::Path,
+    events: &axlauncher_core::desktop::events::DesktopEvents,
+) -> EventEnvelope<SettingsCommitted> {
+    let foreign = DataDir::isolated(root.join("other")).unwrap();
+    let (_, foreign) = crate::load_at(foreign, events);
+    reply(
+        foreign
+            .unwrap()
+            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
+    )
+    .unwrap()
+    .unwrap()
+    .with_state_version(std::num::NonZeroU64::MAX)
 }
 
 fn project_settings_reply(
@@ -106,11 +122,14 @@ fn project_settings_reply(
 
 fn settings_commits(
     client: &SettingsClient,
+    workspace: std::path::PathBuf,
 ) -> (
     EventEnvelope<SettingsCommitted>,
     EventEnvelope<SettingsCommitted>,
 ) {
-    let first = client.submit(SettingsRequest::Theme(ThemeChoice::Light));
+    let theme = client.submit(SettingsRequest::Theme(ThemeChoice::Light));
+    let first = client.submit(SettingsRequest::Workspace(Some(workspace)));
+    reply(theme).unwrap();
     let second = client.submit(SettingsRequest::FallenProxy(true));
     (
         reply(first).unwrap().unwrap(),
@@ -152,7 +171,7 @@ fn preferences_are_saved_independently_and_reloaded_for_new_downloads() {
 
     let saved = SettingsClient::load(&data).unwrap();
     for (source, preference) in choices {
-        assert_eq!(saved.download_source(source), preference);
+        assert_eq!(saved.service_sources().preference(source), preference);
     }
     assert_eq!(saved.max_concurrent_downloads(), 24);
 }

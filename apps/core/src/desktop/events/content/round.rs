@@ -10,14 +10,13 @@ use axlauncher_content_index::{Cache, CacheRow, ContentPath, ScanFile, Target, u
 use axlauncher_instance_content::ResolveProgress;
 use axlauncher_instance_content::file_reads::{HashQueue, Inventory, LocalHash};
 use axlauncher_state::profile::{self, Resource, ResourceKind};
-use axlauncher_storage::{DataDir, Document};
+use axlauncher_storage::DataDir;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{
     ContentEntry, ContentError, ContentInstance, ContentStage, RefreshMode, RefreshOutcome,
-    RemoteCoverage, UpdateState, adapters,
-    listing::{content_target, local_update_state, read_profile},
+    RemoteCoverage, UpdateState, adapters, listing::local_update_state,
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
@@ -67,7 +66,7 @@ async fn refresh(
     publish(ContentStage::Hashing, round.sample());
     let (send_hash, hashes) = mpsc::unbounded_channel();
     let (send_progress, mut progress) = mpsc::unbounded_channel();
-    round.send_cached(instance.directory(), &send_hash);
+    round.send_cached(instance.game_directory(), &send_hash);
     let remote = adapters::start_desktop(
         data.clone(),
         hashes,
@@ -82,7 +81,7 @@ async fn refresh(
         progress: &mut progress,
     };
     round
-        .hash(instance.directory(), queue, &mut work, publish)
+        .hash(instance.game_directory(), queue, &mut work, publish)
         .await?;
     drop(work);
     let cache = round.stage_cache();
@@ -116,11 +115,10 @@ pub(super) fn sync_inventory(instance: &ContentInstance) -> Result<(), ContentEr
 
 impl Round {
     fn scan(instance: &ContentInstance) -> Result<(Self, Vec<ContentPath>), ContentError> {
-        let profile = read_profile(instance)?;
-        let files = scan_files(instance.directory())?;
-        let cache = Cache::read(instance.directory())?;
+        let target = instance.target()?;
+        let files = scan_files(instance.game_directory())?;
+        let cache = instance.read_cache()?;
         let (inventory, queue) = Inventory::from_scan(&cache, files);
-        let target = content_target(&profile);
         let update = local_update_state(target.as_ref());
         Ok((
             Self {
@@ -214,22 +212,13 @@ impl Round {
 
 impl CacheWrite {
     fn save(self, instance: &ContentInstance) -> Result<(), ContentError> {
-        let directory = instance.directory();
-        let _lock = Document::try_lock_profile(directory).map_err(cache_lock_error)?;
-        read_profile(instance)?;
         let written_at = unix_nanos(SystemTime::now())
             .ok_or_else(|| io::Error::other("clock outside content cache range"))?;
-        self.cache
-            .save(directory, &self.rows, written_at, self.reverified)?;
-        Ok(())
-    }
-}
-
-fn cache_lock_error(error: axlauncher_storage::LockError) -> ContentError {
-    let error = io::Error::from(error);
-    match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ContentError::InstanceChanged,
-        _ => error.into(),
+        instance.write_cache(|path| {
+            self.cache
+                .save(path, &self.rows, written_at, self.reverified)
+                .map(|_| ())
+        })
     }
 }
 

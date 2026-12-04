@@ -8,9 +8,12 @@ pub use files::{FileFilters, ModLoaderType, Page, PageRequest, validate_game_ver
 pub const MINECRAFT_GAME_ID: u32 = 432;
 
 /// Resolves pinned manifest entries without giving the importer credentials or HTTP access.
-pub trait ModpackCatalog {
-    fn get_mods(&self, ids: &[u32]) -> impl Future<Output = Result<Vec<Mod>, CatalogError>>;
-    fn get_files(&self, ids: &[u32]) -> impl Future<Output = Result<Vec<File>, CatalogError>>;
+pub trait ModpackCatalog: Sync {
+    fn get_mods(&self, ids: &[u32]) -> impl Future<Output = Result<Vec<Mod>, CatalogError>> + Send;
+    fn get_files(
+        &self,
+        ids: &[u32],
+    ) -> impl Future<Output = Result<Vec<File>, CatalogError>> + Send;
 }
 
 #[derive(Debug, Deserialize)]

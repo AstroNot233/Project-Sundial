@@ -8,7 +8,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use axlauncher_domain::ResourceKind;
 use axlauncher_domain::{is_visible_instance_name, memory::MaximumHeap};
 use axlauncher_storage::{Document, write_atomic};
 
@@ -27,9 +26,10 @@ mod resources;
 mod staged;
 mod update;
 pub use content_files::{
-    BackupOutcome, ContentFileError, ContentFileStamp, ContentRemoval, ContentReplacement,
-    ContentStage, RemovedContent, ReplacedContent, content_location, remove_content,
-    replace_content, set_content_enabled, stage_content,
+    BackupOutcome, ContentFileError, ContentFileStamp, ContentFiles, ContentRemoval,
+    ContentReplacement, ContentStage, RemovedContent, ReplacedContent, content_file_location,
+    content_location, lock_content_files, remove_content, replace_content, set_content_enabled,
+    stage_content,
 };
 pub use create::create;
 pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discover};
@@ -37,8 +37,8 @@ pub use folders::{ProfileFolderName, delete_folder, open_folder};
 pub use game::{Game, Loader};
 pub use installation::{mark_failed, mark_installed};
 pub use resources::{
-    Resource, ToggleState, content_kind, count_enabled_mods, scan_kind, scan_resources,
-    toggle_state,
+    Resource, ResourceKind, ToggleState, content_kind, count_enabled_mods, scan_kind,
+    scan_resources, toggle_state,
 };
 pub use staged::StagedProfile;
 pub use update::{

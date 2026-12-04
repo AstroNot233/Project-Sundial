@@ -10,7 +10,9 @@ use std::time::SystemTime;
 
 use axlauncher_storage::ManagedFile;
 
-use super::{ResourceKind, is_link};
+pub use axlauncher_domain::ResourceKind;
+
+use super::is_link;
 
 const RESOURCE_KINDS: [ResourceKind; 7] = [
     ResourceKind::Mod,

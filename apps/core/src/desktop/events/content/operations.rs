@@ -104,7 +104,7 @@ impl DesktopContent {
             return Err(OperationError::InstanceChanged);
         }
         let runtime = runtime().ok_or(OperationError::Runtime)?;
-        let hold = self.tasks.admit_operation(instance.directory())?;
+        let hold = self.tasks.admit_operation(instance.game_directory())?;
         let slot = self
             .bus
             .reserve(EventScope::System, Duration::ZERO)
@@ -140,7 +140,7 @@ impl DesktopContent {
         reply: oneshot::Sender<Result<R, OperationError>>,
     ) {
         let tasks = Arc::clone(&self.tasks);
-        let directory = instance.directory().to_owned();
+        let directory = instance.game_directory().to_owned();
         let result = match tokio::task::spawn_blocking(move || {
             tasks.quiesce_for_operation(&directory)
         })

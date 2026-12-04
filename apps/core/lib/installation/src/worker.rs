@@ -13,6 +13,8 @@ use axlauncher_worker::{Callbacks, Cancellation, Responder, serve_with_callbacks
 
 use crate::{loader, runtime, vanilla};
 
+mod minecraft;
+
 #[allow(
     unsafe_code,
     reason = "The launcher resolves a fixed versioned C ABI export."
@@ -90,7 +92,7 @@ impl FileDownloader for Relay {
 }
 
 async fn install(command: Command, relay: Relay, cancel: &Cancellation) -> Result<String, String> {
-    let (data, target, mirrors, concurrency, java) =
+    let (data, target, mirrors, concurrency, java, minecraft) =
         command.into_install().map_err(|error| error.to_string())?;
     let network =
         ReqwestNetwork::desktop_with_mirrors(mirrors).map_err(|error| error.to_string())?;
@@ -102,6 +104,9 @@ async fn install(command: Command, relay: Relay, cancel: &Cancellation) -> Resul
         cancel,
     };
     let java = install.java(java);
+    if let Some(stage) = minecraft {
+        return install.minecraft(stage, &target, &java).await;
+    }
     let minecraft = target.game_version();
     match target.loader() {
         Some((kind, version)) => {

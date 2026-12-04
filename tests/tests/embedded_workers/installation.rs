@@ -279,7 +279,7 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
     let (observer, terminal, mut observed) = observe_install(&events, &failed);
     assert!(
         failed
-            .prepare(|_| {})
+            .install(fixture.root.path())
             .unwrap_err()
             .contains("Cannot lock shared game files")
     );
@@ -313,7 +313,7 @@ fn assert_cancelled_install(fixture: &Fixture, events: &DesktopEvents, request: 
     let cancelled = request.with_cancellation(cancellation.clone());
     let (_observer, _terminal, mut observed) = observe_install(events, &cancelled);
     let result = std::thread::scope(|scope| {
-        let installing = scope.spawn(move || cancelled.prepare(|_| {}));
+        let installing = scope.spawn(move || cancelled.install(fixture.root.path()));
         stalled.ready.recv_timeout(DEADLINE).unwrap();
         cancellation.cancel();
         installing.join().unwrap()

@@ -99,7 +99,7 @@ async fn install_states_follow_the_worker_lifecycle_and_keep_one_terminal() {
     let history = Arc::new(Mutex::new(History::default()));
     let (_events, _terminals) = handlers(&bus, scope, &history);
     let terminal = events.try_reserve(EventScope::System).unwrap();
-    let profile = Uuid::new_v4();
+    let profile = InstanceId::from_profile(&Uuid::new_v4().to_string()).unwrap();
     let install = Observation::new(
         &events,
         scope,
@@ -166,21 +166,21 @@ fn drive_install(mut install: Observation<'_>) {
     );
 }
 
-fn assert_chain(history: &History, scope: EventScope, profile: Uuid, cause: EventId) {
+fn assert_chain(history: &History, scope: EventScope, profile: InstanceId, cause: EventId) {
     for (event, metadata) in &history.events[1..] {
         assert_eq!(event.purpose, InstallPurpose::Profile);
-        assert_eq!(event.profile, Some(profile));
+        assert_eq!(event.instance, Some(profile));
         assert_eq!(metadata.scope, scope);
         assert_eq!(metadata.correlation_id, cause);
         assert_eq!(metadata.causation_id, Some(cause));
     }
 }
 
-fn assert_terminal(history: &History, scope: EventScope, profile: Uuid) -> EventId {
+fn assert_terminal(history: &History, scope: EventScope, profile: InstanceId) -> EventId {
     assert_eq!(history.terminals.len(), 1);
     let (terminal, metadata) = &history.terminals[0];
     assert_eq!(terminal.purpose(), InstallPurpose::Profile);
-    assert_eq!(terminal.profile(), Some(profile));
+    assert_eq!(terminal.instance(), Some(profile));
     assert_eq!(terminal.outcome(), InstallOutcome::Ready);
     assert_eq!(terminal.version(), Some("fabric-loader-example"));
     assert_eq!(terminal.attempt(), scope);
@@ -309,7 +309,7 @@ fn install_payloads_carry_no_session_credentials() {
     let terminal = InstallTerminal {
         attempt: EventScope::Installation(Uuid::new_v4()),
         purpose: InstallPurpose::Profile,
-        profile: None,
+        instance: None,
         outcome: InstallOutcome::Ready,
         version: Some("fixture".into()),
         reason: None,

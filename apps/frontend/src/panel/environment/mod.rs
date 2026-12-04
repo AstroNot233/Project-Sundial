@@ -7,7 +7,7 @@ use std::path::Path;
 
 use axlauncher_core::desktop::launching::DEFAULT_GAME_LANGUAGE;
 use axlauncher_core::desktop::settings::{
-    SettingsClient, SettingsCommandError, SettingsRequest, ThemeChoice,
+    SettingsClient, SettingsCommandError, SettingsRequest, SettingsSnapshot, ThemeChoice,
 };
 use axlauncher_core::storage::{DataDir, DataPath, Directory};
 use axlauncher_ui::prelude::*;
@@ -23,9 +23,11 @@ use crate::{describe_origin, load_at, palette_for};
 use super::RootView;
 
 mod language;
+mod minecraft_roots;
 mod root_init;
 pub(super) mod settings_commands;
 mod state;
+mod workspace;
 pub(super) use language::LanguagePicker;
 pub(super) use root_init::RootInit;
 pub(super) use state::{EnvironmentFeedback, GameLanguageField};
@@ -51,6 +53,32 @@ fn path_row(index: usize, label: &str, path: &std::path::Path, muted: Hsla) -> A
                 .text_color(muted),
         )
         .into_any_element()
+}
+
+pub(super) fn settings_appearance(settings: Option<&SettingsSnapshot>) -> (ThemeChoice, &str) {
+    settings.map_or((ThemeChoice::default(), ""), |settings| {
+        (settings.theme(), settings.default_game_language())
+    })
+}
+
+fn environment_paths(data: Option<&DataDir>, muted: Hsla, cx: &App) -> Vec<AnyElement> {
+    let Some(summary) = data.map(SettingsClient::data_directory_summary) else {
+        return Vec::new();
+    };
+    [
+        (tr(cx, "settings.paths.root"), summary.root()),
+        (tr(cx, "settings.workspace.label"), summary.workspace()),
+        (tr(cx, "settings.paths.profiles"), summary.profiles()),
+        (tr(cx, "settings.paths.game"), summary.game_root()),
+        (tr(cx, "settings.paths.versions"), summary.versions()),
+        (tr(cx, "settings.paths.libraries"), summary.libraries()),
+        (tr(cx, "settings.paths.assets"), summary.assets()),
+        (tr(cx, "settings.paths.settings"), summary.settings_file()),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (label, path))| path_row(index, label, path, muted))
+    .collect()
 }
 
 impl RootView {
@@ -86,7 +114,7 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let paths = self.environment_paths(muted, cx);
+        let paths = environment_paths(self.paths.as_ref(), muted, cx);
         let read_only = self.settings_readonly();
         let language = self.game_language.value(cx);
         let save_disabled = read_only
@@ -107,6 +135,8 @@ impl RootView {
                     .gap_3()
                     .child(language_picker)
                     .child(self.root_controls(cx))
+                    .child(self.workspace_controls(read_only, cx))
+                    .child(self.minecraft_root_controls(read_only, cx))
                     .children(paths)
                     .child(self.settings_controls(cx, read_only, save_disabled))
                     .child(
@@ -145,29 +175,6 @@ impl RootView {
                     })),
             )
             .into_any_element()
-    }
-
-    fn environment_paths(&self, muted: Hsla, cx: &App) -> Vec<AnyElement> {
-        let Some(summary) = self
-            .settings_client
-            .as_ref()
-            .map(SettingsClient::data_directory_summary)
-        else {
-            return Vec::new();
-        };
-        [
-            (tr(cx, "settings.paths.root"), summary.root()),
-            (tr(cx, "settings.paths.profiles"), summary.profiles()),
-            (tr(cx, "settings.paths.game"), summary.game_root()),
-            (tr(cx, "settings.paths.versions"), summary.versions()),
-            (tr(cx, "settings.paths.libraries"), summary.libraries()),
-            (tr(cx, "settings.paths.assets"), summary.assets()),
-            (tr(cx, "settings.paths.settings"), summary.settings_file()),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, (label, path))| path_row(index, label, path, muted))
-        .collect()
     }
 
     fn settings_controls(

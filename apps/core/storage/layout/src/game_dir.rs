@@ -1,9 +1,12 @@
 //! Game tree paths and locks shared by install and launch.
 
 use std::fs::File;
+use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::ManagedFile;
 use crate::file_lock::{self, LockError, Mode};
+use crate::minecraft::{self, NATIVE_ARCHIVE_CACHE};
 
 const SHA1_HEX_LENGTH: usize = 40;
 
@@ -12,6 +15,10 @@ const SHA1_HEX_LENGTH: usize = 40;
 pub enum GameAccess<'id> {
     Install,
     Launch,
+    PlayVersion(&'id str),
+    PlayContent(&'id Path),
+    EditVersion(&'id str),
+    EditContent(&'id Path),
     ExtractNatives(&'id str),
 }
 
@@ -20,7 +27,7 @@ pub enum GameAccess<'id> {
 pub enum VersionPath {
     Document,
     ClientJar,
-    Natives,
+    LocalNatives,
     LogConfig,
     ProcessorIncomplete,
 }
@@ -30,6 +37,7 @@ pub enum VersionPath {
 pub enum AssetPath<'id> {
     Index(&'id str),
     Virtual(&'id str),
+    Resources(&'id Path),
 }
 
 /// An installed game tree, with a native archive cache only for shared installs.
@@ -39,34 +47,44 @@ pub struct GameDir {
     versions: PathBuf,
     libraries: PathBuf,
     assets: PathBuf,
-    legacy_resources: PathBuf,
-    native_cache: Option<PathBuf>,
+    layout: GameLayout,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GameLayout {
+    Axolotl,
+    AxolotlShared { archive_cache: PathBuf },
+    Minecraft { launcher_cache: PathBuf },
 }
 
 impl GameDir {
     pub(super) fn shared(root: PathBuf, native_cache: PathBuf) -> Self {
-        Self::new(root, Some(native_cache))
+        Self::new(
+            root,
+            GameLayout::AxolotlShared {
+                archive_cache: native_cache,
+            },
+        )
     }
 
-    fn new(root: PathBuf, native_cache: Option<PathBuf>) -> Self {
+    /// A caller-supplied game root with an explicit filesystem layout.
+    pub fn new(root: impl Into<PathBuf>, layout: GameLayout) -> Self {
+        let root = root.into();
         Self {
             versions: root.join("versions"),
             libraries: root.join("libraries"),
             assets: root.join("assets"),
-            legacy_resources: root.join("resources"),
             root,
-            native_cache,
+            layout,
         }
     }
 
-    /// A caller-supplied game tree that must not use the shared archive cache.
-    pub fn standalone(root: impl Into<PathBuf>) -> Self {
-        Self::new(root.into(), None)
+    fn is_minecraft(&self) -> bool {
+        matches!(self.layout, GameLayout::Minecraft { .. })
     }
 
-    /// The private game files prepared for a portable instance.
-    pub fn isolated(instance: &Path) -> Self {
-        Self::standalone(instance.join(".axl-runtime"))
+    pub fn layout(&self) -> &GameLayout {
+        &self.layout
     }
 
     pub fn root(&self) -> &Path {
@@ -77,14 +95,27 @@ impl GameDir {
         &self.versions
     }
 
+    fn version_folder(&self, id: &str) -> PathBuf {
+        self.versions().join(id)
+    }
+
     pub fn version_path(&self, id: &str, path: VersionPath) -> PathBuf {
         match path {
-            VersionPath::Document => self.versions.join(id).join(format!("{id}.json")),
-            VersionPath::ClientJar => self.versions.join(id).join(format!("{id}.jar")),
-            VersionPath::Natives => self.root.join("natives").join(id),
+            VersionPath::Document => self.version_folder(id).join(format!("{id}.json")),
+            VersionPath::ClientJar => self.version_folder(id).join(format!("{id}.jar")),
+            VersionPath::LocalNatives if self.is_minecraft() => {
+                self.version_folder(id).join(format!("{id}-natives"))
+            }
+            VersionPath::LocalNatives => self.root.join("natives").join(id),
+            VersionPath::LogConfig if self.is_minecraft() => {
+                self.assets.join("log_configs").join(id)
+            }
             VersionPath::LogConfig => self.root.join("log_configs").join(id),
+            VersionPath::ProcessorIncomplete if self.is_minecraft() => {
+                ManagedFile::MinecraftProcessorIncomplete.path(&self.version_folder(id))
+            }
             VersionPath::ProcessorIncomplete => {
-                self.versions.join(id).join(".processors-incomplete")
+                self.version_folder(id).join(".processors-incomplete")
             }
         }
     }
@@ -109,27 +140,68 @@ impl GameDir {
         match path {
             AssetPath::Index(id) => self.assets.join("indexes").join(format!("{id}.json")),
             AssetPath::Virtual(id) => self.assets.join("virtual").join(id),
+            AssetPath::Resources(game_directory) if self.is_minecraft() => {
+                game_directory.join("resources")
+            }
+            AssetPath::Resources(_) => self.root.join("resources"),
         }
-    }
-
-    pub fn legacy_resources(&self) -> &Path {
-        &self.legacy_resources
     }
 
     /// Install and launch try the whole tree; extraction waits for its version.
     pub fn lock(&self, access: GameAccess<'_>) -> Result<File, LockError> {
         let (path, mode) = match access {
-            GameAccess::Install => (self.root.join(".install.lock"), Mode::TryExclusive),
-            GameAccess::Launch => (self.root.join(".install.lock"), Mode::TryShared),
-            GameAccess::ExtractNatives(id) => (
-                self.root
-                    .join("natives")
-                    .join(".locks")
-                    .join(format!("{id}.lock")),
-                Mode::WaitExclusive,
-            ),
+            GameAccess::PlayContent(directory) => {
+                return file_lock::lock_content_game(self.root(), directory, Mode::TryShared);
+            }
+            GameAccess::EditContent(directory) => {
+                return file_lock::lock_content_game(self.root(), directory, Mode::TryExclusive);
+            }
+            GameAccess::Install => (self.install_lock_path(), Mode::TryExclusive),
+            GameAccess::Launch => (self.install_lock_path(), Mode::TryShared),
+            GameAccess::PlayVersion(id) => (self.version_lock_path(id, "play"), Mode::TryShared),
+            GameAccess::EditVersion(id) => (self.version_lock_path(id, "play"), Mode::TryExclusive),
+            GameAccess::ExtractNatives(id) => (self.native_lock_path(id), Mode::WaitExclusive),
         };
         file_lock::with_parents(&path, mode)
+    }
+
+    fn install_lock_path(&self) -> PathBuf {
+        if self.is_minecraft() {
+            ManagedFile::MinecraftInstallLock.path(self.root())
+        } else {
+            self.root.join(".install.lock")
+        }
+    }
+
+    fn native_lock_path(&self, id: &str) -> PathBuf {
+        if self.is_minecraft() {
+            self.version_lock_path(id, "natives")
+        } else {
+            self.root
+                .join("natives")
+                .join(".locks")
+                .join(format!("{id}.lock"))
+        }
+    }
+
+    fn version_lock_path(&self, id: &str, purpose: &str) -> PathBuf {
+        let folder = self.version_folder(id);
+        let canonical = folder.canonicalize().unwrap_or(folder);
+        let digest = minecraft::path_digest(&canonical);
+        minecraft::locks(self.root()).join(format!("{purpose}-{digest}.lock"))
+    }
+
+    pub fn natives(&self, id: &str) -> io::Result<PathBuf> {
+        match &self.layout {
+            GameLayout::Axolotl | GameLayout::AxolotlShared { .. } => {
+                Ok(self.root.join("natives").join(id))
+            }
+            GameLayout::Minecraft { launcher_cache } => minecraft::native_directory(
+                &self.version_folder(id),
+                self.version_path(id, VersionPath::LocalNatives),
+                &launcher_cache.join(NATIVE_ARCHIVE_CACHE),
+            ),
+        }
     }
 
     /// The single location of an archive from a manifest's native-classifier map.
@@ -137,12 +209,24 @@ impl GameDir {
     /// A shared tree caches it by SHA-1 when the hash is usable. Other trees
     /// and classifiers without a usable hash use the manifest's Maven layout.
     pub fn native_classifier_archive(&self, maven_relative: &Path, sha1: Option<&str>) -> PathBuf {
-        if let (Some(cache), Some(sha1)) = (&self.native_cache, sha1)
-            && sha1.len() == SHA1_HEX_LENGTH
-            && sha1.bytes().all(|byte| byte.is_ascii_hexdigit())
+        if let (
+            GameLayout::AxolotlShared {
+                archive_cache: cache,
+            },
+            Some(sha1),
+        ) = (&self.layout, sha1)
+            && is_sha1(sha1)
         {
             return cache.join(format!("{sha1}.jar"));
         }
         self.libraries().join(maven_relative)
     }
 }
+
+fn is_sha1(value: &str) -> bool {
+    value.len() == SHA1_HEX_LENGTH && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/apps/core/storage/layout/src/game_dir.rs"]
+mod tests;

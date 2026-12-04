@@ -67,10 +67,7 @@ impl DesktopAccounts {
     pub fn discard_choice(&self, choice: ChoiceId) {
         if let Some(worker) = &self.worker {
             let data = self.data_dir();
-            worker.notify_if_running(Command::new(
-                data.path(DataPath::Root).to_path_buf(),
-                Action::DiscardChoice(choice),
-            ));
+            worker.notify_if_running(Command::new(&data, Action::DiscardChoice(choice)));
         }
     }
 
@@ -141,7 +138,7 @@ impl DesktopAccounts {
             .as_ref()
             .ok_or("The embedded account worker is unavailable.")?;
         let data = self.data_dir();
-        let command = Command::new(data.path(DataPath::Root).to_path_buf(), action);
+        let command = Command::new(&data, action);
         let mut request = worker.request_observed(&data, command, None, observe_commit(observe))?;
         let mut final_reply = None;
         loop {

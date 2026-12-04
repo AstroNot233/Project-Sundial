@@ -126,13 +126,13 @@ fn selections(
     }
     Cache::default()
         .save(
-            instance.directory(),
+            &instance.cache_path(),
             &rows,
             unix_nanos(SystemTime::now()).unwrap(),
             false,
         )
         .unwrap();
-    let cache = Cache::read(instance.directory()).unwrap();
+    let cache = instance.read_cache().unwrap();
     paths
         .into_iter()
         .zip(references)

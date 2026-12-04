@@ -110,8 +110,8 @@ async fn prepare(
     items: Vec<ContentSelection>,
     entries: Vec<ContentEntry>,
 ) -> Result<Vec<StagedItem>, ContentError> {
-    super::super::listing::read_profile(&instance)?;
-    let cache = Cache::read(instance.directory())?;
+    instance.target()?;
+    let cache = instance.read_cache()?;
     let selected = select_upgrades(&data, &cache, items, &entries);
     let references: Vec<_> = selected
         .iter()

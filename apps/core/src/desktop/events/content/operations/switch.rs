@@ -3,12 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use axlauncher_content_index::{Cache, ContentIndex};
+use axlauncher_content_index::ContentIndex;
 use axlauncher_instance_content::enabled_projects;
 use axlauncher_storage::DataDir;
 
 use crate::desktop::content::{
-    ContentError, ProjectRef, SwitchOutcome, SwitchReport, VersionRef, adapters::on_remote, listing,
+    ContentError, ProjectRef, SwitchOutcome, SwitchReport, VersionRef, adapters::on_remote,
 };
 use crate::desktop::downloads::for_pack;
 
@@ -92,8 +92,8 @@ async fn stage_switch(
     version: VersionRef,
     enabled: BTreeSet<ProjectRef>,
 ) -> Result<Result<StagedReplacement, SwitchOutcome>, ContentError> {
-    listing::read_profile(&instance)?;
-    let cache = Cache::read(instance.directory())?;
+    instance.target()?;
+    let cache = instance.read_cache()?;
     let index = ContentIndex::new(&data);
     let installed = match Installed::from_cache(index.session().as_ref(), &cache, selection) {
         Ok(installed) => installed,

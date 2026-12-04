@@ -6,10 +6,33 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use axlauncher_storage_layout::{PROFILE_LOCK_PREFIX, STAGING_PREFIX};
+use axlauncher_storage_layout::{ManagedFile, PROFILE_LOCK_PREFIX, STAGING_PREFIX, stage_instance};
 use tempfile::NamedTempFile;
 
 const MOVE_LOCK_EXTENSION: &str = "move-lock";
+
+/// The private staging area owns its temporary directories until publication finishes.
+pub struct MinecraftStaging(tempfile::TempDir);
+
+impl MinecraftStaging {
+    pub fn new(root: &Path, name: &str) -> io::Result<Self> {
+        if Path::new(name)
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            != Some(name)
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let (temporary, _) = stage_instance(&ManagedFile::MinecraftStaging.path(root))?;
+        fs::create_dir(ManagedFile::MinecraftStagedFolder(name).path(temporary.path()))?;
+        fs::create_dir(ManagedFile::MinecraftStagedInputs.path(temporary.path()))?;
+        Ok(Self(temporary))
+    }
+
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
 
 /// Identifies names reserved for the launcher's lock and staging directories.
 pub fn is_reserved_instance_directory(name: &str) -> bool {

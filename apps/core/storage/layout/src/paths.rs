@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::game_dir::GameDir;
+use crate::minecraft::{AXOLOTL_DIRECTORY, NATIVE_ARCHIVE_CACHE};
 
 const APP_DIRECTORY: &str = "AXLauncher";
 const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
@@ -54,7 +55,7 @@ impl WorkerLibrary {
 pub enum Directory {
     AppData,
     AppCache,
-    UserData,
+    Workspace,
     AppTemp,
 }
 
@@ -66,6 +67,7 @@ pub enum DataPath {
     ContentIcons,
     Cache,
     Logs,
+    Workspace,
     Profiles,
     Temp,
     JavaVersions,
@@ -104,7 +106,7 @@ struct Defaults {
 struct Overrides {
     data: Option<PathBuf>,
     cache: Option<PathBuf>,
-    instances: Option<PathBuf>,
+    workspace: Option<PathBuf>,
     temp: Option<PathBuf>,
 }
 
@@ -115,6 +117,7 @@ struct ResolvedPaths {
     content_icons: PathBuf,
     caches: PathBuf,
     logs: PathBuf,
+    workspace: PathBuf,
     instances: PathBuf,
     temp: PathBuf,
     game: GameDir,
@@ -138,21 +141,27 @@ impl ResolvedPaths {
             .or(defaults.temp.as_ref())
             .cloned()
             .unwrap_or_else(|| data.join("tmp"));
-        let instances = overrides
-            .instances
+        let workspace = overrides
+            .workspace
             .clone()
-            .unwrap_or_else(|| data.join("profiles"));
-        let game = GameDir::shared(data.join("meta"), caches.join("minecraft-natives"));
+            .unwrap_or_else(|| data.join(AXOLOTL_DIRECTORY));
+        let game = GameDir::shared(
+            workspace.join("meta"),
+            workspace.join("cache").join(NATIVE_ARCHIVE_CACHE),
+        );
         Self {
             content_index: data.join("data").join("content.db"),
             content_icons: caches.join("content-icon"),
             java_versions: data.join("java"),
             logs: data.join("logs"),
             download_debug_file: caches.join("download-debug.bin"),
-            auth_agent: game.root().join("authlib-injector-1.2.8.jar"),
+            auth_agent: caches
+                .join("authlib-injector")
+                .join("authlib-injector-1.2.8.jar"),
             data,
             caches,
-            instances,
+            instances: workspace.join("profiles"),
+            workspace,
             temp,
             game,
         }
@@ -198,6 +207,31 @@ impl DataDir {
         }))
     }
 
+    /// Rebuilds a worker snapshot from roots already resolved by the host.
+    pub fn from_resolved_roots(
+        data: PathBuf,
+        cache: PathBuf,
+        workspace: PathBuf,
+        temp: PathBuf,
+    ) -> io::Result<Self> {
+        if [&data, &cache, &workspace, &temp]
+            .iter()
+            .any(|path| !path.is_absolute())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "A worker path is not absolute.",
+            ));
+        }
+        let mut snapshot = Self::new(Defaults {
+            data,
+            cache: Some(cache),
+            temp: Some(temp),
+        });
+        snapshot.set_override(Directory::Workspace, Some(workspace));
+        Ok(snapshot)
+    }
+
     fn new(defaults: Defaults) -> Self {
         let overrides = Overrides::default();
         let paths = ResolvedPaths::new(&defaults, &overrides);
@@ -213,15 +247,19 @@ impl DataDir {
     /// `None` restores the default. Invalid input leaves the snapshot unchanged.
     pub fn set_directory(&mut self, directory: Directory, path: Option<&Path>) -> io::Result<()> {
         let path = path.map(absolute_directory).transpose()?;
+        self.set_override(directory, path);
+        Ok(())
+    }
+
+    fn set_override(&mut self, directory: Directory, path: Option<PathBuf>) {
         let config = Arc::make_mut(&mut self.config);
         match directory {
             Directory::AppData => config.overrides.data = path,
             Directory::AppCache => config.overrides.cache = path,
-            Directory::UserData => config.overrides.instances = path,
+            Directory::Workspace => config.overrides.workspace = path,
             Directory::AppTemp => config.overrides.temp = path,
         }
         config.paths = ResolvedPaths::new(&config.defaults, &config.overrides);
-        Ok(())
     }
 
     pub fn path(&self, location: DataPath) -> &Path {
@@ -232,6 +270,7 @@ impl DataDir {
             DataPath::ContentIcons => &paths.content_icons,
             DataPath::Cache => &paths.caches,
             DataPath::Logs => &paths.logs,
+            DataPath::Workspace => &paths.workspace,
             DataPath::Profiles => &paths.instances,
             DataPath::Temp => &paths.temp,
             DataPath::JavaVersions => &paths.java_versions,

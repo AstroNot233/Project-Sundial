@@ -24,7 +24,7 @@
 //! stateless against disk, so a failed install can be resumed.
 
 use std::ffi::OsString;
-use std::io;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
@@ -35,86 +35,13 @@ use axlauncher_launch::version::{Processor, Version};
 use axlauncher_storage::{GameDir, sanitize_child_environment};
 use axlauncher_worker::Cancellation;
 
-mod outputs;
-mod templates;
-use outputs::{Output, output_paths};
-use templates::{launcher_data, library_path, resolve_template};
+use axlauncher_install::processors::{Output, ProcessorError, ProcessorFiles};
 
 /// The manifest entry a jar's entry point is read from.
 const MANIFEST: &str = "META-INF/MANIFEST.MF";
 
 /// The prefix a manifest line gives the main class.
 const MAIN_CLASS: &str = "Main-Class:";
-
-/// The only side a client launch runs.
-const CLIENT: &str = "client";
-
-/// Why the patch stage stopped.
-#[derive(Debug)]
-pub enum ProcessorError {
-    /// A tool could not be located under `libraries`.
-    ToolMissing {
-        /// The coordinate the profile named.
-        coordinate: String,
-    },
-    /// A tool's manifest could not be read or names no entry point.
-    ToolUnreadable {
-        /// The tool's jar.
-        path: PathBuf,
-        /// What went wrong.
-        reason: String,
-    },
-    /// A tool exited non-zero.
-    Failed {
-        /// The coordinate whose run failed.
-        coordinate: String,
-        /// The exit code, when the tool returned one.
-        code: Option<i32>,
-    },
-    /// The tool could not be started.
-    Spawn {
-        /// The executable that could not be started.
-        program: PathBuf,
-        /// Why.
-        source: io::Error,
-    },
-    Cancelled,
-    Output {
-        path: PathBuf,
-        reason: String,
-    },
-}
-
-impl std::fmt::Display for ProcessorError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::ToolMissing { coordinate } => {
-                write!(formatter, "no jar for processor {coordinate}")
-            }
-            Self::ToolUnreadable { path, reason } => {
-                write!(formatter, "cannot read {}: {reason}", path.display())
-            }
-            Self::Failed { coordinate, code } => match code {
-                Some(code) => write!(formatter, "processor {coordinate} exited with {code}"),
-                None => write!(formatter, "processor {coordinate} was terminated"),
-            },
-            Self::Spawn { program, source } => {
-                write!(formatter, "cannot start {}: {source}", program.display())
-            }
-            Self::Cancelled => formatter.write_str("Installation cancelled."),
-            Self::Output { path, reason } => write!(formatter, "{}: {reason}", path.display()),
-        }
-    }
-}
-
-impl std::error::Error for ProcessorError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Spawn { source, .. } => Some(source),
-            _ => None,
-        }
-    }
-}
 
 struct Step {
     main_class: String,
@@ -123,28 +50,29 @@ struct Step {
     outputs: Vec<Output>,
 }
 
+pub(crate) struct ProcessorSource<'a> {
+    pub(crate) minecraft: &'a str,
+    pub(crate) client: Option<&'a Path>,
+}
+
 fn plan(
     game: &GameDir,
-    game_version: &str,
+    source: &ProcessorSource<'_>,
     version: &Version,
     target: &Target,
 ) -> Result<Vec<Step>, ProcessorError> {
-    let libraries = game.libraries();
-    let values = launcher_data(version, game.root(), game.root(), game_version, libraries);
+    let files = ProcessorFiles::new(game, version, source.minecraft, source.client);
     let mut steps = Vec::new();
     for processor in &version.processors {
-        if !applies(processor) {
+        if !ProcessorFiles::applies(processor) {
             continue;
         }
-        let tool =
-            library_path(libraries, &processor.jar).ok_or_else(|| ProcessorError::ToolMissing {
-                coordinate: processor.jar.clone(),
-            })?;
+        let tool = files.library(&processor.jar)?;
         steps.push(Step {
             main_class: read_main_class(&tool)?,
-            classpath: processor_classpath(libraries, &tool, processor, target)?,
-            args: processor_arguments(libraries, processor, version, &values)?,
-            outputs: output_paths(processor, game, version, &values)?,
+            classpath: processor_classpath(&files, &tool, processor, target)?,
+            args: files.arguments(processor)?,
+            outputs: files.outputs(processor)?,
         });
     }
     Ok(steps)
@@ -155,16 +83,16 @@ fn plan(
 /// `java` is the executable the game itself will run on: a tool and the game
 /// share the runtime, and a version whose tools need a newer Java than the game
 /// states is a manifest error, not something to paper over.
-pub async fn run(
+pub(crate) async fn run(
     java: &Path,
     game: &GameDir,
-    game_version: &str,
+    source: ProcessorSource<'_>,
     version: &Version,
     target: &Target,
     retry: bool,
     cancel: &Cancellation,
 ) -> Result<(), ProcessorError> {
-    for step in plan(game, game_version, version, target)? {
+    for step in plan(game, &source, version, target)? {
         if !cancel.is_pending() {
             return Err(ProcessorError::Cancelled);
         }
@@ -215,14 +143,21 @@ async fn execute(
         .args(&step.args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|source| ProcessorError::Spawn {
             program: java.to_path_buf(),
             source,
         })?;
 
+    let diagnostics = child
+        .stderr
+        .take()
+        .map(|stderr| std::thread::spawn(move || read_diagnostics(stderr)));
     let status = wait(&mut child, cancel).await;
+    let diagnostics = diagnostics
+        .and_then(|thread| thread.join().ok())
+        .unwrap_or_default();
     if !cancel.is_pending() {
         Err(ProcessorError::Cancelled)
     } else if status.success() {
@@ -231,8 +166,20 @@ async fn execute(
         Err(ProcessorError::Failed {
             coordinate: step.main_class.clone(),
             code: status.code(),
+            diagnostics,
         })
     }
+}
+
+fn read_diagnostics(mut stderr: impl Read) -> String {
+    const MAX_ERROR_BYTES: usize = 4096;
+    let mut buffer = [0; MAX_ERROR_BYTES];
+    let mut bytes = Vec::new();
+    while let Ok(count @ 1..) = stderr.read(&mut buffer) {
+        let retained = count.min(MAX_ERROR_BYTES - bytes.len());
+        bytes.extend_from_slice(&buffer[..retained]);
+    }
+    String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
 async fn wait(child: &mut Child, cancel: &Cancellation) -> ExitStatus {
@@ -254,14 +201,6 @@ async fn wait(child: &mut Child, cancel: &Cancellation) -> ExitStatus {
     }
 }
 
-/// Whether a step belongs to the client the launcher starts.
-fn applies(processor: &Processor) -> bool {
-    match &processor.sides {
-        None => true,
-        Some(sides) => sides.iter().any(|side| side == CLIENT),
-    }
-}
-
 /// The classpath a step's tool runs with: the profile's list plus the tool's
 /// own jar.
 ///
@@ -272,18 +211,14 @@ fn applies(processor: &Processor) -> bool {
 /// The separator follows the game platform, not the host, for the same reason
 /// the game's own classpath does: the JVM reading it is the game's.
 fn processor_classpath(
-    libraries: &Path,
+    files: &ProcessorFiles<'_>,
     tool: &Path,
     processor: &Processor,
     target: &Target,
 ) -> Result<OsString, ProcessorError> {
     let mut entries: Vec<PathBuf> = Vec::with_capacity(processor.classpath.len() + 1);
     for coordinate in &processor.classpath {
-        entries.push(library_path(libraries, coordinate).ok_or_else(|| {
-            ProcessorError::ToolMissing {
-                coordinate: coordinate.clone(),
-            }
-        })?);
+        entries.push(files.library(coordinate)?);
     }
     if !entries.iter().any(|entry| entry == tool) {
         entries.push(tool.to_path_buf());
@@ -295,20 +230,6 @@ fn processor_classpath(
         .map(|entry| entry.as_os_str())
         .collect::<Vec<_>>()
         .join(std::ffi::OsStr::new(&separator)))
-}
-
-/// The step's arguments, with every template resolved.
-fn processor_arguments(
-    libraries: &Path,
-    processor: &Processor,
-    version: &Version,
-    values: &[(&str, OsString)],
-) -> Result<Vec<OsString>, ProcessorError> {
-    processor
-        .args
-        .iter()
-        .map(|argument| resolve_template(argument, libraries, version, values))
-        .collect()
 }
 
 /// The entry point a tool's manifest declares.
