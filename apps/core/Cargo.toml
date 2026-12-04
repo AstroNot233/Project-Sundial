@@ -11,6 +11,7 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+axlauncher_attributes = { workspace = true }
 axlauncher_content_catalog = { workspace = true }
 axlauncher_content_index = { workspace = true }
 axlauncher_domain = { workspace = true }

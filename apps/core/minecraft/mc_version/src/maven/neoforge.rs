@@ -2,12 +2,21 @@ use crate::java::{Development, is_number, split_development};
 
 use super::{BuildDetails, MavenArtifact};
 
+#[axlauncher_attributes::compat(
+    reason = "NeoForge 1.20.1 used Forge-style 1.20.1-47.1.x coordinates under net.neoforged:forge before switching to numbered series in 1.20.2",
+    remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+)]
 const FORGE_GAME: &str = "1.20.1";
 const FIRST_CALENDAR_YEAR: u8 = 26;
 
 /// The game portion encoded in a particular NeoForge Maven series.
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug)]
 pub(super) enum Target<'game> {
+    #[compat(
+        reason = "NeoForge 1.20.1 used Forge-style 1.20.1-47.1.x coordinates under net.neoforged:forge",
+        remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+    )]
     Forge,
     Numbered {
         series: String,
@@ -36,8 +45,13 @@ impl<'game> Target<'game> {
         })
     }
 
+    #[axlauncher_attributes::compat_scope]
     pub(super) fn artifact(&self) -> MavenArtifact {
         match self {
+            #[compat(
+                reason = "NeoForge 1.20.1 resolves from net.neoforged:forge instead of net.neoforged:neoforge",
+                remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+            )]
             Self::Forge => MavenArtifact::NeoForge1201,
             Self::Numbered { .. } => MavenArtifact::NeoForge,
         }
@@ -56,11 +70,16 @@ impl<'game> Target<'game> {
         Some(coordinate)
     }
 
+    #[axlauncher_attributes::compat_scope]
     pub(super) fn parse<'version>(
         &self,
         coordinate: &'version str,
     ) -> Option<BuildDetails<'version>> {
         match self {
+            #[compat(
+                reason = "NeoForge 1.20.1 builds use Forge-style 1.20.1-47.1.x coordinates",
+                remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+            )]
             Self::Forge => forge_build(coordinate),
             Self::Numbered {
                 series,
@@ -70,6 +89,10 @@ impl<'game> Target<'game> {
     }
 }
 
+#[axlauncher_attributes::compat(
+    reason = "NeoForge 1.20.1 builds use Forge-style 1.20.1-47.1.x coordinates with bare 47.1.x aliases",
+    remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+)]
 fn forge_build(coordinate: &str) -> Option<BuildDetails<'_>> {
     let alias = coordinate.strip_prefix(FORGE_GAME)?.strip_prefix('-')?;
     let (build, qualifier) = alias
@@ -113,9 +136,17 @@ fn numbered_series(game: &str) -> Option<String> {
         return None;
     }
     if major == "1" {
-        return Some(format!("{minor}.{patch}"));
+        return legacy_major_one_series(minor, patch);
     }
     (major.parse::<u8>().ok()? >= FIRST_CALENDAR_YEAR).then(|| format!("{major}.{minor}.{patch}"))
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Minecraft 1.20.2 through 1.21.11 dropped the leading 1. in NeoForge 20.2 to 21.11 series before 26.1 adopted year-based versions",
+    remove_when = "Minecraft versions prior to 26.1 are dropped"
+)]
+fn legacy_major_one_series(minor: &str, patch: &str) -> Option<String> {
+    Some(format!("{minor}.{patch}"))
 }
 
 fn matches_development(development: Option<&Development<'_>>, selector: Option<&str>) -> bool {
@@ -126,6 +157,10 @@ fn matches_development(development: Option<&Development<'_>>, selector: Option<&
     }
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Pre-26.1 Minecraft snapshots used YYwWWa weekly IDs encoded under NeoForge 0.<snapshot> series",
+    remove_when = "Minecraft versions prior to 26.1 are dropped"
+)]
 fn is_weekly_id(id: &str) -> bool {
     matches!(
         id.as_bytes(),
@@ -173,11 +208,19 @@ fn numbered_game(series: &str) -> Option<String> {
     let base = if base.contains('.') {
         base.to_owned()
     } else {
-        format!("1.{base}")
+        legacy_major_one_game(base)
     };
     Some(if patch == "0" {
         base
     } else {
         format!("{base}.{patch}")
     })
+}
+
+#[axlauncher_attributes::compat(
+    reason = "NeoForge two-segment series (20.2 through 21.11) map back to 1.<minor> Minecraft releases predating 26.1",
+    remove_when = "Minecraft versions prior to 26.1 are dropped"
+)]
+fn legacy_major_one_game(minor: &str) -> String {
+    format!("1.{minor}")
 }

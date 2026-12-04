@@ -10,12 +10,17 @@ pub struct GameTarget {
     pub loader: Option<String>,
 }
 
+#[axlauncher_attributes::compat_scope]
 pub fn target(game: &GameTarget) -> Option<Target> {
     let kind = game.loader.as_deref()?.trim().to_ascii_lowercase();
     let loaders: &[&str] = match kind.as_str() {
         "fabric" => &["fabric"],
         "quilt" => &["quilt", "fabric"],
         "forge" => &["forge"],
+        #[compat(
+            reason = "Include Forge mods for NeoForge 1.20.1 transitional binary compatibility",
+            remove_when = "NeoForge 1.20.1 cross-loading of Forge mods is no longer supported"
+        )]
         "neoforge" if game.minecraft == "1.20.1" => &["neoforge", "forge"],
         "neoforge" => &["neoforge"],
         "legacy-fabric" => &["legacy-fabric"],

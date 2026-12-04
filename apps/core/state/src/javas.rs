@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use axlauncher_attributes::{compat, compat_scope};
 use axlauncher_storage::{Document, write_atomic};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -23,11 +24,16 @@ struct PreferredJava {
 }
 
 /// The local catalog entries and selections that persist across scans.
+#[compat_scope]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Javas {
     // Older catalogs used `chosen` for entries recorded automatically at install time.
     preferred: Vec<PreferredJava>,
+    #[compat(
+        reason = "Accept retired manual field name in schema 1 javas.json",
+        remove_when = "javas.json SCHEMA_VERSION is bumped to 2"
+    )]
     #[serde(alias = "manual", deserialize_with = "read_installations")]
     installations: BTreeMap<PathBuf, Option<u32>>,
     profiles: BTreeMap<String, PathBuf>,
@@ -125,6 +131,10 @@ impl Javas {
     }
 }
 
+#[compat(
+    reason = "Read path-list installations format from early schema 1 javas.json",
+    remove_when = "javas.json SCHEMA_VERSION is bumped to 2"
+)]
 fn read_installations<'de, D>(deserializer: D) -> Result<BTreeMap<PathBuf, Option<u32>>, D::Error>
 where
     D: serde::Deserializer<'de>,

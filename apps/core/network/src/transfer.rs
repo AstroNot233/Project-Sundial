@@ -40,6 +40,10 @@ pub(super) async fn open(
     Ok(describe(response).await?)
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Work around CurseForge edge.forgecdn.net returning HTTP 404 on ranged GET instead of redirecting",
+    remove_when = "edge.forgecdn.net redirects HTTP Range requests normally"
+)]
 #[derive(Debug, Clone)]
 pub(super) struct RangeRedirect {
     host: &'static str,
@@ -47,6 +51,10 @@ pub(super) struct RangeRedirect {
     allows: fn(&Url) -> bool,
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Work around CurseForge edge.forgecdn.net returning HTTP 404 on ranged GET instead of redirecting",
+    remove_when = "edge.forgecdn.net redirects HTTP Range requests normally"
+)]
 impl RangeRedirect {
     pub(super) fn new(host: &'static str, client: Client, allows: fn(&Url) -> bool) -> Self {
         Self {
@@ -95,6 +103,7 @@ fn redirect_target(response: &Response, allows: fn(&Url) -> bool) -> Option<Url>
         .filter(allows)
 }
 
+#[axlauncher_attributes::compat_scope]
 async fn send(
     client: &Client,
     url: &str,
@@ -129,7 +138,11 @@ async fn send(
         })?;
     let received = response.version();
     let compatible = match version {
-        Some(Version::HTTP_11) => matches!(received, Version::HTTP_10 | Version::HTTP_11),
+        #[compat(
+            reason = "Accept HTTP/1.0 responses from legacy intermediaries when HTTP/1.1 mode is selected",
+            remove_when = "HTTP/1.0 upstream and proxy responses are no longer supported"
+        )]
+        Some(Version::HTTP_11) if received == Version::HTTP_10 => true,
         Some(required) => received == required,
         None => true,
     };

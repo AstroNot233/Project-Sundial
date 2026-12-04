@@ -15,6 +15,7 @@ license.workspace = true
 ignored = ["axlauncher_storage", "serde_json", "tempfile"]
 
 [dependencies]
+axlauncher_attributes = { workspace = true }
 axlauncher_content_index = { workspace = true }
 axlauncher_domain = { workspace = true }
 axlauncher_download_spi = { workspace = true }

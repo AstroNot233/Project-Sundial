@@ -199,15 +199,28 @@ impl<N: Network> ForgeApi<N> {
         let Some(alternate) = alternate.filter(|_| primary.sha1.is_none()) else {
             return Ok((primary, None));
         };
-        match maven_metadata::locate(&self.network, target, &alternate).await {
-            Ok(alternate) if alternate.sha1.is_some() => Ok((alternate, Some(primary))),
-            Ok(alternate) => Ok((primary, Some(alternate))),
-            Err(LoaderError::Unavailable {
-                source: FetchError::Retryable(_) | FetchError::HttpRetryable { .. },
-                ..
-            }) => Ok((primary, None)),
-            Err(error) => Err(error),
-        }
+        locate_historical_alternate(&self.network, target, primary, &alternate).await
+    }
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Historical 4-component Forge builds (such as 1.7.10 and 1.8.9) publish installers under a trailing -<mc_version> Maven coordinate suffix",
+    remove_when = "Forge versions with 4-component build numbers and trailing game suffixes are dropped"
+)]
+async fn locate_historical_alternate(
+    network: &impl Network,
+    target: &MavenTarget<'_>,
+    primary: LoaderInstaller,
+    alternate: &str,
+) -> Result<(LoaderInstaller, Option<LoaderInstaller>), LoaderError> {
+    match maven_metadata::locate(network, target, alternate).await {
+        Ok(alternate) if alternate.sha1.is_some() => Ok((alternate, Some(primary))),
+        Ok(alternate) => Ok((primary, Some(alternate))),
+        Err(LoaderError::Unavailable {
+            source: FetchError::Retryable(_) | FetchError::HttpRetryable { .. },
+            ..
+        }) => Ok((primary, None)),
+        Err(error) => Err(error),
     }
 }
 

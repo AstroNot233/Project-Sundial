@@ -12,7 +12,15 @@ use axlauncher_storage::write_atomic;
 
 const LANG: &str = "lang:";
 const UNICODE_FONT: &str = "forceUnicodeFont:";
+#[axlauncher_attributes::compat(
+    reason = "Minecraft releases before 2011-11-18 (Beta and Alpha) do not read lang: from options.txt",
+    remove_when = "Minecraft versions prior to 1.0 (old_beta and old_alpha) are dropped"
+)]
 const FIRST_LANGUAGE_SELECTION: &str = "2011-11-18";
+#[axlauncher_attributes::compat(
+    reason = "Minecraft releases before 16w32a (2016-08-10, 1.10.2 and older) require uppercase locale region subtags",
+    remove_when = "Minecraft versions prior to 1.11 (16w32a) are dropped"
+)]
 const LOWERCASE_REGIONS: &str = "2016-08-10";
 
 /// The preferred language and the base version that determines its spelling.
@@ -40,19 +48,35 @@ impl GameLanguage {
             return Ok(());
         };
         // Mojang's timestamps start with an ISO calendar date in UTC.
-        if date < FIRST_LANGUAGE_SELECTION {
+        if predates_language_selection(date) {
             return Ok(());
         }
         if self.preferred.is_empty() {
             return Ok(());
         }
         let input = read_options(path)?;
-        let output = configure(&input, &self.preferred, date < LOWERCASE_REGIONS);
+        let output = configure(&input, &self.preferred, uses_uppercase_regions(date));
         if output == input {
             return Ok(());
         }
         write_atomic(path, output.as_bytes())
     }
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Minecraft releases before 2011-11-18 (Beta and Alpha) do not read lang: from options.txt",
+    remove_when = "Minecraft versions prior to 1.0 (old_beta and old_alpha) are dropped"
+)]
+fn predates_language_selection(date: &str) -> bool {
+    date < FIRST_LANGUAGE_SELECTION
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Minecraft releases before 16w32a (2016-08-10, 1.10.2 and older) require uppercase locale region subtags",
+    remove_when = "Minecraft versions prior to 1.11 (16w32a) are dropped"
+)]
+fn uses_uppercase_regions(date: &str) -> bool {
+    date < LOWERCASE_REGIONS
 }
 
 fn read_options(path: &Path) -> io::Result<String> {
@@ -67,6 +91,7 @@ fn read_options(path: &Path) -> io::Result<String> {
     }
 }
 
+#[axlauncher_attributes::compat_scope]
 fn configure(input: &str, preferred: &str, uppercase_region: bool) -> String {
     let contents = input.strip_prefix('\u{feff}').unwrap_or(input);
     let previous = option(contents, LANG);
@@ -77,6 +102,10 @@ fn configure(input: &str, preferred: &str, uppercase_region: bool) -> String {
     let language = existing.unwrap_or_else(|| preferred.to_owned());
 
     let language = match language.split_once('_') {
+        #[compat(
+            reason = "Minecraft releases before 16w32a (1.10.2 and older) require uppercase locale region subtags in options.txt",
+            remove_when = "Minecraft versions prior to 1.11 (16w32a) are dropped"
+        )]
         Some((code, region)) if uppercase_region => {
             format!("{code}_{}", region.to_ascii_uppercase())
         }

@@ -13,13 +13,22 @@ use serde::Deserialize;
 use crate::artifact::LocalArtifact;
 use crate::{Result, jars};
 
+#[axlauncher_attributes::compat_scope]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Patch {
+    #[compat(
+        reason = "Older MultiMC custom patch JSON files omit formatVersion and default to version 1",
+        remove_when = "Unversioned MultiMC patch JSON support in mmc-convert is dropped"
+    )]
     #[serde(default = "current_format")]
     format_version: u32,
     uid: String,
     main_class: Option<String>,
+    #[compat(
+        reason = "Pre-1.13 MultiMC custom patches override game CLI options via flat minecraftArguments",
+        remove_when = "Pre-1.13 Minecraft support in mmc-convert is dropped"
+    )]
     minecraft_arguments: Option<String>,
     compatible_java_majors: Option<Vec<u32>>,
     #[serde(default)]
@@ -35,6 +44,10 @@ pub(super) struct Patch {
     extra: BTreeMap<String, serde_json::Value>,
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Older MultiMC custom patch JSON files omit formatVersion and default to version 1",
+    remove_when = "Unversioned MultiMC patch JSON support in mmc-convert is dropped"
+)]
 fn current_format() -> u32 {
     1
 }
@@ -141,6 +154,10 @@ fn java_identifier(part: &str) -> bool {
         && chars.all(|character| character.is_alphanumeric() || special(character))
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.13 MultiMC custom patches override game CLI options via flat minecraftArguments",
+    remove_when = "Pre-1.13 Minecraft support in mmc-convert is dropped"
+)]
 fn replace_arguments(
     version: &mut Version,
     arguments: &Option<String>,

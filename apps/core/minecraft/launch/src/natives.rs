@@ -21,18 +21,38 @@ use crate::rules::{self, Target};
 use crate::version::{Artifact, Library};
 
 /// The placeholder older documents use inside a classifier key.
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.19 manifests parameterize library.natives classifier names with ${arch}",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
 const ARCH_PLACEHOLDER: &str = "${arch}";
 
 /// The game's classifier spelling for a 64-bit x86 target.
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.19 library.natives ${arch} substitution maps x86_64 to 64",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
 const GAME_ARCH_64: &str = "64";
 
 /// The game's classifier spelling for a 32-bit x86 target.
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.19 library.natives ${arch} substitution maps x86 to 32",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
 const GAME_ARCH_32: &str = "32";
 
 /// The target vocabulary's 64-bit x86 name.
+#[axlauncher_attributes::compat(
+    reason = "Host architecture key matched during pre-1.19 library.natives ${arch} substitution",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
 const TARGET_ARCH_X86_64: &str = "x86_64";
 
 /// The target vocabulary's 32-bit x86 name.
+#[axlauncher_attributes::compat(
+    reason = "Host architecture key matched during pre-1.19 library.natives ${arch} substitution",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
 const TARGET_ARCH_X86: &str = "x86";
 
 /// Extensions a native library can carry.
@@ -163,11 +183,8 @@ pub(crate) fn extract_version(
         })?;
 
     let archives = libraries.iter().filter_map(|library| {
-        if let Some(artifact) = classifier_download(library, target) {
-            return Some(
-                game_root
-                    .native_classifier_archive(Path::new(&artifact.path), artifact.sha1.as_deref()),
-            );
+        if let Some(archive) = legacy_classifier_archive_path(game_root, library, target) {
+            return Some(archive);
         }
         classpath_native(library, target).map(|artifact| library_root.join(&artifact.path))
     });
@@ -219,6 +236,10 @@ fn classpath_native(library: &Library, target: &Target) -> Option<Artifact> {
 }
 
 /// The artifact selected from the older platform-to-classifier map.
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.19 manifests select platform native archives via library.natives with ${arch} substitution and downloads.classifiers",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
 pub fn classifier_download(library: &Library, target: &Target) -> Option<Artifact> {
     if !rules::library_applies(library, target) {
         return None;
@@ -228,7 +249,24 @@ pub fn classifier_download(library: &Library, target: &Target) -> Option<Artifac
     library.classifier_artifact(&classifier)
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.19 native classifier archives are cached by SHA-1 in shared layouts before extraction",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
+fn legacy_classifier_archive_path(
+    game_root: &GameDir,
+    library: &Library,
+    target: &Target,
+) -> Option<PathBuf> {
+    let artifact = classifier_download(library, target)?;
+    Some(game_root.native_classifier_archive(Path::new(&artifact.path), artifact.sha1.as_deref()))
+}
+
 /// The classifier spelling of `arch`, which the game writes as `64` or `32`.
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.19 library.natives ${arch} placeholder expects 64 or 32 bit width tokens",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
 fn classifier_arch(arch: &str) -> &str {
     match arch {
         TARGET_ARCH_X86_64 => GAME_ARCH_64,

@@ -139,11 +139,17 @@ fn read_release(executable: &Path) -> Option<String> {
     if let Ok(release) = fs::read_to_string(home.join("release")) {
         return Some(release);
     }
-    // Java 8 JDKs can expose the bundled JRE's executable on PATH.
-    if home.file_name()? != "jre" {
-        return None;
-    }
-    fs::read_to_string(home.parent()?.join("release")).ok()
+    fs::read_to_string(jdk8_parent_home(home)?.join("release")).ok()
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Pre-JEP 220 Java 8 JDKs place executables in jre/bin while keeping the release metadata file in the parent JDK root",
+    remove_when = "Java 8 runtime support is dropped"
+)]
+fn jdk8_parent_home(home: &Path) -> Option<&Path> {
+    (home.file_name()? == "jre")
+        .then(|| home.parent())
+        .flatten()
 }
 
 fn property<'a>(release: &'a str, name: &str) -> Option<&'a str> {

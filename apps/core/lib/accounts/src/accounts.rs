@@ -77,11 +77,18 @@ impl McAccount {
     }
 }
 
+#[axlauncher_attributes::compat_scope]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 enum CredentialRef {
+    #[compat(
+        reason = "Read bare UUID credential references written before device-scoped keyring keys",
+        remove_when = "accounts.json SCHEMA_VERSION is bumped to 5"
+    )]
     Legacy(Uuid),
-    Scoped { key: Uuid },
+    Scoped {
+        key: Uuid,
+    },
 }
 
 fn offline_uuid(name: &str) -> Uuid {

@@ -9,6 +9,7 @@ use axlauncher_storage::GameDir;
 
 use super::{LoaderInstallError, PlaceError, safe_relative};
 
+#[axlauncher_attributes::compat_scope]
 pub(super) async fn download(
     downloader: &impl FileDownloader,
     game_root: &GameDir,
@@ -18,6 +19,10 @@ pub(super) async fn download(
     let primary_path = destination(game_root, primary)?;
     let result = acquire(downloader, primary, primary_path).await;
     let path = match (result, alternate) {
+        #[compat(
+            reason = "Fall back to legacy Forge Maven installer coordinate with trailing Minecraft version on HTTP 404",
+            remove_when = "Historical 4-component Forge builds with trailing game suffixes are dropped"
+        )]
         (Err(DownloadFailure::NotFound(_)), Some(alternate)) => {
             let path = destination(game_root, alternate)?;
             acquire(downloader, alternate, path).await

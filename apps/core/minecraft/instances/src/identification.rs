@@ -65,8 +65,16 @@ pub(super) fn identify(
     let minecraft = ancestor
         .or_else(|| client_version(game, folder))
         .or_else(|| JarReader.game_id(&game.version_path(&jar, VersionPath::ClientJar)))
-        .or(encoded_base);
+        .or_else(|| legacy_encoded_base(encoded_base));
     (Game { minecraft, loader }, issue)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.14 client JARs lack embedded version.json and externally flattened profiles may omit clientVersion",
+    remove_when = "Identification of externally flattened pre-1.14 Forge and NeoForge folders without clientVersion is dropped"
+)]
+fn legacy_encoded_base(encoded_base: Option<String>) -> Option<String> {
+    encoded_base
 }
 
 fn client_version(game: &GameDir, folder: &str) -> Option<String> {
@@ -86,6 +94,7 @@ fn identify_loader(version: &Version) -> (Option<Loader>, Option<String>) {
         .map_or((None, None), |(loader, base)| (Some(loader), base))
 }
 
+#[axlauncher_attributes::compat_scope]
 fn loader_coordinate(coordinate: &str) -> Option<(Loader, Option<String>)> {
     let mut parts = coordinate.split('@').next()?.split(':');
     let (group, artifact, build) = (parts.next()?, parts.next()?, parts.next()?);
@@ -101,9 +110,14 @@ fn loader_coordinate(coordinate: &str) -> Option<(Loader, Option<String>)> {
                 identity.map(|(game, _)| game.to_owned()),
             )
         }
-        ("net.neoforged", "neoforge" | "forge" | "fmlloader") => {
+        ("net.neoforged", "neoforge" | "fmlloader") => {
             (LoaderKind::NeoForge, build, neoforge_game(build))
         }
+        #[compat(
+            reason = "NeoForge 1.20.1 published its loader artifact under net.neoforged:forge before moving to net.neoforged:neoforge in 1.20.2",
+            remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+        )]
+        ("net.neoforged", "forge") => (LoaderKind::NeoForge, build, neoforge_game(build)),
         _ => return None,
     };
     (!build.is_empty()).then(|| {

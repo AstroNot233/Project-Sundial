@@ -220,9 +220,7 @@ fn processor_classpath(
     for coordinate in &processor.classpath {
         entries.push(files.library(coordinate)?);
     }
-    if !entries.iter().any(|entry| entry == tool) {
-        entries.push(tool.to_path_buf());
-    }
+    append_missing_tool_jar(&mut entries, tool);
 
     let separator = classpath::separator(&target.os).to_string();
     Ok(entries
@@ -230,6 +228,16 @@ fn processor_classpath(
         .map(|entry| entry.as_os_str())
         .collect::<Vec<_>>()
         .join(std::ffi::OsStr::new(&separator)))
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Append processor tool JAR when omitted from older Forge installer processor classpaths",
+    remove_when = "All supported Forge installer profiles include the tool JAR in processor classpath"
+)]
+fn append_missing_tool_jar(entries: &mut Vec<PathBuf>, tool: &Path) {
+    if !entries.iter().any(|entry| entry == tool) {
+        entries.push(tool.to_path_buf());
+    }
 }
 
 /// The entry point a tool's manifest declares.

@@ -26,6 +26,10 @@ const LAUNCHER_NAME: &str = "Axolotl Launcher";
 
 /// The launcher version the game is told about.
 const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.17 manifests omit javaVersion and pre-1.13 manifests with flat minecraftArguments expect Java 8",
+    remove_when = "Minecraft versions prior to 1.17 (manifests without javaVersion) are dropped"
+)]
 const LEGACY_JAVA: u32 = 8;
 
 /// Everything a launch needs from its caller.
@@ -314,12 +318,21 @@ fn java_executable(
             .executable_for(required, JavaMode::Windowed)
             .ok_or(FlowError::NoMatchingJava { required });
     }
-    if version.minecraft_arguments.is_some()
-        && let Some(legacy) = java.executable_for(LEGACY_JAVA, JavaMode::Windowed)
-    {
+    if let Some(legacy) = legacy_java_runtime(java, version) {
         return Ok(legacy);
     }
     java.executable(JavaMode::Windowed).ok_or(FlowError::NoJava)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.17 manifests omit javaVersion and pre-1.13 manifests with flat minecraftArguments expect Java 8",
+    remove_when = "Minecraft versions prior to 1.17 (manifests without javaVersion) are dropped"
+)]
+fn legacy_java_runtime(java: &impl Java, version: &Version) -> Option<PathBuf> {
+    version
+        .minecraft_arguments
+        .as_ref()
+        .and_then(|_| java.executable_for(LEGACY_JAVA, JavaMode::Windowed))
 }
 
 /// The shared directory for this version's unpacked natives.

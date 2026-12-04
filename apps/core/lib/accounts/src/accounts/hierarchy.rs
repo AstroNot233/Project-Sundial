@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use axlauncher_attributes::compat;
 use axlauncher_worker::accounts::LauncherAccount as LauncherSummary;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -22,6 +23,10 @@ pub(super) struct DeviceRootUser {
 }
 
 impl DeviceRootUser {
+    #[compat(
+        reason = "Construct device-user account hierarchy from flat schema 1..=3 accounts.json",
+        remove_when = "accounts.json SCHEMA_VERSION is bumped to 5"
+    )]
     pub(super) fn from_flat(
         accounts: Vec<McAccount>,
         selected: Option<AccountId>,
@@ -214,6 +219,10 @@ impl LauncherAccount {
         }
     }
 
+    #[compat(
+        reason = "Construct default launcher account from flat schema 1..=3 accounts.json",
+        remove_when = "accounts.json SCHEMA_VERSION is bumped to 5"
+    )]
     fn from_flat(accounts: Vec<McAccount>, selected: Option<AccountId>) -> Self {
         Self {
             selected: selected.filter(|id| accounts.iter().any(|account| account.id == *id)),

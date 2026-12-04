@@ -194,6 +194,7 @@ queueing and transfer.
 | `axlauncher_platform_windows` | [Windows](../../platforms/windows/src/main.rs) | Windows executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
 | `axlauncher_platform_linux` | [Linux](../../platforms/linux/src/main.rs) | Linux executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
 | `axlauncher_platform_macos` | [macOS](../../platforms/macos/src/main.rs) | macOS executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_attributes` | [attributes](../../shared/attributes/src/lib.rs) | Zero-dependency compile-time `#[compat]` and `#[compat_scope]` proc-macro markers for tracked compatibility branches. |
 | `axlauncher_policy_tests` | [tests](../../tests/tests) | Repository policies, architecture checks and cross-crate SPI contract tests. |
 
 ### Project description images
@@ -226,6 +227,7 @@ queueing and transfer.
    be used directly. Keep one implementation of each parser, integrity check
    or atomic write operation in its owning crate.
 3. Core systems normally depend only on domain and the SPI crates they use.
+   Any crate that owns a compatibility branch may depend on `axlauncher_attributes` for compile-time marker macros; `axlauncher_attributes` itself has no dependencies.
    Launcher SPI uses domain and network SPI; download SPI uses network SPI.
    Instance content uses launcher SPI, download SPI and the content index, with Core supplying the desktop adapters.
    App-facing code accesses the contracts through `core`, without an edge to

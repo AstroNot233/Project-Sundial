@@ -30,6 +30,7 @@ export const MODULE_ROUTES: readonly ModuleRoute[] = [
   { prefix: "apps/core/", module: "domain" },
   { prefix: "apps/ui/", module: "ui" },
   { prefix: "apps/frontend/", module: "frontend" },
+  { prefix: "shared/attributes/", module: "repository" },
   { prefix: "shared/scheduler/", module: "scheduler" },
   { prefix: "shared/scheduler-backend/", module: "scheduler" },
   { prefix: "host/", module: "platforms" },

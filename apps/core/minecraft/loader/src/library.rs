@@ -7,6 +7,10 @@ use axlauncher_domain::maven;
 use axlauncher_spi::{LoaderError, LoaderKind};
 use serde_json::{Map, Value, json};
 
+#[axlauncher_attributes::compat(
+    reason = "Legacy Fabric profiles declare pre-1.19 natives with a Maven root URL instead of explicit downloads.classifiers",
+    remove_when = "Legacy Fabric support is dropped or upstream profiles emit explicit classifier downloads"
+)]
 pub(super) fn fill_native_classifiers(
     kind: LoaderKind,
     bytes: Vec<u8>,
@@ -28,6 +32,10 @@ pub(super) fn fill_native_classifiers(
     })
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Legacy Fabric profiles declare pre-1.19 natives with a Maven root URL instead of explicit downloads.classifiers",
+    remove_when = "Legacy Fabric support is dropped or upstream profiles emit explicit classifier downloads"
+)]
 fn fill_library(kind: LoaderKind, library: &mut Map<String, Value>) -> Result<(), LoaderError> {
     let (Some(name), Some(repository), Some(natives)) = (
         library.get("name").and_then(Value::as_str),
@@ -47,6 +55,10 @@ fn fill_library(kind: LoaderKind, library: &mut Map<String, Value>) -> Result<()
     Ok(())
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Legacy Fabric and Forge v1 inline profiles declare pre-1.19 natives with ${arch} classifier maps instead of downloads.classifiers",
+    remove_when = "Legacy Fabric and Forge v1 inline installer support are dropped"
+)]
 pub(super) fn native_downloads(
     kind: LoaderKind,
     name: &str,

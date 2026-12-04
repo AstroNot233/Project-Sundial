@@ -2,11 +2,20 @@ use crate::java::is_number;
 
 use super::BuildDetails;
 
+#[axlauncher_attributes::compat(
+    reason = "Historical 4-component Forge builds (such as 1.7.10 and 1.8.9) repeat -<mc_version> at the end of the Maven version",
+    remove_when = "Forge versions with 4-component build numbers and trailing game suffixes are dropped"
+)]
 const HISTORICAL_BUILD_COMPONENTS: usize = 4;
 
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug)]
 pub(super) struct Target {
     prefix: String,
+    #[compat(
+        reason = "Historical 4-component Forge builds repeat -<mc_version> at the end of the Maven version",
+        remove_when = "Forge versions with 4-component build numbers and trailing game suffixes are dropped"
+    )]
     repeated_game: String,
 }
 
@@ -29,6 +38,10 @@ impl Target {
         Some((primary, alternate))
     }
 
+    #[axlauncher_attributes::compat(
+        reason = "Historical 4-component Forge builds publish installers with or without a trailing -<mc_version> suffix",
+        remove_when = "Forge versions with 4-component build numbers and trailing game suffixes are dropped"
+    )]
     fn alternate(&self, coordinate: &str, build: &str) -> Option<String> {
         let mut parts = build.split('.');
         if parts.clone().count() != HISTORICAL_BUILD_COMPONENTS || !parts.all(is_number) {

@@ -247,12 +247,24 @@ pub(super) fn newest(
 
 /// The primary file, or the only file when the provider leaves it unmarked.
 pub fn primary_file(version: &Version) -> Option<&axlauncher_spi::modrinth::VersionFile> {
-    version.files.iter().find(|file| file.primary).or_else(|| {
-        let [file] = version.files.as_slice() else {
-            return None;
-        };
-        Some(file)
-    })
+    version
+        .files
+        .iter()
+        .find(|file| file.primary)
+        .or_else(|| sole_unmarked_file(&version.files))
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Select the sole file when older Modrinth versions leave primary set to false",
+    remove_when = "Modrinth guarantees a primary file flag on all published versions"
+)]
+fn sole_unmarked_file(
+    files: &[axlauncher_spi::modrinth::VersionFile],
+) -> Option<&axlauncher_spi::modrinth::VersionFile> {
+    let [file] = files else {
+        return None;
+    };
+    Some(file)
 }
 
 pub(crate) fn version(version: Version) -> Result<VersionRecord, CatalogError> {

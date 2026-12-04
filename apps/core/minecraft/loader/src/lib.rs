@@ -239,11 +239,7 @@ impl<N: Network> ModLoader for LoaderApi<N> {
             .await?;
 
         let (version_id, document) = if self.kind == LoaderKind::LegacyFabric {
-            // The upstream id uses the same prefix as regular Fabric.
-            (
-                format!("legacy-{}", head.id),
-                library::fill_native_classifiers(self.kind, bytes)?,
-            )
+            finalize_legacy_fabric_profile(self.kind, &head.id, bytes)?
         } else {
             (format!("{}-{chosen}", request.game_version), bytes)
         };
@@ -281,6 +277,21 @@ fn is_empty_listing(body: &[u8]) -> bool {
         return false;
     };
     value.as_array().is_some_and(|entries| entries.is_empty())
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Legacy Fabric profiles reuse Fabric's fabric-loader-* version ID prefix and omit downloads.classifiers on legacy natives entries",
+    remove_when = "Legacy Fabric support is dropped or upstream profiles emit distinct IDs and explicit classifier downloads"
+)]
+fn finalize_legacy_fabric_profile(
+    kind: LoaderKind,
+    head_id: &str,
+    bytes: Vec<u8>,
+) -> Result<(String, Vec<u8>), LoaderError> {
+    Ok((
+        format!("legacy-{head_id}"),
+        library::fill_native_classifiers(kind, bytes)?,
+    ))
 }
 
 #[cfg(test)]

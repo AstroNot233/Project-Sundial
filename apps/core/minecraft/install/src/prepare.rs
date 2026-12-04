@@ -85,9 +85,20 @@ pub fn parse_local_index(
     bytes: &[u8],
 ) -> Result<AssetIndexDocument, PrepareError> {
     if matches!(game_root.layout(), GameLayout::Minecraft { .. }) {
-        return AssetIndexDocument::parse(bytes).map_err(|error| index_error(index, error));
+        return parse_unverified_minecraft_index(index, bytes);
     }
     parse_index(index, bytes)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "External .minecraft modpacks and launchers can replace a shared asset index in place without updating assetIndex.sha1",
+    remove_when = "Unverified asset index overrides in shared .minecraft roots are dropped"
+)]
+fn parse_unverified_minecraft_index(
+    index: &AssetIndex,
+    bytes: &[u8],
+) -> Result<AssetIndexDocument, PrepareError> {
+    AssetIndexDocument::parse(bytes).map_err(|error| index_error(index, error))
 }
 
 pub fn index_error(index: &AssetIndex, reason: impl ToString) -> PrepareError {
@@ -169,9 +180,22 @@ pub fn check_local_files(
             file.path.display()
         ));
     }
+    check_flat_asset_copies(game_root, game_directory, version, &index)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.7.3 versions fail at runtime if flat virtual or resources asset copies are missing",
+    remove_when = "Minecraft versions prior to 1.7.3 are dropped"
+)]
+fn check_flat_asset_copies(
+    game_root: &GameDir,
+    game_directory: &Path,
+    version: &Version,
+    index: &AssetIndexDocument,
+) -> Result<(), String> {
     if let Some(asset_index) = &version.asset_index
         && let Some((path, _)) =
-            assets::missing_flat_copies(game_root, game_directory, &asset_index.id, &index).next()
+            assets::missing_flat_copies(game_root, game_directory, &asset_index.id, index).next()
     {
         return Err(format!(
             "A required game asset is missing or incomplete: {}",

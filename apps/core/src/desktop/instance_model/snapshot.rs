@@ -139,7 +139,14 @@ fn version_stamp(tree: &GameDir, folder: Option<&str>) -> io::Result<Option<File
     if stamp.is_some() {
         return Ok(stamp);
     }
-    // Renamed instances can still use a different JSON file in the same directory.
+    renamed_folder_version_stamp(tree, folder)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Stat non-canonical version JSON in foreign .minecraft folders renamed by external launchers",
+    remove_when = "Foreign .minecraft version folders with mismatched JSON filenames are dropped"
+)]
+fn renamed_folder_version_stamp(tree: &GameDir, folder: &str) -> io::Result<Option<FileStamp>> {
     match version::document_path(tree, folder) {
         Ok(path) => FileStamp::read(&path),
         Err(VersionError::Read { source, .. })

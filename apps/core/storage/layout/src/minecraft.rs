@@ -40,6 +40,14 @@ pub(super) fn native_directory(
     if is_ascii(&directory) {
         return Ok(directory);
     }
+    ascii_fallback_native_directory(folder, fallback)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Redirect non-ASCII natives paths to an ASCII cache directory for legacy LWJGL JNI compatibility",
+    remove_when = "Minecraft versions with non-ASCII java.library.path JNI bugs are dropped"
+)]
+fn ascii_fallback_native_directory(folder: &Path, fallback: &Path) -> io::Result<PathBuf> {
     if is_ascii(fallback) {
         let absolute = std::path::absolute(folder)?;
         return Ok(fallback.join(path_digest(&absolute)));

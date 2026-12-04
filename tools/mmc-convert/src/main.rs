@@ -5,6 +5,10 @@
 
 mod artifact;
 mod base;
+#[axlauncher_attributes::compat(
+    reason = "Legacy MultiMC exports patch pre-loader Minecraft JARs directly via jarMods and mainJar overlays",
+    remove_when = "Legacy jarMods and mainJar support in mmc-convert is dropped"
+)]
 mod jars;
 mod patches;
 

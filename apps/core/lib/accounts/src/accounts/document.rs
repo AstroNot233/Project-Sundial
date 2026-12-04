@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, fs, io, path::PathBuf};
 
+use axlauncher_attributes::{compat, compat_scope};
 use axlauncher_storage::{DataDir, DataPath, Document, write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -25,8 +26,13 @@ impl AccountFile {
         Document::Accounts.path(self.data.path(DataPath::Root))
     }
 
+    #[compat_scope]
     pub(super) fn credential_key(&self, reference: CredentialRef) -> String {
         match reference {
+            #[compat(
+                reason = "Format legacy unscoped UUID keyring entry names",
+                remove_when = "CredentialRef::Legacy is removed in accounts.json schema 5"
+            )]
             CredentialRef::Legacy(uuid) => uuid.to_string(),
             CredentialRef::Scoped { key } => format!("{}:{key}", self.principal),
         }
@@ -144,12 +150,17 @@ impl Default for FileData {
 }
 
 impl FileData {
+    #[compat_scope]
     fn decode(bytes: &[u8], principal: &str) -> Result<(Self, bool), AccountError> {
         let schema: Schema = serde_json::from_slice(bytes).map_err(|_| AccountError::Decode)?;
         match schema.schema_version {
             SCHEMA_VERSION => serde_json::from_slice(bytes)
                 .map(|file| (file, false))
                 .map_err(|_| AccountError::Decode),
+            #[compat(
+                reason = "Migrate flat accounts.json schemas 1..=3 into schema 4 device-user hierarchy",
+                remove_when = "accounts.json SCHEMA_VERSION is bumped to 5"
+            )]
             1..SCHEMA_VERSION => {
                 let old: FlatAccounts =
                     serde_json::from_slice(bytes).map_err(|_| AccountError::Decode)?;
@@ -160,6 +171,10 @@ impl FileData {
     }
 }
 
+#[compat(
+    reason = "Decode flat accounts.json schemas 1..=3 during migration to schema 4",
+    remove_when = "accounts.json SCHEMA_VERSION is bumped to 5"
+)]
 #[derive(Deserialize)]
 struct FlatAccounts {
     #[serde(rename = "schema_version")]
@@ -172,6 +187,10 @@ struct FlatAccounts {
     extra: Map<String, Value>,
 }
 
+#[compat(
+    reason = "Convert flat accounts.json schemas 1..=3 into schema 4 device-user roots",
+    remove_when = "accounts.json SCHEMA_VERSION is bumped to 5"
+)]
 impl FlatAccounts {
     fn migrate(self, principal: &str) -> FileData {
         let mut file = FileData {

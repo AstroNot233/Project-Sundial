@@ -160,6 +160,10 @@ fn largest_first(assets: &mut [MissingFile]) {
     assets.sort_by_key(|asset| std::cmp::Reverse(asset.size));
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Materialize flat virtual and resources asset trees for pre-1.7.3 Minecraft asset indexes",
+    remove_when = "Minecraft versions prior to 1.7.3 are dropped"
+)]
 fn materialise_flat(
     game: &GameDir,
     directory: &Path,
