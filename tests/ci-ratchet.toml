@@ -5,7 +5,7 @@
 # Never edit a number by hand without the matching code change.
 schema_version = 1
 counter_version = 13
-measured_at = "bff994b57c23cfd87b2c23f73d9b7a0a4b2e3aef"
+measured_at = "2a27870ca6d247b29dbb4fa2592c69bfbc80a21f"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
@@ -34,7 +34,7 @@ ignored_tests = 24
 todo_markers = 0
 files_at_or_above_400 = 61
 files_at_or_above_450 = 35
-files_at_or_above_480 = 20
+files_at_or_above_480 = 19
 files_over_500 = 0
 duplicate_crate_names = 114
 duplicate_extra_versions = 151

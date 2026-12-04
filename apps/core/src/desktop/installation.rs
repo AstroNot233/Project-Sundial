@@ -4,10 +4,11 @@
 //! Desktop orchestration for vanilla and mod-loader installations.
 
 use std::path::Path;
+use std::time::Instant;
 
 use axlauncher_event::{EventId, EventMetadata, EventScope, Reservation, ReserveError};
 use axlauncher_install::prepare::Progress;
-use axlauncher_observability::operation_span;
+use axlauncher_observability::{Metrics, metric, operation_span};
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
 use axlauncher_storage::DataDir;
@@ -201,11 +202,34 @@ pub(super) fn prepare_shared(
         cause.trace.span_id,
         cause.trace.parent_span_id,
     );
-    run_worker(data, target, options, trace, cancellation, |update| {
-        if let worker::Update::Progress(progress) = update {
-            report(progress);
-        }
-    })
+    let _span = operation_span("install", trace).entered();
+    let started = Instant::now();
+    let metrics = Metrics::global();
+    metrics.counter(metric::INSTALL_STARTED).inc();
+    let result = run_worker(
+        data,
+        target,
+        options,
+        trace,
+        cancellation.clone(),
+        |update| {
+            if let worker::Update::Progress(progress) = update {
+                report(progress);
+            }
+        },
+    );
+    let completed = if result.is_ok() {
+        metric::INSTALL_READY
+    } else if cancellation.is_pending() {
+        metric::INSTALL_FAILED
+    } else {
+        metric::INSTALL_CANCELLED
+    };
+    metrics.counter(completed).inc();
+    metrics
+        .histogram(metric::INSTALL_DURATION)
+        .observe(started.elapsed());
+    result
 }
 
 fn run_worker(

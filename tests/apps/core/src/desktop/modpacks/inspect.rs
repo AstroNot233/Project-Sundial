@@ -1,11 +1,46 @@
 use axlauncher_network_spi::{FetchError, Network};
 use axlauncher_spi::{LoaderKind, LoaderRequest, LoaderResolution, ModLoader};
 
-use super::{Fixture, VERSION, block_on, game_ready, zip};
+use super::{Fixture, VERSION, block_on, discover, game_ready, zip};
 
 const MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
 const COORDINATE: &str = "1.20.1-47.1.5";
 const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+
+#[test]
+fn inspection_is_a_read_only_reply_on_the_command_scheduler() {
+    let fixture = Fixture::new(game_ready);
+    let pack = fixture.pack();
+    assert_eq!(pack.name(), "Fixture");
+    assert_eq!(pack.source_label(), "Modrinth");
+    assert_eq!(pack.minecraft_version(), VERSION);
+    assert_eq!(pack.bundled_count(), 1);
+    assert_eq!(pack.required_count(), 0);
+    assert!(!pack.has_restricted_downloads());
+    assert!(discover(fixture.profiles()).instances.is_empty());
+    let error = block_on(
+        fixture
+            .client
+            .inspect(fixture.root.path().join("missing.zip")),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(
+        !error.contains("deadline") && !error.contains("scheduler"),
+        "{error}"
+    );
+    fixture.events.close_commands();
+    let error = block_on(
+        fixture
+            .client
+            .inspect(fixture.root.path().join("fixture.mrpack")),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert_eq!(error, "the scheduler is closed");
+}
 
 struct PublishedBuild;
 

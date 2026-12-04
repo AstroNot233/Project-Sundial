@@ -181,6 +181,8 @@ fn modpack_queries_and_installs_enter_through_the_facade() {
     });
     let facade = include_str!("../../apps/core/src/desktop/modpacks/facade.rs");
     assert!(facade.contains(".query(") && facade.contains(".submit_cancellable("));
+    let java = include_str!("../../apps/frontend/src/panel/java/install_events.rs");
+    assert!(java.contains("ModpackInstallTerminal") && java.contains("self.refresh(cx)"));
     for owner in ["command.rs", "install.rs", "acquisition.rs"] {
         let source =
             fs::read_to_string(root.join("apps/core/src/desktop/modpacks").join(owner)).unwrap();

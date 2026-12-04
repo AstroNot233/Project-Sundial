@@ -86,8 +86,14 @@ impl PendingInstall {
             game,
             version,
         } = self;
-        let report_pack = |state| progress.update(|sample| sample.pack = state);
-        let files = pack.prepare(local, options.concurrency(), &cancellation, &report_pack);
+        let pack_progress = progress.clone();
+        let report_pack = move |state| pack_progress.update(|sample| sample.pack = state);
+        let files = pack.prepare(
+            local,
+            options.concurrency(),
+            cancellation,
+            report_pack.clone(),
+        );
         let game_version = resolve_game(
             version,
             data.clone(),
@@ -99,14 +105,7 @@ impl PendingInstall {
         );
         let (files, game_version) = tokio::join!(files, game_version);
         let (pack, pack_error) = files?;
-        let (version, game_error) = match game_version {
-            Ok(version) => (Some(version), None),
-            Err(error) => (None, Some(format!("Could not prepare Minecraft. {error}"))),
-        };
-        let error = match (pack_error, game_error) {
-            (Some(files), Some(game)) => Some(format!("{files}\n{game}")),
-            (files, game) => files.or(game),
-        };
+        let (version, error) = preparation_result(game_version, pack_error);
         if error.is_none() && version.is_some() && pack.is_ready() {
             report_pack(ModpackPackState::Publishing);
         }
@@ -120,6 +119,20 @@ impl PendingInstall {
             folder,
             error,
         })
+    }
+}
+
+fn preparation_result(
+    game: Result<String, String>,
+    pack_error: Option<String>,
+) -> (Option<String>, Option<String>) {
+    match (game, pack_error) {
+        (Ok(version), files) => (Some(version), files),
+        (Err(game), Some(files)) => (
+            None,
+            Some(format!("{files}\nCould not prepare Minecraft. {game}")),
+        ),
+        (Err(game), None) => (None, Some(format!("Could not prepare Minecraft. {game}"))),
     }
 }
 

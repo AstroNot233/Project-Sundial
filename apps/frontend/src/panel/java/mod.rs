@@ -8,9 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::desktop::installation::InstallTerminal;
 use axlauncher_core::desktop::java::JavaCatalog;
-use axlauncher_core::event::{EventEnvelope, EventScope};
+use axlauncher_core::event::EventScope;
 use axlauncher_core::launch::JavaRuntime;
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
@@ -25,6 +24,7 @@ use crate::i18n::tr;
 use crate::event_subscriptions::PanelSubscriptions;
 use crate::file_picker::choose_file;
 
+mod install_events;
 mod instance;
 pub(super) mod memory;
 mod operation;
@@ -73,24 +73,6 @@ impl JavaPanel {
             refresh_queued: false,
             subscriptions: PanelSubscriptions::new(EventScope::System),
         }
-    }
-
-    fn watch_installs(&mut self, cx: &mut Context<'_, Self>) {
-        let events = self.events.clone();
-        self.subscriptions.subscribe_latest(
-            &events,
-            "java-install-terminal",
-            Self::install_finished,
-            cx,
-        );
-    }
-
-    fn install_finished(
-        &mut self,
-        _event: &EventEnvelope<InstallTerminal>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.refresh(cx);
     }
 
     pub(super) fn reload(&mut self, paths: Option<DataDir>, cx: &mut Context<'_, Self>) {

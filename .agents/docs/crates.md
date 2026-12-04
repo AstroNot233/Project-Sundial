@@ -392,9 +392,10 @@ queue records telemetry overload rejections. Admitted events keep their IDs
 across handler attempts. An attempt that ends without reporting an outcome
 publishes one failed terminal instead of losing the result.
 
-Each modpack attempt reserves one reliable terminal in its installation scope
-before admission. The pipeline projects the latest progress and resolves the
-private reply after terminal delivery. The finalizer promotes a complete pack
+Each modpack attempt reserves one reliable terminal in the system scope
+before admission. The pipeline projects the latest progress in the attempt's
+installation scope and resolves the private reply after terminal delivery.
+The finalizer promotes a complete pack
 under the profile root's commit order and publishes the versioned instance
 creation there. A suspended attempt holds its private staged files in Core.
 The reply carries the manual prompts and an opaque, single-use resume token.

@@ -11,18 +11,21 @@ use std::path::{Path, PathBuf};
 use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_modpack::{Download, InstallPlan};
 use axlauncher_network::verify_reader;
-use axlauncher_scheduler_backend::Cancellation;
-use axlauncher_state::profile::{Game, Profile, ProfileFolderName, StagedProfile};
+use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
+use axlauncher_state::profile::{Game, Profile, ProfileFolderName};
 use axlauncher_storage::{AtomicFile, DataDir, DataPath, open_for_read};
 use futures::{StreamExt, stream};
 
 use super::{ManualFilePrompt, ModpackPackState, blocking};
 use crate::desktop::{downloads, instances::DesktopInstances};
 
+mod staging;
+use staging::Staging;
+
 pub(super) struct StagedPack {
     plan: InstallPlan,
     downloads: downloads::Downloads,
-    staging: StagedProfile,
+    staging: Staging,
     remaining: Vec<usize>,
     manual: Vec<ManualFilePrompt>,
     ready: bool,
@@ -35,7 +38,7 @@ impl StagedPack {
         Ok(Self {
             plan,
             downloads,
-            staging: StagedProfile::new(data.path(DataPath::Profiles))
+            staging: Staging::new(data.path(DataPath::Profiles))
                 .map_err(|error| error.to_string())?,
             remaining,
             manual: Vec::new(),
@@ -55,35 +58,39 @@ impl StagedPack {
         mut self,
         local: BTreeMap<String, PathBuf>,
         concurrency: usize,
-        cancellation: &Cancellation,
-        report: &(impl Fn(ModpackPackState) + Sync),
-    ) -> Result<(Self, Option<String>), axlauncher_scheduler_backend::SchedulerError> {
-        self = self.supply(local, report).await?;
+        cancellation: Cancellation,
+        report: impl Fn(ModpackPackState) + Clone + Send + Sync + 'static,
+    ) -> Result<(Self, Option<String>), SchedulerError> {
+        self = self.supply(local, &report).await?;
         if cancellation.is_cancelled() {
-            return Err(axlauncher_scheduler_backend::SchedulerError::Cancelled);
+            return Err(SchedulerError::Cancelled);
         }
-        if let Err(error) = self
-            .acquire_downloads(concurrency, cancellation, report)
-            .await
-        {
+        let (pack, error) = if self.remaining.is_empty() {
+            (self, None)
+        } else {
+            let signal = cancellation.clone();
+            let report = report.clone();
+            self.acquire_downloads(concurrency, signal, report).await?
+        };
+        if cancellation.is_cancelled() {
+            return Err(SchedulerError::Cancelled);
+        }
+        if error.is_some() {
             report(ModpackPackState::Failed);
-            return Ok((self, Some(error)));
+            return Ok((pack, error));
         }
-        if cancellation.is_cancelled() {
-            return Err(axlauncher_scheduler_backend::SchedulerError::Cancelled);
-        }
-        if !self.manual.is_empty() {
+        if !pack.manual.is_empty() {
             report(ModpackPackState::ManualFiles);
-            return Ok((self, None));
+            return Ok((pack, None));
         }
-        self.prepare_bundled(report).await
+        pack.prepare_bundled(&report).await
     }
 
     async fn supply(
         mut self,
         local: BTreeMap<String, PathBuf>,
         report: &(impl Fn(ModpackPackState) + Sync),
-    ) -> Result<Self, axlauncher_scheduler_backend::SchedulerError> {
+    ) -> Result<Self, SchedulerError> {
         if self.manual.is_empty() {
             return Ok(self);
         }
@@ -101,23 +108,39 @@ impl StagedPack {
     }
 
     async fn acquire_downloads(
-        &mut self,
+        mut self,
         concurrency: usize,
-        cancellation: &Cancellation,
-        report: &(impl Fn(ModpackPackState) + Sync),
-    ) -> Result<(), String> {
-        if self.remaining.is_empty() {
-            return Ok(());
+        cancellation: Cancellation,
+        report: impl Fn(ModpackPackState) + Send + 'static,
+    ) -> Result<(Self, Option<String>), SchedulerError> {
+        let transfers = TransferScope(Cancellation::default());
+        let signal = transfers.0.clone();
+        let run = move || {
+            let downloads = self.downloads.clone();
+            let _lease = downloads.hold();
+            let transfers =
+                download_remaining(&mut self, &downloads, concurrency, &signal, &report);
+            let error = crate::desktop::on_worker(transfers)
+                .map_err(|error| error.to_string())
+                .and_then(|result| result)
+                .err();
+            (self, error)
+        };
+        let work = blocking(run);
+        tokio::pin!(work);
+        tokio::select! {
+            result = &mut work => result,
+            () = cancellation.cancelled() => {
+                transfers.0.cancel();
+                work.await
+            }
         }
-        let downloads = self.downloads.clone();
-        let _lease = downloads.hold();
-        download_remaining(self, &downloads, concurrency, cancellation, report).await
     }
 
     async fn prepare_bundled(
         mut self,
         report: &(impl Fn(ModpackPackState) + Sync),
-    ) -> Result<(Self, Option<String>), axlauncher_scheduler_backend::SchedulerError> {
+    ) -> Result<(Self, Option<String>), SchedulerError> {
         if self.ready {
             report(ModpackPackState::Ready);
             return Ok((self, None));
@@ -166,9 +189,18 @@ impl StagedPack {
         cause: &axlauncher_event::EventMetadata,
     ) -> Result<PathBuf, String> {
         let profile = Profile::new(self.plan.name(), Some(game.clone()));
+        let stage = self.staging.profile()?;
         instances
-            .publish_staged(&self.staging, profile, version, folder, Some(cause))
+            .publish_staged(stage, profile, version, folder, Some(cause))
             .map_err(|error| error.to_string())
+    }
+}
+
+struct TransferScope(Cancellation);
+
+impl Drop for TransferScope {
+    fn drop(&mut self) {
+        self.0.cancel();
     }
 }
 

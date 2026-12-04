@@ -23,7 +23,7 @@ pub type ModpackInspectReply = Reply<ModpackInspectView, ModpackInspectError>;
 pub type ModpackInstallReply = Reply<ModpackInstallResult, ModpackInstallError>;
 
 const INSTALL_HANDLER: CallbackOptions =
-    CallbackOptions::new("modpack-install", 0, Duration::from_secs(60 * 60));
+    CallbackOptions::new("modpack-install", 0, Duration::from_hours(24));
 const INSPECT_QUERY: CallbackOptions =
     CallbackOptions::new("modpack-inspect", 0, Duration::from_secs(30));
 

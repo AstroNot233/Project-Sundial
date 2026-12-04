@@ -97,7 +97,7 @@ impl Fixture {
     fn attempt(&self, request: ModpackRequest) -> ModpackInstallResult {
         let mut cancel = ModpackCancellation::default();
         let (_subscription, terminals) =
-            observe::<ModpackInstallTerminal>(&self.events, cancel.scope());
+            observe::<ModpackInstallTerminal>(&self.events, EventScope::System);
         let result = block_on(self.client.submit(request, &mut cancel)).unwrap();
         let terminal = terminals.try_recv().unwrap();
         assert_eq!(terminal.payload().outcome(), result.outcome());
@@ -201,36 +201,6 @@ impl PostHook<InstanceCommitted> for ProfileHook {
 }
 
 #[test]
-fn inspection_is_a_read_only_reply_on_the_command_scheduler() {
-    let fixture = Fixture::new(game_ready);
-    let pack = fixture.pack();
-    assert_eq!(pack.name(), "Fixture");
-    assert_eq!(pack.source_label(), "Modrinth");
-    assert_eq!(pack.minecraft_version(), VERSION);
-    assert_eq!(pack.bundled_count(), 1);
-    assert_eq!(pack.required_count(), 0);
-    assert!(!pack.has_restricted_downloads());
-    assert!(discover(fixture.profiles()).instances.is_empty());
-    assert!(
-        block_on(
-            fixture
-                .client
-                .inspect(fixture.root.path().join("missing.zip"))
-        )
-        .is_err()
-    );
-    fixture.events.close_commands();
-    assert!(
-        block_on(
-            fixture
-                .client
-                .inspect(fixture.root.path().join("fixture.mrpack"))
-        )
-        .is_err()
-    );
-}
-
-#[test]
 fn successful_install_promotes_bundled_files_and_versions_the_correlated_profile_commit() {
     let fixture = Fixture::new(game_ready);
     let instances = DesktopInstances::new(fixture.data.clone(), &fixture.events);
@@ -247,7 +217,7 @@ fn successful_install_promotes_bundled_files_and_versions_the_correlated_profile
         .unwrap();
     let mut cancellation = ModpackCancellation::default();
     let (_terminal_subscription, terminals) =
-        observe::<ModpackInstallTerminal>(&fixture.events, cancellation.scope());
+        observe::<ModpackInstallTerminal>(&fixture.events, EventScope::System);
     let result = block_on(
         fixture
             .client
@@ -292,7 +262,7 @@ fn cancel_during_game_preparation_keeps_staging_private_and_settles_once() {
     let (_progress_subscription, progresses) =
         observe::<ModpackProgressEvent>(&fixture.events, cancellation.scope());
     let (_terminal_subscription, terminals) =
-        observe::<ModpackInstallTerminal>(&fixture.events, cancellation.scope());
+        observe::<ModpackInstallTerminal>(&fixture.events, EventScope::System);
     let reply = fixture
         .client
         .submit(fixture.request(BTreeSet::new()), &mut cancellation);
@@ -318,7 +288,14 @@ fn cancel_during_game_preparation_keeps_staging_private_and_settles_once() {
         &ModpackTerminalOutcome::Cancelled
     );
     assert!(terminals.try_recv().is_err());
-    assert_eq!(fs::read_dir(fixture.profiles()).unwrap().count(), 0);
+    let deadline = std::time::Instant::now() + DEADLINE;
+    while fs::read_dir(fixture.profiles()).unwrap().count() != 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "cancelled staging was not cleaned up"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
@@ -326,7 +303,7 @@ fn an_already_cancelled_command_still_delivers_one_terminal() {
     let fixture = Fixture::new(game_ready);
     let mut cancellation = ModpackCancellation::default();
     let (_subscription, terminals) =
-        observe::<ModpackInstallTerminal>(&fixture.events, cancellation.scope());
+        observe::<ModpackInstallTerminal>(&fixture.events, EventScope::System);
     cancellation.cancel();
     let result = block_on(
         fixture
