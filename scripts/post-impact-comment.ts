@@ -1,144 +1,95 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Publishes the impact report on a pull request.
-//
-// The pull request workflow produces the analysis data. This script verifies
-// the live head and renders the comment from validated data. A hidden marker
-// lets later runs update the same bot comment.
-
 import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
-import { renderImpactArtifact } from "./impact-artifact.ts";
 import { REPORT_MARKER } from "./impact-report.ts";
 
 const MAX_COMMENT_LENGTH = 60_000;
-const MAX_ARTIFACT_BYTES = 8_388_608;
+const COMMIT_SHA = /^[a-f0-9]{40}$/;
+
+type GitHub = (args: readonly string[], input?: string) => string;
+
+interface PullRequestTarget {
+  readonly repository: string;
+  readonly pullRequest: number;
+  readonly headSha: string;
+  readonly baseSha: string;
+}
 
 function required(name: string): string {
   const value = process.env[name];
-  if (value === undefined || value.length === 0) {
+  if (!value) {
     throw new Error(`${name} is not set`);
   }
   return value;
 }
 
-/// Picks the existing marker comment, if any, so reruns update it.
-function existingCommentId(
-  gh: (args: readonly string[]) => string,
-  repository: string,
-  pullRequest: number,
-): string | undefined {
+/// Links to the full artifact when the report is too long for a comment.
+export function impactComment(markdown: string, runUrl: string, headSha: string): string {
+  const link = `[Full impact report for commit \`${headSha}\`](${runUrl}#artifacts)`;
+  const body = `${markdown.trimEnd()}\n\n${link}`;
+  return body.length <= MAX_COMMENT_LENGTH ? body :
+    `${REPORT_MARKER}\n## Impact analysis\n\nThe report exceeds the comment size limit.\n\n${link}`;
+}
+
+function existingCommentId(gh: GitHub, target: PullRequestTarget): string | undefined {
   const output = gh([
-    "api",
-    `repos/${repository}/issues/${String(pullRequest)}/comments`,
-    "--paginate",
-    "--jq",
+    "api", `repos/${target.repository}/issues/${String(target.pullRequest)}/comments`, "--paginate", "--jq",
     `.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(${JSON.stringify(REPORT_MARKER)}))) | .id`,
   ]);
-  const id = output.split("\n").find((line) => line.trim().length > 0);
-  return id?.trim();
+  return output.split("\n").map((line) => line.trim()).find(Boolean);
 }
 
-function publish(
-  target: { repository: string; pullRequest: number; headSha: string },
-  body: string,
-  token: string,
-): void {
-  if (body.length > MAX_COMMENT_LENGTH) {
-    throw new Error(
-      `impact comment is ${String(body.length)} characters; limit is ${String(MAX_COMMENT_LENGTH)}`,
-    );
-  }
-  const environment = { ...process.env, GH_TOKEN: token };
-  const ghWithToken = (args: readonly string[], body?: string): string =>
-    execFileSync("gh", args, {
-      encoding: "utf8",
-      input: body,
-      windowsHide: true,
-      env: environment,
-    });
-  const { repository, pullRequest, headSha } = target;
-  const commentId = existingCommentId(ghWithToken, repository, pullRequest);
-  if (liveHead(repository, pullRequest, token) !== headSha) {
-    console.log("The pull request is closed or its head has changed.");
+function current(gh: GitHub, target: PullRequestTarget): boolean {
+  const sha = gh([
+    "api", `repos/${target.repository}/pulls/${String(target.pullRequest)}`, "--jq",
+    'select(.state == "open") | [.head.sha, .base.sha] | join(" ")',
+  ]).trim();
+  return sha === `${target.headSha} ${target.baseSha}`;
+}
+
+/// Rechecks the commit after writing because GitHub cannot condition a comment
+/// update on the PR head. Jobs publishing to the same PR are serialized.
+export function publish(gh: GitHub, target: PullRequestTarget, body: string): void {
+  const commentId = existingCommentId(gh, target);
+  if (!current(gh, target)) {
+    console.log("Skipping impact publication because the pull request changed.");
     return;
   }
-  if (commentId === undefined) {
-    ghWithToken(
-      [
-        "api",
-        "--method",
-        "POST",
-        `repos/${repository}/issues/${String(pullRequest)}/comments`,
-        "--input",
-        "-",
-      ],
-      JSON.stringify({ body }),
-    );
-    return;
+
+  const repo = `repos/${target.repository}`;
+  const endpoint = commentId === undefined ? `${repo}/issues/${String(target.pullRequest)}/comments` :
+    `${repo}/issues/comments/${commentId}`;
+  const method = commentId === undefined ? "POST" : "PATCH";
+  const writtenId = gh(["api", "--method", method, endpoint, "--input", "-", "--jq", ".id"],
+    JSON.stringify({ body })).trim();
+  if (!current(gh, target)) {
+    gh(["api", "--method", "PATCH", `${repo}/issues/comments/${writtenId}`, "--input", "-"], JSON.stringify({
+      body: `${REPORT_MARKER}\n## Impact analysis\n\nThe pull request changed while this report was being published.`,
+    }));
   }
-  ghWithToken(
-    [
-      "api",
-      "--method",
-      "PATCH",
-      `repos/${repository}/issues/comments/${commentId}`,
-      "--input",
-      "-",
-    ],
-    JSON.stringify({ body }),
-  );
 }
 
-function liveHead(repository: string, pullRequest: number, token: string): string {
-  const output = execFileSync(
-    "gh",
-    [
-      "api",
-      `repos/${repository}/pulls/${String(pullRequest)}`,
-      "--jq",
-      'select(.state == "open") | .head.sha',
-    ],
-    {
-      encoding: "utf8",
-      windowsHide: true,
-      env: { ...process.env, GH_TOKEN: token },
-    },
-  );
-  return output.trim();
-}
-
-function readImpactData(path: string): unknown {
-  const file = lstatSync(path);
-  if (!file.isFile() || file.size > MAX_ARTIFACT_BYTES) {
-    throw new Error("The impact artifact must be a regular JSON file within the size limit");
-  }
-  return JSON.parse(readFileSync(path, "utf8")) as unknown;
-}
-
-function main(): number {
+function main(): void {
   const repository = required("GITHUB_REPOSITORY");
   const pullRequest = Number(required("PR_NUMBER"));
-  if (!Number.isSafeInteger(pullRequest) || pullRequest <= 0) {
-    throw new Error("PR_NUMBER is not a pull request number");
+  const headSha = required("EXPECTED_HEAD_SHA");
+  const baseSha = required("EXPECTED_BASE_SHA");
+  if (!Number.isSafeInteger(pullRequest) || pullRequest <= 0 || !COMMIT_SHA.test(headSha) || !COMMIT_SHA.test(baseSha)) {
+    throw new Error("Expected a pull request number and its base and head commit SHAs");
   }
-  const token = required("GH_TOKEN");
-  const target = { repository, pullRequest, headSha: required("EXPECTED_HEAD_SHA") };
-  const markdown = renderImpactArtifact(readImpactData(required("IMPACT_DATA")), target);
-  const runUrl = `https://github.com/${repository}/actions/runs/${required("ANALYSIS_RUN_ID")}`;
-  publish(
-    target,
-    `${markdown.trimEnd()}\n\nThe full report is attached to this run as the [\`pr-impact\` artifact](${runUrl}#artifacts).`,
-    token,
-  );
-  return 0;
+  required("GH_TOKEN");
+  const markdown = readFileSync(required("IMPACT_REPORT"), "utf8");
+  if (!markdown.startsWith(REPORT_MARKER)) {
+    throw new Error("The impact report is missing its comment marker");
+  }
+  const runUrl = `https://github.com/${repository}/actions/runs/${required("GITHUB_RUN_ID")}`;
+  const gh: GitHub = (args, input) => execFileSync("gh", args, { encoding: "utf8", input, windowsHide: true });
+  publish(gh, { repository, pullRequest, headSha, baseSha }, impactComment(markdown, runUrl, headSha));
 }
 
-try {
-  process.exit(main());
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
+if (import.meta.main) {
+  main();
 }

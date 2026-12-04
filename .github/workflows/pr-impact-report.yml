@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Analyze and publish PR report
+
+on:
+  workflow_call:
+    inputs:
+      number:
+        type: number
+        required: true
+      head:
+        type: string
+        required: true
+      base:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: Analyze impact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      report: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Check out trusted scripts and repository history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Materialize the pull request as source data
+        id: source
+        env:
+          PR_NUMBER: ${{ inputs.number }}
+          HEAD_SHA: ${{ inputs.head }}
+          BASE_SHA: ${{ inputs.base }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/pull/${PR_NUMBER}/head"
+          if [[ $(git rev-parse FETCH_HEAD) != "$HEAD_SHA" ]]; then
+            echo 'The pull request head changed before analysis.'
+            exit 0
+          fi
+          git fetch --no-tags origin "$BASE_SHA"
+          source_dir=$(mktemp -d "$RUNNER_TEMP/pr-source.XXXXXXXX")
+          export GIT_INDEX_FILE="$RUNNER_TEMP/pr-index"
+          git read-tree "$HEAD_SHA"
+          # Keep the Git configuration in the trusted checkout and write
+          # symlinks as plain files so the indexer cannot follow them.
+          git -c core.symlinks=false -c filter.lfs.process= -c filter.lfs.smudge= \
+            -c filter.lfs.required=false checkout-index --all --prefix="$source_dir/"
+          # Pick the index directory after materializing the PR snapshot.
+          graph_dir=$(mktemp -d "$source_dir/.codegraph-ci.XXXXXXXX")
+          echo "CODEGRAPH_DIR=${graph_dir##*/}" >> "$GITHUB_ENV"
+          echo "IMPACT_WORKTREE=$source_dir" >> "$GITHUB_ENV"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        if: steps.source.outputs.ready == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Install CodeGraph in an isolated home
+        if: steps.source.outputs.ready == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/codegraph"
+          npm install --prefix "$RUNNER_TEMP/codegraph" --no-save @colbymchenry/codegraph@1.6.4
+          echo "CODEGRAPH_COMMAND=$RUNNER_TEMP/codegraph/node_modules/.bin/codegraph" >> "$GITHUB_ENV"
+          echo 'CODEGRAPH_ARGS=[]' >> "$GITHUB_ENV"
+          echo 'CODEGRAPH_TELEMETRY=0' >> "$GITHUB_ENV"
+
+      - name: Build the code graph
+        if: steps.source.outputs.ready == 'true'
+        run: |
+          "$CODEGRAPH_COMMAND" init --yes "$IMPACT_WORKTREE"
+
+      - name: Analyze the pull request
+        if: steps.source.outputs.ready == 'true'
+        env:
+          PR_NUMBER: ${{ inputs.number }}
+          HEAD_SHA: ${{ inputs.head }}
+          BASE_SHA: ${{ inputs.base }}
+          IMPACT_OUTPUT: ${{ runner.temp }}/impact
+        run: node scripts/impact-pr.ts
+
+      - name: Upload the impact report
+        id: upload
+        if: steps.source.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-impact-${{ inputs.number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/impact
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish impact comment
+    needs: analyze
+    if: needs.analyze.outputs.report != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: pr-impact-publish-${{ inputs.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Download this workflow's impact report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.analyze.outputs.report }}
+          path: ${{ runner.temp }}/impact
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.number }}
+          EXPECTED_HEAD_SHA: ${{ inputs.head }}
+          EXPECTED_BASE_SHA: ${{ inputs.base }}
+          IMPACT_REPORT: ${{ runner.temp }}/impact/impact.md
+        run: node scripts/post-impact-comment.ts

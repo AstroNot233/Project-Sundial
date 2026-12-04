@@ -180,7 +180,6 @@ function writeOutputs(input: BuildReportInput): ReturnType<typeof buildReport> {
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "impact.json"), `${JSON.stringify(report, null, JSON_INDENT)}\n`);
   writeFileSync(join(directory, "impact.md"), `${renderComment(report)}\n`);
-  writeFileSync(join(directory, "impact-data.json"), `${JSON.stringify(input)}\n`);
   return report;
 }
 
@@ -234,8 +233,9 @@ function analyze(): number {
   const headSha = required("HEAD_SHA");
   const baseSha = required("BASE_SHA");
   const worktree = resolve(required("IMPACT_WORKTREE"));
-  const mergeBaseSha = mergeBase(baseSha, headSha, worktree);
-  const files = changedPaths(mergeBaseSha, headSha, worktree);
+  const gitRoot = process.cwd();
+  const mergeBaseSha = mergeBase(baseSha, headSha, gitRoot);
+  const files = changedPaths(mergeBaseSha, headSha, gitRoot);
   const context: AnalysisContext = {
     repository,
     pullRequest,

@@ -467,20 +467,20 @@ keep separate indexes; SQLite locking across a `/mnt` boundary is unreliable.
 Re-run `codegraph index` after upgrading CodeGraph, and `codegraph sync` if a
 query looks stale. Do not commit `.codegraph/` or `.codegraph-wsl/`.
 
-The [PR impact](.github/workflows/pr-impact-analysis.yml) workflow runs the same
-tool with read access. The [publisher](.github/workflows/pr-impact-publish.yml)
-on the default branch verifies the current PR head and posts an advisory
+The [PR impact](.github/workflows/pr-impact-analysis.yml) signal starts the
+[report workflow](.github/workflows/pr-impact-publish.yml) on the default branch.
+The workflow indexes the PR's snapshot with read access and posts an advisory
 comment listing changed code files, affected tests and touched import cycles.
-The comment never gates a pull request, and its affected-test list is broader
-than the tests that must actually run.
+The comment links to the full artifact and never gates a pull request. Its
+affected-test list is broader than the tests that must actually run.
 
 ## Issues and pull requests
 
 Issue forms (`.github/ISSUE_TEMPLATE/`) ask for the platform, the affected
 module and the version. `.github/workflows/triage.yml` turns those answers into
 `platform:`, `module:` and `version:` labels; pull requests get `module:` labels
-from the paths they touch and `version:` from the workspace version, plus
-`status: unreviewed` until a maintainer submits a review.
+from the paths they touch and `version:` from the target branch's workspace
+version. The status label follows active approvals and change requests.
 
 The label vocabulary lives in `scripts/sync-labels.ts`. Run it after changing
 it:

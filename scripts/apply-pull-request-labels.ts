@@ -15,6 +15,15 @@ import { ensureVersionLabel } from "./version-labels.ts";
 /// The repository the workflow runs in, e.g. `owner/name`.
 const REPOSITORY = process.env["GITHUB_REPOSITORY"];
 
+const REVIEWED = "status: reviewed";
+const UNREVIEWED = "status: unreviewed";
+
+interface PullRequestState {
+  readonly state: string;
+  readonly base: { readonly sha: string };
+  readonly labels: readonly { readonly name: string }[];
+}
+
 function changedPaths(number: string): string[] {
   const output = execFileSync(
     "gh",
@@ -24,47 +33,83 @@ function changedPaths(number: string): string[] {
   return output.split("\n").filter((line) => line.length > 0);
 }
 
-/// Reads the workspace version from the repository root manifest.
-function workspaceVersion(): string | undefined {
-  const output = execFileSync("git", ["show", "HEAD:Cargo.toml"], {
-    encoding: "utf8",
-  });
-  const match = /^\s*version\s*=\s*"([^"]+)"/m.exec(output);
-  return match?.[1];
+function reviews(number: string): string[] {
+  return execFileSync("gh", [
+    "api", `repos/${REPOSITORY ?? ""}/pulls/${number}/reviews`, "--paginate", "--jq", ".[].state",
+  ], { encoding: "utf8" }).split("\n");
 }
 
-function apply(number: string, labels: readonly string[]): void {
-  if (labels.length === 0) {
-    return;
-  }
+/// Reads the version from the workspace package section of the base manifest.
+export function workspaceVersion(manifest: string): string | undefined {
+  const section = manifest.split(/^[ \t]*\[/m).find((table) => /^workspace\.package\]/.test(table));
+  return /^\s*version\s*=\s*"([0-9][0-9A-Za-z.+-]*)"/m.exec(section ?? "")?.[1];
+}
+
+function baseManifest(base: string): string {
+  return execFileSync("gh", [
+    "api", "--method", "GET", `repos/${REPOSITORY ?? ""}/contents/Cargo.toml`, "-f", `ref=${base}`,
+    "-H", "Accept: application/vnd.github.raw+json",
+  ], {
+    encoding: "utf8",
+  });
+}
+
+function apply(number: string, add: readonly string[], remove: readonly string[]): void {
   execFileSync(
     "gh",
-    ["pr", "edit", number, ...labels.flatMap((label) => ["--add-label", label])],
+    ["pr", "edit", number, "--repo", REPOSITORY ?? "",
+      ...add.flatMap((label) => ["--add-label", label]),
+      ...remove.flatMap((label) => ["--remove-label", label])],
     { stdio: "inherit" },
   );
 }
 
+/// Reconciles the review state and the version of the current base branch.
+export function labelChanges(
+  labels: readonly string[], modules: readonly string[], states: readonly string[], version?: string,
+): {
+  add: string[]; remove: string[];
+} {
+  const current = new Set(labels);
+  const reviewed = states.some((state) => state === "APPROVED" || state === "CHANGES_REQUESTED");
+  const status = reviewed ? REVIEWED : UNREVIEWED;
+  const obsoleteStatus = reviewed ? UNREVIEWED : REVIEWED;
+  const desired = [...modules.map((module) => `module: ${module}`), status];
+  if (version !== undefined) {
+    desired.push(version);
+  }
+  return {
+    add: desired.filter((label) => !current.has(label)),
+    remove: labels.filter((label) => (version !== undefined && label.startsWith("version: ") && label !== version) ||
+      label === obsoleteStatus),
+  };
+}
+
 function main(): number {
   const number = process.env["PR_NUMBER"];
-  if (number === undefined) {
-    console.error("PR_NUMBER is not set");
+  if (!REPOSITORY || !number || !/^[1-9]\d*$/.test(number)) {
+    console.error("GITHUB_REPOSITORY and a valid PR_NUMBER are required");
     return 1;
   }
-
+  const pr = JSON.parse(execFileSync("gh", ["api", `repos/${REPOSITORY}/pulls/${number}`], {
+    encoding: "utf8",
+  })) as PullRequestState;
+  if (pr.state !== "open") {
+    return 0;
+  }
   const modules = modulesForPaths(changedPaths(number));
-  const version = workspaceVersion();
+  const version = workspaceVersion(baseManifest(pr.base.sha));
   const versionLabel = version === undefined ? undefined : `version: ${version}`;
-
-  if (versionLabel !== undefined) {
+  const { add, remove } = labelChanges(pr.labels.map(({ name }) => name), modules, reviews(number), versionLabel);
+  if (versionLabel !== undefined && add.includes(versionLabel)) {
     ensureVersionLabel(versionLabel);
   }
-
-  apply(number, [
-    ...modules.map((module) => `module: ${module}`),
-    ...(versionLabel === undefined ? [] : [versionLabel]),
-    "status: unreviewed",
-  ]);
+  if (add.length > 0 || remove.length > 0) {
+    apply(number, add, remove);
+  }
   return 0;
 }
 
-process.exit(main());
+if (import.meta.main) {
+  process.exitCode = main();
+}

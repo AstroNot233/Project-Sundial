@@ -4,8 +4,7 @@
 name: Publish PR impact
 
 on:
-  # The default-branch publisher validates the artifact as data and renders
-  # its own Markdown before posting to the current pull request.
+  # Resolve PRs from GitHub metadata. The signal provides no code or artifact.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [PR impact]
     types: [completed]
@@ -13,51 +12,41 @@ on:
 permissions: {}
 
 jobs:
-  comment:
-    name: Publish impact comment
+  resolve:
     if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    concurrency:
-      group: pr-impact-publish-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
-      cancel-in-progress: false
     permissions:
-      actions: read
       contents: read
-      pull-requests: write
+      pull-requests: read
+    outputs:
+      targets: ${{ steps.pr.outputs.targets }}
     steps:
-      - name: Check out the trusted default branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: package.json
           package-manager-cache: false
-
-      - name: Resolve the current pull request
+      - name: Resolve current pull requests
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/workflow-pull-request.ts
+        run: node scripts/workflow-pull-request.ts impact
 
-      - name: Download the impact report
-        if: steps.pr.outputs.number != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ github.event.workflow_run.id }}
-          name: pr-impact
-          path: ${{ runner.temp }}/impact
-
-      - name: Publish
-        if: steps.pr.outputs.number != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-          EXPECTED_HEAD_SHA: ${{ steps.pr.outputs.head }}
-          ANALYSIS_RUN_ID: ${{ github.event.workflow_run.id }}
-          IMPACT_DATA: ${{ runner.temp }}/impact/impact-data.json
-        run: node scripts/post-impact-comment.ts
+  report:
+    needs: resolve
+    if: needs.resolve.outputs.targets != '[]'
+    permissions:
+      contents: read
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(needs.resolve.outputs.targets) }}
+    uses: ./.github/workflows/pr-impact-report.yml
+    with:
+      number: ${{ matrix.pr.number }}
+      head: ${{ matrix.pr.head }}
+      base: ${{ matrix.pr.base }}

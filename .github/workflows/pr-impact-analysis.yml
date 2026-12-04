@@ -5,64 +5,13 @@ name: PR impact
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
 
-permissions:
-  contents: read
-
-concurrency:
-  group: pr-impact-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
-  analyze:
-    name: Analyze impact
+  signal:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 2
     steps:
-      - name: Check out the pull request head and base history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: package.json
-          package-manager-cache: false
-
-      # CodeGraph ships its own Node runtime in a per-platform package, so it
-      # installs beside the runner rather than into this project's dependencies.
-      # Keeping it out of package.json also keeps its release cadence away from
-      # the pnpm lockfile and the minimum release age.
-      - name: Install CodeGraph in an isolated home
-        run: |
-          mkdir -p "$RUNNER_TEMP/codegraph"
-          npm install --prefix "$RUNNER_TEMP/codegraph" --no-save @colbymchenry/codegraph@1.6.4
-          echo "CODEGRAPH_COMMAND=$RUNNER_TEMP/codegraph/node_modules/.bin/codegraph" >> "$GITHUB_ENV"
-          echo 'CODEGRAPH_ARGS=[]' >> "$GITHUB_ENV"
-          echo "CODEGRAPH_TELEMETRY=0" >> "$GITHUB_ENV"
-
-      - name: Build the code graph
-        run: |
-          "$CODEGRAPH_COMMAND" init
-
-      - name: Analyze the pull request
-        env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          IMPACT_OUTPUT: ${{ runner.temp }}/impact
-          IMPACT_WORKTREE: ${{ github.workspace }}
-        run: node scripts/impact-pr.ts
-
-      - name: Upload the impact report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pr-impact
-          path: ${{ runner.temp }}/impact
-          if-no-files-found: error
-          retention-days: 7
+      - run: echo 'Analyze the current pull request using the default branch workflow.'
