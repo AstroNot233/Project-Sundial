@@ -8,9 +8,10 @@
 
 use std::path::{Path, PathBuf};
 
+use axlauncher_attributes::{compat, compat_scope};
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_spi::LaunchCommand;
-use axlauncher_storage::{AssetPath, GameDir, GameLayout, VersionPath};
+use axlauncher_storage::{GameDir, GameLayout, VersionPath};
 
 use crate::arguments::{self, Values};
 use crate::classpath;
@@ -176,6 +177,10 @@ impl Session {
         self
     }
 
+    #[compat(
+        reason = "Minecraft 1.6 and older manifests pass session credentials via ${auth_session} formatted as token:<accessToken>:<uuid>",
+        remove_when = "Minecraft versions prior to 1.7.2 are dropped"
+    )]
     fn legacy_session(&self) -> String {
         if self.has_online_token() {
             return format!("token:{}:{}", self.access_token, self.uuid);
@@ -225,6 +230,7 @@ pub const WINDOWS: &str = "windows";
 /// Assembles the command for `version`, resolved against `layout`.
 ///
 /// `java` is the executable the caller already resolved through the Java port.
+#[compat_scope]
 pub fn build(
     java: &Path,
     version: &Version,
@@ -261,11 +267,15 @@ pub fn build(
     if let Some(host) = &session.fallen_proxy {
         append_fallen_proxy_arguments(&mut args, host.as_str());
     }
-    args.extend(logging_argument(version, layout));
+    args.extend(version.logging_argument(&layout.game_root));
     args.push(version.main_class.clone());
 
     let modern = arguments::resolved(&arguments.game, target, &values);
     let game = match &version.minecraft_arguments {
+        #[compat(
+            reason = "Pre-1.13 manifests and hybrid loader profiles declare game CLI flags in flat minecraftArguments",
+            remove_when = "Minecraft versions prior to 1.13 (17w43a) are dropped"
+        )]
         Some(legacy) => {
             let mut game = arguments::legacy_game(legacy, &modern, &values);
             game.extend(modern);
@@ -287,16 +297,22 @@ fn append_fallen_proxy_arguments(args: &mut Vec<String>, host: &str) {
     // A named Authlib environment wins over host properties. An unrecognized
     // name selects the properties even if the version sets `prod` or `staging`.
     args.push("-Dminecraft.api.env=custom".to_owned());
-    // Minecraft 1.16 through 26.2 uses individual hosts. From 26.3 Authlib
-    // reads only the discovery URL, so snapshots and loaders can receive both.
+    append_legacy_authlib_service_hosts(args, host);
+    args.push(format!(
+        "-Dminecraft.api.discovery.host=https://discovery.{host}/minecraft/client"
+    ));
+}
+
+#[compat(
+    reason = "Minecraft 1.16 through 26.2 Authlib reads individual -Dminecraft.api.<service>.host properties instead of discovery.host",
+    remove_when = "Minecraft versions prior to 26.3 are dropped"
+)]
+fn append_legacy_authlib_service_hosts(args: &mut Vec<String>, host: &str) {
     for service in ["auth", "account", "session", "services", "profiles"] {
         args.push(format!(
             "-Dminecraft.api.{service}.host=https://{service}.{host}"
         ));
     }
-    args.push(format!(
-        "-Dminecraft.api.discovery.host=https://discovery.{host}/minecraft/client"
-    ));
 }
 
 fn jvm_arguments(
@@ -307,6 +323,14 @@ fn jvm_arguments(
     if !arguments.jvm.is_empty() {
         return arguments::resolved(&arguments.jvm, target, values);
     }
+    legacy_default_jvm_arguments(values)
+}
+
+#[compat(
+    reason = "Pre-1.13 manifests omit arguments.jvm and expect the launcher to supply -Djava.library.path and -cp",
+    remove_when = "Minecraft versions prior to 1.13 (17w43a) are dropped"
+)]
+fn legacy_default_jvm_arguments(values: &Values) -> Vec<String> {
     [
         "-Djava.library.path=${natives_directory}",
         "-cp",
@@ -316,18 +340,31 @@ fn jvm_arguments(
     .into()
 }
 
+fn account_values(mut values: Values, session: &Session) -> Values {
+    values.omit("clientid");
+    if let Some(xuid) = &session.xuid {
+        values = values.with("auth_xuid", xuid.clone());
+    } else {
+        values.omit("auth_xuid");
+    }
+    let values = values
+        .with("auth_player_name", session.player_name.clone())
+        .with("auth_uuid", session.uuid.clone())
+        .with("auth_access_token", session.access_token.clone())
+        .with("user_type", session.user_type)
+        .with("user_properties", "{}");
+    with_legacy_account_placeholders(values, session)
+}
+
 fn version_values(version: &Version, layout: &Layout, classpath: &str, target: &Target) -> Values {
-    let assets_index = version
-        .asset_index
-        .as_ref()
-        .map(|index| index.id.clone())
-        .or_else(|| version.assets.clone())
-        .unwrap_or_else(|| version.id.clone());
+    let assets_index = version.assets_index_id();
     let assets_root = layout.game_root.assets();
-    let game_assets = flat_assets(layout, &assets_index).unwrap_or_else(|| assets_root.to_owned());
+    let game_assets =
+        Version::flat_assets(&layout.game_root, &layout.game_directory, &assets_index)
+            .unwrap_or_else(|| assets_root.to_owned());
     let libraries = layout.game_root.libraries().display().to_string();
 
-    Values::new()
+    let values = Values::new()
         .with("classpath", classpath)
         .with(
             "classpath_separator",
@@ -338,7 +375,6 @@ fn version_values(version: &Version, layout: &Layout, classpath: &str, target: &
             layout.natives_directory.display().to_string(),
         )
         .with("library_directory", libraries.clone())
-        .with("libraries_directory", libraries)
         .with("launcher_name", layout.launcher_name.clone())
         .with("launcher_version", layout.launcher_version.clone())
         .with(
@@ -352,75 +388,27 @@ fn version_values(version: &Version, layout: &Layout, classpath: &str, target: &
             "version_name",
             layout.version_name.as_deref().unwrap_or(&version.id),
         )
-        .with("version_type", version.kind.clone())
+        .with("version_type", version.kind.clone());
+    with_legacy_libraries_alias(values, libraries)
 }
 
-fn account_values(mut values: Values, session: &Session) -> Values {
-    values.omit("clientid");
-    if let Some(xuid) = &session.xuid {
-        values = values.with("auth_xuid", xuid.clone());
-    } else {
-        values.omit("auth_xuid");
-    }
+#[compat(
+    reason = "Third-party loader profiles spell the library root placeholder as ${libraries_directory}",
+    remove_when = "Support for non-standard ${libraries_directory} manifest placeholders is dropped"
+)]
+fn with_legacy_libraries_alias(values: Values, libraries: String) -> Values {
+    values.with("libraries_directory", libraries)
+}
+
+#[compat(
+    reason = "Pre-1.7.2 manifests and historical tweaker profiles read ${auth_session}, ${access_token}, or ${accessToken}",
+    remove_when = "Minecraft versions prior to 1.7.2 and historical token placeholder aliases are dropped"
+)]
+fn with_legacy_account_placeholders(values: Values, session: &Session) -> Values {
     values
-        .with("auth_player_name", session.player_name.clone())
-        .with("auth_uuid", session.uuid.clone())
-        .with("auth_access_token", session.access_token.clone())
         .with("access_token", session.access_token.clone())
         .with("accessToken", session.access_token.clone())
         .with("auth_session", session.legacy_session())
-        .with("user_type", session.user_type)
-        .with("user_properties", "{}")
-}
-
-/// The argument that points the game at its logging configuration.
-///
-/// The document states it as `-Dlog4j.configurationFile=${path}` with the
-/// configuration file beside the other game files, so the placeholder is the
-/// only part this build supplies. A document without logging needs no
-/// argument, and neither does one whose file has not been downloaded: the game
-/// then logs with its built-in default instead of failing to read a listed
-/// file.
-fn logging_argument(version: &Version, layout: &Layout) -> Option<String> {
-    let client = version.logging.as_ref()?.client.as_ref()?;
-    let path = layout
-        .game_root
-        .version_path(&client.file.id, VersionPath::LogConfig);
-    // An install downloads this file; a launch that runs before one did keeps
-    // the game's own default logging rather than naming a file that is not
-    // there, which log4j reports as a configuration error.
-    if !path.is_file() {
-        return None;
-    }
-    Some(
-        client
-            .argument
-            .replace("${path}", &path.display().to_string()),
-    )
-}
-
-/// The flat asset tree the game reads by plain path, when the index asks for
-/// one.
-///
-/// The index's `virtual` flag selects `assets/virtual/<id>`. The
-/// `map_to_resources` flag selects the layout's flat resources tree.
-fn flat_assets(layout: &Layout, index_id: &str) -> Option<PathBuf> {
-    let game_root = &layout.game_root;
-    let path = game_root.asset_path(AssetPath::Index(index_id));
-    let bytes = std::fs::read(path).ok()?;
-    let document: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-
-    if document.get("virtual").and_then(serde_json::Value::as_bool) == Some(true) {
-        return Some(game_root.asset_path(AssetPath::Virtual(index_id)));
-    }
-    if document
-        .get("map_to_resources")
-        .and_then(serde_json::Value::as_bool)
-        == Some(true)
-    {
-        return Some(game_root.asset_path(AssetPath::Resources(&layout.game_directory)));
-    }
-    None
 }
 
 /// Whether `library` contributes jars the game expects on the classpath.

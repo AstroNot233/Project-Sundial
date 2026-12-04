@@ -20,8 +20,7 @@ enum Stage {
 
 impl JavaRelease {
     pub(super) fn parse(version: &str) -> Option<Self> {
-        let legacy = version.strip_prefix("1.");
-        let version = legacy.unwrap_or(version);
+        let (version, legacy) = strip_pre_jep223_prefix(version);
         let (base, build) = version.split_once('+').unwrap_or((version, ""));
         let (numbers, suffix) = base.split_once('-').unwrap_or((base, ""));
         let mut numbers = numbers.split(['.', '_']).map(str::parse::<u32>);
@@ -30,9 +29,7 @@ impl JavaRelease {
         while updates.last() == Some(&0) {
             updates.pop();
         }
-        let legacy_build = legacy
-            .and(suffix.strip_prefix('b'))
-            .and_then(|build| build.parse().ok());
+        let legacy_build = pre_jep223_build(legacy, suffix);
         let build = build
             .split('-')
             .next()
@@ -50,6 +47,27 @@ impl JavaRelease {
     pub(super) fn major(&self) -> u32 {
         self.major
     }
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Java 8 and older predate JEP 223 and prefix major versions with 1. (such as 1.8.0_412)",
+    remove_when = "Java 8 runtime support is dropped"
+)]
+fn strip_pre_jep223_prefix(version: &str) -> (&str, bool) {
+    match version.strip_prefix("1.") {
+        Some(stripped) => (stripped, true),
+        None => (version, false),
+    }
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Java 8 and older predate JEP 223 and format build numbers as -b<build> instead of +<build>",
+    remove_when = "Java 8 runtime support is dropped"
+)]
+fn pre_jep223_build(legacy: bool, suffix: &str) -> Option<u32> {
+    legacy
+        .then(|| suffix.strip_prefix('b')?.parse().ok())
+        .flatten()
 }
 
 fn stage(suffix: &str, legacy_build: bool) -> Stage {

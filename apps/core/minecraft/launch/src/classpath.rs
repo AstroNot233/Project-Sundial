@@ -45,13 +45,21 @@ pub fn artifact_path(library: &Library, target: &Target) -> Option<PathBuf> {
     if !rules::library_applies(library, target) || !library.include_in_classpath {
         return None;
     }
-    if library.is_native_only() {
+    if skips_legacy_native_only(library) {
         return None;
     }
     library
         .download()
         .map(|artifact| PathBuf::from(artifact.path))
         .or_else(|| library.maven_path())
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.19 native-only library entries select classifier archives for extraction and have no classpath JAR",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
+fn skips_legacy_native_only(library: &Library) -> bool {
+    library.is_native_only()
 }
 
 /// The jar a library contributes on `target`, resolved against `libraries_root`.

@@ -66,7 +66,7 @@ fn download(file: &File, project: &Mod, automatic: bool) -> Result<Download, Pac
         )));
     }
     let sha1 = hash::<20>(file, FileHash::SHA1)?.map(hex::encode);
-    let md5 = hash::<16>(file, FileHash::MD5)?;
+    let md5 = legacy_md5_hash(file)?;
     let has_digest = sha1.is_some() || md5.is_some();
     let urls = urls(file, project, automatic, has_digest);
     let manual_url = has_digest.then(|| manual_page(project, file.id)).flatten();
@@ -154,4 +154,12 @@ fn manual_page(project: &Mod, file_id: u32) -> Option<String> {
         .pop_if_empty()
         .extend(["download", &file_id.to_string()]);
     Some(url.into())
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Older CurseForge API file records omit SHA-1 hashes and only publish MD5 digests",
+    remove_when = "All supported CurseForge modpack file records provide SHA-1 hashes"
+)]
+fn legacy_md5_hash(file: &File) -> Result<Option<[u8; 16]>, PackError> {
+    hash::<16>(file, FileHash::MD5)
 }

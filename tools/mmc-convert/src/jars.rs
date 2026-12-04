@@ -16,6 +16,10 @@ use zip::{ZipArchive, ZipWriter};
 use crate::Result;
 use crate::artifact::LocalArtifact;
 
+#[axlauncher_attributes::compat(
+    reason = "Legacy MultiMC exports patch pre-loader Minecraft JARs directly via jarMods and mainJar overlays",
+    remove_when = "Legacy jarMods and mainJar support in mmc-convert is dropped"
+)]
 pub(super) struct Overlay<'a> {
     work: &'a Path,
     main: Option<LocalArtifact>,

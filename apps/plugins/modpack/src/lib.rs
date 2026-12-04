@@ -371,6 +371,7 @@ impl InstallPlan {
 }
 
 /// One pinned client file with alternate sources and required integrity checks.
+#[axlauncher_attributes::compat_scope]
 #[derive(Clone)]
 pub struct Download {
     path: String,
@@ -378,6 +379,10 @@ pub struct Download {
     size_hint: Option<u64>,
     sha1: Option<String>,
     sha512: Option<[u8; 64]>,
+    #[compat(
+        reason = "Older CurseForge API file records omit SHA-1 hashes and only publish MD5 digests",
+        remove_when = "All supported CurseForge modpack file records provide SHA-1 hashes"
+    )]
     md5: Option<[u8; 16]>,
     manual_url: Option<String>,
 }

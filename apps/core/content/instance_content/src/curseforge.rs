@@ -395,13 +395,19 @@ fn match_file<'a>(files: &'a [File], local: &LocalHash) -> Option<&'a File> {
     let exact = files
         .iter()
         .find(|file| sha1(file).is_some_and(|hash| local.matches(hash)));
-    exact.or_else(|| {
-        let mut by_length = files
-            .iter()
-            .filter(|file| sha1(file).is_none() && Some(file.file_length) == local.size());
-        let matched = by_length.next()?;
-        by_length.next().is_none().then_some(matched)
-    })
+    exact.or_else(|| match_file_without_sha1(files, local))
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Match historical CurseForge file records lacking SHA-1 hashes by unique byte length",
+    remove_when = "CurseForge provides SHA-1 hashes for all legacy Minecraft files"
+)]
+fn match_file_without_sha1<'a>(files: &'a [File], local: &LocalHash) -> Option<&'a File> {
+    let mut by_length = files
+        .iter()
+        .filter(|file| sha1(file).is_none() && Some(file.file_length) == local.size());
+    let matched = by_length.next()?;
+    by_length.next().is_none().then_some(matched)
 }
 
 fn sha1(file: &File) -> Option<&str> {

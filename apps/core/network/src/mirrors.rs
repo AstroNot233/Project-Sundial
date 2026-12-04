@@ -160,7 +160,7 @@ impl Mirrors {
 }
 
 fn mirror_path(url: &Url, host: &str) -> Option<(Mirror, String)> {
-    if !matches!(url.scheme(), "http" | "https")
+    if !(url.scheme() == "https" || allows_legacy_http_scheme(url.scheme()))
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -192,16 +192,19 @@ fn mirror_path(url: &Url, host: &str) -> Option<(Mirror, String)> {
     Some((Mirror::Mcim, path))
 }
 
+#[axlauncher_attributes::compat_scope]
 fn bmclapi_path(host: &str, path: &str) -> Option<String> {
     let path = match host {
-        "launchermeta.mojang.com"
-        | "piston-meta.mojang.com"
-        | "launcher.mojang.com"
-        | "piston-data.mojang.com"
+        "launchermeta.mojang.com" | "piston-meta.mojang.com" | "piston-data.mojang.com"
             if mojang_path(path) =>
         {
             path.into()
         }
+        #[compat(
+            reason = "Rewrite legacy launcher.mojang.com manifest URLs to BMCLAPI",
+            remove_when = "Legacy Mojang manifests referencing launcher.mojang.com are no longer mirrored"
+        )]
+        "launcher.mojang.com" if mojang_path(path) => path.into(),
         "resources.download.minecraft.net" => format!("/assets{path}"),
         "libraries.minecraft.net" | "maven.minecraftforge.net" | "maven.fabricmc.net" => {
             format!("/maven{path}")
@@ -224,16 +227,31 @@ fn bmclapi_path(host: &str, path: &str) -> Option<String> {
 }
 
 fn mojang_path(path: &str) -> bool {
-    matches!(
-        path,
-        "/mc/game/version_manifest.json" | "/mc/game/version_manifest_v2.json"
-    ) || [
-        "/v1/packages/",
-        "/v1/objects/",
-        "/v1/products/java-runtime/",
-    ]
-    .iter()
-    .any(|prefix| path.starts_with(prefix))
+    path == "/mc/game/version_manifest_v2.json"
+        || is_legacy_v1_manifest(path)
+        || [
+            "/v1/packages/",
+            "/v1/objects/",
+            "/v1/products/java-runtime/",
+        ]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Allow plain-HTTP legacy Mojang and Forge URLs to be upgraded onto HTTPS BMCLAPI",
+    remove_when = "Historical manifests containing plain-HTTP URLs are no longer mirrored"
+)]
+fn allows_legacy_http_scheme(scheme: &str) -> bool {
+    scheme == "http"
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Rewrite legacy Mojang v1 version_manifest.json requests to BMCLAPI",
+    remove_when = "Mojang v1 version_manifest.json mirroring is dropped"
+)]
+fn is_legacy_v1_manifest(path: &str) -> bool {
+    path == "/mc/game/version_manifest.json"
 }
 
 #[cfg(test)]

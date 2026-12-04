@@ -230,9 +230,14 @@ pub struct Loader {
     pub supported_project_types: Vec<String>,
 }
 
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GameVersion {
     pub version: String,
+    #[compat(
+        reason = "Accept alternate type field name alongside version_type on Modrinth game version tags",
+        remove_when = "All Modrinth game version endpoints standardize on version_type"
+    )]
     #[serde(rename = "version_type", alias = "type")]
     pub kind: String,
     pub date: String,

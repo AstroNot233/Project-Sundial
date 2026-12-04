@@ -4,14 +4,15 @@
 # Ratchet baseline. Run `pnpm ratchet:update` after an intentional improvement.
 # Never edit a number by hand without the matching code change.
 schema_version = 1
-counter_version = 14
-measured_at = "13f3d6110bd36d3b844c0c8219b0aaa50c4f707d"
+counter_version = 15
+measured_at = "a135ccb053ea4fde99e4d9e5884e995e734fa777"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
 allow_expect_prod = 14
 allow_expect_test = 0
 expect_total = 0
+compat_branches = 131
 unsafe_code_tokens = 19
 unsafe_attributes = 6
 unsafe_blocks = 13
@@ -24,17 +25,17 @@ workspace_lint_allows = 1
 cargo_lint_inheritance_exceptions = 0
 deny_exceptions = 1
 prod_unwrap = 16
-prod_expect = 220
+prod_expect = 219
 prod_panic = 1
 prod_todo = 0
 prod_unimplemented = 0
-panic_family_total = 237
+panic_family_total = 236
 prod_unreachable = 4
 ignored_tests = 24
 todo_markers = 0
 files_at_or_above_400 = 58
-files_at_or_above_450 = 30
-files_at_or_above_480 = 11
+files_at_or_above_450 = 29
+files_at_or_above_480 = 10
 files_over_500 = 0
 duplicate_crate_names = 114
 duplicate_extra_versions = 151
@@ -44,9 +45,9 @@ ts_ignore = 0
 ts_any = 0
 
 # --- floor: must stay >= baseline ---
-rust_test_count = 1323
-node_test_count = 180
-policy_test_count = 85
+rust_test_count = 1332
+node_test_count = 182
+policy_test_count = 89
 frontend_test_count = 78
 ui_component_test_count = 44
 

@@ -53,6 +53,9 @@ void test("tests, scripts and CI map to repository", () => {
   assert.deepEqual(modulesForPaths(["tests/tests/spi_contract.rs"]), [
     "repository",
   ]);
+  assert.deepEqual(modulesForPaths(["shared/attributes/src/lib.rs"]), [
+    "repository",
+  ]);
 });
 
 void test("root manifests map to repository", () => {

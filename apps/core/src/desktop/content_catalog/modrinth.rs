@@ -90,23 +90,33 @@ fn search_request(
 }
 
 fn project_hit(hit: ProjectHit) -> ProjectSummary {
-    // Modrinth's legacy primary type can say "mod" even for plugin-only results.
-    let types = if hit.all_project_types.is_empty() {
-        std::slice::from_ref(&hit.project_type)
-    } else {
-        &hit.all_project_types
-    };
+    let kinds = hit_project_types(&hit)
+        .iter()
+        .filter_map(|value| ProjectKind::from_modrinth(value))
+        .collect();
     ProjectSummary {
         id: hit.project_id,
         slug: Some(hit.slug),
         name: hit.title,
         summary: hit.description,
         icon_url: hit.icon_url,
-        kinds: types
-            .iter()
-            .filter_map(|value| ProjectKind::from_modrinth(value))
-            .collect(),
+        kinds,
     }
+}
+
+fn hit_project_types(hit: &ProjectHit) -> &[String] {
+    if hit.all_project_types.is_empty() {
+        return legacy_singular_project_type(hit);
+    }
+    &hit.all_project_types
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Fall back to Modrinth v2 singular project_type when all_project_types is empty",
+    remove_when = "Desktop Modrinth search uses v3 project_types exclusively"
+)]
+fn legacy_singular_project_type(hit: &ProjectHit) -> &[String] {
+    std::slice::from_ref(&hit.project_type)
 }
 
 async fn project(service: &DesktopModrinth, key: String) -> Result<ProjectDetails, CatalogError> {

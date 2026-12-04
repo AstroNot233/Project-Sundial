@@ -33,10 +33,19 @@ pub enum VersionPath {
 }
 
 /// Positions named by an asset index.
+#[axlauncher_attributes::compat_scope]
 #[derive(Clone, Copy)]
 pub enum AssetPath<'id> {
     Index(&'id str),
+    #[compat(
+        reason = "Minecraft 1.6 to 1.7.2 asset indexes materialize a flat tree under assets/virtual",
+        remove_when = "Minecraft versions prior to 1.7.3 are dropped"
+    )]
     Virtual(&'id str),
+    #[compat(
+        reason = "Pre-1.6 asset indexes materialize a flat tree under resources/",
+        remove_when = "Minecraft versions prior to 1.6 are dropped"
+    )]
     Resources(&'id Path),
 }
 
@@ -136,13 +145,26 @@ impl GameDir {
         Some(self.assets().join("objects").join(prefix).join(hash))
     }
 
+    #[axlauncher_attributes::compat_scope]
     pub fn asset_path(&self, path: AssetPath<'_>) -> PathBuf {
         match path {
             AssetPath::Index(id) => self.assets.join("indexes").join(format!("{id}.json")),
+            #[compat(
+                reason = "Minecraft 1.6 to 1.7.2 asset indexes resolve flat paths under assets/virtual",
+                remove_when = "Minecraft versions prior to 1.7.3 are dropped"
+            )]
             AssetPath::Virtual(id) => self.assets.join("virtual").join(id),
+            #[compat(
+                reason = "Pre-1.6 asset indexes in .minecraft resolve flat paths under game_directory/resources",
+                remove_when = "Minecraft versions prior to 1.6 are dropped"
+            )]
             AssetPath::Resources(game_directory) if self.is_minecraft() => {
                 game_directory.join("resources")
             }
+            #[compat(
+                reason = "Pre-1.6 asset indexes in managed layouts resolve flat paths under root/resources",
+                remove_when = "Minecraft versions prior to 1.6 are dropped"
+            )]
             AssetPath::Resources(_) => self.root.join("resources"),
         }
     }

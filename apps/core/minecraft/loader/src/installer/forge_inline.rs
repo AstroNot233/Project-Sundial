@@ -30,6 +30,10 @@ struct UniversalJar {
     archive_path: String,
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Forge installers before 1.12.2 build 2851 embed versionInfo and a universal JAR in install_profile.json instead of a separate version.json and processor recipe",
+    remove_when = "Forge v1 inline installer support (pre-1.12.2 build 2851) is dropped"
+)]
 pub(super) fn parse(
     archive: &mut InstallerArchive<'_>,
     document: &Value,
@@ -184,6 +188,10 @@ fn require_https(url: &str) -> Result<(), LoaderError> {
     ))
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Historical Forge inline profiles reference plain-HTTP files.minecraftforge.net URLs and artifacts no longer mirrored on Forge Maven",
+    remove_when = "Forge v1 inline installer support (pre-1.12.2 build 2851) is dropped"
+)]
 fn repository<'a>(name: &str, stated: Option<&'a str>) -> &'a str {
     let group = name.split(':').next().unwrap_or_default();
     let artifact = name.split(':').nth(1).unwrap_or_default();

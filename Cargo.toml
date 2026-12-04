@@ -39,6 +39,7 @@ members = [
   "platforms/linux",
   "platforms/macos",
   "platforms/windows",
+  "shared/attributes",
   "shared/scheduler",
   "shared/scheduler-backend",
   "tests",
@@ -129,6 +130,7 @@ uuid = { version = "1.29.3", features = ["serde", "v4"] }
 # Credentials in the platform store, for accounts.
 keyring = "4.2.0"
 
+axlauncher_attributes = { path = "shared/attributes" }
 axlauncher_content_catalog = { path = "apps/content_catalog" }
 axlauncher_content_index = { path = "apps/core/content/content_index" }
 axlauncher_content_render = { path = "apps/ui/content-render" }

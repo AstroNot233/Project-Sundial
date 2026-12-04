@@ -606,6 +606,7 @@ dependencies = [
 name = "axlauncher_accounts"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_spi",
@@ -622,6 +623,10 @@ dependencies = [
  "url",
  "uuid",
 ]
+
+[[package]]
+name = "axlauncher_attributes"
+version = "0.1.0"
 
 [[package]]
 name = "axlauncher_content_catalog"
@@ -675,6 +680,7 @@ dependencies = [
 name = "axlauncher_core"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_content_catalog",
  "axlauncher_content_index",
  "axlauncher_domain",
@@ -790,6 +796,7 @@ dependencies = [
 name = "axlauncher_install"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_domain",
  "axlauncher_download_spi",
  "axlauncher_launch",
@@ -808,6 +815,7 @@ dependencies = [
 name = "axlauncher_install_runtime"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_download_engine",
  "axlauncher_download_spi",
  "axlauncher_install",
@@ -832,6 +840,7 @@ dependencies = [
 name = "axlauncher_instance_content"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_content_index",
  "axlauncher_domain",
  "axlauncher_download_spi",
@@ -870,6 +879,7 @@ dependencies = [
 name = "axlauncher_launch"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_domain",
  "axlauncher_network_spi",
  "axlauncher_spi",
@@ -884,6 +894,7 @@ dependencies = [
 name = "axlauncher_loader"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_domain",
  "axlauncher_mc_version",
  "axlauncher_network_spi",
@@ -899,6 +910,7 @@ dependencies = [
 name = "axlauncher_mc_version"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_spi",
 ]
 
@@ -906,6 +918,7 @@ dependencies = [
 name = "axlauncher_minecraft_instances"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_domain",
  "axlauncher_launch",
  "axlauncher_mc_version",
@@ -921,6 +934,7 @@ dependencies = [
 name = "axlauncher_mmc_convert"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_download_engine",
  "axlauncher_install",
  "axlauncher_install_runtime",
@@ -951,6 +965,7 @@ dependencies = [
 name = "axlauncher_modpack"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_download_spi",
  "axlauncher_spi",
  "futures",
@@ -978,6 +993,7 @@ dependencies = [
 name = "axlauncher_network"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_network_spi",
  "axlauncher_observability",
  "bytes",
@@ -1046,6 +1062,7 @@ dependencies = [
 name = "axlauncher_policy_tests"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_core",
  "axlauncher_domain",
  "axlauncher_download_engine",
@@ -1095,6 +1112,7 @@ dependencies = [
 name = "axlauncher_spi"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_domain",
  "axlauncher_network_spi",
  "serde",
@@ -1107,6 +1125,7 @@ dependencies = [
 name = "axlauncher_state"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_domain",
  "axlauncher_spi",
  "axlauncher_storage",
@@ -1123,6 +1142,7 @@ name = "axlauncher_storage"
 version = "0.1.0"
 dependencies = [
  "atomicwrites",
+ "axlauncher_attributes",
  "axlauncher_spi",
  "axlauncher_storage_layout",
  "cap-fs-ext",
@@ -1149,6 +1169,7 @@ dependencies = [
 name = "axlauncher_storage_layout"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "dirs 7.0.0",
  "hex",
  "sha2 0.11.3",

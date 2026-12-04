@@ -8,13 +8,22 @@ use serde::{Deserialize, Serialize};
 use super::Rule;
 
 /// Mojang's repository for legacy native classifiers with no stated URL.
+#[axlauncher_attributes::compat(
+    reason = "Default Maven root for pre-1.19 native classifiers that omit a stated download URL",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
 const MOJANG_MAVEN: &str = "https://libraries.minecraft.net";
 
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Library {
     pub name: String,
     #[serde(default)]
     pub downloads: Option<LibraryDownloads>,
+    #[compat(
+        reason = "Pre-1.19 manifests declare platform native archives via library.natives",
+        remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+    )]
     #[serde(default)]
     pub natives: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default)]
@@ -72,6 +81,10 @@ impl Library {
         })
     }
 
+    #[axlauncher_attributes::compat(
+        reason = "Pre-1.19 manifests resolve native classifier downloads from downloads.classifiers or derived Maven paths",
+        remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+    )]
     pub(crate) fn classifier_artifact(&self, classifier: &str) -> Option<Artifact> {
         let derive_path = || {
             let (coordinate, extension) = self.name.split_once('@').unwrap_or((&self.name, "jar"));
@@ -104,6 +117,10 @@ impl Library {
     ///
     /// A legacy `natives` map selects a platform archive in place of the
     /// ordinary artifact. Java libraries are listed separately.
+    #[axlauncher_attributes::compat(
+        reason = "Pre-1.19 manifests declare native-only library entries via library.natives or classifier-only downloads",
+        remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+    )]
     pub fn is_native_only(&self) -> bool {
         self.natives.is_some()
             || self
@@ -139,20 +156,30 @@ pub fn maven_path(coordinate: &str) -> Option<PathBuf> {
     axlauncher_domain::maven::path(coordinate)
 }
 
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct LibraryDownloads {
     #[serde(default)]
     pub artifact: Option<Artifact>,
+    #[compat(
+        reason = "Pre-1.19 manifests declare platform native archives in downloads.classifiers",
+        remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+    )]
     #[serde(default)]
     pub classifiers: Option<std::collections::BTreeMap<String, Artifact>>,
 }
 
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Artifact {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
     #[serde(default)]
     pub sha1: Option<String>,
+    #[compat(
+        reason = "Forge 1.7.10 to 1.12.2 inline installer profiles provide candidate SHA-1 checksum lists instead of single digests",
+        remove_when = "Forge v1 inline installer support (pre-1.12.2 build 2851) is dropped"
+    )]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sha1_alternatives: Vec<String>,
     #[serde(default)]
@@ -162,6 +189,10 @@ pub struct Artifact {
 }
 
 impl Artifact {
+    #[axlauncher_attributes::compat(
+        reason = "Some third-party loader profiles omit downloads.artifact.path and rely on Maven coordinate derivation",
+        remove_when = "All supported manifests and loader profiles state explicit artifact paths"
+    )]
     fn with_derived_path(mut self, fallback: impl FnOnce() -> Option<PathBuf>) -> Option<Self> {
         if self.path.is_empty() {
             self.path = fallback()?.to_str()?.replace('\\', "/");

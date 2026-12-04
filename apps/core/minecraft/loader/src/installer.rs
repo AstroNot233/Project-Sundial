@@ -58,8 +58,8 @@ pub(crate) fn parse(
     };
 
     let mut install: Value = read_json(&mut archive, INSTALL_PROFILE, kind)?;
-    if kind == LoaderKind::Forge && install.get("versionInfo").is_some() {
-        return forge_inline::parse(&mut archive, &install, game_version);
+    if let Some(inline) = try_parse_forge_inline(kind, &mut archive, &install, game_version) {
+        return inline;
     }
     let (version_id, document) = read_profile(kind, &mut archive, &install, game_version)?;
     let mut files = resolve_recipe_data(kind, &mut archive, &mut install, &version_id)?;
@@ -93,7 +93,7 @@ fn read_profile(
     let stated = object
         .get("id")
         .and_then(Value::as_str)
-        .or_else(|| install.get("version").and_then(Value::as_str))
+        .or_else(|| legacy_install_version_id(install))
         .ok_or_else(|| malformed(kind, "the installer names no version id"))?;
     let inherits = object
         .get("inheritsFrom")
@@ -115,6 +115,32 @@ fn read_profile(
 /// directory that an install of the other loader overwrites. Naming the loader
 /// keeps the two apart; every other id is kept as stated, so reinstalling a
 /// build reaches the same directory.
+#[axlauncher_attributes::compat(
+    reason = "Forge installers before 1.12.2 build 2851 embed versionInfo and a universal JAR in install_profile.json",
+    remove_when = "Forge v1 inline installer support (pre-1.12.2 build 2851) is dropped"
+)]
+fn try_parse_forge_inline(
+    kind: LoaderKind,
+    archive: &mut InstallerArchive<'_>,
+    install: &Value,
+    game_version: &str,
+) -> Option<Result<LoaderProfile, LoaderError>> {
+    (kind == LoaderKind::Forge && install.get("versionInfo").is_some())
+        .then(|| forge_inline::parse(archive, install, game_version))
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Older Forge installer archives state the profile ID in install_profile.json version when version.json omits id",
+    remove_when = "All supported Forge and NeoForge installers state id in version.json"
+)]
+fn legacy_install_version_id(install: &Value) -> Option<&str> {
+    install.get("version").and_then(Value::as_str)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "NeoForge 1.20.1 installers state version IDs as 1.20.1-forge-<build>, colliding with Forge 1.20.1",
+    remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+)]
 fn managed_id(kind: LoaderKind, stated: &str) -> String {
     if kind == LoaderKind::NeoForge && stated.contains("-forge-") && !stated.contains("neoforge") {
         return stated.replace("-forge-", "-neoforge-");

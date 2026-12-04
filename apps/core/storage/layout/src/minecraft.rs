@@ -40,6 +40,10 @@ pub(super) fn native_directory(
     if is_ascii(&directory) {
         return Ok(directory);
     }
+    ascii_fallback_native_directory(folder, fallback)
+}
+
+fn ascii_fallback_native_directory(folder: &Path, fallback: &Path) -> io::Result<PathBuf> {
     if is_ascii(fallback) {
         let absolute = std::path::absolute(folder)?;
         return Ok(fallback.join(path_digest(&absolute)));

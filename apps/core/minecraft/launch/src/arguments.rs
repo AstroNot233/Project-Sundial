@@ -235,6 +235,10 @@ pub fn game(arguments: &Arguments, target: &Target, values: &Values) -> Vec<Stri
 /// Options the modern list already states are dropped, together with their
 /// inline values: a merged loader profile can carry the same option in both
 /// shapes, and the game's parser rejects a repeated option.
+#[axlauncher_attributes::compat(
+    reason = "Minecraft manifests before 1.13 (17w43a) state game arguments as a single whitespace-delimited minecraftArguments string",
+    remove_when = "Minecraft versions prior to 1.13 (17w43a) are dropped"
+)]
 pub fn legacy_game(legacy: &str, modern: &[String], values: &Values) -> Vec<String> {
     let modern_options: std::collections::HashSet<&str> = modern
         .iter()
@@ -255,8 +259,16 @@ pub fn legacy_game(legacy: &str, modern: &[String], values: &Values) -> Vec<Stri
     assembler.finish()
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Placeholder resolver for pre-1.13 flat minecraftArguments strings",
+    remove_when = "Minecraft versions prior to 1.13 (17w43a) are dropped"
+)]
 struct LegacyValues<'a>(&'a Values);
 
+#[axlauncher_attributes::compat(
+    reason = "Placeholder resolution for pre-1.13 flat minecraftArguments strings",
+    remove_when = "Minecraft versions prior to 1.13 (17w43a) are dropped"
+)]
 impl Resolve for LegacyValues<'_> {
     fn resolve(&self, name: &str) -> Value {
         if self.0.is_omitted(name) {
@@ -273,6 +285,10 @@ impl Resolve for LegacyValues<'_> {
 ///
 /// A value is whatever does not itself start with `-`; the game's own options
 /// never take a negative number, so this cannot swallow a neighbouring flag.
+#[axlauncher_attributes::compat(
+    reason = "Deduplicates inline option values when merging pre-1.13 flat minecraftArguments with modern arguments.game",
+    remove_when = "Minecraft versions prior to 1.13 (17w43a) are dropped"
+)]
 fn skip_inline_value(tokens: &mut std::iter::Peekable<std::str::SplitWhitespace<'_>>) {
     let Some(next) = tokens.peek() else {
         return;

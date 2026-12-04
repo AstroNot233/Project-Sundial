@@ -99,6 +99,14 @@ fn declared_outputs(processor: &Processor, minecraft: bool) -> Vec<(&str, Option
             .map(|(path, sha)| (path.as_str(), Some(sha.as_str())))
             .collect();
     }
+    cli_flag_outputs(processor, minecraft)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Forge binarypatcher and NeoForge installer recipes omit processor.outputs for generated client JARs and only pass --output flags",
+    remove_when = "All supported Forge and NeoForge installer recipes declare generated client artifacts in processor.outputs"
+)]
+fn cli_flag_outputs(processor: &Processor, minecraft: bool) -> Vec<(&str, Option<&str>)> {
     if !minecraft
         && !processor
             .jar
