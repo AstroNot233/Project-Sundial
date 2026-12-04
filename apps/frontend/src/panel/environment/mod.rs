@@ -3,11 +3,15 @@
 
 //! Data root, paths and settings.
 
-use std::path::Path;
+use std::path::PathBuf;
 
+use axlauncher_core::desktop::bootstrap::{
+    DataRoot, DataRootError, DataRootRequest, LoadedDataRoot, load_data_root,
+};
 use axlauncher_core::desktop::launching::DEFAULT_GAME_LANGUAGE;
-use axlauncher_core::desktop::settings::{DesktopSettings, SettingsCommandError, ThemeChoice};
-use axlauncher_core::storage::{DataDir, Directory};
+use axlauncher_core::desktop::settings::{
+    SettingsClient, SettingsCommandError, SettingsRequest, SettingsSnapshot, ThemeChoice,
+};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
@@ -16,13 +20,19 @@ use axlauncher_ui::{
 };
 
 use crate::i18n::tr;
-use crate::{describe_origin, load_at, palette_for};
+use crate::ui_scheduler::submit_latest_window_reply;
+use crate::{describe_origin, palette_for};
 
 use super::RootView;
 
 mod language;
+mod minecraft_roots;
+mod root_init;
+pub(super) mod settings_commands;
 mod state;
+mod workspace;
 pub(super) use language::LanguagePicker;
+pub(super) use root_init::RootInit;
 pub(super) use state::{EnvironmentFeedback, GameLanguageField};
 
 fn path_row(index: usize, label: &str, path: &std::path::Path, muted: Hsla) -> AnyElement {
@@ -46,6 +56,32 @@ fn path_row(index: usize, label: &str, path: &std::path::Path, muted: Hsla) -> A
                 .text_color(muted),
         )
         .into_any_element()
+}
+
+pub(super) fn settings_appearance(settings: Option<&SettingsSnapshot>) -> (ThemeChoice, &str) {
+    settings.map_or((ThemeChoice::default(), ""), |settings| {
+        (settings.theme(), settings.default_game_language())
+    })
+}
+
+fn environment_paths(data: Option<&DataRoot>, muted: Hsla, cx: &App) -> Vec<AnyElement> {
+    let Some(summary) = data.map(SettingsClient::data_directory_summary) else {
+        return Vec::new();
+    };
+    [
+        (tr(cx, "settings.paths.root"), summary.root()),
+        (tr(cx, "settings.workspace.label"), summary.workspace()),
+        (tr(cx, "settings.paths.profiles"), summary.profiles()),
+        (tr(cx, "settings.paths.game"), summary.game_root()),
+        (tr(cx, "settings.paths.versions"), summary.versions()),
+        (tr(cx, "settings.paths.libraries"), summary.libraries()),
+        (tr(cx, "settings.paths.assets"), summary.assets()),
+        (tr(cx, "settings.paths.settings"), summary.settings_file()),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (label, path))| path_row(index, label, path, muted))
+    .collect()
 }
 
 impl RootView {
@@ -81,7 +117,7 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let paths = self.environment_paths(muted, cx);
+        let paths = environment_paths(self.paths.as_ref(), muted, cx);
         let read_only = self.settings_readonly();
         let language = self.game_language.value(cx);
         let save_disabled = read_only
@@ -102,6 +138,8 @@ impl RootView {
                     .gap_3()
                     .child(language_picker)
                     .child(self.root_controls(cx))
+                    .child(self.workspace_controls(read_only, cx))
+                    .child(self.minecraft_root_controls(read_only, cx))
                     .children(paths)
                     .child(self.settings_controls(cx, read_only, save_disabled))
                     .child(
@@ -140,29 +178,6 @@ impl RootView {
                     })),
             )
             .into_any_element()
-    }
-
-    fn environment_paths(&self, muted: Hsla, cx: &App) -> Vec<AnyElement> {
-        let Some(summary) = self
-            .settings_service
-            .as_ref()
-            .map(DesktopSettings::data_directory_summary)
-        else {
-            return Vec::new();
-        };
-        [
-            (tr(cx, "settings.paths.root"), summary.root()),
-            (tr(cx, "settings.paths.profiles"), summary.profiles()),
-            (tr(cx, "settings.paths.game"), summary.game_root()),
-            (tr(cx, "settings.paths.versions"), summary.versions()),
-            (tr(cx, "settings.paths.libraries"), summary.libraries()),
-            (tr(cx, "settings.paths.assets"), summary.assets()),
-            (tr(cx, "settings.paths.settings"), summary.settings_file()),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, (label, path))| path_row(index, label, path, muted))
-        .collect()
     }
 
     fn settings_controls(
@@ -213,41 +228,80 @@ impl RootView {
             .unwrap_or_else(|| tr(cx, "settings.origin.not-loaded").to_string())
     }
 
-    pub(super) fn apply_root(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let text = self.root_input.read(cx).value().trim().to_string();
-        self.memory_edits.invalidate();
-        let loaded = match self.load_selected_root(Path::new(&text)) {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                self.environment_feedback.show_error(error);
-                cx.notify();
-                return;
-            }
+    pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(paths) = self.paths.clone() else {
+            return;
         };
-        self.apply_loaded(loaded, window, cx);
-        self.record_data_root();
+        self.request_data_root(DataRootRequest::Reload(paths), window, cx);
+    }
+
+    pub(super) fn record_data_root(&mut self) {
+        match &self.paths {
+            Some(paths) => self
+                .activity
+                .info(format!("Data root: {}", paths.root().display())),
+            None => self.activity.error("Data root unknown"),
+        }
+    }
+
+    pub(super) fn apply_root(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let root = PathBuf::from(self.root_input.read(cx).value().trim());
+        let request = DataRootRequest::Select {
+            previous: self.paths.clone(),
+            root,
+        };
+        self.request_data_root(request, window, cx);
+    }
+
+    fn request_data_root(
+        &mut self,
+        request: DataRootRequest,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.environment_feedback.clear();
+        self.memory_edits.invalidate();
+        let reply = load_data_root(&self.events, request.clone());
+        submit_latest_window_reply(
+            &self.ui,
+            "load-data-root",
+            reply,
+            move |view, result, window, cx| view.finish_data_root(request, result, window, cx),
+            window,
+            cx,
+        );
         cx.notify();
     }
 
-    fn load_selected_root(&self, root: &Path) -> Result<crate::Loaded, String> {
-        let paths = match self.paths.clone() {
-            Some(mut paths) => paths
-                .set_directory(Directory::AppData, Some(root))
-                .map(|()| paths),
-            None => DataDir::isolated(root),
+    pub(in crate::panel) fn finish_data_root(
+        &mut self,
+        request: DataRootRequest,
+        result: Result<LoadedDataRoot, DataRootError>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let loaded = match result {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                let message = error.to_string();
+                self.environment_feedback.show_error(message.clone());
+                self.activity.error(message);
+                return;
+            }
+        };
+        if !self.apply_loaded(loaded, window, cx) {
+            self.request_data_root(request, window, cx);
+            return;
         }
-        .map_err(|error| error.to_string())?;
-        let loaded = load_at(paths);
-        if loaded.settings.is_none() {
-            return Err(loaded
-                .notice
-                .expect("failed settings load reports an error"));
+        if matches!(request, DataRootRequest::Reload(_)) {
+            self.activity.info("Reloaded settings and instances");
+        } else {
+            self.record_data_root();
         }
-        Ok(loaded)
     }
 
     pub(super) fn save_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(service) = self.settings_service.clone() else {
+        let Some(service) = self.settings_client.clone() else {
             self.environment_feedback
                 .show_error(tr(cx, "settings.data-directory.required"));
             cx.notify();
@@ -264,16 +318,33 @@ impl RootView {
         let language_changed = raw_language.trim() != settings.default_game_language();
         let theme = (settings.theme() != self.theme).then_some(self.theme);
         let language = language_changed.then(|| raw_language.to_string());
-        match service.save_environment(theme, language) {
-            Ok(saved) => {
-                let launcher_language = saved.launcher_language();
+        self.submit_settings(
+            settings_commands::ENVIRONMENT,
+            service.submit(SettingsRequest::Environment {
+                theme,
+                default_game_language: language,
+            }),
+            Self::apply_environment_save,
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn apply_environment_save(
+        &mut self,
+        result: Result<(), SettingsCommandError>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match result {
+            Ok(()) => {
+                let language = self
+                    .settings
+                    .as_ref()
+                    .map_or("", |saved| saved.default_game_language());
                 self.game_language
-                    .set_value(saved.default_game_language().to_owned(), window, cx);
-                self.theme = saved.theme();
-                palette_for(self.theme).apply(cx);
-                self.set_settings(Some(saved), cx);
-                self.apply_launcher_language(launcher_language, window, cx);
-                self.reload_sources(window, cx);
+                    .sync_saved(language, language, window, cx);
                 self.environment_feedback.show_saved(cx);
                 self.activity.success("Saved settings");
             }

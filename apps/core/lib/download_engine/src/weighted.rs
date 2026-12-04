@@ -66,7 +66,7 @@ impl WeightedConnections {
     }
 
     fn rebalance<T>(&self, update: impl FnOnce(&mut State) -> T) -> T {
-        let mut state = self.state.lock().expect("HTTP/1.1 connection shares");
+        let mut state = self.state.lock().expect("file connection shares");
         let result = update(&mut state);
         state.allocate();
         state.files.values().for_each(FileDemand::publish_target);
@@ -181,7 +181,7 @@ impl FileShare<'_> {
     }
 
     fn try_acquire(&self) -> bool {
-        let mut state = self.pool.state.lock().expect("HTTP/1.1 connection shares");
+        let mut state = self.pool.state.lock().expect("file connection shares");
         let file = state.files.get_mut(&self.id).expect("registered file");
         if file.active >= file.target {
             return false;
@@ -201,12 +201,7 @@ pub(crate) struct ShareLease<'a>(&'a FileShare<'a>);
 
 impl Drop for ShareLease<'_> {
     fn drop(&mut self) {
-        let mut state = self
-            .0
-            .pool
-            .state
-            .lock()
-            .expect("HTTP/1.1 connection shares");
+        let mut state = self.0.pool.state.lock().expect("file connection shares");
         let file = state.files.get_mut(&self.0.id).expect("registered file");
         file.active -= 1;
         if file.active < file.target {

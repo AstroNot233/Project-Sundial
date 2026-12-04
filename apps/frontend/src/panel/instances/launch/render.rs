@@ -3,7 +3,7 @@
 
 //! The selected profile and its read-only launch diagnostics.
 
-use axlauncher_core::launch::{LaunchCommand, flow::VersionInspection};
+use axlauncher_core::desktop::launching::LaunchPreflight;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, Button, Context, Disableable, ElementId, GroupBox, Hsla, IntoElement,
@@ -12,7 +12,7 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-use super::{Inspection, Output, RootView};
+use super::{Inspection, RootView};
 
 impl RootView {
     pub(in crate::panel) fn render_launch(&self, cx: &mut Context<'_, Self>) -> AnyElement {
@@ -22,7 +22,7 @@ impl RootView {
         let java_pending = self
             .instances
             .selected()
-            .is_some_and(|entry| self.java_write_pending(entry.profile.id(), cx));
+            .is_some_and(|entry| self.java_write_pending(entry, cx));
         let disabled = busy || java_pending || self.selected_version().is_none();
 
         GroupBox::new()
@@ -80,12 +80,9 @@ impl RootView {
         let version = self.selected_version().unwrap_or("No game version");
         v_flex()
             .gap_1()
-            .child(Label::new(format!(
-                "{} · {version}",
-                entry.profile.instance.name
-            )))
+            .child(Label::new(format!("{} · {version}", entry.name())))
             .child(
-                Label::new(entry.directory.display().to_string())
+                Label::new(entry.location().directory().display().to_string())
                     .text_xs()
                     .text_color(muted),
             )
@@ -96,8 +93,11 @@ impl RootView {
 impl Inspection {
     fn render_output(&self, muted: Hsla, danger: Hsla) -> Option<AnyElement> {
         self.output.as_ref().map(|output| match output {
-            Ok(Output::Version(version)) => version_details(version, muted),
-            Ok(Output::Command(command)) => command_details(command, muted),
+            Ok(LaunchPreflight::Version(lines)) => v_flex()
+                .gap_1()
+                .children(line_labels(lines.iter().cloned(), "version-detail", muted))
+                .into_any_element(),
+            Ok(LaunchPreflight::Command(lines)) => command_details(lines, muted),
             Err(error) => Label::new(error.clone())
                 .text_xs()
                 .text_color(danger)
@@ -106,50 +106,7 @@ impl Inspection {
     }
 }
 
-fn version_details(inspection: &VersionInspection, muted: Hsla) -> AnyElement {
-    let version = inspection.version();
-    let asset_index = version
-        .asset_index
-        .as_ref()
-        .map_or("None", |index| index.id.as_str());
-    let inherited = inspection.parent().unwrap_or("None");
-    let java = version
-        .java_version
-        .as_ref()
-        .map_or_else(|| "System default".into(), |java| java.major.to_string());
-    let lines = [
-        format!("Version: {} ({})", version.id, version.kind),
-        format!("Main class: {}", version.main_class),
-        format!("Libraries: {}", version.libraries.len()),
-        format!("Client JAR: {}", version.jar_id()),
-        format!("Asset index: {asset_index}"),
-        format!("Inherits from: {inherited}"),
-        format!("Required Java: {java}"),
-        format!(
-            "Java executable: {}",
-            inspection.java().map_or_else(
-                || "No matching runtime found".to_owned(),
-                |path| path.display().to_string()
-            )
-        ),
-    ];
-    v_flex()
-        .gap_1()
-        .children(line_labels(lines, "version-detail", muted))
-        .into_any_element()
-}
-
-fn command_details(command: &LaunchCommand, muted: Hsla) -> AnyElement {
-    let mut lines = vec![
-        format!("Program: {}", command.program),
-        format!("Working directory: {}", command.working_directory.display()),
-        format!("Arguments ({})", command.args.len()),
-    ];
-    lines.extend(command.args.iter().cloned());
-    lines.extend(command.environment.iter().map(|(name, value)| match value {
-        Some(value) => format!("{name}={value}"),
-        None => format!("{name} (removed)"),
-    }));
+fn command_details(lines: &[String], muted: Hsla) -> AnyElement {
     div()
         .id("launch-command")
         .max_h_48()
@@ -157,7 +114,7 @@ fn command_details(command: &LaunchCommand, muted: Hsla) -> AnyElement {
         .child(
             v_flex()
                 .gap_1()
-                .children(line_labels(lines, "command-line", muted)),
+                .children(line_labels(lines.iter().cloned(), "command-line", muted)),
         )
         .into_any_element()
 }

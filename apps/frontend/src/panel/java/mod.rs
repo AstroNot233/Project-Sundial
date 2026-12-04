@@ -7,12 +7,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::desktop::installation::InstallTerminal;
-use axlauncher_core::desktop::java::JavaCatalog;
-use axlauncher_core::event::{EventEnvelope, EventScope};
-use axlauncher_core::launch::JavaRuntime;
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::events::{DesktopEvents, EventScope};
+use axlauncher_core::desktop::java::{JavaCatalog, JavaRuntimeView};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId,
@@ -25,14 +22,16 @@ use crate::i18n::tr;
 use crate::event_subscriptions::PanelSubscriptions;
 use crate::file_picker::choose_file;
 
+mod install_events;
 mod instance;
 pub(super) mod memory;
 mod operation;
 pub(super) use instance::InstancePicker;
+pub(super) use operation::preference_owner;
 use operation::{Activity, Operation, OperationError};
 
 pub(super) struct JavaPanel {
-    paths: Option<DataDir>,
+    paths: Option<DataRoot>,
     events: DesktopEvents,
     catalog: Option<Arc<JavaCatalog>>,
     error: Option<(Option<String>, String)>,
@@ -52,7 +51,7 @@ impl EventEmitter<JavaEvent> for JavaPanel {}
 
 impl JavaPanel {
     pub(super) fn new(
-        paths: Option<DataDir>,
+        paths: Option<DataRoot>,
         events: DesktopEvents,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -62,7 +61,7 @@ impl JavaPanel {
         panel
     }
 
-    fn idle(paths: Option<DataDir>, events: DesktopEvents) -> Self {
+    fn idle(paths: Option<DataRoot>, events: DesktopEvents) -> Self {
         Self {
             paths,
             events,
@@ -75,25 +74,7 @@ impl JavaPanel {
         }
     }
 
-    fn watch_installs(&mut self, cx: &mut Context<'_, Self>) {
-        let events = self.events.clone();
-        self.subscriptions.subscribe_latest(
-            &events,
-            "java-install-terminal",
-            Self::install_finished,
-            cx,
-        );
-    }
-
-    fn install_finished(
-        &mut self,
-        _event: &EventEnvelope<InstallTerminal>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.refresh(cx);
-    }
-
-    pub(super) fn reload(&mut self, paths: Option<DataDir>, cx: &mut Context<'_, Self>) {
+    pub(super) fn reload(&mut self, paths: Option<DataRoot>, cx: &mut Context<'_, Self>) {
         if self.change_paths(paths) {
             self.subscriptions.reset();
             self.subscriptions.rebind(EventScope::System);
@@ -103,9 +84,9 @@ impl JavaPanel {
         cx.notify();
     }
 
-    fn change_paths(&mut self, paths: Option<DataDir>) -> bool {
+    fn change_paths(&mut self, paths: Option<DataRoot>) -> bool {
         let mut changed = false;
-        if self.root() != paths.as_ref().map(|paths| paths.path(DataPath::Root)) {
+        if self.root() != paths.as_ref().map(DataRoot::root) {
             self.scope += 1;
             self.catalog = None;
             self.error = None;
@@ -117,7 +98,7 @@ impl JavaPanel {
     }
 
     fn root(&self) -> Option<&Path> {
-        self.paths.as_ref().map(|paths| paths.path(DataPath::Root))
+        self.paths.as_ref().map(DataRoot::root)
     }
 
     fn current(&self) -> Option<&(u64, Activity)> {
@@ -164,13 +145,11 @@ impl JavaPanel {
             .map(|(_, error)| (error.as_str(), true))
     }
 
-    fn begin(&mut self, activity: Activity) -> Option<DataDir> {
+    fn begin(&mut self, activity: Activity) -> Option<DataRoot> {
         let paths = self.paths.clone().filter(|_| !self.busy())?;
         self.error = None;
-        self.in_flight.insert(
-            paths.path(DataPath::Root).to_owned(),
-            (self.scope, activity),
-        );
+        self.in_flight
+            .insert(paths.root().to_owned(), (self.scope, activity));
         Some(paths)
     }
 
@@ -206,7 +185,8 @@ impl JavaPanel {
         cx: &mut Context<'_, Self>,
     ) {
         let profile = activity.profile().map(str::to_owned);
-        if activity.writes() && !matches!(outcome, Err(OperationError::LoadOrSave(_))) {
+        if activity.writes() && matches!(outcome, Ok(_) | Err(OperationError::RefreshAfterSave(_)))
+        {
             cx.emit(JavaEvent::CatalogWritten);
         }
         if matches!(activity, Activity::Loading)
@@ -217,9 +197,7 @@ impl JavaPanel {
         }
         match outcome {
             Ok(catalog) => self.catalog = Some(Arc::new(catalog)),
-            Err(OperationError::LoadOrSave(error) | OperationError::RefreshAfterSave(error)) => {
-                self.error = Some((profile, error))
-            }
+            Err(error) => self.error = Some((profile, error.to_string())),
         }
     }
 
@@ -227,7 +205,7 @@ impl JavaPanel {
         let Some(paths) = self.begin(Activity::ChoosingFile) else {
             return;
         };
-        let root = paths.path(DataPath::Root).to_owned();
+        let root = paths.root().to_owned();
         let selection = choose_file("Choose a Java executable", cx);
         cx.spawn(async move |view, cx| {
             let outcome = selection.await;
@@ -348,7 +326,7 @@ fn java_toolbar(disabled: bool, cx: &mut Context<'_, JavaPanel>) -> impl IntoEle
 
 #[derive(Default)]
 struct RuntimeRow<'a> {
-    runtime: Option<&'a JavaRuntime>,
+    runtime: Option<&'a JavaRuntimeView>,
     preferred: Vec<u32>,
 }
 
@@ -417,7 +395,7 @@ fn runtime_actions(
     disabled: bool,
     cx: &mut Context<'_, JavaPanel>,
 ) -> AnyElement {
-    let major = row.runtime.map(JavaRuntime::major);
+    let major = row.runtime.map(JavaRuntimeView::major);
     let prefer = major
         .filter(|major| !row.preferred.contains(major))
         .map(|major| {
@@ -478,7 +456,7 @@ fn java_path_label(id: ElementId, text: String, color: Hsla) -> impl IntoElement
         )
 }
 
-fn runtime_title(runtime: &JavaRuntime) -> String {
+fn runtime_title(runtime: &JavaRuntimeView) -> String {
     match runtime.architecture() {
         Some(arch) => format!("Java {} · {arch}", runtime.full_version()),
         None => format!("Java {}", runtime.full_version()),

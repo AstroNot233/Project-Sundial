@@ -17,7 +17,7 @@ fn project_references_open_their_provider_with_the_id() {
 fn the_content_project_event_navigates_to_discover() {
     use axlauncher_core::desktop::events::DesktopLifecycle;
     use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::DataPath;
+    use axlauncher_core::storage::{DataDir, DataPath};
     use axlauncher_ui::{Palette, WindowOptions, kit};
     use gpui::TestAppContext;
 
@@ -26,13 +26,18 @@ fn the_content_project_event_navigates_to_discover() {
     let profiles = data.path(DataPath::Profiles);
     profile::create(profiles, "Instance", Game::new("1.21.11")).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let mut loaded = crate::load_at(data.clone());
+    let (mut loaded, _) = axlauncher_core::desktop::bootstrap::load_startup_with_events(
+        data.clone(),
+        &lifecycle.events(),
+    );
     loaded.paths = None;
     let startup = crate::Startup {
         palette: Palette::Dark,
-        profiles: profile::discover(profiles),
+        instances: crate::scan_instances(Some(&data), None),
         loaded,
         events: lifecycle.events(),
+        settings: None,
+        modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&lifecycle.events()),
     };
     let app = TestAppContext::single();
     let (_, view) = app.update(|cx| {
@@ -133,11 +138,21 @@ fn binding_prunes_selection_and_busy_states_disable_mutations() {
 
 #[cfg(debug_assertions)]
 fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentIndexDebug>) {
+    use axlauncher_core::desktop::content::{ResourceKind, UpdateState};
+
     assert!(!panel.mutation_disabled());
     panel.select_all(true, cx);
     assert_eq!(panel.selected.len(), 49);
+    let pack = ContentEntry::local(
+        "resourcepacks/textures.zip",
+        ResourceKind::ResourcePack,
+        3,
+        None,
+        true,
+        UpdateState::NotApplicable,
+    );
     let list = ContentList {
-        entries: vec![fixture_row(1)],
+        entries: vec![fixture_row(1), pack],
         refresh: None,
         revision: 1,
     };
@@ -155,6 +170,7 @@ fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentI
     assert!(matches!(panel.error, Some(PanelError::List)));
     panel.apply_list(generation, Ok(list), cx);
     assert!(panel.error.is_none());
+    assert_late_progress_does_not_replace_loaded_content(panel, cx);
     assert_eq!(panel.selected.len(), 1);
     assert!(panel.selected.contains("mods/example-1.jar"));
     panel.files_busy = true;
@@ -165,6 +181,43 @@ fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentI
     panel.working = false;
     panel.select_all(false, cx);
     assert!(panel.selected.is_empty());
+    panel.select_all(true, cx);
+    assert_eq!(panel.selected.len(), 1);
+    assert!(!panel.selected.contains("resourcepacks/textures.zip"));
+}
+
+#[cfg(debug_assertions)]
+fn assert_late_progress_does_not_replace_loaded_content(
+    panel: &mut ContentIndexDebug,
+    cx: &mut Context<'_, ContentIndexDebug>,
+) {
+    use axlauncher_core::desktop::content::{ContentStage, RefreshKind};
+    use axlauncher_core::event::{EventEnvelope, EventOrigin};
+
+    let scope = EventScope::System;
+    let canceled = ContentRefreshTerminal {
+        subject: scope,
+        kind: RefreshKind::Instance,
+        outcome: RefreshOutcome::Canceled,
+        revision: 1,
+    };
+    let canceled = EventEnvelope::new(scope, EventOrigin::System, canceled);
+    let terminal = canceled.metadata().id;
+    let sample = ContentRefreshEvent {
+        terminal,
+        stage: ContentStage::Hashing,
+        files: 2,
+        hashed: 1,
+        resolved: 0,
+        revision: 0,
+    };
+    let progress = EventView::from(EventEnvelope::new(scope, EventOrigin::System, sample));
+    panel.scope = Some(scope);
+    panel.active = Some(RefreshTicket { terminal });
+    panel.sample(&progress, cx);
+    assert_eq!(progress.metadata().state_version, None);
+    assert_eq!(panel.revision.requested(), 1);
+    assert!(panel.progress.is_none());
 }
 
 #[test]
@@ -208,7 +261,7 @@ fn populated_table_leaves_room_for_the_toolbar_and_spans_the_header() {
 fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
     use axlauncher_core::desktop::events::DesktopLifecycle;
     use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::DataPath;
+    use axlauncher_core::storage::{DataDir, DataPath};
     use axlauncher_ui::{Palette, WindowOptions, kit, px, size};
     use gpui::{TestAppContext, VisualTestContext};
 
@@ -217,11 +270,17 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_debug_page() {
     let profiles = data.path(DataPath::Profiles);
     profile::create(profiles, "Fabulously Optimized", Game::new("1.21.11")).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
+    let (loaded, settings) = axlauncher_core::desktop::bootstrap::load_startup_with_events(
+        data.clone(),
+        &lifecycle.events(),
+    );
     let startup = crate::Startup {
         palette: Palette::Dark,
-        profiles: profile::discover(profiles),
-        loaded: crate::load_at(data),
+        instances: crate::scan_instances(Some(&data), loaded.settings.as_ref()),
+        loaded,
         events: lifecycle.events(),
+        settings,
+        modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&lifecycle.events()),
     };
     let app = TestAppContext::single();
     let (handle, _) = app.update(|cx| {
@@ -361,19 +420,22 @@ fn populated(
     cx: &mut Context<'_, ContentIndexDebug>,
 ) -> ContentIndexDebug {
     use axlauncher_core::state::profile::{self, Game};
-    use axlauncher_core::storage::DataPath;
+    use axlauncher_core::storage::{DataDir, DataPath};
 
     let mut view = ContentIndexDebug::new(events, window, cx);
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let profiles = data.path(DataPath::Profiles);
     profile::create(profiles, "Fabulously Optimized", Game::new("1.21.11")).unwrap();
-    let choices = profile::discover(profiles)
-        .instances
-        .iter()
-        .map(|entry| Choice::from_entry(entry, false))
-        .collect();
-    view.set_inventory(Some(data), choices, window, cx);
+    let choices = axlauncher_core::desktop::instance_model::discover_root(
+        &data,
+        &axlauncher_core::desktop::instance_model::InstanceRoot::Workspace,
+    )
+    .instances
+    .iter()
+    .filter_map(|entry| Choice::from_entry(entry, false))
+    .collect();
+    view.set_inventory(Some(data.into()), choices, window, cx);
     assert!(view.scope.is_some());
     assert_eq!(view.subscriptions.len(), 1);
     // The layout fixture owns its rows for the lifetime of the test window.
@@ -384,20 +446,16 @@ fn populated(
 
 #[cfg(debug_assertions)]
 fn fixture_row(index: usize) -> ContentEntry {
-    use axlauncher_core::desktop::content::{ContentState, Platform, UpdateState};
+    use axlauncher_core::desktop::content::{ContentState, Platform, ResourceKind, UpdateState};
 
-    ContentEntry {
-        relative_path: format!("mods/example-{index}.jar"),
-        enabled: true,
-        size_bytes: 3,
-        sha1: None,
-        state: ContentState::Identified(Platform::Modrinth),
-        update: UpdateState::Unchecked,
-        project: None,
-        version: None,
-        latest: None,
-        project_stale: false,
-        icon: None,
-        required_by: Vec::new(),
-    }
+    let mut entry = ContentEntry::local(
+        &format!("mods/example-{index}.jar"),
+        ResourceKind::Mod,
+        3,
+        None,
+        true,
+        UpdateState::Unchecked,
+    );
+    entry.state = ContentState::Identified(Platform::Modrinth);
+    entry
 }

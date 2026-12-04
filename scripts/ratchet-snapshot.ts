@@ -47,40 +47,25 @@ function isRegularFile(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
-interface TrackedFiles {
-  readonly files: readonly string[];
-  readonly sources: ReadonlyMap<string, string>;
-}
+const TREE_ENTRY = /^100(?:644|755) blob ([a-f0-9]+)\t([^]*)$/;
 
-function trackedFiles(root: string): TrackedFiles {
-  const output = execFileSync("git", ["ls-files", "-z"], {
-    cwd: root,
-    maxBuffer: MAX_GIT_OUTPUT,
-  });
-  const entries = output
-    .toString("utf8")
-    .split(NUL)
-    .filter((file) => file.length > 0);
-  const files: string[] = [];
+function snapshotSources(root: string, revision: string | undefined): ReadonlyMap<string, string> {
+  const args = revision === undefined ? ["ls-files", "-z"] : ["ls-tree", "-rz", "--full-tree", revision];
+  const output = execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: MAX_GIT_OUTPUT });
   const sources = new Map<string, string>();
-  for (const source of entries) {
-    const file = normalizePath(source);
-    if (!isRegularFile(join(root, source))) {
+  for (const entry of output.split(NUL)) {
+    const treeEntry = revision === undefined ? undefined : TREE_ENTRY.exec(entry);
+    const path = revision === undefined ? entry : treeEntry?.[2];
+    if (!path || (revision === undefined && !isRegularFile(join(root, path)))) {
       continue;
     }
-    const existing = sources.get(file);
-    if (existing !== undefined) {
-      if (existing === source) {
-        continue;
-      }
-      throw new Error(
-        `ratchet: tracked paths collide after normalisation: ${existing} and ${source}`,
-      );
+    const file = normalizePath(path);
+    if (sources.has(file) && (revision !== undefined || sources.get(file) !== path)) {
+      throw new Error(`ratchet: tracked paths collide after normalisation at ${path}`);
     }
-    files.push(file);
-    sources.set(file, source);
+    sources.set(file, treeEntry?.[1] ?? path);
   }
-  return { files: files.sort(compareUtf16), sources };
+  return sources;
 }
 
 /// Tracked files and their normalised text, read lazily.
@@ -89,15 +74,16 @@ export class RepositorySnapshot {
   readonly files: readonly string[];
   private readonly fileSet: ReadonlySet<string>;
   private readonly sourcePaths: ReadonlyMap<string, string>;
+  private readonly revision: string | undefined;
   private readonly textCache = new Map<string, string>();
   private readonly byteCache = new Map<string, Buffer>();
   private readonly strippedCache = new Map<string, string>();
 
-  constructor(root: string) {
+  constructor(root: string, revision?: string) {
     this.root = root;
-    const tracked = trackedFiles(root);
-    this.files = tracked.files;
-    this.sourcePaths = tracked.sources;
+    this.revision = revision;
+    this.sourcePaths = snapshotSources(root, revision);
+    this.files = [...this.sourcePaths.keys()].sort(compareUtf16);
     this.fileSet = new Set(this.files);
   }
 
@@ -110,13 +96,27 @@ export class RepositorySnapshot {
     if (cached !== undefined) {
       return cached;
     }
-    const path = join(this.root, this.sourcePaths.get(file) ?? file);
+    const source = this.sourcePaths.get(file);
+    const bytes = this.revision === undefined
+      ? this.readWorkingFile(file, source ?? file)
+      : this.readBlob(file, source);
+    this.byteCache.set(file, bytes);
+    return bytes;
+  }
+
+  private readWorkingFile(file: string, source: string): Buffer {
+    const path = join(this.root, source);
     if (!isRegularFile(path)) {
       throw new Error(`ratchet: refusing to read non-regular file ${file}`);
     }
-    const bytes = readFileSync(path);
-    this.byteCache.set(file, bytes);
-    return bytes;
+    return readFileSync(path);
+  }
+
+  private readBlob(file: string, object: string | undefined): Buffer {
+    if (object === undefined) {
+      throw new Error(`ratchet: missing tracked file ${file}`);
+    }
+    return execFileSync("git", ["cat-file", "blob", object], { cwd: this.root, maxBuffer: MAX_GIT_OUTPUT });
   }
 
   /// UTF-8 text with CRLF normalised to LF.

@@ -205,7 +205,8 @@ impl<N: AuthNetwork> Catalog<N> {
                 retry_after_seconds,
             });
         }
-        let mut request = Request::new(url.as_str(), USER_AGENT).with_api_key(&self.key);
+        let mut request = Request::new(url.as_str(), USER_AGENT);
+        request.set_api_key(&self.key);
         request.body = body;
         let response = self.network.send(request).await.map_err(transport_error)?;
         match response.status {
@@ -248,8 +249,11 @@ impl<N: AuthNetwork> Catalog<N> {
             return Err(CatalogError::InvalidRequest);
         }
         let url = endpoint(path);
-        let batches: Vec<Vec<T>> = stream::iter(ids.chunks(limit))
+        let requests: Vec<_> = ids
+            .chunks(limit)
             .map(|chunk| self.batch_chunk(&url, field, chunk))
+            .collect();
+        let batches: Vec<Vec<T>> = stream::iter(requests)
             .buffered(BATCH_CONCURRENCY)
             .try_collect()
             .await?;

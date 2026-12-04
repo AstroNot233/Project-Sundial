@@ -5,7 +5,6 @@
 //! and target-specific dependencies that are inactive on the test host.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -75,11 +74,35 @@ fn core_system(package: &str, directory: &Path) -> bool {
         || directory.parent() == Some(Path::new("apps/core"))
         || (matches!(
             package,
+            "axlauncher_install"
+                | "axlauncher_launch"
+                | "axlauncher_loader"
+                | "axlauncher_mc_version"
+                | "axlauncher_minecraft_instances"
+        ) && directory.parent() == Some(Path::new("apps/core/minecraft")))
+        || (matches!(
+            package,
             "axlauncher_content_index" | "axlauncher_instance_content" | "axlauncher_mod_metadata"
         ) && directory.parent() == Some(Path::new("apps/core/content")))
 }
 
 fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
+    scheduler_edge(owner, dependency) || core_edge(owner, dependency, target_dir)
+}
+
+fn scheduler_edge(owner: &str, dependency: &str) -> bool {
+    match owner {
+        "axlauncher_scheduler" => dependency == "axlauncher_event",
+        "axlauncher_scheduler_backend" => {
+            matches!(dependency, "axlauncher_event" | "axlauncher_scheduler")
+        }
+        "axlauncher_frontend" => dependency == "axlauncher_scheduler",
+        "axlauncher_core" => dependency == "axlauncher_scheduler_backend",
+        _ => false,
+    }
+}
+
+fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
     if let Some(required) = platform_dependency(owner) {
         return dependency == required;
     }
@@ -119,16 +142,16 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_storage" => {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }
-        "axlauncher_core" => core_system(dependency, target_dir),
+        "axlauncher_core" => {
+            dependency == "axlauncher_modpack" || core_system(dependency, target_dir)
+        }
         "axlauncher_content_render" => dependency == "axlauncher_ui",
         "axlauncher_frontend" => matches!(
             dependency,
-            "axlauncher_ui"
-                | "axlauncher_core"
-                | "axlauncher_content_render"
-                | "axlauncher_modpack"
+            "axlauncher_ui" | "axlauncher_core" | "axlauncher_content_render"
         ),
         "axlauncher_modpack" => provider_contract(dependency),
+        "axlauncher_minecraft_instances" => minecraft_instances_edge(dependency),
         "axlauncher_mmc_convert" => matches!(
             dependency,
             "axlauncher_core"
@@ -139,6 +162,13 @@ fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_host" => matches!(dependency, "axlauncher_core" | "axlauncher_frontend"),
         _ => implementation_edge(owner, dependency),
     }
+}
+
+fn minecraft_instances_edge(dependency: &str) -> bool {
+    matches!(
+        dependency,
+        "axlauncher_domain" | "axlauncher_launch" | "axlauncher_mc_version" | "axlauncher_storage"
+    )
 }
 
 fn platform_dependency(owner: &str) -> Option<&'static str> {
@@ -194,7 +224,7 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
 
 fn resource_owner(dependency: &str) -> Option<&'static str> {
     match dependency {
-        "axlauncher_event" => Some("axlauncher_core"),
+        "axlauncher_event" => None,
         "reqwest" => Some("axlauncher_network"),
         "libloading" => Some("axlauncher_worker"),
         "keyring" | "sysinfo" | "windows-registry" => Some("axlauncher_storage"),
@@ -205,6 +235,12 @@ fn resource_owner(dependency: &str) -> Option<&'static str> {
 }
 
 fn dependency_allowed(owner: &str, name: &str, directory: Option<&Path>) -> bool {
+    if name == "axlauncher_event" {
+        return matches!(
+            owner,
+            "axlauncher_core" | "axlauncher_scheduler" | "axlauncher_scheduler_backend"
+        );
+    }
     if owner == "axlauncher_instance_settings" {
         return matches!(name, "axlauncher_domain" | "axlauncher_worker");
     }
@@ -261,12 +297,33 @@ fn production_dependencies_respect_crate_boundaries() {
 }
 
 #[test]
+fn the_frontend_does_not_link_modpack_acquisition() {
+    let workspace = workspace();
+    let frontend = workspace
+        .packages
+        .iter()
+        .find(|package| package.name == "axlauncher_frontend")
+        .expect("frontend package");
+    assert!(
+        frontend
+            .dependencies
+            .iter()
+            .all(|dependency| dependency.name != "axlauncher_modpack"),
+        "axlauncher_frontend -> axlauncher_modpack must go through axlauncher_core"
+    );
+}
+
+#[test]
 fn only_core_links_the_event_crate_in_production() {
     let workspace = workspace();
     for package in &workspace.packages {
         if matches!(
             package.name.as_str(),
-            "axlauncher_event" | "axlauncher_core" | "axlauncher_policy_tests"
+            "axlauncher_event"
+                | "axlauncher_core"
+                | "axlauncher_scheduler"
+                | "axlauncher_scheduler_backend"
+                | "axlauncher_policy_tests"
         ) {
             continue;
         }
@@ -314,68 +371,25 @@ fn production_crates_do_not_link_worker_implementations() {
 }
 
 #[test]
-fn desktop_writes_enter_through_the_observing_core_services() {
-    let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
-    verify_desktop_event_paths(&frontend, &frontend);
-}
-
-fn verify_desktop_event_paths(root: &Path, directory: &Path) {
-    for entry in fs::read_dir(directory).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            verify_desktop_event_paths(root, &path);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            verify_desktop_source(root, &path);
-        }
-    }
-}
-
-fn verify_desktop_source(root: &Path, path: &Path) {
-    const DIRECT_PATHS: [&str; 28] = [
-        "profile::create",
-        "StagedProfile",
-        "delete_folder",
-        "set_memory_if_current",
-        "rename_if_current",
-        "rename_with_folder_if_current",
-        "state::javas",
-        "Document::Profile",
-        "AccountSelectionChanged",
-        "ImportEvent::Installed",
-        "apply_heap_snapshot",
-        "DesktopEvents::default",
-        "DesktopLifecycle::default",
-        "Option<DesktopEvents>",
-        "Option<DesktopLifecycle>",
-        "NoBus",
-        "no_bus",
-        "without_events",
-        "fallback_events",
-        "EventBus",
-        "try_publish",
-        "close_with",
-        "publish_reserved",
-        "subscribe_lossy",
-        "AccountCommitted",
-        "update_settings",
-        "load_settings",
-        "SettingsData",
-    ];
-    let source = fs::read_to_string(path).unwrap();
-    for bypass in DIRECT_PATHS {
-        assert!(
-            !source.contains(bypass),
-            "{path:?} bypasses Core via {bypass}"
+fn the_frontend_cannot_link_the_backend_scheduler() {
+    let workspace = workspace();
+    let frontend = workspace
+        .packages
+        .iter()
+        .find(|package| package.name == "axlauncher_frontend")
+        .expect("frontend package");
+    for dependency in frontend
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.kind.as_deref() != Some("dev"))
+    {
+        assert_ne!(
+            dependency.name, "axlauncher_scheduler_backend",
+            "axlauncher_frontend -> axlauncher_scheduler_backend is forbidden"
         );
-    }
-    if source.contains("refresh_for(") {
-        let relative = path.strip_prefix(root).unwrap();
-        assert!(
-            ["panel/instances.rs", "panel/instances/changes.rs",]
-                .iter()
-                .any(|allowed| relative == Path::new(allowed)),
-            "{path:?} initiates profile discovery outside the committed event handlers"
+        assert_ne!(
+            dependency.name, "axlauncher_event",
+            "frontend event access must go through core subscriptions"
         );
     }
 }

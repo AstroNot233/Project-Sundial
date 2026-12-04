@@ -5,8 +5,8 @@
 
 use std::cell::Cell;
 
-use axlauncher_core::domain::is_visible_instance_name;
-use axlauncher_core::state::profile::ProfileFolderName;
+use axlauncher_core::desktop::instance_settings::validate_folder_name;
+use axlauncher_core::desktop::instances::{is_version_id, is_visible_instance_name};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, AsyncWindowContext, Button, ButtonVariants, Checkbox, Context, Disableable,
@@ -15,15 +15,16 @@ use axlauncher_ui::{
 };
 
 type Save = Task<Result<(), String>>;
-type Commit = dyn Fn(String, Option<ProfileFolderName>, &mut App) -> Result<Save, String>;
+type Commit = dyn Fn(String, Option<String>, &mut App) -> Result<Save, String>;
 
 pub(super) fn open(
     name: String,
+    minecraft: bool,
     window: &mut Window,
     cx: &mut App,
-    commit: impl Fn(String, Option<ProfileFolderName>, &mut App) -> Result<Save, String> + 'static,
+    commit: impl Fn(String, Option<String>, &mut App) -> Result<Save, String> + 'static,
 ) {
-    let editor = cx.new(|cx| RenameEditor::new(Box::new(commit), name, window, cx));
+    let editor = cx.new(|cx| RenameEditor::new(Box::new(commit), name, minecraft, window, cx));
     let first_render = Cell::new(true);
     window.open_dialog(cx, move |dialog, window, cx| {
         if first_render.replace(false) {
@@ -49,6 +50,7 @@ struct RenameEditor {
     commit: Box<Commit>,
     name: Entity<InputState>,
     rename_folder: bool,
+    minecraft: bool,
     saving: bool,
     error: Option<String>,
 }
@@ -65,6 +67,7 @@ impl RenameEditor {
     fn new(
         commit: Box<Commit>,
         name: String,
+        minecraft: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -74,6 +77,7 @@ impl RenameEditor {
             commit,
             name,
             rename_folder: false,
+            minecraft,
             saving: false,
             error: None,
         }
@@ -91,12 +95,17 @@ impl RenameEditor {
         }
     }
 
-    fn folder(&self, name: &str) -> Result<Option<ProfileFolderName>, String> {
+    fn folder(&self, name: &str) -> Result<Option<String>, String> {
         if !is_visible_instance_name(name) {
             return Err("Enter an instance name.".into());
         }
+        if self.minecraft {
+            return is_version_id(name)
+                .then_some(None)
+                .ok_or_else(|| "Enter a valid Minecraft folder name.".into());
+        }
         self.rename_folder
-            .then(|| ProfileFolderName::new(name))
+            .then(|| validate_folder_name(name).map(|()| name.to_owned()))
             .transpose()
             .map_err(|error| error.to_string())
     }
@@ -171,7 +180,8 @@ impl Render for RenameEditor {
         let name = self.name.read(cx).value();
         let name = name.trim();
         let folder = self.folder(name);
-        let destination = matches!(folder, Ok(Some(_))).then_some(name);
+        let destination =
+            (matches!(folder, Ok(Some(_))) || self.minecraft && folder.is_ok()).then_some(name);
         let error = self.error.as_ref().or_else(|| folder.as_ref().err());
         v_flex()
             .gap_3()
@@ -186,13 +196,15 @@ impl Render for RenameEditor {
                             .disabled(self.saving),
                     ),
             )
-            .child(
-                Checkbox::new("instance-rename-folder")
-                    .label("Also rename the instance folder")
-                    .checked(self.rename_folder)
-                    .disabled(self.saving)
-                    .on_change(cx.listener(Self::toggle_folder)),
-            )
+            .when(!self.minecraft, |form| {
+                form.child(
+                    Checkbox::new("instance-rename-folder")
+                        .label("Also rename the instance folder")
+                        .checked(self.rename_folder)
+                        .disabled(self.saving)
+                        .on_change(cx.listener(Self::toggle_folder)),
+                )
+            })
             .when_some(destination, |form, name| {
                 form.child(
                     Label::new(format!("Folder name · {name}"))

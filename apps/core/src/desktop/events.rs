@@ -4,6 +4,7 @@
 //! The desktop process's event context and lifecycle.
 
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{
@@ -13,41 +14,48 @@ use std::sync::{
 use std::time::Duration;
 
 use axlauncher_event::{
-    CallbackObserver, Delivery, EventBus, EventEnvelope, EventId, EventMetadata, EventOrigin,
-    EventPayload, EventScope, Registration, RegistrationError, Reservation, ReserveError,
-    ScopedRegistration, TraceRecord,
+    CallbackObserver, Delivery, EventBus, EventEnvelope, EventMetadata, Registration,
+    RegistrationError, Reservation, ScopedRegistration, TraceRecord,
 };
 use axlauncher_observability::{HookRegistry, Metrics};
+use axlauncher_scheduler_backend::{BackendScheduler, Limits, Reply, SchedulerError};
 use tokio::{
     runtime::Handle,
     sync::{Mutex as AsyncMutex, OwnedMutexGuard},
 };
 use uuid::Uuid;
 
-use self::content::{ContentTasks, DesktopContent, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
-use axlauncher_storage::DataDir;
+use self::content::{ContentTasks, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
+use self::pipeline::command_pipeline;
+use super::downloads::DownloadCenter;
 
-pub mod bootstrap;
 pub mod content;
 mod lifecycle;
 mod observability;
+mod pipeline;
+mod subscription;
 mod workers;
 
+pub use axlauncher_event::{EventId, EventOrigin, EventPayload, EventScope, ReserveError};
 pub use lifecycle::{
     DesktopEventStartupError, DesktopLifecycle, LifecycleEvent, Stage, StageStatus,
 };
 use observability::Instrumentation;
 pub use observability::{DiagnosticKind, InstrumentationEvent};
+pub use subscription::{EventView, ScopedSubscription, UiDelivery};
 pub use workers::WorkerEvent;
 
 /// An application-owned event context shared by desktop services.
 #[derive(Clone)]
 pub struct DesktopEvents {
     bus: EventBus,
+    downloads: DownloadCenter,
+    network_root: Arc<Mutex<Option<EventScope>>>,
     runtime: Handle,
-    roots: Arc<Mutex<HashMap<PathBuf, Arc<RootEvents>>>>,
+    roots: Arc<Mutex<HashMap<EventRoot, Arc<RootEvents>>>>,
     content: Arc<ContentTasks>,
     instrumentation: Arc<Instrumentation>,
+    commands: BackendScheduler,
 }
 
 /// Opaque identity of a managed root for the lifetime of a desktop session.
@@ -63,10 +71,14 @@ impl RootScope {
 pub(super) struct RootEvents {
     scope: RootScope,
     instance_commit: Mutex<()>,
-    instance_revision: AtomicU64,
-    settings_commit: Mutex<()>,
-    settings_revision: AtomicU64,
+    state_version: AtomicU64,
     account_commit: Arc<AsyncMutex<()>>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum EventRoot {
+    Data(PathBuf),
+    Profiles(PathBuf),
 }
 
 impl RootEvents {
@@ -80,22 +92,17 @@ impl RootEvents {
             .expect("desktop instance commits")
     }
 
-    pub(super) fn instance_revision(&self) -> u64 {
-        self.instance_revision.load(Ordering::Acquire)
+    pub(super) fn state_version(&self) -> Option<NonZeroU64> {
+        NonZeroU64::new(self.state_version.load(Ordering::Acquire))
     }
 
-    pub(super) fn next_instance_revision(&self) -> u64 {
-        self.instance_revision.fetch_add(1, Ordering::AcqRel) + 1
-    }
-
-    pub(super) fn order_settings_commits(&self) -> MutexGuard<'_, ()> {
-        self.settings_commit
-            .lock()
-            .expect("desktop settings commits")
-    }
-
-    pub(super) fn next_settings_revision(&self) -> u64 {
-        self.settings_revision.fetch_add(1, Ordering::AcqRel) + 1
+    /// Advances the scope's version inside its serialized commit and publish sequence.
+    pub(super) fn advance_state_version(&self) -> NonZeroU64 {
+        let previous = self.state_version.fetch_add(1, Ordering::AcqRel);
+        NonZeroU64::new(previous.wrapping_add(1)).unwrap_or_else(|| {
+            axlauncher_observability::fatal("Desktop state version exhausted");
+            std::process::abort();
+        })
     }
 }
 
@@ -118,6 +125,9 @@ impl DesktopEvents {
         instrumentation: Arc<Instrumentation>,
     ) -> Self {
         Self {
+            commands: BackendScheduler::new(runtime.clone(), Limits::default()),
+            downloads: DownloadCenter::new(bus.clone(), runtime),
+            network_root: Arc::default(),
             bus,
             runtime: runtime.clone(),
             roots: Arc::default(),
@@ -126,8 +136,97 @@ impl DesktopEvents {
         }
     }
 
-    pub(super) fn content_service(&self, data: DataDir) -> DesktopContent {
-        DesktopContent::bind(data, self.bus.clone(), Arc::clone(&self.content))
+    pub(in crate::desktop) fn command_pipeline<C, F>(
+        &self,
+        finalizer: F,
+        options: axlauncher_event::CallbackOptions,
+        handler: impl axlauncher_scheduler_backend::Handler<C>,
+    ) -> axlauncher_scheduler_backend::Pipeline<C, F>
+    where
+        C: axlauncher_scheduler_backend::Command,
+        F: axlauncher_scheduler_backend::Finalizer<C>,
+    {
+        command_pipeline(&self.commands, finalizer, options, handler)
+    }
+
+    pub(super) fn query<Q, T, E, F>(
+        &self,
+        query: EventEnvelope<Q>,
+        options: axlauncher_event::CallbackOptions,
+        read: impl FnOnce(Q) -> F + Send + 'static,
+    ) -> Reply<T, E>
+    where
+        Q: EventPayload + Clone,
+        T: Send + 'static,
+        E: From<SchedulerError> + Send + 'static,
+        F: Future<Output = Result<T, E>> + Send,
+    {
+        self.commands.query(query, options, read)
+    }
+
+    pub(super) fn spawn_cleanup(&self, task: impl Future<Output = ()> + Send + 'static) {
+        drop(self.runtime.spawn(task));
+    }
+
+    fn content_context(&self) -> (EventBus, Arc<ContentTasks>, DownloadCenter) {
+        (
+            self.bus.clone(),
+            Arc::clone(&self.content),
+            self.download_center(),
+        )
+    }
+
+    pub(in crate::desktop) fn close_commands(&self) {
+        self.commands.close();
+    }
+
+    pub(in crate::desktop) async fn drain_commands(&self) {
+        self.commands.drained().await;
+    }
+
+    pub fn download_center(&self) -> DownloadCenter {
+        self.downloads.clone()
+    }
+
+    pub(super) fn activate_network_settings(
+        &self,
+        root: &RootEvents,
+        version: Option<NonZeroU64>,
+        apply: impl FnOnce(),
+    ) -> bool {
+        let mut active = self
+            .network_root
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if version < root.state_version() {
+            return false;
+        }
+        apply();
+        *active = Some(root.scope().event_scope());
+        true
+    }
+
+    pub(super) fn apply_network_commit(&self, scope: EventScope, apply: impl FnOnce()) {
+        let active = self
+            .network_root
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.is_none_or(|active| active == scope) {
+            apply();
+        }
+    }
+
+    pub(super) fn begin_download(
+        &self,
+        kind: super::downloads::DownloadTaskKind,
+        label: &str,
+        stages: &[super::downloads::StageKind],
+    ) -> Result<super::downloads::TaskOwner, super::downloads::DownloadsClosed> {
+        self.downloads.begin(kind, label, stages)
+    }
+
+    fn close_downloads(&self) {
+        self.downloads.close();
     }
 
     fn close_content(&self) {
@@ -152,14 +251,20 @@ impl DesktopEvents {
     }
 
     pub(super) fn root_events(&self, path: &Path) -> Arc<RootEvents> {
+        self.events_for_root(EventRoot::Data(path.to_path_buf()))
+    }
+
+    pub(super) fn profile_events(&self, path: &Path) -> Arc<RootEvents> {
+        self.events_for_root(EventRoot::Profiles(path.to_path_buf()))
+    }
+
+    fn events_for_root(&self, root: EventRoot) -> Arc<RootEvents> {
         let mut roots = self.roots.lock().expect("desktop event roots");
-        Arc::clone(roots.entry(path.to_path_buf()).or_insert_with(|| {
+        Arc::clone(roots.entry(root).or_insert_with(|| {
             Arc::new(RootEvents {
                 scope: RootScope(Uuid::new_v4()),
                 instance_commit: Mutex::new(()),
-                instance_revision: AtomicU64::new(0),
-                settings_commit: Mutex::new(()),
-                settings_revision: AtomicU64::new(0),
+                state_version: AtomicU64::new(0),
                 account_commit: Arc::default(),
             })
         }))
@@ -211,6 +316,13 @@ impl DesktopEvents {
 
     pub(super) fn try_reserve(&self, scope: EventScope) -> Result<Reservation, ReserveError> {
         self.bus.reserve(scope, Duration::ZERO)
+    }
+
+    pub(super) fn try_reserve_pair(
+        &self,
+        scope: EventScope,
+    ) -> Result<[Reservation; 2], ReserveError> {
+        self.bus.reserve_pair(scope, Duration::ZERO)
     }
 
     fn instrument(&self, registration: Registration) -> Registration {

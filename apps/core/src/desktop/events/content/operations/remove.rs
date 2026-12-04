@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::Cache;
-use axlauncher_state::profile::{self, ContentFileError};
+use axlauncher_state::profile::ContentFileError;
 
+use super::super::ContentSelection;
 use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, ContentRemoval, ContentSelection,
-    DesktopContent, OperationError, OperationOutcome, RemovedContent,
+    ContentInstance, ContentOperation, ContentOperationKind, ContentRemoval, DesktopContent,
+    OperationError, OperationOutcome, RemovedContent,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -60,9 +61,10 @@ impl DesktopContent {
         selections: Vec<ContentSelection>,
         removal: ContentRemoval,
     ) -> Result<(RemovalReport, OperationOutcome), OperationError> {
-        super::super::listing::read_profile(instance)
+        instance
+            .target()
             .map_err(|_| OperationError::InstanceChanged)?;
-        let cache = Cache::read(instance.directory()).map_err(|_| OperationError::Runtime)?;
+        let cache = instance.read_cache().map_err(|_| OperationError::Runtime)?;
         let mut succeeded = 0;
         let mut items = Vec::with_capacity(selections.len());
         for selection in selections {
@@ -90,19 +92,15 @@ impl DesktopContent {
         let Some(stamp) = selection.stamp(cache) else {
             return RemovalOutcome::Changed;
         };
-        let _hold = match self.tasks.hold_mutation(instance.directory()) {
+        let _hold = match self.tasks.hold_mutation(instance.game_directory()) {
             Ok(hold) => hold,
             Err(OperationError::Running) => return RemovalOutcome::InUse,
             Err(error) => return RemovalOutcome::Failed(error.to_string()),
         };
-        match profile::remove_content(
-            &self.data,
-            instance.directory(),
-            &instance.id,
-            &selection.relative_path,
-            stamp,
-            removal,
-        ) {
+        match instance
+            .files(&self.data)
+            .and_then(|files| files.remove(&selection.relative_path, stamp, removal))
+        {
             Ok(removed) => RemovalOutcome::Removed(removed),
             Err(ContentFileError::RecycleUnsupported) => RemovalOutcome::RecycleUnsupported,
             Err(ContentFileError::InUse) => RemovalOutcome::InUse,

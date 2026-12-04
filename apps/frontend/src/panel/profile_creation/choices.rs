@@ -3,9 +3,11 @@
 
 //! Loader and build choices for the instance form.
 
-use axlauncher_core::desktop::{catalog, settings::LauncherLanguage};
-use axlauncher_core::spi::{LoaderKind, LoaderVersion};
-use axlauncher_core::state::profile::Game;
+use axlauncher_core::desktop::{
+    data::GameSelection,
+    launching::{self, LoaderBuild, LoaderKind},
+    settings::LauncherLanguage,
+};
 use axlauncher_ui::{SearchableVec, SelectItem, SharedString};
 
 use super::AUTOMATIC;
@@ -40,10 +42,10 @@ impl SelectItem for Choice {
 
 pub(super) fn loader_choices(language: LauncherLanguage) -> SearchableVec<Choice> {
     let mut choices = SearchableVec::new(vec![Choice::new(
-        Game::VANILLA_KIND,
+        GameSelection::VANILLA_KIND,
         text(language, "instances.create.loader.vanilla"),
     )]);
-    for kind in catalog::supported_loaders() {
+    for kind in launching::supported_loaders() {
         let label = match kind {
             LoaderKind::Fabric => "Fabric",
             LoaderKind::LegacyFabric => "Legacy Fabric",
@@ -59,7 +61,7 @@ pub(super) fn loader_choices(language: LauncherLanguage) -> SearchableVec<Choice
 
 pub(super) fn loader_build_choices(
     kind: Option<LoaderKind>,
-    versions: &[LoaderVersion],
+    versions: &[LoaderBuild],
     language: LauncherLanguage,
 ) -> SearchableVec<Choice> {
     let stability_label = if kind == Some(LoaderKind::Forge) {
@@ -72,12 +74,12 @@ pub(super) fn loader_build_choices(
         text(language, "instances.create.loader.automatic"),
     )]);
     for version in versions {
-        let label = if version.stable == Some(true) {
-            format!("{} · {stability_label}", version.version)
+        let label = if version.is_stable() {
+            format!("{} · {stability_label}", version.version())
         } else {
-            version.version.clone()
+            version.version().to_owned()
         };
-        choices.push(Choice::new(version.version.clone(), label));
+        choices.push(Choice::new(version.version().to_owned(), label));
     }
     choices
 }

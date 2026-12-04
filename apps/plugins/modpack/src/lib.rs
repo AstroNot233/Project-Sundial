@@ -63,7 +63,12 @@ impl ModpackPlugin {
         if candidates.next().transpose()?.is_some() {
             return Err(PackError::AmbiguousFormat);
         }
-        reader.read(archive, manifest)
+        let mut pack = reader.read(archive, manifest)?;
+        pack.file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned);
+        Ok(pack)
     }
 }
 
@@ -163,6 +168,7 @@ pub struct Pack {
     source: PackSource,
     name: String,
     version: String,
+    file_name: Option<String>,
     game: GameRequirements,
     required_count: usize,
     optional: Vec<OptionalFile>,
@@ -217,6 +223,10 @@ impl Pack {
 
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    pub fn file_name(&self) -> Option<&str> {
+        self.file_name.as_deref()
     }
 
     pub fn game(&self) -> &GameRequirements {

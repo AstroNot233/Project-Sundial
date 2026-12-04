@@ -15,6 +15,11 @@ use tokio::sync::Semaphore;
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
+use axlauncher_storage::DataPath;
+use std::path::Path;
+
+#[path = "content/packs.rs"]
+mod packs;
 
 pub(super) const DEADLINE: Duration = Duration::from_secs(5);
 

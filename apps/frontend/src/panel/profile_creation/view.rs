@@ -45,7 +45,33 @@ impl LoaderCatalog {
 
 impl Render for ProfileCreation {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let disabled = !self.enabled;
+        let disabled = !self.enabled || self.install_progress.is_some();
+        v_flex()
+            .id(if self.upgrading {
+                "upgrade-profile-form"
+            } else {
+                "create-profile-form"
+            })
+            .gap_2()
+            .child(self.creation_fields(disabled, cx))
+            .when(!self.manual, |column| {
+                column.child(self.catalog_feedback(cx))
+            })
+            .children(self.install_progress.map(|progress| {
+                Label::new(crate::installation_progress::state_message(progress, cx))
+                    .id("new-minecraft-instance-progress")
+                    .text_sm()
+            }))
+            .child(self.version_mode_button(disabled, cx))
+    }
+}
+
+impl ProfileCreation {
+    fn creation_fields(
+        &self,
+        disabled: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
         let has_loader = self.loader_kind(cx).is_some();
         let name_label = if self.upgrading {
             tr(cx, "instances.upgrade.copy-name-label")
@@ -60,55 +86,50 @@ impl Render for ProfileCreation {
             .placeholder(tr(cx, "instances.create.loader.choose"))
             .accessibility_label(tr(cx, "instances.create.loader"))
             .disabled(disabled);
-        v_flex()
-            .id(if self.upgrading {
-                "upgrade-profile-form"
-            } else {
-                "create-profile-form"
+        h_flex()
+            .gap_3()
+            .items_end()
+            .flex_wrap()
+            .child(field("profile-name-label", name_label, name).w_40())
+            .when(!self.upgrading && self.destination.has_minecraft(), |row| {
+                row.child(
+                    field(
+                        "profile-destination-label",
+                        tr(cx, "instances.create.destination"),
+                        self.destination.render(disabled, cx),
+                    )
+                    .w_48(),
+                )
             })
-            .gap_2()
             .child(
-                h_flex()
-                    .gap_3()
-                    .items_end()
-                    .flex_wrap()
-                    .child(field("profile-name-label", name_label, name).w_40())
-                    .child(
-                        field(
-                            "profile-minecraft-label",
-                            tr(cx, "instances.create.minecraft.label"),
-                            self.minecraft_input(disabled, cx),
-                        )
-                        .w_48(),
-                    )
-                    .child(
-                        field(
-                            "profile-loader-label",
-                            tr(cx, "instances.create.loader"),
-                            loader,
-                        )
-                        .w_32(),
-                    )
-                    .when(has_loader, |row| {
-                        row.child(
-                            field(
-                                "profile-loader-version-label",
-                                tr(cx, "instances.create.loader.version"),
-                                self.build_input(disabled, cx),
-                            )
-                            .w_48(),
-                        )
-                    })
-                    .child(self.submit_button(disabled, cx)),
+                field(
+                    "profile-minecraft-label",
+                    tr(cx, "instances.create.minecraft.label"),
+                    self.minecraft_input(disabled, cx),
+                )
+                .w_48(),
             )
-            .when(!self.manual, |column| {
-                column.child(self.catalog_feedback(cx))
+            .child(
+                field(
+                    "profile-loader-label",
+                    tr(cx, "instances.create.loader"),
+                    loader,
+                )
+                .w_32(),
+            )
+            .when(has_loader, |row| {
+                row.child(
+                    field(
+                        "profile-loader-version-label",
+                        tr(cx, "instances.create.loader.version"),
+                        self.build_input(disabled, cx),
+                    )
+                    .w_48(),
+                )
             })
-            .child(self.version_mode_button(disabled, cx))
+            .child(self.submit_button(disabled, cx))
     }
-}
 
-impl ProfileCreation {
     fn submit_button(&self, disabled: bool, cx: &mut Context<'_, Self>) -> Button {
         let label = if self.upgrading {
             "instances.upgrade.preview"

@@ -5,6 +5,18 @@
 use super::*;
 
 #[cfg(debug_assertions)]
+fn local_mod(path: &str, enabled: bool) -> ContentEntry {
+    ContentEntry::local(
+        path,
+        ResourceKind::Mod,
+        3,
+        None,
+        enabled,
+        UpdateState::Unchecked,
+    )
+}
+
+#[cfg(debug_assertions)]
 #[test]
 fn row_actions_request_the_opposite_enabled_state() {
     use std::cell::RefCell;
@@ -16,14 +28,8 @@ fn row_actions_request_the_opposite_enabled_state() {
 
     impl Render for ToggleRows {
         fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-            let on = ContentEntry::local("mods/on.jar", 3, None, true, UpdateState::Unchecked);
-            let off = ContentEntry::local(
-                "mods/off.jar.disabled",
-                3,
-                None,
-                false,
-                UpdateState::Unchecked,
-            );
+            let on = local_mod("mods/on.jar", true);
+            let off = local_mod("mods/off.jar.disabled", false);
             h_flex()
                 .gap_6()
                 .child(row_menu(&on, false, self.0.clone(), cx))
@@ -66,6 +72,68 @@ fn row_actions_request_the_opposite_enabled_state() {
             Some((path.to_owned(), enabled))
         );
     }
+    app.quit();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_world_data_pack_shows_its_type_and_reveals_its_file() {
+    use std::cell::RefCell;
+
+    use axlauncher_ui::{WindowOptions, kit};
+    use gpui::{Context, Modifiers, Render, TestAppContext, VisualTestContext};
+
+    const PACK: &str = "saves/First World/datapacks/example.zip";
+
+    struct DataPackRow(Rc<RowHandler>);
+
+    impl Render for DataPackRow {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+            let entry = ContentEntry::local(
+                PACK,
+                ResourceKind::DataPack,
+                3,
+                None,
+                true,
+                UpdateState::NotApplicable,
+            );
+            row(&entry, &Selection::default(), false, &self.0, cx)
+        }
+    }
+
+    let revealed = Rc::new(RefCell::new(None));
+    let captured = revealed.clone();
+    let action: Rc<RowHandler> = Rc::new(move |action, _, _| {
+        if let RowAction::Reveal(path) = action {
+            captured.replace(Some(path));
+        }
+    });
+    let app = TestAppContext::single();
+    let (handle, _) = app.update(|cx| {
+        kit::init(cx);
+        crate::i18n::set_language(
+            axlauncher_core::desktop::settings::LauncherLanguage::English,
+            cx,
+        );
+        kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|_| DataPackRow(action))
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    let _ = window.update(|window, cx| window.draw(cx));
+    assert!(
+        window
+            .debug_bounds("content-index-cell:Data pack")
+            .is_some()
+    );
+    let trigger = window
+        .debug_bounds("content-index-row-menu:saves/First World/datapacks/example.zip")
+        .unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    let _ = window.update(|window, cx| window.draw(cx));
+    window.simulate_keystrokes("down enter");
+    assert_eq!(revealed.borrow().as_deref(), Some(PACK));
     app.quit();
 }
 

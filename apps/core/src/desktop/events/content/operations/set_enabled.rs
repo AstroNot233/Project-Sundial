@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::Cache;
-use axlauncher_state::profile::{self, ContentFileError};
+use axlauncher_state::profile::ContentFileError;
 
+use super::super::ContentSelection;
 use super::super::SetEnabledOutcome;
 use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, ContentSelection, DesktopContent,
-    OperationError, OperationOutcome,
+    ContentInstance, ContentOperation, ContentOperationKind, DesktopContent, OperationError,
+    OperationOutcome,
 };
 
 impl DesktopContent {
@@ -32,9 +33,10 @@ impl DesktopContent {
         enabled: bool,
     ) -> Result<(SetEnabledOutcome, OperationOutcome), OperationError> {
         tokio::task::spawn_blocking(move || {
-            super::super::listing::read_profile(&instance)
+            instance
+                .target()
                 .map_err(|_| OperationError::InstanceChanged)?;
-            let cache = Cache::read(instance.directory()).map_err(|_| OperationError::Runtime)?;
+            let cache = instance.read_cache().map_err(|_| OperationError::Runtime)?;
             let outcome = self.set_enabled_one(&instance, selection, &cache, enabled);
             let succeeded = usize::from(outcome == SetEnabledOutcome::Applied);
             Ok((
@@ -59,19 +61,15 @@ impl DesktopContent {
         let Some(stamp) = selection.stamp(cache) else {
             return SetEnabledOutcome::Changed;
         };
-        let _hold = match self.tasks.hold_mutation(instance.directory()) {
+        let _hold = match self.tasks.hold_mutation(instance.game_directory()) {
             Ok(hold) => hold,
             Err(OperationError::Running) => return SetEnabledOutcome::InUse,
             Err(error) => return SetEnabledOutcome::Failed(error.to_string()),
         };
-        match profile::set_content_enabled(
-            &self.data,
-            instance.directory(),
-            &instance.id,
-            &selection.relative_path,
-            stamp,
-            enabled,
-        ) {
+        match instance
+            .files(&self.data)
+            .and_then(|files| files.set_enabled(&selection.relative_path, stamp, enabled))
+        {
             Ok(()) => SetEnabledOutcome::Applied,
             Err(ContentFileError::Changed | ContentFileError::InstanceChanged) => {
                 SetEnabledOutcome::Changed

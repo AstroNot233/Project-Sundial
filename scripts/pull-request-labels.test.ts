@@ -34,6 +34,15 @@ void test("platform shells map to platforms", () => {
   ]);
 });
 
+void test("scheduler packages map to the scheduler module", () => {
+  assert.deepEqual(modulesForPaths(["shared/scheduler/src/lib.rs"]), [
+    "scheduler",
+  ]);
+  assert.deepEqual(modulesForPaths(["shared/scheduler-backend/src/lib.rs"]), [
+    "scheduler",
+  ]);
+});
+
 void test("the host entry maps to platforms", () => {
   assert.deepEqual(modulesForPaths(["host/entry/src/lib.rs"]), ["platforms"]);
 });

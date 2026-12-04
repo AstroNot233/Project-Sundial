@@ -6,6 +6,8 @@
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{ActiveTheme, App, Entity, Input, InputState, Label, SharedString, Window};
 
+use axlauncher_core::desktop::settings::normalize_game_language;
+
 use crate::i18n::tr;
 
 pub(in crate::panel) struct GameLanguageField(Entity<InputState>);
@@ -27,7 +29,11 @@ impl GameLanguageField {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if previous != saved && self.value(cx).as_ref() == previous {
+        let draft = self.value(cx);
+        if draft.as_ref() != saved
+            && (draft.as_ref() == previous
+                || normalize_game_language(&draft).as_deref() == Some(saved))
+        {
             self.set_value(saved.to_owned(), window, cx);
         }
     }

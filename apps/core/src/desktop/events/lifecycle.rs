@@ -77,7 +77,7 @@ pub struct LifecycleEvent {
 impl EventPayload for LifecycleEvent {
     const CATEGORY: EventCategory = EventCategory::System;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,10 +167,11 @@ impl DesktopLifecycle {
             .counter(metric::DESKTOP_SHUTDOWN)
             .inc();
         tracing::info!("desktop shutdown requested");
+        self.events.close_commands();
         self.worker_events.close();
+        self.events.close_downloads();
         self.events.close_content();
         let dispatch = self.dispatch.take().expect("active desktop event runtime");
-        dispatch.close();
         let workers = begin_workers();
         Some(thread::spawn(move || {
             dispatch.drain(after_flush);
@@ -181,12 +182,13 @@ impl DesktopLifecycle {
 
 impl Drop for DesktopLifecycle {
     fn drop(&mut self) {
+        self.events.close_commands();
         self.worker_events.close();
+        self.events.close_downloads();
         self.events.close_content();
         let Some(dispatch) = self.dispatch.take() else {
             return;
         };
-        dispatch.close();
         thread::spawn(move || dispatch.drain(|_| {}))
             .join()
             .expect("finish desktop event dispatch");
@@ -196,6 +198,7 @@ impl Drop for DesktopLifecycle {
 struct Dispatch {
     runtime: Runtime,
     bus: EventBus,
+    events: DesktopEvents,
     reporter: tokio::task::JoinHandle<()>,
 }
 
@@ -224,6 +227,7 @@ impl Dispatch {
             Self {
                 runtime,
                 bus,
+                events: events.clone(),
                 reporter,
             },
             events,
@@ -236,7 +240,11 @@ impl Dispatch {
     }
 
     fn drain(self, after_flush: impl FnOnce(&EventBus)) {
-        self.runtime.block_on(self.bus.shutdown());
+        self.runtime.block_on(async {
+            self.events.drain_commands().await;
+            self.close();
+            self.bus.shutdown().await;
+        });
         let _ = self.runtime.block_on(self.reporter);
         after_flush(&self.bus);
     }

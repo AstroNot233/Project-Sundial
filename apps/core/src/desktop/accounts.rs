@@ -15,13 +15,25 @@ use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::{DesktopAccounts as Worker, ObserveCommit};
 use uuid::Uuid;
 
+use super::data::DataRoot;
 use super::events::{DesktopEvents, RequestCompletion, RootEvents, RootScope, publish_reserved};
 
+pub use axlauncher_network_spi::ServiceHost as SignInProxy;
 pub use axlauncher_worker::accounts::{
     Account, AccountCommit, AccountId, AccountKey, AccountSnapshot, Action, Change, ChoiceId,
     CommittedChange, Identity, LauncherAccount, LauncherId, Method, Persistence, Profile, Reply,
     SelectionChange, SignInCommit,
 };
+
+/// Local launch identity for diagnostics; never contains a live access token.
+#[derive(Clone)]
+pub struct PreviewSession(pub(super) axlauncher_launch::plan::Session);
+
+impl PreviewSession {
+    pub fn offline(name: impl Into<String>) -> Self {
+        Self(axlauncher_launch::plan::Session::offline(name.into()))
+    }
+}
 
 /// The account worker committed a mutation before reading its next snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +48,7 @@ impl AccountCommitted {
 impl EventPayload for AccountCommitted {
     const CATEGORY: EventCategory = EventCategory::Account;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 #[derive(Debug)]
@@ -71,12 +83,13 @@ pub struct DesktopAccounts {
 }
 
 /// The account lane for a data root. The device-user digest stays in the worker.
-pub fn root_scope(data: &DataDir, events: &DesktopEvents) -> RootScope {
-    events.root_events(data.path(DataPath::Root)).scope()
+pub fn root_scope(root: &std::path::Path, events: &DesktopEvents) -> RootScope {
+    events.root_events(root).scope()
 }
 
 /// A fresh handle keeps its session identity even across worker process reap and restart.
-pub fn for_root(data: DataDir, events: &DesktopEvents) -> Arc<DesktopAccounts> {
+pub fn for_root(data: impl Into<DataRoot>, events: &DesktopEvents) -> Arc<DesktopAccounts> {
+    let data = data.into().0;
     let root = events.root_events(data.path(DataPath::Root));
     Arc::new(DesktopAccounts {
         worker: Worker::new(data),
@@ -87,12 +100,23 @@ pub fn for_root(data: DataDir, events: &DesktopEvents) -> Arc<DesktopAccounts> {
 }
 
 impl DesktopAccounts {
+    pub fn preview(&self, account: &Account, proxy: Option<SignInProxy>) -> PreviewSession {
+        PreviewSession(
+            crate::launch_accounts::preview(account, &self.worker.data_dir())
+                .with_fallen_proxy(proxy),
+        )
+    }
+
     pub fn data_dir(&self) -> DataDir {
         self.worker.data_dir()
     }
 
     pub fn update_paths(&self, data: &DataDir) {
         self.worker.update_paths(data);
+    }
+
+    pub fn update_root_paths(&self, data: &DataRoot) {
+        self.update_paths(&data.0);
     }
 
     pub fn close(&self) {
@@ -224,7 +248,7 @@ pub enum AccountSessionApplied {
 impl EventPayload for AccountSessionApplied {
     const CATEGORY: EventCategory = EventCategory::Account;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 /// Tracks the last account root accepted into the view across service replacements.
@@ -268,7 +292,7 @@ pub struct AccountRequestSettled;
 impl EventPayload for AccountRequestSettled {
     const CATEGORY: EventCategory = EventCategory::Account;
     const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 impl AccountRequestSettled {
@@ -290,7 +314,7 @@ impl LaunchAccountSettled {
 impl EventPayload for LaunchAccountSettled {
     const CATEGORY: EventCategory = EventCategory::Account;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 pub(super) async fn resolve_for_launch(

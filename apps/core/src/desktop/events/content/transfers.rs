@@ -9,20 +9,18 @@ use std::{
 };
 
 use axlauncher_content_index::VersionRecord;
-use axlauncher_download_spi::{DownloadFailure, FileDownloader, PackOrigins};
+use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadFailure, FileDownloader, PackOrigins};
 use axlauncher_instance_content::operations::{DownloadSource, PublishedVersion};
 use axlauncher_state::profile::{self, ContentStage, StagedProfile};
 use axlauncher_storage::DataDir;
 use futures::{StreamExt, stream};
 
-use crate::desktop::downloads::{Downloads, for_pack};
+use crate::desktop::downloads::{StageKind, TaskStages};
 
 use super::{
     InstanceUpgradeMod, InstanceUpgradeModAction, VersionRef,
     versions::{cache_verified_versions, fetch_versions},
 };
-
-const MOD_DOWNLOAD_CONCURRENCY: usize = 4;
 
 pub(super) struct StagedModFile {
     _directory: ContentStage,
@@ -49,13 +47,6 @@ impl StagedModFile {
     }
 }
 
-pub(super) fn mod_downloaders(data: &DataDir) -> [Downloads; 2] {
-    [
-        for_pack(data.clone(), PackOrigins::Modrinth),
-        for_pack(data.clone(), PackOrigins::CurseForge),
-    ]
-}
-
 pub(super) fn mod_downloader<D>([modern, forge]: [&D; 2], origins: PackOrigins) -> Option<&D> {
     match origins {
         PackOrigins::Modrinth => Some(modern),
@@ -72,10 +63,7 @@ pub(super) async fn stage_in_selection_order<T, R, F: Future<Output = R>>(
         let work = stage(item);
         async move { (index, work.await) }
     });
-    let mut staged: Vec<_> = jobs
-        .buffer_unordered(MOD_DOWNLOAD_CONCURRENCY)
-        .collect()
-        .await;
+    let mut staged: Vec<_> = jobs.buffer_unordered(DEFAULT_CONCURRENCY).collect().await;
     staged.sort_unstable_by_key(|(index, _)| *index);
     staged.into_iter().map(|(_, result)| result).collect()
 }
@@ -85,14 +73,28 @@ pub(in crate::desktop) async fn apply_upgrade_mods(
     data: &DataDir,
     staged: &StagedProfile,
     mods: &[InstanceUpgradeMod],
+    stages: &TaskStages,
 ) -> Result<(), String> {
     let references: Vec<_> = mods
         .iter()
         .filter_map(InstanceUpgradeMod::replacement)
         .map(|candidate| candidate.reference.clone())
         .collect();
-    let versions = fetch_versions(data, &references).await;
-    let [modern, forge] = mod_downloaders(data);
+    let stage = stages.stage(StageKind::ContentFiles);
+    stage.start();
+    stage.set_expected(references.len(), 0);
+    let cancel = stages.cancellation();
+    let versions = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Err("Upgrade cancelled.".into()),
+        result = fetch_versions(data, &references) => result,
+    };
+    let modern = stage
+        .pack_downloader(data, PackOrigins::Modrinth)
+        .with_cancellation(cancel.clone());
+    let forge = stage
+        .pack_downloader(data, PackOrigins::CurseForge)
+        .with_cancellation(cancel.clone());
     let _lease = modern.hold();
     apply_mod_changes(staged, mods, &versions, [&modern, &forge]).await?;
     cache_verified_versions(
@@ -102,6 +104,7 @@ pub(in crate::desktop) async fn apply_upgrade_mods(
             Some((published.record, published.download?))
         }),
     );
+    stage.done();
     Ok(())
 }
 

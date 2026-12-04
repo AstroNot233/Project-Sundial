@@ -429,6 +429,7 @@ fn operation_error(error: OperationError, window: &mut Window, cx: &mut App) {
         OperationError::Busy => "content-index.busy",
         OperationError::Running => "content-index.running",
         OperationError::InstanceChanged => "content-index.instance-changed",
+        OperationError::Cancelled => "downloads.cancelled",
         OperationError::Closed | OperationError::Runtime => "content-index.operation-failed",
     };
     notify_error(tr(cx, key), window, cx);

@@ -6,8 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use axlauncher_core::desktop::installation::install_key;
-use axlauncher_core::state::profile::DiscoveredProfile;
+use axlauncher_core::desktop::{installation::InstallTarget, instance_model::Instance};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, Button, ButtonVariants, Disableable, Div, ElementId, IntoElement, Label,
@@ -40,6 +39,7 @@ struct ActionState<'a> {
     /// can be Complete from another profile, and this one still needs the
     /// button that would produce its id.
     recorded: bool,
+    repair: bool,
 }
 
 /// One instance row.
@@ -48,7 +48,7 @@ struct ActionState<'a> {
 /// so labels built in a loop would share one id and gpui's accessibility tree
 /// panics on the duplicate in debug builds.
 pub(super) fn row(
-    instance: &DiscoveredProfile,
+    instance: &Instance,
     selected: bool,
     installations: Option<&HashMap<String, Installation>>,
     launch: Option<&(String, Launch)>,
@@ -56,10 +56,10 @@ pub(super) fn row(
     cx: &App,
     on_action: impl Fn(RowAction, &mut App) + Clone + 'static,
 ) -> Div {
-    let action = instance.profile.game().and_then(|game| {
-        let version = game.effective_version();
-        let install =
-            install_key(game).map(|key| installations.and_then(|states| states.get(&key)));
+    let action = instance.game().and_then(|game| {
+        let version = game.version();
+        let install = InstallTarget::for_instance(instance)
+            .map(|target| installations.and_then(|states| states.get(&target.key())));
         let launch = match (version, launch) {
             (Some(version), Some((started_version, state)))
                 if state.is_active() || started_version == version =>
@@ -71,19 +71,21 @@ pub(super) fn row(
         (install.is_some() || launch.is_some() || version.is_some()).then(|| {
             instance_actions(
                 ActionState {
-                    directory: &instance.directory,
+                    directory: instance.location().directory(),
                     install,
                     launch,
                     launchable: version.is_some(),
                     availability,
-                    recorded: game.version_id.is_some(),
+                    repair: instance.profile_id().is_none(),
+                    recorded: instance.profile_id().is_none()
+                        || InstallTarget::profile_version_recorded(instance),
                 },
                 cx,
                 on_action.clone(),
             )
         })
     });
-    let path = &instance.directory;
+    let path = instance.location().directory();
     let select = Button::new(ElementId::Name(
         format!("inspect:{}", path.display()).into(),
     ))
@@ -91,7 +93,7 @@ pub(super) fn row(
     .toggled(selected)
     .accessibility_label(crate::i18n::interpolate(
         tr(cx, "instances.select-name"),
-        &[("name", &instance.profile.instance.name)],
+        &[("name", instance.name())],
     ))
     .on_click(move |_, _, cx| on_action(RowAction::Select, cx));
     div()
@@ -110,39 +112,39 @@ pub(super) fn row(
         )
 }
 
-fn description(instance: &DiscoveredProfile, cx: &App) -> impl IntoElement + use<> {
-    let profile = &instance.profile;
-    let details = profile.game().map_or_else(
+fn description(instance: &Instance, cx: &App) -> impl IntoElement + use<> {
+    let details = instance.game().map_or_else(
         || tr(cx, "instances.no-version").to_string(),
-        |game| match &game.loader {
-            Some(loader) => format!("{} · {}", game.minecraft, loader.kind),
-            None => game.minecraft.clone(),
+        |game| {
+            let base = game
+                .base()
+                .unwrap_or_else(|| tr(cx, "instances.no-version"));
+            game.loader().map_or_else(
+                || base.to_owned(),
+                |loader| format!("{base} · {}", loader.kind()),
+            )
         },
     );
-    let directory = instance.directory.display();
+    let directory = instance.location().directory().display();
+    let root = instance
+        .location()
+        .label(tr(cx, "settings.workspace.label"));
 
     div()
         .v_flex()
         .gap_1()
         .child(
-            Label::new(profile.instance.name.clone())
+            Label::new(instance.name().to_owned())
                 .id(ElementId::Name(format!("instance-name:{directory}").into()))
                 .text_base(),
         )
         .child(
-            Label::new(format!(
-                "{} · {details}",
-                instance
-                    .directory
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-            ))
-            .id(ElementId::Name(
-                format!("instance-detail:{directory}").into(),
-            ))
-            .text_xs()
-            .text_color(cx.theme().muted_foreground),
+            Label::new(format!("{root} · {details}"))
+                .id(ElementId::Name(
+                    format!("instance-detail:{directory}").into(),
+                ))
+                .text_xs()
+                .text_color(cx.theme().muted_foreground),
         )
 }
 
@@ -158,6 +160,7 @@ fn instance_actions(
         launchable,
         availability,
         recorded,
+        repair,
     } = state;
     let slot = install.flatten();
     // Complete is the shared slot's answer, which another profile may have
@@ -171,16 +174,14 @@ fn instance_actions(
         || matches!(slot, Some(Installation::Running(_)));
     let message = action_message(installation, launch, cx);
     let install_button = install.and_then(|_| {
-        let label = install_label(slot, recorded, cx)?;
-        let on_action = on_action.clone();
-        Some(
-            Button::new(ElementId::Name(
-                format!("install:{}", directory.display()).into(),
-            ))
-            .primary()
-            .disabled(busy)
-            .label(label)
-            .on_click(move |_, _, cx| on_action(RowAction::Install, cx)),
+        install_control(
+            directory,
+            slot,
+            recorded,
+            repair,
+            busy,
+            cx,
+            on_action.clone(),
         )
     });
     let buttons = div()
@@ -210,6 +211,35 @@ fn instance_actions(
                     .text_color(cx.theme().muted_foreground),
             )
         })
+}
+
+fn install_control(
+    directory: &Path,
+    slot: Option<&Installation>,
+    recorded: bool,
+    repair: bool,
+    busy: bool,
+    cx: &App,
+    on_action: impl Fn(RowAction, &mut App) + 'static,
+) -> Option<Button> {
+    if repair && matches!(slot, Some(Installation::Running(_))) {
+        return None;
+    }
+    let label = if repair {
+        tr(cx, "instances.repair")
+    } else {
+        install_label(slot, recorded, cx)?
+    };
+    Some(
+        Button::new(ElementId::Name(
+            format!("install:{}", directory.display()).into(),
+        ))
+        .when(repair, Button::outline)
+        .when(!repair, Button::primary)
+        .disabled(busy)
+        .label(label)
+        .on_click(move |_, _, cx| on_action(RowAction::Install, cx)),
+    )
 }
 
 /// The line under the buttons, or nothing when there is nothing to say.

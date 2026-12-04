@@ -12,11 +12,11 @@ use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
     ScopedRegistration,
 };
-use axlauncher_worker::accounts::AccountSnapshot;
+use axlauncher_worker::accounts::{AccountSnapshot, Identity};
 
 use super::*;
 
-pub(super) async fn assert_added(request: &mut Request<Reply>, launcher: LauncherId) {
+async fn assert_added(request: &mut Request<Reply>, launcher: LauncherId) {
     assert!(matches!(
         request.next().await,
         Some(Event::Reply(Reply::Saving))
@@ -29,7 +29,7 @@ pub(super) async fn assert_added(request: &mut Request<Reply>, launcher: Launche
     assert_account(request).await;
 }
 
-pub(super) async fn assert_account(read: &mut Request<Reply>) {
+async fn assert_account(read: &mut Request<Reply>) {
     let Some(Event::Reply(Reply::Snapshot {
         snapshot, notice, ..
     })) = read.next().await
@@ -79,7 +79,7 @@ fn desktop_account_events_report_only_committed_changes_in_their_root() {
         .configure_for_executable(fixture.source_executable.clone());
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let scope = root_scope(&fixture.data, &events);
+    let scope = root_scope(fixture.data.path(DataPath::Root), &events);
     let service = for_root(fixture.data.clone(), &events);
     let (_observer, received) = observe(&events, scope);
 
@@ -87,7 +87,7 @@ fn desktop_account_events_report_only_committed_changes_in_their_root() {
     assert!(notice.is_none());
     let second_path = fixture.root.path().join("other user data");
     let second = DataDir::isolated(second_path).unwrap();
-    let second_scope = root_scope(&second, &events);
+    let second_scope = root_scope(second.path(DataPath::Root), &events);
     let (_other_observer, other_events) = observe(&events, second_scope);
     let other = for_root(second, &events);
     let (other_root, _) = run(other.change(Change::Read)).unwrap();
@@ -274,4 +274,93 @@ fn assert_launcher_restores_minecraft_selection(
             minecraft: Some(key.id()),
         },
     );
+}
+
+#[test]
+#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
+fn one_executable_loads_accounts_only_on_demand() {
+    let fixture = Fixture::new();
+    let worker = fixture.accounts();
+    assert!(!fixture.has_extracted_libraries());
+    let hold = worker.hold();
+    let empty = account_snapshot(&fixture, &worker);
+    assert!(empty.selected().is_none());
+    assert_eq!(empty.launchers().len(), 1);
+    assert!(empty.launchers().next().unwrap().name().is_none());
+    let mut add = fixture.account(
+        &worker,
+        Action::Change(Change::AddOffline {
+            launcher: empty.launcher(),
+            name: "Notch".into(),
+            uuid: String::new(),
+        }),
+    );
+    let pid = worker.running_id().unwrap();
+    run(finish(&mut add)).unwrap();
+    let mut read = fixture.account(&worker, Action::Change(Change::Read));
+    assert_eq!(worker.running_id(), Some(pid));
+    run(assert_account(&mut read));
+    let selected = account_snapshot(&fixture, &worker).selected_key().unwrap();
+    let mut resolve = fixture.account(
+        &worker,
+        Action::Resolve {
+            key: selected,
+            proxy: None,
+        },
+    );
+    run(async {
+        assert!(matches!(
+            resolve.next().await,
+            Some(Event::Reply(Reply::Identity(Identity::Offline { name }))) if name == "Notch"
+        ));
+        finish(&mut resolve).await.unwrap();
+    });
+    drop(hold);
+    fixture.wait_for_cleanup();
+    assert!(worker.running_id().is_none());
+
+    let mut read = fixture.account(&worker, Action::Change(Change::Read));
+    run(assert_account(&mut read));
+    fixture.wait_for_cleanup();
+}
+
+#[test]
+#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
+fn account_worker_never_reuses_sessions_across_data_roots() {
+    let fixture = Fixture::new();
+    let worker = fixture.accounts();
+    let hold = worker.hold();
+    let launcher = account_snapshot(&fixture, &worker).launcher();
+    let mut add = fixture.account(
+        &worker,
+        Action::Change(Change::AddOffline {
+            launcher,
+            name: "Notch".into(),
+            uuid: String::new(),
+        }),
+    );
+    run(assert_added(&mut add, launcher));
+
+    let other = DataDir::isolated(fixture.root.path().join("other profile")).unwrap();
+    let action = || Command::new(&other, Action::Change(Change::Read));
+    let mut wrong_root = worker.request(&other, action()).unwrap();
+    assert!(
+        run(finish(&mut wrong_root))
+            .unwrap_err()
+            .contains("different data directory")
+    );
+    drop(hold);
+    worker.close_and_wait();
+    fixture.wait_for_cleanup();
+
+    let worker = fixture.accounts();
+    let mut read = worker.request(&other, action()).unwrap();
+    run(async {
+        let Some(Event::Reply(Reply::Snapshot { snapshot, .. })) = read.next().await else {
+            panic!("expected a snapshot of the new data root");
+        };
+        assert!(snapshot.selected().is_none());
+        finish(&mut read).await.unwrap();
+    });
+    worker.close_and_wait();
 }

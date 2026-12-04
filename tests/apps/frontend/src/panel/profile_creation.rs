@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{AUTOMATIC, LoaderCatalog, LoaderKind, LoaderVersion, loader_choices};
+use super::{AUTOMATIC, LoaderBuild, LoaderCatalog, LoaderKind, loader_choices};
 use axlauncher_core::state::{LauncherLanguage, profile::Game};
 use axlauncher_ui::{SelectDelegate, SelectItem, SharedString};
 
@@ -30,10 +30,7 @@ fn loader_labels_do_not_change_the_build_ids_saved_to_the_profile() {
             .build_choices(kind, LauncherLanguage::English)
             .is_none()
     );
-    catalog.ready(vec![LoaderVersion {
-        version: "47.4.28".into(),
-        stable: Some(true),
-    }]);
+    catalog.ready(vec![LoaderBuild::new("47.4.28".into(), true)]);
     for (language, automatic_label, stability_label) in [
         (LauncherLanguage::English, "Automatic", "Recommended"),
         (LauncherLanguage::SimplifiedChinese, "自动", "推荐"),

@@ -7,6 +7,7 @@ use axlauncher_content_index::{
     Channel, ContentIndex, Dependency, DependencyKind, Description, IndexError, Platform,
     ProjectRecord, ProjectRef, Sha1, Target, VersionRecord, VersionRef,
 };
+use axlauncher_domain::ResourceKind;
 
 /// Project identity and presentation fields for instance content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +80,9 @@ pub enum UpdateState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentEntry {
+    kind: ResourceKind,
     pub relative_path: String,
+    /// The archive's filename state according to the launcher suffix.
     pub enabled: bool,
     pub size_bytes: u64,
     pub sha1: Option<Sha1>,
@@ -129,6 +132,7 @@ impl ContentEntry {
 
     pub fn local(
         path: &str,
+        kind: ResourceKind,
         size_bytes: u64,
         sha1: Option<Sha1>,
         enabled: bool,
@@ -140,12 +144,17 @@ impl ContentEntry {
             ContentState::Unhashed
         };
         Self {
+            kind,
             relative_path: path.to_owned(),
             enabled,
             size_bytes,
             sha1,
             state,
-            update,
+            update: if kind == ResourceKind::Mod {
+                update
+            } else {
+                UpdateState::NotApplicable
+            },
             project: None,
             version: None,
             latest: None,
@@ -153,6 +162,10 @@ impl ContentEntry {
             icon: None,
             required_by: Vec::new(),
         }
+    }
+
+    pub fn kind(&self) -> ResourceKind {
+        self.kind
     }
 
     fn identify(&mut self, description: Description) {
@@ -165,7 +178,7 @@ impl ContentEntry {
         self.project = description.project.as_ref().map(ProjectSummary::from);
         self.latest = description.latest.as_ref().map(VersionSummary::from);
         self.project_stale = description.project_stale;
-        if description.update_checked {
+        if self.kind == ResourceKind::Mod && description.update_checked {
             let stale = description.update_stale;
             self.update = match description.update {
                 Some(version) => UpdateState::Available {
@@ -226,13 +239,16 @@ impl ContentEntry {
         VersionSelection::read(
             index,
             path,
-            entries.iter().map(|entry| {
-                (
-                    entry.relative_path.as_str(),
-                    entry.sha1.as_ref(),
-                    entry.enabled,
-                )
-            }),
+            entries
+                .iter()
+                .filter(|entry| entry.kind == ResourceKind::Mod)
+                .map(|entry| {
+                    (
+                        entry.relative_path.as_str(),
+                        entry.sha1.as_ref(),
+                        entry.enabled,
+                    )
+                }),
         )
     }
 }
@@ -313,7 +329,7 @@ fn enabled_versions(
 ) -> impl Iterator<Item = (&ContentEntry, &VersionSummary)> {
     entries
         .iter()
-        .filter(|entry| entry.enabled)
+        .filter(|entry| entry.kind == ResourceKind::Mod && entry.enabled)
         .filter_map(|entry| Some((entry, entry.version.as_ref()?)))
 }
 

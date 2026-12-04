@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use super::super::{transfers::StagedModFile, versions::cache_verified_versions};
 use super::{ContentInstance, ContentSelection, OperationError};
+use super::{transfers::StagedModFile, versions::cache_verified_versions};
 use crate::desktop::content::{ContentTasks, ProjectRef, SwitchOutcome, VersionRef};
 use axlauncher_content_index::{Cache, IndexError, IndexSession, VersionRecord};
 use axlauncher_domain::is_portable_directory_name;
@@ -14,7 +14,7 @@ use axlauncher_instance_content::{
     operations::{DownloadSource, PublishedVersion, replacement_name},
 };
 use axlauncher_state::profile::{
-    self, ContentFileError, ContentFileStamp, ContentReplacement, ReplacedContent,
+    ContentFileError, ContentFileStamp, ContentReplacement, ReplacedContent,
 };
 use axlauncher_storage::DataDir;
 
@@ -81,19 +81,22 @@ impl StagedReplacement {
         tasks: &ContentTasks,
         instance: &ContentInstance,
     ) -> Result<(ReplacedContent, Vec<ProjectRef>), SwitchOutcome> {
-        let _hold = tasks
-            .hold_mutation(instance.directory())
-            .map_err(|error| match error {
-                OperationError::Running => SwitchOutcome::InUse,
-                error => SwitchOutcome::Failed(error.to_string()),
-            })?;
+        let _hold =
+            tasks
+                .hold_mutation(instance.game_directory())
+                .map_err(|error| match error {
+                    OperationError::Running => SwitchOutcome::InUse,
+                    error => SwitchOutcome::Failed(error.to_string()),
+                })?;
         let request = ContentReplacement {
             old_relative_path: &self.old_path,
             expected: self.stamp,
             staged: self.file.path(),
             new_file_name: &self.new_name,
         };
-        let replaced = profile::replace_content(data, instance.directory(), &instance.id, request)
+        let replaced = instance
+            .files(data)
+            .and_then(|files| files.replace(request))
             .map_err(SwitchOutcome::from_file)?;
         cache_verified_versions(data, [(self.record, self.source)]);
         Ok((replaced, self.missing_required))
@@ -123,7 +126,9 @@ pub(super) async fn stage_download(
     let old_path = installed.path;
     let (_, old_name) = old_path.split_once('/').ok_or(SwitchOutcome::Changed)?;
     let new_name = replacement_name(old_name, installed.file_name.as_deref(), &file_name);
-    let directory = profile::stage_content(data, instance.directory(), &instance.id)
+    let directory = instance
+        .files(data)
+        .and_then(|files| files.stage())
         .map_err(SwitchOutcome::from_file)?;
     let file = StagedModFile::download(directory, &file_name, &source, downloader)
         .await

@@ -35,7 +35,7 @@ const EXPORTS: &[(&str, &str)] = &[
 #[test]
 fn unsafe_is_local_to_the_embedded_library_boundary() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for directory in ["apps", "platforms", "tools"] {
+    for directory in ["apps", "platforms", "shared", "tools"] {
         scan(root, &root.join(directory));
     }
 }

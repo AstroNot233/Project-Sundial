@@ -4,11 +4,11 @@
 //! Upgrade preview, action buttons, and progress presentation.
 
 use axlauncher_core::{
+    desktop::data::GameSelection,
     desktop::{
         content::{InstanceUpgradeMod, InstanceUpgradeModAction, InstanceUpgradeModReason},
         installation::{InstanceUpgradePlan, InstanceUpgradeProgress},
     },
-    state::profile::Game,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -197,12 +197,13 @@ fn progress_key(stage: InstanceUpgradeProgress) -> &'static str {
     }
 }
 
-fn target_label(game: &Game) -> String {
-    let Some(loader) = &game.loader else {
-        return game.minecraft.clone();
+fn target_label(game: &GameSelection) -> String {
+    let minecraft = game.minecraft();
+    let Some((kind, build)) = game.loader() else {
+        return minecraft.to_owned();
     };
-    match &loader.version {
-        Some(version) => format!("{} · {} {version}", game.minecraft, loader.kind),
-        None => format!("{} · {}", game.minecraft, loader.kind),
+    match build {
+        Some(version) => format!("{minecraft} · {kind} {version}"),
+        None => format!("{minecraft} · {kind}"),
     }
 }

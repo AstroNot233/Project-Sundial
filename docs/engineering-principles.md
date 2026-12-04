@@ -9,6 +9,9 @@ suggestions. The Chinese wording is the project owner's canonical statement;
 the English translation is the working statement for this repository's
 English documentation.
 
+The [event-subscription model v2](architecture/event-model.md) applies these
+principles to scheduler entry, pipeline finalization and frontend subscriptions.
+
 ## 1. First-principles refactoring
 
 **Rule.** Treat a new requirement as though it had been part of the original

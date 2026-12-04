@@ -8,6 +8,7 @@ use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
     Registration,
 };
+use axlauncher_core::storage::{DataDir, DataPath};
 
 use super::*;
 
@@ -21,9 +22,7 @@ fn an_empty_anonymous_launcher_uses_the_temporary_player() {
         None,
     );
 
-    let player = launch_player(Some(&snapshot), None, None, || {
-        Session::offline("Temporary")
-    });
+    let player = launch_player(Some(&snapshot), None, None, || "Temporary".into());
     assert!(matches!(player, Player::Offline(_)));
 }
 
@@ -70,9 +69,12 @@ fn account_root_observes_successful_snapshots_only_for_this_session() {
     let fixture = tempfile::tempdir().unwrap();
     let left = DataDir::isolated(fixture.path().join("left")).unwrap();
     let right = DataDir::isolated(fixture.path().join("right")).unwrap();
-    let left_root = root_scope(&left, &events);
-    let right_root = root_scope(&right, &events);
-    assert_eq!(left_root, root_scope(&left, &lifecycle.events()));
+    let left_root = root_scope(left.path(DataPath::Root), &events);
+    let right_root = root_scope(right.path(DataPath::Root), &events);
+    assert_eq!(
+        left_root,
+        root_scope(left.path(DataPath::Root), &lifecycle.events())
+    );
     let deadline = Duration::from_secs(5);
     let (sender, observed) = mpsc::channel();
     let _observer = events

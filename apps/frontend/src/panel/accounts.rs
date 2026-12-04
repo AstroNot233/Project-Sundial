@@ -8,15 +8,12 @@ use std::sync::Arc;
 pub(crate) use axlauncher_core::desktop::accounts::DesktopAccounts;
 use axlauncher_core::desktop::accounts::{
     Account, AccountRootSession, AccountSnapshot, AccountSnapshotSlot, Change,
-    LaunchAccountSettled, LauncherId, SignInCommit, for_root,
+    LaunchAccountSettled, LauncherId, PreviewSession, SignInCommit, SignInProxy, for_root,
 };
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::settings::SettingsSnapshot;
-use axlauncher_core::desktop::{launching::Player, sources::fallen_proxy};
-use axlauncher_core::launch::plan::Session;
-use axlauncher_core::launch_accounts;
-use axlauncher_core::network_spi::ServiceHost;
-use axlauncher_core::storage::DataDir;
+use axlauncher_core::desktop::{launching::Player, settings::fallen_proxy};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, AsyncApp, AsyncWindowContext, Context, Entity, FocusHandle, Focusable, InputEvent,
@@ -56,7 +53,7 @@ pub(super) struct AccountsPanel {
     pending_snapshot: Option<AccountSnapshotSlot>,
     root_loaded: bool,
     offline_player: Entity<InputState>,
-    proxy: Option<ServiceHost>,
+    proxy: Option<SignInProxy>,
     snapshot: Option<AccountSnapshot>,
     error: Option<String>,
     working: bool,
@@ -72,7 +69,7 @@ pub(super) struct AccountsPanel {
 
 impl AccountsPanel {
     pub(super) fn new(
-        paths: Option<&DataDir>,
+        paths: Option<&DataRoot>,
         offline_player: Entity<InputState>,
         settings: Option<&SettingsSnapshot>,
         events: DesktopEvents,
@@ -118,7 +115,7 @@ impl AccountsPanel {
 
     pub(super) fn reload(
         &mut self,
-        paths: Option<&DataDir>,
+        paths: Option<&DataRoot>,
         same_data: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -132,7 +129,7 @@ impl AccountsPanel {
         cx.notify();
     }
 
-    fn reset(&mut self, paths: Option<&DataDir>, window: &mut Window, cx: &mut App) {
+    fn reset(&mut self, paths: Option<&DataRoot>, window: &mut Window, cx: &mut App) {
         if let Some(service) = &self.service {
             service.close();
         }
@@ -151,9 +148,9 @@ impl AccountsPanel {
         self.snapshot.as_ref()?.selected()
     }
 
-    fn update_paths(&self, paths: Option<&DataDir>) {
+    fn update_paths(&self, paths: Option<&DataRoot>) {
         if let (Some(service), Some(paths)) = (&self.service, paths) {
-            service.update_paths(paths);
+            service.update_root_paths(paths);
         }
     }
 
@@ -167,7 +164,7 @@ impl AccountsPanel {
             self.snapshot.as_ref(),
             self.service.as_ref(),
             self.proxy.clone(),
-            || Session::offline(self.player_name(cx)),
+            || self.player_name(cx),
         )
     }
 
@@ -190,12 +187,12 @@ impl AccountsPanel {
         }
     }
 
-    pub(super) fn preview_session(&self, cx: &App) -> Session {
+    pub(super) fn preview_session(&self, cx: &App) -> PreviewSession {
         let Some(account) = self.selected() else {
-            return Session::offline(self.player_name(cx));
+            return PreviewSession::offline(self.player_name(cx));
         };
         let service = self.service.as_ref().expect("saved account service");
-        launch_accounts::preview(account, &service.data_dir()).with_fallen_proxy(self.proxy.clone())
+        service.preview(account, self.proxy.clone())
     }
 
     fn refresh_accounts(&mut self, cx: &mut Context<'_, Self>) {
@@ -439,8 +436,8 @@ impl AccountsPanel {
 fn launch_player(
     snapshot: Option<&AccountSnapshot>,
     service: Option<&Arc<DesktopAccounts>>,
-    fallen_proxy: Option<ServiceHost>,
-    temporary: impl FnOnce() -> Session,
+    fallen_proxy: Option<SignInProxy>,
+    temporary: impl FnOnce() -> String,
 ) -> Player {
     match snapshot.and_then(AccountSnapshot::selected_key) {
         Some(key) => Player::Saved {
@@ -448,12 +445,12 @@ fn launch_player(
             key,
             fallen_proxy,
         },
-        None => Player::Offline(temporary()),
+        None => Player::offline(temporary()),
     }
 }
 
 fn account_service(
-    paths: Option<&DataDir>,
+    paths: Option<&DataRoot>,
     events: &DesktopEvents,
 ) -> Option<Arc<DesktopAccounts>> {
     paths.cloned().map(|data| for_root(data, events))

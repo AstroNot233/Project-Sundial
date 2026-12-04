@@ -60,7 +60,7 @@ pub(super) fn job<'a>(destination: &'a Path, sources: &'a [&'a str], size: u64) 
         sha1: None,
         sha1_alternatives: &[],
         size: Some(size),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     }
 }
 
@@ -424,6 +424,7 @@ fn a_batch_reports_one_completion_after_each_file_resolves() {
         let calls = Cell::new(0);
         let network = Script(|url: &str, _: Option<RangeRequest<'_>>| batch_response(url, &calls));
         let files = [PRIMARY, ALTERNATE].map(|url| MissingFile {
+            mode: axlauncher_download_spi::DownloadMode::Batch,
             url: url.into(),
             path: root.path().join(
                 url.trim_start_matches("https://")

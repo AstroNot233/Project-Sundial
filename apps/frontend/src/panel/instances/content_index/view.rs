@@ -243,12 +243,14 @@ impl ContentIndexDebug {
     }
 
     fn table_header(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
-        let all = self.selected.len() == self.entries.len();
+        let selectable = self.selectable_entries().count();
+        let all = selectable > 0 && self.selected.len() == selectable;
         let checkbox = Checkbox::new("content-index-select-all")
             .small()
             .accessibility_label(tr(cx, "content-index.select-all"))
             .tooltip(tr(cx, "content-index.select-all"))
             .checked(all)
+            .disabled(selectable == 0)
             .indeterminate(!all && !self.selected.is_empty())
             .on_click(cx.listener(|panel, checked, _, cx| panel.select_all(*checked, cx)));
         h_flex()
@@ -260,7 +262,7 @@ impl ContentIndexDebug {
             .pl_2()
             .pr_4()
             .bg(cx.theme().muted)
-            .child(checkbox_slot(checkbox))
+            .child(checkbox_slot(Some(checkbox)))
             .children(
                 COLUMNS
                     .iter()

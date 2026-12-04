@@ -97,3 +97,74 @@ fn an_error_response_cannot_win_a_race() {
 
     assert!(decode(response, &question).is_none());
 }
+
+/// A resolver without upstreams, so lookups never leave the test.
+fn system_only() -> DohResolver {
+    DohResolver::new(DohConfig {
+        upstreams: Vec::new(),
+        system_suffixes: Vec::new(),
+    })
+    .unwrap()
+}
+
+fn answer(ttl: u32) -> Answer {
+    Answer {
+        addresses: vec!["192.0.2.17:0".parse().unwrap()],
+        ttl,
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn concurrent_lookups_for_one_host_share_a_single_query() {
+    let resolver = system_only();
+    let queries = std::sync::atomic::AtomicUsize::new(0);
+    let lookup = || async {
+        queries.fetch_add(1, Ordering::SeqCst);
+        tokio::task::yield_now().await;
+        Some(answer(15))
+    };
+
+    let answers =
+        futures::future::join_all((0..8).map(|_| resolver.0.shared_lookup("cdn.example", lookup)))
+            .await;
+
+    assert_eq!(queries.load(Ordering::SeqCst), 1);
+    assert!(
+        answers
+            .iter()
+            .all(|answer| answer.as_ref().unwrap().ttl == 15)
+    );
+    assert!(resolver.0.lookups.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn short_ttls_stay_cached_for_the_minimum_duration() {
+    let resolver = system_only();
+
+    resolver
+        .0
+        .shared_lookup("cdn.example", || async { Some(answer(1)) })
+        .await;
+
+    let later = Instant::now() + MIN_CACHE_TTL - Duration::from_secs(1);
+    assert_eq!(
+        resolver.0.cached("cdn.example", later),
+        Some(answer(1).addresses)
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_lookup_is_not_cached() {
+    let resolver = system_only();
+
+    assert!(
+        resolver
+            .0
+            .shared_lookup("cdn.example", || async { None })
+            .await
+            .is_none()
+    );
+
+    assert_eq!(resolver.0.cached("cdn.example", Instant::now()), None);
+    assert!(resolver.0.lookups.lock().unwrap().is_empty());
+}

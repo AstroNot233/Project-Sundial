@@ -4,23 +4,25 @@
 //! Background refresh and cached reads for instance content.
 
 use std::io;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axlauncher_event::{EventBus, EventId, EventScope};
-use axlauncher_state::profile::{DiscoveredProfile, DiscoveryError};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_state::profile::DiscoveryError;
+use axlauncher_storage::DataDir;
 use tokio::runtime::{Builder, Runtime};
 
 use super::DesktopEvents;
 
 mod adapters;
+mod instance;
 pub(in crate::desktop) mod instance_upgrade;
 mod listing;
 mod observe;
 mod operations;
 mod project;
+#[path = "operations/replacement.rs"]
+mod replacement;
 mod round;
 mod selection;
 mod tasks;
@@ -28,6 +30,7 @@ pub(in crate::desktop) mod transfers;
 mod versions;
 
 pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};
+pub use axlauncher_domain::ResourceKind;
 pub use axlauncher_instance_content::operations::{
     CandidateScope, DownloadSource, InstanceUpgradeMod, InstanceUpgradeModAction,
     InstanceUpgradeModReason, VersionCandidate, VersionCursor, VersionPage, VersionQuery,
@@ -36,6 +39,7 @@ pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
     VersionSummary,
 };
+pub use instance::ContentInstance;
 pub use listing::ContentList;
 pub use observe::{
     ContentOperationKind, ContentOperationTerminal, ContentRefreshEvent, ContentRefreshTerminal,
@@ -48,34 +52,6 @@ pub use operations::{
 pub use selection::ContentSelection;
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
 pub(super) const FOLDER_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// A discovered instance directory and the portable identity observed there.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContentInstance {
-    directory: PathBuf,
-    id: String,
-}
-
-impl ContentInstance {
-    pub fn new(entry: &DiscoveredProfile) -> Self {
-        Self {
-            directory: entry.directory.clone(),
-            id: entry.profile.id().to_owned(),
-        }
-    }
-
-    pub fn directory(&self) -> &Path {
-        &self.directory
-    }
-
-    fn matches(&self, profile: &axlauncher_state::profile::Profile) -> bool {
-        self.id == profile.id()
-    }
-
-    fn belongs_to(&self, data: &DataDir) -> bool {
-        self.directory.parent() == Some(data.path(DataPath::Profiles))
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RefreshMode {
@@ -150,6 +126,8 @@ impl From<ContentError> for ContentFailure {
 pub enum OperationError {
     #[error("an instance content operation cannot be admitted now")]
     Busy,
+    #[error("the content operation was cancelled")]
+    Cancelled,
     #[error("the content service is closed")]
     Closed,
     #[error("the selected instance is running")]
@@ -205,15 +183,18 @@ pub struct DesktopContent {
     data: DataDir,
     bus: EventBus,
     tasks: Arc<ContentTasks>,
+    downloads: crate::desktop::downloads::DownloadCenter,
 }
 
 impl DesktopContent {
-    pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
-        events.content_service(data)
-    }
-
-    pub(super) fn bind(data: DataDir, bus: EventBus, tasks: Arc<ContentTasks>) -> Self {
-        Self { data, bus, tasks }
+    pub fn new(data: impl Into<crate::desktop::data::DataRoot>, events: &DesktopEvents) -> Self {
+        let (bus, tasks, downloads) = events.content_context();
+        Self {
+            data: data.into().0,
+            bus,
+            tasks,
+            downloads,
+        }
     }
 
     pub fn scope(&self, instance: &ContentInstance) -> EventScope {

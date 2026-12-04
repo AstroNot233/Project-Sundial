@@ -9,17 +9,19 @@ use axlauncher_domain::{is_version_id, is_visible_instance_name};
 use axlauncher_instance_content::operations::override_upgrade_blocker;
 use axlauncher_state::profile::{Game, InstanceUpgradeSnapshot, Profile, StagedProfile};
 use axlauncher_storage::{DataDir, DataPath};
-use uuid::Uuid;
 
 use crate::desktop::{
     content::{
         ContentInstance, DesktopContent, InstanceUpgradeMod, instance_upgrade::verify_upgrade_mods,
         transfers::apply_upgrade_mods,
     },
+    data::{DataRoot, GameSelection},
+    downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskStages},
     events::DesktopEvents,
-    instances::{DesktopInstances, InstanceChange, InstanceCreation},
+    instance_model::{Instance, InstanceId},
+    instances::{CommitSelection, DesktopInstances, InstanceChange, InstanceCreation},
     on_worker,
-    sources::DownloadOptions,
+    settings::DownloadOptions,
 };
 
 use super::{InstallRequest, InstallTarget};
@@ -77,19 +79,26 @@ pub struct DesktopInstanceUpgrade {
 }
 
 impl DesktopInstanceUpgrade {
-    pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
+    pub fn new(data: DataRoot, events: &DesktopEvents) -> Self {
         Self {
-            data,
+            data: data.0,
             events: events.clone(),
         }
+    }
+
+    /// Only workspace instances with a shared game runtime support upgrades.
+    pub fn source_game(instance: &Instance) -> Option<GameSelection> {
+        let game = instance.profile()?.game()?;
+        (!game.is_runtime_isolated()).then(|| game.clone().into())
     }
 
     /// Looks up mod compatibility without modifying the instance files.
     pub fn preview_upgrade(
         &self,
         source: ContentInstance,
-        target: Game,
+        target: GameSelection,
     ) -> Result<InstanceUpgradePlan, String> {
+        let target = target.0;
         let started = Instant::now();
         let content = DesktopContent::new(self.data.clone(), &self.events);
         let _hold = content.hold_upgrade_source(&source).map_err(message)?;
@@ -119,25 +128,59 @@ impl DesktopInstanceUpgrade {
         name: String,
         mode: InstanceUpgradeMode,
         downloads: DownloadOptions,
-        mut progress: impl FnMut(InstanceUpgradeProgress),
+        progress: impl FnMut(InstanceUpgradeProgress),
     ) -> Result<PathBuf, String> {
         if !is_visible_instance_name(&name) {
             return Err("Enter an instance name.".into());
         }
+        let mut planned = vec![StageKind::ContentFiles];
+        planned.extend(super::GAME_STAGES);
+        planned.push(StageKind::Publish);
+        let owner = self
+            .events
+            .begin_download(DownloadTaskKind::ContentUpgrade, &name, &planned)
+            .map_err(message)?;
+        let stages = owner.stages();
+        let result = self.run_upgrade(plan, name, mode, downloads, &stages, progress);
+        owner.finish(match &result {
+            Ok(_) => TaskOutcome::Completed,
+            Err(_) if stages.cancellation().is_cancelled() => TaskOutcome::Cancelled,
+            Err(_) => TaskOutcome::Failed,
+        });
+        result
+    }
+
+    fn run_upgrade(
+        &self,
+        plan: &InstanceUpgradePlan,
+        name: String,
+        mode: InstanceUpgradeMode,
+        downloads: DownloadOptions,
+        stages: &TaskStages,
+        mut progress: impl FnMut(InstanceUpgradeProgress),
+    ) -> Result<PathBuf, String> {
         progress(InstanceUpgradeProgress::Copying);
         let (staged, profile, snapshot) = self.stage_upgrade(plan, name)?;
         progress(InstanceUpgradeProgress::PreparingMods);
-        on_worker(apply_upgrade_mods(&self.data, &staged, &plan.mods)).map_err(message)??;
+        on_worker(apply_upgrade_mods(&self.data, &staged, &plan.mods, stages))
+            .map_err(message)??;
         progress(InstanceUpgradeProgress::InstallingGame);
         let target = validate_target(&plan.expected, &plan.target)?;
-        let instance =
-            matches!(&mode, InstanceUpgradeMode::InPlace { .. }).then_some(plan.expected.id());
+        let instance = matches!(&mode, InstanceUpgradeMode::InPlace { .. })
+            .then(|| InstanceId::from_profile(plan.expected.id()))
+            .flatten();
         let version = InstallRequest::new(&self.data, target, downloads, &self.events)
             .map_err(message)?
-            .with_profile(instance)
+            .with_instance(instance)
+            .with_task(stages.clone())
             .prepare(|_| {})?;
+        if !stages.begin_commit() {
+            return Err("Upgrade cancelled.".into());
+        }
+        let publish = stages.stage(StageKind::Publish);
+        publish.start();
         progress(InstanceUpgradeProgress::Publishing);
-        match mode {
+        let result = match mode {
             InstanceUpgradeMode::Copy => self.publish_upgrade_copy(staged, profile, &version),
             InstanceUpgradeMode::InPlace { backup_name } => self.publish_upgrade_in_place(
                 plan,
@@ -147,7 +190,9 @@ impl DesktopInstanceUpgrade {
                 &version,
                 backup_name,
             ),
-        }
+        };
+        publish.settle(result.is_ok());
+        result
     }
 
     fn stage_upgrade(
@@ -177,18 +222,15 @@ impl DesktopInstanceUpgrade {
         profile: Profile,
         version_id: &str,
     ) -> Result<PathBuf, String> {
-        let id = Uuid::try_parse(profile.id()).map_err(message)?;
+        let id = InstanceId::from_profile(profile.id()).ok_or("Invalid profile identity.")?;
         let instances = DesktopInstances::new(self.data.clone(), &self.events);
-        let slot = instances.reserve_profile_change().map_err(message)?;
-        let mut commits = instances.order_commits();
+        let commits = instances
+            .begin_change(CommitSelection::MayChange)
+            .map_err(message)?;
         let path = staged
             .publish_installed(profile, version_id)
             .map_err(message)?;
-        commits.publish(
-            slot,
-            Some(id),
-            InstanceChange::Created(InstanceCreation::Upgrade),
-        );
+        commits.publish(Some(id), InstanceChange::Created(InstanceCreation::Upgrade));
         Ok(path)
     }
 
@@ -204,14 +246,15 @@ impl DesktopInstanceUpgrade {
         let content = DesktopContent::new(self.data.clone(), &self.events);
         let hold = content.hold_upgrade_source(&plan.source).map_err(message)?;
         let instances = DesktopInstances::new(self.data.clone(), &self.events);
-        let slot = instances.reserve_change().map_err(message)?;
-        let mut commits = instances.order_commits();
-        let id = Uuid::try_parse(plan.expected.id()).map_err(message)?;
+        let commits = instances
+            .begin_change(CommitSelection::Preserve)
+            .map_err(message)?;
+        let id = InstanceId::from_profile(plan.expected.id()).ok_or("Invalid profile identity.")?;
         staged
             .publish_upgrade_in_place(snapshot, profile, version, backup_name)
             .map_err(message)?;
         drop(hold);
-        commits.publish(slot, Some(id), InstanceChange::Upgraded);
+        commits.publish(Some(id), InstanceChange::Upgraded);
         Ok(plan.source.directory().to_path_buf())
     }
 }

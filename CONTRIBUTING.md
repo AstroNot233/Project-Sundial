@@ -208,6 +208,7 @@ tweakers, or refers to an external artifact requires additional translation.
 | `apps/core` | System crates for installation, launch, persistence, networking, and other launcher services. The root crate re-exports these systems. |
 | `apps/ui` | Palette, theme installation, and the GPUI Kit components used by the launcher |
 | `apps/frontend` | Application state, layouts, windows, and provider selection |
+| `shared/scheduler*` | Frontend-facing scheduling and the backend command pipeline |
 | `platforms/*` | Thin executable entry points for Windows, Linux, and macOS |
 | `tests` | Repository policy and cross-crate contract tests |
 
@@ -240,6 +241,33 @@ and hooks. The Cargo commands above check the full workspace. CI runs the
 Clippy and Nextest on Ubuntu, Windows, and macOS, and the
 [architecture check](.github/workflows/ci.yml) on Ubuntu. The
 [`CI result` job](.github/workflows/ci.yml) reports every stage.
+
+## Weekly technical debt
+
+Register debt in [the ledger](docs/tech-debt-ledger.toml) during one UTC ISO week
+and close it in a later week. Each closure needs evidence in a changed hunk
+associated with its metric, a second reviewer's GitHub login, and before and
+after values from the ratchet. Use `path:line` for a line in the candidate
+and `base:path:line` for a removed line or a replacement hunk spanning several
+lines. Run `pnpm ratchet:update` after the improvement. The named reviewer
+approves the current PR head in GitHub.
+
+The weekly audit runs Monday at 06:00 UTC and checks the previous ISO week.
+The first configured week is for reporting. After that, the quota check in
+`Weekly debt quota` blocks ordinary PRs for a shortfall once it is required
+by the main ruleset. During setup, `CI result` verifies the quota until that
+rule is active. A catch-up PR can use
+`settles_week` to fill the previous week's outstanding quota. A closing record
+from an earlier week also needs `settles_week` to claim that quota. Use
+`node scripts/tech-debt.ts select` to list three open entries by severity and
+effort.
+
+Record pauses in advance. A PR exemption needs a matching label, a current-week
+ledger entry and approval on the current PR head from the named maintainer.
+Each `hotfix` record links its incident and
+adds one unit to the following week's quota, with at most two per week. Remove
+an expired hotfix record from an open PR or renew it for the current week.
+`debt-exempt` records expire at the end of their recorded week.
 
 ## Architecture check
 
@@ -357,6 +385,7 @@ are deliberately absent so people with similar names or addresses still pass.
 
 Both CI jobs run `scripts/check-commit-message.ts` from the `CHECKER_BLOB` pin
 in [`ci.yml`](.github/workflows/ci.yml), not from the pull request checkout.
+The pin currently points at the checker merged with the co-author gate.
 Do not update that pin in the same pull request that changes the checker:
 doing so would execute pull-request-controlled code. Merge the checker change
 first, then update the pin from `main` in a separate trusted commit:
@@ -367,10 +396,9 @@ git pull --ff-only
 git hash-object scripts/check-commit-message.ts
 ```
 
-Put that hash in `CHECKER_BLOB` and commit the workflow change. Until the pin
-advances, the `Commit trailer identities` job warns that the pinned checker
-predates the gate and skips enforcement; the script tests still exercise the
-new checker directly.
+Put that hash in `CHECKER_BLOB` and commit the workflow change. The pinned
+checker must support `--co-author-range`; an unsupported pin fails the
+`Commit trailer identities` job instead of skipping enforcement.
 
 On your pull request branch, run `git commit --amend -s` if only the latest
 commit needs a sign-off. If several commits or an earlier commit need one,

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use std::{
     sync::{
         Arc,
@@ -13,30 +14,35 @@ use axlauncher_core::desktop::{
     events::{DesktopEvents, DesktopLifecycle},
     instances::{DesktopInstances, InstanceCommitted, InstanceSessionApplied},
     launching::{LaunchFailureKind, LaunchJob, LaunchOutcome, Player},
-    sources::DownloadOptions,
 };
 use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventOrigin, EventScope,
-    PostHook, Registration,
+    PostHook, Registration, ScopedRegistration,
 };
 use axlauncher_core::launch::plan::Session;
-use axlauncher_core::state::profile::{self, Game, discover};
+use axlauncher_core::state::profile::{self, Game};
 use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AppContext, Context, Entity};
 use gpui::TestAppContext;
 
 use super::*;
 use crate::launches;
+use axlauncher_core::desktop::instance_model::{InstanceId, InstanceRoot, discover_root};
 
 #[path = "event_subscriptions/delivery.rs"]
 mod delivery;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
+fn create(instances: &DesktopInstances, name: &str) {
+    futures::executor::block_on(instances.submit_create(name.into(), Game::new("1.21.11")))
+        .unwrap();
+}
+
 #[derive(Default)]
 struct Recorder {
     commits: Vec<EventScope>,
-    selections: Vec<Option<String>>,
+    selections: Vec<Option<InstanceId>>,
     subscriptions: PanelSubscriptions,
     queued: Option<EventSubscription>,
 }
@@ -50,7 +56,7 @@ impl Recorder {
     ) {
         self.subscriptions.rebind(scope);
         let events = events.clone();
-        let project = |event: &EventEnvelope<InstanceCommitted>| Some(event.metadata().scope);
+        let project = |event: &EventView<InstanceCommitted>| Some(event.scope());
         assert!(self.subscriptions.subscribe_mapped(
             &events,
             "commits",
@@ -91,15 +97,10 @@ impl Recorder {
 
     fn apply_selection(
         &mut self,
-        event: &EventEnvelope<InstanceSessionApplied>,
+        event: &EventView<InstanceSessionApplied>,
         _: &mut Context<'_, Self>,
     ) {
-        self.selections.push(
-            event
-                .payload()
-                .selected()
-                .map(|selected| selected.to_string()),
-        );
+        self.selections.push(event.payload().selected());
     }
 }
 
@@ -121,8 +122,8 @@ fn panel_subscriptions_rebind_without_duplicates_or_stale_events() {
 
     let second_observed = Arc::new(AtomicUsize::new(0));
     let _second_observer = observe_commits(&events, second.scope(), Arc::clone(&second_observed));
-    first.create("First", Game::new("1.21.11")).unwrap();
-    second.create("Other", Game::new("1.21.11")).unwrap();
+    create(&first, "First");
+    create(&second, "Other");
     wait_for_count_without_pumping(&second_observed, 1);
     settle(&cx, &recorder, 1);
     assert_eq!(scopes(&cx, &recorder), [first.scope()]);
@@ -132,8 +133,8 @@ fn panel_subscriptions_rebind_without_duplicates_or_stale_events() {
             recorder.bind_commits(&events, second.scope(), cx)
         })
     });
-    first.create("Leaked", Game::new("1.21.11")).unwrap();
-    second.create("Second", Game::new("1.21.11")).unwrap();
+    create(&first, "Leaked");
+    create(&second, "Second");
     settle(&cx, &recorder, 2);
     std::thread::sleep(Duration::from_millis(50));
     cx.run_until_parked();
@@ -169,7 +170,7 @@ fn dropping_a_panel_subscription_cancels_delivery() {
     let observed = Arc::new(AtomicUsize::new(0));
     let _observer = observe_commits(&events, first.scope(), Arc::clone(&observed));
 
-    first.create("After drop", Game::new("1.21.11")).unwrap();
+    create(&first, "After drop");
     wait_for_count(&cx, &observed, 1);
     std::thread::sleep(Duration::from_millis(50));
     cx.run_until_parked();
@@ -252,16 +253,23 @@ fn latest_subscriptions_coalesce_a_state_storm() {
     });
     let observed = Arc::new(AtomicUsize::new(0));
     let _observer = observe_selections(&events, instances.scope(), Arc::clone(&observed));
-    let first = "00000000-0000-0000-0000-000000000001".to_owned();
-    let second = "00000000-0000-0000-0000-000000000002".to_owned();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let first = InstanceId::from_profile("00000000-0000-0000-0000-000000000001").unwrap();
+    let second = InstanceId::from_profile("00000000-0000-0000-0000-000000000002").unwrap();
     for index in 0..32 {
         let (previous, selected) = if index % 2 == 0 {
-            (second.as_str(), first.as_str())
+            (second, first)
         } else {
-            (first.as_str(), second.as_str())
+            (first, second)
         };
-        let event = instances
-            .prepare_selection(Some(previous), Some(selected), EventOrigin::User)
+        let event = InstanceRoot::Workspace
+            .prepare_selection(
+                &data.clone().into(),
+                &events,
+                Some(previous),
+                Some(selected),
+                EventOrigin::User,
+            )
             .unwrap()
             .unwrap();
         event.applied();
@@ -298,20 +306,21 @@ fn a_launch_terminal_keeps_its_own_reliable_channel() {
         Game::new("1.21.11"),
     )
     .unwrap();
-    let discovered = discover(data.path(DataPath::Profiles));
+    let discovered = discover_root(&data, &InstanceRoot::Workspace);
     let entry = discovered
         .instances
         .iter()
-        .find(|entry| entry.directory == directory)
+        .find(|entry| entry.location().directory() == directory)
         .unwrap();
-    let job = LaunchJob::for_profile(&data, entry, "Player".into(), None).unwrap();
+    let job = LaunchJob::for_instance(&data, entry, "Player".into(), None).unwrap();
     let cx = TestAppContext::single();
     let launch = cx
         .update(|cx| {
             launches::start(
                 job,
+                directory,
                 Player::Offline(Session::offline("Player")),
-                DownloadOptions::from_snapshot(None),
+                SettingsSnapshot::download_options(None),
                 &events,
                 cx,
             )

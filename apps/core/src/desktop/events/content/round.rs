@@ -10,17 +10,22 @@ use axlauncher_content_index::{Cache, CacheRow, ContentPath, ScanFile, Target, u
 use axlauncher_instance_content::ResolveProgress;
 use axlauncher_instance_content::file_reads::{HashQueue, Inventory, LocalHash};
 use axlauncher_state::profile::{self, Resource, ResourceKind};
-use axlauncher_storage::{DataDir, Document};
+use axlauncher_storage::DataDir;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::{
     ContentEntry, ContentError, ContentInstance, ContentStage, RefreshMode, RefreshOutcome,
-    RemoteCoverage, UpdateState, adapters,
-    listing::{content_target, local_update_state, read_profile},
+    RemoteCoverage, UpdateState, adapters, listing::local_update_state,
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
+const INDEXED_KINDS: [ResourceKind; 4] = [
+    ResourceKind::Mod,
+    ResourceKind::ResourcePack,
+    ResourceKind::ShaderPack,
+    ResourceKind::DataPack,
+];
 
 type Sample = Option<(Vec<ContentEntry>, usize, usize)>;
 
@@ -91,15 +96,17 @@ async fn refresh(
     publish(ContentStage::Hashing, round.sample());
     let (send_hash, hashes) = mpsc::unbounded_channel();
     let (send_progress, mut progress) = mpsc::unbounded_channel();
-    round.send_cached(instance.directory(), &send_hash);
+    let preview = matches!(&request, Request::Preview(_));
     let remote = request.start_remote(data, hashes, send_progress, round.target(), stop);
     let mut work = HashWork {
         stop,
         send: send_hash,
         progress: &mut progress,
+        preview,
     };
+    round.send_cached(instance.game_directory(), &work);
     round
-        .hash(instance.directory(), queue, &mut work, publish)
+        .hash(instance.game_directory(), queue, &mut work, publish)
         .await?;
     drop(work);
     let cache = round.stage_cache();
@@ -120,6 +127,15 @@ struct HashWork<'a> {
     stop: &'a CancellationToken,
     send: mpsc::UnboundedSender<LocalHash>,
     progress: &'a mut mpsc::UnboundedReceiver<ResolveProgress>,
+    preview: bool,
+}
+
+impl HashWork<'_> {
+    fn submit(&self, hash: LocalHash) {
+        if (!self.preview || hash.is_mod()) && self.send.send(hash).is_err() {
+            tracing::trace!("content catalog receiver closed");
+        }
+    }
 }
 
 struct CacheWrite {
@@ -159,12 +175,10 @@ pub(super) async fn upgrade_entries(
 
 impl Round {
     fn scan(instance: &ContentInstance) -> Result<(Self, Vec<ContentPath>), ContentError> {
-        let profile = read_profile(instance)?;
-        let resources = profile::scan_kind(instance.directory(), ResourceKind::Mod)?;
-        let cache = Cache::read(instance.directory())?;
-        let (inventory, queue) =
-            Inventory::from_scan(&cache, resources.into_iter().filter_map(scan_file));
-        let target = content_target(&profile);
+        let target = instance.target()?;
+        let files = scan_files(instance.game_directory())?;
+        let cache = instance.read_cache()?;
+        let (inventory, queue) = Inventory::from_scan(&cache, files);
         let update = local_update_state(target.as_ref());
         Ok((
             Self {
@@ -182,9 +196,9 @@ impl Round {
         self.target.clone()
     }
 
-    fn send_cached(&self, directory: &Path, send: &mpsc::UnboundedSender<LocalHash>) {
+    fn send_cached(&self, directory: &Path, work: &HashWork<'_>) {
         for hash in self.inventory.cached_hashes(directory) {
-            let _ = send.send(hash);
+            work.submit(hash);
         }
     }
 
@@ -203,7 +217,7 @@ impl Round {
                 result = hashes.next() => {
                     let Some(result) = result else { break };
                     let (path, result) = result.map_err(|_| ContentError::Runtime)?;
-                    self.record(directory, &path, result, &work.send);
+                    self.record(directory, &path, result, work);
                     self.sample_if_due(&mut last_sample, publish);
                 }
             }
@@ -234,10 +248,10 @@ impl Round {
         directory: &Path,
         path: &ContentPath,
         hashed: Option<axlauncher_content_index::HashedFile>,
-        send: &mpsc::UnboundedSender<LocalHash>,
+        work: &HashWork<'_>,
     ) {
         if let Some(hashed) = hashed {
-            let _ = send.send(self.inventory.record_hash(directory, path, hashed));
+            work.submit(self.inventory.record_hash(directory, path, hashed));
         }
     }
 
@@ -258,27 +272,30 @@ impl Round {
 
 impl CacheWrite {
     fn save(self, instance: &ContentInstance) -> Result<(), ContentError> {
-        let directory = instance.directory();
-        let _lock = Document::try_lock_profile(directory).map_err(cache_lock_error)?;
-        read_profile(instance)?;
         let written_at = unix_nanos(SystemTime::now())
             .ok_or_else(|| io::Error::other("clock outside content cache range"))?;
-        self.cache
-            .save(directory, &self.rows, written_at, self.reverified)?;
-        Ok(())
+        instance.write_cache(|path| {
+            self.cache
+                .save(path, &self.rows, written_at, self.reverified)
+                .map(|_| ())
+        })
     }
 }
 
-fn cache_lock_error(error: axlauncher_storage::LockError) -> ContentError {
-    let error = io::Error::from(error);
-    match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ContentError::InstanceChanged,
-        _ => error.into(),
+fn scan_files(directory: &Path) -> io::Result<Vec<(ScanFile, ResourceKind, bool)>> {
+    let mut files = Vec::new();
+    for kind in INDEXED_KINDS {
+        files.extend(
+            profile::scan_kind(directory, kind)?
+                .into_iter()
+                .filter_map(scan_file),
+        );
     }
+    Ok(files)
 }
 
-fn scan_file(resource: Resource) -> Option<(ScanFile, bool)> {
-    let toggle = profile::toggle_state(ResourceKind::Mod, &resource.relative_path)?;
+fn scan_file(resource: Resource) -> Option<(ScanFile, ResourceKind, bool)> {
+    let toggle = profile::toggle_state(resource.kind, &resource.relative_path)?;
     let counterpart = ContentPath::new(toggle.counterpart).ok();
     let scan = ScanFile::new(
         ContentPath::new(resource.relative_path).ok()?,
@@ -286,5 +303,5 @@ fn scan_file(resource: Resource) -> Option<(ScanFile, bool)> {
         resource.modified.and_then(unix_nanos),
         counterpart,
     );
-    Some((scan, toggle.enabled))
+    Some((scan, resource.kind, toggle.enabled))
 }

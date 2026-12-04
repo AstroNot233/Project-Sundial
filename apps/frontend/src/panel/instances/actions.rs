@@ -3,93 +3,112 @@
 
 //! Install and launch actions for profiles shown in the panel.
 
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use std::path::Path;
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::{
-    installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal, install_key},
+    installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal},
+    instance_model::Instance,
     launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
-    sources::DownloadOptions,
 };
-use axlauncher_core::state::profile::{Game, read};
-use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 
-use crate::installations::{self, InstallObservation, Installation};
+use crate::installations::{self, InstallDestination, InstallObservation, Installation};
 use crate::launches::{self, Launch};
 
-use super::super::RootView;
+use super::{InstanceOperation, RootView};
 
 impl RootView {
-    fn refresh_installed(
-        &mut self,
-        current: Option<&DataDir>,
-        job: &DataDir,
-        directory: &Path,
-    ) -> bool {
-        let profiles = job.path(DataPath::Profiles);
-        if current.map(|paths| paths.path(DataPath::Profiles)) != Some(profiles) {
-            return false;
-        }
-        let Some(entry) = self
-            .instances
-            .discovered
-            .instances
-            .iter_mut()
-            .find(|entry| entry.directory == directory)
-        else {
-            return false;
+    pub(super) fn install_profile(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
+        let Some(entry) = self.instances.find(directory) else {
+            return;
         };
-        if let Ok(Some(profile)) = read(directory)
-            && profile.id() == entry.profile.id()
-        {
-            entry.profile = profile;
+        if entry.profile_id().is_none() {
+            self.repair_instance(directory, cx);
+        } else {
+            self.install_game(entry.clone(), cx);
         }
-        true
     }
 
     /// A vanilla profile installs its Minecraft version; a loader profile
     /// acquires that version first, resolves the loader's profile, and
     /// prepares the files the loader's document names.
-    pub(crate) fn install_game(
-        &mut self,
-        directory: &Path,
-        game: &Game,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.instances.installing.contains(directory) || self.instance_folder_is_busy(directory)
+    fn install_game(&mut self, entry: Instance, cx: &mut Context<'_, Self>) {
+        let directory = entry.location().directory();
+        if self
+            .instance_operations
+            .is(directory, InstanceOperation::Install)
+            || self.instance_folder_is_busy(directory)
         {
             return;
         }
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        let game_paths = paths.game();
-        let game_root = game_paths.root();
-        let version = game.minecraft.clone();
-        let Some(target) = InstallTarget::for_game(game) else {
+        let game_root = paths.game_root();
+        let Some(game) = entry.game() else {
+            return;
+        };
+        let Some(target) = InstallTarget::for_profile(&entry) else {
             self.activity.error(format!(
                 "Loader {} is not available in this build yet.",
-                game.loader
-                    .as_ref()
-                    .map_or("", |loader| loader.kind.as_str())
+                game.loader().map_or("", |loader| loader.kind())
             ));
             cx.notify();
             return;
         };
         let key = target.key();
-        if self.install_in_progress(game_root, &key, game) {
+        if self.install_in_progress(game_root, &key, &entry) {
             return;
         }
-        let observation = self.observe_installation(directory, game_root, &key);
-        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
-        let job = match installations::start(
-            paths.clone(),
-            directory.to_owned(),
+        self.start_installation(
+            paths,
+            InstallDestination::Workspace(directory.to_path_buf()),
             target,
-            options,
-            observation,
+            game.base().unwrap_or(entry.name()),
             cx,
-        ) {
+        );
+    }
+
+    fn repair_instance(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
+        if self.instance_files_busy(directory) {
+            return;
+        }
+        let Some((paths, entry)) = self
+            .paths
+            .clone()
+            .zip(self.instances.find(directory).cloned())
+        else {
+            return;
+        };
+        let Some(target) = InstallTarget::for_instance(&entry) else {
+            return;
+        };
+        let label = entry.name().to_owned();
+        self.start_installation(
+            paths,
+            InstallDestination::Minecraft(Box::new(entry)),
+            target,
+            &label,
+            cx,
+        );
+    }
+
+    fn start_installation(
+        &mut self,
+        paths: DataRoot,
+        destination: InstallDestination,
+        target: InstallTarget,
+        version: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let directory = destination.directory().to_path_buf();
+        let game_root = destination.tree(&paths).to_path_buf();
+        let key = target.key();
+        let observation = self.observe_installation(&directory, &game_root, &key);
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
+        let job = match installations::start(paths, destination, target, options, observation, cx) {
             Ok(job) => job,
             Err(error) => {
                 self.activity.error(error.to_string());
@@ -97,12 +116,13 @@ impl RootView {
                 return;
             }
         };
-        self.instances.installing.insert(directory.to_owned());
+        self.instance_operations
+            .begin(directory.to_owned(), InstanceOperation::Install);
         self.sync_content_busy(cx);
         self.activity
             .info(format!("Installing {version} in {}", game_root.display()));
         self.set_installation(
-            game_root,
+            &game_root,
             &key,
             Installation::Running(InstallState::Preparing),
             cx,
@@ -111,7 +131,7 @@ impl RootView {
         let watcher = cx.spawn(async move |view, cx| {
             let _ = Self::watch_installation(job, view, cx).await;
         });
-        self.install_watchers.insert(directory.to_owned(), watcher);
+        self.install_watchers.insert(directory, watcher);
     }
 
     fn observe_installation(
@@ -120,15 +140,12 @@ impl RootView {
         game_root: &Path,
         key: &str,
     ) -> InstallObservation {
-        let profile = self
-            .instances
-            .find(directory)
-            .map(|entry| entry.profile.id().to_owned());
+        let instance = self.instances.find(directory).map(Instance::id);
         let retry = matches!(
             self.installation(game_root, key),
             Some(Installation::Failed(_))
         );
-        InstallObservation::new(self.events.clone(), profile, retry)
+        InstallObservation::new(self.events.clone(), instance, retry)
     }
 
     /// Follows a started install until it settles, reporting as the row expects.
@@ -177,7 +194,7 @@ impl RootView {
                     return view.update(cx, |view, cx| {
                         view.finish_installation(
                             &paths,
-                            (&directory, &key),
+                            (&directory, &game_root, &key),
                             is_loader,
                             terminal.payload(),
                             cx,
@@ -206,23 +223,24 @@ impl RootView {
     /// Complete describes the shared slot, not this profile: a second profile
     /// that names the same game and loader and has written no version id of its
     /// own still needs to run. It is the only action that would produce one.
-    fn install_in_progress(&self, game_root: &Path, key: &str, game: &Game) -> bool {
+    fn install_in_progress(&self, game_root: &Path, key: &str, entry: &Instance) -> bool {
         match self.installation(game_root, key) {
             Some(Installation::Running(_)) => true,
-            Some(Installation::Complete) => game.version_id.is_some(),
+            Some(Installation::Complete) => InstallTarget::profile_version_recorded(entry),
             Some(Installation::Failed(_)) | None => false,
         }
     }
 
     fn finish_installation(
         &mut self,
-        paths: &DataDir,
-        (directory, key): (&Path, &str),
+        paths: &DataRoot,
+        (directory, game_root, key): (&Path, &Path, &str),
         recorded_profile: bool,
         terminal: &InstallTerminal,
         cx: &mut Context<'_, Self>,
     ) {
-        self.instances.installing.remove(directory);
+        self.instance_operations
+            .finish(directory, InstanceOperation::Install);
         self.sync_content_busy(cx);
         let installation = match terminal.outcome() {
             InstallOutcome::Ready => {
@@ -247,11 +265,16 @@ impl RootView {
                     .to_owned(),
             ),
         };
-        let current = self.paths.clone();
-        if recorded_profile && self.refresh_installed(current.as_ref(), paths, directory) {
+        if recorded_profile
+            && self
+                .paths
+                .as_ref()
+                .is_some_and(|current| current.workspace() == paths.workspace())
+        {
+            self.check_instance_directories(cx);
             self.invalidate_inspection();
         }
-        self.set_installation(paths.game().root(), key, installation, cx);
+        self.set_installation(game_root, key, installation, cx);
     }
 
     fn installation(&self, root: &Path, version: &str) -> Option<&Installation> {
@@ -279,12 +302,13 @@ impl RootView {
             .entry(root.to_path_buf())
             .or_default()
             .insert(version.to_owned(), installation);
-        self.update_download_activity(cx);
         cx.notify();
     }
 
     pub(crate) fn launch(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
-        if self.instances.installing.contains(directory)
+        if self
+            .instance_operations
+            .is(directory, InstanceOperation::Install)
             || self.instance_folder_is_busy(directory)
             || self.account_selection_pending(cx)
         {
@@ -293,7 +317,7 @@ impl RootView {
         let Some(entry) = self.instances.find(directory) else {
             return;
         };
-        if self.java_write_pending(entry.profile.id(), cx) {
+        if self.java_write_pending(entry, cx) {
             return;
         }
         let Some(job) = self.launch_job(entry, self.player_name(cx)) else {
@@ -302,10 +326,8 @@ impl RootView {
         // The install is tracked under the key the row uses, not under the
         // version id a launch asks for: for a loader profile those differ, and
         // launching while its install rewrites the game files must be blocked.
-        let installing = entry
-            .profile
-            .game()
-            .and_then(install_key)
+        let installing = InstallTarget::for_profile(entry)
+            .map(|target| target.key())
             .is_some_and(|key| {
                 matches!(
                     self.installation(job.game_root(), &key),
@@ -322,9 +344,16 @@ impl RootView {
         }
         let player = self.accounts.read(cx).player(cx);
         self.set_launch(directory, job.version_id(), Launch::Starting, cx);
-        let options = DownloadOptions::from_snapshot(self.settings.as_ref());
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
         let version = job.version_id().to_owned();
-        let launch = match launches::start(job, player, options, &self.events, cx) {
+        let launch = match launches::start(
+            job,
+            directory.to_path_buf(),
+            player,
+            options,
+            &self.events,
+            cx,
+        ) {
             Ok(launch) => launch,
             Err(error) => {
                 self.set_launch(directory, &version, Launch::Failed(error.to_string()), cx);
@@ -399,7 +428,7 @@ impl RootView {
         root: &Path,
         directory: &Path,
         version: &str,
-        terminal: axlauncher_core::event::EventEnvelope<LaunchTerminal>,
+        terminal: axlauncher_core::desktop::events::EventView<LaunchTerminal>,
         cx: &mut Context<'_, Self>,
     ) {
         let launch = match terminal.payload().outcome() {
@@ -451,8 +480,8 @@ impl RootView {
         let Some(key) = self
             .instances
             .find(directory)
-            .and_then(|entry| entry.profile.game())
-            .and_then(install_key)
+            .and_then(InstallTarget::for_instance)
+            .map(|target| target.key())
         else {
             return;
         };

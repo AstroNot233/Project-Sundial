@@ -5,16 +5,15 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use axlauncher_core::{
-    desktop::{
-        content::ContentInstance,
-        installation::{
-            DesktopInstanceUpgrade, InstanceUpgradeMode, InstanceUpgradePlan,
-            InstanceUpgradeProgress,
-        },
-        sources::DownloadOptions,
+use axlauncher_core::desktop::{
+    content::ContentInstance,
+    data::GameSelection,
+    events::DesktopEvents,
+    installation::{
+        DesktopInstanceUpgrade, InstanceUpgradeMode, InstanceUpgradePlan, InstanceUpgradeProgress,
     },
-    state::profile::{DiscoveredProfile, Game},
+    instance_model::Instance,
+    settings::{DownloadOptions, SettingsSnapshot},
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
@@ -33,32 +32,30 @@ mod view;
 impl RootView {
     pub(super) fn instance_upgrade_button(
         &self,
-        entry: &DiscoveredProfile,
+        entry: &Instance,
         cx: &Context<'_, Self>,
     ) -> Option<Button> {
-        let game = entry.profile.game()?.clone();
-        if game.is_runtime_isolated() {
-            return None;
-        }
+        let game = DesktopInstanceUpgrade::source_game(entry)?;
         let service = DesktopInstanceUpgrade::new(self.paths.clone()?, &self.events);
-        let source = ContentInstance::new(entry);
-        let name = entry.profile.instance.name.clone();
+        let source = entry.content_instance()?;
+        let name = entry.name().to_owned();
+        let directory = entry.location().directory();
         Some(
             Button::new(ElementId::Name(
-                format!("upgrade:{}", entry.directory.display()).into(),
+                format!("upgrade:{}", directory.display()).into(),
             ))
             .label(tr(cx, "instances.upgrade.open"))
             .small()
             .ghost()
-            .disabled(self.instance_files_busy(&entry.directory))
+            .disabled(self.instance_files_busy(directory))
             .on_click(cx.listener(move |view, _, window, cx| {
-                let options = DownloadOptions::from_snapshot(view.settings.as_ref());
+                let options = SettingsSnapshot::download_options(view.settings.as_ref());
                 open(
                     service.clone(),
                     source.clone(),
                     name.clone(),
                     &game,
-                    options,
+                    (options, view.events.clone()),
                     window,
                     cx,
                 );
@@ -71,8 +68,8 @@ fn open(
     service: DesktopInstanceUpgrade,
     source: ContentInstance,
     name: String,
-    game: &Game,
-    options: DownloadOptions,
+    game: &GameSelection,
+    (options, events): (DownloadOptions, DesktopEvents),
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -81,7 +78,7 @@ fn open(
     let backup_name = interpolate(tr(cx, "instances.upgrade.backup-name"), &[("name", &name)]);
     let width = rems(42.0).to_pixels(window.rem_size());
     let form = cx.new(|cx| {
-        let mut form = ProfileCreation::new(true, options.clone(), window, cx);
+        let mut form = ProfileCreation::new(true, options.clone(), events, window, cx);
         form.configure_upgrade(copy_name, game, window, cx);
         form
     });
@@ -124,7 +121,7 @@ enum Phase {
     Review {
         plan: Arc<InstanceUpgradePlan>,
         name: String,
-        target: Game,
+        target: GameSelection,
     },
     Applying(InstanceUpgradeProgress),
 }
@@ -137,14 +134,14 @@ impl UpgradeEditor {
     fn preview(
         &mut self,
         _: &Entity<ProfileCreation>,
-        ProfileRequested(name, target): &ProfileRequested,
+        request: &ProfileRequested,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         if !matches!(self.phase, Phase::Choose(_)) {
             return;
         }
-        self.start_preview(name.clone(), target.clone(), window, cx);
+        self.start_preview(request.name.clone(), request.game.clone(), window, cx);
     }
 
     fn retry_preview(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -157,7 +154,7 @@ impl UpgradeEditor {
     fn start_preview(
         &mut self,
         name: String,
-        target: Game,
+        target: GameSelection,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -204,7 +201,7 @@ impl UpgradeEditor {
         cx: &mut AsyncWindowContext,
         result: Result<InstanceUpgradePlan, String>,
         name: String,
-        target: Game,
+        target: GameSelection,
     ) {
         let phase = match result {
             Ok(plan) => Phase::Review {

@@ -1,3 +1,4 @@
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use std::fs;
 use std::path::Path;
 use std::sync::mpsc;
@@ -5,10 +6,8 @@ use std::time::{Duration, Instant};
 
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle};
 use axlauncher_core::desktop::installation::{
-    InstallCancellation, InstallEvent, InstallOutcome, InstallRequest, InstallState, InstallTarget,
-    InstallTerminal,
+    InstallEvent, InstallOutcome, InstallRequest, InstallState, InstallTarget, InstallTerminal,
 };
-use axlauncher_core::desktop::sources::DownloadOptions;
 use axlauncher_core::event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
     Registration,
@@ -156,7 +155,7 @@ fn download_job<'a>(sources: &'a [&'a str], destination: &'a Path) -> DownloadJo
         sha1: Some(CLIENT_HASH),
         sha1_alternatives: &[],
         size: Some(3),
-        batch: true,
+        mode: axlauncher_download_spi::DownloadMode::Batch,
     }
 }
 
@@ -268,7 +267,7 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
         InstallRequest::new(
             &fixture.data,
             InstallTarget::for_game(&Game::new(MINECRAFT)).unwrap(),
-            DownloadOptions::from_snapshot(None),
+            SettingsSnapshot::download_options(None),
             &events,
         )
         .unwrap()
@@ -279,7 +278,7 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
     let (observer, terminal, mut observed) = observe_install(&events, &failed);
     assert!(
         failed
-            .prepare(|_| {})
+            .install(fixture.root.path())
             .unwrap_err()
             .contains("Cannot lock shared game files")
     );
@@ -309,11 +308,21 @@ fn desktop_install_events_follow_success_failure_and_cancellation() {
 fn assert_cancelled_install(fixture: &Fixture, events: &DesktopEvents, request: InstallRequest) {
     let (url, stalled) = local_file(true);
     manifest(&fixture.data, &url);
-    let cancellation = InstallCancellation::default();
-    let cancelled = request.with_cancellation(cancellation.clone());
+    let task = events
+        .download_center()
+        .begin(
+            axlauncher_core::desktop::downloads::DownloadTaskKind::Install {
+                purpose: axlauncher_core::desktop::installation::InstallPurpose::Profile,
+            },
+            "Cancelled fixture",
+            &[axlauncher_core::desktop::downloads::StageKind::GameMetadata],
+        )
+        .unwrap();
+    let cancellation = task.cancellation();
+    let cancelled = request.with_task(task.stages());
     let (_observer, _terminal, mut observed) = observe_install(events, &cancelled);
     let result = std::thread::scope(|scope| {
-        let installing = scope.spawn(move || cancelled.prepare(|_| {}));
+        let installing = scope.spawn(move || cancelled.install(fixture.root.path()));
         stalled.ready.recv_timeout(DEADLINE).unwrap();
         cancellation.cancel();
         installing.join().unwrap()

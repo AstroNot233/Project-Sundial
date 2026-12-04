@@ -310,7 +310,7 @@ fn a_session_reuses_connection_local_state_for_queries_and_writes() {
     for (fingerprint, digit) in ('a'..='f').enumerate() {
         let sha1 = hash(digit);
         session
-            .store_fingerprint(&sha1, fingerprint as u32)
+            .store_fingerprints(&[(sha1.clone(), fingerprint as u32)])
             .unwrap();
         assert_eq!(
             session.fingerprint(&sha1).unwrap(),

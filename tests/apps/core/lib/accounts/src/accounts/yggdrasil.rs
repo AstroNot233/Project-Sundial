@@ -54,6 +54,7 @@ enum Step {
 
 struct Provider {
     root: &'static str,
+    password: String,
     steps: Mutex<VecDeque<Step>>,
     binding: Mutex<String>,
 }
@@ -62,6 +63,7 @@ impl Provider {
     fn new(root: &'static str, steps: impl IntoIterator<Item = Step>) -> Self {
         Self {
             root,
+            password: Uuid::new_v4().simple().to_string(),
             steps: Mutex::new(steps.into_iter().collect()),
             binding: Mutex::default(),
         }
@@ -106,7 +108,7 @@ impl Provider {
                 json!({"meta":{"serverName":"Example"},"skinDomains":[]}),
             ),
             Step::Authenticate => {
-                assert_eq!(payload["password"], "test-password");
+                assert_eq!(payload["password"], self.password.as_str());
                 let client = payload["clientToken"].as_str().unwrap();
                 *self.binding.lock().unwrap() = client.to_owned();
                 (
@@ -148,7 +150,7 @@ fn session(payload: &Value, access: &str) -> Value {
 async fn verified(provider: &Provider) -> yggdrasil::VerifiedAccount {
     let root = format!(" {}/ ", provider.root);
     let yggdrasil::SignIn::Choose(choice) =
-        yggdrasil::sign_in(provider, &root, "test-user", "test-password")
+        yggdrasil::sign_in(provider, &root, "test-user", &provider.password)
             .await
             .unwrap()
     else {
@@ -189,7 +191,7 @@ async fn binds_a_profile_persists_only_tokens_and_refreshes_after_restart() {
     assert_eq!(account.server().unwrap().url(), ROOT);
     assert_eq!(account.id().uuid().simple().to_string(), PROFILE);
     let document = std::fs::read_to_string(path).unwrap();
-    assert!(!document.contains(ACCESS) && !document.contains("test-password"));
+    assert!(!document.contains(ACCESS) && !document.contains(&sign_in.password));
     let reopened = AccountService::new(data, &keyring).unwrap();
     let refresh = Provider::new(ROOT, [Step::Validate, Step::Refresh]);
     let result = reopened
@@ -254,7 +256,7 @@ async fn rejects_insecure_or_credential_bearing_urls_before_sending_passwords() 
         "https://accounts.example.test/#unsafe",
     ] {
         assert!(matches!(
-            yggdrasil::sign_in(&provider, url, "test-user", "test-password").await,
+            yggdrasil::sign_in(&provider, url, "test-user", &provider.password).await,
             Err(YggdrasilError::InvalidUrl)
         ));
     }

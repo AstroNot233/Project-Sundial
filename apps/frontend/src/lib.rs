@@ -14,11 +14,11 @@ use std::thread::JoinHandle;
 use axlauncher_core::BRAND_NAME;
 use axlauncher_core::desktop::bootstrap::StartupSnapshot;
 use axlauncher_core::desktop::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
+use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot};
+use axlauncher_core::desktop::modpacks::ModpackClient;
 use axlauncher_core::desktop::settings::{
-    SETTINGS_SCHEMA_VERSION, SettingsOriginView, ThemeChoice,
+    SETTINGS_SCHEMA_VERSION, SettingsClient, SettingsOriginView, ThemeChoice,
 };
-use axlauncher_core::state::profile::ProfileDiscovery;
-use axlauncher_core::storage::DataDir;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOptions, kit, px, size};
 
@@ -35,6 +35,7 @@ mod launches;
 mod modpacks;
 mod panel;
 mod project_content;
+mod ui_scheduler;
 
 use panel::RootView;
 
@@ -50,11 +51,16 @@ const APP_ID: &str = "com.axolotl.axlauncher";
 
 pub(crate) use axlauncher_core::desktop::bootstrap::StartupState as Loaded;
 
+#[cfg(test)]
+pub(crate) use tests::scan_instances;
+
 pub(crate) struct Startup {
     pub(crate) palette: Palette,
     pub(crate) loaded: Loaded,
-    pub(crate) profiles: ProfileDiscovery,
+    pub(crate) instances: Vec<(InstanceRoot, InstanceDiscovery)>,
     pub(crate) events: DesktopEvents,
+    pub(crate) settings: Option<SettingsClient>,
+    pub(crate) modpacks: ModpackClient,
 }
 
 impl Startup {
@@ -68,13 +74,15 @@ impl Startup {
         Self {
             palette,
             loaded: snapshot.state,
-            profiles: snapshot.profiles,
+            instances: snapshot.instances,
             events: snapshot.events,
+            settings: snapshot.settings,
+            modpacks: snapshot.modpacks,
         }
     }
 }
 
-/// Opens the Axolotl Launcher window for an already-bootstrapped desktop.
+/// Opens the Axolotl Launcher window and runs the GPUI event loop.
 ///
 /// The host initializes logging, the event bus and the startup snapshot. This
 /// function owns GPUI state and window execution only.
@@ -185,11 +193,6 @@ fn open_main_window(
         }
     }
     window.expect("failed to open the Axolotl Launcher window");
-}
-
-/// Reads settings before the view adopts the selected directories.
-pub(crate) fn load_at(paths: DataDir) -> Loaded {
-    axlauncher_core::desktop::bootstrap::load_startup(paths)
 }
 
 pub(crate) fn palette_for(theme: ThemeChoice) -> Palette {

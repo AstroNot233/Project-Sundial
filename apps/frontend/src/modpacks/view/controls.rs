@@ -3,11 +3,11 @@
 
 use std::{io, path::PathBuf};
 
-use axlauncher_modpack::{OptionId, OptionalFile, Pack};
+use axlauncher_core::desktop::modpacks::{ModpackClient, ModpackInspectView, ModpackOptionView};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, BackgroundExecutor, Checkbox, Disableable, ElementId, Entity, Input,
-    InputState, IntoElement, Label, SharedString, Window, v_flex,
+    ActiveTheme, App, Checkbox, Disableable, ElementId, Entity, Input, InputState, IntoElement,
+    Label, SharedString, Window, v_flex,
 };
 
 use crate::i18n::tr;
@@ -41,23 +41,22 @@ pub(super) fn data_pack_notice(cx: &App) -> Label {
     Label::new(tr(cx, "modpacks.datapacks"))
 }
 
-pub(super) fn preview_title(pack: &Pack) -> String {
+pub(super) fn preview_title(pack: &ModpackInspectView) -> String {
     if pack.version().is_empty() {
-        return pack.name().into();
+        return pack.name().to_owned();
     }
     format!("{} · {}", pack.name(), pack.version())
 }
 
-pub(super) fn game_details(pack: &Pack, cx: &App) -> String {
-    let game = pack.game();
-    let loader = game.loader().map_or_else(
+pub(super) fn game_details(pack: &ModpackInspectView, cx: &App) -> String {
+    let loader = pack.loader().map_or_else(
         || tr(cx, "modpacks.vanilla").to_owned(),
         |(kind, version)| format!("{kind} {version}"),
     );
     format!(
         "{} · Minecraft {} · {loader}",
-        pack.source().label(),
-        game.minecraft()
+        pack.source_label(),
+        pack.minecraft_version()
     )
 }
 
@@ -75,14 +74,14 @@ pub(super) fn restricted_download_option(
 }
 
 pub(super) fn option_checkbox(
-    file: &OptionalFile,
+    file: &ModpackOptionView,
     checked: bool,
     busy: bool,
-    change: impl Fn(&(OptionId, bool), &mut Window, &mut App) + 'static,
+    change: impl Fn(&(String, bool), &mut Window, &mut App) + 'static,
 ) -> Checkbox {
-    let id = file.id().clone();
+    let id = file.id().to_owned();
     let label = SharedString::from(file.label().to_owned());
-    Checkbox::new(ElementId::Name(SharedString::from(id.key().to_owned())))
+    Checkbox::new(ElementId::Name(SharedString::from(id.clone())))
         .label(label.clone())
         .tooltip(label)
         .checked(checked)
@@ -92,10 +91,12 @@ pub(super) fn option_checkbox(
 
 pub(super) async fn inspect_path(
     path: Result<Option<PathBuf>, String>,
-    executor: BackgroundExecutor,
-) -> Result<Option<Pack>, String> {
+    client: &ModpackClient,
+) -> Result<Option<ModpackInspectView>, String> {
     let Some(path) = path? else { return Ok(None) };
-    executor
-        .spawn(async move { crate::modpacks::service::inspect(&path).map(Some) })
+    client
+        .inspect(path)
         .await
+        .map(Some)
+        .map_err(|error| error.to_string())
 }

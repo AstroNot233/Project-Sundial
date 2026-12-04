@@ -678,6 +678,7 @@ dependencies = [
  "axlauncher_content_catalog",
  "axlauncher_content_index",
  "axlauncher_domain",
+ "axlauncher_download_engine",
  "axlauncher_download_spi",
  "axlauncher_event",
  "axlauncher_install",
@@ -685,11 +686,13 @@ dependencies = [
  "axlauncher_launch",
  "axlauncher_loader",
  "axlauncher_mc_version",
+ "axlauncher_minecraft_instances",
  "axlauncher_mod_metadata",
  "axlauncher_modpack",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_observability",
+ "axlauncher_scheduler_backend",
  "axlauncher_spi",
  "axlauncher_state",
  "axlauncher_storage",
@@ -759,7 +762,7 @@ dependencies = [
  "axlauncher_content_render",
  "axlauncher_core",
  "axlauncher_download_engine",
- "axlauncher_modpack",
+ "axlauncher_scheduler",
  "axlauncher_ui",
  "futures",
  "gpui-pre",
@@ -769,7 +772,6 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "zip",
 ]
 
 [[package]]
@@ -828,6 +830,7 @@ name = "axlauncher_instance_content"
 version = "0.1.0"
 dependencies = [
  "axlauncher_content_index",
+ "axlauncher_domain",
  "axlauncher_download_spi",
  "axlauncher_spi",
  "axlauncher_storage",
@@ -894,6 +897,21 @@ name = "axlauncher_mc_version"
 version = "0.1.0"
 dependencies = [
  "axlauncher_spi",
+]
+
+[[package]]
+name = "axlauncher_minecraft_instances"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_domain",
+ "axlauncher_launch",
+ "axlauncher_mc_version",
+ "axlauncher_storage",
+ "same-file",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -1021,6 +1039,7 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_core",
  "axlauncher_domain",
+ "axlauncher_download_engine",
  "axlauncher_download_spi",
  "axlauncher_install",
  "axlauncher_install_runtime",
@@ -1037,6 +1056,29 @@ dependencies = [
  "syn 3.0.10",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "axlauncher_scheduler"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_event",
+ "futures",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "axlauncher_scheduler_backend"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_event",
+ "axlauncher_scheduler",
+ "futures",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1076,6 +1118,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "dirs 7.0.0",
+ "dunce",
  "hex",
  "keyring",
  "libc",

@@ -4,6 +4,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use crate::file_lock::{self, LockError, Mode};
+use crate::minecraft;
 
 /// A launcher document with a separately locked read-modify-write operation.
 #[derive(Clone, Copy)]
@@ -54,6 +55,21 @@ pub enum ManagedFile<'name> {
     SettingsQuarantine,
     InstanceContentCache,
     InstanceContentStaging,
+    InstanceRuntime,
+    MinecraftPrivate,
+    MinecraftInstallLock,
+    MinecraftLocks,
+    MinecraftStaging,
+    MinecraftStagedFolder(&'name str),
+    MinecraftStagedVersion(&'name str),
+    MinecraftStagedClient(&'name str),
+    MinecraftStagedInputs,
+    MinecraftVanillaInput,
+    MinecraftLoaderInput,
+    MinecraftInstanceSettings,
+    MinecraftProcessorIncomplete,
+    MinecraftContentCache,
+    MinecraftContentStaging,
     ReplacedContent {
         file_name: &'name str,
     },
@@ -68,6 +84,8 @@ pub enum ManagedFile<'name> {
     InstanceMods,
     JobDocument(&'name str),
     DownloadBatchOutput(usize),
+    RuntimeStaging,
+    RuntimePackedObject(&'name str),
 }
 
 impl ManagedFile<'_> {
@@ -76,6 +94,27 @@ impl ManagedFile<'_> {
             Self::SettingsQuarantine => directory.join("settings.json.invalid"),
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
+            Self::InstanceRuntime => directory.join(".axl-runtime"),
+            Self::MinecraftPrivate => directory.join(minecraft::AXOLOTL_DIRECTORY),
+            Self::MinecraftInstallLock => minecraft::private_path(directory, "install.lock"),
+            Self::MinecraftLocks => minecraft::locks(directory),
+            Self::MinecraftStaging => minecraft::staging(directory),
+            Self::MinecraftStagedFolder(name) => minecraft::staged_folder(directory, name),
+            Self::MinecraftStagedVersion(name) => {
+                minecraft::staged_folder(directory, name).join(format!("{name}.json"))
+            }
+            Self::MinecraftStagedClient(name) => {
+                minecraft::staged_folder(directory, name).join(format!("{name}.jar"))
+            }
+            Self::MinecraftStagedInputs => minecraft::inputs(directory),
+            Self::MinecraftVanillaInput => minecraft::inputs(directory).join("vanilla.json"),
+            Self::MinecraftLoaderInput => minecraft::inputs(directory).join("loader.json"),
+            Self::MinecraftInstanceSettings => minecraft::private_path(directory, "instance.json"),
+            Self::MinecraftProcessorIncomplete => {
+                minecraft::private_path(directory, "processors-incomplete")
+            }
+            Self::MinecraftContentCache => minecraft::private_path(directory, "content-cache"),
+            Self::MinecraftContentStaging => minecraft::private_path(directory, "content-staging"),
             Self::ReplacedContent { file_name } => directory.join(format!("{file_name}.axl-old")),
             Self::ContentIconIndex { digest } => directory.join(digest),
             Self::ContentIcon { digest, extension } => {
@@ -84,6 +123,10 @@ impl ManagedFile<'_> {
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
             Self::JobDocument(id) => directory.join(format!("{id}.json")),
+            Self::RuntimeStaging => directory.join(".axlauncher-staging"),
+            Self::RuntimePackedObject(name) => Self::RuntimeStaging
+                .path(directory)
+                .join(format!("{name}.lzma")),
             Self::DownloadBatchOutput(line) => directory.join(format!("{line}.bin")),
         }
     }

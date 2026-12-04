@@ -5,11 +5,12 @@
 
 use std::path::Path;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Instant;
 
-use axlauncher_domain::{memory::MemoryAllocation, normalize_game_language};
+use axlauncher_domain::normalize_game_language;
 use axlauncher_event::{EventId, EventScope, ReserveError};
 use axlauncher_install::{loader, vanilla};
 use axlauncher_launch::{
@@ -18,39 +19,50 @@ use axlauncher_launch::{
     flow::{self, VersionInspection},
     plan::Session,
 };
-use axlauncher_network_spi::ServiceHost;
 use axlauncher_observability::operation_span;
-use axlauncher_spi::LoaderKind;
-use axlauncher_state::{
-    javas,
-    profile::{DiscoveredProfile, count_enabled_mods},
-};
-use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir};
-
-use crate::launch_accounts;
+use axlauncher_state::{javas, profile::count_enabled_mods};
+use axlauncher_storage::{DataDir, DataPath, GameAccess};
 
 use super::{
-    accounts::{self, AccountKey, AccountRequestError, DesktopAccounts},
+    accounts::{AccountKey, DesktopAccounts, SignInProxy},
     content::DirectoryHold,
     events::DesktopEvents,
+    instance_model::Instance,
     java, on_worker,
-    settings::SettingsSnapshot,
-    sources::DownloadOptions,
+    settings::{DownloadOptions, SettingsSnapshot},
 };
 
 mod observe;
+mod player;
+mod preflight;
+mod processor_check;
+use player::resolve_session;
+use preflight::heap_policy;
 
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
+pub use preflight::{LaunchPreflight, LaunchQueryError, preflight};
 
 pub const DEFAULT_GAME_LANGUAGE: &str = "en_us";
+
+mod catalog;
+pub use catalog::{
+    CatalogQueryError, LoaderBuild, LoaderKind, MinecraftCatalog, MinecraftVersionKind,
+    loader_versions, minecraft_versions, supported_loaders,
+};
 
 pub enum Player {
     Offline(Session),
     Saved {
         service: Arc<DesktopAccounts>,
         key: AccountKey,
-        fallen_proxy: Option<ServiceHost>,
+        fallen_proxy: Option<SignInProxy>,
     },
+}
+
+impl Player {
+    pub fn offline(name: impl Into<String>) -> Self {
+        Self::Offline(Session::offline(name.into()))
+    }
 }
 
 #[derive(Debug)]
@@ -79,9 +91,15 @@ impl LaunchCancellation {
 /// The same profile and version selection for preview, inspection and launch.
 pub struct LaunchJob {
     request: LaunchRequest,
-    profile_id: String,
+    preference: JavaPreference,
     data: DataDir,
     vanilla: bool,
+    processors: Option<processor_check::ProcessorCheck>,
+}
+
+enum JavaPreference {
+    Profile(String),
+    Minecraft(uuid::Uuid),
 }
 
 fn preferred_game_language(settings: Option<&SettingsSnapshot>) -> String {
@@ -92,32 +110,41 @@ fn preferred_game_language(settings: Option<&SettingsSnapshot>) -> String {
 }
 
 impl LaunchJob {
-    pub fn for_profile(
+    pub fn for_instance(
         data: &DataDir,
-        profile: &DiscoveredProfile,
+        instance: &Instance,
         player_name: String,
         settings: Option<&SettingsSnapshot>,
     ) -> Option<Self> {
-        let game = profile.profile.game()?;
-        let version = game.effective_version()?;
+        let game = instance.game()?;
+        let version = game.version()?;
         let language = preferred_game_language(settings);
+        let location = instance.location();
+        let minecraft_root = location
+            .registered_root()
+            .map(axlauncher_state::MinecraftRoot::id);
+        let preference = match minecraft_root {
+            None => JavaPreference::Profile(instance.profile()?.id().to_owned()),
+            Some(root) => JavaPreference::Minecraft(root),
+        };
+        let vanilla = instance
+            .profile()
+            .and_then(|profile| profile.game())
+            .is_some_and(|profile| profile.is_vanilla() && version == profile.minecraft);
         Some(Self {
             request: LaunchRequest {
-                game_root: if game.is_runtime_isolated() {
-                    GameDir::isolated(&profile.directory)
-                } else {
-                    data.game().clone()
-                },
-                instance_directory: profile.directory.clone(),
+                game_root: location.tree().clone(),
+                instance_directory: location.working_directory().to_path_buf(),
                 version_id: version.to_owned(),
                 java_preference: None,
                 player_name,
-                game_language: Some(GameLanguage::new(&game.minecraft, &language)),
-                heap: Some(heap_policy(profile, settings)),
+                game_language: Some(GameLanguage::new(game.base().unwrap_or(version), &language)),
+                heap: Some(heap_policy(game.memory(), game.loader(), settings)),
             },
-            profile_id: profile.profile.id().to_owned(),
+            preference,
             data: data.clone(),
-            vanilla: game.is_vanilla() && version == game.minecraft,
+            vanilla,
+            processors: minecraft_root.and_then(|_| processor_check::ProcessorCheck::new(&game)),
         })
     }
 
@@ -131,6 +158,33 @@ impl LaunchJob {
 
     pub fn version_id(&self) -> &str {
         &self.request.version_id
+    }
+
+    fn lock_version(&self) -> Result<Option<[std::fs::File; 2]>, LaunchFailure> {
+        if !matches!(self.preference, JavaPreference::Minecraft(_)) {
+            return Ok(None);
+        }
+        axlauncher_minecraft_instances::check_writable_tree(&self.request.game_root)
+            .map_err(|error| LaunchFailure::Failed(error.to_string()))?;
+        let game = &self.request.game_root;
+        let lock = |access| game.lock(access).map_err(version_lock_error);
+        Ok(Some([
+            lock(GameAccess::PlayVersion(self.version_id()))?,
+            lock(GameAccess::PlayContent(self.instance_directory()))?,
+        ]))
+    }
+
+    fn record_playtime(&self, started: &OnceLock<Instant>) {
+        if matches!(self.preference, JavaPreference::Minecraft(_))
+            && let Some(started) = started.get()
+            && let Err(error) = axlauncher_minecraft_instances::record_playtime(
+                &self.request.game_root,
+                self.version_id(),
+                started.elapsed(),
+            )
+        {
+            tracing::warn!(%error, "could not record Minecraft playtime");
+        }
     }
 
     pub fn inspect(&self) -> Result<VersionInspection, FlowError> {
@@ -161,8 +215,11 @@ impl LaunchJob {
             }
         })?;
         let mut request = self.request.clone();
-        request.java_preference = saved
-            .profile_preference(&self.profile_id)
+        let path = match &self.preference {
+            JavaPreference::Profile(id) => saved.profile_preference(id),
+            JavaPreference::Minecraft(root) => saved.minecraft_preference(*root, self.version_id()),
+        };
+        request.java_preference = path
             .filter(|path| saved.contains(path))
             .map(Path::to_path_buf);
         Ok((java::provider(&self.data, &saved), request))
@@ -181,15 +238,27 @@ impl LaunchJob {
     }
 
     fn check_files(&self) -> Result<(), LaunchFailure> {
-        let check = if self.vanilla {
-            vanilla::check_files
+        let game = &self.request.game_root;
+        let version = self.version_id();
+        let target = Target::host();
+        let checked = if self.vanilla {
+            vanilla::check_files(game, version, &target)
         } else {
-            loader::check_files
+            loader::check_instance_files(game, self.instance_directory(), version, &target)
         };
-        check(&self.request.game_root, self.version_id(), &Target::host()).map_err(|error| {
-            LaunchFailure::NeedsInstall(format!("Install game files to continue. {error}"))
-        })
+        checked
+            .and_then(|()| match &self.processors {
+                Some(processors) => processors.verify(game, version),
+                None => Ok(()),
+            })
+            .map_err(|error| {
+                LaunchFailure::NeedsInstall(format!("Install game files to continue. {error}"))
+            })
     }
+}
+
+fn version_lock_error(error: axlauncher_storage::LockError) -> LaunchFailure {
+    LaunchFailure::Failed(format!("Cannot reserve this Minecraft version: {error}"))
 }
 
 /// A reserved launch whose scope and terminal identity are known before it starts.
@@ -265,6 +334,10 @@ impl LaunchAttempt {
                 .await;
             return Err(LaunchFailure::Canceled);
         }
+        self.start_game(&session).await
+    }
+
+    async fn start_game(&mut self, session: &Session) -> Result<(), LaunchFailure> {
         let lock = match self.job.request.game_root.lock(GameAccess::Launch) {
             Ok(lock) => lock,
             Err(error) => {
@@ -274,6 +347,10 @@ impl LaunchAttempt {
                     )))
                     .await;
             }
+        };
+        let _version = match self.job.lock_version() {
+            Ok(version) => version,
+            Err(failure) => return self.fail(failure).await,
         };
         if let Err(failure) = self.job.check_files() {
             return self.fail(failure).await;
@@ -298,11 +375,16 @@ impl LaunchAttempt {
             .expect("live launch attempt")
             .running_notice();
         let lock = Mutex::new(Some(lock));
+        let started = Arc::new(OnceLock::new());
+        let process_started = Arc::clone(&started);
         let launcher = ProcessLauncher::reporting(move || {
             drop(lock.lock().expect("launch guard").take());
+            process_started.get_or_init(Instant::now);
             running();
         });
-        match flow::launch_with_session(&java, &launcher, request, &session).await {
+        let result = flow::launch_with_session(&java, &launcher, request, session).await;
+        self.job.record_playtime(&started);
+        match result {
             Ok(_) => {
                 self.finish_after_dispatch(observe::LaunchOutcome::Exited, None)
                     .await;
@@ -333,59 +415,6 @@ impl LaunchAttempt {
             observation.finish_after_dispatch(outcome, reason).await;
         }
     }
-}
-
-fn heap_policy(profile: &DiscoveredProfile, settings: Option<&SettingsSnapshot>) -> HeapPolicy {
-    let preference = profile.profile.memory().map_or_else(
-        || settings.map(SettingsSnapshot::memory).unwrap_or_default(),
-        MemoryAllocation::Manual,
-    );
-    let loader = profile.profile.game().and_then(|game| game.loader.as_ref());
-    let supports_mods = loader
-        .and_then(|loader| LoaderKind::parse(&loader.kind))
-        .is_some_and(|kind| kind != LoaderKind::OptiFine);
-    match preference {
-        MemoryAllocation::Automatic => HeapPolicy::Automatic {
-            enabled_mods: supports_mods.then_some(0),
-        },
-        MemoryAllocation::Manual(heap) => HeapPolicy::Manual(heap),
-    }
-}
-
-async fn resolve_session(
-    player: Player,
-    options: DownloadOptions,
-) -> Result<Session, LaunchFailure> {
-    let (service, key, fallen_proxy) = match player {
-        Player::Offline(session) => return Ok(session),
-        Player::Saved {
-            service,
-            key,
-            fallen_proxy,
-        } => (service, key, fallen_proxy),
-    };
-    accounts::resolve_for_launch(
-        &service,
-        saved_session(&service, key, options, fallen_proxy),
-    )
-    .await
-    .map_err(|error| match error {
-        AccountRequestError::Admission(error) => LaunchFailure::Admission(error),
-        AccountRequestError::Worker(error) => LaunchFailure::Failed(error),
-    })
-}
-
-async fn saved_session(
-    service: &DesktopAccounts,
-    key: AccountKey,
-    options: DownloadOptions,
-    fallen_proxy: Option<ServiceHost>,
-) -> Result<Session, String> {
-    let identity = service.resolve(key, fallen_proxy.clone()).await?;
-    let data = service.data_dir();
-    launch_accounts::prepare(identity, key.id(), &data, &options.downloader(&data))
-        .await
-        .map(|session| session.with_fallen_proxy(fallen_proxy))
 }
 
 fn launch_error(error: FlowError) -> LaunchFailure {

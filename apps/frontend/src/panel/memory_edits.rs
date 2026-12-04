@@ -1,11 +1,13 @@
 //! The active memory edit belongs to the current desktop view and data scope.
 
-use std::sync::{Arc, Weak};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use axlauncher_core::desktop::instance_settings::EditCancellation;
-use axlauncher_ui::{AppContext, AsyncApp, Context, Task, WeakEntity};
+use axlauncher_ui::{AsyncApp, Context, Task, WeakEntity};
 
-type Save = Task<Result<(), String>>;
+pub(super) type MemoryCancel = Rc<dyn Fn()>;
+pub(super) type MemorySave = (Task<Result<(), String>>, MemoryCancel);
 
 #[derive(Clone, Default)]
 pub(super) struct MemoryScope(Arc<()>);
@@ -19,7 +21,7 @@ impl MemoryScope {
 #[derive(Default)]
 pub(super) struct MemoryEdits {
     scope: MemoryScope,
-    active: Weak<EditCancellation>,
+    active: Option<Weak<dyn Fn()>>,
 }
 
 impl MemoryEdits {
@@ -27,10 +29,10 @@ impl MemoryEdits {
         self.scope.clone()
     }
 
-    pub(super) fn begin(&mut self, cancel: &Arc<EditCancellation>) -> Weak<EditCancellation> {
+    pub(super) fn begin(&mut self, cancel: &MemoryCancel) -> Weak<dyn Fn()> {
         self.cancel_active();
-        let active = Arc::downgrade(cancel);
-        self.active = active.clone();
+        let active = Rc::downgrade(cancel);
+        self.active = Some(active.clone());
         active
     }
 
@@ -40,14 +42,17 @@ impl MemoryEdits {
     }
 
     fn cancel_active(&mut self) {
-        if let Some(active) = self.active.upgrade() {
-            active.cancel();
+        if let Some(active) = self.active.take().and_then(|active| active.upgrade()) {
+            active();
         }
-        self.active = Weak::new();
     }
 
-    pub(super) fn accepts(&self, scope: &MemoryScope, active: &Weak<EditCancellation>) -> bool {
-        self.scope.matches(scope) && self.active.ptr_eq(active)
+    pub(super) fn accepts(&self, scope: &MemoryScope, active: &Weak<dyn Fn()>) -> bool {
+        self.scope.matches(scope)
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|current| current.ptr_eq(active))
     }
 }
 
@@ -58,26 +63,34 @@ impl Drop for MemoryEdits {
 }
 
 impl super::RootView {
-    pub(super) fn save_memory<T: Send + 'static>(
+    pub(super) fn save_memory<
+        T: Send + 'static,
+        Work: Future<Output = Result<T, String>> + 'static,
+    >(
         &mut self,
         scope: MemoryScope,
-        cancel: Arc<EditCancellation>,
         cx: &mut Context<'_, Self>,
-        work: impl FnOnce(&EditCancellation) -> Result<T, String> + Send + 'static,
+        work: impl FnOnce(EditCancellation) -> Work,
         apply: impl FnOnce(&mut Self, T, &mut Context<'_, Self>) -> Result<(), String> + 'static,
-    ) -> Save {
-        let active = self.memory_edits.begin(&cancel);
-        let task = cx.background_spawn(async move { work(&cancel) });
-        cx.spawn(async move |view, cx| {
-            let result = task.await?;
+    ) -> MemorySave {
+        let cancel = EditCancellation::default();
+        let stop: MemoryCancel = Rc::new({
+            let cancel = cancel.clone();
+            move || cancel.cancel()
+        });
+        let active = self.memory_edits.begin(&stop);
+        let reply = work(cancel);
+        let save = cx.spawn(async move |view, cx| {
+            let result = reply.await?;
             Self::finish_memory_save(view, &scope, &active, result, apply, cx)
-        })
+        });
+        (save, stop)
     }
 
     fn finish_save<T>(
         &mut self,
         scope: &MemoryScope,
-        active: &Weak<EditCancellation>,
+        active: &Weak<dyn Fn()>,
         result: T,
         apply: impl FnOnce(&mut Self, T, &mut Context<'_, Self>) -> Result<(), String>,
         cx: &mut Context<'_, Self>,
@@ -91,7 +104,7 @@ impl super::RootView {
     fn finish_memory_save<T: Send + 'static>(
         view: WeakEntity<Self>,
         scope: &MemoryScope,
-        active: &Weak<EditCancellation>,
+        active: &Weak<dyn Fn()>,
         result: T,
         apply: impl FnOnce(&mut Self, T, &mut Context<'_, Self>) -> Result<(), String> + 'static,
         cx: &mut AsyncApp,

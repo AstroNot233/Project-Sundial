@@ -4,23 +4,17 @@
 use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
-use super::{DesktopEvents, Progress, worker};
+use super::{DesktopEvents, InstallPurpose, Progress, worker};
+use crate::desktop::instance_model::InstanceId;
 use axlauncher_event::{
     EventCategory, EventEnvelope, EventMetadata, EventOrigin, EventPayload, EventScope,
     LifecyclePhase, Reservation,
 };
 use axlauncher_observability::{TraceContext, metric};
-use uuid::Uuid;
 
 use crate::desktop::events::publish_reserved;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstallPurpose {
-    Profile,
-    GamePreparation,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallRetry {
@@ -36,6 +30,8 @@ pub enum InstallState {
     Downloading { processed: usize, total: usize },
     Loader,
     Processing,
+    RuntimeFiles { processed: usize, total: usize },
+    Processors,
     Verifying,
     Finalizing,
     Retrying(InstallRetry),
@@ -52,7 +48,7 @@ pub enum InstallOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstallEvent {
     pub purpose: InstallPurpose,
-    pub profile: Option<Uuid>,
+    pub instance: Option<InstanceId>,
     pub state: InstallState,
 }
 
@@ -61,7 +57,7 @@ pub struct InstallEvent {
 pub struct InstallTerminal {
     attempt: EventScope,
     purpose: InstallPurpose,
-    profile: Option<Uuid>,
+    instance: Option<InstanceId>,
     outcome: InstallOutcome,
     version: Option<String>,
     reason: Option<String>,
@@ -76,8 +72,8 @@ impl InstallTerminal {
         self.purpose
     }
 
-    pub const fn profile(&self) -> Option<Uuid> {
-        self.profile
+    pub const fn instance(&self) -> Option<InstanceId> {
+        self.instance
     }
 
     pub const fn outcome(&self) -> InstallOutcome {
@@ -96,19 +92,19 @@ impl InstallTerminal {
 impl EventPayload for InstallTerminal {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 impl EventPayload for InstallEvent {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 pub(super) struct Observation<'a> {
     events: &'a DesktopEvents,
     purpose: InstallPurpose,
-    profile: Option<Uuid>,
+    instance: Option<InstanceId>,
     initial: EventMetadata,
     terminal: Option<Reservation>,
     last_progress: Option<(Instant, Progress)>,
@@ -123,7 +119,7 @@ impl<'a> Observation<'a> {
         scope: EventScope,
         terminal: Reservation,
         purpose: InstallPurpose,
-        profile: Option<Uuid>,
+        instance: Option<InstanceId>,
         retry: bool,
     ) -> Self {
         let first = EventEnvelope::new(
@@ -131,7 +127,7 @@ impl<'a> Observation<'a> {
             EventOrigin::User,
             InstallEvent {
                 purpose,
-                profile,
+                instance,
                 state: InstallState::Requested { retry },
             },
         );
@@ -141,7 +137,7 @@ impl<'a> Observation<'a> {
         Self {
             events,
             purpose,
-            profile,
+            instance,
             initial,
             terminal: Some(terminal),
             last_progress: None,
@@ -213,7 +209,7 @@ impl<'a> Observation<'a> {
         let terminal_event = InstallTerminal {
             attempt: self.initial.scope,
             purpose: self.purpose,
-            profile: self.profile,
+            instance: self.instance,
             outcome,
             version,
             reason,
@@ -223,19 +219,11 @@ impl<'a> Observation<'a> {
     }
 
     fn progress(&mut self, progress: Progress, now: Instant) {
-        let final_sample = matches!(
-            progress,
-            Progress::Downloading {
-                processed,
-                total
-            } if processed == total
-        );
         if self.last_progress.is_some_and(|(time, last)| {
             last == progress
-                || (matches!(progress, Progress::Downloading { .. })
-                    && matches!(last, Progress::Downloading { .. })
-                    && now.duration_since(time) < PROGRESS_INTERVAL
-                    && !final_sample)
+                || (file_sample(progress).is_some_and(|(processed, total)| processed < total)
+                    && std::mem::discriminant(&last) == std::mem::discriminant(&progress)
+                    && now.duration_since(time) < PROGRESS_INTERVAL)
         }) {
             return;
         }
@@ -262,9 +250,17 @@ impl<'a> Observation<'a> {
     fn payload(&self, state: InstallState) -> InstallEvent {
         InstallEvent {
             purpose: self.purpose,
-            profile: self.profile,
+            instance: self.instance,
             state,
         }
+    }
+}
+
+fn file_sample(progress: Progress) -> Option<(usize, usize)> {
+    match progress {
+        Progress::Downloading { processed, total }
+        | Progress::RuntimeFiles { processed, total } => Some((processed, total)),
+        _ => None,
     }
 }
 
@@ -276,6 +272,10 @@ fn progress_state(progress: Progress) -> InstallState {
         }
         Progress::Loader => InstallState::Loader,
         Progress::Java => InstallState::Processing,
+        Progress::RuntimeFiles { processed, total } => {
+            InstallState::RuntimeFiles { processed, total }
+        }
+        Progress::Processors => InstallState::Processors,
         Progress::CheckingFiles => InstallState::Verifying,
         Progress::Finishing => InstallState::Finalizing,
     }

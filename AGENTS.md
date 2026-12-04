@@ -21,7 +21,9 @@ See [.agents/AGENTS.md](.agents/AGENTS.md) for agent documentation and temporary
    [rust-toolchain.toml](rust-toolchain.toml). Node and pnpm requirements are in
    [package.json](package.json). For cross-crate navigation, the optional local
    CodeGraph index in [CONTRIBUTING.md](CONTRIBUTING.md#code-graph) answers
-   caller and impact questions without a file-by-file search.
+   caller and impact questions without a file-by-file search. The
+   [event-subscription model v2](docs/architecture/event-model.md) is normative
+   for command entry, pipeline finalization and frontend subscriptions.
 3. Before editing, search for the target's callers with `rg` and read the
    surrounding code.
 

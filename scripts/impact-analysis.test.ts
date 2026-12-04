@@ -90,6 +90,11 @@ void test("a crate directory drops the lib grouping", () => {
   assert.equal(crateDirectory("apps/core/lib/accounts/src/lib.rs"), "apps/core/lib/accounts");
   assert.equal(crateDirectory("apps/frontend/src/lib.rs"), "apps/frontend");
   assert.equal(crateDirectory("host/entry/src/lib.rs"), "host/entry");
+  assert.equal(crateDirectory("shared/scheduler/src/lib.rs"), "shared/scheduler");
+  assert.equal(
+    crateDirectory("shared/scheduler-backend/src/pipeline.rs"),
+    "shared/scheduler-backend",
+  );
   assert.equal(crateDirectory("apps/core/lib/src/downloads.rs"), "apps/core/lib");
   assert.equal(crateDirectory("apps/core/src/desktop/java.rs"), "apps/core");
   assert.equal(crateDirectory("tests/apps/core/src/desktop/java.rs"), "tests/apps/core");
@@ -98,6 +103,10 @@ void test("a crate directory drops the lib grouping", () => {
     "tests/apps/core/lib/download_engine",
   );
   assert.equal(crateDirectory("tests/host/entry/src/lib.rs"), "tests/host/entry");
+  assert.equal(
+    crateDirectory("tests/shared/scheduler/src/frontend.rs"),
+    "tests/shared/scheduler",
+  );
   assert.equal(crateDirectory("scripts/impact-pr.ts"), undefined);
   assert.equal(crateDirectory("apps"), undefined);
 });
@@ -116,6 +125,11 @@ void test("module labels follow the triage script", () => {
   assert.equal(moduleOf("platforms/windows/build.rs"), "platforms");
   assert.equal(moduleOf("host/entry/src/lib.rs"), "platforms");
   assert.equal(moduleOf("tests/host/entry/src/lib.rs"), "platforms");
+  assert.equal(moduleOf("shared/scheduler/src/lib.rs"), "scheduler");
+  assert.equal(
+    moduleOf("shared/scheduler-backend/src/pipeline.rs"),
+    "scheduler",
+  );
   assert.equal(moduleOf("scripts/impact-pr.ts"), "repository");
   assert.equal(moduleOf("tests/tests/spi_contract.rs"), "repository");
   assert.equal(moduleOf("tests/tools/mmc-convert/src/patches.rs"), "repository");
@@ -127,6 +141,10 @@ void test("a mirrored test resolves to its crate", () => {
     "apps/core/lib/download_engine",
   );
   assert.equal(mirroredCrate("tests/host/entry/src/lib.rs"), "host/entry");
+  assert.equal(
+    mirroredCrate("tests/shared/scheduler/src/reply.rs"),
+    "shared/scheduler",
+  );
   assert.equal(mirroredCrate("tests/tests/spi_contract.rs"), undefined);
   assert.equal(mirroredCrate("apps/core/state/src/profile.rs"), undefined);
 });
@@ -135,7 +153,7 @@ void test("a mirrored test is grouped before a dependent one", () => {
   const groups = groupTests(
     ["apps/core/state/src/profile.rs"],
     [
-      "tests/apps/core/install/src/runtime.rs",
+      "tests/apps/core/minecraft/install/src/runtime.rs",
       "tests/apps/core/state/src/profile/discovery.rs",
       "tests/apps/core/state/src/javas.rs",
     ],
@@ -153,8 +171,8 @@ void test("a mirrored test is grouped before a dependent one", () => {
     {
       module: "install",
       mirrored: false,
-      directory: "apps/core/install",
-      tests: ["tests/apps/core/install/src/runtime.rs"],
+      directory: "apps/core/minecraft/install",
+      tests: ["tests/apps/core/minecraft/install/src/runtime.rs"],
     },
   ]);
 });

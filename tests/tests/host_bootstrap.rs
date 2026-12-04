@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
-const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/desktop/events/bootstrap.rs");
+const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/bootstrap.rs");
 
 const WORKER_VARIABLES: [&str; 6] = [
     "AXLAUNCHER_DOWNLOAD_IMAGE",

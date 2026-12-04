@@ -18,11 +18,12 @@ mod device_user;
 pub use device_user::DeviceUserId;
 mod folders;
 pub use folders::{
-    FolderRemoval, move_file, open_folder, recycle_file, remove_file_permanently, remove_folder,
+    FolderRemoval, is_real_directory, move_file, open_folder, recycle_file,
+    remove_file_permanently, remove_folder,
 };
 mod instance_folders;
 pub use instance_folders::{
-    InstanceFolderSnapshot, copy_instance_folder, instance_move_is_active,
+    InstanceFolderSnapshot, MinecraftStaging, copy_instance_folder, instance_move_is_active,
     is_reserved_instance_directory, move_instance_folder, reserve_instance_move,
 };
 
@@ -49,8 +50,8 @@ mod console_log;
 pub use console_log::open_instance_console_log;
 
 pub use axlauncher_storage_layout::{
-    AssetPath, DataDir, DataPath, Directory, Document, GameAccess, GameDir, LockError, ManagedFile,
-    ScratchSpace, VersionPath, WorkerLibrary, stage_instance,
+    AssetPath, ContentWriterLock, DataDir, DataPath, Directory, Document, GameAccess, GameDir,
+    GameLayout, LockError, ManagedFile, ScratchSpace, VersionPath, WorkerLibrary, stage_instance,
 };
 mod java_paths;
 #[cfg(windows)]
@@ -59,6 +60,11 @@ pub use java_paths::java_search_roots;
 mod memory;
 pub use axlauncher_storage_layout::processor_marker;
 pub use memory::PhysicalMemory;
+
+/// The physical filesystem path in the ordinary spelling accepted by Java.
+pub fn canonical_game_path(path: &Path) -> io::Result<PathBuf> {
+    dunce::canonicalize(path)
+}
 
 /// Replaces `path` with `bytes` by writing a sibling temporary file and renaming
 /// it over the target.

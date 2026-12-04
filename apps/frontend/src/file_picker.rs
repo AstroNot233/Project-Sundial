@@ -9,9 +9,24 @@ pub(crate) fn choose_file(
     prompt: &'static str,
     app: &App,
 ) -> impl Future<Output = Result<Option<PathBuf>, String>> + use<> {
+    choose_path(prompt, app, true)
+}
+
+pub(crate) fn choose_directory(
+    prompt: &'static str,
+    app: &App,
+) -> impl Future<Output = Result<Option<PathBuf>, String>> + use<> {
+    choose_path(prompt, app, false)
+}
+
+fn choose_path(
+    prompt: &'static str,
+    app: &App,
+    files: bool,
+) -> impl Future<Output = Result<Option<PathBuf>, String>> + use<> {
     let selection = app.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
+        files,
+        directories: !files,
         multiple: false,
         prompt: Some(prompt.into()),
     });

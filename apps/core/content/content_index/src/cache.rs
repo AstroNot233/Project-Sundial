@@ -8,7 +8,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axlauncher_storage::{AtomicFile, ManagedFile};
+use axlauncher_storage::AtomicFile;
 
 use crate::{ContentPath, Sha1};
 
@@ -38,9 +38,8 @@ pub struct Cache {
 
 impl Cache {
     /// A missing file or unrecognized header describes an empty inventory.
-    pub fn read(instance: &Path) -> io::Result<Self> {
-        let path = ManagedFile::InstanceContentCache.path(instance);
-        let file = match open_cache(&path) {
+    pub fn read(path: &Path) -> io::Result<Self> {
+        let file = match open_cache(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(error) => return Err(error),
@@ -65,7 +64,7 @@ impl Cache {
     /// The caller holds the profile writer lock and checks the instance identity.
     pub fn save(
         &self,
-        instance: &Path,
+        path: &Path,
         rows: &BTreeMap<ContentPath, CacheRow>,
         written_at: i64,
         reverified: bool,
@@ -73,12 +72,11 @@ impl Cache {
         if !reverified && &self.rows == rows {
             return Ok(false);
         }
-        let path = ManagedFile::InstanceContentCache.path(instance);
-        let mut stage = AtomicFile::new(&path)?;
+        let mut stage = AtomicFile::new(path)?;
         stage
             .file()
             .write_all(encode(rows, written_at).as_bytes())?;
-        stage.commit(&path)?;
+        stage.commit(path)?;
         Ok(true)
     }
 }

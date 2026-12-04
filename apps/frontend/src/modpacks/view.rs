@@ -4,27 +4,29 @@
 use std::collections::BTreeSet;
 use std::io;
 
-use axlauncher_core::state::profile::ProfileFolderName;
-use std::sync::Arc;
+use axlauncher_core::desktop::instance_settings::validate_folder_name;
+use axlauncher_core::desktop::modpacks::{
+    ModpackCancellation, ModpackClient, ModpackInspectView, ModpackResume,
+};
+use axlauncher_core::desktop::settings::SettingsSnapshot;
+use axlauncher_scheduler::FrontendScheduler;
 
-use axlauncher_modpack::{OptionId, Pack, PackSource, PlanOptions};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, AsyncWindowContext, Button, ButtonVariants, Context, Disableable,
-    Entity, EventEmitter, FocusHandle, InputState, IntoElement, KeyDownEvent, Label, Pagination,
-    Render, WeakEntity, Window, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, Entity,
+    EventEmitter, FocusHandle, InputState, IntoElement, KeyDownEvent, Label, Pagination, Render,
+    Window, h_flex, v_flex,
 };
 
-use crate::file_picker::choose_file;
+use super::destination::Destination;
 use crate::i18n::tr;
 
-use super::service::PendingInstall;
-
 mod controls;
+mod inspection;
 mod install;
 mod manual;
 mod progress;
-use controls::{inspect_path, option_checkbox, preview_title, restricted_download_option};
+use controls::{option_checkbox, preview_title, restricted_download_option};
 use manual::ManualDownloads;
 use progress::Progress;
 
@@ -37,10 +39,14 @@ impl EventEmitter<ImportEvent> for ModpackImport {}
 const OPTIONAL_PAGE_SIZE: usize = 10;
 
 pub(crate) struct ModpackImport {
+    client: ModpackClient,
+    ui: FrontendScheduler,
     focus_scope: FocusHandle,
     trigger: FocusHandle,
     preview_focus: FocusHandle,
     folder_name: Entity<InputState>,
+    destination: Destination,
+    generation: u64,
     state: State,
     error: Option<String>,
     root_data_packs: bool,
@@ -51,24 +57,24 @@ enum State {
     Idle,
     Inspecting,
     Preview(Preview),
-    Installing(Preview, Progress),
+    Installing(Preview, Progress, ModpackCancellation),
 }
 
 struct Preview {
-    pack: Arc<Pack>,
-    selected: BTreeSet<OptionId>,
-    policy: PlanOptions,
+    pack: ModpackInspectView,
+    selected: BTreeSet<String>,
+    auto_download_restricted: bool,
     manual: Entity<ManualDownloads>,
-    pending: Option<Box<PendingInstall>>,
+    pending: Option<ModpackResume>,
     page: usize,
 }
 
 impl Preview {
-    fn new(pack: Pack, cx: &mut App) -> Self {
+    fn new(pack: ModpackInspectView, cx: &mut App) -> Self {
         Self {
-            pack: Arc::new(pack),
+            pack,
             selected: BTreeSet::new(),
-            policy: PlanOptions::default(),
+            auto_download_restricted: true,
             manual: cx.new(|_| ManualDownloads::default()),
             pending: None,
             page: 1,
@@ -77,15 +83,24 @@ impl Preview {
 }
 
 impl ModpackImport {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    pub(crate) fn new(
+        client: ModpackClient,
+        ui: FrontendScheduler,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         let folder_name =
             cx.new(|cx| InputState::new(window, cx).placeholder("Enter a folder name"));
         cx.observe(&folder_name, |_, _, cx| cx.notify()).detach();
         Self {
+            client,
+            ui,
             focus_scope: cx.focus_handle(),
             trigger: cx.focus_handle(),
             preview_focus: cx.focus_handle(),
             folder_name,
+            destination: Destination::new(window, cx),
+            generation: 0,
             state: State::Idle,
             error: None,
             root_data_packs: false,
@@ -116,7 +131,7 @@ impl Render for ModpackImport {
             .when_some(
                 match state {
                     State::Preview(preview) => Some((preview, None)),
-                    State::Installing(preview, progress) => Some((preview, Some(*progress))),
+                    State::Installing(preview, progress, _) => Some((preview, Some(*progress))),
                     _ => None,
                 },
                 |column, (preview, progress)| {
@@ -165,17 +180,23 @@ impl ModpackImport {
             )
             .child(controls::folder_field(
                 &self.folder_name,
-                progress.is_some() || !self.enabled,
+                progress.is_some()
+                    || !self.enabled
+                    || preview
+                        .pending
+                        .as_ref()
+                        .is_some_and(ModpackResume::is_minecraft),
                 invalid_name.as_ref(),
                 cx,
             ))
-            .when(!pack.optional_files().is_empty(), |column| {
+            .children(self.pack_destination(locked, cx))
+            .when(!pack.options().is_empty(), |column| {
                 column.child(self.render_modpack_options(preview, locked, cx))
             })
-            .when(pack.source() == PackSource::CurseForge, |column| {
+            .when(pack.has_restricted_downloads(), |column| {
                 column.child(restricted_download_option(
                     cx,
-                    preview.policy.auto_download_restricted(),
+                    preview.auto_download_restricted,
                     locked,
                     cx.listener(Self::set_automatic),
                 ))
@@ -195,6 +216,16 @@ impl ModpackImport {
             .into_any_element()
     }
 
+    fn pack_destination(&self, locked: bool, cx: &App) -> Option<AnyElement> {
+        self.destination.has_minecraft().then(|| {
+            v_flex()
+                .gap_1()
+                .child(Label::new(tr(cx, "instances.create.destination")).text_sm())
+                .child(self.destination.render(locked || !self.enabled, cx))
+                .into_any_element()
+        })
+    }
+
     fn render_modpack_options(
         &self,
         preview: &Preview,
@@ -202,7 +233,7 @@ impl ModpackImport {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let offset = (preview.page - 1) * OPTIONAL_PAGE_SIZE;
-        let optional = preview.pack.optional_files();
+        let optional = preview.pack.options();
         let pages = optional.len().div_ceil(OPTIONAL_PAGE_SIZE);
         v_flex()
             .gap_1()
@@ -258,8 +289,8 @@ impl ModpackImport {
                 Button::new("cancel-modpack")
                     .label(tr(cx, "modpacks.cancel"))
                     .ghost()
-                    .disabled(progress.is_some() || picking)
-                    .on_click(cx.listener(|view, _, window, cx| view.close_modpack(window, cx))),
+                    .disabled(picking)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_or_close(window, cx))),
             )
             .child(
                 Button::new("install-modpack")
@@ -271,7 +302,7 @@ impl ModpackImport {
                     .primary()
                     .track_focus(&self.preview_focus)
                     .loading(progress.is_some())
-                    .disabled(!self.enabled || picking || !valid_name)
+                    .disabled(!self.enabled || progress.is_some() || picking || !valid_name)
                     .on_click(cx.listener(|view, _, window, cx| view.request_install(window, cx))),
             )
             .when_some(status, |row, status| {
@@ -280,8 +311,8 @@ impl ModpackImport {
             .into_any_element()
     }
 
-    fn profile_folder(&self, cx: &App) -> io::Result<ProfileFolderName> {
-        ProfileFolderName::new(&self.folder_name.read(cx).value())
+    fn profile_folder(&self, cx: &App) -> io::Result<()> {
+        validate_folder_name(&self.folder_name.read(cx).value())
     }
 
     fn request_install(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) {
@@ -290,48 +321,9 @@ impl ModpackImport {
         }
     }
 
-    fn choose_modpack(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if !matches!(self.state, State::Idle) || !self.enabled {
-            return;
-        }
-        self.state = State::Inspecting;
-        self.error = None;
-        self.root_data_packs = false;
-        let selection = choose_file(tr(cx, "modpacks.choose-archive"), cx);
-        let executor = cx.background_executor().clone();
-        cx.spawn_in(window, async move |view, cx| {
-            let result = inspect_path(selection.await, executor).await;
-            complete_preview(view, cx, result);
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn finish_modpack_preview(
-        &mut self,
-        result: Result<Option<Pack>, String>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let pack = match result {
-            Ok(Some(pack)) => pack,
-            other => {
-                self.error = other.err();
-                self.state = State::Idle;
-                self.focus_modpack(window, cx);
-                return;
-            }
-        };
-        self.folder_name.update(cx, |input, cx| {
-            input.set_value(pack.name().to_owned(), window, cx)
-        });
-        self.state = State::Preview(Preview::new(pack, cx));
-        self.focus_modpack(window, cx);
-    }
-
     fn select_modpack_option(
         &mut self,
-        (id, checked): &(OptionId, bool),
+        (id, checked): &(String, bool),
         _: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -371,6 +363,13 @@ impl ModpackImport {
         self.error = None;
         self.focus_modpack(window, cx);
     }
+    fn cancel_or_close(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let State::Installing(_, _, cancellation) = &self.state {
+            cancellation.cancel();
+            return;
+        }
+        self.close_modpack(window, cx);
+    }
     fn manual_picker_open(&self, cx: &App) -> bool {
         matches!(&self.state, State::Preview(preview) if preview.manual.read(cx).picking())
     }
@@ -389,20 +388,30 @@ impl ModpackImport {
         self.enabled = enabled;
         cx.notify();
     }
+
+    pub(crate) fn set_root(&mut self, enabled: bool, unchanged: bool, cx: &mut Context<'_, Self>) {
+        if !unchanged {
+            self.generation = self.generation.wrapping_add(1);
+            self.state = State::Idle;
+            self.error = None;
+            self.root_data_packs = false;
+        }
+        self.set_enabled(enabled, cx);
+    }
+
+    pub(crate) fn configure_roots(
+        &mut self,
+        settings: Option<&SettingsSnapshot>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.destination.configure(settings, window, cx);
+        cx.notify();
+    }
     fn set_automatic(&mut self, enabled: &bool, _: &mut Window, cx: &mut Context<'_, Self>) {
         if let State::Preview(preview) = &mut self.state {
-            preview.policy = preview.policy.with_auto_download_restricted(*enabled);
+            preview.auto_download_restricted = *enabled;
             cx.notify();
         }
     }
-}
-
-fn complete_preview(
-    view: WeakEntity<ModpackImport>,
-    cx: &mut AsyncWindowContext,
-    result: Result<Option<Pack>, String>,
-) {
-    let _ = view.update_in(cx, |view, window, cx| {
-        view.finish_modpack_preview(result, window, cx)
-    });
 }

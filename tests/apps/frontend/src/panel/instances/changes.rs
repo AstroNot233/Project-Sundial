@@ -8,25 +8,33 @@ use axlauncher_core::desktop::{
     instances::DesktopInstances,
 };
 use axlauncher_core::event::{
-    CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventHandler, HandlerOutcome,
-    PostHook, Registration,
+    CallbackError, CallbackOptions, DeliveryAttempt, DispatchOutcome, EventEnvelope, EventHandler,
+    HandlerOutcome, PostHook, Registration,
 };
-use axlauncher_core::state::profile::{self, Game, discover};
+use axlauncher_core::state::profile::{self, Game};
 use axlauncher_core::storage::{DataDir, DataPath};
-use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
-use gpui::TestAppContext;
+use axlauncher_ui::{AnyWindowHandle, AppContext, Entity, Palette, WindowOptions, kit};
+use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::{Startup, load_at};
+use crate::Startup;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
-fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<RootView> {
+fn desktop_window(
+    cx: &TestAppContext,
+    data: DataDir,
+    events: DesktopEvents,
+) -> (AnyWindowHandle, Entity<RootView>) {
+    let (loaded, settings) =
+        axlauncher_core::desktop::bootstrap::load_startup_with_events(data.clone(), &events);
     let startup = Startup {
         palette: Palette::Dark,
-        profiles: discover(data.path(DataPath::Profiles)),
-        loaded: load_at(data),
-        events,
+        instances: crate::scan_instances(Some(&data), loaded.settings.as_ref()),
+        loaded,
+        events: events.clone(),
+        settings,
+        modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&events),
     };
     cx.update(|cx| {
         Palette::Dark.install(cx);
@@ -34,8 +42,42 @@ fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<
             cx.new(|cx| RootView::new(startup, window, cx))
         })
         .unwrap()
-        .1
     })
+}
+
+fn desktop(cx: &TestAppContext, data: DataDir, events: DesktopEvents) -> Entity<RootView> {
+    desktop_window(cx, data, events).1
+}
+
+#[test]
+fn entering_instances_and_reactivating_the_window_discover_external_profiles() {
+    use crate::panel::shell::Page;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(fixture.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles).to_path_buf();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let cx = TestAppContext::single();
+    let (window, view) = desktop_window(&cx, data, lifecycle.events());
+    let mut visual = VisualTestContext::from_window(window, &cx);
+    visual.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let first = profile::create(&profiles, "External", Game::new("1.20.1")).unwrap();
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.instances.find(&first).is_none());
+            view.navigate(Page::Instances, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_selection(&cx, &view, Some(&first));
+    visual.deactivate_window();
+    let second = profile::create(&profiles, "Added while inactive", Game::new("1.20.1")).unwrap();
+    visual.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(cx.read(|cx| view.read(cx).instances.find(&second).is_some()));
+    assert_selection(&cx, &view, Some(&first));
+    cx.quit();
 }
 
 struct RetryRemoval;
@@ -57,7 +99,7 @@ impl EventHandler<InstanceCommitted> for RetryRemoval {
     }
 }
 
-type Change = (EventScope, InstanceCommit);
+type Change = (EventScope, NonZeroU64, InstanceCommit);
 
 struct Commits(mpsc::Sender<Change>);
 
@@ -68,7 +110,11 @@ impl PostHook<InstanceCommitted> for Commits {
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
         self.0
-            .send((event.metadata().scope, event.payload().commit()))
+            .send((
+                event.metadata().scope,
+                event.metadata().state_version.unwrap(),
+                event.payload().commit(),
+            ))
             .unwrap();
         Ok(())
     }
@@ -91,13 +137,13 @@ fn committed_removal_refreshes_the_list_once_and_ignores_older_delivery() {
             ),
         )
         .unwrap();
-    let first = instances.create("First", Game::new("1.21.11")).unwrap();
-    let last = instances.create("Second", Game::new("1.21.11")).unwrap();
+    let first = create(&instances, "First");
+    let last = create(&instances, "Second");
     let foreign = DesktopInstances::new(
         DataDir::isolated(root.path().join("foreign")).unwrap(),
         &events,
     );
-    let foreign_profile = foreign.create("Other", Game::new("1.21.11")).unwrap();
+    let foreign_profile = create(&foreign, "Other");
     let cx = TestAppContext::single();
     let view = desktop(&cx, data, events.clone());
     cx.run_until_parked();
@@ -121,8 +167,8 @@ fn committed_removal_refreshes_the_list_once_and_ignores_older_delivery() {
     let recent = remove(&instances, &last, &received);
     cx.run_until_parked();
     assert_selection(&cx, &view, None);
-    let unrelated = instances.create("Unrelated", Game::new("1.21.11")).unwrap();
-    let foreign = (foreign.scope(), recent.1);
+    let unrelated = create(&instances, "Unrelated");
+    let foreign = (foreign.scope(), NonZeroU64::MAX, recent.2);
     assert_ignores_deliveries(&cx, &view, &unrelated, [recent, old, foreign]);
     cx.quit();
 }
@@ -138,17 +184,120 @@ fn assert_ignores_deliveries(
             // A second discovery would load the unrelated profile from disk.
             deliveries
                 .into_iter()
-                .for_each(|(scope, commit)| view.instance_committed((scope, commit, None), cx));
+                .map(|(scope, version, commit)| (scope, version, commit, None, None))
+                .for_each(|delivery| view.instance_committed(delivery, cx));
             assert!(view.instances.find(unrelated).is_none());
             assert!(view.instances.selected().is_none());
         })
     });
 }
 
+#[test]
+fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection() {
+    use axlauncher_core::storage::{GameDir, GameLayout, VersionPath, canonical_game_path};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(fixture.path().join("data")).unwrap();
+    let first = fixture.path().join("first");
+    let second = fixture.path().join("second");
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    for root in [&first, &second] {
+        std::fs::create_dir(root).unwrap();
+        register_minecraft(&data, &lifecycle.events(), root.to_path_buf());
+    }
+    let put = |root: &Path, name: &str| {
+        let tree = GameDir::new(
+            root,
+            GameLayout::Minecraft {
+                launcher_cache: data.path(DataPath::Cache).to_path_buf(),
+            },
+        );
+        let document = tree.version_path(name, VersionPath::Document);
+        std::fs::create_dir_all(document.parent().unwrap()).unwrap();
+        std::fs::write(&document, format!(r#"{{"id":"{name}"}}"#)).unwrap();
+        canonical_game_path(document.parent().unwrap()).unwrap()
+    };
+    let left = put(&first, "same");
+    let right = put(&second, "same");
+    let events = lifecycle.events();
+    let (_, version, commit) = workspace_commit(&data, &events);
+    let cx = TestAppContext::single();
+    let view = desktop(&cx, data.clone(), events.clone());
+    cx.run_until_parked();
+    let missed = put(&first, "left-new");
+    let refreshed = put(&second, "right-new");
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.instances.select(&left));
+            let right = view.instances.find(&right).unwrap();
+            let left_id = view.selected_instance_id().unwrap();
+            assert_ne!(left_id, right.id());
+            let root = view.root_for(right);
+            let scope = root.scope(&data.clone().into(), &events);
+            let discovery = axlauncher_core::desktop::instance_model::discover_root(&data, &root);
+            view.instance_committed(
+                (scope, version, commit, None, Some(Arc::new(discovery))),
+                cx,
+            );
+            assert_eq!(view.selected_instance_id(), Some(left_id));
+            assert!(view.instances.find(&refreshed).is_some());
+            assert!(view.instances.find(&missed).is_none());
+        })
+    });
+    cx.quit();
+}
+
+fn workspace_commit(data: &DataDir, events: &DesktopEvents) -> Change {
+    let workspace = DesktopInstances::new(data.clone(), events);
+    let (sent, received) = mpsc::channel();
+    let _observe = events
+        .register(
+            workspace.scope(),
+            Registration::post_hook(
+                CallbackOptions::new("root-commit", 0, DEADLINE),
+                Commits(sent),
+            ),
+        )
+        .unwrap();
+    create(&workspace, "Fixture");
+    received.recv_timeout(DEADLINE).unwrap()
+}
+
+fn create(instances: &DesktopInstances, name: &str) -> std::path::PathBuf {
+    futures::executor::block_on(instances.submit_create(name.into(), Game::new("1.21.11"))).unwrap()
+}
+
+fn register_minecraft(
+    data: &DataDir,
+    events: &DesktopEvents,
+    root: std::path::PathBuf,
+) -> axlauncher_core::desktop::settings::SettingsSnapshot {
+    use axlauncher_core::desktop::{
+        bootstrap::load_startup_with_events, settings::SettingsRequest,
+    };
+    let (_, client) = load_startup_with_events(data.clone(), events);
+    futures::executor::block_on(
+        client
+            .unwrap()
+            .submit(SettingsRequest::AddMinecraftRoot(root)),
+    )
+    .unwrap()
+    .unwrap()
+    .payload()
+    .snapshot()
+    .clone()
+}
+
 fn assert_selection(cx: &TestAppContext, view: &Entity<RootView>, directory: Option<&Path>) {
     let selected = cx.read(|cx| view.read(cx).selected_instance_id());
-    assert_eq!(selected.as_deref(), directory.map(id));
+    assert_eq!(
+        selected,
+        directory.and_then(|directory| InstanceId::from_profile(id(directory)))
+    );
 }
+
+#[path = "changes/repair.rs"]
+mod repair;
 
 fn id(directory: &Path) -> &str {
     directory.file_name().unwrap().to_str().unwrap()
@@ -162,7 +311,7 @@ fn remove(
     let removal = instances.delete(directory, id(directory)).unwrap();
     loop {
         let event = received.recv_timeout(DEADLINE).unwrap();
-        if event.1.change() == InstanceChange::Removed(removal) {
+        if event.2.change() == InstanceChange::Removed(removal.into()) {
             return event;
         }
     }
@@ -187,12 +336,26 @@ fn a_folder_move_keeps_the_selected_row_when_a_sibling_shares_its_uuid() {
         view.update(cx, |view, _| {
             assert!(view.instances.select(&source));
             std::fs::rename(&source, &destination).unwrap();
-            assert!(view.instances.refresh_for(Some(&paths), &paths));
-            assert_eq!(view.instances.selected().unwrap().directory, duplicate);
-            view.select_moved(Some(copied.id()), |path| path == destination);
-            assert_eq!(view.instances.selected().unwrap().directory, destination);
+            let root = InstanceRoot::Workspace;
+            view.instances.replace_root(
+                &root,
+                axlauncher_core::desktop::instance_model::discover_root(&paths, &root),
+            );
+            assert_eq!(
+                view.instances.selected().unwrap().location().directory(),
+                duplicate
+            );
+            select_moved(view, InstanceId::from_profile(copied.id()), &destination);
+            assert_eq!(
+                view.instances.selected().unwrap().location().directory(),
+                destination
+            );
         })
     });
     cx.run_until_parked();
     cx.quit();
+}
+
+fn select_moved(view: &mut RootView, id: Option<InstanceId>, destination: &std::path::Path) {
+    view.select_moved(id, |path| path == destination);
 }

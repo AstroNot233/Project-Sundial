@@ -54,13 +54,13 @@ impl Fixture {
         .into();
         Cache::default()
             .save(
-                instance.directory(),
+                &instance.cache_path(),
                 &rows,
                 unix_nanos(SystemTime::now()).unwrap(),
                 false,
             )
             .unwrap();
-        let cache = Cache::read(instance.directory()).unwrap();
+        let cache = instance.read_cache().unwrap();
         let index = ContentIndex::new(&content.data);
         let record = record(100, "example.jar");
         let lookup = Lookup {

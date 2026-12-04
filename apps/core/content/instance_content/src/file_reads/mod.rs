@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use axlauncher_content_index::{
     ContentPath, FileStamp, HashedFile, Sha1, fingerprint_file, hash_file, unix_nanos,
 };
+use axlauncher_domain::ResourceKind;
 use tokio::{
     sync::Semaphore,
     task::{JoinError, JoinSet},
@@ -21,6 +25,7 @@ static HASH_READS: Semaphore = Semaphore::const_new(HASH_CONCURRENCY);
 
 pub struct LocalHash {
     sha1: Sha1,
+    kind: ResourceKind,
     path: Option<PathBuf>,
     stamp: Option<FileStamp>,
     filtered_length: Option<u64>,
@@ -29,12 +34,14 @@ pub struct LocalHash {
 impl LocalHash {
     pub fn new(
         sha1: Sha1,
+        kind: ResourceKind,
         path: PathBuf,
         stamp: Option<FileStamp>,
         filtered_length: Option<u64>,
     ) -> Self {
         Self {
             sha1,
+            kind,
             path: Some(path),
             stamp,
             filtered_length,
@@ -45,14 +52,32 @@ impl LocalHash {
     pub(super) fn synthetic(sha1: Sha1) -> Self {
         Self {
             sha1,
+            kind: ResourceKind::Mod,
             path: None,
             stamp: None,
             filtered_length: None,
         }
     }
 
-    pub(super) fn sha1(&self) -> &Sha1 {
-        &self.sha1
+    pub(super) fn digest(&self) -> Sha1 {
+        self.sha1.clone()
+    }
+
+    pub fn is_mod(&self) -> bool {
+        self.kind == ResourceKind::Mod
+    }
+
+    // A mod with the same hash as an earlier pack still needs its compatibility check.
+    pub(super) fn mark_seen(&self, seen: &mut BTreeMap<Sha1, bool>) -> bool {
+        let is_mod = self.is_mod();
+        if seen
+            .get(&self.sha1)
+            .is_some_and(|&mod_seen| mod_seen || !is_mod)
+        {
+            return false;
+        }
+        seen.insert(self.sha1.clone(), is_mod);
+        true
     }
 
     pub(super) fn matches(&self, reported: &str) -> bool {

@@ -10,13 +10,13 @@ use crate::i18n::text;
 
 use std::path::PathBuf;
 
+use axlauncher_core::desktop::events::{EventView, ReserveError, ScopedSubscription};
 use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_core::desktop::{
     events::DesktopEvents,
     launching::{LaunchEvent, LaunchJob, LaunchTerminal, Player},
-    sources::DownloadOptions,
+    settings::DownloadOptions,
 };
-use axlauncher_core::event::{EventEnvelope, ReserveError, ScopedRegistration};
 use axlauncher_ui::AppContext;
 use tokio::sync::mpsc;
 
@@ -50,6 +50,7 @@ impl Launch {
 
 pub(crate) fn start(
     job: LaunchJob,
+    directory: PathBuf,
     player: Player,
     options: DownloadOptions,
     events: &DesktopEvents,
@@ -57,7 +58,6 @@ pub(crate) fn start(
 ) -> Result<LaunchTask, ReserveError> {
     let attempt = job.begin(events)?;
     let game_root = attempt.game_root().to_path_buf();
-    let directory = attempt.instance_directory().to_path_buf();
     let version = attempt.version_id().to_owned();
     let updates =
         subscribe_latest::<LaunchEvent>(events, attempt.scope(), "instance-launch-progress");
@@ -79,9 +79,9 @@ pub(crate) struct LaunchTask {
     pub(crate) game_root: PathBuf,
     pub(crate) directory: PathBuf,
     pub(crate) version: String,
-    pub(crate) updates: LatestSubscription<EventEnvelope<LaunchEvent>>,
+    pub(crate) updates: LatestSubscription<EventView<LaunchEvent>>,
     pub(crate) terminal: (
-        ScopedRegistration,
-        mpsc::Receiver<EventEnvelope<LaunchTerminal>>,
+        ScopedSubscription,
+        mpsc::Receiver<EventView<LaunchTerminal>>,
     ),
 }

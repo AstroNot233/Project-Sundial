@@ -5,6 +5,28 @@ use super::{Activity, JavaPanel, Operation, catalog_rows};
 use axlauncher_core::desktop::events::DesktopLifecycle;
 use axlauncher_core::storage::{DataDir, DataPath};
 
+trait RunOperation {
+    fn run(
+        self,
+        data: &DataDir,
+        events: &axlauncher_core::desktop::events::DesktopEvents,
+    ) -> Result<super::JavaCatalog, super::OperationError>;
+}
+
+impl RunOperation for Operation {
+    fn run(
+        self,
+        data: &DataDir,
+        events: &axlauncher_core::desktop::events::DesktopEvents,
+    ) -> Result<super::JavaCatalog, super::OperationError> {
+        futures::executor::block_on(axlauncher_core::desktop::java::submit(
+            data.clone(),
+            events,
+            self,
+        ))
+    }
+}
+
 #[test]
 fn returning_to_a_data_root_does_not_reuse_its_in_flight_result() {
     let left = tempfile::tempdir().unwrap();
@@ -13,18 +35,18 @@ fn returning_to_a_data_root_does_not_reuse_its_in_flight_result() {
     let right = DataDir::isolated(right.path()).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let mut panel = JavaPanel::idle(None, lifecycle.events());
-    panel.change_paths(Some(left.clone()));
+    panel.change_paths(Some(left.clone().into()));
     panel
         .begin(Activity::SavingProfile("profile".into()))
         .unwrap();
     assert!(panel.active().is_some());
 
-    panel.change_paths(Some(right.clone()));
+    panel.change_paths(Some(right.clone().into()));
     assert!(!panel.write_pending("profile"));
     panel.begin(Activity::Loading).unwrap();
     assert!(panel.take_completed(right.path(DataPath::Root)).is_some());
 
-    panel.change_paths(Some(left.clone()));
+    panel.change_paths(Some(left.clone().into()));
     assert!(panel.busy());
     assert!(panel.active().is_none());
     assert!(panel.write_pending("profile"));
@@ -93,4 +115,64 @@ fn java_fixture(root: &std::path::Path) -> std::path::PathBuf {
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     executable
+}
+
+#[test]
+fn java_panel_saves_a_preference_for_only_the_selected_native_root() {
+    use axlauncher_core::desktop::instance_model::{InstanceRoot, discover_root};
+    use axlauncher_core::desktop::{
+        bootstrap::load_startup_with_events, settings::SettingsRequest,
+    };
+    use axlauncher_core::storage::{GameDir, GameLayout, VersionPath};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(fixture.path().join("launcher")).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let catalog = Operation::Add(java_fixture(fixture.path()))
+        .run(&data, &events)
+        .unwrap();
+    let java = catalog.paths().next().unwrap().to_owned();
+    let make_instance = |name| {
+        let path = fixture.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        let (_, client) = load_startup_with_events(data.clone(), &lifecycle.events());
+        let committed = futures::executor::block_on(
+            client
+                .unwrap()
+                .submit(SettingsRequest::AddMinecraftRoot(path)),
+        )
+        .unwrap()
+        .unwrap();
+        let settings = committed.payload().snapshot();
+        let root = settings
+            .minecraft_roots()
+            .find(|root| root.path().ends_with(name))
+            .unwrap();
+        let game = GameDir::new(
+            root.path(),
+            GameLayout::Minecraft {
+                launcher_cache: data.path(DataPath::Cache).to_owned(),
+            },
+        );
+        let version = game.version_path("Same folder", VersionPath::Document);
+        std::fs::create_dir_all(version.parent().unwrap()).unwrap();
+        std::fs::write(version, br#"{"id":"Same folder"}"#).unwrap();
+        discover_root(&data, &InstanceRoot::Minecraft(root.clone()))
+            .instances
+            .remove(0)
+    };
+    let preferred = make_instance("left");
+    let other = make_instance("right");
+    let catalog = Operation::SelectMinecraft {
+        instance: Box::new(preferred.clone()),
+        path: Some(java.clone()),
+    }
+    .run(&data, &events)
+    .unwrap();
+    assert_eq!(
+        catalog.instance_preference(&preferred),
+        Some(java.as_path())
+    );
+    assert_eq!(catalog.instance_preference(&other), None);
 }

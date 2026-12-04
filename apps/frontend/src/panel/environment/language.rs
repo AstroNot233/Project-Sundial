@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::desktop::settings::{LauncherLanguage, SettingsSnapshot};
+use axlauncher_core::desktop::settings::{LauncherLanguage, SettingsCommandError, SettingsRequest};
+use axlauncher_scheduler::UiKey;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, Context, Entity, IndexPath, IntoElement, Label, Select, SelectEvent, SelectItem,
@@ -9,9 +10,10 @@ use axlauncher_ui::{
 };
 
 use crate::i18n::{interpolate, language, set_language, tr};
-use crate::palette_for;
 
 use super::super::RootView;
+
+const LAUNCHER_LANGUAGE: UiKey = "settings.launcher-language";
 
 #[derive(Clone, Copy)]
 pub(in crate::panel) struct LanguageOption(LauncherLanguage);
@@ -86,11 +88,27 @@ impl RootView {
         if self.settings_readonly() || language(cx) == selected {
             return;
         }
-        let Some(service) = self.settings_service.clone() else {
+        let Some(service) = self.settings_client.clone() else {
             return;
         };
-        match service.set_launcher_language(selected) {
-            Ok(saved) => self.apply_language_save(saved, window, cx),
+        self.submit_settings(
+            LAUNCHER_LANGUAGE,
+            service.submit(SettingsRequest::LauncherLanguage(selected)),
+            Self::apply_language_result,
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn apply_language_result(
+        &mut self,
+        result: Result<(), SettingsCommandError>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match result {
+            Ok(()) => self.environment_feedback.clear(),
             Err(error) => {
                 self.apply_launcher_language(language(cx), window, cx);
                 self.environment_feedback.show_error(interpolate(
@@ -100,37 +118,6 @@ impl RootView {
             }
         }
         cx.notify();
-    }
-
-    fn apply_language_save(
-        &mut self,
-        saved: SettingsSnapshot,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(previous) = &self.settings else {
-            return;
-        };
-        self.game_language.sync_saved(
-            previous.default_game_language(),
-            saved.default_game_language(),
-            window,
-            cx,
-        );
-        if self.theme == previous.theme() && self.theme != saved.theme() {
-            self.theme = saved.theme();
-            palette_for(self.theme).apply(cx);
-        }
-        if previous.memory() != saved.memory()
-            || previous.service_sources().fallen_proxy() != saved.service_sources().fallen_proxy()
-        {
-            self.invalidate_inspection();
-        }
-        let selected = saved.launcher_language();
-        self.set_settings(Some(saved), cx);
-        self.environment_feedback.clear();
-        self.apply_launcher_language(selected, window, cx);
-        self.reload_sources(window, cx);
     }
 
     pub(in crate::panel) fn apply_launcher_language(

@@ -122,7 +122,7 @@ fn malformed_database_reopens_and_accepts_writes() {
     std::fs::write(path, b"not sqlite").unwrap();
     let index = index.session().unwrap();
     let sha1 = hash('c');
-    index.store_fingerprint(&sha1, 42).unwrap();
+    index.store_fingerprints(&[(sha1.clone(), 42)]).unwrap();
     assert_eq!(index.fingerprint(&sha1).unwrap(), Some(42));
 }
 
@@ -140,7 +140,7 @@ fn concurrent_writers_wait_for_the_same_database() {
         other
             .session()
             .unwrap()
-            .store_fingerprint(&hash('d'), 5)
+            .store_fingerprints(&[(hash('d'), 5)])
             .unwrap();
     });
     receive.recv_timeout(Duration::from_secs(1)).unwrap();

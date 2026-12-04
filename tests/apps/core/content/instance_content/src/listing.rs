@@ -37,18 +37,32 @@ fn only_enabled_installed_versions_count_as_dependents() {
         project: Some(project.reference.clone()),
         kind: DependencyKind::Required,
     }];
-    let mut enabled =
-        ContentEntry::local("mods/enabled.jar", 1, None, true, UpdateState::Unchecked);
+    let mut enabled = ContentEntry::local(
+        "mods/enabled.jar",
+        ResourceKind::Mod,
+        1,
+        None,
+        true,
+        UpdateState::Unchecked,
+    );
     enabled.version = Some(VersionSummary::from(&dependent_version));
     let mut disabled = ContentEntry::local(
         "mods/disabled.jar.disabled",
+        ResourceKind::Mod,
         1,
         None,
         false,
         UpdateState::Unchecked,
     );
     disabled.version = enabled.version.clone();
-    let mut target = ContentEntry::local("mods/example.jar", 1, None, true, UpdateState::Unchecked);
+    let mut target = ContentEntry::local(
+        "mods/example.jar",
+        ResourceKind::Mod,
+        1,
+        None,
+        true,
+        UpdateState::Unchecked,
+    );
     target.project = Some(ProjectSummary::from(&project));
     target.version = Some(VersionSummary::from(&version("target", "1.2")));
     let mut entries = [enabled, disabled, target];
@@ -89,7 +103,14 @@ fn summaries_keep_identity_presentation_and_compatibility_fields() {
 
 #[test]
 fn catalog_details_expose_the_project_reference_and_version_labels() {
-    let mut entry = ContentEntry::local("mods/example.jar", 42, None, true, UpdateState::Unchecked);
+    let mut entry = ContentEntry::local(
+        "mods/example.jar",
+        ResourceKind::Mod,
+        42,
+        None,
+        true,
+        UpdateState::Unchecked,
+    );
     assert_eq!(entry.catalog_details().project, None);
 
     let project = project();

@@ -1,6 +1,6 @@
 use std::any::type_name;
 use std::fmt;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU64};
 use std::time::SystemTime;
 
 use uuid::Uuid;
@@ -94,6 +94,7 @@ pub enum EventScope {
     Launch(Uuid),
     Worker(Uuid),
     Ui(Uuid),
+    Downloads,
     System,
 }
 
@@ -108,6 +109,7 @@ impl EventScope {
             Self::Launch(_) => ScopeKind::Launch,
             Self::Worker(_) => ScopeKind::Worker,
             Self::Ui(_) => ScopeKind::Ui,
+            Self::Downloads => ScopeKind::Downloads,
             Self::System => ScopeKind::System,
         }
     }
@@ -123,6 +125,7 @@ pub enum ScopeKind {
     Launch,
     Worker,
     Ui,
+    Downloads,
     System,
 }
 
@@ -137,6 +140,7 @@ impl ScopeKind {
             Self::Launch => "Launch",
             Self::Worker => "Worker",
             Self::Ui => "Ui",
+            Self::Downloads => "Downloads",
             Self::System => "System",
         }
     }
@@ -184,6 +188,8 @@ pub struct EventMetadata {
     pub id: EventId,
     pub kind: EventKind,
     pub schema_version: NonZeroU16,
+    /// The committed state represented by this event in its scope, when applicable.
+    pub state_version: Option<NonZeroU64>,
     pub occurred_at: SystemTime,
     pub scope: EventScope,
     pub correlation_id: EventId,
@@ -214,6 +220,12 @@ impl<E: EventPayload> EventEnvelope<E> {
         Self::build(scope, origin, payload, Some(cause))
     }
 
+    /// Attaches a committed state version supplied by the publisher.
+    pub const fn with_state_version(mut self, version: NonZeroU64) -> Self {
+        self.metadata.state_version = Some(version);
+        self
+    }
+
     fn build(
         scope: EventScope,
         origin: EventOrigin,
@@ -240,6 +252,7 @@ impl<E: EventPayload> EventEnvelope<E> {
                     payload_type: type_name::<E>(),
                 },
                 schema_version: E::SCHEMA_VERSION,
+                state_version: None,
                 occurred_at: SystemTime::now(),
                 scope,
                 correlation_id: cause.map_or(id, |event| event.correlation_id),

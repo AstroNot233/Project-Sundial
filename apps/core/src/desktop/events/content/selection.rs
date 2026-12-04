@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+//! The cached identity a content operation uses to detect changed files.
+
 use std::time::{Duration, UNIX_EPOCH};
 
-use axlauncher_content_index::{Cache, ContentPath};
-use axlauncher_state::profile::ContentFileStamp;
-
-use super::{ContentEntry, Sha1};
+use axlauncher_content_index::{Cache, ContentPath, Sha1};
+use axlauncher_instance_content::ContentEntry;
+use axlauncher_state::profile::{self, ContentFileStamp, ResourceKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentSelection {
@@ -25,6 +26,9 @@ impl From<&ContentEntry> for ContentSelection {
 
 impl ContentSelection {
     pub(super) fn stamp(&self, cache: &Cache) -> Option<ContentFileStamp> {
+        if profile::content_kind(&self.relative_path) != Some(ResourceKind::Mod) {
+            return None;
+        }
         let path = ContentPath::new(self.relative_path.clone()).ok()?;
         let row = cache.get(&path).filter(|row| row.sha1 == self.sha1)?;
         let duration = Duration::from_nanos(row.stamp.mtime_ns.unsigned_abs());

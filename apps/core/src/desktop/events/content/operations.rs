@@ -11,12 +11,12 @@ use crate::desktop::events::publish_reserved;
 
 use super::{
     ContentError, ContentFailure, ContentInstance, ContentOperationKind, ContentOperationTerminal,
-    ContentSelection, DesktopContent, OperationError, OperationOutcome, RefreshMode, round,
-    runtime, tasks::DirectoryHold,
+    DesktopContent, OperationError, OperationOutcome, RefreshMode, round, runtime,
+    tasks::DirectoryHold,
 };
 
+mod download_task;
 mod remove;
-mod replacement;
 mod set_enabled;
 mod switch;
 mod upgrade;
@@ -38,7 +38,7 @@ impl<R> ContentOperation<R> {
 impl OperationError {
     fn outcome(self) -> OperationOutcome {
         match self {
-            Self::Closed => OperationOutcome::Canceled,
+            Self::Closed | Self::Cancelled => OperationOutcome::Canceled,
             Self::InstanceChanged => OperationOutcome::Failed(ContentFailure::InstanceChanged),
             _ => OperationOutcome::Failed(ContentFailure::InventoryUnavailable),
         }
@@ -67,7 +67,7 @@ impl DesktopContent {
             return Err(OperationError::InstanceChanged);
         }
         let runtime = runtime().ok_or(OperationError::Runtime)?;
-        let hold = self.tasks.admit_operation(instance.directory())?;
+        let hold = self.tasks.admit_operation(instance.game_directory())?;
         let slot = self
             .bus
             .reserve(EventScope::System, Duration::ZERO)
@@ -103,7 +103,7 @@ impl DesktopContent {
         reply: oneshot::Sender<Result<R, OperationError>>,
     ) {
         let tasks = Arc::clone(&self.tasks);
-        let directory = instance.directory().to_owned();
+        let directory = instance.game_directory().to_owned();
         let result = match tokio::task::spawn_blocking(move || {
             tasks.quiesce_for_operation(&directory)
         })

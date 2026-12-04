@@ -89,8 +89,9 @@ function sign(image: string, identity: string, staging: string): string {
 }
 
 function runEmbeddedSmoke(executable: string, env: NodeJS.ProcessEnv, rest: string[]): number {
+  const selection = env.AXLAUNCHER_NATIVE_FORGE_SMOKE === "1" ? "--include-ignored" : "--ignored";
   return exec("cargo", [
-    "test", "--locked", "-p", "axlauncher_policy_tests", "--test", "embedded_workers", "--", "--ignored",
+    "test", "--locked", "-p", "axlauncher_policy_tests", "--test", "embedded_workers", "--", selection,
     "--test-threads=1",
     ...rest.filter((argument) => argument !== "--release"),
   ], { ...env, AXLAUNCHER_EXECUTABLE: executable, AXLAUNCHER_SMOKE_EXE: executable });

@@ -4,15 +4,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content::{
     ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal, DesktopContent,
     Platform, ProjectRef, RefreshError, RefreshMode, RefreshOutcome, RefreshTicket,
 };
 use axlauncher_core::desktop::content_catalog::Provider;
-use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::event::{EventEnvelope, EventScope};
-use axlauncher_core::state::profile::DiscoveredProfile;
-use axlauncher_core::storage::DataDir;
+use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
+use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_ui::{
     AnyWindowHandle, AppContext, AsyncApp, Context, Entity, EventEmitter, SelectEvent, SelectItem,
     SelectState, SharedString, Task, UniformListScrollHandle, WeakEntity, Window,
@@ -62,14 +61,15 @@ pub(in crate::panel) fn discover_project(project: &ProjectRef) -> Option<(Provid
 }
 
 impl Choice {
-    fn from_entry(entry: &DiscoveredProfile, files_busy: bool) -> Self {
-        Self {
-            label: entry.profile.instance.name.clone().into(),
-            directory: entry.directory.clone(),
-            instance: ContentInstance::new(entry),
+    fn from_entry(entry: &Instance, files_busy: bool) -> Option<Self> {
+        let instance = entry.content_instance()?;
+        Some(Self {
+            label: entry.name().to_owned().into(),
+            directory: entry.location().directory().to_path_buf(),
+            modpack: instance.is_modpack(),
+            instance,
             files_busy,
-            modpack: entry.profile.source.is_some(),
-        }
+        })
     }
 }
 
@@ -134,10 +134,13 @@ impl RootView {
 
     fn content_index_choices(&self) -> Vec<Choice> {
         self.instances
-            .discovered
-            .instances
-            .iter()
-            .map(|entry| Choice::from_entry(entry, self.instance_files_busy(&entry.directory)))
+            .entries()
+            .filter_map(|entry| {
+                Choice::from_entry(
+                    entry,
+                    self.instance_files_busy(entry.location().directory()),
+                )
+            })
             .collect()
     }
 
@@ -150,7 +153,7 @@ impl RootView {
 
 fn update_inventory(
     panel: &Entity<ContentIndexDebug>,
-    data: Option<DataDir>,
+    data: Option<DataRoot>,
     choices: Vec<Choice>,
     window: &mut Window,
     cx: &mut axlauncher_ui::App,
@@ -195,7 +198,7 @@ impl ContentIndexDebug {
 
     fn set_inventory(
         &mut self,
-        data: Option<DataDir>,
+        data: Option<DataRoot>,
         choices: Vec<Choice>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -328,11 +331,9 @@ impl ContentIndexDebug {
         }
     }
 
-    fn sample(&mut self, event: &EventEnvelope<ContentRefreshEvent>, cx: &mut Context<'_, Self>) {
+    fn sample(&mut self, event: &EventView<ContentRefreshEvent>, cx: &mut Context<'_, Self>) {
         let sample = *event.payload();
-        if self.scope != Some(event.metadata().scope)
-            || sample.revision <= self.revision.requested()
-        {
+        if self.scope != Some(event.scope()) || sample.revision <= self.revision.requested() {
             return;
         }
         if self.active.is_none() {
@@ -389,7 +390,7 @@ fn apply_terminal(
     panel: WeakEntity<ContentIndexDebug>,
     cx: &mut AsyncApp,
     ticket: RefreshTicket,
-    event: Option<EventEnvelope<ContentRefreshTerminal>>,
+    event: Option<EventView<ContentRefreshTerminal>>,
 ) {
     if let Some(event) = event {
         let _ = panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx));

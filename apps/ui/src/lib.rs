@@ -25,6 +25,7 @@ pub use gpui_kit::component::{
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
     notification::Notification,
     pagination::Pagination,
+    progress::Progress,
     radio::RadioGroup,
     resizable::{HandleEdge, resize_handle},
     scroll::{ScrollableElement, ScrollableMask, Scrollbar, ScrollbarMode},

@@ -3,27 +3,27 @@
 
 //! Profile discovery, selection and desktop actions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::events::{EventOrigin, EventScope, ReserveError};
+use axlauncher_core::desktop::settings::MaximumHeap;
+use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_core::desktop::{
-    instance_settings::{self, EditCancellation, InstanceHeap, InstanceTarget},
+    instance_model::{Instance, InstanceId, InstanceRoot},
+    instance_settings::{InstanceHeap, InstanceTarget, submit_heap},
     instances::DesktopInstances,
     launching::LaunchJob,
 };
-use axlauncher_core::domain::memory::MaximumHeap;
-use axlauncher_core::event::{EventOrigin, ReserveError};
-use axlauncher_core::state::profile::{DiscoveredProfile, ProfileDiscovery, discover};
-use axlauncher_core::storage::{DataDir, DataPath};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, Input,
-    IntoElement, Label, Sizable, Task, WeakEntity, Window, h_flex, v_flex,
+    IntoElement, Label, Sizable, WeakEntity, Window, h_flex, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
-use crate::installations::Installation;
 
 use super::{
     RootView,
@@ -35,6 +35,8 @@ use super::{
 };
 
 mod actions;
+mod discovery;
+pub(super) use discovery::InstancesState;
 mod changes;
 mod content_index;
 pub(super) use content_index::{
@@ -50,82 +52,37 @@ use instance_row::RowAction;
 
 #[derive(Clone)]
 struct InstanceMemoryEdit {
-    paths: DataDir,
+    paths: DataRoot,
     scope: MemoryScope,
     target: Arc<InstanceTarget>,
 }
 
-pub(super) struct InstancesState {
-    discovered: ProfileDiscovery,
-    selected: Option<PathBuf>,
-    installing: HashSet<PathBuf>,
-    deleting: HashSet<PathBuf>,
-    renaming: HashSet<PathBuf>,
-    subscriptions: Option<changes::InstanceSubscriptions>,
-    selected_after: u64,
-    last_commit: u64,
+pub(super) type InstanceBindings = HashMap<EventScope, changes::InstanceSubscriptions>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InstanceOperation {
+    Install,
+    Delete,
+    Rename,
+    Isolation,
 }
 
-impl InstancesState {
-    pub(super) fn new(discovered: ProfileDiscovery) -> Self {
-        let selected = discovered
-            .instances
-            .first()
-            .map(|entry| entry.directory.clone());
-        Self {
-            discovered,
-            selected,
-            installing: HashSet::new(),
-            deleting: HashSet::new(),
-            renaming: HashSet::new(),
-            subscriptions: None,
-            selected_after: 0,
-            last_commit: 0,
+#[derive(Default)]
+pub(super) struct InstanceOperations(HashMap<PathBuf, InstanceOperation>);
+
+impl InstanceOperations {
+    fn is(&self, directory: &Path, operation: InstanceOperation) -> bool {
+        self.0.get(directory).copied() == Some(operation)
+    }
+
+    fn begin(&mut self, directory: PathBuf, operation: InstanceOperation) {
+        self.0.insert(directory, operation);
+    }
+
+    fn finish(&mut self, directory: &Path, operation: InstanceOperation) {
+        if self.is(directory, operation) {
+            self.0.remove(directory);
         }
-    }
-
-    pub(super) fn replace(&mut self, discovered: ProfileDiscovery, preserve_selection: bool) {
-        let previous = self.selected().filter(|_| preserve_selection);
-        let selected = previous.and_then(|entry| find_previous(&discovered.instances, entry));
-        self.selected = selected
-            .or_else(|| discovered.instances.first())
-            .map(|entry| entry.directory.clone());
-        self.discovered = discovered;
-    }
-
-    pub(super) fn refresh_for(&mut self, current: Option<&DataDir>, job: &DataDir) -> bool {
-        let instances = job.path(DataPath::Profiles);
-        if current.map(|paths| paths.path(DataPath::Profiles)) != Some(instances) {
-            return false;
-        }
-        self.replace(discover(instances), true);
-        true
-    }
-
-    pub(super) fn selected(&self) -> Option<&DiscoveredProfile> {
-        self.find(self.selected.as_deref()?)
-    }
-
-    pub(super) fn select(&mut self, directory: &Path) -> bool {
-        if self.selected.as_deref() == Some(directory) || self.find(directory).is_none() {
-            return false;
-        }
-        self.selected = Some(directory.to_path_buf());
-        true
-    }
-
-    pub(super) fn find(&self, directory: &Path) -> Option<&DiscoveredProfile> {
-        self.discovered
-            .instances
-            .iter()
-            .find(|entry| entry.directory == directory)
-    }
-
-    fn find_by_id(&self, id: &str) -> Option<&DiscoveredProfile> {
-        self.discovered
-            .instances
-            .iter()
-            .find(|entry| entry.profile.id() == id)
     }
 }
 
@@ -133,41 +90,51 @@ impl InstancesState {
 #[path = "../../../../tests/apps/frontend/src/panel/instances.rs"]
 mod tests;
 
-fn find_previous<'a>(
-    entries: &'a [DiscoveredProfile],
-    previous: &DiscoveredProfile,
-) -> Option<&'a DiscoveredProfile> {
-    let mut same_id = entries
-        .iter()
-        .filter(|entry| entry.profile.id() == previous.profile.id());
-    let first = same_id.next()?;
-    if first.directory == previous.directory || same_id.clone().next().is_none() {
-        return Some(first);
-    }
-    same_id.find(|entry| entry.directory == previous.directory)
-}
-
 impl RootView {
+    fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
+        self.java
+            .read(cx)
+            .write_pending(&super::java::preference_owner(instance))
+    }
+
     pub(super) fn desktop_instances(&self) -> Option<DesktopInstances> {
         Some(DesktopInstances::new(self.paths.clone()?, &self.events))
     }
 
-    pub(super) fn selected_instance_id(&self) -> Option<String> {
+    pub(super) fn selected_instance_id(&self) -> Option<InstanceId> {
+        self.instances.selected().map(Instance::id)
+    }
+
+    fn root_for(&self, instance: &Instance) -> InstanceRoot {
+        SettingsSnapshot::instance_roots(self.settings.as_ref())
+            .find(|root| instance.location().belongs_to(root))
+            .unwrap_or(InstanceRoot::Workspace)
+    }
+
+    fn selected_root(&self) -> InstanceRoot {
         self.instances
             .selected()
-            .map(|entry| entry.profile.id().to_owned())
+            .map_or(InstanceRoot::Workspace, |entry| self.root_for(entry))
     }
 
     pub(super) fn publish_instance_selection(
         &self,
-        previous: Option<&str>,
+        previous: Option<InstanceId>,
         origin: EventOrigin,
     ) -> Result<bool, ReserveError> {
-        let Some(instances) = self.desktop_instances() else {
+        let Some(paths) = &self.paths else {
             return Ok(false);
         };
-        let selected = self.instances.selected().map(|entry| entry.profile.id());
-        let Some(event) = instances.prepare_selection(previous, selected, origin)? else {
+        let selected = self.instances.selected();
+        let root = self.selected_root();
+        let Some(event) = root.prepare_selection(
+            paths,
+            &self.events,
+            previous,
+            selected.map(Instance::id),
+            origin,
+        )?
+        else {
             return Ok(false);
         };
         event.applied();
@@ -175,51 +142,56 @@ impl RootView {
     }
 
     fn instance_folder_is_busy(&self, directory: &Path) -> bool {
-        self.instances.deleting.contains(directory) || self.instances.renaming.contains(directory)
+        self.instance_operations
+            .is(directory, InstanceOperation::Delete)
+            || self
+                .instance_operations
+                .is(directory, InstanceOperation::Rename)
+            || self
+                .instance_operations
+                .is(directory, InstanceOperation::Isolation)
     }
 
     pub(crate) fn select_instance(&mut self, directory: PathBuf, cx: &mut Context<'_, Self>) {
-        if self.instances.selected.as_deref() == Some(&directory) {
+        if self.instances.is_selected(&directory) {
             return;
         }
-        let Some((service, target)) = self
-            .desktop_instances()
-            .zip(self.instances.find(&directory))
-        else {
+        let Some((paths, target)) = self.paths.as_ref().zip(self.instances.find(&directory)) else {
             return;
         };
-        // Discovery can report duplicate UUIDs. The two rows still select different folders.
-        let previous = self
-            .instances
-            .selected()
-            .map(|entry| entry.profile.id())
-            .filter(|id| *id != target.profile.id());
-        let event =
-            match service.prepare_selection(previous, Some(target.profile.id()), EventOrigin::User)
-            {
-                Ok(event) => event,
-                Err(error) => {
-                    self.activity.error(error.to_string());
-                    cx.notify();
-                    return;
-                }
-            };
+        // The workspace can report duplicate UUIDs. Their rows still select by directory.
+        let root = self.root_for(target);
+        let scope = root.scope(paths, &self.events);
+        let revision = root.state_version(paths, &self.events);
+        let previous = self.selected_instance_id().filter(|id| *id != target.id());
+        let event = match root.prepare_selection(
+            paths,
+            &self.events,
+            previous,
+            Some(target.id()),
+            EventOrigin::User,
+        ) {
+            Ok(event) => event,
+            Err(error) => {
+                self.activity.error(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
         if !self.instances.select(&directory) {
             return;
         }
-        self.instances.selected_after = service.revision();
+        if let Some(subscription) = self.instance_subscriptions.get_mut(&scope) {
+            subscription.record_selection(revision);
+        }
         if let Some(event) = event {
             event.applied();
         }
         cx.notify();
     }
 
-    pub(super) fn launch_job(
-        &self,
-        entry: &DiscoveredProfile,
-        player_name: String,
-    ) -> Option<LaunchJob> {
-        LaunchJob::for_profile(
+    pub(super) fn launch_job(&self, entry: &Instance, player_name: String) -> Option<LaunchJob> {
+        LaunchJob::for_data_root(
             self.paths.as_ref()?,
             entry,
             player_name,
@@ -229,12 +201,12 @@ impl RootView {
 
     fn instance_memory_button(
         &self,
-        entry: &DiscoveredProfile,
+        entry: &Instance,
         cx: &mut Context<'_, Self>,
     ) -> Option<Button> {
-        entry.profile.game()?;
-        let directory = entry.directory.clone();
-        let label = if entry.profile.memory().is_some() {
+        entry.game()?;
+        let directory = entry.location().directory().to_path_buf();
+        let label = if entry.game().and_then(|game| game.memory()).is_some() {
             tr(cx, "instances.memory.manual")
         } else {
             tr(cx, "instances.memory.global")
@@ -246,7 +218,7 @@ impl RootView {
             .label(label)
             .accessibility_label(interpolate(
                 tr(cx, "instances.memory.configure-name"),
-                &[("name", &entry.profile.instance.name)],
+                &[("name", entry.name())],
             ))
             .small()
             .disabled(self.instance_folder_is_busy(&directory))
@@ -265,13 +237,14 @@ impl RootView {
         let Some((entry, paths)) = self.instances.find(directory).zip(self.paths.clone()) else {
             return;
         };
-        let target = Arc::new(InstanceTarget::new(entry, &paths));
+        let Some(target) = InstanceTarget::for_root(entry, &paths).map(Arc::new) else {
+            return;
+        };
         let scope = self.memory_edits.scope();
-        let expected = entry.profile.memory();
-        let suggested = self
-            .settings
-            .as_ref()
-            .and_then(|settings| settings.memory().manual_heap())
+        let expected = entry.game().and_then(|game| game.memory());
+        let settings = self.settings.as_ref();
+        let suggested = settings
+            .and_then(|saved| saved.memory().manual_heap())
             .unwrap_or_default();
         let view = cx.weak_entity();
         let edit = InstanceMemoryEdit {
@@ -280,13 +253,14 @@ impl RootView {
             target,
         };
         open_editor(
-            MemoryEditorTarget::Instance(entry.profile.instance.name.clone()),
+            MemoryEditorTarget::Instance(entry.name().to_owned()),
             expected,
             suggested,
+            settings.map_or(0, SettingsSnapshot::physical_memory_mib),
             window,
             cx,
-            move |heap, cancel, cx| {
-                Self::start_instance_memory_edit(view.clone(), edit.clone(), heap, cancel, cx)
+            move |heap, _, cx| {
+                Self::start_instance_memory_edit(view.clone(), edit.clone(), heap, cx)
             },
         );
     }
@@ -295,9 +269,8 @@ impl RootView {
         &mut self,
         edit: InstanceMemoryEdit,
         heap: Option<MaximumHeap>,
-        cancel: Arc<EditCancellation>,
         cx: &mut Context<'_, Self>,
-    ) -> Result<Task<Result<(), String>>, String> {
+    ) -> Result<super::memory_edits::MemorySave, String> {
         let InstanceMemoryEdit {
             paths,
             scope,
@@ -308,7 +281,7 @@ impl RootView {
             || self
                 .instances
                 .find(target.directory())
-                .is_none_or(|entry| entry.profile.id() != target.id())
+                .is_none_or(|entry| !target.matches(entry))
         {
             return Err(tr(cx, "instances.memory.instance-changed").into());
         }
@@ -320,10 +293,10 @@ impl RootView {
         let events = self.events.clone();
         Ok(self.save_memory(
             scope,
-            cancel,
             cx,
-            move |cancel| {
-                instance_settings::set_instance_heap(&paths, &events, &selected, choice, cancel)
+            move |cancel| async move {
+                submit_heap(selected, paths, events, choice, cancel)
+                    .await
                     .map_err(|error| error.to_string())
             },
             move |view, _, _| view.verify_instance_memory(&edited),
@@ -333,7 +306,7 @@ impl RootView {
     fn verify_instance_memory(&self, target: &InstanceTarget) -> Result<(), String> {
         self.instances
             .find(target.directory())
-            .filter(|entry| entry.profile.id() == target.id())
+            .filter(|entry| target.matches(entry))
             .map(|_| ())
             .ok_or_else(|| "This instance changed. Reopen the editor to continue.".into())
     }
@@ -342,11 +315,10 @@ impl RootView {
         view: WeakEntity<Self>,
         edit: InstanceMemoryEdit,
         heap: Option<MaximumHeap>,
-        cancel: Arc<EditCancellation>,
         cx: &mut App,
-    ) -> Result<Task<Result<(), String>>, String> {
+    ) -> Result<super::memory_edits::MemorySave, String> {
         view.update(cx, |view, cx| {
-            view.commit_instance_memory_edit(edit, heap, cancel, cx)
+            view.commit_instance_memory_edit(edit, heap, cx)
         })
         .map_err(|error| error.to_string())?
     }
@@ -354,12 +326,7 @@ impl RootView {
     pub(super) fn render_instances(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;
-        let profiles = &self.instances.discovered;
-        let installations = self
-            .paths
-            .as_ref()
-            .and_then(|data| self.installations.get(data.game().root()));
-
+        let has_entries = self.instances.entries().next().is_some();
         GroupBox::new()
             .id("instances")
             .title(
@@ -371,14 +338,14 @@ impl RootView {
                 v_flex()
                     .gap_3()
                     .child(self.modpack.clone())
-                    .children(profiles.issues.iter().enumerate().map(|(index, issue)| {
+                    .children(self.instances.issues().enumerate().map(|(index, issue)| {
                         Label::new(issue.to_string())
                             .id(ElementId::named_usize("profile-discovery-issue", index))
                             .text_xs()
                             .text_color(danger)
                     }))
                     .when(
-                        profiles.instances.is_empty() && profiles.issues.is_empty(),
+                        !has_entries && self.instances.issues().next().is_none(),
                         |column| {
                             column.child(
                                 Label::new(tr(cx, "instances.empty"))
@@ -389,15 +356,13 @@ impl RootView {
                     )
                     .child(self.profile_creation.clone())
                     .when(
-                        !profiles.instances.is_empty()
-                            && self.accounts.read(cx).selected().is_none(),
+                        has_entries && self.accounts.read(cx).selected().is_none(),
                         |column| column.child(self.offline_player(cx)),
                     )
                     .children(
-                        profiles
-                            .instances
-                            .iter()
-                            .map(|entry| self.render_instance(entry, installations, cx)),
+                        self.instances
+                            .entries()
+                            .map(|entry| self.render_instance(entry, cx)),
                     ),
             )
             .into_any_element()
@@ -405,23 +370,24 @@ impl RootView {
 
     fn render_instance(
         &self,
-        entry: &DiscoveredProfile,
-        installations: Option<&HashMap<String, Installation>>,
+        entry: &Instance,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
-        let selected = self.instances.selected.as_ref() == Some(&entry.directory);
+        let directory = entry.location().directory();
+        let selected = self.instances.is_selected(directory);
+        let installations = self.installations.get(entry.location().game_root());
         let row = instance_row::row(
             entry,
             selected,
             installations,
-            self.launches.get(&entry.directory),
+            self.launches.get(directory),
             instance_row::Availability {
-                changing_folder: self.instance_folder_is_busy(&entry.directory),
+                changing_folder: self.instance_folder_is_busy(directory),
                 launch_pending: self.account_selection_pending(cx)
-                    || self.java_write_pending(entry.profile.id(), cx),
+                    || self.java_write_pending(entry, cx),
             },
             cx,
-            Self::row_listener(entry.directory.clone(), cx),
+            Self::row_listener(entry.location().directory().to_path_buf(), cx),
         );
         v_flex()
             .gap_2()
@@ -433,7 +399,8 @@ impl RootView {
                     .flex_wrap()
                     .children(self.instance_memory_button(entry, cx))
                     .children(self.instance_upgrade_button(entry, cx))
-                    .child(self.rename_instance_button(entry, cx))
+                    .children(self.instance_isolation_button(entry, cx))
+                    .children(self.rename_instance_button(entry, cx))
                     .children(self.instance_folder_buttons(entry, cx)),
             )
     }
@@ -466,18 +433,6 @@ impl RootView {
             RowAction::Launch => self.launch(directory, cx),
             RowAction::Install => self.install_profile(directory, cx),
         }
-    }
-
-    fn install_profile(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
-        let Some(game) = self
-            .instances
-            .find(directory)
-            .and_then(|entry| entry.profile.game())
-        else {
-            return;
-        };
-        let game = game.clone();
-        self.install_game(directory, &game, cx);
     }
 
     fn offline_player(&self, cx: &axlauncher_ui::App) -> impl IntoElement + use<> {

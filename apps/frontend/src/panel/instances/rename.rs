@@ -6,55 +6,64 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axlauncher_core::desktop::events::DesktopEvents;
-use axlauncher_core::desktop::instance_settings::{self, EditCancellation, InstanceTarget};
-use axlauncher_core::state::profile::{DiscoveredProfile, ProfileFolderName};
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::instance_model::Instance;
+use axlauncher_core::desktop::instance_settings::{InstanceTarget, submit_rename};
 use axlauncher_ui::{
-    App, AppContext, AsyncApp, Button, ButtonVariants, Context, Disableable, ElementId, Sizable,
-    Task, WeakEntity, Window,
+    App, AsyncApp, Button, ButtonVariants, Context, Disableable, ElementId, Sizable, Task,
+    WeakEntity, Window,
 };
 
 mod dialog;
-use super::RootView;
+use super::{InstanceOperation, RootView};
 
 impl RootView {
     pub(super) fn rename_instance_button(
         &self,
-        entry: &DiscoveredProfile,
+        entry: &Instance,
         cx: &Context<'_, Self>,
-    ) -> Button {
-        let directory = entry.directory.clone();
+    ) -> Option<Button> {
+        let directory = entry.location().directory().to_path_buf();
         let id = ElementId::Name(format!("rename:{}", directory.display()).into());
-        Button::new(id)
-            .small()
-            .ghost()
-            .label("Rename…")
-            .accessibility_label(format!("Rename {}", entry.profile.instance.name))
-            .disabled(self.instance_files_busy(&directory))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.open_rename(&directory, window, cx);
-            }))
+        Some(
+            Button::new(id)
+                .small()
+                .ghost()
+                .label("Rename…")
+                .accessibility_label(format!("Rename {}", entry.name()))
+                .disabled(self.instance_files_busy(&directory))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.open_rename(&directory, window, cx);
+                })),
+        )
     }
 
     fn open_rename(&self, directory: &Path, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some((entry, paths)) = self.instances.find(directory).zip(self.paths.clone()) else {
             return;
         };
-        let target = Arc::new(InstanceTarget::new(entry, &paths));
+        let Some(target) = InstanceTarget::for_root(entry, &paths).map(Arc::new) else {
+            return;
+        };
         let root = cx.weak_entity();
-        let name = entry.profile.instance.name.clone();
-        dialog::open(name, window, cx, move |name, folder, cx| {
-            Self::request_rename(&root, paths.clone(), target.clone(), name, folder, cx)
-        });
+        let name = entry.name().to_owned();
+        dialog::open(
+            name,
+            target.is_minecraft(),
+            window,
+            cx,
+            move |name, folder, cx| {
+                Self::request_rename(&root, paths.clone(), target.clone(), name, folder, cx)
+            },
+        );
     }
 
     fn request_rename(
         root: &WeakEntity<Self>,
-        paths: DataDir,
+        paths: DataRoot,
         target: Arc<InstanceTarget>,
         name: String,
-        folder: Option<ProfileFolderName>,
+        folder: Option<String>,
         cx: &mut App,
     ) -> Result<Task<Result<(), String>>, String> {
         root.update(cx, |view, cx| {
@@ -65,22 +74,21 @@ impl RootView {
 
     fn start_rename(
         &mut self,
-        paths: DataDir,
+        paths: DataRoot,
         target: Arc<InstanceTarget>,
         name: String,
-        folder: Option<ProfileFolderName>,
+        folder: Option<String>,
         cx: &mut Context<'_, Self>,
     ) -> Result<Task<Result<(), String>>, String> {
         let directory = target.directory();
         let same_paths = self.paths.as_ref().is_some_and(|current| {
-            current.path(DataPath::Root) == paths.path(DataPath::Root)
-                && current.path(DataPath::Profiles) == paths.path(DataPath::Profiles)
+            current.root() == paths.root() && current.profiles() == paths.profiles()
         });
         if !same_paths
             || self
                 .instances
                 .find(directory)
-                .is_none_or(|entry| entry.profile.id() != target.id())
+                .is_none_or(|entry| !target.matches(entry))
         {
             return Err("This instance changed. Reopen the dialog to continue.".into());
         }
@@ -90,15 +98,13 @@ impl RootView {
                     .into(),
             );
         }
-        self.instances.renaming.insert(directory.to_owned());
-        let events = self.events.clone();
-        let request_target = target.clone();
-        let task = cx.background_spawn(async move {
-            save_rename(&paths, &events, &request_target, &name, folder)
-        });
+        self.instance_operations
+            .begin(directory.to_owned(), InstanceOperation::Rename);
+        let reply = submit_rename(target.clone(), paths, self.events.clone(), name, folder);
         cx.notify();
         Ok(cx.spawn(async move |view, cx| {
-            Self::apply_rename(view, target.directory(), task.await, cx)
+            let result = reply.await.map_err(|error| error.to_string());
+            Self::apply_rename(view, target.directory(), result, cx)
         }))
     }
 
@@ -121,7 +127,8 @@ impl RootView {
         destination: Option<&Path>,
         cx: &mut Context<'_, Self>,
     ) {
-        self.instances.renaming.remove(original);
+        self.instance_operations
+            .finish(original, InstanceOperation::Rename);
         if let Some(destination) = destination.filter(|path| *path != original)
             && let Some(launch) = self.launches.remove(original)
         {
@@ -129,22 +136,4 @@ impl RootView {
         }
         cx.notify();
     }
-}
-
-fn save_rename(
-    paths: &DataDir,
-    events: &DesktopEvents,
-    target: &InstanceTarget,
-    name: &str,
-    folder: Option<ProfileFolderName>,
-) -> Result<PathBuf, String> {
-    let cancel = EditCancellation::default();
-    let renamed = match folder {
-        Some(folder) => {
-            instance_settings::rename_with_folder(paths, events, target, name, &folder, &cancel)
-        }
-        None => instance_settings::rename(paths, events, target, name, &cancel)
-            .map(|_| target.directory().to_owned()),
-    };
-    renamed.map_err(|error| error.to_string())
 }

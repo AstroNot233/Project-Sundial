@@ -11,16 +11,19 @@
 mod document;
 pub mod javas;
 pub mod jobs;
+#[path = "settings/minecraft_root.rs"]
+mod minecraft_root;
 pub mod profile;
 mod settings;
+mod settings_data;
 #[cfg(test)]
 #[path = "../../../../tests/apps/core/state/src/test_support.rs"]
 mod test_support;
 
 pub use settings::{
-    DownloadSource, LauncherLanguage, LoadedSettings, SETTINGS_SCHEMA_VERSION, SettingsChange,
-    SettingsData, SettingsError, SettingsOrigin, SettingsWrite, SourcePreference, ThemeChoice,
-    load_settings, save_settings, set_memory_if_current, update_settings,
+    DownloadSource, LauncherLanguage, LoadedSettings, MinecraftRoot, SETTINGS_SCHEMA_VERSION,
+    SettingsChange, SettingsData, SettingsError, SettingsOrigin, SettingsWrite, SourcePreference,
+    ThemeChoice, load_settings, save_settings, try_update_settings, update_settings,
 };
 
 use axlauncher_spi::{Id, InstanceRecord, StateStore, StorageError};

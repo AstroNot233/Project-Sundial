@@ -3,51 +3,132 @@
 
 //! Profile folder commands and their confirmation flow.
 
-use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use axlauncher_core::desktop::instances::DesktopInstances;
-use axlauncher_core::state::profile::{self, DiscoveredProfile};
-use axlauncher_core::storage::{DataDir, DataPath, FolderRemoval};
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::instance_queries::open_folder;
+use axlauncher_core::desktop::instances::{InstanceCommandError, InstanceRemoval};
+use axlauncher_core::desktop::{
+    instance_model::Instance,
+    instance_settings::{InstanceTarget, submit_deletion, submit_isolation},
+};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, AsyncWindowContext, Button, ButtonVariants, Context, DialogFooter, Disableable, ElementId,
     Notification, Sizable, WeakEntity, Window, WindowExt,
 };
 
-use super::RootView;
+use super::{InstanceOperation, RootView};
 
 #[derive(Clone)]
 struct InstanceFolder {
-    paths: DataDir,
+    paths: DataRoot,
     directory: PathBuf,
-    id: String,
+    target: Arc<InstanceTarget>,
     name: String,
 }
 
 impl RootView {
-    pub(super) fn instance_folder_buttons(
+    pub(super) fn instance_isolation_button(
         &self,
-        entry: &DiscoveredProfile,
+        entry: &Instance,
         cx: &Context<'_, Self>,
-    ) -> [Button; 2] {
-        let directory = &entry.directory;
-        let name = &entry.profile.instance.name;
-        let deleting = self.instances.deleting.contains(directory);
-        let open_directory = directory.clone();
-        let delete_directory = directory.clone();
-        [
+    ) -> Option<Button> {
+        let location = entry.location();
+        let isolated = location.minecraft_isolated()?;
+        let paths = self.paths.clone()?;
+        let target = Arc::new(InstanceTarget::for_root(entry, &paths)?);
+        let directory = location.directory();
+        Some(
             Button::new(ElementId::Name(
-                format!("open-folder:{}", directory.display()).into(),
+                format!("isolation:{}", directory.display()).into(),
             ))
             .small()
-            .ghost()
-            .label("Open Folder")
-            .accessibility_label(format!("Open Folder for {name}"))
-            .disabled(self.instance_folder_is_busy(directory))
+            .label(if isolated {
+                "Use Shared Game Folder"
+            } else {
+                "Use Instance Game Folder"
+            })
+            .disabled(self.instance_files_busy(directory))
             .on_click(cx.listener(move |view, _, window, cx| {
-                view.open_instance_folder(&open_directory, window, cx);
+                view.change_isolation(paths.clone(), Arc::clone(&target), !isolated, window, cx);
             })),
+        )
+    }
+
+    fn change_isolation(
+        &mut self,
+        paths: DataRoot,
+        target: Arc<InstanceTarget>,
+        isolated: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let directory = target.directory().to_owned();
+        if self.instance_files_busy(&directory) {
+            return;
+        }
+        self.instance_operations
+            .begin(directory.clone(), InstanceOperation::Isolation);
+        let reply = submit_isolation(target, paths, self.events.clone(), isolated);
+        cx.spawn_in(window, async move |view, cx| {
+            let result = reply.await;
+            Self::apply_isolation(view, cx, directory, result);
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn apply_isolation(
+        view: WeakEntity<Self>,
+        cx: &mut AsyncWindowContext,
+        directory: PathBuf,
+        result: Result<(), InstanceCommandError>,
+    ) {
+        let _ = view.update_in(cx, |view, window, cx| {
+            view.instance_operations
+                .finish(&directory, InstanceOperation::Isolation);
+            Self::report_isolation(result, window, cx);
+        });
+    }
+
+    fn report_isolation(
+        result: Result<(), InstanceCommandError>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Err(error) = result {
+            window.push_notification(Notification::error(error.to_string()), cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn instance_folder_buttons(
+        &self,
+        entry: &Instance,
+        cx: &Context<'_, Self>,
+    ) -> Vec<Button> {
+        let directory = entry.location().directory();
+        let name = entry.name();
+        let deleting = self
+            .instance_operations
+            .is(directory, InstanceOperation::Delete);
+        let open_directory = directory.to_path_buf();
+        let delete_directory = directory.to_path_buf();
+        let open = Button::new(ElementId::Name(
+            format!("open-folder:{}", directory.display()).into(),
+        ))
+        .small()
+        .ghost()
+        .label("Open Folder")
+        .accessibility_label(format!("Open Folder for {name}"))
+        .disabled(self.instance_folder_is_busy(directory))
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.open_instance_folder(&open_directory, window, cx);
+        }));
+        vec![
+            open,
             Button::new(ElementId::Name(
                 format!("delete:{}", directory.display()).into(),
             ))
@@ -63,7 +144,8 @@ impl RootView {
     }
 
     pub(super) fn instance_files_busy(&self, directory: &Path) -> bool {
-        self.instances.installing.contains(directory)
+        self.instance_operations
+            .is(directory, InstanceOperation::Install)
             || self.instance_folder_is_busy(directory)
             || self
                 .launches
@@ -73,11 +155,12 @@ impl RootView {
 
     fn instance_folder(&self, directory: &Path) -> Option<InstanceFolder> {
         let entry = self.instances.find(directory)?;
+        let paths = self.paths.clone()?;
         Some(InstanceFolder {
-            paths: self.paths.clone()?,
-            directory: entry.directory.clone(),
-            id: entry.profile.id().to_owned(),
-            name: entry.profile.instance.name.clone(),
+            target: Arc::new(InstanceTarget::for_root(entry, &paths)?),
+            paths,
+            directory: entry.location().directory().to_path_buf(),
+            name: entry.name().to_owned(),
         })
     }
 
@@ -87,19 +170,22 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(folder) = self.instance_folder(directory) else {
+        let Some((entry, data)) = self
+            .instances
+            .find(directory)
+            .cloned()
+            .zip(self.paths.clone())
+        else {
             return;
         };
-        let task = cx.background_spawn(async move {
-            profile::open_folder(&folder.paths, &folder.directory, &folder.id)
-        });
+        let reply = open_folder(&self.events, data, entry);
         cx.spawn_in(window, async move |_, cx| {
-            Self::report_open_folder(task.await, cx);
+            Self::report_open_folder(reply.await, cx);
         })
         .detach();
     }
 
-    fn report_open_folder(result: io::Result<()>, cx: &mut AsyncWindowContext) {
+    fn report_open_folder(result: Result<(), InstanceCommandError>, cx: &mut AsyncWindowContext) {
         let Err(error) = result else { return };
         let notification =
             Notification::error(error.to_string()).title("Could not open the instance folder");
@@ -128,11 +214,7 @@ impl RootView {
                 .on_click(move |_, window, cx| Self::submit_deletion(&view, &target, window, cx));
             dialog
                 .title(format!("Delete “{}”?", folder.name))
-                .description(concat!(
-                    "The instance folder and all its files will go to the recycle bin, ",
-                    "or be permanently deleted if the recycle bin is unavailable. ",
-                    "Restoring it from the recycle bin gives its folder a temporary name."
-                ))
+                .description(deletion_description(folder.target.is_minecraft()))
                 // Enter on the dialog itself must not commit a destructive action.
                 .on_ok(|_, _, _| false)
                 .footer(DialogFooter::new().child(cancel).child(delete))
@@ -157,16 +239,10 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let current_root = self
-            .paths
-            .as_ref()
-            .map(|paths| paths.path(DataPath::Profiles));
-        let current_id = self
-            .instances
-            .find(&folder.directory)
-            .map(|entry| entry.profile.id());
-        if current_root != Some(folder.paths.path(DataPath::Profiles))
-            || current_id != Some(&folder.id)
+        let current_root = self.paths.as_ref().map(DataRoot::profiles);
+        let current = self.instances.find(&folder.directory);
+        if current_root != Some(folder.paths.profiles())
+            || current.is_none_or(|entry| !folder.target.matches(entry))
         {
             window.push_notification(
                 Notification::error("This instance changed. Reopen the confirmation to continue."),
@@ -183,16 +259,20 @@ impl RootView {
             );
             return;
         }
-        self.instances.deleting.insert(folder.directory.clone());
-        let instances = DesktopInstances::new(folder.paths.clone(), &self.events);
-        let target = folder.clone();
-        let deletion = cx.background_spawn(async move {
-            instances
-                .delete(&target.directory, &target.id)
-                .map_err(|error| error.to_string())
-        });
+        self.instance_operations
+            .begin(folder.directory.clone(), InstanceOperation::Delete);
+        let deletion = submit_deletion(
+            folder.target.clone(),
+            folder.paths.clone(),
+            self.events.clone(),
+        );
         cx.spawn_in(window, async move |view, cx| {
-            Self::apply_deletion(view, &folder, deletion.await, cx);
+            Self::apply_deletion(
+                view,
+                &folder,
+                deletion.await.map_err(|error| error.to_string()),
+                cx,
+            );
         })
         .detach();
         cx.notify();
@@ -201,7 +281,7 @@ impl RootView {
     fn apply_deletion(
         view: WeakEntity<Self>,
         folder: &InstanceFolder,
-        result: Result<FolderRemoval, String>,
+        result: Result<InstanceRemoval, String>,
         cx: &mut AsyncWindowContext,
     ) {
         let _ = view.update_in(cx, |view, window, cx| {
@@ -212,11 +292,12 @@ impl RootView {
     fn finish_deletion(
         &mut self,
         folder: &InstanceFolder,
-        result: Result<FolderRemoval, String>,
+        result: Result<InstanceRemoval, String>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.instances.deleting.remove(&folder.directory);
+        self.instance_operations
+            .finish(&folder.directory, InstanceOperation::Delete);
         let name = &folder.name;
         cx.notify();
         let removal = match result {
@@ -229,9 +310,20 @@ impl RootView {
         };
         self.launches.remove(&folder.directory);
         let message = match removal {
-            FolderRemoval::Recycled => format!("Moved {name} to the recycle bin"),
-            FolderRemoval::PermanentlyDeleted => format!("Permanently deleted {name}"),
+            InstanceRemoval::Recycled => format!("Moved {name} to the recycle bin"),
+            InstanceRemoval::PermanentlyDeleted => format!("Permanently deleted {name}"),
         };
         self.activity.success(message);
     }
+}
+
+fn deletion_description(minecraft: bool) -> String {
+    let mut description = String::from(
+        "The instance folder and all its files will go to the recycle bin, or be permanently deleted if the recycle bin is unavailable.",
+    );
+    if !minecraft {
+        description
+            .push_str(" Restoring it from the recycle bin gives its folder a temporary name.");
+    }
+    description
 }

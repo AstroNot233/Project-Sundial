@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
-use axlauncher_core::desktop::content_catalog::VersionFile;
-use axlauncher_core::storage::{DataDir, DataPath};
+use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::content_catalog::{CatalogDownloadError, VersionFile};
+use axlauncher_core::desktop::downloads::DownloadCenter;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{ActiveTheme, AsyncApp, Context, Label, WeakEntity};
 
@@ -19,6 +20,7 @@ pub(super) enum Status {
     Choosing,
     Downloading(String),
     Saved(PathBuf),
+    Cancelled,
     Failed(String),
 }
 
@@ -32,6 +34,10 @@ impl Status {
             Self::Idle | Self::Choosing => return None,
             Self::Downloading(name) => (
                 interpolate(tr(cx, "discover.downloading-file"), &[("name", name)]),
+                cx.theme().muted_foreground,
+            ),
+            Self::Cancelled => (
+                tr(cx, "downloads.cancelled").to_owned(),
                 cx.theme().muted_foreground,
             ),
             Self::Saved(path) => (
@@ -63,7 +69,7 @@ impl Discover {
         if self.download.is_busy() || !file.download_available() {
             return;
         }
-        let selection = cx.prompt_for_new_path(paths.path(DataPath::Root), file.suggested_name());
+        let selection = cx.prompt_for_new_path(paths.root(), file.suggested_name());
         self.set_download_status(Status::Choosing, cx);
         cx.spawn(async move |view, cx| {
             let selection = selection
@@ -83,18 +89,18 @@ impl Discover {
     async fn download_to(
         view: &WeakEntity<Self>,
         file: VersionFile,
-        paths: DataDir,
+        paths: DataRoot,
         path: PathBuf,
         cx: &mut AsyncApp,
     ) -> Status {
         let status = Status::Downloading(file.name().to_owned());
-        if view
-            .update(cx, |view, cx| view.set_download_status(status, cx))
-            .is_err()
-        {
+        let Ok(center) = view.update(cx, |view, cx| {
+            view.set_download_status(status, cx);
+            view.events.download_center()
+        }) else {
             return Status::Idle;
-        }
-        cx.background_spawn(async move { transfer(file, paths, path) })
+        };
+        cx.background_spawn(async move { transfer(file, paths, center, path) })
             .await
     }
 
@@ -104,9 +110,10 @@ impl Discover {
     }
 }
 
-fn transfer(file: VersionFile, paths: DataDir, path: PathBuf) -> Status {
-    match file.download(paths, &path) {
+fn transfer(file: VersionFile, paths: DataRoot, center: DownloadCenter, path: PathBuf) -> Status {
+    match file.download(paths, &center, &path) {
         Ok(()) => Status::Saved(path),
-        Err(error) => Status::Failed(error),
+        Err(CatalogDownloadError::Cancelled) => Status::Cancelled,
+        Err(error) => Status::Failed(error.to_string()),
     }
 }

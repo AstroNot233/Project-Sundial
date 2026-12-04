@@ -4,19 +4,24 @@
 use std::{path::Path, rc::Rc};
 
 use axlauncher_core::desktop::content::{
-    ContentEntry, ContentState, Platform, ProjectRef, UpdateState,
+    ContentEntry, ContentState, Platform, ProjectRef, ResourceKind, UpdateState,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, Anchor, App, Button, ButtonVariants, Checkbox, DropdownMenu, ElementId, IconName,
-    IntoElement, ObjectFit, PopupMenuItem, SharedString, Sizable, Window, div, h_flex, img, rems,
+    ActiveTheme, Anchor, App, Button, ButtonVariants, Checkbox, Div, DropdownMenu, ElementId,
+    IconName, IntoElement, ObjectFit, PopupMenuItem, SharedString, Sizable, Tooltip, Window, div,
+    h_flex, img, rems,
 };
 
 use super::super::selection::Selection;
 use crate::i18n::{interpolate, tr};
 
-pub(super) const COLUMNS: [(&str, f32); 7] = [
-    ("content-index.path", 2.0),
+const PROJECT_COLUMN: usize = 3;
+const PATH_WIDTH: f32 = 2.0;
+
+pub(super) const COLUMNS: [(&str, f32); 8] = [
+    ("content-index.path", PATH_WIDTH),
+    ("content-index.kind", 1.0),
     ("content-index.state", 1.15),
     ("content-index.project", 1.4),
     ("content-index.authors", 1.2),
@@ -25,7 +30,7 @@ pub(super) const COLUMNS: [(&str, f32); 7] = [
     ("content-index.update", 1.15),
 ];
 
-pub(super) fn cell(text: impl Into<SharedString>, weight: f32) -> impl IntoElement {
+pub(super) fn cell(text: impl Into<SharedString>, weight: f32) -> Div {
     let text = text.into();
     div()
         .debug_selector(|| format!("content-index-cell:{text}"))
@@ -56,8 +61,9 @@ pub(super) fn row(
 ) -> impl IntoElement + use<> {
     let details = entry.catalog_details();
     let path = &entry.relative_path;
+    let full_path: SharedString = path.clone().into();
     let columns = [
-        path.clone(),
+        kind_label(entry.kind(), cx).to_owned(),
         entry_state(entry, cx),
         details.project_name.unwrap_or("—").to_owned(),
         authors(details.authors, cx),
@@ -75,10 +81,17 @@ pub(super) fn row(
         .pr_4()
         .border_b_1()
         .border_color(cx.theme().border)
-        .child(row_checkbox(path, selected.contains(path), action.clone()))
-        .children(columns.into_iter().zip(COLUMNS).enumerate().map(
-            |(index, (value, (_, width)))| {
-                if index == 2 {
+        .child(checkbox_slot((entry.kind() == ResourceKind::Mod).then(
+            || row_checkbox(path, selected.contains(path), action.clone()),
+        )))
+        .child(
+            cell(full_path.clone(), PATH_WIDTH)
+                .id("path")
+                .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx)),
+        )
+        .children(COLUMNS.into_iter().enumerate().skip(1).zip(columns).map(
+            |((index, (_, width)), value)| {
+                if index == PROJECT_COLUMN {
                     return project_cell(details.icon, details.project, path, value, width, action)
                         .into_any_element();
                 }
@@ -88,25 +101,23 @@ pub(super) fn row(
         .child(row_menu(entry, busy, action.clone(), cx))
 }
 
-pub(super) fn checkbox_slot(checkbox: Checkbox) -> impl IntoElement {
+pub(super) fn checkbox_slot(checkbox: Option<Checkbox>) -> impl IntoElement {
     h_flex()
         .justify_center()
         .w_6()
         .flex_shrink_0()
-        .child(checkbox)
+        .children(checkbox)
 }
 
-fn row_checkbox(path: &str, checked: bool, action: Rc<RowHandler>) -> impl IntoElement + use<> {
+fn row_checkbox(path: &str, checked: bool, action: Rc<RowHandler>) -> Checkbox {
     let path = path.to_owned();
-    checkbox_slot(
-        Checkbox::new(ElementId::Name(format!("select:{path}").into()))
-            .small()
-            .accessibility_label(path.clone())
-            .checked(checked)
-            .on_click(move |checked, window, cx| {
-                action(RowAction::Select(path.clone(), *checked), window, cx)
-            }),
-    )
+    Checkbox::new(ElementId::Name(format!("select:{path}").into()))
+        .small()
+        .accessibility_label(path.clone())
+        .checked(checked)
+        .on_click(move |checked, window, cx| {
+            action(RowAction::Select(path.clone(), *checked), window, cx)
+        })
 }
 
 fn row_menu(
@@ -116,6 +127,7 @@ fn row_menu(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let path = entry.relative_path.clone();
+    let is_mod = entry.kind() == ResourceKind::Mod;
     let enabled = !entry.enabled;
     let versions = entry.catalog_details().project.is_some() && !busy;
     let label = tr(cx, "content-index.row-actions");
@@ -128,13 +140,17 @@ fn row_menu(
             .accessibility_label(label)
             .tooltip(label)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                let reveal = row_menu_item(
+                    &path,
+                    &action,
+                    RowAction::Reveal,
+                    tr(cx, "content-index.reveal"),
+                );
+                if !is_mod {
+                    return menu.item(reveal);
+                }
                 menu.item(toggle_item(&path, &action, enabled, cx).disabled(busy))
-                    .item(row_menu_item(
-                        &path,
-                        &action,
-                        RowAction::Reveal,
-                        tr(cx, "content-index.reveal"),
-                    ))
+                    .item(reveal)
                     .item(
                         row_menu_item(
                             &path,
@@ -146,6 +162,16 @@ fn row_menu(
                     )
             }),
     )
+}
+
+fn kind_label(kind: ResourceKind, cx: &App) -> &'static str {
+    match kind {
+        ResourceKind::Mod => tr(cx, "discover.kind.mod"),
+        ResourceKind::ResourcePack => tr(cx, "discover.kind.resource-pack"),
+        ResourceKind::ShaderPack => tr(cx, "discover.kind.shader"),
+        ResourceKind::DataPack => tr(cx, "discover.kind.data-pack"),
+        ResourceKind::Schematic | ResourceKind::World | ResourceKind::Screenshot => "—",
+    }
 }
 
 fn toggle_item(path: &str, action: &Rc<RowHandler>, enabled: bool, cx: &App) -> PopupMenuItem {

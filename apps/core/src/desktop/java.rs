@@ -3,40 +3,32 @@
 
 //! Desktop policy for choosing and registering Java.
 
+use super::instances::CommitSelection;
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use std::{fmt, num::NonZeroU16};
 
-use axlauncher_event::{EventCategory, EventPayload, LifecyclePhase, ReserveError};
+use super::instance_model::{Instance, InstanceId, InstanceRoot};
+use axlauncher_event::ReserveError;
 use axlauncher_launch::{JavaRuntime, SystemJava};
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_state::javas::{self, Javas, JavasError};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, DataPath, GameAccess, LockError};
 use axlauncher_worker::installation::JavaPaths;
 use axlauncher_worker::java_discovery;
-use uuid::Uuid;
 
 use super::{
-    events::{DesktopEvents, RequestCompletion},
+    events::DesktopEvents,
     instances::{DesktopInstances, InstanceChange},
 };
 
-/// A Java catalog request has settled and its private result is ready for the view.
-#[derive(Clone, Copy)]
-pub struct JavaRequestSettled;
-
-impl EventPayload for JavaRequestSettled {
-    const CATEGORY: EventCategory = EventCategory::Instance;
-    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
-}
-
-impl JavaRequestSettled {
-    pub fn reserve(events: &DesktopEvents) -> Result<RequestCompletion<Self>, ReserveError> {
-        RequestCompletion::reserve(events, Self)
-    }
-}
+#[path = "../desktop_java/commands.rs"]
+mod commands;
+#[path = "../desktop_java/runtime_view.rs"]
+mod runtime_view;
+pub use commands::{JavaOperation, JavaOperationError, JavaRequestSettled, submit};
+pub use runtime_view::JavaRuntimeView;
 
 /// A recorded runtime outranks the newest discovered runtime for its major.
 #[cfg(test)]
@@ -104,12 +96,12 @@ fn chosen(javas: &Javas) -> Vec<(u32, PathBuf)> {
 /// The available installations and the preferences saved on this machine.
 #[derive(PartialEq, Eq)]
 pub struct JavaCatalog {
-    available: Vec<JavaRuntime>,
+    available: Vec<JavaRuntimeView>,
     saved: Javas,
 }
 
 impl JavaCatalog {
-    pub fn available(&self) -> &[JavaRuntime] {
+    pub fn available(&self) -> &[JavaRuntimeView] {
         &self.available
     }
 
@@ -127,9 +119,17 @@ impl JavaCatalog {
     }
 
     /// Resolves a saved choice while its listed executable is available.
-    pub fn profile_runtime(&self, profile_id: &str) -> Option<&JavaRuntime> {
+    pub fn profile_runtime(&self, profile_id: &str) -> Option<&JavaRuntimeView> {
         let path = self.profile_preference(profile_id)?;
         self.available.iter().find(|runtime| runtime.path() == path)
+    }
+
+    pub fn instance_preference(&self, instance: &Instance) -> Option<&Path> {
+        if let Some(root) = instance.location().registered_root() {
+            self.saved.minecraft_preference(root.id(), instance.name())
+        } else {
+            self.profile_preference(instance.profile()?.id())
+        }
     }
 }
 
@@ -138,6 +138,8 @@ pub enum JavaCatalogError {
     State(JavasError),
     Admission(ReserveError),
     Discovery(String),
+    InstanceChanged,
+    InstanceLock(LockError),
     InvalidRuntime {
         path: PathBuf,
         required: Option<u32>,
@@ -151,6 +153,10 @@ impl fmt::Display for JavaCatalogError {
             Self::State(error) => error.fmt(formatter),
             Self::Admission(error) => error.fmt(formatter),
             Self::Discovery(error) => write!(formatter, "Could not discover Java: {error}"),
+            Self::InstanceChanged => write!(formatter, "The selected Minecraft instance changed."),
+            Self::InstanceLock(error) => {
+                write!(formatter, "Cannot reserve the Minecraft instance: {error}")
+            }
             Self::Unregistered(path) => {
                 write!(formatter, "{} is not in the Java list", path.display())
             }
@@ -183,7 +189,11 @@ impl std::error::Error for JavaCatalogError {
         match self {
             Self::State(error) => Some(error),
             Self::Admission(error) => Some(error),
-            Self::Discovery(_) | Self::InvalidRuntime { .. } | Self::Unregistered(_) => None,
+            Self::InstanceLock(error) => Some(error),
+            Self::Discovery(_)
+            | Self::InstanceChanged
+            | Self::InvalidRuntime { .. }
+            | Self::Unregistered(_) => None,
         }
     }
 }
@@ -200,7 +210,10 @@ pub fn list(data: &DataDir) -> Result<JavaCatalog, JavaCatalogError> {
 }
 
 fn catalog(data: &DataDir, saved: Javas) -> JavaCatalog {
-    let available = inspect_registered(&inspector(data), &saved);
+    let available = inspect_registered(&inspector(data), &saved)
+        .into_iter()
+        .map(JavaRuntimeView::from)
+        .collect();
     JavaCatalog { available, saved }
 }
 
@@ -310,10 +323,9 @@ pub fn remove(
     path: &Path,
 ) -> Result<bool, JavaCatalogError> {
     let instances = DesktopInstances::new(data.clone(), events);
-    let slot = instances
-        .reserve_change()
+    let commits = instances
+        .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let mut commits = instances.order_commits();
     let removed = javas::update(data.path(DataPath::Root), |saved| {
         let affected = saved
             .preferred()
@@ -329,7 +341,7 @@ pub fn remove(
         true
     })?;
     if removed {
-        commits.publish(slot, None, InstanceChange::JavaCatalogChanged);
+        commits.publish(None, InstanceChange::JavaCatalogChanged);
     }
     Ok(removed)
 }
@@ -354,20 +366,74 @@ pub fn set_profile_preference(
     let path = validated_path(data, path, None)?;
     let automatic = path.is_none();
     let instances = DesktopInstances::new(data.clone(), events);
-    let slot = instances
-        .reserve_change()
+    let commits = instances
+        .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let mut commits = instances.order_commits();
     let changed = javas::update(data.path(DataPath::Root), |saved| {
         require_registered(saved, path.as_deref())?;
         let changed = path.as_deref() != saved.profile_preference(profile_id);
         saved.set_profile_preference(profile_id, path);
         Ok::<_, JavaCatalogError>(changed)
     })??;
-    if changed && let Ok(instance) = Uuid::try_parse(profile_id) {
+    if changed && let Some(instance) = InstanceId::from_profile(profile_id) {
         commits.publish(
-            slot,
             Some(instance),
+            InstanceChange::JavaPreferenceChanged { automatic },
+        );
+    }
+    Ok(())
+}
+
+/// Saves a Java preference for a registered Minecraft version.
+pub fn set_minecraft_preference(
+    data: &DataDir,
+    events: &DesktopEvents,
+    instance: &Instance,
+    path: Option<&Path>,
+) -> Result<(), JavaCatalogError> {
+    let location = instance.location();
+    let registered = location
+        .registered_root()
+        .filter(|_| location.directory().is_dir())
+        .ok_or(JavaCatalogError::InstanceChanged)?;
+    let folder = instance.name();
+    let tree = location.tree();
+    let path = validated_path(data, path, None)?;
+    let automatic = path.is_none();
+    let root = registered.id();
+    let instances = DesktopInstances::bind(
+        data.clone(),
+        events,
+        InstanceRoot::Minecraft(registered.clone()),
+    );
+    let commits = instances
+        .begin_change(CommitSelection::Preserve)
+        .map_err(JavaCatalogError::Admission)?;
+    let saved = axlauncher_state::load_settings(data.path(DataPath::Root))
+        .map_err(|error| JavaCatalogError::Discovery(error.to_string()))?;
+    let _version = tree
+        .lock(GameAccess::EditVersion(folder))
+        .map_err(JavaCatalogError::InstanceLock)?;
+    if !saved
+        .data
+        .minecraft_roots()
+        .any(|entry| entry.id() == root && entry.path() == tree.root())
+        || !location
+            .directory()
+            .symlink_metadata()
+            .is_ok_and(|metadata| axlauncher_storage::is_real_directory(&metadata))
+    {
+        return Err(JavaCatalogError::InstanceChanged);
+    }
+    let changed = javas::update(data.path(DataPath::Root), |saved| {
+        require_registered(saved, path.as_deref())?;
+        let changed = path.as_deref() != saved.minecraft_preference(root, folder);
+        saved.set_minecraft_preference(root, folder, path);
+        Ok::<_, JavaCatalogError>(changed)
+    })??;
+    if changed {
+        commits.publish(
+            Some(instance.id()),
             InstanceChange::JavaPreferenceChanged { automatic },
         );
     }

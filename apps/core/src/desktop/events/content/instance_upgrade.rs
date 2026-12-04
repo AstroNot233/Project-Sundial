@@ -15,7 +15,7 @@ use axlauncher_state::profile::{self, Game, ResourceKind, StagedProfile};
 
 use super::{
     ContentError, ContentInstance, DesktopContent, DirectoryHold, InstanceUpgradeMod,
-    OperationError, RemoteCoverage, listing::read_profile, round,
+    OperationError, RemoteCoverage, round,
 };
 
 impl DesktopContent {
@@ -26,7 +26,7 @@ impl DesktopContent {
         if !instance.belongs_to(&self.data) {
             return Err(ContentError::InstanceChanged);
         }
-        read_profile(instance)
+        instance.workspace_profile()
     }
 
     /// Holds source files against launcher mutations and game launches.
@@ -37,7 +37,7 @@ impl DesktopContent {
         if !instance.belongs_to(&self.data) {
             return Err(OperationError::InstanceChanged);
         }
-        let directory = instance.directory();
+        let directory = instance.game_directory();
         let operation = self.tasks.admit_operation(directory)?;
         self.tasks.quiesce_for_operation(directory)?;
         let write = self.tasks.hold_mutation(directory)?;
@@ -65,7 +65,10 @@ impl DesktopContent {
             );
         let mods = plan_upgrade_mods(
             &ContentIndex::new(&self.data),
-            entries,
+            entries
+                .into_iter()
+                .filter(|entry| entry.kind() == ResourceKind::Mod)
+                .collect(),
             target.as_ref(),
             game.is_vanilla(),
             catalog_incomplete,

@@ -98,6 +98,7 @@ fn fixture(
         .unwrap();
     let entry = ContentEntry::local(
         &format!("mods/custom-{name}-1.jar"),
+        axlauncher_domain::ResourceKind::Mod,
         3,
         Some(hash),
         true,

@@ -51,6 +51,7 @@ fn an_upgrade_uses_the_same_replacement_name_as_a_mod_switch() {
     latest.file_name = Some("example-2.jar".into());
     let entry = ContentEntry::local(
         "mods/custom-example-1-client.jar",
+        axlauncher_domain::ResourceKind::Mod,
         0,
         None,
         true,
@@ -170,6 +171,7 @@ fn incomplete_catalog_keeps_unidentified_mods_enabled() {
     let target = Target::new(vec!["fabric".into()], "1.21.1".into(), Channel::Release);
     let entry = ContentEntry::local(
         "mods/example.jar",
+        axlauncher_domain::ResourceKind::Mod,
         0,
         None,
         true,

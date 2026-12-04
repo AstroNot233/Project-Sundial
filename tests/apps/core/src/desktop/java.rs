@@ -62,7 +62,12 @@ fn a_registered_runtime_is_listed_and_used_for_automatic_selection() {
 
     let registered = add(&data, &path).unwrap();
     let catalog = list(&data).unwrap();
-    assert!(catalog.available().contains(&registered));
+    assert!(
+        catalog
+            .available()
+            .iter()
+            .any(|runtime| runtime.path() == registered.path())
+    );
     assert_eq!(catalog.paths().collect::<Vec<_>>(), [registered.path()]);
     assert_eq!(
         managed(&data)
@@ -77,7 +82,12 @@ fn a_registered_runtime_is_listed_and_used_for_automatic_selection() {
     );
     std::fs::remove_file(&path).unwrap();
     let catalog = list(&data).unwrap();
-    assert!(!catalog.available().contains(&registered));
+    assert!(
+        !catalog
+            .available()
+            .iter()
+            .any(|runtime| runtime.path() == registered.path())
+    );
     assert_eq!(catalog.paths().count(), 1);
     assert!(remove(&data, &lifecycle().events(), registered.path()).unwrap());
     assert_eq!(list(&data).unwrap().preferred().count(), 0);
@@ -144,7 +154,12 @@ fn discovery_chooses_after_merging_the_whole_batch_and_keeps_existing_preference
     assert!(remove(&data, &lifecycle().events(), earlier.path()).unwrap());
     let remaining = list(&data).unwrap();
     assert_eq!(remaining.preferred().next(), Some((42, latest.path())));
-    assert!(!remaining.available().contains(&earlier));
+    assert!(
+        !remaining
+            .available()
+            .iter()
+            .any(|runtime| runtime.path() == earlier.path())
+    );
 }
 
 #[test]

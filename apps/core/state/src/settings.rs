@@ -13,231 +13,30 @@
 //! changing the meaning of a field does, because the two builds would disagree
 //! about what the file means.
 
-use std::collections::BTreeMap;
-use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_domain::memory::MemoryAllocation;
 use axlauncher_storage::{Document, ManagedFile, write_atomic};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::document::{self, Schema};
+use crate::document::Schema;
 
 mod update;
 
-pub use update::{SettingsWrite, save_settings, update_settings};
+pub use super::settings_data::{
+    DownloadSource, LauncherLanguage, SettingsChange, SettingsData, SourcePreference, ThemeChoice,
+};
+
+pub use update::{SettingsWrite, save_settings, try_update_settings, update_settings};
+
+mod error;
+pub use super::minecraft_root::MinecraftRoot;
+pub use error::SettingsError;
 
 /// The only settings schema this build writes.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
-
-/// Which palette the user prefers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeChoice {
-    #[default]
-    Dark,
-    Light,
-}
-
-/// Where a download source prefers to fetch from.
-///
-/// `Auto` keeps unverified installation inputs on official sources.
-/// `OfficialOnly` disables mirrors, and `MirrorPreferred` trusts a configured
-/// mirror for the selected category.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SourcePreference {
-    #[default]
-    Auto,
-    OfficialOnly,
-    MirrorPreferred,
-}
-
-/// A class of downloads with a configurable source.
-#[derive(Debug, Clone, Copy)]
-pub enum DownloadSource {
-    MinecraftMetadata,
-    MinecraftFiles,
-    MavenCentral,
-}
-
-/// A single preference change that leaves other settings untouched.
-pub enum SettingsChange {
-    Theme(ThemeChoice),
-    DefaultGameLanguage(String),
-    DownloadSource(DownloadSource, SourcePreference),
-    FallenProxy(bool),
-    DownloadConcurrency(u32),
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SettingsData {
-    #[serde(default, deserialize_with = "document::read_preference")]
-    memory: MemoryAllocation,
-    #[serde(default)]
-    theme: ThemeChoice,
-    /// The language of the launcher interface.
-    #[serde(default)]
-    launcher_language: LauncherLanguagePreference,
-    /// The initial Minecraft language, with an empty value following the launcher.
-    #[serde(default)]
-    default_game_language: String,
-    /// How many files may be requested at once.
-    #[serde(default = "default_download_concurrency")]
-    pub max_concurrent_downloads: u32,
-    /// How many files may be written at once.
-    #[serde(default = "default_concurrency")]
-    pub max_concurrent_writes: u32,
-    /// The page the launcher opens on.
-    #[serde(default)]
-    pub default_page: String,
-    /// Whether the launcher may send usage data.
-    #[serde(default)]
-    pub telemetry: bool,
-    /// Where the game's metadata comes from.
-    #[serde(default)]
-    minecraft_metadata_source: SourcePreference,
-    /// Where the game's files come from.
-    #[serde(default)]
-    minecraft_file_source: SourcePreference,
-    /// Where artifacts and metadata from Maven Central come from.
-    #[serde(default)]
-    maven_central_source: SourcePreference,
-    /// Whether to forward Microsoft-account Minecraft services through Fallen-Proxy.
-    #[serde(default)]
-    use_fallen_proxy: bool,
-    /// Fields a newer build wrote; saving keeps them for that build.
-    #[serde(flatten, default)]
-    pub extra: BTreeMap<String, serde_json::Value>,
-}
-
-/// A language supported by the launcher interface.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LauncherLanguage {
-    #[default]
-    #[serde(rename = "en-US")]
-    English,
-    #[serde(rename = "zh-CN")]
-    SimplifiedChinese,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-enum LauncherLanguagePreference {
-    Known(LauncherLanguage),
-    // Keep an unsupported value on disk without using it for the interface.
-    Unknown(Value),
-}
-
-impl Default for LauncherLanguagePreference {
-    fn default() -> Self {
-        Self::Known(LauncherLanguage::default())
-    }
-}
-
-impl SettingsData {
-    pub fn launcher_language(&self) -> LauncherLanguage {
-        match self.launcher_language {
-            LauncherLanguagePreference::Known(language) => language,
-            LauncherLanguagePreference::Unknown(_) => LauncherLanguage::default(),
-        }
-    }
-
-    pub fn set_launcher_language(&mut self, language: LauncherLanguage) {
-        self.launcher_language = LauncherLanguagePreference::Known(language);
-    }
-
-    pub const fn memory(&self) -> MemoryAllocation {
-        self.memory
-    }
-
-    /// Applies the validated memory choice only if the snapshot still matches.
-    pub fn replace_memory_if_current(
-        &mut self,
-        expected: MemoryAllocation,
-        memory: MemoryAllocation,
-    ) -> bool {
-        if self.memory != expected {
-            return false;
-        }
-        self.memory = memory;
-        true
-    }
-
-    pub const fn theme(&self) -> ThemeChoice {
-        self.theme
-    }
-    pub fn default_game_language(&self) -> &str {
-        &self.default_game_language
-    }
-    pub const fn max_concurrent_downloads(&self) -> u32 {
-        self.max_concurrent_downloads
-    }
-    pub const fn download_source(&self, source: DownloadSource) -> SourcePreference {
-        match source {
-            DownloadSource::MinecraftMetadata => self.minecraft_metadata_source,
-            DownloadSource::MinecraftFiles => self.minecraft_file_source,
-            DownloadSource::MavenCentral => self.maven_central_source,
-        }
-    }
-
-    pub const fn use_fallen_proxy(&self) -> bool {
-        self.use_fallen_proxy
-    }
-
-    /// Applies a preference without replacing unrelated values in the snapshot.
-    pub fn apply_change(&mut self, change: SettingsChange) {
-        match change {
-            SettingsChange::Theme(theme) => self.theme = theme,
-            SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
-            SettingsChange::DownloadSource(source, preference) => {
-                self.set_download_source(source, preference);
-            }
-            SettingsChange::FallenProxy(enabled) => self.use_fallen_proxy = enabled,
-            SettingsChange::DownloadConcurrency(maximum) => self.max_concurrent_downloads = maximum,
-        }
-    }
-
-    fn set_download_source(&mut self, source: DownloadSource, preference: SourcePreference) {
-        match source {
-            DownloadSource::MinecraftMetadata => self.minecraft_metadata_source = preference,
-            DownloadSource::MinecraftFiles => self.minecraft_file_source = preference,
-            DownloadSource::MavenCentral => self.maven_central_source = preference,
-        }
-    }
-}
-
-const fn default_download_concurrency() -> u32 {
-    256
-}
-
-/// The file-writing width a fresh install starts with.
-fn default_concurrency() -> u32 {
-    10
-}
-
-impl Default for SettingsData {
-    fn default() -> Self {
-        Self {
-            memory: MemoryAllocation::default(),
-            theme: ThemeChoice::default(),
-            launcher_language: LauncherLanguagePreference::default(),
-            default_game_language: String::new(),
-            max_concurrent_downloads: default_download_concurrency(),
-            max_concurrent_writes: default_concurrency(),
-            default_page: "home".into(),
-            telemetry: false,
-            minecraft_metadata_source: SourcePreference::default(),
-            minecraft_file_source: SourcePreference::default(),
-            maven_central_source: SourcePreference::default(),
-            use_fallen_proxy: false,
-            extra: BTreeMap::new(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SettingsDocument {
@@ -262,61 +61,6 @@ pub enum SettingsOrigin {
 pub struct LoadedSettings {
     pub data: SettingsData,
     pub origin: SettingsOrigin,
-}
-
-#[derive(Debug)]
-pub enum SettingsError {
-    Read { path: PathBuf, source: io::Error },
-    Write { path: PathBuf, source: io::Error },
-    Quarantine { path: PathBuf, source: io::Error },
-    RefusedSchema { path: PathBuf, found: u32 },
-    RefusedUnreadable { path: PathBuf },
-    ChangedMemory,
-    Cancelled,
-}
-
-impl fmt::Display for SettingsError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Read { path, source } => {
-                write!(formatter, "cannot read {}: {source}", path.display())
-            }
-            Self::Write { path, source } => {
-                write!(formatter, "cannot write {}: {source}", path.display())
-            }
-            Self::Quarantine { path, source } => {
-                write!(formatter, "cannot move {} aside: {source}", path.display())
-            }
-            Self::RefusedSchema { path, found } => write!(
-                formatter,
-                "{} uses schema {found}; this build writes schema {SETTINGS_SCHEMA_VERSION}",
-                path.display()
-            ),
-            Self::RefusedUnreadable { path } => {
-                write!(
-                    formatter,
-                    "{} is unreadable; refusing to replace it",
-                    path.display()
-                )
-            }
-            Self::ChangedMemory => write!(
-                formatter,
-                "The global memory setting changed. Reopen the editor to continue."
-            ),
-            Self::Cancelled => write!(formatter, "The settings edit was cancelled."),
-        }
-    }
-}
-
-impl std::error::Error for SettingsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Read { source, .. }
-            | Self::Write { source, .. }
-            | Self::Quarantine { source, .. } => Some(source),
-            _ => None,
-        }
-    }
 }
 
 /// Reads the settings under `root`, creating the file with defaults when none
@@ -355,14 +99,31 @@ pub fn load_settings(root: &Path) -> Result<LoadedSettings, SettingsError> {
             },
         });
     }
-    let document = match serde_json::from_slice::<SettingsDocument>(&bytes) {
+    let document = match serde_json::from_slice::<RawSettings>(&bytes)
+        .and_then(|mut document| read_settings_data(&mut document.data))
+    {
         Ok(document) => document,
         Err(_) => return quarantine(path, ManagedFile::SettingsQuarantine.path(root)),
     };
     Ok(LoadedSettings {
-        data: document.data,
+        data: document,
         origin: SettingsOrigin::Stored,
     })
+}
+
+#[derive(Deserialize, Serialize)]
+struct RawSettings {
+    schema_version: u32,
+    data: Map<String, Value>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+fn read_settings_data(raw: &mut Map<String, Value>) -> serde_json::Result<SettingsData> {
+    if let Some(previous) = raw.remove("max_concurrent_downloads") {
+        raw.entry("download_connections").or_insert(previous);
+    }
+    serde_json::from_value(Value::Object(raw.clone()))
 }
 
 fn quarantine(path: PathBuf, invalid: PathBuf) -> Result<LoadedSettings, SettingsError> {
@@ -377,66 +138,6 @@ fn quarantine(path: PathBuf, invalid: PathBuf) -> Result<LoadedSettings, Setting
         data,
         origin: SettingsOrigin::Quarantined { path: invalid },
     })
-}
-
-/// A memory edit preserves the latest unrelated settings and envelope fields.
-pub fn set_memory_if_current(
-    root: &Path,
-    expected: MemoryAllocation,
-    memory: MemoryAllocation,
-    begin_commit: impl FnOnce() -> bool,
-) -> Result<SettingsData, SettingsError> {
-    let _guard = lock_settings(root)?;
-    let path = Document::Settings.path(root);
-    let (mut data, mut document) = editable_settings(&path)?;
-    if !data.replace_memory_if_current(expected, memory) {
-        return Err(SettingsError::ChangedMemory);
-    }
-    document["data"]["memory"] = serde_json::to_value(memory).expect("memory serializes");
-    if !begin_commit() {
-        return Err(SettingsError::Cancelled);
-    }
-    write_document(&path, &document)?;
-    Ok(data)
-}
-
-fn editable_settings(path: &Path) -> Result<(SettingsData, Value), SettingsError> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let data = SettingsData::default();
-            let document = SettingsDocument {
-                schema_version: SETTINGS_SCHEMA_VERSION,
-                data: data.clone(),
-            };
-            return Ok((
-                data,
-                serde_json::to_value(document).expect("settings serialize"),
-            ));
-        }
-        Err(source) => {
-            return Err(SettingsError::Read {
-                path: path.to_owned(),
-                source,
-            });
-        }
-    };
-    let unreadable = || SettingsError::RefusedUnreadable {
-        path: path.to_owned(),
-    };
-    let schema: Schema = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    if schema.schema_version != SETTINGS_SCHEMA_VERSION {
-        return Err(SettingsError::RefusedSchema {
-            path: path.to_owned(),
-            found: schema.schema_version,
-        });
-    }
-    let parsed: SettingsDocument = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    let document: Value = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
-    if !document.get("data").is_some_and(Value::is_object) {
-        return Err(unreadable());
-    }
-    Ok((parsed.data, document))
 }
 
 fn write_settings(path: &Path, data: &SettingsData) -> Result<(), SettingsError> {

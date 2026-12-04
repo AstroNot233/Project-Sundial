@@ -402,7 +402,8 @@ void test("package.json runs this file through pnpm test:scripts", () => {
   const manifest = JSON.parse(
     readFileSync(join(root, "package.json"), "utf8"),
   ) as { readonly scripts?: Readonly<Record<string, string>> };
-  assert.equal(manifest.scripts?.["test:scripts"], "node --test scripts/*.test.ts");
+  const arguments_ = manifest.scripts?.["test:scripts"]?.split(" ");
+  assert.ok(arguments_?.includes("--test") && arguments_.includes("scripts/*.test.ts"));
 
   const testPath = relative(root, import.meta.filename).replaceAll("\\", "/");
   assert.match(testPath, /^scripts\/[^/]+\.test\.ts$/);

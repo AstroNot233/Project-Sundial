@@ -3,12 +3,10 @@
 
 //! Minecraft version catalog loading and picker labels.
 
-use axlauncher_core::desktop::catalog;
+use axlauncher_core::desktop::launching::{self, MinecraftCatalog, MinecraftVersionKind};
 use axlauncher_core::desktop::settings::LauncherLanguage;
-use axlauncher_core::install::vanilla::MinecraftCatalog;
-use axlauncher_core::mc_version::{JavaVersionKind, classify_java};
 use axlauncher_ui::{
-    App, AppContext, AsyncWindowContext, Context, SearchableVec, SharedString, WeakEntity, Window,
+    App, AsyncWindowContext, Context, SearchableVec, SharedString, WeakEntity, Window,
 };
 
 use crate::i18n::{language, text};
@@ -25,10 +23,13 @@ impl ProfileCreation {
             return;
         }
         self.minecraft_status = CatalogStatus::Loading;
-        let options = self.options.clone();
-        let task = cx.background_spawn(async move { catalog::minecraft_versions(options) });
+        let reply = launching::minecraft_versions(&self.events, self.options.clone());
         cx.spawn_in(window, async move |view, cx| {
-            Self::complete_minecraft_request(view, cx, task.await);
+            Self::complete_minecraft_request(
+                view,
+                cx,
+                reply.await.map_err(|error| error.to_string()),
+            );
         })
         .detach();
         cx.notify();
@@ -84,8 +85,8 @@ impl ProfileCreation {
 fn choices(catalog: &MinecraftCatalog, language: LauncherLanguage) -> SearchableVec<Choice> {
     let choices: Vec<Choice> = catalog
         .entries()
-        .map(|(id, manifest_type)| {
-            let category = text(language, category_key(id, manifest_type));
+        .map(|(id, kind)| {
+            let category = text(language, category_key(kind));
             Choice::new(id.to_owned(), format!("{id} · {category}"))
         })
         .collect();
@@ -100,17 +101,17 @@ fn initial_value(catalog: &MinecraftCatalog, entered: &str) -> SharedString {
         .into()
 }
 
-fn category_key(id: &str, manifest_type: &str) -> &'static str {
-    match classify_java(id, Some(manifest_type)).map(|version| version.kind()) {
-        Some(JavaVersionKind::Release) => "instances.create.minecraft.type.release",
-        Some(JavaVersionKind::Snapshot) => "instances.create.minecraft.type.snapshot",
-        Some(JavaVersionKind::PreRelease) => "instances.create.minecraft.type.pre-release",
-        Some(JavaVersionKind::ReleaseCandidate) => {
+fn category_key(kind: MinecraftVersionKind) -> &'static str {
+    match kind {
+        MinecraftVersionKind::Release => "instances.create.minecraft.type.release",
+        MinecraftVersionKind::Snapshot => "instances.create.minecraft.type.snapshot",
+        MinecraftVersionKind::PreRelease => "instances.create.minecraft.type.pre-release",
+        MinecraftVersionKind::ReleaseCandidate => {
             "instances.create.minecraft.type.release-candidate"
         }
-        Some(JavaVersionKind::OldBeta) => "instances.create.minecraft.type.old_beta",
-        Some(JavaVersionKind::OldAlpha) => "instances.create.minecraft.type.old_alpha",
-        None => "instances.create.minecraft.type.other",
+        MinecraftVersionKind::OldBeta => "instances.create.minecraft.type.old_beta",
+        MinecraftVersionKind::OldAlpha => "instances.create.minecraft.type.old_alpha",
+        MinecraftVersionKind::Other => "instances.create.minecraft.type.other",
     }
 }
 

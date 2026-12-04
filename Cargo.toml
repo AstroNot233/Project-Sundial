@@ -10,8 +10,6 @@ members = [
   "apps/core/content/instance_content",
   "apps/core/content/mod_metadata",
   "apps/core/domain",
-  "apps/core/install",
-  "apps/core/launch",
   "apps/core/lib",
   "apps/core/lib/accounts",
   "apps/core/lib/download_engine",
@@ -19,8 +17,11 @@ members = [
   "apps/core/lib/instance_settings",
   "apps/core/lib/java_discovery",
   "apps/core/lib/modrinth",
-  "apps/core/loader",
-  "apps/core/mc_version",
+  "apps/core/minecraft/install",
+  "apps/core/minecraft/instances",
+  "apps/core/minecraft/launch",
+  "apps/core/minecraft/loader",
+  "apps/core/minecraft/mc_version",
   "apps/core/network",
   "apps/core/observability",
   "apps/core/spi",
@@ -38,6 +39,8 @@ members = [
   "platforms/linux",
   "platforms/macos",
   "platforms/windows",
+  "shared/scheduler",
+  "shared/scheduler-backend",
   "tests",
   "tools/mmc-convert",
 ]
@@ -103,6 +106,7 @@ quick-xml = "0.42.0"
 dunce = "1.0.5"
 objc2-foundation = { version = "0.3.2", default-features = false }
 open = "5.4.5"
+same-file = "1.0.6"
 tempfile = "3.27.0"
 trash = "5.4.0"
 
@@ -135,17 +139,20 @@ axlauncher_download_spi = { path = "apps/core/spi/download" }
 axlauncher_event = { path = "apps/event" }
 axlauncher_frontend = { path = "apps/frontend" }
 axlauncher_host = { path = "host/entry" }
-axlauncher_install = { path = "apps/core/install" }
+axlauncher_install = { path = "apps/core/minecraft/install" }
 axlauncher_install_runtime = { path = "apps/core/lib/installation" }
 axlauncher_instance_content = { path = "apps/core/content/instance_content" }
-axlauncher_launch = { path = "apps/core/launch" }
-axlauncher_loader = { path = "apps/core/loader" }
-axlauncher_mc_version = { path = "apps/core/mc_version" }
+axlauncher_launch = { path = "apps/core/minecraft/launch" }
+axlauncher_loader = { path = "apps/core/minecraft/loader" }
+axlauncher_mc_version = { path = "apps/core/minecraft/mc_version" }
+axlauncher_minecraft_instances = { path = "apps/core/minecraft/instances" }
 axlauncher_mod_metadata = { path = "apps/core/content/mod_metadata" }
 axlauncher_modpack = { path = "apps/plugins/modpack" }
 axlauncher_network = { path = "apps/core/network" }
 axlauncher_network_spi = { path = "apps/core/spi/network" }
 axlauncher_observability = { path = "apps/core/observability" }
+axlauncher_scheduler = { path = "shared/scheduler" }
+axlauncher_scheduler_backend = { path = "shared/scheduler-backend" }
 axlauncher_spi = { path = "apps/core/spi" }
 axlauncher_state = { path = "apps/core/state" }
 axlauncher_storage = { path = "apps/core/storage" }
