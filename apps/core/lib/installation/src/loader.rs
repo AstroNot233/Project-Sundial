@@ -358,10 +358,17 @@ pub(crate) fn processor_java(
     let required = version
         .java_version
         .as_ref()
-        .map(|java| java.major)
-        .unwrap_or(8);
+        .map_or_else(legacy_default_processor_java, |java| java.major);
     java.executable_for(required, axlauncher_spi::JavaMode::Console)
         .ok_or(LoaderInstallError::Java { required })
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Default missing manifest javaVersion to Java 8 for pre-1.17 loader manifests",
+    remove_when = "Pre-1.17 loader manifests omitting javaVersion are dropped"
+)]
+const fn legacy_default_processor_java() -> u32 {
+    8
 }
 
 #[cfg(test)]

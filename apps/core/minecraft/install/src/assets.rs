@@ -31,11 +31,20 @@ const ASSET_OBJECT_BASE: &str = "https://resources.download.minecraft.net";
 /// `assets/virtual/<index id>`, and `map_to_resources` (1.5 and older) wants it
 /// under `resources/`. Both flags are part of the document, so the decision is
 /// read rather than guessed from a version number.
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct AssetIndexDocument {
     objects: BTreeMap<String, AssetObject>,
+    #[compat(
+        reason = "Minecraft 1.6 to 1.7.2 asset indexes set virtual=true to materialize a flat tree under assets/virtual",
+        remove_when = "Minecraft versions prior to 1.7.3 are dropped"
+    )]
     #[serde(default, rename = "virtual")]
     pub virtual_map: bool,
+    #[compat(
+        reason = "Pre-1.6 asset indexes set map_to_resources=true to materialize a flat tree under resources/",
+        remove_when = "Minecraft versions prior to 1.6 are dropped"
+    )]
     #[serde(default)]
     pub map_to_resources: bool,
 }
@@ -45,6 +54,10 @@ impl AssetIndexDocument {
     ///
     /// Read from the raw key names, because both are spelled with underscores
     /// in the document and would otherwise need aliases on every field.
+    #[axlauncher_attributes::compat(
+        reason = "Minecraft 1.7.2 and older read assets by plain relative path from a reconstructed flat directory",
+        remove_when = "Minecraft versions prior to 1.7.3 are dropped"
+    )]
     pub fn flat_root(
         &self,
         game_root: &GameDir,
@@ -72,8 +85,17 @@ impl AssetIndexDocument {
     /// The document encoded in `bytes`, as Mojang publishes it.
     pub fn parse(bytes: &[u8]) -> Result<Self, serde_json::Error> {
         let index: Self = serde_json::from_slice(bytes)?;
-        if (index.virtual_map || index.map_to_resources)
-            && let Some(name) = index
+        index.validate_flat_paths()?;
+        Ok(index)
+    }
+
+    #[axlauncher_attributes::compat(
+        reason = "Pre-1.7.3 flat asset indexes materialize logical asset keys as filesystem paths",
+        remove_when = "Minecraft versions prior to 1.7.3 are dropped"
+    )]
+    fn validate_flat_paths(&self) -> Result<(), serde_json::Error> {
+        if (self.virtual_map || self.map_to_resources)
+            && let Some(name) = self
                 .objects
                 .keys()
                 .find(|name| name.contains(['\\', ':']) || relative_file_path(name).is_none())
@@ -82,7 +104,7 @@ impl AssetIndexDocument {
                 "invalid flat asset path {name:?}"
             )));
         }
-        Ok(index)
+        Ok(())
     }
 
     /// Each asset name and the object it maps to.
@@ -123,12 +145,7 @@ pub(crate) fn missing_library_files(
                 let relative = relative_file_path(&artifact.path)?;
                 Some((root.join(relative), artifact))
             });
-            let classifier = classifier_download(library, target).and_then(|artifact| {
-                let relative = relative_file_path(&artifact.path)?;
-                let archive =
-                    game_root.native_classifier_archive(relative, artifact.sha1.as_deref());
-                Some((archive, artifact))
-            });
+            let classifier = legacy_classifier_archive(game_root, library, target);
             regular.into_iter().chain(classifier)
         })
         .filter_map(|(path, artifact)| {
@@ -158,6 +175,29 @@ fn missing_artifact(path: &Path, artifact: &Artifact) -> bool {
     if needs_download(path, artifact.size) {
         return true;
     }
+    fails_alternative_sha1(path, artifact)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.19 manifests declare native archives through library.natives and downloads.classifiers",
+    remove_when = "Minecraft versions prior to 1.19 and loaders using legacy natives maps are dropped"
+)]
+fn legacy_classifier_archive(
+    game_root: &GameDir,
+    library: &Library,
+    target: &Target,
+) -> Option<(PathBuf, Artifact)> {
+    let artifact = classifier_download(library, target)?;
+    let relative = relative_file_path(&artifact.path)?;
+    let archive = game_root.native_classifier_archive(relative, artifact.sha1.as_deref());
+    Some((archive, artifact))
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Forge v1 inline installers supply multiple candidate SHA-1 checksums instead of a single artifact digest",
+    remove_when = "Forge v1 inline installer support (pre-1.12.2 build 2851) is dropped"
+)]
+fn fails_alternative_sha1(path: &Path, artifact: &Artifact) -> bool {
     if artifact.sha1_alternatives.is_empty() {
         return false;
     }
@@ -269,6 +309,10 @@ fn needs_download(path: &Path, expected_size: Option<u64>) -> bool {
 }
 
 /// Destinations that still need a copy of an object from the asset store.
+#[axlauncher_attributes::compat(
+    reason = "Minecraft 1.7.2 and older require hashed objects copied into a flat virtual or resources tree",
+    remove_when = "Minecraft versions prior to 1.7.3 are dropped"
+)]
 pub fn missing_flat_copies<'index>(
     game_root: &GameDir,
     game_directory: &Path,

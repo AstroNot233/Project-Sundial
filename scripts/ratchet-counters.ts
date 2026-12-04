@@ -24,6 +24,8 @@ const LOCKFILES = new Set(["Cargo.lock", "pnpm-lock.yaml"]);
 export const DESLOP_FILE = ".deslop-please.allow";
 
 export const TEST_ATTRIBUTE = "#\\[(?:tokio::|gpui::)?test\\b";
+export const COMPAT_ATTRIBUTE =
+  "#\\s*\\[\\s*(?:(?:::\\s*)?axlauncher_attributes\\s*::\\s*)?compat\\s*\\(";
 export const ALLOW_EXPECT = "#\\s*!?\\[[^\\]]*\\b(?:allow|expect)\\s*\\(";
 export const EXPECT_ATTRIBUTE = "#\\s*!?\\[[^\\]]*\\bexpect\\s*\\(";
 export const IGNORE_ATTRIBUTE = "#\\[ignore";

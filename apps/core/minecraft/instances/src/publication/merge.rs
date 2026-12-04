@@ -48,6 +48,10 @@ fn merge_object(parent: &mut Map<String, Value>, child: Map<String, Value>) {
     }
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.13 vanilla and loader manifests declare game CLI options as a flat minecraftArguments string",
+    remove_when = "Minecraft versions prior to 1.13 (17w43a) are dropped"
+)]
 fn flat_arguments(documents: [&Map<String, Value>; 2]) -> Option<String> {
     let arguments =
         documents.map(|document| document.get("minecraftArguments").and_then(Value::as_str));
@@ -58,6 +62,10 @@ fn flat_arguments(documents: [&Map<String, Value>; 2]) -> Option<String> {
     }
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.13 vanilla and loader manifests declare game CLI options as a flat minecraftArguments string",
+    remove_when = "Minecraft versions prior to 1.13 (17w43a) are dropped"
+)]
 fn merge_flat_arguments(base: &str, loader: &str) -> String {
     let mut seen = HashSet::new();
     let mut combined = String::new();
@@ -73,6 +81,10 @@ fn merge_flat_arguments(base: &str, loader: &str) -> String {
     combined
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.13 vanilla and loader manifests declare game CLI options as a flat minecraftArguments string",
+    remove_when = "Minecraft versions prior to 1.13 (17w43a) are dropped"
+)]
 fn legacy_arguments(input: &str) -> impl Iterator<Item = String> + '_ {
     let mut tokens = input.split_whitespace().peekable();
     std::iter::from_fn(move || {
@@ -87,6 +99,10 @@ fn legacy_arguments(input: &str) -> impl Iterator<Item = String> + '_ {
     })
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.13 vanilla manifests declare LWJGL 2 libraries that conflict when a loader profile upgrades the game to LWJGL 3",
+    remove_when = "Minecraft versions prior to 1.13 (LWJGL 2 manifests) are dropped"
+)]
 fn remove_old_lwjgl(document: &mut Map<String, Value>) {
     let Some(libraries) = document.get_mut("libraries").and_then(Value::as_array_mut) else {
         return;
@@ -99,6 +115,10 @@ fn remove_old_lwjgl(document: &mut Map<String, Value>) {
     }
 }
 
+#[axlauncher_attributes::compat(
+    reason = "Pre-1.13 LWJGL 2 artifacts use group org.lwjgl.lwjgl whereas LWJGL 3 uses org.lwjgl",
+    remove_when = "Minecraft versions prior to 1.13 (LWJGL 2 manifests) are dropped"
+)]
 fn lwjgl_major(library: &Value) -> Option<&str> {
     let mut parts = library.get("name")?.as_str()?.split(':');
     let group = parts.next()?;

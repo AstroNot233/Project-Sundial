@@ -13,6 +13,10 @@ use crate::library;
 const NOT_FOUND: u16 = 404;
 const FORGE: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
 const NEOFORGE: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
+#[axlauncher_attributes::compat(
+    reason = "NeoForge 1.20.1 published installers under net.neoforged:forge before moving to net.neoforged:neoforge in 1.20.2",
+    remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+)]
 const NEOFORGE_1201: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
 
 #[derive(Deserialize)]
@@ -114,10 +118,15 @@ fn parse_sha1(
         .collect())
 }
 
+#[axlauncher_attributes::compat_scope]
 fn repository(artifact: MavenArtifact) -> (&'static str, &'static str, &'static str) {
     match artifact {
         MavenArtifact::Forge => (FORGE, "net.minecraftforge", "forge"),
         MavenArtifact::NeoForge => (NEOFORGE, "net.neoforged", "neoforge"),
+        #[compat(
+            reason = "NeoForge 1.20.1 published installers under net.neoforged:forge before moving to net.neoforged:neoforge in 1.20.2",
+            remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+        )]
         MavenArtifact::NeoForge1201 => (NEOFORGE_1201, "net.neoforged", "forge"),
     }
 }

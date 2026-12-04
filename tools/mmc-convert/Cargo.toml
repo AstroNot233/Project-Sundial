@@ -19,6 +19,7 @@ name = "axlauncher-mmc-convert"
 path = "src/main.rs"
 
 [dependencies]
+axlauncher_attributes.workspace = true
 axlauncher_download_engine.workspace = true
 axlauncher_install.workspace = true
 axlauncher_install_runtime.workspace = true

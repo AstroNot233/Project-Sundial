@@ -5,10 +5,15 @@ mod neoforge;
 mod order;
 
 /// The Maven artifact that publishes a classified loader line.
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MavenArtifact {
     Forge,
     NeoForge,
+    #[compat(
+        reason = "NeoForge 1.20.1 published as net.neoforged:forge before moving to net.neoforged:neoforge in 1.20.2",
+        remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+    )]
     NeoForge1201,
 }
 
@@ -132,9 +137,14 @@ impl<'game> MavenTarget<'game> {
     }
 }
 
+#[axlauncher_attributes::compat_scope]
 struct BuildDetails<'version> {
     version: &'version str,
     stable: Option<bool>,
+    #[compat(
+        reason = "NeoForge 1.20.1 uses 1.20.1-47.1.x Maven coordinates while modpacks also reference bare 47.1.x builds",
+        remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+    )]
     alias: Option<&'version str>,
 }
 
@@ -185,10 +195,15 @@ impl MavenBuilds {
 }
 
 /// One selectable build and the Maven version that actually publishes it.
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug)]
 pub struct MavenBuild {
     coordinate: String,
     offer: LoaderVersion,
+    #[compat(
+        reason = "NeoForge 1.20.1 uses 1.20.1-47.1.x Maven coordinates while modpacks also reference bare 47.1.x builds",
+        remove_when = "Minecraft 1.20.1 NeoForge support is dropped"
+    )]
     alias: Option<String>,
 }
 

@@ -42,8 +42,13 @@ const JAVA_BIN: &str = if cfg!(windows) { "java.exe" } else { "java" };
 ///
 /// The mapping is Mojang's, not a guess: a version that asks for 17 is shipped
 /// `java-runtime-gamma`, and one that asks for 25 is `java-runtime-epsilon`.
+#[axlauncher_attributes::compat_scope]
 pub fn component_for(major: u32) -> Option<&'static str> {
     match major {
+        #[compat(
+            reason = "Map Java 8 to Mojang legacy jre-legacy runtime component for pre-1.17 Minecraft",
+            remove_when = "Minecraft versions requiring Java 8 are dropped"
+        )]
         8 => Some("jre-legacy"),
         16 => Some("java-runtime-alpha"),
         17 => Some("java-runtime-gamma"),

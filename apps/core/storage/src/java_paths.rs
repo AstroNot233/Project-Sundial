@@ -143,17 +143,26 @@ fn registry_homes() -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
+#[axlauncher_attributes::compat(
+    reason = "Probe pre-Java-9 JavaSoft Windows registry keys for Java 8 installations",
+    remove_when = "Java 8 discovery on Windows is no longer supported"
+)]
+const LEGACY_JAVASOFT_KEYS: &[(&str, &str)] = &[
+    (r"JavaSoft\Java Development Kit", "JavaHome"),
+    (r"JavaSoft\Java Runtime Environment", "JavaHome"),
+];
+
+#[cfg(windows)]
 fn registry_vendor_homes(software: &windows_registry::Key) -> Vec<PathBuf> {
     const REGISTRY_KEYS: &[(&str, &str)] = &[
         (r"JavaSoft\JDK", "JavaHome"),
         (r"JavaSoft\JRE", "JavaHome"),
-        (r"JavaSoft\Java Development Kit", "JavaHome"),
-        (r"JavaSoft\Java Runtime Environment", "JavaHome"),
         (r"Azul Systems\Zulu", "InstallationPath"),
         (r"BellSoft\Liberica", "InstallationPath"),
     ];
     REGISTRY_KEYS
         .iter()
+        .chain(LEGACY_JAVASOFT_KEYS)
         .filter_map(|(key, value)| Some((software.open(key).ok()?, value)))
         .flat_map(|(branch, value)| registry_installations(&branch, value))
         .collect()

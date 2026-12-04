@@ -17,6 +17,7 @@ import { cargoLintInheritanceExceptions, workspaceLintAllows } from "./ratchet-l
 import { duplicateCrates } from "./ratchet-lockfile.ts";
 import {
   ALLOW_EXPECT,
+  COMPAT_ATTRIBUTE,
   DESLOP_FILE,
   EXPECT_ATTRIBUTE,
   EXPECT_CALL,
@@ -51,7 +52,7 @@ import { typeScriptMetric } from "./ratchet-typescript.ts";
 import type { Direction, MetricValue } from "./ratchet-types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const COUNTER_VERSION = 14;
+export const COUNTER_VERSION = 15;
 
 export interface MetricDefinition {
   readonly name: string;
@@ -93,6 +94,12 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
     "ceiling",
     "Raw `#[expect]` attributes; the repository currently allows none.",
     scanMetric(allRust, EXPECT_ATTRIBUTE, false),
+  ),
+  metric(
+    "compat_branches",
+    "ceiling",
+    "Code-only `#[compat(...)]` compatibility branch markers in production Rust.",
+    productMetric(COMPAT_ATTRIBUTE),
   ),
   metric(
     "unsafe_code_tokens",

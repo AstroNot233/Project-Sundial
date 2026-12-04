@@ -7,10 +7,9 @@ use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use axlauncher_domain::{is_visible_instance_name, memory::MaximumHeap};
-use axlauncher_storage::{Document, write_atomic};
+use axlauncher_storage::Document;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::document::Schema;
 
@@ -24,6 +23,7 @@ mod resources;
 mod staged;
 mod update;
 mod upgrade;
+mod write;
 pub use content_files::{
     BackupOutcome, ContentFileError, ContentFileStamp, ContentFiles, ContentRemoval,
     ContentReplacement, ContentStage, RemovedContent, ReplacedContent, content_file_location,
@@ -44,6 +44,8 @@ pub use update::{
     ProfileUpdateError, rename_if_current, rename_with_folder_if_current, set_memory_if_current,
 };
 pub use upgrade::InstanceUpgradeSnapshot;
+pub use write::save;
+use write::write_marker;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -294,103 +296,6 @@ impl std::error::Error for ProfileWriteError {
             Self::Write { source, .. } => Some(source),
             Self::Invalid { .. } | Self::RefusedSchema { .. } | Self::RefusedMarker { .. } => None,
         }
-    }
-}
-
-/// Writes `profile` as the marker of `directory`.
-///
-/// A marker this build does not own is refused rather than replaced: another
-/// schema's document belongs to that build, and an unreadable file may be the
-/// only copy of something a user hand-edited. Keys this build does not know
-/// survive a rewrite, because a field added by a newer build within the same
-/// schema would otherwise be destroyed by saving over it. The retired
-/// top-level `content` key is removed on write.
-pub fn save(directory: &Path, profile: &Profile) -> Result<(), ProfileWriteError> {
-    validate(profile).map_err(|reason| ProfileWriteError::Invalid { reason })?;
-
-    let path = Document::Profile.path(directory);
-    let existing = match fs::symlink_metadata(&path) {
-        Ok(metadata) => {
-            if !metadata.is_file() || is_link(&metadata) {
-                return Err(ProfileWriteError::RefusedMarker {
-                    path,
-                    reason: "the profile marker must be a regular file".into(),
-                });
-            }
-            let bytes = fs::read(&path).map_err(|source| ProfileWriteError::Write {
-                path: path.clone(),
-                source,
-            })?;
-            let schema: Schema = serde_json::from_slice(&bytes).map_err(|error| {
-                ProfileWriteError::RefusedMarker {
-                    path: path.clone(),
-                    reason: format!("it does not parse: {error}"),
-                }
-            })?;
-            if schema.schema_version != SCHEMA_VERSION {
-                return Err(ProfileWriteError::RefusedSchema {
-                    path,
-                    found: schema.schema_version,
-                });
-            }
-            serde_json::from_slice::<serde_json::Value>(&bytes).ok()
-        }
-        Err(source) if source.kind() == io::ErrorKind::NotFound => None,
-        Err(source) => {
-            return Err(ProfileWriteError::Write { path, source });
-        }
-    };
-
-    let mut document = serde_json::to_value(profile).map_err(|error| ProfileWriteError::Write {
-        path: path.clone(),
-        source: io::Error::other(error),
-    })?;
-    if let Some(previous) = existing {
-        merge_profile_fields(previous, &mut document);
-    }
-    // The merge can add entries that this build's rules reject, and a marker
-    // that reads back as invalid would make the instance vanish from discovery.
-    // The merged document is therefore held to the same rules as the caller's.
-    // It is validated through the typed profile; the bytes written are the
-    // merged document, so keys this build does not model are not dropped.
-    let merged: Profile =
-        serde_json::from_value(document.clone()).map_err(|error| ProfileWriteError::Invalid {
-            reason: error.to_string(),
-        })?;
-    validate(&merged).map_err(|reason| ProfileWriteError::Invalid { reason })?;
-    write_marker(path, document)
-}
-
-fn write_marker(path: PathBuf, mut document: Value) -> Result<(), ProfileWriteError> {
-    if let Some(fields) = document.as_object_mut() {
-        fields.remove("content");
-    }
-    let bytes = serde_json::to_vec_pretty(&document).map_err(|error| ProfileWriteError::Write {
-        path: path.clone(),
-        source: io::Error::other(error),
-    })?;
-    write_atomic(&path, &bytes).map_err(|source| ProfileWriteError::Write { path, source })
-}
-
-fn merge_profile_fields(mut previous: Value, document: &mut Value) {
-    // Clearing the override restores inheritance.
-    if let Some(fields) = previous.as_object_mut() {
-        fields.remove("memory");
-    }
-    merge_unknown(previous, document);
-}
-
-/// Preserves unknown object fields while replacing arrays and scalars whole.
-fn merge_unknown(previous: Value, written: &mut Value) {
-    let (Value::Object(previous), Value::Object(written)) = (previous, written) else {
-        return;
-    };
-    for (key, previous_value) in previous {
-        if let Some(written_value) = written.get_mut(&key) {
-            merge_unknown(previous_value, written_value);
-            continue;
-        }
-        written.insert(key, previous_value);
     }
 }
 

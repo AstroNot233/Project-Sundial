@@ -12,6 +12,7 @@ license.workspace = true
 ignored = ["axlauncher_download_engine"]
 
 [dependencies]
+axlauncher_attributes = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_install = { workspace = true }
 axlauncher_launch = { workspace = true }

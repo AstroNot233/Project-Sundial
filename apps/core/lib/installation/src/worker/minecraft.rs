@@ -240,7 +240,15 @@ impl Install<'_> {
 }
 
 fn merge_native_inputs(vanilla: Version, mut loader: Version) -> Version {
-    // A loader can publish an empty object, which leaves the vanilla keys in the final JSON.
+    clear_empty_loader_sections(&mut loader);
+    chain::merge(vanilla, loader)
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Ignore empty logging and downloads objects emitted by third-party loader profiles",
+    remove_when = "Supported loader profiles omit unused logging and downloads fields instead of emitting empty objects"
+)]
+fn clear_empty_loader_sections(loader: &mut Version) {
     if loader
         .logging
         .as_ref()
@@ -255,7 +263,6 @@ fn merge_native_inputs(vanilla: Version, mut loader: Version) -> Version {
     {
         loader.downloads = None;
     }
-    chain::merge(vanilla, loader)
 }
 
 #[cfg(test)]

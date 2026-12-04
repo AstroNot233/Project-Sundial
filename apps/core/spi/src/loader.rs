@@ -106,11 +106,16 @@ pub struct LoaderProfile {
 }
 
 /// The profile or installer selected for a loader installation.
+#[axlauncher_attributes::compat_scope]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoaderResolution {
     Profile(LoaderProfile),
     Installer {
         primary: LoaderInstaller,
+        #[compat(
+            reason = "Carry fallback Forge Maven installer coordinate with trailing Minecraft version suffix",
+            remove_when = "Historical 4-component Forge builds with trailing game suffixes are dropped"
+        )]
         alternate: Option<LoaderInstaller>,
     },
 }
