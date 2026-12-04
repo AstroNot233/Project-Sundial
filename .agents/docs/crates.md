@@ -86,6 +86,8 @@ shared host and global quotas. The asset queue keeps more jobs ready so retries
 can wait without occupying a request slot. Objects up to 64 KiB with a known
 length and one SHA-1 use the shared buffer budget, verify before staging, and
 promote atomically. Larger objects stream through the same whole-file path.
+Modpack payloads and other transfers alternate new connection admissions when
+both are ready. Either queue may use the full shared limit on its own.
 Ranged transfers start with one range covering the entire file. The threshold
 is 32 KiB for HTTP/1.1 and 4 MiB for HTTP/2 or automatic protocol selection.
 Only standalone jobs probe for an unknown size. When files compete for

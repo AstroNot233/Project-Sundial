@@ -9,6 +9,7 @@ use axlauncher_download_spi::{DownloadFailure, ExtraDigest, FileDownloader};
 use axlauncher_network_spi::Network;
 
 mod blocking;
+mod connections;
 mod engine;
 mod ranges;
 mod resources;

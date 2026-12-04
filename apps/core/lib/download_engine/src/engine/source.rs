@@ -23,7 +23,7 @@ pub(super) struct SourceResources<'a> {
     policy: &'a DownloadPolicy,
     resources: &'a TransferResources,
     hosts: &'a Quotas<String>,
-    http1_connections: &'a WeightedConnections,
+    http1_connections: &'a [WeightedConnections; 2],
 }
 
 impl<'a> SourceResources<'a> {
@@ -31,7 +31,7 @@ impl<'a> SourceResources<'a> {
         policy: &'a DownloadPolicy,
         resources: &'a TransferResources,
         hosts: &'a Quotas<String>,
-        http1_connections: &'a WeightedConnections,
+        http1_connections: &'a [WeightedConnections; 2],
     ) -> Self {
         Self {
             policy,
@@ -42,6 +42,7 @@ impl<'a> SourceResources<'a> {
     }
 }
 use crate::DownloadJob;
+use crate::connections::Lane;
 use crate::ranges::{FileTransfer, TransferMode};
 use crate::retry::{Attempts, Delay, WaitBudget, cooldown_jitter};
 use crate::stage::Stage;
@@ -135,14 +136,14 @@ impl<'a> Source<'a> {
             .min(network.download_connection_limit(host));
         let host = engine.hosts.for_key(host.clone(), limit);
         let asset = job.mode == DownloadMode::MinecraftAsset;
+        let lane = Lane::for_mode(job.mode);
         let protocol = if asset {
             DownloadProtocol::Automatic
         } else {
             engine.policy.protocol
         };
         let share = (protocol == DownloadProtocol::Http1).then(|| {
-            engine
-                .http1_connections
+            engine.http1_connections[lane as usize]
                 .register(job.size, engine.policy.connections_per_file.get())
         });
         let transfer = Transfer {
@@ -155,6 +156,7 @@ impl<'a> Source<'a> {
             host: &host,
             share: share.as_ref(),
             asset,
+            lane,
         };
         written.store(self.written, Ordering::Relaxed);
         if check.is_none()

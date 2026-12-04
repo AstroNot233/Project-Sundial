@@ -21,6 +21,7 @@ pub enum DownloadMode {
     Standalone,
     Batch,
     MinecraftAsset,
+    ModpackFile,
 }
 
 #[derive(Debug, Clone, Copy)]

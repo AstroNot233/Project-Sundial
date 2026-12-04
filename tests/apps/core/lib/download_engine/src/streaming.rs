@@ -15,8 +15,8 @@ use bytes::Bytes;
 use futures::executor::block_on;
 use futures::{FutureExt, poll};
 
+use crate::connections::{Connections, Lane};
 use crate::ranges::MIN_RANGE_BYTES;
-use crate::resources::Quota;
 use crate::{DownloadEngine, DownloadJob, DownloadPolicy, test_tempfile};
 
 const MIB: u64 = 1024 * 1024;
@@ -439,15 +439,15 @@ fn source_fallback_and_hash_reuse_preserve_a_verified_existing_file() {
 #[test]
 fn a_connection_increase_admits_waiters_before_the_first_releases() {
     block_on(async {
-        let quota = Quota::new(NonZeroUsize::MIN);
-        let first = quota.acquire().await;
-        let mut second = quota.acquire().boxed();
+        let quota = Connections::new(NonZeroUsize::MIN);
+        let first = quota.acquire(Lane::Regular).await;
+        let mut second = quota.acquire(Lane::Modpack).boxed();
         assert!(poll!(&mut second).is_pending());
         quota.set_limit(NonZeroUsize::new(2).unwrap());
         let second = second.await;
-        assert_eq!(quota.active(), 2);
+        assert_eq!(quota.usage(), (2, 2));
         drop((first, second));
-        assert_eq!(quota.active(), 0);
+        assert_eq!(quota.usage(), (0, 2));
     });
 }
 

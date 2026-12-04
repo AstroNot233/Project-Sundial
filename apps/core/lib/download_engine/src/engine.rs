@@ -33,7 +33,7 @@ pub struct DownloadEngine {
     resources: TransferResources,
     hosts: Quotas<String>,
     destinations: Quotas<PathBuf>,
-    http1_connections: WeightedConnections,
+    http1_connections: [WeightedConnections; 2],
 }
 
 impl Default for DownloadEngine {
@@ -53,10 +53,9 @@ impl DownloadEngine {
             ),
             hosts: Quotas::default(),
             destinations: Quotas::default(),
-            http1_connections: WeightedConnections::new(
-                policy.connections.get(),
-                policy.min_split.get(),
-            ),
+            http1_connections: std::array::from_fn(|_| {
+                WeightedConnections::new(policy.connections.get(), policy.min_split.get())
+            }),
             policy,
         }
     }
@@ -70,7 +69,9 @@ impl DownloadEngine {
     /// Changes global connection admission immediately for queued jobs.
     pub fn set_connection_limit(&self, limit: NonZeroUsize) {
         self.resources.set_connection_limit(limit);
-        self.http1_connections.set_limit(limit.get());
+        for lane in &self.http1_connections {
+            lane.set_limit(limit.get());
+        }
     }
 
     /// `None` removes the shared bandwidth cap immediately.
@@ -80,9 +81,10 @@ impl DownloadEngine {
 
     /// Takes a snapshot of active connections and received bytes.
     pub fn stats(&self) -> TransferStats {
+        let (active_connections, connection_limit) = self.resources.connection_usage();
         TransferStats {
-            active_connections: self.resources.active_connections(),
-            connection_limit: self.resources.connection_limit(),
+            active_connections,
+            connection_limit,
             connections_per_file: self.policy.connections_per_file.get(),
             protocol: self.policy.protocol,
             bytes_received: self.resources.bytes_received(),

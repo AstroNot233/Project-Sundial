@@ -16,6 +16,7 @@ use axlauncher_network_spi::{
 use bytes::Bytes;
 use url::Origin;
 
+use crate::connections::{ConnectionLease, Connections, Lane};
 use crate::resources::{BUFFER_BYTES, Bandwidth, Lease, Quota};
 use crate::retry::{Attempts, Cooldowns, origin_throttle};
 use crate::stage::Stage;
@@ -27,7 +28,7 @@ pub(crate) use segment::{CopyResult, SegmentActivity};
 pub(crate) use small_asset::SmallAsset;
 
 pub(crate) struct TransferResources {
-    connections: Quota,
+    connections: Connections,
     asset_requests: Quota,
     buffers: Quota,
     bandwidth: Bandwidth,
@@ -43,7 +44,7 @@ impl TransferResources {
     ) -> Self {
         let slots = (buffer_bytes.get() / BUFFER_BYTES).max(1);
         Self {
-            connections: Quota::new(connections),
+            connections: Connections::new(connections),
             asset_requests: Quota::new(
                 NonZeroUsize::new(DEFAULT_CONCURRENCY).unwrap_or(NonZeroUsize::MIN),
             ),
@@ -54,11 +55,8 @@ impl TransferResources {
         }
     }
 
-    pub(crate) fn active_connections(&self) -> usize {
-        self.connections.active()
-    }
-    pub(crate) fn connection_limit(&self) -> usize {
-        self.connections.limit()
+    pub(crate) fn connection_usage(&self) -> (usize, usize) {
+        self.connections.usage()
     }
     pub(crate) fn set_connection_limit(&self, limit: NonZeroUsize) {
         self.connections.set_limit(limit);
@@ -84,6 +82,7 @@ pub(crate) struct Transfer<'a, Net> {
     pub(crate) host: &'a Quota,
     pub(crate) share: Option<&'a FileShare<'a>>,
     pub(crate) asset: bool,
+    pub(crate) lane: Lane,
 }
 
 #[derive(Debug)]
@@ -166,7 +165,7 @@ pub(crate) struct Connection<'a, Body> {
     pub(crate) response: DownloadResponse<Body>,
     // Closes the response body before admitting another request.
     _host: Lease,
-    _global: Lease,
+    _global: ConnectionLease<'a>,
     _asset: Option<Lease>,
     _share: Option<ShareLease<'a>>,
 }
@@ -220,7 +219,7 @@ impl<Net: Network> Transfer<'_, Net> {
         } else {
             None
         };
-        let global = self.resources.connections.acquire().await;
+        let global = self.resources.connections.acquire(self.lane).await;
         self.check_cooldown()?;
         if recovery && !self.attempts.dispatch_recovery() {
             return Err(TransferError::RecoveryExhausted);

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_launch::{SystemJava, Target, Version, chain};
-use axlauncher_spi::{LoaderKind, LoaderRequest, ModLoader};
+use axlauncher_spi::{LoaderKind, LoaderProfile, LoaderRequest, LoaderResolution, ModLoader};
 use axlauncher_storage::{
     GameDir, ManagedFile, VersionPath, processor_marker::ProcessorMarker, write_atomic,
 };
@@ -71,13 +71,10 @@ impl Install<'_> {
     ) -> Result<Version, String> {
         self.relay
             .progress(axlauncher_install::prepare::Progress::Version);
-        let base = target.game_version();
-        let (mut version, document) = vanilla::fetch_version(&self.network, base).await?;
+        let ((mut version, document), profile) =
+            self.staged_inputs(placement.tree, target, java).await?;
         write_input(ManagedFile::MinecraftVanillaInput.path(stage), &document)?;
-        if let Some((kind, build)) = target.loader() {
-            let profile = self
-                .minecraft_loader(placement.tree, kind, base, build, java, false)
-                .await?;
+        if let Some(profile) = profile {
             let document = loader::axolotl_document(&profile).map_err(|error| error.to_string())?;
             let installed: Version =
                 serde_json::from_slice(&document).map_err(|error| error.to_string())?;
@@ -92,6 +89,34 @@ impl Install<'_> {
         version.jar = Some(name.to_owned());
         self.prepare_version(placement, &version).await?;
         Ok(version)
+    }
+
+    async fn staged_inputs(
+        &self,
+        tree: &GameDir,
+        target: &InstallTarget,
+        java: &SystemJava,
+    ) -> Result<((Version, Vec<u8>), Option<LoaderProfile>), String> {
+        let vanilla = vanilla::fetch_version(&self.network, target.game_version());
+        let Some((kind, build)) = target.loader() else {
+            return Ok((vanilla.await?, None));
+        };
+        let provider = axlauncher_loader::provider(self.network.clone(), kind)
+            .map_err(|error| error.to_string())?;
+        let request = loader_request(target.game_version(), build);
+        let resolve = async {
+            provider
+                .resolve(request.clone())
+                .await
+                .map_err(|error| error.to_string())
+        };
+        let (vanilla, resolution) = tokio::try_join!(vanilla, resolve)?;
+        self.relay
+            .progress(axlauncher_install::prepare::Progress::Loader);
+        let profile = self
+            .loader_profile(tree, &provider, request, resolution, java)
+            .await?;
+        Ok((vanilla, Some(profile)))
     }
 
     async fn prepare_version(
@@ -120,14 +145,12 @@ impl Install<'_> {
         base: &str,
         build: Option<&str>,
         java: &SystemJava,
-        cached: bool,
-    ) -> Result<axlauncher_spi::LoaderProfile, String> {
+    ) -> Result<LoaderProfile, String> {
         self.relay
             .progress(axlauncher_install::prepare::Progress::Loader);
         let provider = axlauncher_loader::provider(self.network.clone(), kind)
             .map_err(|error| error.to_string())?;
-        if cached
-            && let Some(build) = build
+        if let Some(build) = build
             && let Ok(Some(profile)) = axlauncher_install::processors::InstallerCache::new(tree)
                 .load(
                     base,
@@ -137,18 +160,27 @@ impl Install<'_> {
         {
             return Ok(profile);
         }
-        let request = LoaderRequest {
-            game_version: base.to_owned(),
-            loader_version: build.map(str::to_owned),
-        };
+        let request = loader_request(base, build);
         let resolution = provider
             .resolve(request.clone())
             .await
             .map_err(|error| error.to_string())?;
+        self.loader_profile(tree, &provider, request, resolution, java)
+            .await
+    }
+
+    async fn loader_profile(
+        &self,
+        tree: &GameDir,
+        provider: &impl ModLoader,
+        request: LoaderRequest,
+        resolution: LoaderResolution,
+        java: &SystemJava,
+    ) -> Result<LoaderProfile, String> {
         let operation = loader::InstallRequest {
             network: &self.network,
             downloader: &self.relay,
-            loader: &provider,
+            loader: provider,
             java,
             game_root: tree,
             request,
@@ -278,7 +310,7 @@ impl Install<'_> {
             && matches!(kind, LoaderKind::Forge | LoaderKind::NeoForge)
         {
             let profile = self
-                .minecraft_loader(tree, kind, target.game_version(), build, java, true)
+                .minecraft_loader(tree, kind, target.game_version(), build, java)
                 .await?;
             let bytes = loader::axolotl_document(&profile).map_err(|error| error.to_string())?;
             let installer: Version =
@@ -290,6 +322,13 @@ impl Install<'_> {
         }
         self.prepare_version(placement, &version).await?;
         Ok(version)
+    }
+}
+
+fn loader_request(base: &str, build: Option<&str>) -> LoaderRequest {
+    LoaderRequest {
+        game_version: base.to_owned(),
+        loader_version: build.map(str::to_owned),
     }
 }
 

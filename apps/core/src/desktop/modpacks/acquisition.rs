@@ -385,7 +385,7 @@ async fn download(
         sha1: file.sha1(),
         sha1_alternatives: &[],
         size: file.size_hint(),
-        mode: axlauncher_download_spi::DownloadMode::Batch,
+        mode: axlauncher_download_spi::DownloadMode::ModpackFile,
     };
     downloader
         .download(job, file.extra_digest())
