@@ -16,7 +16,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Launcher accounts, Minecraft accounts and system credentials | `accounts` owns the device-user hierarchy, Microsoft and Yggdrasil authentication, and session refresh. `storage` owns the device-user digest and platform credential store. | Use `core::desktop::accounts::DesktopAccounts`. The worker receives the data directory, derives its own device-user scope, and returns only that scope's launcher summaries and selected launcher's Minecraft accounts, without credential references. |
 | Settings, instance manifests and local resources | `state` owns settings, `.axlprofile` creation and discovery, install status, runtime selections and local resource listing. State owns the file rules for enabling, disabling, removing and replacing individual mods under a storage writer lock. State checks Axolotl profile identity and the Minecraft instances crate checks native instance identity. | Use the injected `SettingsClient` from `core::desktop::settings` for asynchronous settings commands, including workspace and Minecraft root registration. The scheduler finalizer validates root changes against the current State document inside its writer lock. Desktop callers use `core::desktop::instances` for creation, staged publication and removal, `core::desktop::instance_settings` for heap and name edits, and `core::desktop::java` for per-instance Java preferences. Core sequences the owning State writes and observes successful commits. Use `profile::discover` for instance discovery and `profile::scan_resources` or `profile::scan_kind` for local entries with modification times when available. Use `profile::toggle_state` for suffix-derived state and the corresponding path. Use `profile::mark_installed` or `profile::mark_failed` for install outcomes. Standalone tools can use State directly. `StateStore` serves the separate ID-based `InstanceRecord` API. |
 | File downloads | `download_engine` schedules connections and ranges, manages shared bandwidth and buffers, tries alternate sources and verifies files before promotion. | Inject `download_spi::FileDownloader`. The desktop client uses the shared download worker through the [download task control plane](downloads.md); the standalone converter explicitly injects `download_engine::Direct`. |
-| Installation files and asset indexes | `install` plans missing files, exposes the game catalog and local readiness, and prepares the pinned third-party authentication agent. `install_runtime` performs game-file preparation, loader placement and managed Java provisioning. It acquires loader installers through the injected `FileDownloader`. | Desktop callers use `desktop::installation`; the standalone converter injects its `Network` and `FileDownloader` directly into `install_runtime` under the storage lock. `auth_agent::prepare` remains on the host. |
+| Installation files and asset indexes | `install` plans missing files, exposes the game catalog and local readiness, and prepares the pinned third-party authentication agent. `install_runtime` performs game-file preparation, loader placement and managed Java provisioning. It acquires loader installers and Java objects through the injected `FileDownloader`. | Desktop callers use `desktop::installation`; the standalone converter injects its `Network` and `FileDownloader` directly into `install_runtime` under the storage lock. `auth_agent::prepare` remains on the host. |
 | Embedded service libraries and processes | `worker` owns native loading, process and request lifetimes, and the local wire protocol. `storage` owns the scratch layout. | Host shells embed the worker artifacts and dispatch worker mode before GPUI. Desktop clients share the same process manager and never link to the implementations. |
 | Public Modrinth API | `content_catalog::modrinth` owns the fixed public routes and typed response decoding. The shared operations and value types live in `spi::modrinth`. | Use `core::desktop::modrinth::DesktopModrinth` for anonymous catalog lookups and public metadata. The embedded adapter forwards validated operations to the catalog, which returns download redirect locations and uses bounded metadata transport. |
 | CurseForge catalog | `content_catalog::curseforge` owns the fixed API routes, query validation and batch policy. `network::auth` sends bounded authenticated requests. | Use `core::desktop::curseforge::DesktopCurseForge` for project and file metadata. The desktop adapter supplies the modpack planner's `ModpackCatalog` port through the same public lookup methods. |
@@ -259,7 +259,7 @@ platform-specific process-tree containment; a policy test checks each exact
 file and function. Account workers remain live for in-flight work,
 a pending profile selection, or sessions that have no recoverable credential
 in the system store. Otherwise the last request closes the child and releases
-its scratch files. Download batches hold one worker across file requests.
+its scratch files. Download batches hold one worker across file requests and queue files at a bounded width. The engine admits connections and applies shared bandwidth limits.
 Java discovery stays live only while a request is pending, without a lease. The
 settings process retains no data or lease after its last request.
 Modrinth requests use a process slot scoped to the active data, cache and
@@ -439,6 +439,9 @@ covers. Committed state reaches the view through its exact-scope subscription;
 a request-private result reaches its caller only after the reserved settling
 event. Reaching past that path for event-covered state is a boundary violation.
 
+The Downloads panel subscribes to `EventScope::Downloads` and rereads the
+revisioned task snapshot. It samples transfer counters while visible and active.
+
 Repeating progress and snapshot notifications use a latest-value mailbox.
 The dispatch post-hook replaces the newest sample instead of growing a queue,
 so a slow panel redraws once with the newest state and never delays dispatch.
@@ -461,9 +464,6 @@ durable account, instance, install, launch or worker state:
   prompt, not committed account state; `AccountCommitted` records the worker
   commit, and `AccountRequestSettled` plus `AccountSessionApplied` carry the
   view's durable facts.
-- The download diagnostics rate sample has no desktop event because no other
-  scope consumes it. Transfer statistics remain in the view that owns the
-  request.
 - Initial settings, path, account and profile discovery loads at startup or an
   explicit reload are boundary reads. They establish the snapshot before the
   scoped subscription generation, so they are not refresh triggers for

@@ -6,35 +6,14 @@
 Use this guide when code downloads files, shows download progress, or changes
 download limits. `download_engine` executes every launcher file transfer in the
 download worker. Core's `desktop::downloads::DownloadCenter` is the in-memory
-read model of user-visible tasks. The Downloads page only reads it and sends
-cancel requests. Engine protocol behavior is in
+read model of user-visible tasks. The Downloads page reads its snapshots and sends typed user requests. Engine protocol behavior is in
 [crate ownership](crates.md#download-protocol-behavior).
-
-## Implementation status
-
-The rules below are the target contract. A rule marked Planned is not yet
-enforced, and existing code may still violate it. Do not rely on a Planned
-rule, and do not add new code that violates any rule.
-
-| Rules | Delivered with | State |
-| --- | --- | --- |
-| 1 (task-scoped downloaders), 5, 8, 9, 14, 15 | Downloads page and diagnostic tasks | Planned |
-| 3, 4, 6, 7, 12 | Installation tasks | Planned |
-| 1 (content and catalog flows) | Content and catalog tasks | Planned |
-| 1 (no exported worker downloader) | Modpack task | Planned |
-| 10 | Live transfer bytes | Planned |
-| 2 (Java runtime objects), 11 | Java runtimes through the engine | Planned |
-| 13 | Download limits | Planned |
-
-Each implementing change marks its rules In effect and corrects any detail
-that the implementation settled differently. Remove this table once every
-rule is in effect.
 
 ## Rules
 
 1. Get a launcher file downloader only from a task stage:
    `StageHandle::downloader` or `pack_downloader`. Core does not export the
-   worker `Downloads` or its route. The crate-private untracked constructor
+   worker `Downloads` or its route. The desktop-private untracked constructor
    serves only authlib-injector preparation, and a policy test pins its caller.
 2. Metadata requests use `Network` and appear as a stage. Never register them
    as files. Every file byte reaches the shared engine, including Java runtime
@@ -59,9 +38,8 @@ rule is in effect.
    and content terminals reserve. The page rereads `snapshot()`, samples byte
    counters while a task runs, and never starts follow-up work from a
    notification.
-9. Counters never shrink except for the current attempt's bytes. Expected
-   totals come from `expect`. In-flight bytes are capped at the expected size,
-   replaced on completion and removed when the file fails. Labels and reasons
+9. Counters never shrink except for the current attempt's bytes. Declared totals come from `set_expected`. In-flight bytes are capped at the expected size,
+   settled by the final successful sample and removed if the file fails. Labels and reasons
    in snapshots are display text. Keep URLs out of events and logs.
 10. Change the host and worker sides of a wire frame in one commit.
     `drain_transfer` must accept every per-request frame the worker can send.
@@ -88,7 +66,7 @@ rule is in effect.
    matches both exhaustively, so labels and icons fail to compile until added.
 2. Begin the task where the user action is accepted, before spawning work, so
    the page can cancel it at once.
-3. Download only through `stage.downloader(..)`. Call `expect` when the total
+3. Download only through `stage.downloader(..)`. Call `set_expected` when the total
    is known, and select on `stages.cancellation().cancelled()`.
 4. Map the flow's result to `TaskOwner::finish` in one place.
 5. Test the stage sequence, cancellation before and after commit, and owner
