@@ -66,9 +66,9 @@ impl<'a> Request<'a> {
         self
     }
 
-    pub fn with_api_key(mut self, key: &'a ApiKey) -> Self {
+    /// A separate assignment lets static analysis track the URL independently.
+    pub fn set_api_key(&mut self, key: &'a ApiKey) {
         self.api_key = Some(key);
-        self
     }
 
     pub fn api_key(&self) -> Option<&'a ApiKey> {

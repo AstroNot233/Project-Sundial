@@ -26,6 +26,7 @@ axlauncher_modpack = { workspace = true }
 axlauncher_network = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 axlauncher_observability = { workspace = true }
+axlauncher_scheduler_backend = { workspace = true }
 axlauncher_spi = { workspace = true }
 axlauncher_state = { workspace = true }
 axlauncher_storage = { workspace = true }

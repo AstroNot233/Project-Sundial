@@ -4,9 +4,9 @@
 //! Desktop application services and their wiring ports.
 
 use std::future::Future;
+use std::num::NonZeroU16;
 
 pub mod accounts;
-pub mod configuration;
 pub mod content_catalog;
 pub use content_catalog::desktop_service as curseforge;
 pub mod events;
@@ -19,8 +19,10 @@ pub mod modpacks;
 pub use content_catalog::images as project_images;
 pub mod settings;
 
-pub use events::bootstrap;
 pub use events::content;
+pub use settings::bootstrap;
+
+const EVENT_SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 
 pub mod downloads {
     use axlauncher_download_spi::PackOrigins;

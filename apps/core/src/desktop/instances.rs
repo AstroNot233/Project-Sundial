@@ -4,7 +4,7 @@
 //! Desktop profile mutations and session selection observations.
 
 use std::hash::{BuildHasher, RandomState};
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU64};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
@@ -76,12 +76,11 @@ fn folder_key(folder: &Path) -> u64 {
         .hash_one(folder.file_name())
 }
 
-/// A durable mutation in one profile root, ordered by its session revision.
+/// A durable mutation in one profile root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstanceCommit {
     data_root: RootScope,
     instance: Option<Uuid>,
-    revision: u64,
     change: InstanceChange,
 }
 
@@ -92,10 +91,6 @@ impl InstanceCommit {
 
     pub const fn instance(self) -> Option<Uuid> {
         self.instance
-    }
-
-    pub const fn revision(self) -> u64 {
-        self.revision
     }
 
     pub const fn change(self) -> InstanceChange {
@@ -136,13 +131,13 @@ impl InstanceSessionApplied {
 impl EventPayload for InstanceCommitted {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 impl EventPayload for InstanceSessionApplied {
     const CATEGORY: EventCategory = EventCategory::Instance;
     const PHASE: LifecyclePhase = LifecyclePhase::Observed;
-    const SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 /// Binds desktop instance writes to an immutable directory snapshot.
@@ -157,7 +152,7 @@ pub struct DesktopInstances {
 impl DesktopInstances {
     pub fn new(data: DataDir, events: &DesktopEvents) -> Self {
         Self {
-            root: events.root_events(data.path(DataPath::Profiles)),
+            root: events.profile_events(data.path(DataPath::Profiles)),
             data_root: events.root_events(data.path(DataPath::Root)).scope(),
             data,
             events: events.clone(),
@@ -168,8 +163,9 @@ impl DesktopInstances {
         self.root.scope().event_scope()
     }
 
-    pub fn revision(&self) -> u64 {
-        self.root.instance_revision()
+    /// The committed watermark used to fence an explicit session selection.
+    pub fn state_version(&self) -> Option<NonZeroU64> {
+        self.root.state_version()
     }
 
     pub fn data_root(&self) -> RootScope {
@@ -390,21 +386,24 @@ impl InstanceCommits<'_> {
         let commit = InstanceCommit {
             data_root: self.instances.data_root,
             instance,
-            revision: self.instances.root.next_instance_revision(),
             change,
         };
         let committed = InstanceCommitted {
             commit,
             selection: Mutex::new(slots.selection),
         };
-        let event = slots.commit.envelope(EventOrigin::User, committed, None);
+        let version = self.instances.root.advance_state_version();
+        let event = slots
+            .commit
+            .envelope(EventOrigin::User, committed, None)
+            .with_state_version(version);
         self.instances
             .events
             .metrics()
             .counter(metric::INSTANCE_COMMITS)
             .inc();
         tracing::info!(
-            instance_revision = commit.revision,
+            state_version = version.get(),
             instance_change = change_kind(change),
             "instance committed"
         );

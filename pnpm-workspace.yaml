@@ -10,3 +10,7 @@ packages:
 # usually caught and yanked within days, so a short cooldown blocks the window
 # where a fresh malicious version would install.
 minimumReleaseAge: 10080
+
+minimumReleaseAgeExclude:
+  # First release that fixes GHSA-ghv9-86vm-4v8m on the 7.x line.
+  - cross-spawn@7.1.0

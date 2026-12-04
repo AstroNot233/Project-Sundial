@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_scheduler_backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Backend admission lanes and the command finalization pipeline"
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axlauncher_event = { workspace = true }
+axlauncher_scheduler = { workspace = true }
+futures = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+axlauncher_event = { workspace = true }
+axlauncher_scheduler = { workspace = true }
+tokio = { workspace = true, features = ["macros", "test-util"] }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

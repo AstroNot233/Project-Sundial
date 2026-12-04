@@ -55,7 +55,7 @@ pub fn route_module(target: &str) -> &'static str {
         | "axlauncher_host"
         | "axlauncher_mmc_convert" => "app",
         "axlauncher_ui" | "axlauncher_frontend" | "axlauncher_content_render" => "ui",
-        "axlauncher_event" => "event",
+        "axlauncher_event" | "axlauncher_scheduler" | "axlauncher_scheduler_backend" => "event",
         "axlauncher_state" | "axlauncher_storage" | "axlauncher_storage_layout" => "storage",
         "axlauncher_accounts" => "accounts",
         "axlauncher_download_engine" | "axlauncher_download_spi" => "downloads",

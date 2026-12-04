@@ -3,6 +3,8 @@
 
 //! Projects committed changes and session selections into the active instance view.
 
+use std::num::NonZeroU64;
+
 use axlauncher_core::desktop::instances::{
     InstanceChange, InstanceCommit, InstanceCommitted, InstanceCreation, InstanceFolderMove,
     InstanceSelectionSlot, InstanceSessionApplied,
@@ -13,7 +15,12 @@ use axlauncher_ui::Context;
 use super::RootView;
 use crate::event_subscriptions::PanelSubscriptions;
 
-type Projection = (EventScope, InstanceCommit, Option<InstanceSelectionSlot>);
+type Projection = (
+    EventScope,
+    NonZeroU64,
+    InstanceCommit,
+    Option<InstanceSelectionSlot>,
+);
 
 pub(super) struct InstanceSubscriptions {
     pub(super) scope: EventScope,
@@ -34,8 +41,8 @@ impl RootView {
         {
             return;
         }
-        self.instances.last_commit = 0;
-        self.instances.selected_after = service.revision();
+        self.instances.last_commit = None;
+        self.instances.selected_after = service.state_version();
         let events = self.events.clone();
         let mut subscriptions = PanelSubscriptions::new(service.scope());
         subscriptions.subscribe_mapped(
@@ -59,16 +66,16 @@ impl RootView {
 
     fn instance_committed(
         &mut self,
-        (scope, commit, selection): Projection,
+        (scope, version, commit, selection): Projection,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(service) = self.desktop_instances() else {
             return;
         };
-        if scope != service.scope() || commit.revision() <= self.instances.last_commit {
+        if scope != service.scope() || Some(version) <= self.instances.last_commit {
             return;
         }
-        self.instances.last_commit = commit.revision();
+        self.instances.last_commit = Some(version);
         match commit.change() {
             InstanceChange::JavaPreferenceChanged { .. } | InstanceChange::JavaCatalogChanged => {
                 self.project_java_commit(commit, service.data_root());
@@ -135,7 +142,7 @@ impl RootView {
             self.activity
                 .success(format!("Installed {}", entry.profile.instance.name));
         }
-        if commit.revision() > self.instances.selected_after
+        if self.instances.last_commit > self.instances.selected_after
             && let Some(entry) = entry
         {
             let directory = entry.directory.clone();
@@ -188,6 +195,7 @@ impl RootView {
 fn project(event: &EventEnvelope<InstanceCommitted>) -> Option<Projection> {
     Some((
         event.metadata().scope,
+        event.metadata().state_version?,
         event.payload().commit(),
         event.payload().take_selection_slot(),
     ))

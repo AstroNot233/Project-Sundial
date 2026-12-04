@@ -5,6 +5,7 @@ use axlauncher_network_spi::auth::{Body, Request, Response, TransportError};
 use axlauncher_spi::credentials::CredentialError;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 use super::*;
 
@@ -69,7 +70,8 @@ async fn cancelling_launch_metadata_returns_no_identity() {
     )
     .unwrap();
     let launcher = accounts.service.snapshot().await.unwrap().launcher();
-    let sign_in = yggdrasil::sign_in(&SignInProvider, ROOT, "example", "test-password")
+    let password = Uuid::new_v4().simple().to_string();
+    let sign_in = yggdrasil::sign_in(&SignInProvider, ROOT, "example", &password)
         .await
         .unwrap();
     let yggdrasil::SignIn::Complete(account) = sign_in else {
@@ -108,7 +110,8 @@ async fn committed_sign_in_relays_only_ids_from_a_credential_bearing_session() {
     )
     .unwrap();
     let launcher = accounts.service.snapshot().await.unwrap().launcher();
-    let sign_in = yggdrasil::sign_in(&SignInProvider, ROOT, "example", "test-password")
+    let password = Uuid::new_v4().simple().to_string();
+    let sign_in = yggdrasil::sign_in(&SignInProvider, ROOT, "example", &password)
         .await
         .unwrap();
     let yggdrasil::SignIn::Complete(account) = sign_in else {

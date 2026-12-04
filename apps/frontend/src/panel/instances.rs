@@ -4,6 +4,7 @@
 //! Profile discovery, selection and desktop actions.
 
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -61,8 +62,8 @@ pub(super) struct InstancesState {
     deleting: HashSet<PathBuf>,
     renaming: HashSet<PathBuf>,
     subscriptions: Option<changes::InstanceSubscriptions>,
-    selected_after: u64,
-    last_commit: u64,
+    selected_after: Option<NonZeroU64>,
+    last_commit: Option<NonZeroU64>,
 }
 
 impl InstancesState {
@@ -78,8 +79,8 @@ impl InstancesState {
             deleting: HashSet::new(),
             renaming: HashSet::new(),
             subscriptions: None,
-            selected_after: 0,
-            last_commit: 0,
+            selected_after: None,
+            last_commit: None,
         }
     }
 
@@ -206,7 +207,7 @@ impl RootView {
         if !self.instances.select(&directory) {
             return;
         }
-        self.instances.selected_after = service.revision();
+        self.instances.selected_after = service.state_version();
         if let Some(event) = event {
             event.applied();
         }
