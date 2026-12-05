@@ -131,7 +131,7 @@ native ID cannot claim an already-bound installation namespace.
 ## Enforcement
 
 `cargo nextest run --locked -p axlauncher_policy_tests` checks production Rust
-under `apps/`, `frontend/`, the platform shells in `host/`, `shared/`, and
+under `backend/`, `frontend/`, the platform shells in `host/`, `shared/`, and
 `tools/`, including target-gated code and build
 scripts. It rejects directory discovery outside storage and hard-coded local
 paths in common construction and filesystem calls. The crate-boundary test

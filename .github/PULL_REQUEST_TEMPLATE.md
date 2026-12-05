@@ -15,7 +15,7 @@ SPDX-License-Identifier: GPL-3.0-only
 
 <!--
 Key changes by module, not a restatement of the diff. The modules are the
-crates under apps/core, frontend/*, shared/scheduler* and host/*.
+crates under backend/core, frontend/*, shared/scheduler* and host/*.
 -->
 
 ## Testing

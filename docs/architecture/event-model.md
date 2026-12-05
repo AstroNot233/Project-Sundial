@@ -310,7 +310,7 @@ failure terminal when the operation has been admitted.
 | EventBus | `axlauncher_event` | Keep zero workspace dependencies and its priority, stop, dedupe and reservation primitives. |
 | Frontend | `frontend/app` | Replace direct service handles and calls with core facade commands/queries and scoped subscriptions. It may depend on `axlauncher_scheduler` only for its isolated frontend-role instance; never obtain backend handlers, pipeline or instance. |
 
-The existing event substrate in `apps/event` already provides typed envelopes,
+The existing event substrate in `backend/event` already provides typed envelopes,
 priority callbacks, `StopPropagation`, bounded deduplication, reservations and
 draining. The scheduler, pipeline finalizer and module-handler migration are
 the remaining architecture work; this document does not claim they are already

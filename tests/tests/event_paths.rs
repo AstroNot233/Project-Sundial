@@ -23,23 +23,24 @@ const ACCOUNTS: &str = include_str!("../../frontend/app/src/panel/accounts.rs");
 const ACCOUNTS_STATE: &str = include_str!("../../frontend/app/src/panel/accounts/view_state.rs");
 const JAVA: &str = include_str!("../../frontend/app/src/panel/java.rs");
 const INSTANCE_CHANGES: &str = include_str!("../../frontend/app/src/panel/instances/changes.rs");
-const WORKER_MANIFEST: &str = include_str!("../../apps/core/lib/Cargo.toml");
-const WORKER_LIFECYCLE: &str = include_str!("../../apps/core/lib/src/client/lifecycle.rs");
-const EVENT_MANIFEST: &str = include_str!("../../apps/event/Cargo.toml");
-const EVENT_LIB: &str = include_str!("../../apps/event/src/lib.rs");
+const WORKER_MANIFEST: &str = include_str!("../../backend/workers/host/Cargo.toml");
+const WORKER_LIFECYCLE: &str = include_str!("../../backend/workers/host/src/client/lifecycle.rs");
+const EVENT_MANIFEST: &str = include_str!("../../backend/event/Cargo.toml");
+const EVENT_LIB: &str = include_str!("../../backend/event/src/lib.rs");
 const FRONTEND_LIB: &str = include_str!("../../frontend/app/src/lib.rs");
 const CRATE_GUIDE: &str = include_str!("../../.agents/docs/crates.md");
-const EVENT_README: &str = include_str!("../../apps/event/README.md");
-const CONTENT_TASKS: &str = include_str!("../../apps/core/src/desktop/events/content/tasks.rs");
-const CONTENT_OBSERVE: &str = include_str!("../../apps/core/src/desktop/events/content/observe.rs");
+const EVENT_README: &str = include_str!("../../backend/event/README.md");
+const CONTENT_TASKS: &str = include_str!("../../backend/core/src/desktop/events/content/tasks.rs");
+const CONTENT_OBSERVE: &str =
+    include_str!("../../backend/core/src/desktop/events/content/observe.rs");
 const CONTENT_OPERATIONS: &str =
-    include_str!("../../apps/core/src/desktop/events/content/operations.rs");
-const DESKTOP_LIFECYCLE: &str = include_str!("../../apps/core/src/desktop/events/lifecycle.rs");
+    include_str!("../../backend/core/src/desktop/events/content/operations.rs");
+const DESKTOP_LIFECYCLE: &str = include_str!("../../backend/core/src/desktop/events/lifecycle.rs");
 const CONTENT_DEBUG: &str = include_str!("../../frontend/app/src/panel/instances/content_index.rs");
 const CONTENT_ACTIONS: &str =
     include_str!("../../frontend/app/src/panel/instances/content_index/actions.rs");
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
-const HOST_BOOTSTRAP: &str = include_str!("../../apps/core/src/host_bootstrap.rs");
+const HOST_BOOTSTRAP: &str = include_str!("../../backend/core/src/host_bootstrap.rs");
 
 #[test]
 fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane() {
@@ -116,7 +117,7 @@ fn worker_lifecycle_has_no_desktop_event_dependency() {
 
 #[test]
 fn workers_cannot_publish_desktop_events() {
-    let workers = repository_root().join("apps/core/lib");
+    let workers = repository_root().join("backend/workers");
     for_rust_file(&workers, &|path, source| {
         assert_absent(
             path,
@@ -147,8 +148,8 @@ fn only_core_composes_and_publishes_the_desktop_bus() {
     let root = repository_root();
     for directory in [
         "frontend/app/src",
-        "apps/core/lib",
-        "apps/plugins",
+        "backend/workers",
+        "backend/owners/modpack",
         "host",
         "tools",
     ] {
@@ -211,10 +212,10 @@ fn event_crate_has_no_compile_time_registration_scaffold() {
     assert!(!EVENT_LIB.contains("ScopeFilter"));
     let root = repository_root();
     for path in [
-        "apps/event/src/macros.rs",
-        "tests/apps/event/tests/inventory.rs",
-        "tests/apps/event/tests/inventory_conflict.rs",
-        "tests/apps/event/tests/signatures.md",
+        "backend/event/src/macros.rs",
+        "tests/backend/event/tests/inventory.rs",
+        "tests/backend/event/tests/inventory_conflict.rs",
+        "tests/backend/event/tests/signatures.md",
     ] {
         assert!(
             !root.join(path).exists(),
@@ -227,7 +228,7 @@ fn event_crate_has_no_compile_time_registration_scaffold() {
 fn profile_install_path_has_no_progress_callback() {
     assert!(INSTALLS.contains("request.install(&path)"));
     assert!(!INSTALLS.contains("request.install(&path, |_| {})"));
-    let installation = include_str!("../../apps/core/src/desktop/installation/service.rs");
+    let installation = include_str!("../../backend/core/src/desktop/installation/service.rs");
     assert!(installation.contains("pub fn install(self, directory: &Path)"));
 }
 

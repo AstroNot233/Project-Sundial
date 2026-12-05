@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 const SETTINGS_FINALIZER: &str =
-    include_str!("../../../apps/core/src/desktop/settings/finalize.rs");
+    include_str!("../../../backend/core/src/desktop/settings/finalize.rs");
 const ROOTS: &str = include_str!("../../../frontend/app/src/panel/environment/minecraft_roots.rs");
 const WORKSPACE: &str = include_str!("../../../frontend/app/src/panel/environment/workspace.rs");
 

@@ -37,8 +37,8 @@ const context: AnalysisContext = {
 function input(overrides: Partial<BuildReportInput> = {}): BuildReportInput {
   return {
     context,
-    changedFiles: ["apps/core/state/src/profile.rs"],
-    affectedTests: ["tests/apps/core/state/src/profile.rs"],
+    changedFiles: ["backend/owners/state/src/profile.rs"],
+    affectedTests: ["tests/backend/owners/state/src/profile.rs"],
     affectedLookupOmitted: 0,
     cycles: [],
     index: {
@@ -78,16 +78,16 @@ void test("affected lookup excludes paths CodeGraph would rewrite", () => {
 });
 
 void test("only code files drive the analysis", () => {
-  assert.equal(changedFileKind("apps/core/state/src/profile.rs"), "source");
-  assert.equal(changedFileKind("tests/apps/core/state/src/profile.rs"), "test");
+  assert.equal(changedFileKind("backend/owners/state/src/profile.rs"), "source");
+  assert.equal(changedFileKind("tests/backend/owners/state/src/profile.rs"), "test");
   assert.equal(changedFileKind("CONTRIBUTING.md"), "other");
   assert.equal(changedFileKind("Cargo.lock"), "other");
   assert.equal(changedFileKind("scripts/impact-pr.ts"), "source");
 });
 
-void test("a crate directory drops the lib grouping", () => {
-  assert.equal(crateDirectory("apps/core/state/src/profile.rs"), "apps/core/state");
-  assert.equal(crateDirectory("apps/core/lib/accounts/src/lib.rs"), "apps/core/lib/accounts");
+void test("crate directories follow the source and test trees", () => {
+  assert.equal(crateDirectory("backend/owners/state/src/profile.rs"), "backend/owners/state");
+  assert.equal(crateDirectory("backend/workers/accounts/src/lib.rs"), "backend/workers/accounts");
   assert.equal(crateDirectory("frontend/app/src/lib.rs"), "frontend/app");
   assert.equal(crateDirectory("frontend/content-render/src/images/svg.rs"), "frontend/content-render");
   assert.equal(crateDirectory("host/windows/src/main.rs"), "host/windows");
@@ -97,12 +97,20 @@ void test("a crate directory drops the lib grouping", () => {
     crateDirectory("shared/scheduler-backend/src/pipeline.rs"),
     "shared/scheduler-backend",
   );
-  assert.equal(crateDirectory("apps/core/lib/src/downloads.rs"), "apps/core/lib");
-  assert.equal(crateDirectory("apps/core/src/desktop/java.rs"), "apps/core");
-  assert.equal(crateDirectory("tests/apps/core/src/desktop/java.rs"), "tests/apps/core");
+  assert.equal(crateDirectory("backend/workers/host/src/downloads.rs"), "backend/workers/host");
+  assert.equal(crateDirectory("backend/core/src/desktop/java.rs"), "backend/core");
   assert.equal(
-    crateDirectory("tests/apps/core/lib/download_engine/src/lib/range_recovery.rs"),
-    "tests/apps/core/lib/download_engine",
+    crateDirectory("backend/owners/content/content_index/src/lib.rs"),
+    "backend/owners/content/content_index",
+  );
+  assert.equal(
+    crateDirectory("tests/backend/owners/storage/layout/src/paths.rs"),
+    "tests/backend/owners/storage/layout",
+  );
+  assert.equal(crateDirectory("tests/backend/core/src/desktop/java.rs"), "tests/backend/core");
+  assert.equal(
+    crateDirectory("tests/backend/workers/download/src/lib/range_recovery.rs"),
+    "tests/backend/workers/download",
   );
   assert.equal(crateDirectory("tests/host/entry/src/lib.rs"), "tests/host/entry");
   assert.equal(
@@ -110,18 +118,18 @@ void test("a crate directory drops the lib grouping", () => {
     "tests/shared/scheduler",
   );
   assert.equal(crateDirectory("scripts/impact-pr.ts"), undefined);
-  assert.equal(crateDirectory("apps"), undefined);
+  assert.equal(crateDirectory("backend"), undefined);
 });
 
 void test("module labels follow the triage script", () => {
-  assert.equal(moduleOf("apps/core/state/src/profile.rs"), "state");
-  assert.equal(moduleOf("tests/apps/core/state/src/profile.rs"), "state");
-  assert.equal(moduleOf("apps/core/lib/accounts/src/lib.rs"), "domain");
-  assert.equal(moduleOf("tests/apps/core/lib/accounts/src/lib.rs"), "domain");
-  assert.equal(moduleOf("apps/core/spi/src/lib.rs"), "domain");
-  assert.equal(moduleOf("tests/apps/core/spi/src/lib.rs"), "domain");
-  assert.equal(moduleOf("apps/core/content/mod_metadata/src/lib.rs"), "mod-metadata");
-  assert.equal(moduleOf("apps/core/content/content_index/src/lib.rs"), "content");
+  assert.equal(moduleOf("backend/owners/state/src/profile.rs"), "state");
+  assert.equal(moduleOf("tests/backend/owners/state/src/profile.rs"), "state");
+  assert.equal(moduleOf("backend/workers/accounts/src/lib.rs"), "domain");
+  assert.equal(moduleOf("tests/backend/workers/accounts/src/lib.rs"), "domain");
+  assert.equal(moduleOf("backend/contracts/spi/src/lib.rs"), "domain");
+  assert.equal(moduleOf("tests/backend/contracts/spi/src/lib.rs"), "domain");
+  assert.equal(moduleOf("backend/owners/content/mod_metadata/src/lib.rs"), "mod-metadata");
+  assert.equal(moduleOf("backend/owners/content/content_index/src/lib.rs"), "content");
   assert.equal(moduleOf("frontend/app/src/lib.rs"), "frontend");
   assert.equal(moduleOf("frontend/ui/src/lib.rs"), "ui");
   assert.equal(moduleOf("tests/frontend/content-render/src/images.rs"), "ui");
@@ -140,8 +148,8 @@ void test("module labels follow the triage script", () => {
 
 void test("a mirrored test resolves to its crate", () => {
   assert.equal(
-    mirroredCrate("tests/apps/core/lib/download_engine/src/lib/retry_tests.rs"),
-    "apps/core/lib/download_engine",
+    mirroredCrate("tests/backend/workers/download/src/lib/retry_tests.rs"),
+    "backend/workers/download",
   );
   assert.equal(mirroredCrate("tests/host/entry/src/lib.rs"), "host/entry");
   assert.equal(
@@ -149,35 +157,35 @@ void test("a mirrored test resolves to its crate", () => {
     "shared/scheduler",
   );
   assert.equal(mirroredCrate("tests/tests/spi_contract.rs"), undefined);
-  assert.equal(mirroredCrate("apps/core/state/src/profile.rs"), undefined);
+  assert.equal(mirroredCrate("backend/owners/state/src/profile.rs"), undefined);
   assert.equal(mirroredCrate("tests/frontend/app/src/discover.rs"), "frontend/app");
   assert.equal(mirroredCrate("tests/frontend/content-render/tests/document.rs"), "frontend/content-render");
 });
 
 void test("a mirrored test is grouped before a dependent one", () => {
   const groups = groupTests(
-    ["apps/core/state/src/profile.rs"],
+    ["backend/owners/state/src/profile.rs"],
     [
-      "tests/apps/core/minecraft/install/src/runtime.rs",
-      "tests/apps/core/state/src/profile/discovery.rs",
-      "tests/apps/core/state/src/javas.rs",
+      "tests/backend/owners/install/src/runtime.rs",
+      "tests/backend/owners/state/src/profile/discovery.rs",
+      "tests/backend/owners/state/src/javas.rs",
     ],
   );
   assert.deepEqual(groups, [
     {
       module: "state",
       mirrored: true,
-      directory: "apps/core/state/",
+      directory: "backend/owners/state/",
       tests: [
-        "tests/apps/core/state/src/javas.rs",
-        "tests/apps/core/state/src/profile/discovery.rs",
+        "tests/backend/owners/state/src/javas.rs",
+        "tests/backend/owners/state/src/profile/discovery.rs",
       ],
     },
     {
       module: "install",
       mirrored: false,
-      directory: "apps/core/minecraft/install",
-      tests: ["tests/apps/core/minecraft/install/src/runtime.rs"],
+      directory: "backend/owners/install",
+      tests: ["tests/backend/owners/install/src/runtime.rs"],
     },
   ]);
 });
@@ -199,65 +207,65 @@ void test("a host mirror is grouped with its host crate", () => {
 
 void test("one crate stays one group however deep its tests nest", () => {
   const groups = groupTests(
-    ["apps/core/lib/download_engine/src/lib.rs"],
+    ["backend/workers/download/src/lib.rs"],
     [
-      "tests/apps/core/lib/download_engine/src/lib/range_recovery.rs",
-      "tests/apps/core/lib/download_engine/src/lib/range_identity.rs",
-      "tests/apps/core/lib/download_engine/src/streaming.rs",
+      "tests/backend/workers/download/src/lib/range_recovery.rs",
+      "tests/backend/workers/download/src/lib/range_identity.rs",
+      "tests/backend/workers/download/src/streaming.rs",
     ],
   );
   assert.equal(groups.length, 1);
   assert.deepEqual(groups[0], {
     module: "domain",
     mirrored: true,
-    directory: "apps/core/lib/download_engine/",
+    directory: "backend/workers/download/",
     tests: [
-      "tests/apps/core/lib/download_engine/src/lib/range_identity.rs",
-      "tests/apps/core/lib/download_engine/src/lib/range_recovery.rs",
-      "tests/apps/core/lib/download_engine/src/streaming.rs",
+      "tests/backend/workers/download/src/lib/range_identity.rs",
+      "tests/backend/workers/download/src/lib/range_recovery.rs",
+      "tests/backend/workers/download/src/streaming.rs",
     ],
   });
 });
 
 void test("an umbrella crate does not adopt the tests of nested crates", () => {
   const groups = groupTests(
-    ["apps/core/src/desktop/java.rs"],
-    ["tests/apps/core/lib/download_engine/src/lib/range_recovery.rs"],
+    ["backend/core/src/desktop/java.rs"],
+    ["tests/backend/workers/download/src/lib/range_recovery.rs"],
   );
   assert.deepEqual(groups, [
     {
       module: "domain",
       mirrored: false,
-      directory: "apps/core/lib/download_engine",
-      tests: ["tests/apps/core/lib/download_engine/src/lib/range_recovery.rs"],
+      directory: "backend/workers/download",
+      tests: ["tests/backend/workers/download/src/lib/range_recovery.rs"],
     },
   ]);
 });
 
 void test("a test shared by two changed crates is listed once", () => {
   const groups = groupTests(
-    ["apps/core/state/src/profile.rs", "apps/core/state/src/settings.rs"],
-    ["tests/apps/core/state/src/profile.rs"],
+    ["backend/owners/state/src/profile.rs", "backend/owners/state/src/settings.rs"],
+    ["tests/backend/owners/state/src/profile.rs"],
   );
   assert.equal(groups.length, 1);
-  assert.deepEqual(groups[0]?.tests, ["tests/apps/core/state/src/profile.rs"]);
+  assert.deepEqual(groups[0]?.tests, ["tests/backend/owners/state/src/profile.rs"]);
 });
 
 void test("only cycles the change touches and the repository owns are reported", () => {
   const cycles = [
-    ["apps/core/state/src/profile.rs", "apps/core/state/src/javas.rs"],
-    ["apps/core/legacy/src/a.rs", "apps/core/legacy/src/b.rs"],
-    ["apps/core/state/src/profile.rs", "target/debug/generated.rs"],
+    ["backend/owners/state/src/profile.rs", "backend/owners/state/src/javas.rs"],
+    ["backend/core/legacy/src/a.rs", "backend/core/legacy/src/b.rs"],
+    ["backend/owners/state/src/profile.rs", "target/debug/generated.rs"],
   ];
-  assert.deepEqual(touchedCycles(cycles, ["apps/core/state/src/profile.rs"]), [
-    ["apps/core/state/src/profile.rs", "apps/core/state/src/javas.rs"],
+  assert.deepEqual(touchedCycles(cycles, ["backend/owners/state/src/profile.rs"]), [
+    ["backend/owners/state/src/profile.rs", "backend/owners/state/src/javas.rs"],
   ]);
 });
 
 void test("counts cover the full change while the listing is capped", () => {
   const files = Array.from(
     { length: CHANGED_LIMIT_PLUS_ONE },
-    (_value, index) => `apps/core/state/src/file${String(index)}.rs`,
+    (_value, index) => `backend/owners/state/src/file${String(index)}.rs`,
   );
   const report = buildReport(input({ changedFiles: files }));
   assert.equal(report.sourceFiles, CHANGED_LIMIT_PLUS_ONE);
@@ -266,11 +274,11 @@ void test("counts cover the full change while the listing is capped", () => {
 
 void test("the cycles list is capped and its truncation is recorded", () => {
   const cycles = Array.from({ length: MAX_LISTED_CYCLES + 1 }, (_value, index) => [
-    `apps/core/state/src/file${String(index)}.rs`,
-    "apps/core/state/src/javas.rs",
+    `backend/owners/state/src/file${String(index)}.rs`,
+    "backend/owners/state/src/javas.rs",
   ]);
   const report = buildReport(
-    input({ changedFiles: ["apps/core/state/src/javas.rs"], cycles }),
+    input({ changedFiles: ["backend/owners/state/src/javas.rs"], cycles }),
   );
   assert.equal(report.touchedCycleCount, MAX_LISTED_CYCLES + 1);
   assert.equal(report.touchedCycleFileCount, cycles.length + 1);
@@ -280,9 +288,9 @@ void test("the cycles list is capped and its truncation is recorded", () => {
 
 void test("cycle group membership and file counts do not depend on rotation", () => {
   const files = [
-    "apps/core/state/src/files.rs",
-    "apps/core/state/src/javas.rs",
-    "apps/core/state/src/profile.rs",
+    "backend/owners/state/src/files.rs",
+    "backend/owners/state/src/javas.rs",
+    "backend/owners/state/src/profile.rs",
   ];
   const original = buildReport(input({ changedFiles: files, cycles: [files] }));
   const rotated = buildReport(input({

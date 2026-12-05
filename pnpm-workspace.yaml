@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 packages:
-  - 'apps/*'
+  - 'backend/core'
+  - 'backend/owners/content/catalog'
   - 'frontend/*'
   - 'host/*'
   - 'tests'
