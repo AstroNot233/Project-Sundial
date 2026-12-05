@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::panel::RootView;
 use axlauncher_core::desktop::content::ContentList;
 
 #[test]

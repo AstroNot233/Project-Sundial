@@ -101,6 +101,13 @@ impl RootView {
         self.page == shell::Page::Instances
     }
 
+    fn content_instance(&self) -> Option<axlauncher_core::desktop::instance_model::InstanceId> {
+        match self.page {
+            shell::Page::InstanceContent(id) => Some(id),
+            _ => None,
+        }
+    }
+
     fn debug_page_is_open(&self) -> bool {
         self.page == shell::Page::Debug
     }

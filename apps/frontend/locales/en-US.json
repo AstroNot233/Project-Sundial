@@ -270,6 +270,8 @@
   "install.progress.retrying": "Retrying installation",
   "install.progress.starting": "Starting installation",
   "install.ready": "Game files ready",
+  "instances.content": "Content",
+  "instances.content-back": "Back to instances",
   "instances.create.browse": "Browse versions",
   "instances.create.loader": "Mod loader",
   "instances.create.loader.automatic": "Automatic",

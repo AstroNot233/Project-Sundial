@@ -221,7 +221,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.debug_page_is_open() {
+        if self.content_surface_is_open() {
             self.sync_content_index(window, cx);
         }
         self.record_loaded_selection(previous_selection);

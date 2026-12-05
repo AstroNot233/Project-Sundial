@@ -270,6 +270,8 @@
   "install.progress.retrying": "正在重试安装",
   "install.progress.starting": "正在开始安装",
   "install.ready": "游戏文件已就绪",
+  "instances.content": "内容",
+  "instances.content-back": "返回实例",
   "instances.create.browse": "浏览版本",
   "instances.create.loader": "模组加载器",
   "instances.create.loader.automatic": "自动",

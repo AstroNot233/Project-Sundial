@@ -20,9 +20,8 @@ use axlauncher_ui::{
 
 use crate::event_subscriptions::{PanelSubscriptions, subscribe_event};
 
-use super::RootView;
-
 mod actions;
+mod binding;
 mod cart_entry;
 mod reload;
 mod selection;
@@ -91,6 +90,7 @@ pub(in crate::panel) struct ContentIndexDebug {
     client: ContentClient,
     ui: FrontendScheduler,
     cart_project: Entity<InputState>,
+    debug_surface: bool,
     window: AnyWindowHandle,
     service: Option<DesktopContent>,
     choices: Vec<Choice>,
@@ -113,61 +113,6 @@ pub(in crate::panel) struct ContentIndexDebug {
     revision: Revision,
 }
 
-impl RootView {
-    pub(in crate::panel) fn defer_content_index(&self, cx: &mut Context<'_, Self>) {
-        if !self.debug_page_is_open() {
-            return;
-        }
-        let window = self.content_index.read(cx).window;
-        let panel = self.content_index.clone();
-        let choices = self.content_index_choices();
-        let data = self.paths.clone();
-        let _ = cx.update_window(window, |_, window, cx| {
-            update_inventory(&panel, data, choices, window, cx);
-        });
-    }
-
-    pub(in crate::panel) fn sync_content_index(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let choices = self.content_index_choices();
-        let data = self.paths.clone();
-        update_inventory(&self.content_index, data, choices, window, cx);
-    }
-
-    fn content_index_choices(&self) -> Vec<Choice> {
-        self.instances
-            .entries()
-            .filter_map(|entry| {
-                Choice::from_entry(
-                    entry,
-                    self.instance_files_busy(entry.location().directory()),
-                )
-            })
-            .collect()
-    }
-
-    pub(in crate::panel) fn sync_content_busy(&self, cx: &mut Context<'_, Self>) {
-        let choices = self.content_index_choices();
-        self.content_index
-            .update(cx, |panel, cx| panel.update_busy(choices, cx));
-    }
-}
-
-fn update_inventory(
-    panel: &Entity<ContentIndexDebug>,
-    data: Option<DataRoot>,
-    choices: Vec<Choice>,
-    window: &mut Window,
-    cx: &mut axlauncher_ui::App,
-) {
-    panel.update(cx, |panel, cx| {
-        panel.set_inventory(data, choices, window, cx)
-    });
-}
-
 impl ContentIndexDebug {
     pub(in crate::panel) fn new(
         events: DesktopEvents,
@@ -185,6 +130,7 @@ impl ContentIndexDebug {
             client,
             ui,
             cart_project,
+            debug_surface: true,
             window: window.window_handle(),
             service: None,
             choices: Vec::new(),
@@ -206,6 +152,18 @@ impl ContentIndexDebug {
             error: None,
             revision: Revision::default(),
         }
+    }
+
+    fn set_surface(
+        &mut self,
+        data: Option<DataRoot>,
+        choices: Vec<Choice>,
+        debug: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.debug_surface = debug;
+        self.set_inventory(data, choices, window, cx);
     }
 
     fn set_inventory(
