@@ -191,40 +191,11 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
-  backend/core: {}
+  host/linux: {}
 
-  backend/owners/content/catalog: {}
+  host/macos: {}
 
-  frontend/app:
-    dependencies:
-      '@axlauncher/core':
-        specifier: workspace:*
-        version: link:../../backend/core
-      '@axlauncher/ui':
-        specifier: workspace:*
-        version: link:../ui
-
-  frontend/ui: {}
-
-  host/linux:
-    dependencies:
-      '@axlauncher/frontend':
-        specifier: workspace:*
-        version: link:../../frontend/app
-
-  host/macos:
-    dependencies:
-      '@axlauncher/frontend':
-        specifier: workspace:*
-        version: link:../../frontend/app
-
-  host/windows:
-    dependencies:
-      '@axlauncher/frontend':
-        specifier: workspace:*
-        version: link:../../frontend/app
-
-  tests: {}
+  host/windows: {}
 
 packages:
 

@@ -176,8 +176,7 @@ tombi lint
 reuse lint
 ```
 
-`pnpm check` also exercises host-filtered Turbo tasks, script checks and hooks.
-The workspace-wide Rust commands above cover crates outside those filters.
+`pnpm check` also runs workspace Nextest, script checks and hooks.
 
 ## Commits
 

@@ -27,7 +27,8 @@ that skill's directory.
   guide points UI work at the `gpui-kit` skill, which requires the Design
   Guides for visible surfaces.
 - `turborepo` matches the pnpm workspace and `scripts/turbo.ts`, which drive
-  `turbo run` for build, lint, test and development tasks.
+  `turbo run` for the platform build and development shells. Workspace lint and
+  test tasks run directly against Cargo.
 
 ## Candidates not included
 

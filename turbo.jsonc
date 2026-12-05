@@ -18,7 +18,6 @@
   ],
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
       "cache": false,
       "env": ["CARGO_PROFILE_*", "AXLAUNCHER_MACOS_SIGN_IDENTITY"],
       "outputs": []
@@ -28,12 +27,10 @@
       "persistent": true,
       "passThroughEnv": ["*"]
     },
-    "lint": {
-      "dependsOn": ["^build"],
+    "//#lint": {
       "cache": false
     },
-    "test": {
-      "dependsOn": ["^build"],
+    "//#test": {
       "cache": false
     }
   }

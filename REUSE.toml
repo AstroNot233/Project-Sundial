@@ -117,10 +117,9 @@ path = [
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
-# JSON cannot carry comments. turbo.jsonc is listed separately below because it
-# is JSONC and does accept `//`.
+# JSON cannot carry comments.
 [[annotations]]
-path = [".vscode/settings.json", "package.json", "**/package.json", "frontend/app/locales/*.json", "tsconfig.json"]
+path = [".vscode/settings.json", "package.json", "host/*/package.json", "frontend/app/locales/*.json", "tsconfig.json"]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
