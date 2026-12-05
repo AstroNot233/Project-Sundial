@@ -30,6 +30,7 @@ axlauncher_event = { workspace = true }
 axlauncher_launch = { workspace = true }
 axlauncher_state = { workspace = true }
 axlauncher_storage = { workspace = true }
+axlauncher_ui = { workspace = true, features = ["test-support"] }
 gpui-pre = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 

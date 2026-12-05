@@ -18,6 +18,10 @@ mod palette;
 mod toggle;
 mod tokens;
 
+// Enable the styled components' support for Base's observed elements in tests.
+#[cfg(feature = "test-support")]
+use gpui_component as _;
+
 pub use controls::{
     active_select, add_button, compact_secondary_button, compact_select, filled_icon_button,
     filter_button, folder_tab, folder_tabs, glass_button, launch_button, outlined_button,
@@ -27,6 +31,9 @@ pub use controls::{
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_tile, tag};
 pub use palette::Palette;
 pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox};
+
+#[cfg(feature = "test-support")]
+pub use gpui_kit::base::test_support::snapshots as accessibility_snapshots;
 
 pub use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, Size, StyledExt, WindowExt,
