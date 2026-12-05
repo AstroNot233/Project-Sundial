@@ -7,15 +7,6 @@ pub enum Platform {
     CurseForge,
 }
 
-impl Platform {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Modrinth => "modrinth",
-            Self::CurseForge => "curseforge",
-        }
-    }
-}
-
 macro_rules! reference {
     ($name:ident) => {
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -23,7 +14,7 @@ macro_rules! reference {
 
         impl $name {
             pub fn new(platform: Platform, id: impl std::fmt::Display) -> Self {
-                Self(format!("{}:{id}", platform.as_str()))
+                Self(format!("{platform}:{id}"))
             }
 
             pub fn as_str(&self) -> &str {
@@ -35,21 +26,19 @@ macro_rules! reference {
             }
 
             pub fn platform(&self) -> Option<Platform> {
-                let (platform, _) = self.0.split_once(':')?;
-                [Platform::Modrinth, Platform::CurseForge]
-                    .into_iter()
-                    .find(|item| item.as_str() == platform)
+                parse_platform(self.0.split_once(':')?.0)
             }
 
             /// A provider-qualified identifier with a valid provider and ID.
             pub fn parse(value: &str) -> Option<Self> {
                 let (platform, id) = value.split_once(':')?;
+                let platform = parse_platform(platform)?;
                 match platform {
-                    "modrinth" if valid_modrinth_id(id) => Some(Self::new(Platform::Modrinth, id)),
-                    "curseforge" => id
+                    Platform::Modrinth if valid_modrinth_id(id) => Some(Self::new(platform, id)),
+                    Platform::CurseForge => id
                         .parse::<std::num::NonZeroU32>()
                         .ok()
-                        .map(|id| Self::new(Platform::CurseForge, id)),
+                        .map(|id| Self::new(platform, id)),
                     _ => None,
                 }
             }
@@ -60,6 +49,15 @@ macro_rules! reference {
 reference!(ProjectRef);
 reference!(VersionRef);
 
+impl std::fmt::Display for Platform {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Modrinth => "modrinth",
+            Self::CurseForge => "curseforge",
+        })
+    }
+}
+
 fn valid_modrinth_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -67,4 +65,12 @@ fn valid_modrinth_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
+fn parse_platform(name: &str) -> Option<Platform> {
+    match name {
+        "modrinth" => Some(Platform::Modrinth),
+        "curseforge" => Some(Platform::CurseForge),
+        _ => None,
+    }
 }

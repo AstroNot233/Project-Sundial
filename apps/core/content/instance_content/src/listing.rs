@@ -83,6 +83,7 @@ pub enum UpdateState {
 pub struct ContentEntry {
     kind: ResourceKind,
     pub relative_path: String,
+    identities: Vec<ProjectRef>,
     /// The archive's filename state according to the launcher suffix.
     pub enabled: bool,
     pub size_bytes: u64,
@@ -147,6 +148,7 @@ impl ContentEntry {
         Self {
             kind,
             relative_path: path.to_owned(),
+            identities: Vec::new(),
             enabled,
             size_bytes,
             sha1,
@@ -169,7 +171,12 @@ impl ContentEntry {
         self.kind
     }
 
+    pub fn identities(&self) -> impl Iterator<Item = &ProjectRef> {
+        self.identities.iter()
+    }
+
     fn identify(&mut self, description: Description) {
+        self.identities = description.identities;
         if let Some(platform) = description.platform {
             self.state = ContentState::Identified(platform);
         } else if description.unmatched {

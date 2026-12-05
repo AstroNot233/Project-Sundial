@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_domain::content::{ProjectRef, VersionRef};
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::BTreeSet;
 
 use axlauncher_content_index::{Channel, Dependency, DependencyKind, Target};
@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     ContentPlan, InstalledFile, InstalledSet, PlanNote, PlanNoteKind, PlanRequest, PlanTooLarge,
-    PlannedInstall, Suggestion, Unresolved, UnresolvedReason, identity, substitutes,
+    PlannedInstall, Suggestion, Unresolved, UnresolvedReason, identity::Identity, substitutes,
 };
 
 const MAX_PLAN_PROJECTS: usize = 256;
@@ -61,6 +61,7 @@ struct Resolver<'a, M, C> {
     channel: ChannelPolicy,
     installed: InstalledSet,
     accepted: BTreeSet<ProjectRef>,
+    identity: Identity,
 }
 
 struct Traversal<B> {
@@ -91,6 +92,7 @@ pub(super) async fn resolve<B>(
         channel: request.channel,
         installed: request.installed,
         accepted: request.accepted_optionals.into_iter().collect(),
+        identity: Identity::new(request.equivalences),
     };
     let mut traversal = Traversal {
         seen: BTreeSet::new(),
@@ -155,7 +157,7 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
         if need.optional && !self.record_suggestion(state, &project, need.version.as_ref()) {
             return Ok(None);
         }
-        if !state.admit(&self.target, &project)? {
+        if !state.admit(&project, |other| self.matches(&project, other))? {
             return Ok(None);
         }
         if let Some(file) = self.installed(&project) {
@@ -183,8 +185,14 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
         self.installed
             .0
             .iter()
-            .filter(|file| identity::matches(&self.target, project, &file.project))
+            .filter(|file| self.matches(project, &file.project))
             .min_by_key(|file| (!file.enabled, &file.path))
+    }
+
+    fn matches(&self, project: &ProjectRef, other: &ProjectRef) -> bool {
+        self.identity.matches(project, other)
+            || substitutes::counterpart(&self.target, project)
+                .is_some_and(|alternative| self.identity.matches(&alternative, other))
     }
 
     fn installed_project_for(&self, version: Option<&VersionRef>) -> Option<ProjectRef> {
@@ -228,14 +236,31 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
             Lookup::Pinned(version) => return Ok(*version),
             Lookup::Project(project) => project,
         };
-        if !selected
-            && let Some(alternative) = substitutes::counterpart(&self.target, &project)
-            && let Ok(version) = self.choose(&alternative, selected).await
-            && version.download.is_some()
-        {
+        if !selected && let Some(version) = self.choose_dependency(&project).await {
             return Ok(version);
         }
         self.choose(&project, selected).await
+    }
+
+    async fn choose_dependency(&self, project: &ProjectRef) -> Option<PublishedVersion> {
+        let modern = self
+            .identity
+            .counterparts(project)
+            .filter(|candidate| candidate.platform() == Some(Platform::Modrinth));
+        let preferred = stream::iter(modern).filter_map(|candidate| self.downloadable(candidate));
+        futures::pin_mut!(preferred);
+        if let Some(version) = preferred.next().await {
+            return Some(version);
+        }
+        let alternative = substitutes::counterpart(&self.target, project)?;
+        self.downloadable(&alternative).await
+    }
+
+    async fn downloadable(&self, project: &ProjectRef) -> Option<PublishedVersion> {
+        self.choose(project, false)
+            .await
+            .ok()
+            .filter(|version| version.download.is_some())
     }
 
     async fn choose(
@@ -265,12 +290,12 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
 }
 
 impl<B> Traversal<B> {
-    fn admit(&mut self, target: &Target, project: &ProjectRef) -> Result<bool, PlanTooLarge> {
-        if self
-            .seen
-            .iter()
-            .any(|seen| identity::matches(target, project, seen))
-        {
+    fn admit(
+        &mut self,
+        project: &ProjectRef,
+        already_seen: impl FnMut(&ProjectRef) -> bool,
+    ) -> Result<bool, PlanTooLarge> {
+        if self.seen.iter().any(already_seen) {
             return Ok(false);
         }
         self.check_capacity()?;

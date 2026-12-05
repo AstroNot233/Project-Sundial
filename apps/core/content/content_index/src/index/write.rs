@@ -92,6 +92,7 @@ impl IndexSession<'_> {
         for lookup in records.lookups {
             let expires = lookup.version.is_none().then(|| self.ttl(now, CHECK_TTL));
             store_lookup(transaction, lookup, now, expires)?;
+            self.learn_equivalences(transaction, &lookup.sha1, now)?;
         }
         for update in records.updates {
             store_update(transaction, update, now, self.ttl(now, CHECK_TTL))?;
@@ -210,7 +211,7 @@ fn store_lookup(
         )?
         .execute(params![
             lookup.sha1.as_str(),
-            lookup.platform.as_str(),
+            lookup.platform.to_string(),
             version,
             now,
             expires

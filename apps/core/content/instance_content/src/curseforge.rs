@@ -49,25 +49,13 @@ impl<'a, C: CurseForgeCatalog> Fallback<'a, C> {
         let Some(catalog) = self.catalog else {
             return Ok(());
         };
-        let hashes: Vec<_> = locals.iter().map(LocalHash::digest).collect();
-        let missed: BTreeSet<_> = database(index.clone(), move |session| {
-            Ok(session
-                .lookup_misses(&hashes, Platform::Modrinth)?
-                .into_iter()
-                .collect())
-        })
-        .await?;
-        if missed.is_empty() {
+        if locals.is_empty() {
             return Ok(());
         }
         if !catalog.configured() {
             self.skip(RemoteCoverage::CurseForgeSkipped);
             return Ok(());
         }
-        let locals = locals
-            .into_iter()
-            .filter(|local| local.is_in(&missed))
-            .collect::<Vec<_>>();
         match resolve(index, catalog, &locals, target, freshen, stop).await {
             Ok(()) => self.coverage = RemoteCoverage::Complete,
             Err(Error::Remote(CatalogError::RateLimited {
@@ -113,24 +101,36 @@ async fn resolve(
     stop: &CancellationToken,
 ) -> Result<(), Error> {
     let hashes: Vec<_> = locals.iter().map(LocalHash::digest).collect();
-    let (needed, fingerprints, cached) = database(index.clone(), move |session| {
+    let (needed, fingerprints, cached, display_only) = database(index.clone(), move |session| {
         let needed = session.lookup_needs(&hashes, PLATFORM, mode)?;
         let mut fingerprints = BTreeMap::new();
         for hash in &needed {
             let cached = session.fingerprint(hash)?;
             fingerprints.extend(cached.map(|value| (hash.clone(), value)));
         }
+        let cached = session.installed_matches(&hashes)?;
+        let display_only: BTreeSet<_> = hashes
+            .into_iter()
+            .zip(&cached)
+            .filter(|(_, installed)| {
+                installed
+                    .as_ref()
+                    .is_some_and(|entry| entry.platform == Platform::Modrinth)
+            })
+            .map(|(hash, _)| hash)
+            .collect();
         Ok((
             needed.into_iter().collect::<BTreeSet<_>>(),
             fingerprints,
-            session.installed_matches(&hashes)?,
+            cached,
+            display_only,
         ))
     })
     .await?;
     let mut batch = Batch::default();
     batch.add_cached(cached, locals)?;
     let inputs = fingerprint_inputs(index, locals, &needed, &fingerprints, stop).await?;
-    batch.identify(catalog, inputs).await?;
+    batch.identify(catalog, inputs, &display_only).await?;
     let requested = batch.requests(index, target, mode).await?;
     if !requested.is_empty() {
         let projects = catalog
@@ -236,6 +236,7 @@ impl Batch {
         &mut self,
         catalog: &impl CurseForgeCatalog,
         inputs: Vec<(&LocalHash, u32)>,
+        display_only: &BTreeSet<Sha1>,
     ) -> Result<(), Error> {
         if inputs.is_empty() {
             return Ok(());
@@ -246,12 +247,13 @@ impl Batch {
             self.accept(
                 local,
                 matches.get(&fingerprint).map_or(&[][..], Vec::as_slice),
+                !local.is_in(display_only),
             )?;
         }
         Ok(())
     }
 
-    fn accept(&mut self, local: &LocalHash, matches: &[File]) -> Result<(), Error> {
+    fn accept(&mut self, local: &LocalHash, matches: &[File], display: bool) -> Result<(), Error> {
         let version = match_file(matches, local).map(version).transpose()?;
         self.lookups.push(Lookup {
             sha1: local.digest(),
@@ -259,8 +261,20 @@ impl Batch {
             version: version.as_ref().map(|version| version.reference.clone()),
         });
         if let Some(version) = version {
-            self.add_installed(&version.project, local.is_mod().then_some(version.channel))?;
+            self.accept_display(&version, local, display)?;
             self.versions.push(version);
+        }
+        Ok(())
+    }
+
+    fn accept_display(
+        &mut self,
+        version: &VersionRecord,
+        local: &LocalHash,
+        display: bool,
+    ) -> Result<(), CatalogError> {
+        if display {
+            self.add_installed(&version.project, local.is_mod().then_some(version.channel))?;
         }
         Ok(())
     }

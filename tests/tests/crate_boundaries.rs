@@ -102,7 +102,7 @@ fn scheduler_edge(owner: &str, dependency: &str) -> bool {
     }
 }
 
-#[path = "crate_boundaries/content.rs"]
+#[path = "event_paths/content_boundaries.rs"]
 mod content;
 use content::instance_content_edge;
 

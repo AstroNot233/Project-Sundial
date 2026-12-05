@@ -14,6 +14,7 @@ use super::{
 };
 
 mod upgrade;
+use super::columns::{project_ref, reference, version_ref};
 
 impl IndexSession<'_> {
     /// The preferred cached version for each input hash, in input order.
@@ -243,7 +244,10 @@ fn describe(
     now: i64,
 ) -> Result<Description, IndexError> {
     let lookups = provider_lookups(connection, sha1)?;
-    let mut description = Description::default();
+    let mut description = Description {
+        identities: super::equivalences::identities(connection, sha1)?,
+        ..Description::default()
+    };
     let Some((platform, reference)) = lookups.preferred() else {
         description.unmatched = lookups.unmatched(now);
         return Ok(description);
@@ -323,11 +327,7 @@ impl ProviderLookups {
 
 fn provider_lookups(connection: &Connection, hash: &Sha1) -> rusqlite::Result<ProviderLookups> {
     let modrinth = lookup(connection, hash, Platform::Modrinth)?;
-    let curseforge = if matches!(&modrinth, Some((Some(_), _))) {
-        None
-    } else {
-        lookup(connection, hash, Platform::CurseForge)?
-    };
+    let curseforge = lookup(connection, hash, Platform::CurseForge)?;
     Ok(ProviderLookups {
         modrinth,
         curseforge,
@@ -353,28 +353,10 @@ fn lookup(
         .prepare_cached(
             "SELECT version_ref, expires_at FROM file_lookup WHERE sha1 = ?1 AND platform = ?2",
         )?
-        .query_row(params![sha1.as_str(), platform.as_str()], |row| {
+        .query_row(params![sha1.as_str(), platform.to_string()], |row| {
             Ok((version_ref(row, 0)?, row.get(1)?))
         })
         .optional()
-}
-
-fn version_ref(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<VersionRef>> {
-    reference(row, column, VersionRef::parse)
-}
-
-pub(super) fn project_ref(row: &Row<'_>, column: usize) -> rusqlite::Result<ProjectRef> {
-    reference(row, column, ProjectRef::parse)?.ok_or(rusqlite::Error::InvalidQuery)
-}
-
-fn reference<T>(
-    row: &Row<'_>,
-    column: usize,
-    parse: impl FnOnce(&str) -> Option<T>,
-) -> rusqlite::Result<Option<T>> {
-    row.get::<_, Option<String>>(column)?
-        .map(|value| parse(&value).ok_or(rusqlite::Error::InvalidQuery))
-        .transpose()
 }
 
 fn update(

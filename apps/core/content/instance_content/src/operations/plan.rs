@@ -43,6 +43,7 @@ pub struct PlanRequest<B> {
     pub channel: ChannelPolicy,
     pub basis: B,
     pub installed: InstalledSet,
+    pub equivalences: Vec<(ProjectRef, ProjectRef)>,
 }
 
 #[derive(Debug, thiserror::Error)]

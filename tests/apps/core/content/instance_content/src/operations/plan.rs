@@ -136,6 +136,7 @@ fn request(roots: &[&str]) -> PlanRequest<u32> {
         channel: ChannelPolicy::Release,
         basis: 17,
         installed: InstalledSet::default(),
+        equivalences: Vec::new(),
     }
 }
 
@@ -279,3 +280,6 @@ async fn reports_deleted_projects_and_widens_selected_projects_to_beta() {
         UnresolvedReason::ProjectUnavailable
     );
 }
+
+#[path = "plan/equivalences.rs"]
+mod equivalences;

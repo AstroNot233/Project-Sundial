@@ -27,6 +27,7 @@ pub(in crate::desktop::events::content::operations) async fn fixture(
             channel: ChannelPolicy::Release,
             basis,
             installed: InstalledSet::default(),
+            equivalences: Vec::new(),
         },
     )
     .await

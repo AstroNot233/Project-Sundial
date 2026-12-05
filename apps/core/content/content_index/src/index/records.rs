@@ -118,6 +118,7 @@ pub struct UpdateRecord {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Description {
+    pub identities: Vec<ProjectRef>,
     pub platform: Option<Platform>,
     pub unmatched: bool,
     pub installed: Option<VersionRecord>,

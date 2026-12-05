@@ -114,6 +114,15 @@ fn installed_matches_keep_input_order_and_share_provider_precedence_with_listing
     assert!(matches[1].is_none());
     assert_eq!(matches[2].as_ref().unwrap().project, project);
     let described = session.describe(&inputs, None).unwrap();
+    let forge_project = ProjectRef::new(forge, 8);
+    assert_eq!(
+        described[2].identities,
+        [forge_project.clone(), project.clone()]
+    );
+    assert_eq!(
+        session.learned_equivalences().unwrap(),
+        [(project, forge_project)]
+    );
     assert_eq!(
         matches
             .iter()

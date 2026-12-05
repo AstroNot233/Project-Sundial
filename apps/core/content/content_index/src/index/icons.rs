@@ -202,7 +202,7 @@ pub(super) fn collect(connection: &Connection, root: &Path) -> Result<(), IndexE
     )?;
     let paths = query
         .query_map([], |row| {
-            let project = super::read::project_ref(row, 0)?;
+            let project = super::columns::project_ref(row, 0)?;
             let extension: String = row.get(1)?;
             Ok(IconFormat::stored(&extension).map(|format| icon_path(root, &project, format)))
         })?

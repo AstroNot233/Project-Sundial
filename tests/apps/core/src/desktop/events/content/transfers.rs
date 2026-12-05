@@ -52,7 +52,7 @@ fn extra_digest(origins: PackOrigins) -> ExtraDigest {
 }
 
 fn version(platform: Platform, release: u8, minecraft: &str) -> VersionRecord {
-    let name = platform.as_str();
+    let name = platform.to_string();
     let id = format!("{name}-{release}");
     let (reference, project) = match platform {
         Platform::Modrinth => (
@@ -84,7 +84,7 @@ fn fixture(
     platform: Platform,
     origin: &str,
 ) -> (ContentEntry, PublishedVersion) {
-    let name = platform.as_str();
+    let name = platform.to_string();
     let old = version(platform, 1, "1.20.1");
     let next = version(platform, 2, target.minecraft());
     let hash: Sha1 = match platform {

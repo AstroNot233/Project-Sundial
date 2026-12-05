@@ -178,7 +178,7 @@ async fn review(data: DataDir, request: Review) -> Result<ContentPlan, ContentEr
         .target()?
         .ok_or_else(|| ContentError::Plan("the instance has no supported mod loader".into()))?;
     let directory = request.instance.game_directory();
-    let (basis, installed) = inventory(&data, directory)?;
+    let (basis, installed, equivalences) = inventory(&data, directory)?;
     let modrinth =
         DesktopModrinth::new(data).map_err(|error| ContentError::Catalog(error.to_string()));
     let client = match &modrinth {
@@ -200,6 +200,7 @@ async fn review(data: DataDir, request: Review) -> Result<ContentPlan, ContentEr
             channel: channel(&target),
             basis,
             installed,
+            equivalences,
         },
     )
     .await
@@ -225,7 +226,7 @@ fn channel(target: &Target) -> ChannelPolicy {
 fn inventory(
     data: &DataDir,
     directory: &std::path::Path,
-) -> Result<(ContentBasis, InstalledSet), ContentError> {
+) -> Result<(ContentBasis, InstalledSet, Vec<(ProjectRef, ProjectRef)>), ContentError> {
     let basis = content_basis(directory, ResourceKind::Mod).map_err(plan_error)?;
     let inventory = scan_kind(directory, ResourceKind::Mod)?
         .into_iter()
@@ -268,7 +269,11 @@ fn inventory(
             "the content directory changed during review".into(),
         ));
     }
-    Ok((basis, InstalledSet(files)))
+    let equivalences = index
+        .session()
+        .and_then(|session| session.learned_equivalences())
+        .map_err(plan_error)?;
+    Ok((basis, InstalledSet(files), equivalences))
 }
 
 fn plan_error(error: impl std::fmt::Display) -> ContentError {
