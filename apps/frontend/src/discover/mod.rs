@@ -273,6 +273,7 @@ impl Discover {
                     kind,
                     sort,
                     cursor,
+                    ..
                 },
                 Lookup::Search(page),
             ) => {
@@ -369,6 +370,7 @@ impl Discover {
             Some(Output::Search {
                 term, kind, sort, ..
             }) => Query::Search {
+                target: None,
                 term: term.clone(),
                 kind: *kind,
                 sort: *sort,
@@ -393,6 +395,7 @@ fn query_for(
 ) -> Result<Query, &'static str> {
     match mode {
         Mode::Search => Ok(Query::Search {
+            target: None,
             term: value.to_owned(),
             kind,
             sort: Some(sort),

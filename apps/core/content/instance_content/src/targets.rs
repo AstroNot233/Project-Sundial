@@ -68,7 +68,8 @@ pub(crate) fn loader_name(loader: ModLoaderType) -> &'static str {
     }
 }
 
-pub(crate) fn loader_tags(tags: &[String]) -> Vec<String> {
+/// Loader names carried as tags in CurseForge file metadata.
+pub fn loader_tags(tags: &[String]) -> Vec<String> {
     [
         ModLoaderType::Forge,
         ModLoaderType::Fabric,

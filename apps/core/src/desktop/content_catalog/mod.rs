@@ -31,6 +31,7 @@ pub enum Provider {
 #[derive(Clone)]
 pub enum Query {
     Search {
+        target: Option<SearchTarget>,
         term: String,
         kind: Option<ProjectKind>,
         sort: Option<SearchSort>,
@@ -47,6 +48,26 @@ pub enum Query {
     Match {
         value: String,
     },
+}
+
+/// The game and compatible loaders used to scope a catalog search to an instance.
+#[derive(Clone)]
+pub struct SearchTarget(axlauncher_content_index::Target);
+
+impl SearchTarget {
+    pub(in crate::desktop) fn from_instance(target: axlauncher_content_index::Target) -> Self {
+        Self(target)
+    }
+
+    fn minecraft(&self) -> &str {
+        self.0.minecraft()
+    }
+    fn loaders(&self) -> &[String] {
+        self.0.loaders()
+    }
+    fn curseforge_loaders(&self) -> Vec<super::curseforge::ModLoaderType> {
+        axlauncher_instance_content::targets::curseforge(&self.0)
+    }
 }
 
 /// Explicit ordering for a search. Omit it to sort by downloads.

@@ -7,6 +7,7 @@ use url::{Url, form_urlencoded::Serializer};
 const MAX_QUERY_BYTES: usize = 512;
 const MAX_SEARCH_CATEGORIES: usize = 10;
 const MAX_SEARCH_GAME_VERSIONS: usize = 4;
+const MAX_SEARCH_LOADERS: usize = 5;
 
 #[derive(Debug)]
 pub struct Search {
@@ -16,7 +17,7 @@ pub struct Search {
     slug: Option<String>,
     game_versions: Vec<String>,
     game_version_type_id: Option<u32>,
-    loader: Option<ModLoaderType>,
+    loaders: Vec<ModLoaderType>,
     sort: Option<(SearchSort, SortOrder)>,
     page: PageRequest,
 }
@@ -35,7 +36,7 @@ impl Search {
             slug: None,
             game_versions: Vec::new(),
             game_version_type_id: None,
-            loader: None,
+            loaders: Vec::new(),
             sort: None,
             page,
         })
@@ -96,10 +97,13 @@ impl Search {
         Ok(self)
     }
 
-    #[must_use]
-    pub fn with_loader(mut self, loader: ModLoaderType) -> Self {
-        self.loader = Some(loader);
-        self
+    /// A search can match any of up to five mod loaders.
+    pub fn with_loaders(mut self, loaders: Vec<ModLoaderType>) -> Result<Self, CatalogError> {
+        if loaders.len() > MAX_SEARCH_LOADERS {
+            return Err(CatalogError::InvalidRequest);
+        }
+        self.loaders = loaders;
+        Ok(self)
     }
 
     #[must_use]
@@ -144,7 +148,11 @@ impl Search {
             [version] => Some(version.as_str()),
             _ => None,
         };
-        append_compatibility(&mut query, version, self.loader);
+        append_compatibility(&mut query, version, None);
+        if !self.loaders.is_empty() {
+            let loaders: Vec<_> = self.loaders.iter().map(|loader| *loader as u8).collect();
+            query.append_pair("modLoaderTypes", &serde_json::json!(loaders).to_string());
+        }
         if let Some(id) = self.game_version_type_id {
             query.append_pair("gameVersionTypeId", &id.to_string());
         }

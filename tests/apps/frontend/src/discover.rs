@@ -80,7 +80,7 @@ fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
         for (selected, _) in sort_options(provider) {
             assert!(matches!(
                 query_for(provider, Mode::Search, "sodium", selected_kind, selected),
-                Ok(Query::Search { term, kind, sort: Some(sort), cursor: None })
+                Ok(Query::Search { term, kind, sort: Some(sort), cursor: None, .. })
                     if term == "sodium" && sort == selected && kind == selected_kind
             ));
         }

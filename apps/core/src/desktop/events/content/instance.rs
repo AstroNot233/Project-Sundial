@@ -102,6 +102,14 @@ impl ContentInstance {
         }
     }
 
+    pub fn search_target(
+        &self,
+    ) -> Result<Option<crate::desktop::content_catalog::SearchTarget>, ContentError> {
+        Ok(self
+            .target()?
+            .map(crate::desktop::content_catalog::SearchTarget::from_instance))
+    }
+
     pub(super) fn target(&self) -> Result<Option<Target>, ContentError> {
         match &self.owner {
             Owner::Profile(id) => Ok(profile_target(&self.profile(id)?)),

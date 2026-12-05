@@ -11,7 +11,7 @@ use super::super::modrinth::{
 };
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectKind, ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,
+    ProjectKind, ProjectSummary, Query, SearchSort, SearchTarget, VersionFile, VersionSummary,
 };
 
 pub(super) async fn query(paths: Option<&DataDir>, query: Query) -> Result<Lookup, String> {
@@ -21,10 +21,11 @@ pub(super) async fn query(paths: Option<&DataDir>, query: Query) -> Result<Looku
     match query {
         Query::Search {
             term,
+            target,
             kind,
             sort,
             cursor,
-        } => search(&service, term, kind, sort, offset(cursor)?)
+        } => search(&service, term, kind, sort, target.as_ref(), offset(cursor)?)
             .await
             .map(Lookup::Search),
         Query::Project { key, .. } => project(&service, key)
@@ -51,9 +52,10 @@ async fn search(
     term: String,
     kind: Option<ProjectKind>,
     sort: Option<SearchSort>,
+    target: Option<&SearchTarget>,
     offset: u32,
 ) -> Result<Page<ProjectSummary>, CatalogError> {
-    let request = search_request(term, kind, sort, offset)?;
+    let request = search_request(term, kind, sort, target, offset)?;
     let SearchResult::Offset(page) = service.search(request).await? else {
         return Err(CatalogError::WorkerProtocol);
     };
@@ -69,6 +71,7 @@ fn search_request(
     term: String,
     kind: Option<ProjectKind>,
     sort: Option<SearchSort>,
+    target: Option<&SearchTarget>,
     offset: u32,
 ) -> Result<Search, CatalogError> {
     let mut request = Search::new(term, offset, PAGE_SIZE)?;
@@ -80,6 +83,18 @@ fn search_request(
             value: project_type.to_owned(),
         }]);
     }
+    if let Some(target) = target {
+        request
+            .facets
+            .push(vec![equals(FacetField::Versions, target.minecraft())]);
+        request.facets.push(
+            target
+                .loaders()
+                .iter()
+                .map(|loader| equals(FacetField::Categories, loader))
+                .collect(),
+        );
+    }
     let request = match sort {
         Some(SearchSort::Relevance) => request.with_sort(ModrinthSort::Relevance),
         Some(SearchSort::Downloads) => request.with_sort(ModrinthSort::Downloads),
@@ -87,6 +102,14 @@ fn search_request(
         None => request,
     };
     Ok(request)
+}
+
+fn equals(field: FacetField, value: &str) -> Facet {
+    Facet {
+        field,
+        comparison: Comparison::Equal,
+        value: value.to_owned(),
+    }
 }
 
 fn project_hit(hit: ProjectHit) -> ProjectSummary {

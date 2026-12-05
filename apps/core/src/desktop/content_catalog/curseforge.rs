@@ -9,17 +9,18 @@ use super::super::curseforge::{
 };
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectKind, ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,
+    ProjectKind, ProjectSummary, Query, SearchSort, SearchTarget, VersionFile, VersionSummary,
 };
 
 pub(super) async fn query(query: Query) -> Result<Lookup, String> {
     match query {
         Query::Search {
             term,
+            target,
             kind,
             sort,
             cursor,
-        } => search(term, kind, sort, page_request(cursor)?)
+        } => search(term, kind, sort, target.as_ref(), page_request(cursor)?)
             .await
             .map(Lookup::Search),
         Query::Project { key, kind } => project(&key, kind)
@@ -49,11 +50,18 @@ async fn search(
     term: String,
     kind: Option<ProjectKind>,
     sort: Option<SearchSort>,
+    target: Option<&SearchTarget>,
     page: PageRequest,
 ) -> Result<Page<ProjectSummary>, CatalogError> {
     let request = Search::new(term, page)?;
     let request = match kind {
         Some(kind) => request.with_class(kind.curseforge_class())?,
+        None => request,
+    };
+    let request = match target {
+        Some(target) => request
+            .with_game_version(target.minecraft())?
+            .with_loaders(target.curseforge_loaders())?,
         None => request,
     };
     let request = match sort {
@@ -161,13 +169,14 @@ fn project_summary(project: Mod) -> ProjectSummary {
 
 fn version_summary(file: File) -> VersionSummary {
     let download = VersionFile::curseforge(&file);
+    let loaders = axlauncher_instance_content::targets::loader_tags(&file.game_versions);
     VersionSummary {
         id: file.id.to_string(),
         project_id: file.mod_id.to_string(),
         number: file.display_name,
         date: file.file_date,
         game_versions: file.game_versions,
-        loaders: Vec::new(),
+        loaders,
         files: vec![download],
     }
 }
