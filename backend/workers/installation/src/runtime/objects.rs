@@ -150,10 +150,7 @@ fn decode_packed(packed: &Path, target: &Path, raw: &Object) -> Result<(), Runti
         Err(error) if error.kind() == io::ErrorKind::NotFound => result,
         Err(error) => {
             if result.is_err() {
-                eprintln!(
-                    "Could not remove packed runtime object {}: {error}",
-                    packed.display()
-                );
+                eprintln!("Could not remove a packed runtime object: {error}");
             }
             result.and(Err(write_error(packed.to_owned(), error)))
         }
