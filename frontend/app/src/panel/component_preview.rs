@@ -41,6 +41,7 @@ pub(super) struct ComponentPreview {
     primary_added: bool,
     switch_on: bool,
     show_snapshots: bool,
+    sort_field: usize,
     descending_sort: bool,
 }
 
@@ -72,7 +73,8 @@ impl ComponentPreview {
             primary_added: false,
             switch_on: true,
             show_snapshots: false,
-            descending_sort: false,
+            sort_field: 0,
+            descending_sort: true,
         }
     }
 }

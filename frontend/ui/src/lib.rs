@@ -15,6 +15,7 @@
 mod controls;
 mod feedback;
 mod indicators;
+mod menu;
 mod overlays;
 mod palette;
 mod toggle;
@@ -32,9 +33,9 @@ pub use controls::{
 };
 pub use feedback::{ProgressState, quiet_progress, quiet_toast};
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_tile, tag};
+pub use menu::{QuietMenu, QuietMenuItem, quiet_dropdown};
 pub use overlays::{
-    ConfirmationKind, open_quiet_confirmation, open_quiet_dialog, quiet_dropdown, quiet_popover,
-    quiet_tooltip,
+    ConfirmationKind, open_quiet_confirmation, open_quiet_dialog, quiet_popover, quiet_tooltip,
 };
 pub use palette::Palette;
 pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox};
@@ -53,7 +54,6 @@ pub use gpui_kit::component::{
     input::{Input, InputEvent, InputState, NumberInput, Textarea, TextareaState},
     label::Label,
     link::Link,
-    menu::{DropdownMenu, PopupMenu, PopupMenuItem},
     notification::NotificationType,
     pagination::Pagination,
     progress::Progress,

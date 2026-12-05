@@ -8,7 +8,7 @@ use std::rc::Rc;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     Anchor, AnyElement, App, Button, ButtonVariants, Context, IconName, IntoElement, Label,
-    PopupMenu, PopupMenuItem, RadioGroup, Sizable, Window, div, filter_button, h_flex,
+    QuietMenu, QuietMenuItem, RadioGroup, Sizable, Window, div, filter_button, h_flex,
     primary_button, quiet_dropdown, quiet_popover, search_input, v_flex,
 };
 
@@ -119,16 +119,17 @@ impl Discover {
 type SortSelection = dyn Fn(&usize, &mut Window, &mut App);
 
 fn sort_menu(
-    mut menu: PopupMenu,
+    mut menu: QuietMenu,
     provider: Provider,
     selected: SearchSort,
     select: &Rc<SortSelection>,
     cx: &App,
-) -> PopupMenu {
+) -> QuietMenu {
+    menu = menu.section(tr(cx, "discover.sort.label"));
     for (index, (sort, key)) in sort_options(provider).enumerate() {
         let select = select.clone();
-        let item = PopupMenuItem::new(tr(cx, key)).checked(sort == selected);
-        menu = menu.item(item.on_click(move |_, window, cx| select(&index, window, cx)));
+        let item = QuietMenuItem::new(tr(cx, key)).checked(sort == selected);
+        menu = menu.item(item.on_click(move |window, cx| select(&index, window, cx)));
     }
     menu
 }

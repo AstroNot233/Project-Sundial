@@ -7,10 +7,10 @@ use gpui_kit::component::{dialog::Dialog, popover::Popover};
 use gpui_kit::prelude::FluentBuilder;
 
 use crate::{
-    ActiveTheme, Anchor, AnyElement, AnyView, App, Button, ButtonVariants, Context, DialogEntrance,
-    DialogFooter, Disableable, DropdownMenu, ElementId, Hsla, Icon, IconName, IntoElement, Palette,
-    ParentElement, PopupMenu, SharedString, Styled, Tooltip, Window, WindowExt, div,
-    primary_button, px, rgb, secondary_button, tokens,
+    ActiveTheme, AnyElement, AnyView, App, Button, ButtonVariants, DialogEntrance, DialogFooter,
+    Disableable, ElementId, Hsla, Icon, IconName, IntoElement, Palette, ParentElement,
+    SharedString, Styled, Tooltip, Window, WindowExt, div, primary_button, px, rgb,
+    secondary_button, tokens,
 };
 
 /// Opens a centered dialog. Kit handles Escape, backdrop dismissal and focus restoration.
@@ -145,24 +145,6 @@ pub fn quiet_popover(
         .rounded(tokens::POPUP_RADIUS)
         .text_color(cx.theme().popover_foreground)
         .child(content)
-        .into_any_element()
-}
-
-/// Attaches a Quiet command menu to a button. Menu items own their action,
-/// checked and disabled states. Kit handles arrows, Enter and dismissal.
-pub fn quiet_dropdown(
-    trigger: Button,
-    anchor: Anchor,
-    disabled: bool,
-    build: impl Fn(PopupMenu, &mut Window, &mut Context<'_, PopupMenu>) -> PopupMenu + 'static,
-) -> AnyElement {
-    if disabled {
-        return trigger.disabled(true).into_any_element();
-    }
-    trigger
-        .dropdown_menu_with_anchor(anchor, move |menu, window, cx| {
-            build(menu.min_w(tokens::MENU_MIN_WIDTH), window, cx)
-        })
         .into_any_element()
 }
 

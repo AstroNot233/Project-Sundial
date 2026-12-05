@@ -10,13 +10,13 @@ use axlauncher_core::desktop::java::JavaCatalog;
 use axlauncher_ui as gpui;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, Context, Disableable, DropdownMenu, ElementId, Entity,
-    IconName, IntoElement, Label, PopupMenu, PopupMenuItem, RenderOnce, Sizable, WeakEntity,
-    Window, h_flex, v_flex,
+    ActiveTheme, Anchor, AnyElement, App, Button, Context, ElementId, Entity, IconName,
+    IntoElement, Label, QuietMenu, QuietMenuItem, RenderOnce, Sizable, WeakEntity, Window, h_flex,
+    quiet_dropdown, v_flex,
 };
 
 use super::operation::preference_owner;
-use super::{JavaPanel, Operation, java_feedback, java_id, java_path_label, runtime_title};
+use super::{JavaPanel, Operation, java_feedback, java_id, runtime_title};
 
 #[derive(IntoElement)]
 pub(in crate::panel) struct InstancePicker {
@@ -53,12 +53,9 @@ impl InstancePicker {
             .when_some(selected, |trigger, path| {
                 trigger.tooltip(path.display().to_string())
             });
-        if panel.busy() {
-            return trigger.disabled(true).into_any_element();
-        }
-        trigger
-            .dropdown_menu(move |menu, _, _| target.menu(menu, &catalog))
-            .into_any_element()
+        quiet_dropdown(trigger, Anchor::TopLeft, panel.busy(), move |menu, _, _| {
+            target.menu(menu, &catalog)
+        })
     }
 }
 
@@ -116,7 +113,7 @@ struct InstanceChoice {
 }
 
 impl InstanceChoice {
-    fn menu(&self, menu: PopupMenu, catalog: &JavaCatalog) -> PopupMenu {
+    fn menu(&self, menu: QuietMenu, catalog: &JavaCatalog) -> QuietMenu {
         let selected = catalog.instance_preference(&self.instance);
         let mut menu = menu
             .scrollable(true)
@@ -128,21 +125,18 @@ impl InstanceChoice {
         menu
     }
 
-    fn item(&self, label: String, path: Option<PathBuf>, selected: Option<&Path>) -> PopupMenuItem {
+    fn item(&self, label: String, path: Option<PathBuf>, selected: Option<&Path>) -> QuietMenuItem {
         let checked = path.as_deref() == selected;
         let id = path.as_deref().map_or_else(
             || ElementId::Name("instance-java-automatic".into()),
             |path| java_id("instance-java-option", path),
         );
-        let item = PopupMenuItem::element(move |_, cx| {
-            java_path_label(id.clone(), label.clone(), cx.theme().foreground)
-        })
-        .checked(checked);
+        let item = QuietMenuItem::new(label).id(id).checked(checked);
         if checked {
             return item;
         }
         let target = self.clone();
-        item.on_click(move |_, _, cx| {
+        item.on_click(move |_, cx| {
             let _ = target
                 .panel
                 .update(cx, |view, cx| target.select(view, path.clone(), cx));

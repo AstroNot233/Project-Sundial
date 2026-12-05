@@ -53,7 +53,18 @@ pub(super) const DIALOG_WIDTH: Pixels = px(480.);
 pub(super) const DIALOG_RADIUS: Pixels = px(20.);
 pub(super) const POPUP_RADIUS: Pixels = px(12.);
 pub(super) const TOAST_WIDTH: Pixels = px(360.);
-pub(super) const MENU_MIN_WIDTH: Pixels = px(212.);
+pub(super) const MENU_WIDTH: Pixels = px(224.);
+pub(super) const MENU_PADDING: Pixels = px(6.);
+pub(super) const MENU_ITEM_HEIGHT: Pixels = px(34.);
+pub(super) const MENU_ITEM_RADIUS: Pixels = px(8.);
+pub(super) const MENU_ITEM_INSET: Pixels = px(10.);
+pub(super) const MENU_SECTION_HEIGHT: Pixels = px(26.);
+pub(super) const MENU_SECTION_TOP: Pixels = px(4.);
+pub(super) const MENU_SECTION_LINE: Pixels = px(16.);
+pub(super) const MENU_SEPARATOR_X: Pixels = px(8.);
+pub(super) const MENU_SEPARATOR_Y: Pixels = px(6.);
+pub(super) const MENU_ICON_SIZE: Pixels = px(16.);
+pub(super) const MENU_CHECK_SIZE: Pixels = px(15.);
 pub(super) const PROGRESS_HEIGHT: Pixels = px(6.);
 pub(super) const PROGRESS_SUCCESS: u32 = 0x6BC63E;
 pub(super) const PROGRESS_ERROR: u32 = 0xF2545B;
@@ -92,6 +103,16 @@ pub(super) struct Colors {
     pub(super) surface: u32,
     pub(super) menu: &'static str,
     pub(super) menu_highlight: &'static str,
+    pub(super) menu_bg: u32,
+    pub(super) menu_selected_bg: u32,
+    pub(super) menu_hover: u32,
+    pub(super) menu_separator: u32,
+    pub(super) menu_section: u32,
+    pub(super) menu_danger: u32,
+    pub(super) menu_accent: u32,
+    pub(super) menu_inner_highlight: Option<u32>,
+    pub(super) menu_shadow_far: u32,
+    pub(super) menu_shadow_near: u32,
     pub(super) progress_track: u32,
     chrome: &'static str,
     field: &'static str,
@@ -134,6 +155,16 @@ pub(super) const DARK: Colors = Colors {
     surface: 0x2D3138,
     menu: "#35384D",
     menu_highlight: "#5B3450",
+    menu_bg: 0x35384D,
+    menu_selected_bg: 0x5B3450,
+    menu_hover: 0xFFFFFF0F,
+    menu_separator: 0xFFFFFF0F,
+    menu_section: 0x808399,
+    menu_danger: 0xE5767A,
+    menu_accent: 0xF066A4,
+    menu_inner_highlight: Some(0xFFFFFF0F),
+    menu_shadow_far: 0x0000006B,
+    menu_shadow_near: 0x00000047,
     progress_track: 0x4C515B,
     chrome: "#181923",
     field: "#1A1B26",
@@ -176,6 +207,16 @@ pub(super) const LIGHT: Colors = Colors {
     surface: 0xFFFFFF,
     menu: "#FFFFFF",
     menu_highlight: "#F7D9E6",
+    menu_bg: 0xFFFFFF,
+    menu_selected_bg: 0xF7D9E6,
+    menu_hover: 0x0000000B,
+    menu_separator: 0x00000012,
+    menu_section: 0x878C95,
+    menu_danger: 0xC94B55,
+    menu_accent: 0xD6538C,
+    menu_inner_highlight: None,
+    menu_shadow_far: 0x1E233229,
+    menu_shadow_near: 0x1E233214,
     progress_track: 0xD4D6DA,
     chrome: "#DCDFE4",
     field: "#E2E5E9",
@@ -233,12 +274,27 @@ impl Colors {
             shadow(self.glass_highlight, px(0.), true),
         ]
     }
+
+    pub(super) fn menu_elevation(&self) -> Vec<BoxShadow> {
+        self.menu_inner_highlight
+            .into_iter()
+            .map(|color| shadow(color, px(0.), true))
+            .chain([
+                shadow_offset(self.menu_shadow_far, px(12.), px(32.), false),
+                shadow_offset(self.menu_shadow_near, px(2.), px(6.), false),
+            ])
+            .collect()
+    }
 }
 
 fn shadow(color: u32, blur_radius: Pixels, inset: bool) -> BoxShadow {
+    shadow_offset(color, px(1.), blur_radius, inset)
+}
+
+fn shadow_offset(color: u32, y_offset: Pixels, blur_radius: Pixels, inset: bool) -> BoxShadow {
     BoxShadow {
         color: rgba(color).into(),
-        offset: point(px(0.), px(1.)),
+        offset: point(px(0.), y_offset),
         blur_radius,
         spread_radius: px(0.),
         inset,

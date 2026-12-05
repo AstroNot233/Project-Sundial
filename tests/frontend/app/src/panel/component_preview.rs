@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_ui::{
-    AppContext, Button, ConfirmationKind, Context, ElementId, IntoElement, Label, ParentElement,
-    Render, Role, Window, WindowExt, WindowOptions, accessibility_snapshots, div, kit,
-    open_quiet_confirmation, open_quiet_dialog, point, px, quiet_popover,
+    Anchor, AppContext, Button, ConfirmationKind, Context, ElementId, IconName, IntoElement, Label,
+    ParentElement, QuietMenuItem, Render, Role, Window, WindowExt, WindowOptions,
+    accessibility_snapshots, div, kit, open_quiet_confirmation, open_quiet_dialog, point, px,
+    quiet_dropdown, quiet_popover,
 };
-use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
 
 use super::{ComponentPreview, tr};
 
@@ -161,4 +162,168 @@ fn press_key(window: &mut VisualTestContext, key: &str) {
         prefer_character_input: false,
     });
     window.simulate_event(KeyUpEvent { keystroke });
+}
+
+#[test]
+fn dropdown_menu_supports_keyboard_navigation_and_focus_restoration() -> gpui::Result<()> {
+    let app = TestAppContext::single();
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut window = dropdown_fixture(&app, false, log.clone())?;
+    let trigger = focus_trigger(&mut window);
+
+    press_key(&mut window, "enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!trigger.is_focused(window));
+        assert!(has_role(window, Role::Menu));
+    });
+
+    press_key(&mut window, "down");
+    assert_eq!(selected_item_label(&mut window).as_deref(), Some("First"));
+    press_key(&mut window, "down");
+    assert_eq!(selected_item_label(&mut window).as_deref(), Some("Second"));
+    press_key(&mut window, "down");
+    assert_eq!(selected_item_label(&mut window).as_deref(), Some("Danger"));
+    press_key(&mut window, "up");
+    assert_eq!(selected_item_label(&mut window).as_deref(), Some("Second"));
+    press_key(&mut window, "end");
+    assert_eq!(selected_item_label(&mut window).as_deref(), Some("Danger"));
+    press_key(&mut window, "home");
+    assert_eq!(selected_item_label(&mut window).as_deref(), Some("First"));
+
+    press_key(&mut window, "enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!has_role(window, Role::Menu));
+        assert!(trigger.is_focused(window));
+    });
+    assert_eq!(log.borrow().as_slice(), ["first"]);
+    app.quit();
+    Ok(())
+}
+
+#[test]
+fn dropdown_menu_escape_and_outside_click_dismiss_and_disabled_ignores_click() -> gpui::Result<()> {
+    let app = TestAppContext::single();
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut window = dropdown_fixture(&app, false, log.clone())?;
+    let trigger = focus_trigger(&mut window);
+
+    press_key(&mut window, "enter");
+    press_key(&mut window, "escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!has_role(window, Role::Menu));
+        assert!(trigger.is_focused(window));
+    });
+
+    press_key(&mut window, "enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(has_role(window, Role::Menu));
+    });
+    window.simulate_click(point(px(360.), px(260.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!has_role(window, Role::Menu));
+    });
+    app.quit();
+
+    let disabled_app = TestAppContext::single();
+    let mut disabled_window = dropdown_fixture(&disabled_app, true, log)?;
+    disabled_window.simulate_click(point(px(16.), px(16.)), Modifiers::default());
+    disabled_window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!has_role(window, Role::Menu));
+    });
+    disabled_app.quit();
+    Ok(())
+}
+
+struct DropdownFixture {
+    disabled: bool,
+    log: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+}
+
+impl Render for DropdownFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let log = self.log.clone();
+        let trigger = Button::new("fixture-menu-trigger").label("Actions");
+        div().child(quiet_dropdown(
+            trigger,
+            Anchor::TopLeft,
+            self.disabled,
+            move |menu, _, _| {
+                let first_log = log.clone();
+                let second_log = log.clone();
+                let disabled_log = log.clone();
+                let danger_log = log.clone();
+                menu.separator()
+                    .section("Primary")
+                    .item(
+                        QuietMenuItem::new("First")
+                            .id(ElementId::Name("item-first".into()))
+                            .checked(true)
+                            .on_click(move |_, _| first_log.borrow_mut().push("first")),
+                    )
+                    .item(
+                        QuietMenuItem::new("Second")
+                            .id(ElementId::Name("item-second".into()))
+                            .checked(false)
+                            .on_click(move |_, _| second_log.borrow_mut().push("second")),
+                    )
+                    .separator()
+                    .separator()
+                    .section("Danger Zone")
+                    .item(
+                        QuietMenuItem::new("Disabled")
+                            .id(ElementId::Name("item-disabled".into()))
+                            .disabled(true)
+                            .on_click(move |_, _| disabled_log.borrow_mut().push("disabled")),
+                    )
+                    .item(
+                        QuietMenuItem::new("Danger")
+                            .id(ElementId::Name("item-danger".into()))
+                            .icon(IconName::Delete)
+                            .danger(true)
+                            .on_click(move |_, _| danger_log.borrow_mut().push("danger")),
+                    )
+                    .separator()
+            },
+        ))
+    }
+}
+
+fn dropdown_fixture(
+    app: &TestAppContext,
+    disabled: bool,
+    log: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+) -> gpui::Result<VisualTestContext> {
+    let (handle, _) = app.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|_| DropdownFixture { disabled, log })
+        })
+    })?;
+    let window = VisualTestContext::from_window(handle, app);
+    window.run_until_parked();
+    Ok(window)
+}
+
+fn has_role(window: &Window, role: Role) -> bool {
+    accessibility_snapshots(window)
+        .iter()
+        .any(|snapshot| snapshot.role() == Some(role) && snapshot.visible())
+}
+
+fn selected_item_label(window: &mut VisualTestContext) -> Option<String> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        accessibility_snapshots(window)
+            .into_iter()
+            .find(|snapshot| {
+                snapshot.role() == Some(Role::MenuItem) && snapshot.selected() == Some(true)
+            })
+            .and_then(|snapshot| snapshot.label().map(str::to_owned))
+    })
 }

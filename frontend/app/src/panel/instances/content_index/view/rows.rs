@@ -9,7 +9,7 @@ use axlauncher_core::desktop::content::{
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, Anchor, App, Button, ButtonVariants, Checkbox, Div, ElementId, IconName,
-    IntoElement, ObjectFit, PopupMenuItem, SharedString, Sizable, Window, div, h_flex, img,
+    IntoElement, ObjectFit, QuietMenuItem, SharedString, Sizable, Window, div, h_flex, img,
     quiet_dropdown, quiet_tooltip, rems,
 };
 
@@ -181,14 +181,14 @@ fn kind_label(kind: ResourceKind, cx: &App) -> &'static str {
     }
 }
 
-fn toggle_item(path: &str, action: &Rc<RowHandler>, enabled: bool, cx: &App) -> PopupMenuItem {
+fn toggle_item(path: &str, action: &Rc<RowHandler>, enabled: bool, cx: &App) -> QuietMenuItem {
     let (path, action) = (path.to_owned(), action.clone());
     let key = if enabled {
         "content-index.enable"
     } else {
         "content-index.disable"
     };
-    PopupMenuItem::new(tr(cx, key)).on_click(move |_, window, cx| {
+    QuietMenuItem::new(tr(cx, key)).on_click(move |window, cx| {
         action(RowAction::SetEnabled(path.clone(), enabled), window, cx);
     })
 }
@@ -198,10 +198,10 @@ fn row_menu_item(
     action: &Rc<RowHandler>,
     request: fn(String) -> RowAction,
     label: &str,
-) -> PopupMenuItem {
+) -> QuietMenuItem {
     let (path, action) = (path.to_owned(), action.clone());
-    PopupMenuItem::new(label.to_owned())
-        .on_click(move |_, window, cx| action(request(path.clone()), window, cx))
+    QuietMenuItem::new(label.to_owned())
+        .on_click(move |window, cx| action(request(path.clone()), window, cx))
 }
 
 fn authors(names: &[String], cx: &App) -> String {
