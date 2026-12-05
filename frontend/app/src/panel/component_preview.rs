@@ -37,6 +37,7 @@ pub(super) struct ComponentPreview {
     category: usize,
     checkboxes: [CheckboxState; 3],
     added: bool,
+    primary_added: bool,
     switch_on: bool,
 }
 
@@ -65,6 +66,7 @@ impl ComponentPreview {
                 CheckboxState::Indeterminate,
             ],
             added: false,
+            primary_added: false,
             switch_on: true,
         }
     }
@@ -162,24 +164,17 @@ impl ComponentPreview {
             )
             .child(
                 add_button("preview-add", false, self.added, cx)
-                    .label(tr(
-                        cx,
-                        if self.added {
-                            "component-preview.added"
-                        } else {
-                            "component-preview.add"
-                        },
-                    ))
+                    .label(add_label(self.added, cx))
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.added = true;
                         cx.notify();
                     })),
             )
             .child(
-                add_button("preview-add-primary", true, false, cx)
-                    .label(tr(cx, "component-preview.add"))
+                add_button("preview-add-primary", true, self.primary_added, cx)
+                    .label(add_label(self.primary_added, cx))
                     .on_click(cx.listener(|view, _, _, cx| {
-                        view.added = !view.added;
+                        view.primary_added = true;
                         cx.notify();
                     })),
             )
@@ -332,6 +327,17 @@ fn preview_group(key: &'static str, cx: &App) -> GroupBox {
         Label::new(tr(cx, key))
             .text_sm()
             .text_color(cx.theme().muted_foreground),
+    )
+}
+
+fn add_label(added: bool, cx: &App) -> &'static str {
+    tr(
+        cx,
+        if added {
+            "component-preview.added"
+        } else {
+            "component-preview.add"
+        },
     )
 }
 
