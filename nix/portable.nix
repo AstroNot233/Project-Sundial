@@ -27,6 +27,8 @@ pkgs.runCommand "axlauncher-portable-${version}"
 
     install -Dm755 ${newest}/bin/axlauncher "$out/libexec/axlauncher"
     install -Dm755 ${../packaging/linux/portable-launcher.sh} "$out/bin/axlauncher"
+    install -Dm644 ${newest}/share/doc/axlauncher/NotoSansSC-OFL.txt \
+      "$out/share/doc/axlauncher/NotoSansSC-OFL.txt"
 
     libdirs="${pkgs.glibc}/lib:${pkgs.gcc-unwrapped.lib}/lib:${pkgs.libxkbcommon}/lib:${pkgs.libxcb}/lib"
     loader=$(readlink -f ${pkgs.glibc}/lib/${target.loaderName})

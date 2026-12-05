@@ -50,6 +50,11 @@ try {
     join(stage, "usr/share/doc/axlauncher/copyright"),
     READABLE,
   );
+  copyInto(
+    join(repoRoot, "frontend/ui/assets/NotoSansSC-OFL.txt"),
+    join(stage, "usr/share/doc/axlauncher/NotoSansSC-OFL.txt"),
+    READABLE,
+  );
 
   const usage = execFileSync("du", ["-sk", "--exclude=DEBIAN", stage], { encoding: "utf8" });
   const installedSize = /^(\d+)/.exec(usage)?.[1] ?? "0";

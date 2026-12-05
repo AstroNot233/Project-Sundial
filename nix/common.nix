@@ -127,6 +127,8 @@ in
     runHook preInstall
 
     install -Dm755 target/release/axlauncher "$out/bin/axlauncher"
+    install -Dm644 frontend/ui/assets/NotoSansSC-OFL.txt \
+      "$out/share/doc/axlauncher/NotoSansSC-OFL.txt"
 
     runHook postInstall
   '';
