@@ -15,19 +15,19 @@ mod frontend_boundary;
 #[path = "event_paths/settings.rs"]
 mod settings;
 
-const LAUNCHES: &str = include_str!("../../apps/frontend/src/launches.rs");
-const INSTALLS: &str = include_str!("../../apps/frontend/src/installations.rs");
-const ACTIONS: &str = include_str!("../../apps/frontend/src/panel/instances/actions.rs");
-const SUBSCRIPTIONS: &str = include_str!("../../apps/frontend/src/event_subscriptions.rs");
-const ACCOUNTS: &str = include_str!("../../apps/frontend/src/panel/accounts.rs");
-const ACCOUNTS_STATE: &str = include_str!("../../apps/frontend/src/panel/accounts/view_state.rs");
-const JAVA: &str = include_str!("../../apps/frontend/src/panel/java.rs");
-const INSTANCE_CHANGES: &str = include_str!("../../apps/frontend/src/panel/instances/changes.rs");
+const LAUNCHES: &str = include_str!("../../frontend/app/src/launches.rs");
+const INSTALLS: &str = include_str!("../../frontend/app/src/installations.rs");
+const ACTIONS: &str = include_str!("../../frontend/app/src/panel/instances/actions.rs");
+const SUBSCRIPTIONS: &str = include_str!("../../frontend/app/src/event_subscriptions.rs");
+const ACCOUNTS: &str = include_str!("../../frontend/app/src/panel/accounts.rs");
+const ACCOUNTS_STATE: &str = include_str!("../../frontend/app/src/panel/accounts/view_state.rs");
+const JAVA: &str = include_str!("../../frontend/app/src/panel/java.rs");
+const INSTANCE_CHANGES: &str = include_str!("../../frontend/app/src/panel/instances/changes.rs");
 const WORKER_MANIFEST: &str = include_str!("../../apps/core/lib/Cargo.toml");
 const WORKER_LIFECYCLE: &str = include_str!("../../apps/core/lib/src/client/lifecycle.rs");
 const EVENT_MANIFEST: &str = include_str!("../../apps/event/Cargo.toml");
 const EVENT_LIB: &str = include_str!("../../apps/event/src/lib.rs");
-const FRONTEND_LIB: &str = include_str!("../../apps/frontend/src/lib.rs");
+const FRONTEND_LIB: &str = include_str!("../../frontend/app/src/lib.rs");
 const CRATE_GUIDE: &str = include_str!("../../.agents/docs/crates.md");
 const EVENT_README: &str = include_str!("../../apps/event/README.md");
 const CONTENT_TASKS: &str = include_str!("../../apps/core/src/desktop/events/content/tasks.rs");
@@ -35,10 +35,9 @@ const CONTENT_OBSERVE: &str = include_str!("../../apps/core/src/desktop/events/c
 const CONTENT_OPERATIONS: &str =
     include_str!("../../apps/core/src/desktop/events/content/operations.rs");
 const DESKTOP_LIFECYCLE: &str = include_str!("../../apps/core/src/desktop/events/lifecycle.rs");
-const CONTENT_DEBUG: &str =
-    include_str!("../../apps/frontend/src/panel/instances/content_index.rs");
+const CONTENT_DEBUG: &str = include_str!("../../frontend/app/src/panel/instances/content_index.rs");
 const CONTENT_ACTIONS: &str =
-    include_str!("../../apps/frontend/src/panel/instances/content_index/actions.rs");
+    include_str!("../../frontend/app/src/panel/instances/content_index/actions.rs");
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
 const HOST_BOOTSTRAP: &str = include_str!("../../apps/core/src/host_bootstrap.rs");
 
@@ -91,7 +90,7 @@ fn panels_own_their_subscription_lifecycle() {
     assert!(!ACCOUNTS.contains("AccountCommitted"));
     assert!(ACCOUNTS_STATE.contains("account_events.subscribe("));
     assert!(!ACCOUNTS_STATE.contains("account_events.subscribe_latest("));
-    let install_events = include_str!("../../apps/frontend/src/panel/java/install_events.rs");
+    let install_events = include_str!("../../frontend/app/src/panel/java/install_events.rs");
     assert!(JAVA.contains("watch_installs") && install_events.contains("subscribe_latest"));
     assert!(!JAVA.contains("install_events:"));
     assert!(INSTANCE_CHANGES.contains("PanelSubscriptions"));
@@ -147,11 +146,10 @@ fn workers_cannot_publish_desktop_events() {
 fn only_core_composes_and_publishes_the_desktop_bus() {
     let root = repository_root();
     for directory in [
-        "apps/frontend/src",
+        "frontend/app/src",
         "apps/core/lib",
         "apps/plugins",
         "host",
-        "platforms",
         "tools",
     ] {
         for_rust_file(&root.join(directory), &|path, source| {

@@ -51,9 +51,9 @@ path = [
   "apps/core/src/desktop/modpacks/facade.rs",
   "apps/core/src/desktop/modpacks/finalize.rs",
   "apps/core/src/desktop/modpacks/suspended.rs",
-  "apps/frontend/src/panel/java/install_events.rs",
-  "apps/frontend/src/modpacks/view/inspection.rs",
-  "apps/frontend/src/panel/profile_creation/modpack_import.rs",
+  "frontend/app/src/panel/java/install_events.rs",
+  "frontend/app/src/modpacks/view/inspection.rs",
+  "frontend/app/src/panel/profile_creation/modpack_import.rs",
   "shared/scheduler-backend/src/context.rs",
   "tests/apps/core/minecraft/mc_version/**",
   "tests/apps/core/spi/src/mc_version.rs",
@@ -61,7 +61,7 @@ path = [
   "tests/apps/core/src/desktop/modpacks/inspect.rs",
   "tests/apps/core/src/desktop/modpacks/manual.rs",
   "tests/apps/core/src/desktop/modpacks/native.rs",
-  "tests/apps/frontend/src/modpacks/service.rs",
+  "tests/frontend/app/src/modpacks/service.rs",
   "tests/tests/event_paths/frontend_boundary.rs",
   "tests/tests/event_paths/dev_tools_graph.rs",
   "tests/tests/event_paths/dependency_graph.rs",
@@ -91,10 +91,10 @@ path = [
   "scripts/tech-debt-client.ts",
   "tests/apps/core/lib/**",
   "apps/core/src/desktop/instance_settings.rs",
-  "apps/frontend/src/panel/memory_edits.rs",
+  "frontend/app/src/panel/memory_edits.rs",
   "tests/apps/core/src/desktop/instance_settings.rs",
   "tests/apps/core/state/src/profile/update.rs",
-  "tests/apps/frontend/src/panel/memory_edits.rs",
+  "tests/frontend/app/src/panel/memory_edits.rs",
   "tests/tests/embedded_workers.rs",
   "tests/tests/embedded_workers/**",
   "tests/tests/unsafe_boundaries.rs",
@@ -109,8 +109,8 @@ path = [
   "apps/core/storage/src/device_user.rs",
   "tests/apps/core/storage/src/device_user.rs",
   "tests/apps/core/storage/layout/**",
-  "tests/apps/frontend/src/panel/instances.rs",
-  "tests/apps/frontend/src/panel/accounts.rs",
+  "tests/frontend/app/src/panel/instances.rs",
+  "tests/frontend/app/src/panel/accounts.rs",
   "tests/tests/filesystem_paths.rs",
   "tests/tests/filesystem_paths/rules.rs",
 ]
@@ -120,7 +120,7 @@ SPDX-License-Identifier = "GPL-3.0-only"
 # JSON cannot carry comments. turbo.jsonc is listed separately below because it
 # is JSONC and does accept `//`.
 [[annotations]]
-path = [".vscode/settings.json", "package.json", "**/package.json", "apps/frontend/locales/*.json", "tsconfig.json"]
+path = [".vscode/settings.json", "package.json", "**/package.json", "frontend/app/locales/*.json", "tsconfig.json"]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 

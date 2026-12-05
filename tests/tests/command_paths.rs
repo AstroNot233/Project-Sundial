@@ -10,15 +10,15 @@ use std::path::{Path, PathBuf};
 const SETTINGS_FINALIZE: &str = include_str!("../../apps/core/src/desktop/settings/finalize.rs");
 const SETTINGS_COMMAND: &str = include_str!("../../apps/core/src/desktop/settings/command.rs");
 const SETTINGS_FACADE: &str = include_str!("../../apps/core/src/desktop/settings/facade.rs");
-const ENVIRONMENT: &str = include_str!("../../apps/frontend/src/panel/environment.rs");
-const LANGUAGE: &str = include_str!("../../apps/frontend/src/panel/environment/language.rs");
-const SOURCES: &str = include_str!("../../apps/frontend/src/panel/service_sources.rs");
-const GLOBAL_HEAP: &str = include_str!("../../apps/frontend/src/panel/java/memory.rs");
+const ENVIRONMENT: &str = include_str!("../../frontend/app/src/panel/environment.rs");
+const LANGUAGE: &str = include_str!("../../frontend/app/src/panel/environment/language.rs");
+const SOURCES: &str = include_str!("../../frontend/app/src/panel/service_sources.rs");
+const GLOBAL_HEAP: &str = include_str!("../../frontend/app/src/panel/java/memory.rs");
 const INSTANCE_SETTINGS: &str = include_str!("../../apps/core/src/desktop/instance_settings.rs");
 const SETTINGS_COMMANDS: &str =
-    include_str!("../../apps/frontend/src/panel/environment/settings_commands.rs");
+    include_str!("../../frontend/app/src/panel/environment/settings_commands.rs");
 const SETTINGS_COMMANDS_STATE: &str =
-    include_str!("../../apps/frontend/src/panel/environment/settings_commands/state.rs");
+    include_str!("../../frontend/app/src/panel/environment/settings_commands/state.rs");
 const SCHEDULER_LIB: &str = include_str!("../../shared/scheduler/src/lib.rs");
 
 #[test]
@@ -143,7 +143,7 @@ fn desktop_payloads_use_the_state_version_envelope() {
 
 #[test]
 fn the_frontend_cannot_name_the_backend_scheduler() {
-    let frontend = repository_root().join("apps/frontend/src");
+    let frontend = repository_root().join("frontend/app/src");
     for_each_rust_file(&frontend, &mut |path, source| {
         assert!(
             !source.contains("axlauncher_scheduler_backend"),
@@ -163,7 +163,7 @@ fn the_frontend_cannot_name_the_backend_scheduler() {
 #[test]
 fn modpack_queries_and_installs_enter_through_the_facade() {
     let root = repository_root();
-    let frontend = root.join("apps/frontend/src");
+    let frontend = root.join("frontend/app/src");
     for_each_rust_file(&frontend, &mut |path, source| {
         for banned in [
             "DesktopModpacks",
@@ -186,7 +186,7 @@ fn modpack_queries_and_installs_enter_through_the_facade() {
     });
     let facade = include_str!("../../apps/core/src/desktop/modpacks/facade.rs");
     assert!(facade.contains(".query(") && facade.contains(".submit_cancellable("));
-    let java = include_str!("../../apps/frontend/src/panel/java/install_events.rs");
+    let java = include_str!("../../frontend/app/src/panel/java/install_events.rs");
     assert!(java.contains("ModpackInstallTerminal") && java.contains("self.refresh(cx)"));
     for owner in ["command.rs", "install.rs", "acquisition.rs"] {
         let source =
@@ -197,7 +197,7 @@ fn modpack_queries_and_installs_enter_through_the_facade() {
 
 #[test]
 fn desktop_writes_enter_through_the_observing_core_services() {
-    let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
+    let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontend/app/src");
     verify_desktop_event_paths(&frontend, &frontend);
 }
 

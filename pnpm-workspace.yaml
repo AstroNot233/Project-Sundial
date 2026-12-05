@@ -3,7 +3,8 @@
 
 packages:
   - 'apps/*'
-  - 'platforms/*'
+  - 'frontend/*'
+  - 'host/*'
   - 'tests'
 
 # Refuse packages published more recently than this. A compromised release is

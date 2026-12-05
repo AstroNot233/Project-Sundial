@@ -31,14 +31,14 @@ members = [
   "apps/core/storage",
   "apps/core/storage/layout",
   "apps/event",
-  "apps/frontend",
   "apps/plugins/modpack",
-  "apps/ui",
-  "apps/ui/content-render",
+  "frontend/app",
+  "frontend/content-render",
+  "frontend/ui",
   "host/entry",
-  "platforms/linux",
-  "platforms/macos",
-  "platforms/windows",
+  "host/linux",
+  "host/macos",
+  "host/windows",
   "shared/attributes",
   "shared/scheduler",
   "shared/scheduler-backend",
@@ -133,13 +133,13 @@ keyring = "4.2.0"
 axlauncher_attributes = { path = "shared/attributes" }
 axlauncher_content_catalog = { path = "apps/content_catalog" }
 axlauncher_content_index = { path = "apps/core/content/content_index" }
-axlauncher_content_render = { path = "apps/ui/content-render" }
+axlauncher_content_render = { path = "frontend/content-render" }
 axlauncher_core = { path = "apps/core" }
 axlauncher_domain = { path = "apps/core/domain" }
 axlauncher_download_engine = { path = "apps/core/lib/download_engine" }
 axlauncher_download_spi = { path = "apps/core/spi/download" }
 axlauncher_event = { path = "apps/event" }
-axlauncher_frontend = { path = "apps/frontend" }
+axlauncher_frontend = { path = "frontend/app" }
 axlauncher_host = { path = "host/entry" }
 axlauncher_install = { path = "apps/core/minecraft/install" }
 axlauncher_install_runtime = { path = "apps/core/lib/installation" }
@@ -159,7 +159,7 @@ axlauncher_spi = { path = "apps/core/spi" }
 axlauncher_state = { path = "apps/core/state" }
 axlauncher_storage = { path = "apps/core/storage" }
 axlauncher_storage_layout = { path = "apps/core/storage/layout" }
-axlauncher_ui = { path = "apps/ui" }
+axlauncher_ui = { path = "frontend/ui" }
 axlauncher_worker = { path = "apps/core/lib" }
 jiff = { version = "=1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 sysinfo = { version = "0.40.4", default-features = false }

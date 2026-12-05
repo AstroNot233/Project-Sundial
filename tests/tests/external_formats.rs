@@ -21,8 +21,15 @@ use std::path::{Path, PathBuf};
 use auditor::audit_snippet;
 
 const WORKSPACE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-const SOURCE_ROOTS: [&str; 3] = ["apps", "platforms", "shared"];
-const PRODUCTION_ROOTS: [&str; 5] = ["apps", "host", "platforms", "shared", "tools"];
+const SOURCE_ROOTS: [&str; 6] = [
+    "apps",
+    "frontend",
+    "host/linux",
+    "host/macos",
+    "host/windows",
+    "shared",
+];
+const PRODUCTION_ROOTS: [&str; 5] = ["apps", "frontend", "host", "shared", "tools"];
 
 /// Name fragments that appear only when a foreign format is read or converted
 /// inside this codebase.

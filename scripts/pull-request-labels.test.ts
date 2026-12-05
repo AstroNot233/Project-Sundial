@@ -24,12 +24,13 @@ void test("the aggregator maps to domain", () => {
 });
 
 void test("ui and frontend are distinct modules", () => {
-  assert.deepEqual(modulesForPaths(["apps/ui/src/lib.rs"]), ["ui"]);
-  assert.deepEqual(modulesForPaths(["apps/frontend/src/lib.rs"]), ["frontend"]);
+  assert.deepEqual(modulesForPaths(["frontend/ui/src/lib.rs"]), ["ui"]);
+  assert.deepEqual(modulesForPaths(["frontend/content-render/src/lib.rs"]), ["ui"]);
+  assert.deepEqual(modulesForPaths(["frontend/app/src/lib.rs"]), ["frontend"]);
 });
 
 void test("platform shells map to platforms", () => {
-  assert.deepEqual(modulesForPaths(["platforms/windows/src/main.rs"]), [
+  assert.deepEqual(modulesForPaths(["host/windows/src/main.rs"]), [
     "platforms",
   ]);
 });
@@ -67,9 +68,9 @@ void test("several modules are deduplicated and sorted", () => {
   assert.deepEqual(
     modulesForPaths([
       "apps/core/network/src/lib.rs",
-      "apps/ui/src/lib.rs",
+      "frontend/ui/src/lib.rs",
       "apps/core/network/src/other.rs",
-      "apps/frontend/src/lib.rs",
+      "frontend/app/src/lib.rs",
     ]),
     ["frontend", "network", "ui"],
   );

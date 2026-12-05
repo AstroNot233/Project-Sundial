@@ -34,8 +34,10 @@ const MAX_CHANGED_FILES = 40;
 const TESTS_DIRECTORY = "tests";
 const TEST_ROOT = `${TESTS_DIRECTORY}/`;
 const APPS_ROOT = "apps";
+const FRONTEND_ROOT = "frontend";
 const HOST_ROOT = "host";
 const SHARED_ROOT = "shared";
+const FLAT_CRATE_ROOTS: readonly string[] = [FRONTEND_ROOT, HOST_ROOT, SHARED_ROOT];
 const CORE_GROUP = "core";
 const LIB_DIRECTORY = "lib";
 const SOURCE_DIRECTORY = "src";
@@ -126,52 +128,18 @@ export function changedFileKind(path: string): ChangedFileKind {
   return path.startsWith(TEST_ROOT) ? "test" : "source";
 }
 
-/// The crate directory a file under `apps/`, `host/` or their mirrored tests
-/// belongs to, such as `apps/core/state` or `host/entry`. `lib` only groups the
-/// crate sources, so it is not part of the directory; `src`, `tests`,
+/// The crate directory containing a file or its mirrored test, such as
+/// `apps/core/state`, `frontend/app` or `host/entry`. `src`, `tests`,
 /// `examples` and `benches` mark where the crate's own tree begins.
 export function crateDirectory(path: string): string | undefined {
   const segments = path.split("/");
   const prefixLength = segments[SEGMENT.root] === TESTS_DIRECTORY ? SEGMENT.first : 0;
-  if (segments[prefixLength] === HOST_ROOT) {
-    return hostCrateDirectory(segments, prefixLength);
-  }
-  if (segments[prefixLength] === SHARED_ROOT) {
-    return sharedCrateDirectory(segments, prefixLength);
-  }
-  if (segments[prefixLength] !== APPS_ROOT) {
+  const root = segments[prefixLength];
+  if (root === undefined || (root !== APPS_ROOT && !FLAT_CRATE_ROOTS.includes(root))) {
     return undefined;
   }
-  const crateIndex = prefixLength + crateOffset(segments, prefixLength);
-  if (segments[crateIndex] === undefined) {
-    return undefined;
-  }
-  const end = segments.findIndex(
-    (segment, index) => index > crateIndex && CRATE_TREE_MARKERS.has(segment),
-  );
-  const last = end < 0 ? segments.length : end;
-  return segments.slice(0, last).join("/");
-}
-
-/// A host crate is one directory below `host/`, with no grouping level.
-function hostCrateDirectory(segments: readonly string[], hostIndex: number): string | undefined {
-  const crateIndex = hostIndex + SEGMENT.first;
-  if (segments[crateIndex] === undefined) {
-    return undefined;
-  }
-  const end = segments.findIndex(
-    (segment, index) => index > crateIndex && CRATE_TREE_MARKERS.has(segment),
-  );
-  const last = end < 0 ? segments.length : end;
-  return segments.slice(0, last).join("/");
-}
-
-/// A shared crate is one directory below `shared/`.
-function sharedCrateDirectory(
-  segments: readonly string[],
-  sharedIndex: number,
-): string | undefined {
-  const crateIndex = sharedIndex + SEGMENT.first;
+  const offset = root === APPS_ROOT ? crateOffset(segments, prefixLength) : SEGMENT.first;
+  const crateIndex = prefixLength + offset;
   if (segments[crateIndex] === undefined) {
     return undefined;
   }
@@ -218,8 +186,7 @@ export function mirroredCrate(path: string): string | undefined {
 
 const MIRRORED_SOURCE_ROOTS = [
   `${TEST_ROOT}${APPS_ROOT}/`,
-  `${TEST_ROOT}${HOST_ROOT}/`,
-  `${TEST_ROOT}${SHARED_ROOT}/`,
+  ...FLAT_CRATE_ROOTS.map((root) => `${TEST_ROOT}${root}/`),
 ] as const;
 
 function mirroredSourcePath(path: string): string | undefined {

@@ -37,7 +37,7 @@ here and the source module re-exports it under `#[cfg(test)]`.
 - Repository-wide policy tests belong to the `axlauncher_policy_tests` package
   and live in `tests/tests/`.
 - A test that needs only a crate's public API lives under
-  `tests/apps/<crate path>/tests/` and is declared as a `[[test]]` target in
+  `tests/<workspace-relative crate path>/tests/` and is declared as a `[[test]]` target in
   `Cargo.toml`.
 
 ## Rules

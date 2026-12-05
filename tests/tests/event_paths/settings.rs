@@ -3,8 +3,8 @@
 
 const SETTINGS_FINALIZER: &str =
     include_str!("../../../apps/core/src/desktop/settings/finalize.rs");
-const ROOTS: &str = include_str!("../../../apps/frontend/src/panel/environment/minecraft_roots.rs");
-const WORKSPACE: &str = include_str!("../../../apps/frontend/src/panel/environment/workspace.rs");
+const ROOTS: &str = include_str!("../../../frontend/app/src/panel/environment/minecraft_roots.rs");
+const WORKSPACE: &str = include_str!("../../../frontend/app/src/panel/environment/workspace.rs");
 
 #[test]
 fn root_preferences_share_the_settings_pipeline_and_locked_update() {

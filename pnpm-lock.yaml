@@ -195,34 +195,34 @@ importers:
 
   apps/core: {}
 
-  apps/frontend:
+  frontend/app:
     dependencies:
       '@axlauncher/core':
         specifier: workspace:*
-        version: link:../core
+        version: link:../../apps/core
       '@axlauncher/ui':
         specifier: workspace:*
         version: link:../ui
 
-  apps/ui: {}
+  frontend/ui: {}
 
-  platforms/linux:
+  host/linux:
     dependencies:
       '@axlauncher/frontend':
         specifier: workspace:*
-        version: link:../../apps/frontend
+        version: link:../../frontend/app
 
-  platforms/macos:
+  host/macos:
     dependencies:
       '@axlauncher/frontend':
         specifier: workspace:*
-        version: link:../../apps/frontend
+        version: link:../../frontend/app
 
-  platforms/windows:
+  host/windows:
     dependencies:
       '@axlauncher/frontend':
         specifier: workspace:*
-        version: link:../../apps/frontend
+        version: link:../../frontend/app
 
   tests: {}
 
