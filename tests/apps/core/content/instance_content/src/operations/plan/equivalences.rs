@@ -11,7 +11,10 @@ async fn a_learned_curseforge_alias_satisfies_a_modrinth_dependency() {
         vec![version(
             "root",
             "rootver",
-            vec![edge(Some("shared"), None, "required")],
+            vec![
+                edge(Some("shared"), None, "required"),
+                edge(Some("shared-alias"), None, "optional"),
+            ],
         )],
     );
     let mut input = request(&["root"]);
@@ -19,6 +22,9 @@ async fn a_learned_curseforge_alias_satisfies_a_modrinth_dependency() {
     input
         .equivalences
         .push((reference("shared"), curseforge.clone()));
+    input
+        .equivalences
+        .push((reference("shared-alias"), curseforge.clone()));
     input.installed.0.push(InstalledFile {
         project: curseforge.clone(),
         version: None,
@@ -33,5 +39,6 @@ async fn a_learned_curseforge_alias_satisfies_a_modrinth_dependency() {
     let result = plan(Some(&catalog), &catalog, input).await.unwrap();
     assert_eq!(projects(&result), ["root"]);
     assert_eq!(result.satisfied()[0].project, curseforge);
+    assert!(result.optional().is_empty());
     assert!(result.unresolved().is_empty());
 }

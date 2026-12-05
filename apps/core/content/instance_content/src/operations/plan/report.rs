@@ -149,10 +149,21 @@ impl<B> ContentPlan<B> {
             (&left.project, &left.version).cmp(&(&right.project, &right.version))
         });
         self.0.optional.sort_unstable();
-        self.0
-            .optional
-            .dedup_by(|left, right| left.project == right.project);
         self.0.notes.sort_unstable();
         self.0.notes.dedup();
+    }
+
+    pub(super) fn retain_optional(
+        &mut self,
+        mut keep: impl FnMut(&ProjectRef) -> bool,
+        matches: impl Fn(&ProjectRef, &ProjectRef) -> bool,
+    ) {
+        let mut shown = Vec::new();
+        self.0.optional.retain(|suggestion| {
+            let project = &suggestion.project;
+            let show = keep(project) && !shown.iter().any(|other| matches(project, other));
+            shown.extend(show.then(|| project.clone()));
+            show
+        });
     }
 }

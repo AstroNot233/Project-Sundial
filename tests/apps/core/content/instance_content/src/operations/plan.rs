@@ -264,6 +264,40 @@ async fn resolves_disabled_quilt_substitutes_and_replans_accepted_optionals() {
 }
 
 #[tokio::test]
+async fn a_required_project_is_not_repeated_as_an_optional_suggestion() {
+    let mut catalog = Catalog::default();
+    catalog.versions.extend([
+        (
+            "copycats".into(),
+            vec![version(
+                "copycats",
+                "copycats-version",
+                vec![edge(Some("create"), None, "required")],
+            )],
+        ),
+        (
+            "sable".into(),
+            vec![version(
+                "sable",
+                "sable-version",
+                vec![edge(Some("create"), None, "optional")],
+            )],
+        ),
+        (
+            "create".into(),
+            vec![version("create", "create-version", Vec::new())],
+        ),
+    ]);
+    for accepted_optionals in [Vec::new(), vec![reference("create")]] {
+        let mut input = request(&["sable", "copycats"]);
+        input.accepted_optionals = accepted_optionals;
+        let result = plan(Some(&catalog), &catalog, input).await.unwrap();
+        assert_eq!(projects(&result), ["copycats", "create", "sable"]);
+        assert!(result.optional().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn reports_deleted_projects_and_widens_selected_projects_to_beta() {
     let mut catalog = Catalog::default();
     catalog.deleted.insert("deleted".into());

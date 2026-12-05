@@ -4,7 +4,7 @@
 use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::BTreeSet;
 
-use axlauncher_content_index::{Channel, Dependency, DependencyKind, Target};
+use axlauncher_content_index::{Dependency, DependencyKind, Target};
 use axlauncher_spi::{curseforge as cf, modrinth as mr};
 use futures::{StreamExt, stream};
 
@@ -18,8 +18,11 @@ use crate::{
 
 use super::{
     ContentPlan, InstalledFile, InstalledSet, PlanNote, PlanNoteKind, PlanRequest, PlanTooLarge,
-    PlannedInstall, Suggestion, Unresolved, UnresolvedReason, identity::Identity, substitutes,
+    Suggestion, Unresolved, UnresolvedReason, identity::Identity, substitutes,
 };
+
+#[path = "expand/traversal.rs"]
+mod traversal;
 
 const MAX_PLAN_PROJECTS: usize = 256;
 const MAX_CONCURRENT: usize = 8;
@@ -68,6 +71,7 @@ struct Traversal<B> {
     seen: BTreeSet<ProjectRef>,
     unknown: BTreeSet<VersionRef>,
     plan: ContentPlan<B>,
+    accepted: Vec<Need>,
 }
 
 enum Lookup {
@@ -80,11 +84,7 @@ pub(super) async fn resolve<B>(
     curseforge: &impl CurseForgeCatalog,
     request: PlanRequest<B>,
 ) -> Result<ContentPlan<B>, PlanTooLarge> {
-    let mut level = request
-        .roots
-        .into_iter()
-        .map(Need::root)
-        .collect::<Vec<_>>();
+    let roots = request.roots.into_iter().map(Need::root).collect();
     let resolver = Resolver {
         modrinth,
         curseforge,
@@ -98,15 +98,42 @@ pub(super) async fn resolve<B>(
         seen: BTreeSet::new(),
         unknown: BTreeSet::new(),
         plan: ContentPlan::new(request.basis),
+        accepted: Vec::new(),
     };
-    while !level.is_empty() {
-        level = resolver.expand(&mut traversal, level).await?;
+    resolver.walk(&mut traversal, roots).await?;
+    let required = traversal.seen.clone();
+    while !traversal.accepted.is_empty() {
+        let accepted = std::mem::take(&mut traversal.accepted);
+        resolver.walk(&mut traversal, accepted).await?;
     }
     traversal.plan.sort();
+    traversal.plan.retain_optional(
+        |project| {
+            let taken = if resolver.accepted.contains(project) {
+                &required
+            } else {
+                &traversal.seen
+            };
+            !taken.iter().any(|other| resolver.matches(project, other))
+                && !resolver.installed(project).is_some_and(|file| file.enabled)
+        },
+        |left, right| resolver.matches(left, right),
+    );
     Ok(traversal.plan)
 }
 
 impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
+    async fn walk<B>(
+        &self,
+        state: &mut Traversal<B>,
+        mut level: Vec<Need>,
+    ) -> Result<(), PlanTooLarge> {
+        while !level.is_empty() {
+            level = self.expand(state, level).await?;
+        }
+        Ok(())
+    }
+
     async fn expand<B>(
         &self,
         state: &mut Traversal<B>,
@@ -154,7 +181,8 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
             state.record_unknown(need.version.filter(|_| !need.optional), pin)?;
             return Ok(None);
         };
-        if need.optional && !self.record_suggestion(state, &project, need.version.as_ref()) {
+        if need.optional {
+            self.record_suggestion(state, project, need.version);
             return Ok(None);
         }
         if !state.admit(&project, |other| self.matches(&project, other))? {
@@ -165,20 +193,24 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
             return Ok(None);
         }
         let choice = self.pinned_or_project(state, project, need.version, pin);
-        Ok(Some((choice, need.selected || need.optional)))
+        Ok(Some((choice, need.selected)))
     }
 
     fn record_suggestion<B>(
         &self,
         state: &mut Traversal<B>,
-        project: &ProjectRef,
-        version: Option<&VersionRef>,
-    ) -> bool {
-        state.plan.add_suggestion(Suggestion {
-            project: project.clone(),
-            version: version.cloned(),
-        });
-        self.accepted.contains(project)
+        project: ProjectRef,
+        version: Option<VersionRef>,
+    ) {
+        if self.accepted.contains(&project)
+            && !state.seen.iter().any(|seen| self.matches(&project, seen))
+            && self.installed(&project).is_none_or(|file| !file.enabled)
+        {
+            let mut need = Need::root(project.clone());
+            need.version.clone_from(&version);
+            state.accepted.push(need);
+        }
+        state.plan.add_suggestion(Suggestion { project, version });
     }
 
     fn installed(&self, project: &ProjectRef) -> Option<&InstalledFile> {
@@ -286,96 +318,6 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
             .find_map(|channel| pick_version(&versions, &self.target, *channel))
             .cloned()
             .ok_or_else(|| unresolved(UnresolvedReason::NoCompatibleVersion))
-    }
-}
-
-impl<B> Traversal<B> {
-    fn admit(
-        &mut self,
-        project: &ProjectRef,
-        already_seen: impl FnMut(&ProjectRef) -> bool,
-    ) -> Result<bool, PlanTooLarge> {
-        if self.seen.iter().any(already_seen) {
-            return Ok(false);
-        }
-        self.check_capacity()?;
-        Ok(self.seen.insert(project.clone()))
-    }
-
-    fn check_capacity(&self) -> Result<(), PlanTooLarge> {
-        if self.seen.len() + self.unknown.len() >= MAX_PLAN_PROJECTS {
-            return Err(PlanTooLarge);
-        }
-        Ok(())
-    }
-
-    fn record_unknown(
-        &mut self,
-        reference: Option<VersionRef>,
-        pin: Option<&Result<PublishedVersion, VersionLookupError>>,
-    ) -> Result<(), PlanTooLarge> {
-        let Some(reference) = reference else {
-            return Ok(());
-        };
-        if self.unknown.contains(&reference) {
-            return Ok(());
-        }
-        self.check_capacity()?;
-        let reason = match pin {
-            Some(Err(VersionLookupError::Catalog(error))) => {
-                tracing::debug!(%error, "could not resolve a pinned dependency");
-                UnresolvedReason::Catalog
-            }
-            _ => UnresolvedReason::ProjectUnavailable,
-        };
-        self.unknown.insert(reference.clone());
-        self.plan.add_unresolved(Unresolved {
-            project: None,
-            version: Some(reference),
-            reason,
-        });
-        Ok(())
-    }
-
-    fn record(
-        &mut self,
-        choice: Result<PublishedVersion, Unresolved>,
-        selected: bool,
-    ) -> Vec<Need> {
-        let version = match choice {
-            Ok(version) => version,
-            Err(error) => {
-                self.plan.add_unresolved(error);
-                return Vec::new();
-            }
-        };
-        let Some(download) = version.download else {
-            self.plan.add_unresolved(Unresolved {
-                project: Some(version.record.project),
-                version: Some(version.record.reference),
-                reason: UnresolvedReason::ManualOnly,
-            });
-            return Vec::new();
-        };
-        if selected && version.record.channel != Channel::Release {
-            self.plan.add_note(PlanNote {
-                project: version.record.project.clone(),
-                kind: PlanNoteKind::PreRelease,
-            });
-        }
-        let next = version
-            .record
-            .dependencies
-            .iter()
-            .cloned()
-            .filter_map(Need::dependency)
-            .collect();
-        self.plan.add_install(PlannedInstall {
-            record: version.record,
-            file_name: version.file_name,
-            download,
-        });
-        next
     }
 }
 
