@@ -21,10 +21,10 @@ impl Image {
     pub(crate) const fn new(kind: WorkerLibrary, bytes: &'static [u8]) -> Self {
         let symbol: &[u8] = match kind {
             WorkerLibrary::Downloads => b"axlauncher_downloads_v1\0",
-            WorkerLibrary::Accounts => b"axlauncher_accounts_v1\0",
+            WorkerLibrary::Accounts => b"axlauncher_accounts_v2\0",
             WorkerLibrary::JavaDiscovery => b"axlauncher_java_discovery_v1\0",
             WorkerLibrary::InstanceSettings => b"axlauncher_instance_settings_v1\0",
-            WorkerLibrary::Install => b"axlauncher_install_v1\0",
+            WorkerLibrary::Install => b"axlauncher_install_v2\0",
             WorkerLibrary::Modrinth => b"axlauncher_modrinth_v1\0",
         };
         Self {

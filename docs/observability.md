@@ -135,9 +135,9 @@ equivalent, while `on`, `true`, `1`, `yes` and `enabled` explicitly enable it.
 `debug` or `trace`. Invalid values are reported on stderr and leave the
 documented default in place. File logging has no UI setting in v1.
 
-The host resolves one `DataDir::from_environment()` snapshot, so
-`AXLAUNCHER_DATA_DIR` and the storage layout determine `DataPath::Logs` before
-startup stages are observed. The sink uses `StderrAndFile`; a file failure
+The host resolves one snapshot using the [data directory startup cascade](architecture/data-directory-layout.md#startup-cascade).
+The selected device-user layer determines `DataPath::Logs` before startup
+stages are observed. The sink uses `StderrAndFile`; a file failure
 degrades to stderr without preventing the window from opening. If the data
 root itself cannot be resolved, the host keeps stderr logging and reports
 the path error through the normal startup notice.

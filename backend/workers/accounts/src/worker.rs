@@ -24,7 +24,7 @@ mod login;
     reason = "The launcher resolves a fixed versioned C ABI export."
 )]
 #[unsafe(no_mangle)]
-pub extern "C" fn axlauncher_accounts_v1() -> i32 {
+pub extern "C" fn axlauncher_accounts_v2() -> i32 {
     run()
 }
 

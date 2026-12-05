@@ -13,7 +13,7 @@ use axlauncher_event::{
     LifecyclePhase,
 };
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
-use axlauncher_storage::{DataDir, DataPath, Directory};
+use axlauncher_storage::{DataDir, DataPath};
 
 pub use super::data::DataRoot;
 use super::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
@@ -38,21 +38,11 @@ pub struct StartupSnapshot {
 }
 
 /// Reads settings for a selected data root without observing lifecycle stages.
-fn load_startup(mut paths: DataDir) -> StartupState {
-    let (settings, mut notice) = match SettingsClient::load(&paths) {
+fn load_startup(paths: DataDir) -> StartupState {
+    let (settings, notice) = match SettingsClient::load(&paths) {
         Ok(loaded) => (Some(loaded), None),
         Err(error) => (None, Some(error.to_string())),
     };
-    let workspace = settings.as_ref().and_then(SettingsSnapshot::workspace);
-    if let Err(error) = paths.set_directory(Directory::Workspace, workspace) {
-        notice = Some(match paths.set_directory(Directory::Workspace, None) {
-            Ok(()) => {
-                let name = workspace.map_or_else(String::new, |path| path.display().to_string());
-                format!("Cannot use workspace {name}: {error}")
-            }
-            Err(reset) => reset.to_string(),
-        });
-    }
     StartupState {
         paths: Some(paths.into()),
         settings,
@@ -79,10 +69,7 @@ pub fn load_startup_with_events(
 #[derive(Clone)]
 pub enum DataRootRequest {
     Reload(DataRoot),
-    Select {
-        previous: Option<DataRoot>,
-        root: PathBuf,
-    },
+    Select { root: PathBuf },
 }
 
 pub struct LoadedDataRoot {
@@ -140,11 +127,11 @@ pub fn load_data_root(
 ) -> Reply<LoadedDataRoot, DataRootError> {
     let path = match &request {
         DataRootRequest::Reload(data) => Ok(data.root().to_owned()),
-        DataRootRequest::Select { root, .. } if root.as_os_str().is_empty() => Err(io::Error::new(
+        DataRootRequest::Select { root } if root.as_os_str().is_empty() => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Enter a directory.",
         )),
-        DataRootRequest::Select { root, .. } => std::path::absolute(root),
+        DataRootRequest::Select { root } => std::path::absolute(root),
     };
     let scope = match path {
         Ok(path) => events.root_events(&path).scope().event_scope(),
@@ -168,17 +155,7 @@ fn read_data_root(
 ) -> Result<LoadedDataRoot, DataRootError> {
     let data = match request {
         DataRootRequest::Reload(data) => data.0,
-        DataRootRequest::Select {
-            previous: Some(mut data),
-            root,
-        } => {
-            data.0.set_directory(Directory::AppData, Some(&root))?;
-            data.0
-        }
-        DataRootRequest::Select {
-            previous: None,
-            root,
-        } => DataDir::isolated(root)?,
+        DataRootRequest::Select { root } => DataDir::isolated(root)?,
     };
     let version = events
         .root_events(data.path(DataPath::Root))

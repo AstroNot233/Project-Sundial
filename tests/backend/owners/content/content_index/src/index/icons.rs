@@ -44,14 +44,7 @@ fn icons_use_the_project_digest_and_follow_source_changes() {
         .remove(&project)
         .unwrap();
     let expected = format!("{}.png", hex::encode(Md5::digest(b"modrinth:example")));
-    assert_eq!(
-        path,
-        index_root(
-            data.path(DataPath::ContentIcons),
-            data.path(DataPath::ContentIndex)
-        )
-        .join(expected)
-    );
+    assert_eq!(path, data.path(DataPath::ContentIcons).join(expected));
     assert_eq!(std::fs::read(&path).unwrap(), PNG);
     assert!(
         !index
@@ -107,15 +100,10 @@ fn verify_icon_replacement(
 }
 
 #[test]
-fn collecting_one_index_keeps_icons_owned_by_another_index_in_the_same_cache() {
-    use axlauncher_storage::Directory;
-
+fn collecting_one_index_keeps_icons_owned_by_another_data_root() {
     let root = tempfile::tempdir().unwrap();
     let first = DataDir::isolated(root.path().join("first")).unwrap();
-    let mut second = DataDir::isolated(root.path().join("second")).unwrap();
-    second
-        .set_directory(Directory::AppCache, Some(first.path(DataPath::Cache)))
-        .unwrap();
+    let second = DataDir::isolated(root.path().join("second")).unwrap();
     let first_index = ContentIndex::new(&first);
     let second_index = ContentIndex::new(&second);
     let first = first_index.session().unwrap();

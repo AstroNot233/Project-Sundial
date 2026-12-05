@@ -13,6 +13,7 @@ use super::*;
 fn packaged_main_writes_module_split_flat_files_and_flushes() {
     let fixture = Fixture::new();
     let output = Command::new(&fixture.executable)
+        .current_dir(fixture.root.path())
         .env("AXLAUNCHER_LOG_SMOKE", "1")
         .env("AXLAUNCHER_DATA_DIR", fixture.data.path(DataPath::Root))
         .env("AXLAUNCHER_LOG", "info")
@@ -62,6 +63,7 @@ fn packaged_main_writes_module_split_flat_files_and_flushes() {
 fn packaged_logging_smoke_requires_an_active_file_sink() {
     let fixture = Fixture::new();
     let output = Command::new(&fixture.executable)
+        .current_dir(fixture.root.path())
         .env("AXLAUNCHER_LOG_SMOKE", "1")
         .env("AXLAUNCHER_DATA_DIR", fixture.data.path(DataPath::Root))
         .env("AXLAUNCHER_LOG_FILE", "off")

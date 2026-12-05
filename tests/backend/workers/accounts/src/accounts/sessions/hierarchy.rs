@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
-const OWNER: &str = "1111111111111111111111111111111111111111111111111111111111111111";
-const OTHER: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaae";
+const OTHER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaai";
 
 #[tokio::test]
 async fn anonymous_and_named_launchers_have_independent_minecraft_lists_and_selections() {

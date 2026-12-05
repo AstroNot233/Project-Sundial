@@ -57,12 +57,12 @@ Downloads and Instance Content are available in either build.
 The workspace enables incremental Cargo builds in
 [`.cargo/config.toml`](.cargo/config.toml).
 
-The launcher stores settings and instances in `AXLauncher` under the system
-data directory, and rebuildable files in `AXLauncher` under the system cache
-directory. Set `AXLAUNCHER_DATA_DIR` to keep data, instances, cache, and scratch
-files under one directory for development. The
-[filesystem path policy](.agents/docs/filesystem-paths.md) documents directory
-selection and session overrides.
+Installed launches keep data, instances, cache and scratch files under
+`AXLauncher` in the system user data directory. Set `AXLAUNCHER_DATA_DIR` to
+select an isolated development root when launching an uninstalled build from a
+directory without a portable archive. The
+[startup cascade](docs/architecture/data-directory-layout.md#startup-cascade)
+defines how the launcher selects its paths.
 
 ### Nix
 

@@ -16,7 +16,7 @@ use axlauncher_event::{
 use axlauncher_install::prepare::Progress;
 use axlauncher_network::MirrorSettings;
 use axlauncher_state::profile::{Game, Profile, StagedProfile};
-use axlauncher_storage::{DataDir, DataPath, Directory, GameAccess, VersionPath};
+use axlauncher_storage::{DataDir, DataPath, GameAccess, VersionPath};
 use axlauncher_worker::downloads::{Downloads, Route};
 use axlauncher_worker::installation::{Command, JavaPaths, Reply, Target, Update, install};
 use axlauncher_worker::{Cancellation, Event, Service, WorkerKind};
@@ -61,15 +61,7 @@ async fn wait_http(server: &LocalFile) {
 #[test]
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn embedded_install_relays_files_and_drains_only_its_own_writes() {
-    let mut fixture = Fixture::new();
-    let cache = fixture
-        .data
-        .path(DataPath::Root)
-        .with_file_name("alternate cache");
-    fixture
-        .data
-        .set_directory(Directory::AppCache, Some(&cache))
-        .unwrap();
+    let fixture = Fixture::new();
     fixture
         .images
         .configure_for_executable(fixture.source_executable.clone());

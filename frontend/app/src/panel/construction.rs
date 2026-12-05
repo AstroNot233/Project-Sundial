@@ -19,7 +19,6 @@ impl RootView {
         } = startup;
         let ui = ui_scheduler(cx);
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
-        let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(&loaded, events.clone(), window, cx);
         let (theme, language) = environment::settings_appearance(loaded.settings.as_ref());
@@ -40,7 +39,6 @@ impl RootView {
                 ui,
                 settings_client: settings,
                 root_input,
-                workspace_input,
                 player_input,
                 profile_creation,
                 theme,
@@ -85,7 +83,6 @@ impl RootView {
             last_settings_commit: None,
             theme: init.theme,
             root_input: init.root_input,
-            workspace_input: init.workspace_input,
             root_editing: false,
             player_input: init.player_input,
             accounts: init.accounts,

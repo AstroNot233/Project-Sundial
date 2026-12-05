@@ -15,7 +15,13 @@ pub use atomic_file::AtomicFile;
 mod credentials;
 pub use credentials::{CURSEFORGE_API_KEY, SystemCredentials, sanitize_child_environment};
 mod device_user;
-pub use device_user::DeviceUserId;
+pub mod directory_id;
+pub mod install_marker;
+pub use install_marker::InstallMarker;
+mod paths;
+pub use paths::{DataDir, DataPath, Layers, RunMode, ScratchSpace, WorkerLibrary};
+mod startup_paths;
+pub use startup_paths::startup_data_dir;
 mod folders;
 pub use folders::{
     FolderRemoval, is_real_directory, move_file, open_folder, recycle_file,
@@ -50,8 +56,8 @@ mod console_log;
 pub use console_log::open_instance_console_log;
 
 pub use axlauncher_storage_layout::{
-    AssetPath, ContentWriterLock, DataDir, DataPath, Directory, Document, GameAccess, GameDir,
-    GameLayout, LockError, ManagedFile, ScratchSpace, VersionPath, WorkerLibrary, stage_instance,
+    AssetPath, ContentWriterLock, Document, GameAccess, GameDir, GameLayout, LockError,
+    ManagedFile, VersionPath, stage_instance,
 };
 mod java_paths;
 #[cfg(windows)]

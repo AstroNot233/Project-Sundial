@@ -107,12 +107,20 @@ path = [
   ".agents/docs/filesystem-paths.md",
   "backend/owners/storage/layout/**",
   "backend/owners/storage/src/device_user.rs",
+  "backend/owners/storage/src/directory_id.rs",
+  "backend/owners/storage/src/install_marker.rs",
+  "backend/owners/storage/src/paths.rs",
+  "backend/owners/storage/src/startup_paths.rs",
   "tests/backend/owners/storage/src/device_user.rs",
+  "tests/backend/owners/storage/src/directory_id.rs",
+  "tests/backend/owners/storage/src/install_marker.rs",
+  "tests/backend/owners/storage/src/startup_paths.rs",
   "tests/backend/owners/storage/layout/**",
   "tests/frontend/app/src/panel/instances.rs",
   "tests/frontend/app/src/panel/accounts.rs",
   "tests/tests/filesystem_paths.rs",
   "tests/tests/filesystem_paths/rules.rs",
+  "docs/architecture/data-directory-layout.md",
 ]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"

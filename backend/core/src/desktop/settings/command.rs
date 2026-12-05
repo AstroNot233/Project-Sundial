@@ -118,7 +118,6 @@ impl From<axlauncher_state::SettingsError> for SettingsCommandError {
 /// The kind of change carried by a committed settings event.
 #[derive(Debug, Clone)]
 pub enum SettingsChangeView {
-    Workspace,
     MinecraftRoots,
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
@@ -140,7 +139,6 @@ pub enum SettingsChangeView {
 /// One settings mutation submitted through the backend scheduler.
 #[derive(Debug, Clone)]
 pub enum SettingsRequest {
-    Workspace(Option<PathBuf>),
     AddMinecraftRoot(PathBuf),
     RemoveMinecraftRoot(Uuid),
     Theme(ThemeChoice),
@@ -270,10 +268,6 @@ async fn prepare_heap(
 fn prepare(request: &SettingsRequest) -> Result<PreparedSettings, SettingsCommandError> {
     use super::roots::RootChange;
     match request {
-        SettingsRequest::Workspace(path) => Ok(root(
-            SettingsChangeView::Workspace,
-            RootChange::Workspace(path.clone()),
-        )),
         SettingsRequest::AddMinecraftRoot(path) => Ok(root(
             SettingsChangeView::MinecraftRoots,
             RootChange::Add(path.clone()),

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use axlauncher_network_spi::auth::AuthNetwork;
 use axlauncher_spi::credentials::CredentialStore;
-use axlauncher_storage::{DataDir, DeviceUserId};
+use axlauncher_storage::{DataDir, directory_id};
 use axlauncher_worker::accounts::{Account as ViewAccount, AccountSnapshot, SelectionChange};
 use serde_json::Map;
 use tokio::sync::Mutex;
@@ -61,8 +61,15 @@ pub struct AccountService<S> {
 
 impl<S: CredentialStore> AccountService<S> {
     pub fn new(data: DataDir, store: S) -> Result<Self, AccountError> {
-        let owner = DeviceUserId::current().map_err(|_| AccountError::DeviceUser)?;
-        Ok(Self::for_principal(data, store, owner.as_str().to_owned()))
+        let owner = data
+            .layers()
+            .device_user()
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .filter(|id| directory_id::decode(id).is_some())
+            .ok_or(AccountError::DeviceUser)?
+            .to_owned();
+        Ok(Self::for_principal(data, store, owner))
     }
 
     fn for_principal(data: DataDir, store: S, principal: String) -> Self {

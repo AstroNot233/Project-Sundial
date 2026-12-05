@@ -36,15 +36,11 @@ impl RootView {
         }
         let payload = commit.payload();
         let saved = payload.snapshot();
-        let workspace_changed = self
-            .paths
+        let roots_changed = self
+            .settings
             .as_ref()
-            .is_none_or(|paths| paths.workspace() != payload.paths().workspace());
-        let roots_changed = self.settings.as_ref().is_none_or(|previous| {
-            previous.minecraft_roots().ne(saved.minecraft_roots())
-                || previous.workspace() != saved.workspace()
-        });
-        if workspace_changed || roots_changed {
+            .is_none_or(|previous| previous.minecraft_roots().ne(saved.minecraft_roots()));
+        if roots_changed {
             self.last_settings_commit = Some((scope, version));
             self.memory_edits.invalidate();
             self.apply_paths(
@@ -232,7 +228,6 @@ impl RootView {
         let root_text = Self::data_root_text(self.paths.as_ref());
         self.root_input
             .update(cx, |state, cx| state.set_value(root_text, window, cx));
-        self.refresh_workspace_input(window, cx);
         self.download_limits
             .sync(self.settings.as_ref(), window, cx);
         palette_for(self.theme).apply(cx);

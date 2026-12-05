@@ -7,20 +7,22 @@ use crate::{
     installation::{self, JavaPaths, Target},
 };
 use axlauncher_network::MirrorSettings;
-use axlauncher_storage::{Directory, ScratchSpace};
+use axlauncher_storage::{DataPath, ScratchSpace};
 
 #[test]
 fn installation_and_accounts_rebuild_the_captured_roots() {
     let temp = tempfile::tempdir().unwrap();
-    let mut data = DataDir::isolated(temp.path()).unwrap();
-    for (kind, name) in [
-        (Directory::AppCache, "cache"),
-        (Directory::Workspace, "工作区"),
-        (Directory::AppTemp, "scratch"),
-    ] {
-        data.set_directory(kind, Some(&temp.path().join(name)))
-            .unwrap();
-    }
+    let archive = temp.path().join("工作区");
+    let data = DataDir::from_resolved_roots(
+        Layers::new(
+            temp.path().to_owned(),
+            temp.path().join("device-user"),
+            archive.clone(),
+            Some(archive.join("account 雪")),
+        ),
+        RunMode::Portable,
+    )
+    .unwrap();
     let snapshot = DataRoots::capture(&data);
     let install = installation::Command::new(
         &data,
@@ -30,9 +32,7 @@ fn installation_and_accounts_rebuild_the_captured_roots() {
         JavaPaths::new(Vec::new(), Vec::new()),
     );
     let accounts = accounts::Command::new(&data, Action::Change(Change::Read));
-    data.set_directory(Directory::Workspace, None).unwrap();
-
-    assert!(!install.uses_data(&data));
+    assert!(!install.uses_data(&DataDir::isolated(temp.path()).unwrap()));
     let bytes = serde_json::to_vec(&install).unwrap();
     let install: installation::Command = serde_json::from_slice(&bytes).unwrap();
     assert!(snapshot.matches(&install.into_install().unwrap().0));
@@ -44,10 +44,8 @@ fn installation_and_accounts_rebuild_the_captured_roots() {
 #[test]
 fn a_disconnected_scratch_directory_does_not_invalidate_a_worker_snapshot() {
     let temp = tempfile::tempdir().unwrap();
-    let mut data = DataDir::isolated(temp.path()).unwrap();
-    let scratch = temp.path().join("scratch");
-    data.set_directory(Directory::AppTemp, Some(&scratch))
-        .unwrap();
+    let data = DataDir::isolated(temp.path()).unwrap();
+    let scratch = data.path(DataPath::Temp).to_owned();
     let snapshot = DataRoots::capture(&data);
     std::fs::write(&scratch, b"path is no longer a directory").unwrap();
 
@@ -55,6 +53,24 @@ fn a_disconnected_scratch_directory_does_not_invalidate_a_worker_snapshot() {
     assert_eq!(rebuilt.path(DataPath::Temp), scratch);
     assert!(rebuilt.scratch(ScratchSpace::Task).is_err());
     assert!(rebuilt.scratch(ScratchSpace::Worker).is_ok());
+}
+
+#[test]
+fn a_worker_rejects_older_roots_versions_and_relative_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path()).unwrap();
+    let mut roots = DataRoots::capture(&data);
+    roots.version = 1;
+    assert_eq!(
+        roots.rebuild().unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    let mut roots = DataRoots::capture(&data);
+    roots.archive = "relative".into();
+    assert_eq!(
+        roots.rebuild().unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
 }
 
 #[test]

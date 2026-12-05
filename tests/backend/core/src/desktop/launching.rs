@@ -6,7 +6,7 @@ use axlauncher_state::profile::{
     self, DiscoveredProfile, Game, InstallStatus, Profile, StagedProfile,
 };
 use axlauncher_storage::GameLayout;
-use axlauncher_storage::{Directory, Document, GameDir, ManagedFile, VersionPath};
+use axlauncher_storage::{Document, GameDir, ManagedFile, VersionPath};
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
@@ -118,27 +118,20 @@ fn launcher_language_does_not_change_minecraft_language() {
 #[test]
 fn a_launch_job_retains_the_directory_snapshot_used_for_installation() {
     let root = tempfile::tempdir().unwrap();
-    let mut paths = DataDir::isolated(root.path()).unwrap();
-    let installed_workspace = root.path().join("first-workspace");
-    paths
-        .set_directory(Directory::Workspace, Some(&installed_workspace))
-        .unwrap();
+    let paths = DataDir::isolated(root.path().join("first")).unwrap();
     let profiles = paths.path(DataPath::Profiles);
     profile::create(profiles, "Fixture", Game::new("1.21.11")).unwrap();
     let discovered = profile::discover(profiles);
     let entry = &discovered.instances[0];
     let job = launch_profile(&paths, entry, "Player".into(), None).unwrap();
     let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
-    let expected = installed_workspace
-        .join("cache/minecraft-natives")
+    let expected = paths
+        .game()
+        .root()
+        .join("natives/archive")
         .join(format!("{hash}.jar"));
 
-    paths
-        .set_directory(
-            Directory::Workspace,
-            Some(&root.path().join("second-workspace")),
-        )
-        .unwrap();
+    let paths = DataDir::isolated(root.path().join("second")).unwrap();
 
     assert_eq!(
         job.request

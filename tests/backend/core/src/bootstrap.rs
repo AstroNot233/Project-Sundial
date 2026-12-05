@@ -50,34 +50,16 @@ fn startup_reports_path_failure_and_partial_discovery_without_changing_loaded_st
 }
 
 #[test]
-fn startup_applies_the_saved_workspace_and_reports_an_invalid_path() {
-    use axlauncher_state::{SettingsChange, update_settings};
-
+fn startup_keeps_the_resolved_archive_when_settings_contain_an_old_workspace() {
     let temporary = tempfile::tempdir().unwrap();
     let paths = DataDir::isolated(temporary.path()).unwrap();
-    let workspace = temporary.path().join("workspace");
-    let persist = |workspace| {
-        update_settings(temporary.path(), |data| {
-            data.apply_change(SettingsChange::Workspace(workspace));
-        })
-        .unwrap();
-    };
-    persist(Some(workspace.clone()));
+    let settings = axlauncher_storage::Document::Settings.path(temporary.path());
+    std::fs::write(settings, br#"{"schema_version":1,"workspace":"elsewhere"}"#).unwrap();
     let loaded = load_startup(paths.clone());
-    assert_eq!(loaded.paths.unwrap().workspace(), workspace);
-
-    let file = tempfile::NamedTempFile::new_in(temporary.path()).unwrap();
-    persist(Some(file.path().to_path_buf()));
-    let loaded = load_startup(paths);
-    assert!(
-        loaded
-            .notice
-            .unwrap()
-            .contains(&*file.path().to_string_lossy())
-    );
+    assert!(loaded.notice.is_none());
     assert_eq!(
         loaded.paths.unwrap().workspace(),
-        temporary.path().join(".axolotl")
+        paths.path(DataPath::Workspace)
     );
 }
 
@@ -93,7 +75,6 @@ fn data_root_query_reads_the_selected_scope_and_rejects_files() {
         futures::executor::block_on(load_data_root(
             &events,
             DataRootRequest::Select {
-                previous: None,
                 root: selected.clone(),
             },
         ))
@@ -119,7 +100,6 @@ fn data_root_query_reads_the_selected_scope_and_rejects_files() {
     let result = futures::executor::block_on(load_data_root(
         &events,
         DataRootRequest::Select {
-            previous: None,
             root: file.path().to_owned(),
         },
     ));
@@ -137,7 +117,6 @@ fn data_root_query_does_not_accept_a_failed_settings_read() {
     let result = futures::executor::block_on(load_data_root(
         &lifecycle.events(),
         DataRootRequest::Select {
-            previous: None,
             root: temporary.path().to_owned(),
         },
     ));
@@ -160,7 +139,6 @@ fn network_settings_follow_only_the_accepted_data_root() {
         futures::executor::block_on(load_data_root(
             &events,
             DataRootRequest::Select {
-                previous: None,
                 root: temporary.path().join("other"),
             },
         ))
