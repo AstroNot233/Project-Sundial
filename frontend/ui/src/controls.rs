@@ -41,7 +41,13 @@ pub fn secondary_button(id: impl Into<ElementId>, disabled: bool, cx: &App) -> B
 
 /// Builds the shorter neutral action button used in compact instance rows.
 pub fn compact_secondary_button(id: impl Into<ElementId>, disabled: bool, cx: &App) -> Button {
-    launch_button(id, false, false, disabled, cx)
+    secondary_button(id, disabled, cx)
+        .small()
+        .h(tokens::SMALL_BUTTON_HEIGHT)
+        .rounded(tokens::SMALL_BUTTON_RADIUS)
+        .ps(tokens::SELECT_START, cx)
+        .pe(tokens::BUTTON_START, cx)
+        .font_weight(tokens::ACTION_WEIGHT)
 }
 
 /// Builds a launch action in the normal or compact row density.
