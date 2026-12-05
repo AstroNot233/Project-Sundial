@@ -64,6 +64,26 @@ fn startup_keeps_the_resolved_archive_when_settings_contain_an_old_workspace() {
 }
 
 #[test]
+fn reapplying_the_current_portable_root_keeps_its_snapshot() {
+    use axlauncher_storage::{Layers, RunMode};
+
+    let temp = tempfile::tempdir().unwrap();
+    let current = temp.path().join("portable");
+    let global = temp.path().join("global");
+    let data = DataDir::from_resolved_roots(
+        Layers::new(global.clone(), global.join("user"), current.clone(), None),
+        RunMode::Portable,
+    )
+    .unwrap();
+    std::fs::create_dir_all(data.path(DataPath::Profiles)).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let request = DataRootRequest::select(Some(data.clone().into()), current.clone());
+    let loaded = futures::executor::block_on(load_data_root(&lifecycle.events(), request)).unwrap();
+    assert_eq!(loaded.state.paths.unwrap().0.layers(), data.layers());
+    assert!(!current.join(".axolotl/device-users").exists());
+}
+
+#[test]
 fn data_root_query_reads_the_selected_scope_and_rejects_files() {
     use crate::desktop::settings::{SettingsRequest, ThemeChoice};
 

@@ -38,7 +38,10 @@ fn add_root(
     settings: &mut SettingsData,
     candidate: &Path,
 ) -> Result<(), SettingsError> {
-    let registered = settings.minecraft_roots().map(MinecraftRoot::path);
+    let registered = settings
+        .minecraft_roots()
+        .map(MinecraftRoot::path)
+        .chain([paths.game().root()]);
     let path = validate_root(candidate, paths.path(DataPath::Workspace), registered)
         .map_err(SettingsError::InvalidPreference)?;
     settings.apply_change(SettingsChange::AddMinecraftRoot(MinecraftRoot::new(path)));

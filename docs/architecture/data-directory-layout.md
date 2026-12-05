@@ -42,9 +42,13 @@ worker image extraction.
 Phase 1 uses the portable directory shape as its startup contract. Platform
 install registrations include Windows App Paths and matching Axolotl uninstall
 records. System paths include AXLauncher under Windows Program Files,
-`/usr/bin/axlauncher`, `/usr/local/bin/axlauncher`, and `AXLauncher.app` in the
-system or user Applications directory. A Linux loader wrapper can supply its
-launcher path through the existing `AXLAUNCHER_EXECUTABLE` environment variable.
+`/usr/bin/axlauncher`, `/usr/local/bin/axlauncher`, `~/.local/bin/axlauncher`,
+the default Nix user profile or NixOS system profile, and `AXLauncher.app`
+in the system or user Applications directory. A Linux loader wrapper can
+supply its launcher path through the existing `AXLAUNCHER_EXECUTABLE`
+environment variable. Bare launches use the process working directory when
+the installed checks and development override miss, so launch from the
+intended writable portable directory.
 
 ## IDs and worker transport
 
@@ -80,4 +84,6 @@ Phase 2 introduces archive registration and reconciliation, rollout and Java
 documents at L1, archive and settings documents at L2, and account identity,
 cosmetics and preferences at L3. Phase 3 introduces resource links, reuse
 and broken-link repair. Phase 4 adds archive switching and cross-process
-restart. Existing flat preferences and accounts have no migration in phase 1.
+restart. Phase 1 leaves old files and credentials in place. Saved accounts
+scoped to a legacy hex device-user ID require re-adding and signing in again
+under the new namespace.

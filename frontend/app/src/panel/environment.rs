@@ -244,7 +244,7 @@ impl RootView {
 
     pub(super) fn apply_root(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let root = PathBuf::from(self.root_input.read(cx).value().trim());
-        let request = DataRootRequest::Select { root };
+        let request = DataRootRequest::select(self.paths.clone(), root);
         self.request_data_root(request, window, cx);
     }
 

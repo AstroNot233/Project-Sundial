@@ -1,16 +1,21 @@
 //! Canonical RFC 4648 encoding for 128-bit storage identifiers.
 
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-const ENCODED_LENGTH: usize = 26;
+const CHUNK: usize = 5;
+const MASK: u128 = (1 << CHUNK) - 1;
+const BITS: usize = u128::BITS as usize;
+const ENCODED_LENGTH: usize = BITS.div_ceil(CHUNK);
+const LAST_BITS: usize = BITS % CHUNK;
+const PADDING: usize = CHUNK - LAST_BITS;
 
 /// Encodes the bytes most significant bit first, with two zero pad bits.
 pub fn encode(bytes: [u8; 16]) -> String {
     let value = u128::from_be_bytes(bytes);
     let mut encoded = String::with_capacity(ENCODED_LENGTH);
-    for shift in (3..=123).rev().step_by(5) {
-        encoded.push(char::from(ALPHABET[((value >> shift) & 31) as usize]));
+    for shift in (LAST_BITS..BITS).rev().skip(CHUNK - 1).step_by(CHUNK) {
+        encoded.push(char::from(ALPHABET[((value >> shift) & MASK) as usize]));
     }
-    encoded.push(char::from(ALPHABET[((value & 7) << 2) as usize]));
+    encoded.push(char::from(ALPHABET[((value << PADDING) & MASK) as usize]));
     encoded
 }
 
@@ -22,10 +27,11 @@ pub fn decode(encoded: &str) -> Option<[u8; 16]> {
     let mut value = 0u128;
     let (last, prefix) = encoded.as_bytes().split_last()?;
     for &byte in prefix {
-        value = (value << 5) | digit(byte)?;
+        value = (value << CHUNK) | digit(byte)?;
     }
     let last = digit(*last)?;
-    (last & 3 == 0).then(|| ((value << 3) | (last >> 2)).to_be_bytes())
+    ((last & ((1 << PADDING) - 1)) == 0)
+        .then(|| ((value << LAST_BITS) | (last >> PADDING)).to_be_bytes())
 }
 
 fn digit(byte: u8) -> Option<u128> {

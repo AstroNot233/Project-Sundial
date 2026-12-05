@@ -15,7 +15,7 @@ const PORTABLE_DIRECTORIES: [&str; 2] = ["profiles", "share"];
 /// Applies the desktop startup cascade using the current directory and executable.
 pub fn startup_data_dir() -> io::Result<DataDir> {
     select(
-        &std::env::current_dir()?,
+        std::env::current_dir(),
         &launcher_executable()?,
         std::env::var_os(DATA_DIR_ENV)
             .filter(|root| !root.is_empty())
@@ -25,34 +25,59 @@ pub fn startup_data_dir() -> io::Result<DataDir> {
     )
 }
 
+/// A manual installed-root selection must leave existing portable archives intact.
+pub fn select_installed_data_dir(root: &Path) -> io::Result<DataDir> {
+    let root = absolute_directory(root)?;
+    if portable_status(&root)? == PortableStatus::Ready {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "{} is a portable archive. Launch it from its own directory.",
+                root.display()
+            ),
+        ));
+    }
+    DataDir::isolated(root)
+}
+
 fn select(
-    current: &Path,
+    current: io::Result<PathBuf>,
     executable: &Path,
     override_root: Option<PathBuf>,
     installed_root: impl FnOnce() -> io::Result<PathBuf>,
     registered: impl FnOnce(&Path) -> bool,
 ) -> io::Result<DataDir> {
-    let candidate = portable_status(current)?;
-    if candidate == PortableStatus::Ready {
-        return DataDir::resolve_layers(installed_root()?, Some(current.to_owned()));
+    let candidate =
+        current.and_then(|current| portable_status(&current).map(|status| (current, status)));
+    if let Ok((current, PortableStatus::Ready)) = &candidate {
+        return portable_snapshot(installed_root()?, current.clone());
     }
-    let marker = match InstallMarker::read_for_exe(executable) {
-        Ok(marker) => marker.is_some(),
-        Err(error) if error.kind() == io::ErrorKind::InvalidData => false,
-        Err(error) => return Err(error),
-    };
-    if marker || registered(executable) {
+    let marker = InstallMarker::read_for_exe(executable);
+    if marker.as_ref().is_ok_and(Option::is_some) || registered(executable) {
         return DataDir::resolve_layers(installed_root()?, None);
     }
     if let Some(root) = override_root {
-        return DataDir::isolated(root);
+        return select_installed_data_dir(&root);
     }
-    if candidate == PortableStatus::Occupied {
-        return Err(portable_conflict(current));
+    if let Err(error) = marker
+        && error.kind() != io::ErrorKind::InvalidData
+    {
+        return Err(error);
     }
-    let snapshot = DataDir::resolve_layers(installed_root()?, Some(current.to_owned()))?;
-    initialize_portable(current)?;
+    let (current, status) = candidate?;
+    if status == PortableStatus::Occupied {
+        return Err(portable_conflict(&current));
+    }
+    let snapshot = portable_snapshot(installed_root()?, current.clone())?;
+    initialize_portable(&current)?;
     Ok(snapshot)
+}
+
+fn portable_snapshot(global: PathBuf, current: PathBuf) -> io::Result<DataDir> {
+    if current.starts_with(&global) {
+        return Err(portable_conflict(&current));
+    }
+    DataDir::resolve_layers(global, Some(current))
 }
 
 fn system_data_root() -> io::Result<PathBuf> {
@@ -145,9 +170,7 @@ fn system_installation(executable: &Path) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        ["/usr/bin/axlauncher", "/usr/local/bin/axlauncher"]
-            .iter()
-            .any(|path| dunce::canonicalize(path).is_ok_and(|installed| installed == executable))
+        linux_installation(&executable, dirs::home_dir().as_deref())
     }
     #[cfg(target_os = "macos")]
     {
@@ -160,6 +183,25 @@ fn system_installation(executable: &Path) -> bool {
     {
         false
     }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_installation(executable: &Path, home: Option<&Path>) -> bool {
+    [
+        "/usr/bin/axlauncher",
+        "/usr/local/bin/axlauncher",
+        "/run/current-system/sw/bin/axlauncher",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .chain(home.into_iter().flat_map(|home| {
+        [
+            home.join(".local/bin/axlauncher"),
+            home.join(".local/state/nix/profile/bin/axlauncher"),
+            home.join(".nix-profile/bin/axlauncher"),
+        ]
+    }))
+    .any(|path| dunce::canonicalize(path).is_ok_and(|installed| installed == executable))
 }
 
 #[cfg(windows)]

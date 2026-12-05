@@ -72,6 +72,17 @@ pub enum DataRootRequest {
     Select { root: PathBuf },
 }
 
+impl DataRootRequest {
+    pub fn select(current: Option<DataRoot>, root: PathBuf) -> Self {
+        if let Some(current) = current
+            && std::path::absolute(&root).is_ok_and(|selected| selected == current.root())
+        {
+            return Self::Reload(current);
+        }
+        Self::Select { root }
+    }
+}
+
 pub struct LoadedDataRoot {
     state: StartupState,
     settings: SettingsClient,
@@ -155,7 +166,7 @@ fn read_data_root(
 ) -> Result<LoadedDataRoot, DataRootError> {
     let data = match request {
         DataRootRequest::Reload(data) => data.0,
-        DataRootRequest::Select { root } => DataDir::isolated(root)?,
+        DataRootRequest::Select { root } => axlauncher_storage::select_installed_data_dir(&root)?,
     };
     let version = events
         .root_events(data.path(DataPath::Root))

@@ -64,7 +64,7 @@ fn startup_prioritizes_portable_then_marker_then_registration_then_override() {
     let isolated = temp.path().join("override");
     let run = |registered: fn(&Path) -> bool| {
         select(
-            &current,
+            Ok(current.clone()),
             &executable,
             Some(isolated.clone()),
             || Ok(system.clone()),
@@ -92,6 +92,8 @@ fn startup_prioritizes_portable_then_marker_then_registration_then_override() {
         current.join(".axolotl/profiles")
     );
     assert_eq!(portable.game().root(), current.join(".axolotl/share"));
+    assert!(select_installed_data_dir(&current).is_err());
+    assert!(!current.join(".axolotl/device-users").exists());
 }
 
 #[test]
@@ -103,7 +105,7 @@ fn startup_creates_and_reopens_portable_storage_without_adopting_partial_trees()
     let system = temp.path().join("system");
     let start = || {
         select(
-            &current,
+            Ok(current.clone()),
             &executable,
             None,
             || Ok(system.clone()),
@@ -121,4 +123,31 @@ fn startup_creates_and_reopens_portable_storage_without_adopting_partial_trees()
     assert_eq!(created.layers(), start().unwrap().layers());
     fs::write(private.join("native-instance.json"), b"{}").unwrap();
     assert_eq!(start().unwrap_err().kind(), io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn a_missing_working_directory_still_allows_an_installed_launch() {
+    let temp = tempfile::tempdir().unwrap();
+    let executable = temp.path().join("axlauncher");
+    let root = temp.path().join("system");
+    let installed = select(
+        Err(io::ErrorKind::NotFound.into()),
+        &executable,
+        None,
+        || Ok(root.clone()),
+        |_| true,
+    )
+    .unwrap();
+    assert_eq!(installed.path(DataPath::Root), root);
+    assert_eq!(installed.run_mode(), RunMode::Installed);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_recognizes_a_user_local_installation() {
+    let home = tempfile::tempdir().unwrap();
+    let installed = home.path().join(".local/bin/axlauncher");
+    fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    fs::write(&installed, b"fixture").unwrap();
+    assert!(linux_installation(&installed, Some(home.path())));
 }

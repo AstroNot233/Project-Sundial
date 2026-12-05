@@ -21,7 +21,7 @@ pub use install_marker::InstallMarker;
 mod paths;
 pub use paths::{DataDir, DataPath, Layers, RunMode, ScratchSpace, WorkerLibrary};
 mod startup_paths;
-pub use startup_paths::startup_data_dir;
+pub use startup_paths::{select_installed_data_dir, startup_data_dir};
 mod folders;
 pub use folders::{
     FolderRemoval, is_real_directory, move_file, open_folder, recycle_file,
