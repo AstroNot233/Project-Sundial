@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=data");
     let database = match fs::read(&source) {
         Ok(database) => database,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => empty_database()?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => bundled_names()?,
         Err(error) => return Err(error.into()),
     };
     let version = hex::encode(Sha256::digest(&database));
@@ -38,8 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn empty_database() -> rusqlite::Result<Vec<u8>> {
+fn bundled_names() -> rusqlite::Result<Vec<u8>> {
     let mut connection = rusqlite::Connection::open_in_memory()?;
     connection.execute_batch(include_str!("data/schema.sql"))?;
+    connection.execute_batch(include_str!("data/bundled-names.sql"))?;
     Ok(connection.serialize(rusqlite::MAIN_DB)?.to_vec())
 }

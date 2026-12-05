@@ -7,16 +7,29 @@ use axlauncher_core::desktop::content_catalog::{
 
 use super::Mode;
 
-const SORT_OPTIONS: [(SearchSort, &str); 3] = [
-    (SearchSort::Downloads, "discover.sort.downloads"),
-    (SearchSort::Relevance, "discover.sort.relevance"),
-    (SearchSort::Featured, "discover.sort.featured"),
+const SORT_OPTIONS: [(Option<SearchSort>, &str); 4] = [
+    (None, "discover.sort.automatic"),
+    (Some(SearchSort::Downloads), "discover.sort.downloads"),
+    (Some(SearchSort::Relevance), "discover.sort.relevance"),
+    (Some(SearchSort::Featured), "discover.sort.featured"),
 ];
 
-pub(super) fn sort_options(provider: Provider) -> impl Iterator<Item = (SearchSort, &'static str)> {
+pub(super) fn sort_options(
+    provider: Provider,
+) -> impl Iterator<Item = (Option<SearchSort>, &'static str)> {
     SORT_OPTIONS
         .into_iter()
-        .filter(move |(sort, _)| sort.is_supported_by(provider))
+        .filter(move |(sort, _)| sort.is_none_or(|sort| sort.is_supported_by(provider)))
+}
+
+fn automatic_sort(provider: Provider, term: &str) -> SearchSort {
+    if term.is_empty() {
+        return SearchSort::Downloads;
+    }
+    match provider {
+        Provider::Modrinth => SearchSort::Relevance,
+        Provider::CurseForge => SearchSort::Featured,
+    }
 }
 
 pub(super) fn query_for(
@@ -24,14 +37,15 @@ pub(super) fn query_for(
     mode: Mode,
     value: &str,
     kind: Option<ProjectKind>,
-    sort: SearchSort,
+    sort: Option<SearchSort>,
 ) -> Result<Query, &'static str> {
+    let value = value.trim();
     match mode {
         Mode::Search => Ok(Query::Search {
             target: None,
             term: value.to_owned(),
             kind,
-            sort: Some(sort),
+            sort: Some(sort.unwrap_or_else(|| automatic_sort(provider, value))),
             cursor: None,
         }),
         Mode::Project if value.is_empty() => Err("discover.enter-project"),

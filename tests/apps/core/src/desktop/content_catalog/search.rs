@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::desktop::content_catalog::Cursor;
+use axlauncher_storage::DataDir;
 
 fn project(id: &str) -> ProjectSummary {
     ProjectSummary {
@@ -31,6 +32,59 @@ async fn local_projects(ids: Vec<String>) -> Result<Vec<LocalProject>, &'static 
 
 fn ids(page: &Page<ProjectSummary>) -> Vec<&str> {
     page.items.iter().map(|item| item.id.as_str()).collect()
+}
+
+#[tokio::test]
+async fn bundled_create_names_find_the_original_project_in_both_catalogs() {
+    let root = tempfile::tempdir().unwrap();
+    let names = NameIndex::embedded(&DataDir::isolated(root.path()).unwrap()).unwrap();
+    for (provider, create, fabric, minimap) in [
+        (Provider::Modrinth, "LNytGWDc", "Xbc0uyRg", "1bokaNcj"),
+        (Provider::CurseForge, "328085", "624165", "263420"),
+    ] {
+        assert_create_search(&names, provider, create, fabric, minimap, "Create").await;
+        assert_create_search(&names, provider, create, fabric, minimap, "机械动力").await;
+    }
+}
+
+async fn assert_create_search(
+    names: &NameIndex,
+    provider: Provider,
+    create: &str,
+    fabric: &str,
+    minimap: &str,
+    term: &str,
+) {
+    let result = merge(
+        names,
+        provider,
+        term.to_owned(),
+        Some(SearchSort::Downloads),
+        None,
+        |term, _| async move {
+            assert_eq!(term, "Create");
+            Ok::<_, &str>(Page {
+                items: vec![project(minimap), project(create)],
+                next: None,
+            })
+        },
+        |ids| async move {
+            assert!(ids.iter().any(|id| id == create));
+            assert!(ids.iter().any(|id| id == fabric));
+            Ok(vec![LocalProject {
+                summary: project(create),
+                featured: true,
+                downloads: 0,
+            }])
+        },
+    )
+    .await
+    .unwrap();
+    let Lookup::Search(page) = result else {
+        panic!("expected project search")
+    };
+    assert_eq!(ids(&page), [create, minimap]);
+    assert_eq!(page.items[0].name_zh.as_deref(), Some("机械动力"));
 }
 
 #[tokio::test]

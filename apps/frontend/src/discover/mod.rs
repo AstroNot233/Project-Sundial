@@ -50,7 +50,7 @@ pub(super) struct Discover {
     provider: Provider,
     mode: Mode,
     kind_picker: kind_picker::KindPicker,
-    sort: SearchSort,
+    sort: Option<SearchSort>,
     tab: ProjectTab,
     input: Entity<InputState>,
     renderer: ContentRenderer,
@@ -101,7 +101,7 @@ impl Discover {
             provider,
             mode: Mode::Project,
             kind_picker: Self::new_kind_picker(provider, window, cx),
-            sort: SearchSort::Downloads,
+            sort: None,
             tab: ProjectTab::Description,
             input,
             renderer: project_content::renderer(),
@@ -148,8 +148,11 @@ impl Discover {
         cx: &mut Context<'_, Self>,
     ) {
         self.provider = provider;
-        if !self.sort.is_supported_by(provider) {
-            self.sort = SearchSort::Downloads;
+        if self
+            .sort
+            .is_some_and(|sort| !sort.is_supported_by(provider))
+        {
+            self.sort = None;
         }
         self.refresh_kind_picker(window, cx);
     }
@@ -233,8 +236,7 @@ impl Discover {
             return;
         }
         let input = self.input.read(cx).value();
-        let value = input.trim();
-        match query_for(self.provider, self.mode, value, self.kind(cx), self.sort) {
+        match query_for(self.provider, self.mode, &input, self.kind(cx), self.sort) {
             Ok(query) => self.start(query, window, cx),
             Err(key) => {
                 self.error = Some(tr(cx, key).into());
