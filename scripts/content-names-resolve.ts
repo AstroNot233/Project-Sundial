@@ -44,7 +44,7 @@ export async function resolveLinks(links: Iterable<Link>, file: string, apiKey: 
   return resolutions;
 }
 
-function readCache(file: string): Map<string, string | null> {
+export function readCache(file: string): Map<string, string | null> {
   if (!existsSync(file)) return new Map();
   const rows = readFileSync(file, "utf8").trim().split(/\r?\n/u).filter(Boolean);
   return new Map(rows.map((line) => {

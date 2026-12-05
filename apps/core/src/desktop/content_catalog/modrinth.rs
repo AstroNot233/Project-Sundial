@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_content_names::NameIndex;
 use axlauncher_storage::DataDir;
 use url::Url;
 
@@ -14,7 +15,11 @@ use super::{
     ProjectKind, ProjectSummary, Query, SearchSort, SearchTarget, VersionFile, VersionSummary,
 };
 
-pub(super) async fn query(paths: Option<&DataDir>, query: Query) -> Result<Lookup, String> {
+pub(super) async fn query(
+    paths: Option<&DataDir>,
+    names: &NameIndex,
+    query: Query,
+) -> Result<Lookup, String> {
     let paths = paths.ok_or("Set a launcher data directory before querying Modrinth.")?;
     let service = DesktopModrinth::new(paths.clone()).map_err(|error| error.to_string())?;
     let _lease = service.hold();
@@ -27,6 +32,7 @@ pub(super) async fn query(paths: Option<&DataDir>, query: Query) -> Result<Looku
             cursor,
         } => {
             return super::search::merge(
+                names,
                 super::Provider::Modrinth,
                 term,
                 sort,

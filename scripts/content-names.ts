@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { chineseTag, writeNames } from "./content-names-emit.ts";
 import type { Entry } from "./content-names-emit.ts";
-import { resolveLinks } from "./content-names-resolve.ts";
+import { readCache, resolveLinks } from "./content-names-resolve.ts";
 import { readLink } from "./content-names-urls.ts";
 
 const minimumTagFrequency = 50;
@@ -51,18 +51,24 @@ function outsideRepository(path: string): boolean {
 async function main(): Promise<void> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { work: { type: "string" }, out: { type: "string" } },
+    options: { work: { type: "string" }, out: { type: "string" }, "cached-only": { type: "boolean" } },
   });
   const [db] = positionals;
   if (!db || positionals.length !== 1 || !values.work || !values.out) {
-    throw new Error("Usage: node --env-file-if-exists=.env scripts/content-names.ts <db> --work <dir> --out <file>");
+    throw new Error("Usage: node --env-file-if-exists=.env scripts/content-names.ts <db> --work <dir> --out <file.sqlite3> [--cached-only]");
   }
   const work = resolve(values.work);
   const output = resolve(values.out);
   if (!outsideRepository(work)) throw new Error("The resumable cache must be outside the repository");
+  if (!output.endsWith(".sqlite3")) throw new Error("The output filename must end in .sqlite3");
+  if (existsSync(output) && realpathSync.native(output) === realpathSync.native(db)) {
+    throw new Error("The output must differ from the source database");
+  }
   mkdirSync(work, { recursive: true });
   const entries = load(db);
-  const resolutions = await resolveLinks(entries.flatMap((entry) => entry.links), join(work, "resolutions.jsonl"), process.env.CURSEFORGE_API_KEY ?? "");
+  const cache = join(work, "resolutions.jsonl");
+  const links = entries.flatMap((entry) => entry.links);
+  const resolutions = values["cached-only"] ? readCache(cache) : await resolveLinks(links, cache, process.env.CURSEFORGE_API_KEY ?? "");
   mkdirSync(dirname(output), { recursive: true });
   writeNames(output, entries, resolutions);
   console.log(`Processed ${String(entries.length)} source entries and ${String(resolutions.size)} unique provider references.`);

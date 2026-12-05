@@ -3,6 +3,7 @@
 
 //! Desktop browsing and file identification across the remote content catalogs.
 
+use axlauncher_content_names::NameIndex;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use url::Url;
 
@@ -78,11 +79,16 @@ pub struct LocalSuggestion {
 }
 
 /// Local name and abbreviation suggestions for one provider.
-pub(super) fn suggestions(term: &str, provider: Provider, limit: usize) -> Vec<LocalSuggestion> {
+pub(super) fn suggestions(
+    paths: Option<&DataRoot>,
+    term: &str,
+    provider: Provider,
+    limit: usize,
+) -> Vec<LocalSuggestion> {
     if term.trim().is_empty() || term.len() > 512 {
         return Vec::new();
     }
-    let Ok(names) = axlauncher_content_names::NameIndex::embedded() else {
+    let Some(names) = cached_names(paths) else {
         return Vec::new();
     };
     let platform = match provider {
@@ -104,17 +110,14 @@ pub(super) fn suggestions(term: &str, provider: Provider, limit: usize) -> Vec<L
         .collect()
 }
 
-/// Whether a project matches an installed provider identity or its known equivalent.
-pub fn matches_identity(
-    project: &axlauncher_domain::content::ProjectRef,
-    installed: &BTreeSet<axlauncher_domain::content::ProjectRef>,
-) -> bool {
-    installed.contains(project)
-        || axlauncher_content_names::NameIndex::embedded().is_ok_and(|names| {
-            names
-                .counterparts(project)
-                .any(|counterpart| installed.contains(counterpart))
-        })
+fn cached_names(paths: Option<&DataRoot>) -> Option<Arc<NameIndex>> {
+    match NameIndex::embedded(&paths?.0) {
+        Ok(names) => Some(names),
+        Err(error) => {
+            tracing::warn!(%error, "could not load catalog names");
+            None
+        }
+    }
 }
 
 /// Explicit ordering for a search. Omit it to sort by downloads.
@@ -268,10 +271,13 @@ async fn read_provider(
     provider: Provider,
     query: Query,
 ) -> Result<Lookup, String> {
+    let names = cached_names(paths);
+    let empty = NameIndex::default();
+    let names = names.as_deref().unwrap_or(&empty);
     let mut result = match provider {
-        Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), query).await,
-        Provider::CurseForge => curseforge::query(query).await,
+        Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), names, query).await,
+        Provider::CurseForge => curseforge::query(names, query).await,
     }?;
-    search::describe(provider, &mut result);
+    search::describe(names, provider, &mut result);
     Ok(result)
 }

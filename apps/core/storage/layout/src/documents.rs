@@ -14,6 +14,7 @@ pub enum Document {
     JavaCatalog,
     Profile,
     RuntimeReceipt,
+    ContentNamesIndex,
 }
 
 impl Document {
@@ -25,6 +26,7 @@ impl Document {
             Self::JavaCatalog => "javas.json",
             Self::Profile => ".axlprofile",
             Self::RuntimeReceipt => ".axlauncher-complete",
+            Self::ContentNamesIndex => "content-names.sqlite3",
         })
     }
 
@@ -39,6 +41,7 @@ impl Document {
             Self::Settings => ("settings.lock", Mode::WaitExclusive),
             Self::JavaCatalog => ("javas.lock", Mode::WaitExclusive),
             Self::RuntimeReceipt => (".axlauncher-install.lock", Mode::TryExclusive),
+            Self::ContentNamesIndex => ("content-names.lock", Mode::WaitExclusive),
         };
         file_lock::with_parents(&directory.join(name), mode)
     }
@@ -88,6 +91,8 @@ pub enum ManagedFile<'name> {
     InstanceSaves,
     WorldDataPacks,
     WorldMarker,
+    ContentNamesSource,
+    ContentNamesArchive,
     JobDocument(&'name str),
     DownloadBatchOutput(usize),
     RuntimeStaging,
@@ -134,6 +139,8 @@ impl ManagedFile<'_> {
             Self::InstanceSaves => directory.join("saves"),
             Self::WorldDataPacks => directory.join("datapacks"),
             Self::WorldMarker => directory.join("level.dat"),
+            Self::ContentNamesSource => directory.join("data/names.sqlite3"),
+            Self::ContentNamesArchive => directory.join("content-names.sqlite3.xz"),
             Self::JobDocument(id) => directory.join(format!("{id}.json")),
             Self::RuntimeStaging => directory.join(".axlauncher-staging"),
             Self::RuntimePackedObject(name) => Self::RuntimeStaging

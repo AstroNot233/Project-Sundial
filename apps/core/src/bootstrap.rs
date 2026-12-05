@@ -109,6 +109,9 @@ fn load_startup(mut paths: DataDir) -> StartupState {
             Err(reset) => reset.to_string(),
         });
     }
+    if let Err(error) = axlauncher_content_names::NameIndex::embedded(&paths) {
+        tracing::warn!(%error, "could not prepare the content names cache");
+    }
     StartupState {
         paths: Some(paths.into()),
         settings,

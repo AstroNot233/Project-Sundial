@@ -42,19 +42,26 @@ pub fn lookup(
 /// Local name suggestions for the active provider, scheduled beside catalog lookup.
 pub fn suggest(
     events: &DesktopEvents,
+    paths: Option<DataRoot>,
     provider: Provider,
     term: String,
 ) -> Reply<Vec<LocalSuggestion>, LookupError> {
     let event = EventEnvelope::new(
         EventScope::Installation(Uuid::new_v4()),
         EventOrigin::User,
-        SuggestRequest { provider, term },
+        SuggestRequest {
+            paths,
+            provider,
+            term,
+        },
     );
     let options = CallbackOptions::new("content-suggestions", 0, Duration::from_secs(5));
     events.query(event, options, |request| async move {
-        tokio::task::spawn_blocking(move || suggestions(&request.term, request.provider, 5))
-            .await
-            .map_err(|_| SchedulerError::Interrupted.into())
+        tokio::task::spawn_blocking(move || {
+            suggestions(request.paths.as_ref(), &request.term, request.provider, 5)
+        })
+        .await
+        .map_err(|_| SchedulerError::Interrupted.into())
     })
 }
 
@@ -77,6 +84,7 @@ struct LookupRequest {
 
 #[derive(Clone)]
 struct SuggestRequest {
+    paths: Option<DataRoot>,
     provider: Provider,
     term: String,
 }

@@ -222,14 +222,14 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
     }
 }
 
-fn resource_owner(dependency: &str) -> Option<&'static str> {
+fn resource_owners(dependency: &str) -> Option<&'static [&'static str]> {
     match dependency {
         "axlauncher_event" => None,
-        "reqwest" => Some("axlauncher_network"),
-        "libloading" => Some("axlauncher_worker"),
-        "keyring" | "sysinfo" | "windows-registry" => Some("axlauncher_storage"),
-        "gpui-kit" => Some("axlauncher_ui"),
-        "rusqlite" => Some("axlauncher_content_index"),
+        "reqwest" => Some(&["axlauncher_network"]),
+        "libloading" => Some(&["axlauncher_worker"]),
+        "keyring" | "sysinfo" | "windows-registry" => Some(&["axlauncher_storage"]),
+        "gpui-kit" => Some(&["axlauncher_ui"]),
+        "rusqlite" => Some(&["axlauncher_content_index", "axlauncher_content_names"]),
         _ => None,
     }
 }
@@ -250,8 +250,8 @@ fn dependency_allowed(owner: &str, name: &str, directory: Option<&Path>) -> bool
     ) {
         return matches!(owner, "axlauncher_storage" | "axlauncher_storage_layout");
     }
-    if let Some(resource_owner) = resource_owner(name) {
-        return owner == resource_owner;
+    if let Some(owners) = resource_owners(name) {
+        return owners.contains(&owner);
     }
     directory.is_none_or(|directory| permitted_edge(owner, name, directory))
 }

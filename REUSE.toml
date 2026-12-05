@@ -16,9 +16,8 @@ path = "Cargo.lock"
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
-# The table currently consists only of its original column header.
 [[annotations]]
-path = "apps/core/content/content_names/data/names.tsv"
+path = "tests/apps/core/content/content_names/names.sqlite3"
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 

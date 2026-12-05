@@ -8,10 +8,10 @@ use std::{
 
 use axlauncher_core::desktop::{
     content::{
-        ContentError, ContentInstallReport, ContentInstance, ContentList, DesktopContent, Platform,
-        ProjectRef, ResourceKind,
+        ContentError, ContentInstallReport, ContentInstance, DesktopContent, Platform, ProjectRef,
+        ResourceKind,
     },
-    content_catalog::{ProjectKind, ProjectSummary, Provider, SearchTarget, matches_identity},
+    content_catalog::{ProjectKind, ProjectSummary, Provider, SearchTarget},
     instance_model::InstanceKey,
 };
 use axlauncher_scheduler::UiKey;
@@ -74,10 +74,6 @@ impl InstanceSearch {
 
     fn cart_key(&self) -> Option<CartKey> {
         Some((self.key.clone(), self.selected()?.0))
-    }
-
-    fn installed_contains(&self, project: &ProjectRef) -> bool {
-        matches_identity(project, &self.installed)
     }
 }
 
@@ -208,14 +204,18 @@ impl Discover {
         submit_latest_window_reply(
             &self.inventory_scheduler,
             INVENTORY,
-            async move { service.list(&instance).await },
+            async move { service.installed_projects(&instance).await },
             move |view, result, _, _| view.apply_inventory(&key, result),
             window,
             cx,
         );
     }
 
-    fn apply_inventory(&mut self, key: &InstanceKey, result: Result<ContentList, ContentError>) {
+    fn apply_inventory(
+        &mut self,
+        key: &InstanceKey,
+        result: Result<BTreeSet<ProjectRef>, ContentError>,
+    ) {
         let DiscoverContext::Instance(source) = &mut self.context else {
             return;
         };
@@ -223,14 +223,7 @@ impl Discover {
             return;
         }
         match result {
-            Ok(list) => {
-                source.installed = list
-                    .entries
-                    .iter()
-                    .filter(|entry| entry.enabled)
-                    .flat_map(|entry| entry.identities().cloned())
-                    .collect()
-            }
+            Ok(installed) => source.installed = installed,
             Err(error) => tracing::debug!(%error, "could not read installed content for Discover"),
         }
     }
@@ -275,7 +268,7 @@ impl Discover {
             return None;
         }
         let project = self.project_reference(&project.id)?;
-        if key.1 != ResourceKind::DataPack && source.installed_contains(&project) {
+        if key.1 != ResourceKind::DataPack && source.installed.contains(&project) {
             return Some(
                 Label::new(tr(cx, "content-cart.satisfied-group"))
                     .text_sm()

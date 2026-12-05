@@ -289,12 +289,14 @@ fn inventory(
         .session()
         .and_then(|session| session.learned_equivalences())
         .map_err(plan_error)?;
-    let names = axlauncher_content_names::NameIndex::embedded().map_err(plan_error)?;
-    equivalences.extend(
-        names
-            .pairs()
-            .map(|(left, right)| (left.clone(), right.clone())),
-    );
+    match axlauncher_content_names::NameIndex::embedded(data) {
+        Ok(names) => equivalences.extend(
+            names
+                .pairs()
+                .map(|(left, right)| (left.clone(), right.clone())),
+        ),
+        Err(error) => tracing::warn!(%error, "could not read curated content pairs"),
+    }
     Ok((basis, InstalledSet(files), equivalences))
 }
 

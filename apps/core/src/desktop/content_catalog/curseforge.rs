@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_content_names::NameIndex;
 use url::Url;
 
 use super::super::curseforge::{
@@ -12,7 +13,7 @@ use super::{
     ProjectKind, ProjectSummary, Query, SearchSort, SearchTarget, VersionFile, VersionSummary,
 };
 
-pub(super) async fn query(query: Query) -> Result<Lookup, String> {
+pub(super) async fn query(names: &NameIndex, query: Query) -> Result<Lookup, String> {
     match query {
         Query::Search {
             term,
@@ -22,6 +23,7 @@ pub(super) async fn query(query: Query) -> Result<Lookup, String> {
             cursor,
         } => {
             return super::search::merge(
+                names,
                 super::Provider::CurseForge,
                 term,
                 sort,

@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { lookupKey } from "./content-names-urls.ts";
 import type { Link } from "./content-names-urls.ts";
 import { pairLinks } from "./content-names-pair.ts";
 import type { Resolution } from "./content-names-pair.ts";
 
-const maxOutputBytes = 3_500_000;
+const schema = new URL("../apps/core/content/content_names/data/schema.sql", import.meta.url);
 
 export interface Entry {
   zh: string | null;
@@ -21,32 +23,56 @@ export function chineseTag(value: string): boolean {
   return !["mcreator", "lib"].includes(value.toLowerCase()) && /\p{Script=Han}/u.test(value);
 }
 
-export function namesTsv(entries: Iterable<Entry>, resolutions: Resolution): string {
-  const rows = new Set<string>();
+export function writeNames(path: string, entries: Iterable<Entry>, resolutions: Resolution): void {
+  const staging = mkdtempSync(join(dirname(path), ".content-names-"));
+  try {
+    const output = join(staging, "names.sqlite3");
+    buildDatabase(output, entries, resolutions);
+    renameSync(output, path);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+function buildDatabase(path: string, entries: Iterable<Entry>, resolutions: Resolution): void {
+  const database = new DatabaseSync(path);
+  try {
+    database.exec(readFileSync(schema, "utf8"));
+    database.exec("BEGIN IMMEDIATE");
+    insertEntries(database, entries, resolutions);
+    database.exec("COMMIT; VACUUM");
+  } finally {
+    database.close();
+  }
+}
+
+function insertEntries(database: DatabaseSync, entries: Iterable<Entry>, resolutions: Resolution): void {
+  const name = database.prepare("INSERT INTO name(zh, en, abbreviations) VALUES (?, ?, ?)");
+  const project = database.prepare("INSERT INTO project VALUES (?, ?)");
+  const tag = database.prepare("INSERT INTO tag VALUES (?, ?)");
+  const pair = database.prepare("INSERT OR IGNORE INTO project_pair VALUES (?, ?, 0)");
+  const seen = new Set<string>();
   for (const entry of entries) {
-    const refs = entry.links.flatMap((link) => {
+    const references = [...new Set(entry.links.flatMap((link) => {
       const id = resolutions.get(lookupKey(link));
       return id ? [`${link.provider}:${id}`] : [];
-    });
-    if (refs.length === 0) continue;
-    const pairs = pairLinks(entry.links, resolutions).map((pair) => `${pair.modern}:${pair.forge}:${pair.confidence}`);
-    rows.add([
-      clean(entry.zh), clean(entry.en), clean(entry.abbreviations), list(entry.tags), list(refs), list(pairs),
-    ].join("\t"));
+    }))].sort();
+    if (references.length === 0) continue;
+    const names = [clean(entry.zh), clean(entry.en), clean(entry.abbreviations)];
+    const tags = [...new Set(entry.tags.filter(chineseTag).map((value) => clean(value).replaceAll("|", " ")))].sort();
+    const key = JSON.stringify([names, tags, references]);
+    if (!seen.has(key)) {
+      seen.add(key);
+      const id = name.run(...names).lastInsertRowid;
+      for (const reference of references) project.run(reference, id);
+      for (const value of tags) tag.run(id, value);
+    }
+    for (const item of pairLinks(entry.links, resolutions)) {
+      pair.run(`modrinth:${item.modern}`, `curseforge:${item.forge}`);
+    }
   }
-  const output = "zh\ten\tabbr\ttags\tprojects\tpairs\n" + [...rows].sort().join("\n") + "\n";
-  if (Buffer.byteLength(output) > maxOutputBytes) throw new Error("Content names exceed the 3.5 MB limit");
-  return output;
 }
 
 function clean(value: string | null): string {
   return value?.replace(/[\t\r\n]+/gu, " ").trim() ?? "";
-}
-
-function list(values: readonly string[]): string {
-  return [...new Set(values.map((value) => clean(value).replaceAll("|", " ")).filter(Boolean))].sort().join("|");
-}
-
-export function writeNames(path: string, entries: Iterable<Entry>, resolutions: Resolution): void {
-  writeFileSync(path, namesTsv(entries, resolutions), { encoding: "utf8" });
 }

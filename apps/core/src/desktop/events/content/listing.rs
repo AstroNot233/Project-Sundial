@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{io, path::PathBuf};
+use std::{collections::BTreeSet, io, path::PathBuf};
 
 use axlauncher_content_index::{Cache, CacheRow, ContentIndex, ContentPath, Target};
 use axlauncher_state::profile::{self, ResourceKind};
@@ -10,8 +10,8 @@ use axlauncher_storage::DataDir;
 use crate::desktop::content_catalog::SearchTarget;
 
 use super::{
-    ContentEntry, ContentError, ContentInstance, DesktopContent, RefreshTicket, UpdateState,
-    runtime,
+    ContentEntry, ContentError, ContentInstance, DesktopContent, ProjectRef, RefreshTicket,
+    UpdateState, runtime,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +22,20 @@ pub struct ContentList {
 }
 
 impl DesktopContent {
+    /// Enabled catalog projects and their known counterparts for instance Discover.
+    pub async fn installed_projects(
+        &self,
+        instance: &ContentInstance,
+    ) -> Result<BTreeSet<ProjectRef>, ContentError> {
+        let list = self.list(instance).await?;
+        let data = self.data.clone();
+        runtime()
+            .ok_or(ContentError::Runtime)?
+            .spawn_blocking(move || installed_projects(&data, list))
+            .await
+            .map_err(|_| ContentError::Runtime)
+    }
+
     /// The supported catalog filters for an instance, including installed shader loaders.
     pub async fn browse_targets(
         &self,
@@ -90,6 +104,26 @@ impl DesktopContent {
                 error => io::Error::other(error).into(),
             })
     }
+}
+
+fn installed_projects(data: &DataDir, list: ContentList) -> BTreeSet<ProjectRef> {
+    let mut installed: BTreeSet<_> = list
+        .entries
+        .iter()
+        .filter(|entry| entry.enabled)
+        .flat_map(|entry| entry.identities().cloned())
+        .collect();
+    match axlauncher_content_names::NameIndex::embedded(data) {
+        Ok(names) => {
+            let counterparts: Vec<_> = installed
+                .iter()
+                .flat_map(|project| names.counterparts(project).cloned())
+                .collect();
+            installed.extend(counterparts);
+        }
+        Err(error) => tracing::warn!(%error, "could not load installed content counterparts"),
+    }
+    installed
 }
 
 pub(super) fn with_metadata(

@@ -2,17 +2,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { chineseTag, namesTsv } from "./content-names-emit.ts";
+import { chineseTag, writeNames } from "./content-names-emit.ts";
 import type { Entry } from "./content-names-emit.ts";
 
-void test("emits only names, allowed tags, references, and pairs", () => {
-  const item: Entry = { zh: " 机械动力\n", en: "Create", abbreviations: "C", tags: ["优化", "优化"], links: [
+void test("emits only names, allowed tags, references, and pairs", (context) => {
+  const directory = mkdtempSync(join(tmpdir(), "content-names-"));
+  context.after(() => { rmSync(directory, { recursive: true, force: true }); });
+  const path = join(directory, "names.sqlite3");
+  const item: Entry = { zh: " 机械动力\n", en: "Create", abbreviations: "C", tags: ["优化", "优化", "MCreator"], links: [
     { provider: "modrinth", kind: "mod", key: "create", suffix: "" },
     { provider: "curseforge", kind: "mod", key: "create", suffix: "" },
   ] };
   const refs = new Map([["modrinth:mod:create", "abcd1234"], ["curseforge:mod:create", "100"]]);
-  assert.equal(namesTsv([item, item], refs), "zh\ten\tabbr\ttags\tprojects\tpairs\n机械动力\tCreate\tC\t优化\tcurseforge:100|modrinth:abcd1234\tabcd1234:100:curated\n");
+  writeNames(path, [], refs);
+  writeNames(path, [item, item], refs);
+  using database = new DatabaseSync(path, { readOnly: true });
+  assert.deepEqual(database.prepare("SELECT zh, en, abbreviations FROM name").get(),
+    Object.assign(Object.create(null) as Record<string, string>, { zh: "机械动力", en: "Create", abbreviations: "C" }));
+  assert.deepEqual(database.prepare("SELECT reference FROM project ORDER BY reference").all().map(row => row.reference),
+    ["curseforge:100", "modrinth:abcd1234"]);
+  assert.deepEqual(database.prepare("SELECT value FROM tag").all().map(row => row.value), ["优化"]);
+  assert.equal(database.prepare("SELECT COUNT(*) AS total FROM project_pair").get()?.total, 1);
   assert.equal(chineseTag("优化"), true);
   assert.equal(chineseTag("MCreator"), false);
   assert.equal(chineseTag("Lib"), false);

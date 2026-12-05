@@ -9,7 +9,6 @@ extend-exclude = [
   "node_modules/",
   "pnpm-lock.yaml",
   "Cargo.lock",
-  "apps/core/content/content_names/data/names.tsv",
 ]
 
 [default]

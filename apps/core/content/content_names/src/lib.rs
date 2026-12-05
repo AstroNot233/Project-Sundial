@@ -1,18 +1,23 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Bilingual names and curated project identities over the processed names table.
+//! Bilingual names and curated project identities over the processed names database.
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::sync::LazyLock;
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::PathBuf,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 use axlauncher_domain::content::{Platform, ProjectRef};
+use axlauncher_storage::{DataDir, DataPath, Document};
 use unicode_normalization::UnicodeNormalization;
 
-const HEADER: &str = "zh\ten\tabbr\ttags\tprojects\tpairs";
+mod database;
+pub use database::NameIndexError;
+
 const MAX_AMBIGUOUS: usize = 20;
 const MAX_SEGMENT_BYTES: usize = 512;
 
@@ -59,106 +64,74 @@ impl<'a> Hit<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InvalidTable(usize);
-
-impl fmt::Display for InvalidTable {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "invalid content names table at line {}", self.0)
-    }
-}
-
-impl std::error::Error for InvalidTable {}
-
-struct Row<'data> {
-    names: Names<'data>,
+struct Row {
+    zh_name: Option<String>,
+    en_name: Option<String>,
     zh: String,
     en: String,
     aliases: Vec<String>,
     tags: Vec<String>,
 }
 
+impl Row {
+    fn names(&self) -> Names<'_> {
+        Names {
+            zh: self.zh_name.as_deref(),
+            en: self.en_name.as_deref(),
+        }
+    }
+}
+
 #[derive(Default)]
-pub struct NameIndex<'data> {
-    rows: BTreeMap<ProjectRef, Vec<Row<'data>>>,
+pub struct NameIndex {
+    rows: BTreeMap<ProjectRef, Vec<Row>>,
     counterparts: BTreeMap<ProjectRef, BTreeSet<ProjectRef>>,
     terms: BTreeSet<String>,
 }
 
-impl NameIndex<'static> {
-    /// The bundled content name table, parsed once per process.
-    pub fn embedded() -> Result<&'static Self, InvalidTable> {
-        static INDEX: LazyLock<Result<NameIndex<'static>, InvalidTable>> =
-            LazyLock::new(|| NameIndex::from_tsv(include_str!("../data/names.tsv")));
-        INDEX.as_ref().map_err(|error| *error)
-    }
-}
+static INDEXES: LazyLock<Mutex<HashMap<PathBuf, Arc<NameIndex>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
-impl<'data> NameIndex<'data> {
-    /// Validated records from a processed UTF-8 names table.
-    pub fn from_tsv(table: &'data str) -> Result<Self, InvalidTable> {
-        let mut lines = table.lines();
-        if lines.next() != Some(HEADER) {
-            return Err(InvalidTable(1));
+impl NameIndex {
+    /// Extracts and opens the versioned read-only database in the launcher cache.
+    pub fn embedded(data: &DataDir) -> Result<Arc<Self>, NameIndexError> {
+        let cache = data.path(DataPath::Cache);
+        let path = Document::ContentNamesIndex.path(cache);
+        let mut indexes = INDEXES.lock().map_err(|_| NameIndexError::Lock)?;
+        if let Some(index) = indexes.get(&path) {
+            return Ok(Arc::clone(index));
         }
-        let mut index = Self::default();
-        for (offset, line) in lines.enumerate().filter(|(_, line)| !line.is_empty()) {
-            index.add_row(line).ok_or(InvalidTable(offset + 2))?;
-        }
+        let _guard = Document::ContentNamesIndex.lock(cache)?;
+        database::prepare_database(&path)?;
+        let index = Arc::new(Self::open(&path)?);
+        indexes.insert(path, Arc::clone(&index));
         Ok(index)
     }
 
-    fn add_row(&mut self, line: &'data str) -> Option<()> {
-        let mut fields = line.split('\t');
-        let names = Names {
-            zh: named(fields.next()?),
-            en: named(fields.next()?),
-        };
-        let aliases = fields.next()?;
-        let tags = fields.next()?;
-        let references: BTreeSet<_> = parts(fields.next()?)
-            .map(ProjectRef::parse)
-            .collect::<Option<_>>()?;
-        let pairs = fields.next()?;
-        if fields.next().is_some() {
-            return None;
-        }
-        self.terms
-            .extend(Row::new(names, aliases, tags).into_terms());
-        for project in &references {
-            self.rows
-                .entry(project.clone())
-                .or_default()
-                .push(Row::new(names, aliases, tags));
-        }
-        for pair in parts(pairs) {
-            self.add_pair(pair, &references)?;
-        }
-        Some(())
+    fn add_row(&mut self, project: ProjectRef, row: Row) {
+        self.terms.extend(row.terms().cloned());
+        self.rows.entry(project).or_default().push(row);
     }
 
-    fn add_pair(&mut self, value: &str, references: &BTreeSet<ProjectRef>) -> Option<()> {
-        let (modern, rest) = value.split_once(':')?;
-        let (forge, confidence) = rest.split_once(':')?;
-        let modern = ProjectRef::parse(&format!("modrinth:{modern}"))?;
-        let forge = ProjectRef::parse(&format!("curseforge:{forge}"))?;
-        if !matches!(confidence, "curated" | "verified")
-            || !references.contains(&modern)
-            || !references.contains(&forge)
+    fn add_pair(&mut self, modern: ProjectRef, forge: ProjectRef) -> Result<(), NameIndexError> {
+        if modern.platform() != Some(Platform::Modrinth)
+            || forge.platform() != Some(Platform::CurseForge)
+            || !self.rows.contains_key(&modern)
+            || !self.rows.contains_key(&forge)
         {
-            return None;
+            return Err(NameIndexError::InvalidData);
         }
         self.counterparts
             .entry(modern.clone())
             .or_default()
             .insert(forge.clone());
         self.counterparts.entry(forge).or_default().insert(modern);
-        Some(())
+        Ok(())
     }
 
     /// Bilingual names for a provider project.
-    pub fn names(&self, project: &ProjectRef) -> Option<Names<'data>> {
-        self.rows.get(project)?.first().map(|row| row.names)
+    pub fn names(&self, project: &ProjectRef) -> Option<Names<'_>> {
+        self.rows.get(project)?.first().map(Row::names)
     }
 
     /// Curated equivalents verified or paired by the input data.
@@ -277,26 +250,31 @@ fn append_query_segment(mut query: String, segment: &str) -> String {
     query
 }
 
-impl<'data> Row<'data> {
-    fn new(names: Names<'data>, aliases: &str, tags: &str) -> Self {
+impl Row {
+    fn new(zh: String, en: String, aliases: &str, tags: &str) -> Self {
         Self {
-            names,
-            zh: names.zh.map_or_else(String::new, normalize),
-            en: names.en.map_or_else(String::new, normalize),
+            zh: normalize(&zh),
+            en: normalize(&en),
+            zh_name: (!zh.is_empty()).then_some(zh),
+            en_name: (!en.is_empty()).then_some(en),
             aliases: aliases
                 .split(['/', '|', ',', '，'])
                 .map(normalize)
                 .filter(|alias| !alias.is_empty())
                 .collect(),
-            tags: parts(tags).map(normalize).collect(),
+            tags: tags
+                .split('|')
+                .map(normalize)
+                .filter(|tag| !tag.is_empty())
+                .collect(),
         }
     }
 
-    fn into_terms(self) -> impl Iterator<Item = String> {
-        [self.zh, self.en]
+    fn terms(&self) -> impl Iterator<Item = &String> {
+        [&self.zh, &self.en]
             .into_iter()
-            .chain(self.aliases)
-            .chain(self.tags)
+            .chain(&self.aliases)
+            .chain(&self.tags)
             .filter(|value| !value.is_empty())
     }
 
@@ -321,13 +299,13 @@ fn best_match<'a>(
     query: &str,
     segments: &[String],
     project: &'a ProjectRef,
-    rows: &'a [Row<'_>],
+    rows: &'a [Row],
 ) -> Option<Hit<'a>> {
     rows.iter()
         .filter_map(|row| {
             Some(Hit {
                 project,
-                names: row.names,
+                names: row.names(),
                 tier: row
                     .matching_tier(query)
                     .or_else(|| mixed_tier(row, segments))?,
@@ -336,7 +314,7 @@ fn best_match<'a>(
         .min_by_key(|hit| hit.tier)
 }
 
-fn mixed_tier(row: &Row<'_>, segments: &[String]) -> Option<Tier> {
+fn mixed_tier(row: &Row, segments: &[String]) -> Option<Tier> {
     if segments.len() < 2 {
         return None;
     }
@@ -348,12 +326,6 @@ fn mixed_tier(row: &Row<'_>, segments: &[String]) -> Option<Tier> {
         .max()
 }
 
-fn named(field: &str) -> Option<&str> {
-    (!field.is_empty()).then_some(field)
-}
-fn parts(field: &str) -> impl Iterator<Item = &str> {
-    field.split('|').filter(|value| !value.is_empty())
-}
 fn normalize(value: &str) -> String {
     value
         .nfkc()

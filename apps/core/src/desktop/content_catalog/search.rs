@@ -17,26 +17,7 @@ pub(super) struct LocalProject {
 }
 
 pub(super) async fn merge<F, R, L, LF, E>(
-    provider: Provider,
-    term: String,
-    sort: Option<SearchSort>,
-    cursor: Option<PageCursor>,
-    remote: F,
-    local: L,
-) -> Result<Lookup, String>
-where
-    F: FnOnce(String, Option<PageCursor>) -> R,
-    R: Future<Output = Result<Page<ProjectSummary>, E>>,
-    L: FnOnce(Vec<String>) -> LF,
-    LF: Future<Output = Result<Vec<LocalProject>, E>>,
-    E: std::fmt::Display,
-{
-    let names = NameIndex::embedded().map_err(|error| error.to_string())?;
-    merge_with(names, provider, term, sort, cursor, remote, local).await
-}
-
-async fn merge_with<F, R, L, LF, E>(
-    names: &NameIndex<'_>,
+    names: &NameIndex,
     provider: Provider,
     term: String,
     sort: Option<SearchSort>,
@@ -147,18 +128,11 @@ fn compare_local(
         .then_with(|| left.summary.id.cmp(&right.summary.id))
 }
 
-pub(super) fn describe(provider: Provider, result: &mut Lookup) {
-    let Ok(names) = NameIndex::embedded() else {
-        return;
-    };
+pub(super) fn describe(names: &NameIndex, provider: Provider, result: &mut Lookup) {
     let platform = platform(provider);
     match result {
-        Lookup::Search(page) => page
-            .items
-            .iter_mut()
-            .for_each(|item| describe_project(names, platform, item)),
         Lookup::Project(details) => describe_project(names, platform, &mut details.project),
-        Lookup::Versions(_) | Lookup::Matches(_) => {}
+        Lookup::Search(_) | Lookup::Versions(_) | Lookup::Matches(_) => {}
     }
 }
 
@@ -168,7 +142,7 @@ fn tier_rank(hits: &[Hit<'_>], project: &ProjectSummary) -> Tier {
         .map_or(Tier::Contains, |hit| hit.tier())
 }
 
-fn describe_project(names: &NameIndex<'_>, platform: Platform, project: &mut ProjectSummary) {
+fn describe_project(names: &NameIndex, platform: Platform, project: &mut ProjectSummary) {
     let Some(reference) = ProjectRef::parse(&format!("{platform}:{}", project.id)) else {
         return;
     };

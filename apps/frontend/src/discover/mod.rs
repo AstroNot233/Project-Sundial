@@ -209,7 +209,12 @@ impl Discover {
         let query = self.input.read(cx).value();
         self.suggestions.clear();
         cx.notify();
-        let reply = suggest(&self.events, self.provider, query.to_string());
+        let reply = suggest(
+            &self.events,
+            self.paths.clone(),
+            self.provider,
+            query.to_string(),
+        );
         submit_latest_window_reply(
             &self.scheduler,
             SUGGESTIONS,

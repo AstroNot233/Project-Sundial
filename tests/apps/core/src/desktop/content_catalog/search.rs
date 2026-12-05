@@ -18,8 +18,8 @@ fn project(id: &str) -> ProjectSummary {
 }
 
 async fn local_projects(ids: Vec<String>) -> Result<Vec<LocalProject>, &'static str> {
-    assert_eq!(ids, ["Example", "Tool"]);
-    Ok([("Tool", 100), ("Example", 1)]
+    assert_eq!(ids, ["Example", "Sample", "Tool"]);
+    Ok([("Tool", 100), ("Sample", 200), ("Example", 1)]
         .into_iter()
         .map(|(id, downloads)| LocalProject {
             summary: project(id),
@@ -35,13 +35,10 @@ fn ids(page: &Page<ProjectSummary>) -> Vec<&str> {
 
 #[tokio::test]
 async fn bilingual_matches_precede_remote_results_and_are_deduplicated_on_later_pages() {
-    let names = NameIndex::from_tsv(concat!(
-        "zh\ten\tabbr\ttags\tprojects\tpairs\n",
-        "示例\tExample\tEX\t工具\tmodrinth:Example\t\n",
-        "示例工具\tExample Tool\tET\t工具\tmodrinth:Tool\t\n",
-    ))
-    .unwrap();
-    let first = merge_with(
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/apps/core/content/content_names/names.sqlite3");
+    let names = NameIndex::open(&fixture).unwrap();
+    let first = merge(
         &names,
         Provider::Modrinth,
         "示例".into(),
@@ -62,9 +59,9 @@ async fn bilingual_matches_precede_remote_results_and_are_deduplicated_on_later_
     let Lookup::Search(first) = first else {
         panic!("expected project search")
     };
-    assert_eq!(ids(&first), ["Example", "Tool", "Remote"]);
+    assert_eq!(ids(&first), ["Example", "Sample", "Tool", "Remote"]);
     assert_eq!(first.items[0].name_zh.as_deref(), Some("示例"));
-    let second = merge_with(
+    let second = merge(
         &names,
         Provider::Modrinth,
         "示例".into(),

@@ -3,7 +3,7 @@
 
 pub(super) fn instance_content_edge(owner: &str, dependency: &str) -> bool {
     if owner == "axlauncher_content_names" {
-        return dependency == "axlauncher_domain";
+        return matches!(dependency, "axlauncher_domain" | "axlauncher_storage");
     }
     if owner == "axlauncher_content_index" {
         return matches!(
