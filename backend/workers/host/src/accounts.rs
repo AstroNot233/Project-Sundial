@@ -40,6 +40,11 @@ impl AccountId {
         }
     }
 
+    /// Encodes the Minecraft profile UUID as an L3 directory component.
+    pub fn directory_id(self) -> String {
+        axlauncher_storage::directory_id::encode(*self.uuid().as_bytes())
+    }
+
     pub fn is_online(self) -> bool {
         !matches!(self, Self::Offline(_))
     }

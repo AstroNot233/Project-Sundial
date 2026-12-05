@@ -13,9 +13,9 @@ use crate::desktop::{
 /// The resolved launcher data directory passed through the bootstrap boundary.
 pub type DataDirectory = DataDir;
 
-/// The launcher data directory selected by the environment.
-pub fn data_dir_from_environment() -> io::Result<DataDirectory> {
-    DataDir::from_environment()
+/// Selects the launcher data directory and run mode.
+pub fn resolve_data_directory() -> io::Result<DataDirectory> {
+    axlauncher_storage::startup_data_dir()
 }
 
 /// Starts main-process file logging under the resolved data snapshot.

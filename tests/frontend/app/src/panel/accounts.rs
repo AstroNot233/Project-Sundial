@@ -8,7 +8,7 @@ use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
     Registration,
 };
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, DataPath, Document};
 
 use super::*;
 
@@ -105,6 +105,6 @@ fn account_root_observes_successful_snapshots_only_for_this_session() {
         assert_eq!(observed.recv_timeout(deadline).unwrap(), root);
     }
     assert!(observed.try_recv().is_err());
-    assert!(!left.path(DataPath::Root).exists());
-    assert!(!right.path(DataPath::Root).exists());
+    assert!(!Document::Accounts.path(left.path(DataPath::Root)).exists());
+    assert!(!Document::Accounts.path(right.path(DataPath::Root)).exists());
 }

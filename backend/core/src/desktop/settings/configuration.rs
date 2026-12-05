@@ -143,10 +143,6 @@ impl SettingsSnapshot {
         self.data.default_game_language()
     }
 
-    pub fn workspace(&self) -> Option<&Path> {
-        self.data.workspace()
-    }
-
     pub fn instance_roots(
         settings: Option<&Self>,
     ) -> impl Iterator<Item = crate::desktop::instance_model::InstanceRoot> + '_ {

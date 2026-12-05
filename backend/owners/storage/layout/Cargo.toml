@@ -10,7 +10,6 @@ publish = false
 
 [dependencies]
 axlauncher_attributes = { workspace = true }
-dirs = { workspace = true }
 hex = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }

@@ -16,5 +16,5 @@ pub use discovery::{Discovery, Instance, discover};
 pub use identification::{Game, Loader, LoaderKind};
 pub use mutations::{FolderEdits, record_playtime};
 pub use publication::{StagedInstance, check_writable_tree};
-pub use root::{validate_root, validate_workspace};
+pub use root::validate_root;
 pub use sidecar::{Playtime, SettingChange, Settings, Source};

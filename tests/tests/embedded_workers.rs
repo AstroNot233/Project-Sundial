@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use axlauncher_download_spi::DownloadJob;
-use axlauncher_storage::{DataDir, DataPath, Directory, Document};
+use axlauncher_storage::{DataDir, DataPath, Document};
 use axlauncher_worker::accounts::{Action, Change, Command, Method, Reply};
 use axlauncher_worker::downloads::{Command as DownloadCommand, Route, Transfer};
 use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
@@ -55,10 +55,8 @@ impl Fixture {
         let copied = root.path().join(executable.file_name().unwrap());
         fs::copy(&executable, &copied).unwrap();
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
-        let mut data = DataDir::isolated(root.path().join("profile root 雪")).unwrap();
-        let temp = root.path().join("unavailable temp directory");
-        data.set_directory(Directory::AppTemp, Some(&temp)).unwrap();
-        fs::write(temp, b"not a directory").unwrap();
+        let data = DataDir::isolated(root.path().join("profile root 雪")).unwrap();
+        fs::write(data.path(DataPath::Temp), b"not a directory").unwrap();
         Self {
             root,
             executable: copied,
@@ -234,12 +232,15 @@ fn downloads_share_a_worker_and_cancel_without_publishing() {
     run(finish(&mut first)).unwrap();
     assert_eq!(fs::read(destination).unwrap(), b"abc");
     assert_eq!(fs::read(cancelled).unwrap(), b"previous");
-    let data_entries = fs::read_dir(root)
+    let files = fs::read_dir(root)
         .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name() != std::ffi::OsStr::new("logs"))
-        .count();
-    assert_eq!(data_entries, 3);
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        files,
+        [root.join("cancelled.bin"), root.join("complete.bin")].into()
+    );
     drop(hold);
     drop((server, stalled));
     fixture.wait_for_cleanup();

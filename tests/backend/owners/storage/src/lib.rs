@@ -104,11 +104,11 @@ fn profiles_and_runtime_files_use_the_managed_layout() {
     let game = layout.game();
     assert_eq!(
         layout.path(DataPath::Profiles),
-        root.0.join(".axolotl/profiles")
+        layout.layers().archive().join(".axolotl/profiles")
     );
     assert_eq!(
         game.version_path("client.xml", VersionPath::LogConfig),
-        root.0.join(".axolotl/meta/log_configs/client.xml")
+        root.0.join(".axolotl/share/log_configs/client.xml")
     );
 }
 
@@ -122,9 +122,8 @@ fn classifier_archives_use_the_shared_cache_only_with_a_usable_hash() {
     let maven_path = game.libraries().join(relative);
     assert_eq!(
         game.native_classifier_archive(relative, Some(hash)),
-        layout
-            .path(DataPath::Workspace)
-            .join("cache/minecraft-natives")
+        game.root()
+            .join("natives/archive")
             .join(format!("{hash}.jar"))
     );
     assert_eq!(
