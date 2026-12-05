@@ -20,6 +20,7 @@ pub struct ContentClient {
     bus: EventBus,
     tasks: Arc<ContentTasks>,
     pipeline: ContentPipeline,
+    plan_events: DesktopEvents,
 }
 
 impl ContentClient {
@@ -34,6 +35,7 @@ impl ContentClient {
             bus,
             tasks,
             pipeline,
+            plan_events: events.clone(),
         }
     }
 
@@ -43,6 +45,7 @@ impl ContentClient {
             bus: self.bus.clone(),
             tasks: Arc::clone(&self.tasks),
             pipeline: self.pipeline.clone(),
+            plan_events: self.plan_events.clone(),
         }
     }
 }

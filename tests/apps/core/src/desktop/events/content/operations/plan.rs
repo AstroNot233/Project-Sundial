@@ -1,0 +1,131 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use axlauncher_instance_content::ports::{
+    ByHash, CurseForgeCatalog, FingerprintMatches, ModrinthCatalog,
+};
+use axlauncher_spi::{curseforge as cf, modrinth as mr};
+
+use super::*;
+
+pub(in crate::desktop::events::content::operations) async fn fixture(
+    instance: ContentInstance,
+    roots: &[&str],
+) -> ContentPlan {
+    let target = instance.target().unwrap().unwrap();
+    let basis = content_basis(instance.game_directory(), ResourceKind::Mod).unwrap();
+    let resolved = plan::plan(
+        Some(&Catalog),
+        &Catalog,
+        PlanRequest {
+            roots: roots
+                .iter()
+                .map(|root| ProjectRef::new(Platform::Modrinth, root))
+                .collect(),
+            accepted_optionals: Vec::new(),
+            target: target.clone(),
+            channel: ChannelPolicy::Release,
+            basis,
+            installed: InstalledSet::default(),
+        },
+    )
+    .await
+    .unwrap();
+    ContentPlan(Arc::new(Plan {
+        instance,
+        target,
+        resolved: resolved.into_parts(),
+        projects: BTreeMap::new(),
+    }))
+}
+
+struct Catalog;
+
+impl ModrinthCatalog for Catalog {
+    async fn project_versions(
+        &self,
+        project: &mr::ProjectKey,
+        _: &mr::VersionFilters,
+    ) -> Result<Vec<mr::Version>, mr::CatalogError> {
+        let id = project.as_str();
+        Ok(vec![mr::Version {
+            id: id.into(),
+            project_id: id.into(),
+            name: id.into(),
+            version_number: id.into(),
+            version_type: mr::VersionType::Release,
+            date_published: "2026-02-01T00:00:00Z".into(),
+            game_versions: vec!["1.21.11".into()],
+            loaders: vec!["fabric".into()],
+            files: vec![mr::VersionFile {
+                filename: format!("{id}.jar"),
+                url: "https://cdn.modrinth.com/mod.jar".into(),
+                size: 3,
+                primary: true,
+                file_type: None,
+                hashes: mr::VersionHashes {
+                    sha1: Some("a9993e364706816aba3e25717850c26c9cd0d89d".into()),
+                    sha512: None,
+                },
+            }],
+            changelog: None,
+            changelog_url: None,
+            author_id: None,
+            status: None,
+            featured: None,
+            downloads: None,
+            dependencies: Vec::new(),
+        }])
+    }
+    async fn versions_by_id(
+        &self,
+        _: &[mr::VersionId],
+    ) -> Result<Vec<mr::Version>, mr::CatalogError> {
+        unreachable!()
+    }
+    async fn versions(&self, _: &[String]) -> Result<ByHash<mr::Version>, mr::CatalogError> {
+        unreachable!()
+    }
+    async fn projects(&self, _: &[mr::ProjectKey]) -> Result<Vec<mr::Project>, mr::CatalogError> {
+        unreachable!()
+    }
+    async fn teams(&self, _: &[mr::TeamId]) -> Result<Vec<Vec<mr::Member>>, mr::CatalogError> {
+        unreachable!()
+    }
+    async fn organizations(
+        &self,
+        _: &[mr::ProjectKey],
+    ) -> Result<Vec<mr::Organization>, mr::CatalogError> {
+        unreachable!()
+    }
+    async fn updates(
+        &self,
+        _: &[String],
+        _: &mr::UpdateFilters,
+    ) -> Result<ByHash<Vec<mr::Version>>, mr::CatalogError> {
+        unreachable!()
+    }
+}
+
+impl CurseForgeCatalog for Catalog {
+    async fn project_files(
+        &self,
+        _: u32,
+        _: &cf::FileFilters,
+        _: cf::PageRequest,
+    ) -> Result<cf::Page<cf::File>, cf::CatalogError> {
+        unreachable!()
+    }
+    fn configured(&self) -> bool {
+        false
+    }
+    async fn fingerprints(&self, _: &[u32]) -> Result<FingerprintMatches, cf::CatalogError> {
+        unreachable!()
+    }
+    async fn projects(&self, _: &[u32]) -> Result<Vec<cf::Mod>, cf::CatalogError> {
+        unreachable!()
+    }
+    async fn files(&self, _: &[u32]) -> Result<Vec<cf::File>, cf::CatalogError> {
+        unreachable!()
+    }
+}

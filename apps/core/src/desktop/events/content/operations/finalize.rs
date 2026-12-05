@@ -132,6 +132,13 @@ fn commit_prepared(
         return Err(OperationError::Cancelled);
     }
     let (result, owner) = match prepared {
+        Prepared::Install(owner, staged) => {
+            let result = owner
+                .begin_commit()
+                .and_then(|()| writer.commit_install(instance, staged))
+                .map(|(report, outcome)| (Report::Install(report), outcome));
+            (result, Some(owner))
+        }
         Prepared::Remove(items, mode) => (
             writer
                 .remove_selected(instance, items, mode)

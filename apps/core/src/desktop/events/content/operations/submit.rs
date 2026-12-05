@@ -5,8 +5,9 @@ use axlauncher_event::{EventEnvelope, EventOrigin};
 use axlauncher_scheduler_backend::{Cancellation, Reply};
 
 use super::super::super::{
-    ContentInstance, ContentRemoval, ContentSelection, DesktopContent, OperationError,
-    RemovalReport, SetEnabledOutcome, SwitchReport, UpgradeReport, VersionRef,
+    ContentInstallReport, ContentInstance, ContentPlan, ContentRemoval, ContentSelection,
+    DesktopContent, OperationError, RemovalReport, SetEnabledOutcome, SwitchReport, UpgradeReport,
+    VersionRef,
 };
 use super::{ContentCommand, ContentOutput, ContentRequest, Report};
 
@@ -54,6 +55,22 @@ impl DesktopContent {
                 command,
             ),
             cancellation,
+        )
+    }
+
+    /// Installs the reviewed plan in its original instance.
+    pub fn install(
+        &self,
+        plan: ContentPlan,
+    ) -> Result<ContentOperation<ContentInstallReport>, OperationError> {
+        let instance = plan.instance().clone();
+        self.submit(
+            &instance,
+            ContentRequest::Install(plan),
+            |report| match report {
+                Report::Install(report) => Some(report),
+                _ => None,
+            },
         )
     }
 

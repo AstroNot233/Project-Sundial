@@ -424,6 +424,9 @@ fn operation_error(error: OperationError, window: &mut Window, cx: &mut App) {
         OperationError::Running => "content-index.running",
         OperationError::InstanceChanged => "content-index.instance-changed",
         OperationError::Cancelled => "downloads.cancelled",
+        OperationError::Stale => "content-cart.stale",
+        OperationError::Unresolved => "content-cart.unresolved",
+        OperationError::TargetExists => "content-index.target-exists",
         OperationError::Closed | OperationError::Runtime => "content-index.operation-failed",
     };
     notify_error(tr(cx, key), window, cx);

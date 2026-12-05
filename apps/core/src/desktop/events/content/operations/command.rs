@@ -19,6 +19,8 @@ use super::super::{
 };
 use super::{
     download_task::PendingDownload,
+    install::{ContentInstallReport, StagedInstall, prepare_install},
+    plan::ContentPlan,
     switch::stage_switch,
     upgrade::{self, StagedItem},
 };
@@ -38,6 +40,7 @@ pub(super) const CONTENT_HANDLER: CallbackOptions =
     CallbackOptions::new("content-mutation", 0, Duration::from_hours(24));
 
 pub(super) enum ContentRequest {
+    Install(ContentPlan),
     Remove(Vec<ContentSelection>, ContentRemoval),
     SetEnabled(ContentSelection, bool),
     Switch(ContentSelection, VersionRef),
@@ -47,6 +50,7 @@ pub(super) enum ContentRequest {
 impl ContentRequest {
     pub(super) fn kind(&self) -> ContentOperationKind {
         match self {
+            Self::Install(..) => ContentOperationKind::Install,
             Self::Remove(..) => ContentOperationKind::Remove,
             Self::SetEnabled(..) => ContentOperationKind::SetEnabled,
             Self::Switch(..) => ContentOperationKind::Switch,
@@ -75,6 +79,7 @@ impl Command for ContentCommand {
 }
 
 pub(in crate::desktop::events::content) enum Prepared {
+    Install(PendingDownload, StagedInstall),
     Remove(Vec<ContentSelection>, ContentRemoval),
     SetEnabled(ContentSelection, bool),
     Switch(PendingDownload, SwitchDownload),
@@ -82,6 +87,7 @@ pub(in crate::desktop::events::content) enum Prepared {
 }
 
 pub(in crate::desktop::events::content) enum Report {
+    Install(ContentInstallReport),
     Remove(RemovalReport),
     SetEnabled(SetEnabledOutcome),
     Switch(SwitchReport),
@@ -107,6 +113,10 @@ impl ContentHandler {
             .quiesce(command.instance.game_directory())
             .await?;
         match &command.request {
+            ContentRequest::Install(..) => {
+                self.stage(command, context, DownloadTaskKind::ContentInstall)
+                    .await
+            }
             ContentRequest::Remove(items, mode) => Ok(Prepared::Remove(items.clone(), *mode)),
             ContentRequest::SetEnabled(item, enabled) => {
                 Ok(Prepared::SetEnabled(item.clone(), *enabled))
@@ -153,6 +163,17 @@ impl ContentHandler {
             instance,
             request,
         } = command;
+        if let ContentRequest::Install(plan) = request {
+            let (data, instance, plan, stages) = (
+                data.clone(),
+                instance.clone(),
+                plan.clone(),
+                pending.stages()?,
+            );
+            return prepare_install(data, instance, plan, stages)
+                .await
+                .map(Staged::Install);
+        }
         let listed = self
             .tasks
             .read_list(runtime().ok_or(OperationError::Runtime)?, data, instance)
@@ -202,6 +223,7 @@ impl Handler<ContentCommand> for ContentHandler {
 type SwitchDownload = Result<Box<StagedReplacement>, SwitchOutcome>;
 
 enum Staged {
+    Install(StagedInstall),
     Switch(SwitchDownload),
     Upgrade(Vec<StagedItem>),
 }
@@ -209,6 +231,7 @@ enum Staged {
 impl Staged {
     fn with_owner(self, owner: PendingDownload) -> Prepared {
         match self {
+            Self::Install(staged) => Prepared::Install(owner, staged),
             Self::Switch(result) => Prepared::Switch(owner, result),
             Self::Upgrade(result) => Prepared::Upgrade(owner, result),
         }

@@ -206,6 +206,7 @@ fn kind_key(kind: DownloadTaskKind) -> &'static str {
         },
         DownloadTaskKind::Modpack => "downloads.kind.modpack",
         DownloadTaskKind::ContentSwitch => "downloads.kind.switch",
+        DownloadTaskKind::ContentInstall => "downloads.kind.content-install",
         DownloadTaskKind::ContentUpgrade => "downloads.kind.upgrade",
         DownloadTaskKind::CatalogFile => "downloads.kind.catalog",
         DownloadTaskKind::Diagnostic => "downloads.kind.diagnostic",

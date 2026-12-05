@@ -18,7 +18,8 @@ mod report;
 mod substitutes;
 
 pub use report::{
-    ContentPlan, PlanNote, PlanNoteKind, PlannedInstall, Suggestion, Unresolved, UnresolvedReason,
+    ContentPlan, PlanNote, PlanNoteKind, PlanParts, PlannedInstall, Suggestion, Unresolved,
+    UnresolvedReason,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

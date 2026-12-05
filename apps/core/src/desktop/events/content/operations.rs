@@ -13,6 +13,8 @@ mod client;
 mod command;
 mod download_task;
 mod finalize;
+mod install;
+mod plan;
 mod remove;
 mod set_enabled;
 mod switch;
@@ -22,6 +24,11 @@ pub(super) type ContentPipeline = Pipeline<command::ContentCommand, finalize::Co
 pub use axlauncher_state::profile::{BackupOutcome, ContentRemoval, RemovedContent};
 pub use client::ContentClient;
 pub use command::{ContentOperation, ContentOutput};
+pub use install::ContentInstallReport;
+pub use plan::{
+    ContentPlan, ContentPlanProject, PlanNote, PlanNoteKind, Suggestion, Unresolved,
+    UnresolvedReason,
+};
 pub use remove::{RemovalItem, RemovalOutcome, RemovalReport};
 
 impl OperationError {
@@ -29,6 +36,7 @@ impl OperationError {
         match self {
             Self::Closed | Self::Cancelled => OperationOutcome::Canceled,
             Self::InstanceChanged => OperationOutcome::Failed(ContentFailure::InstanceChanged),
+            Self::Stale => OperationOutcome::Failed(ContentFailure::Stale),
             _ => OperationOutcome::Failed(ContentFailure::InventoryUnavailable),
         }
     }

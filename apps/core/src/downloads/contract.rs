@@ -59,6 +59,7 @@ pub enum InstallPurpose {
 pub enum DownloadTaskKind {
     Install { purpose: InstallPurpose },
     Modpack,
+    ContentInstall,
     ContentSwitch,
     ContentUpgrade,
     CatalogFile,

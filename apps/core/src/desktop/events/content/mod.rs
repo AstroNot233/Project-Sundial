@@ -46,8 +46,9 @@ pub use observe::{
     ContentStage, OperationOutcome, RefreshKind, RefreshOutcome,
 };
 pub use operations::{
-    BackupOutcome, ContentClient, ContentOperation, ContentOutput, ContentRemoval, RemovalItem,
-    RemovalOutcome, RemovalReport, RemovedContent,
+    BackupOutcome, ContentClient, ContentInstallReport, ContentOperation, ContentOutput,
+    ContentPlan, ContentPlanProject, ContentRemoval, PlanNote, PlanNoteKind, RemovalItem,
+    RemovalOutcome, RemovalReport, RemovedContent, Suggestion, Unresolved, UnresolvedReason,
 };
 pub use selection::ContentSelection;
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
@@ -84,6 +85,8 @@ pub enum ContentError {
     Runtime,
     #[error("content version lookup failed: {0}")]
     Catalog(String),
+    #[error("content review failed: {0}")]
+    Plan(String),
     #[error(transparent)]
     Profile(Arc<DiscoveryError>),
     #[error(transparent)]
@@ -104,6 +107,7 @@ impl From<io::Error> for ContentError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentFailure {
+    Stale,
     InstanceChanged,
     InventoryUnavailable,
     EndedWithoutOutcome,
@@ -116,6 +120,7 @@ impl From<ContentError> for ContentFailure {
             ContentError::InstanceChanged => Self::InstanceChanged,
             ContentError::Runtime
             | ContentError::Catalog(_)
+            | ContentError::Plan(_)
             | ContentError::Profile(_)
             | ContentError::Io(_) => Self::InventoryUnavailable,
         }
@@ -136,6 +141,12 @@ pub enum OperationError {
     InstanceChanged,
     #[error("the content operation could not finish")]
     Runtime,
+    #[error("the reviewed content plan is stale")]
+    Stale,
+    #[error("the plan contains unresolved content")]
+    Unresolved,
+    #[error("a content destination is already occupied")]
+    TargetExists,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -184,6 +195,7 @@ pub struct DesktopContent {
     bus: EventBus,
     tasks: Arc<ContentTasks>,
     pipeline: operations::ContentPipeline,
+    plan_events: super::DesktopEvents,
 }
 
 impl DesktopContent {

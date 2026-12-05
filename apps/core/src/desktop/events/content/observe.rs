@@ -55,6 +55,7 @@ pub struct ContentRefreshTerminal {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentOperationKind {
+    Install,
     Remove,
     Switch,
     Upgrade,
