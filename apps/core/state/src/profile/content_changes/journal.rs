@@ -11,8 +11,8 @@ use axlauncher_storage::{ManagedFile, move_file, remove_file_permanently, write_
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ContentDestination, ContentFileStamp,
-    resource_directory::{ResourceDirectory, require_directory},
+    ContentDestination, ContentFileError, ContentFileStamp,
+    resource_directory::{ResourceDirectory, require_directory, world_path},
 };
 use crate::profile::is_link;
 
@@ -136,6 +136,7 @@ impl Change {
 #[derive(Serialize, Deserialize)]
 pub(super) struct Journal {
     destination: ContentDestination,
+    world_stamp: Option<ContentFileStamp>,
     create_directory: bool,
     changes: Vec<Change>,
 }
@@ -143,11 +144,13 @@ pub(super) struct Journal {
 impl Journal {
     pub(super) fn new(
         destination: ContentDestination,
+        world_stamp: Option<ContentFileStamp>,
         create_directory: bool,
         changes: Vec<Change>,
     ) -> Self {
         Self {
             destination,
+            world_stamp,
             create_directory,
             changes,
         }
@@ -219,10 +222,38 @@ impl Journal {
 pub(super) fn recover(directory: &Path, staging: &Path) -> io::Result<()> {
     let path = ManagedFile::ContentChangeJournal.path(staging);
     if let Some(journal) = Journal::read(&path)? {
-        let folder = ResourceDirectory::new(directory, journal.destination);
-        journal.rollback(&folder, staging, &path)?;
+        journal.recover(directory, staging, &path)?;
     }
     Ok(())
+}
+
+impl Journal {
+    fn recover(&self, directory: &Path, staging: &Path, journal: &Path) -> io::Result<()> {
+        let folder = match ResourceDirectory::new(directory, &self.destination) {
+            Ok(folder) => folder,
+            Err(ContentFileError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                return fs::remove_file(journal);
+            }
+            Err(error) => return Err(io::Error::other(error)),
+        };
+        if world_stamp(directory, &self.destination)? != self.world_stamp {
+            return Err(io::Error::other("the content journal's world has changed"));
+        }
+        self.rollback(&folder, staging, journal)
+    }
+}
+
+pub(super) fn world_stamp(
+    directory: &Path,
+    destination: &ContentDestination,
+) -> io::Result<Option<ContentFileStamp>> {
+    let ContentDestination::DataPacks(world) = destination else {
+        return Ok(None);
+    };
+    let world = world_path(directory, world).map_err(io::Error::other)?;
+    file_stamp(&ManagedFile::WorldMarker.path(&world))?
+        .map(Some)
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
 fn check_stage_directory(path: &Path) -> io::Result<()> {

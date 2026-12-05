@@ -38,7 +38,7 @@ impl Fixture {
     }
 
     fn basis(&self) -> ContentBasis {
-        content_basis(&self.directory, ContentDestination::Mods).unwrap()
+        content_basis(&self.directory, &ContentDestination::Mods).unwrap()
     }
 
     fn mods(&self) -> PathBuf {
@@ -69,7 +69,7 @@ fn changes<'a>(
     enables: &'a [String],
 ) -> ContentChangeSet<'a> {
     ContentChangeSet {
-        destination: ContentDestination::Mods,
+        destination: &ContentDestination::Mods,
         basis,
         additions,
         enables,
@@ -172,12 +172,12 @@ fn interrupted_changes_restore_disables_even_if_the_download_stage_was_removed()
         staged: &path,
         file_name: NEW,
     }];
-    let folder = ResourceDirectory::new(&fixture.directory, ContentDestination::Mods);
+    let folder = ResourceDirectory::new(&fixture.directory, &ContentDestination::Mods).unwrap();
     let moves = fixture
         .files
         .changes(&folder, &basis, &changes(&basis, &additions, &enables))
         .unwrap();
-    Journal::new(ContentDestination::Mods, false, moves)
+    Journal::new(ContentDestination::Mods, None, false, moves)
         .write(&fixture.journal())
         .unwrap();
     move_file(&path, &fixture.mods().join(NEW)).unwrap();
@@ -218,21 +218,21 @@ fn pack_changes_and_recovery_use_the_selected_directory() {
         ContentDestination::ShaderPacks,
     ] {
         let fixture = Fixture::new();
-        let basis = content_basis(&fixture.directory, destination).unwrap();
+        let basis = content_basis(&fixture.directory, &destination).unwrap();
         let (_stage, path) = fixture.stage("pack.zip");
         let additions = [ContentAddition {
             staged: &path,
             file_name: "pack.zip",
         }];
         let set = ContentChangeSet {
-            destination,
+            destination: &destination,
             basis: &basis,
             additions: &additions,
             enables: &[],
         };
-        let folder = ResourceDirectory::new(&fixture.directory, destination);
+        let folder = ResourceDirectory::new(&fixture.directory, &destination).unwrap();
         let moves = fixture.files.changes(&folder, &basis, &set).unwrap();
-        Journal::new(destination, true, moves)
+        Journal::new(destination.clone(), None, true, moves)
             .write(&fixture.journal())
             .unwrap();
         fs::create_dir(folder.path()).unwrap();
@@ -246,4 +246,57 @@ fn pack_changes_and_recovery_use_the_selected_directory() {
         assert_eq!(fs::read(installed).unwrap(), b"pack.zip");
         assert!(!fixture.mods().exists());
     }
+}
+
+#[test]
+fn data_pack_publication_requires_the_reviewed_world() {
+    let fixture = Fixture::new();
+    let saves = ManagedFile::InstanceSaves.path(&fixture.directory);
+    let first = saves.join("First World");
+    let second = saves.join("Second World");
+    for world in [&first, &second] {
+        fs::create_dir_all(world).unwrap();
+        fs::write(world.join("level.dat"), b"save").unwrap();
+    }
+    let destination = ContentDestination::DataPacks("First World".into());
+    let basis = content_basis(&fixture.directory, &destination).unwrap();
+    let (_stage, path) = fixture.stage("pack.zip");
+    let additions = [ContentAddition {
+        staged: &path,
+        file_name: "pack.zip",
+    }];
+    let set = ContentChangeSet {
+        destination: &destination,
+        basis: &basis,
+        additions: &additions,
+        enables: &[],
+    };
+    fs::write(first.join("level.dat"), b"changed save").unwrap();
+    assert!(matches!(
+        fixture.files.apply(set),
+        Err(ContentChangeError::Stale)
+    ));
+    assert!(!ManagedFile::WorldDataPacks.path(&first).exists());
+    let current = content_basis(&fixture.directory, &destination).unwrap();
+    fixture
+        .files
+        .apply(ContentChangeSet {
+            basis: &current,
+            ..set
+        })
+        .unwrap();
+    assert!(
+        ManagedFile::WorldDataPacks
+            .path(&first)
+            .join("pack.zip")
+            .is_file()
+    );
+    assert!(!ManagedFile::WorldDataPacks.path(&second).exists());
+    assert!(matches!(
+        content_basis(
+            &fixture.directory,
+            &ContentDestination::DataPacks("../outside".into())
+        ),
+        Err(ContentChangeError::InvalidPath)
+    ));
 }

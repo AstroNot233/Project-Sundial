@@ -21,9 +21,9 @@ fn pending_projects_stay_with_their_instance_and_only_completed_projects_leave()
     let old = ProjectRef::new(Platform::Modrinth, "original");
     let extra = ProjectRef::new(Platform::Modrinth, "new");
     let mut cart = ContentCart::default();
-    let first = (first, ContentDestination::Mods);
-    let second = (second, ContentDestination::Mods);
-    let packs = (first.0.clone(), ContentDestination::ResourcePacks);
+    let first = (first, ResourceKind::Mod);
+    let second = (second, ResourceKind::Mod);
+    let packs = (first.0.clone(), ResourceKind::ResourcePack);
     cart.toggle(first.clone(), old.clone());
     cart.toggle(second.clone(), old.clone());
     cart.toggle(first.clone(), extra.clone());

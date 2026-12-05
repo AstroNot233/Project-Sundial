@@ -31,6 +31,7 @@ mod update;
 mod upgrade;
 pub use content_changes::{
     ContentAddition, ContentBasis, ContentChangeError, ContentChangeSet, content_basis,
+    scan_destination,
 };
 pub use content_files::{
     BackupOutcome, ContentFiles, ContentRemoval, ContentReplacement, ContentStage, RemovedContent,
@@ -44,14 +45,13 @@ pub use game::{Game, Loader};
 pub use installation::{mark_failed, mark_installed};
 pub use resource_directory::{ContentDestination, ContentFileError, ContentFileStamp};
 pub use resources::{
-    Resource, ResourceKind, ToggleState, content_kind, count_enabled_mods, scan_kind,
-    scan_resources, toggle_state,
+    Resource, ResourceKind, ToggleState, content_kind, count_enabled_mods, data_pack_worlds,
+    scan_kind, scan_resources, toggle_state,
 };
-pub use staged::StagedProfile;
 pub use update::{
     ProfileUpdateError, rename_if_current, rename_with_folder_if_current, set_memory_if_current,
 };
-pub use upgrade::InstanceUpgradeSnapshot;
+pub use {staged::StagedProfile, upgrade::InstanceUpgradeSnapshot};
 
 const SCHEMA_VERSION: u32 = 1;
 

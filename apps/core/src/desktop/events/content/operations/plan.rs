@@ -21,7 +21,9 @@ use axlauncher_instance_content::{
 };
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use axlauncher_spi::modrinth::ProjectKey;
-use axlauncher_state::profile::{ContentBasis, ContentDestination, content_basis, scan_kind};
+use axlauncher_state::profile::{
+    ContentBasis, ContentDestination, content_basis, scan_destination,
+};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
 use uuid::Uuid;
@@ -80,8 +82,8 @@ impl ContentPlan {
     pub(super) fn instance(&self) -> &ContentInstance {
         &self.0.instance
     }
-    pub(super) fn destination(&self) -> ContentDestination {
-        self.0.destination
+    pub(super) fn destination(&self) -> &ContentDestination {
+        &self.0.destination
     }
     pub(super) fn target(&self) -> &Target {
         &self.0.target
@@ -184,12 +186,12 @@ impl DesktopContent {
 async fn review(data: DataDir, request: Review) -> Result<ContentPlan, ContentError> {
     let target = request
         .instance
-        .target_for(request.destination)?
+        .target_for(request.destination.kind())?
         .ok_or_else(|| {
             ContentError::Plan("the instance has no compatible content target".into())
         })?;
     let directory = request.instance.game_directory();
-    let (basis, installed, equivalences) = inventory(&data, directory, request.destination)?;
+    let (basis, installed, equivalences) = inventory(&data, directory, &request.destination)?;
     let modrinth =
         DesktopModrinth::new(data).map_err(|error| ContentError::Catalog(error.to_string()));
     let client = match &modrinth {
@@ -238,10 +240,11 @@ fn channel(target: &Target) -> ChannelPolicy {
 fn inventory(
     data: &DataDir,
     directory: &std::path::Path,
-    destination: ContentDestination,
+    destination: &ContentDestination,
 ) -> Result<(ContentBasis, InstalledSet, Vec<(ProjectRef, ProjectRef)>), ContentError> {
     let basis = content_basis(directory, destination).map_err(plan_error)?;
-    let inventory = scan_kind(directory, destination.kind())?
+    let inventory = scan_destination(directory, destination)
+        .map_err(plan_error)?
         .into_iter()
         .filter_map(|file| Some((ContentPath::new(file.relative_path).ok()?, file.enabled?)))
         .map(|(path, enabled)| {

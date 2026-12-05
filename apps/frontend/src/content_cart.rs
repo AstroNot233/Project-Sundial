@@ -4,13 +4,13 @@
 use std::collections::{BTreeSet, HashMap};
 
 use axlauncher_core::desktop::{
-    content::{ContentDestination, ProjectRef},
+    content::{ProjectRef, ResourceKind},
     instance_model::InstanceKey,
 };
 
 pub(crate) mod review;
 
-pub(crate) type CartKey = (InstanceKey, ContentDestination);
+pub(crate) type CartKey = (InstanceKey, ResourceKind);
 
 #[derive(Default)]
 pub(crate) struct ContentCart(HashMap<CartKey, BTreeSet<ProjectRef>>);

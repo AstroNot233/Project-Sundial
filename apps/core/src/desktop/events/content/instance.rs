@@ -8,8 +8,7 @@ use axlauncher_content_index::{Cache, Target};
 use axlauncher_instance_content::targets::{self, GameTarget};
 use axlauncher_minecraft_instances::ContentLocation;
 use axlauncher_state::profile::{
-    self, ContentDestination, ContentFileError, ContentFiles, DiscoveredProfile, Profile,
-    ResourceKind,
+    self, ContentFileError, ContentFiles, DiscoveredProfile, Profile, ResourceKind,
 };
 use axlauncher_storage::{DataDir, DataPath, Document, ManagedFile, is_real_directory};
 
@@ -126,40 +125,41 @@ impl ContentInstance {
         Ok(self.game_target()?.as_ref().and_then(targets::target))
     }
 
-    pub(super) fn target_for(
-        &self,
-        destination: ContentDestination,
-    ) -> Result<Option<Target>, ContentError> {
+    pub(super) fn target_for(&self, kind: ResourceKind) -> Result<Option<Target>, ContentError> {
         let Some(game) = self.game_target()? else {
             return Ok(None);
         };
-        let shaders = if destination == ContentDestination::ShaderPacks {
+        let shaders = if kind == ResourceKind::ShaderPack {
             self.shader_loaders(&game)?
         } else {
             Vec::new()
         };
-        Ok(targets::for_kind(&game, destination.kind(), &shaders))
+        Ok(targets::for_kind(&game, kind, &shaders))
     }
 
-    pub(super) fn browse_targets(
-        &self,
-    ) -> Result<Vec<(ContentDestination, SearchTarget)>, ContentError> {
+    pub(super) fn browse_targets(&self) -> Result<Vec<(ResourceKind, SearchTarget)>, ContentError> {
         let Some(game) = self.game_target()? else {
             return Ok(Vec::new());
         };
         let shaders = self.shader_loaders(&game)?;
         let destinations = [
-            ContentDestination::Mods,
-            ContentDestination::ResourcePacks,
-            ContentDestination::ShaderPacks,
+            ResourceKind::Mod,
+            ResourceKind::ResourcePack,
+            ResourceKind::ShaderPack,
+            ResourceKind::DataPack,
         ];
         Ok(destinations
             .into_iter()
-            .filter_map(|destination| {
-                let target = targets::for_kind(&game, destination.kind(), &shaders)?;
-                Some((destination, SearchTarget::from_instance(target)))
+            .filter_map(|kind| {
+                let target = targets::for_kind(&game, kind, &shaders)?;
+                Some((kind, SearchTarget::from_instance(target)))
             })
             .collect())
+    }
+
+    pub(super) fn data_pack_worlds(&self) -> Result<Vec<String>, ContentError> {
+        self.game_target()?;
+        Ok(profile::data_pack_worlds(self.game_directory())?)
     }
 
     fn game_target(&self) -> Result<Option<GameTarget>, ContentError> {

@@ -38,11 +38,6 @@ const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "apps/core/state/src/profile/resources.rs",
-        "scan_saves",
-        &["saves", "level.dat"],
-    ),
-    (
-        "apps/core/state/src/profile/resources.rs",
         "collect_entry",
         &["{folder}/{name}"],
     ),

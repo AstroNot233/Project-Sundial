@@ -237,7 +237,7 @@ impl Discover {
             && let Some((destination, instance_target)) = self.target()
         {
             *target = Some(instance_target.clone());
-            *kind = Some(ProjectKind::for_destination(*destination));
+            *kind = ProjectKind::for_resource(*destination);
         }
         self.error = None;
         let (sender, cancellation) = oneshot::channel();

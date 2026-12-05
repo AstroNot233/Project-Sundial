@@ -213,7 +213,7 @@ fn check_names(plan: &ContentPlan) -> Result<(), OperationError> {
 }
 
 fn validate_target(instance: &ContentInstance, plan: &ContentPlan) -> Result<(), OperationError> {
-    if instance.target_for(plan.destination())?.as_ref() != Some(plan.target()) {
+    if instance.target_for(plan.destination().kind())?.as_ref() != Some(plan.target()) {
         return Err(OperationError::Stale);
     }
     Ok(())

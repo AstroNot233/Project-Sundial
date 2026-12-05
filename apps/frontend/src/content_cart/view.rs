@@ -20,6 +20,7 @@ impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         v_flex()
             .gap_4()
+            .children(self.world_picker(cx))
             .children(self.status(cx))
             .when_some(self.plan.as_ref(), |column, plan| {
                 column.child(self.sections(plan, cx))
@@ -53,7 +54,7 @@ impl Review {
             return Button::new("content-cart-retry")
                 .label(tr(cx, "content-cart.review-again"))
                 .primary()
-                .on_click(cx.listener(|view, _, window, cx| view.load(window, cx)));
+                .on_click(cx.listener(|view, _, window, cx| view.reload(window, cx)));
         }
         let key =
             if self.plan.as_ref().is_some_and(|plan| {
@@ -76,7 +77,7 @@ impl Review {
             State::Installing => "content-cart.installing",
             State::Installed => "content-cart.installed",
             State::Failed(message) => message,
-            State::Ready => return None,
+            State::Ready | State::ChooseWorld => return None,
         };
         Some(Label::new(tr(cx, key)).text_sm())
     }

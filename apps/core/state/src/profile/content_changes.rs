@@ -6,16 +6,18 @@ use std::{collections::BTreeSet, ffi::OsString, fs, io, path::Path};
 use axlauncher_storage::{ManagedFile, move_file};
 
 use super::{
-    ContentDestination, ContentFileError, ContentFileStamp, ContentFiles,
+    ContentDestination, ContentFileError, ContentFileStamp, ContentFiles, Resource,
     resource_directory::{ResourceDirectory, file_error, require_directory},
+    resources::scan_content_folder,
 };
 
-use super::content_journal::{Change, Journal, Source, file_stamp};
+use super::content_journal::{Change, Journal, Source, file_stamp, world_stamp};
 
 /// The observed names and file stamps of one resource directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentBasis {
     destination: ContentDestination,
+    world_stamp: Option<ContentFileStamp>,
     entries: Vec<(OsString, ContentFileStamp)>,
     directory_exists: bool,
 }
@@ -27,8 +29,9 @@ pub struct ContentAddition<'a> {
 }
 
 /// The additions and enables to publish together under the content writer lock.
+#[derive(Clone, Copy)]
 pub struct ContentChangeSet<'a> {
-    pub destination: ContentDestination,
+    pub destination: &'a ContentDestination,
     pub basis: &'a ContentBasis,
     pub additions: &'a [ContentAddition<'a>],
     pub enables: &'a [String],
@@ -71,13 +74,37 @@ impl From<io::Error> for ContentChangeError {
 /// A sorted snapshot of the directory before preparing a content change.
 pub fn content_basis(
     game_dir: &Path,
-    destination: ContentDestination,
+    destination: &ContentDestination,
 ) -> Result<ContentBasis, ContentChangeError> {
     require_directory(game_dir)?;
-    snapshot(&ResourceDirectory::new(game_dir, destination))
+    let folder = ResourceDirectory::new(game_dir, destination)?;
+    snapshot(game_dir, &folder)
 }
 
-fn snapshot(folder: &ResourceDirectory) -> Result<ContentBasis, ContentChangeError> {
+/// The archives under one install destination, scoped to the selected world for data packs.
+pub fn scan_destination(
+    root: &Path,
+    destination: &ContentDestination,
+) -> Result<Vec<Resource>, ContentFileError> {
+    let folder = ResourceDirectory::new(root, destination)?;
+    folder.exists()?;
+    Ok(scan_content_folder(
+        folder.path(),
+        &destination.relative_directory(),
+        destination.kind(),
+    )?)
+}
+
+fn snapshot(
+    game_dir: &Path,
+    folder: &ResourceDirectory,
+) -> Result<ContentBasis, ContentChangeError> {
+    let world_stamp = match world_stamp(game_dir, folder.destination()) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(ContentChangeError::Stale);
+        }
+        result => result?,
+    };
     let directory_exists = folder.exists()?;
     let mut entries = Vec::new();
     if directory_exists {
@@ -95,7 +122,8 @@ fn snapshot(folder: &ResourceDirectory) -> Result<ContentBasis, ContentChangeErr
     }
     entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     Ok(ContentBasis {
-        destination: folder.destination(),
+        destination: folder.destination().clone(),
+        world_stamp,
         entries,
         directory_exists,
     })
@@ -114,8 +142,13 @@ impl ContentFiles {
     ) -> Result<(), ContentChangeError> {
         self.recover_interrupted()
             .map_err(ContentChangeError::RollbackIncomplete)?;
-        let folder = ResourceDirectory::new(self.directory(), set.destination);
-        let basis = snapshot(&folder)?;
+        let folder = match ResourceDirectory::new(self.directory(), set.destination) {
+            Err(ContentFileError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(ContentChangeError::Stale);
+            }
+            result => result?,
+        };
+        let basis = snapshot(self.directory(), &folder)?;
         if &basis != set.basis {
             return Err(ContentChangeError::Stale);
         }
@@ -125,7 +158,12 @@ impl ContentFiles {
         }
         self.ensure_staging()?;
         let path = ManagedFile::ContentChangeJournal.path(self.staging_root());
-        let journal = Journal::new(set.destination, !basis.directory_exists, changes);
+        let journal = Journal::new(
+            set.destination.clone(),
+            basis.world_stamp,
+            !basis.directory_exists,
+            changes,
+        );
         journal.write(&path)?;
         let result = journal.apply(&folder, self.staging_root(), &path, move_one);
         if let Err(error) = result {

@@ -15,12 +15,14 @@ pub struct GameTarget {
 pub const IRIS: &str = "iris";
 pub const OPTIFINE: &str = "optifine";
 const RESOURCE_PACK_LOADER: &str = "minecraft";
+const DATA_PACK_LOADER: &str = "datapack";
 
 /// Catalog compatibility for a downloadable instance resource.
 pub fn for_kind(game: &GameTarget, kind: ResourceKind, shaders: &[&str]) -> Option<Target> {
     let loaders = match kind {
         ResourceKind::Mod => return target(game),
         ResourceKind::ResourcePack => &[RESOURCE_PACK_LOADER],
+        ResourceKind::DataPack => &[DATA_PACK_LOADER],
         ResourceKind::ShaderPack if !shaders.is_empty() => shaders,
         _ => return None,
     };
@@ -139,7 +141,7 @@ pub(crate) fn matches_target(
 pub(crate) fn is_pack(target: &Target) -> bool {
     matches!(
         target.loaders().first().map(String::as_str),
-        Some(RESOURCE_PACK_LOADER | IRIS | OPTIFINE)
+        Some(RESOURCE_PACK_LOADER | DATA_PACK_LOADER | IRIS | OPTIFINE)
     )
 }
 

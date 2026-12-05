@@ -102,6 +102,41 @@ pub fn scan_kind(root: &Path, kind: ResourceKind) -> io::Result<Vec<Resource>> {
     scan_inventory(root, [kind])
 }
 
+pub(super) fn scan_content_folder(
+    directory: &Path,
+    folder: &str,
+    kind: ResourceKind,
+) -> io::Result<Vec<Resource>> {
+    let mut entries = Vec::new();
+    visit(directory, |entry, metadata| {
+        collect_entry(
+            folder,
+            kind,
+            &entry,
+            &metadata,
+            &mut Vec::new(),
+            &mut entries,
+        );
+        Ok(())
+    })?;
+    entries.sort_unstable_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    Ok(entries)
+}
+
+/// Local save directories eligible for a data pack installation.
+pub fn data_pack_worlds(root: &Path) -> io::Result<Vec<String>> {
+    Ok(scan_kind(root, ResourceKind::World)?
+        .into_iter()
+        .filter_map(|entry| {
+            entry
+                .relative_path
+                .strip_prefix("saves/")
+                .map(str::to_owned)
+        })
+        .filter(|name| axlauncher_domain::is_portable_directory_name(name))
+        .collect())
+}
+
 fn scan_inventory(
     root: &Path,
     kinds: impl IntoIterator<Item = ResourceKind>,
@@ -205,7 +240,7 @@ fn collect_entry(
 }
 
 fn scan_saves(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) -> io::Result<()> {
-    visit(&root.join("saves"), |entry, metadata| {
+    visit(&ManagedFile::InstanceSaves.path(root), |entry, metadata| {
         let Some(name) = entry
             .file_name()
             .into_string()
@@ -223,7 +258,7 @@ fn scan_saves(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) ->
                 resources,
             ));
         }
-        let level = entry.path().join("level.dat");
+        let level = ManagedFile::WorldMarker.path(&entry.path());
         if fs::symlink_metadata(level)
             .is_ok_and(|metadata| metadata.is_file() && !is_link(&metadata))
         {

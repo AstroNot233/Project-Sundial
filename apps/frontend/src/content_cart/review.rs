@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, rc::Rc};
 
 use axlauncher_core::desktop::content::{
     ContentDestination, ContentInstallReport, ContentInstance, ContentOperation, ContentOutput,
-    ContentPlan, DesktopContent, OperationError, ProjectRef,
+    ContentPlan, DesktopContent, OperationError, ProjectRef, ResourceKind,
 };
 use axlauncher_scheduler::{FrontendScheduler, UiKey};
 use axlauncher_ui::prelude::*;
@@ -20,6 +20,8 @@ const REVIEW_KEY: UiKey = "content-cart.review";
 const INSTALL_KEY: UiKey = "content-cart.install";
 #[path = "view.rs"]
 mod view;
+#[path = "world.rs"]
+mod world;
 use view::optional_pages;
 
 type Installed = Rc<dyn Fn(&ContentInstallReport, &mut App)>;
@@ -27,7 +29,7 @@ type Installed = Rc<dyn Fn(&ContentInstallReport, &mut App)>;
 pub(crate) struct ReviewRequest {
     pub(crate) service: DesktopContent,
     pub(crate) instance: ContentInstance,
-    pub(crate) destination: ContentDestination,
+    pub(crate) kind: ResourceKind,
     pub(crate) roots: Vec<ProjectRef>,
 }
 
@@ -49,6 +51,7 @@ pub(crate) fn open(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Loading,
+    ChooseWorld,
     Ready,
     Failed(&'static str),
     Installing,
@@ -63,6 +66,8 @@ struct Review {
     state: State,
     accepted: BTreeSet<ProjectRef>,
     optional_page: usize,
+    worlds: Option<world::WorldPicker>,
+    world: Option<String>,
 }
 
 impl Review {
@@ -81,16 +86,29 @@ impl Review {
             state: State::Loading,
             accepted: BTreeSet::new(),
             optional_page: 1,
+            worlds: None,
+            world: None,
         };
-        view.load(window, cx);
+        view.reload(window, cx);
         view
     }
 
+    fn reload(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
+        if self.request.kind == ResourceKind::DataPack {
+            self.load_worlds(window, cx);
+        } else {
+            self.load(window, cx);
+        }
+    }
+
     fn load(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
+        let Some(destination) = self.destination() else {
+            return;
+        };
         self.state = State::Loading;
         let reply = self.request.service.plan(
             &self.request.instance,
-            self.request.destination,
+            destination,
             self.request.roots.clone(),
             self.accepted.iter().cloned().collect(),
         );
@@ -113,6 +131,16 @@ impl Review {
             cx,
         );
         cx.notify();
+    }
+
+    fn destination(&self) -> Option<ContentDestination> {
+        Some(match self.request.kind {
+            ResourceKind::Mod => ContentDestination::Mods,
+            ResourceKind::ResourcePack => ContentDestination::ResourcePacks,
+            ResourceKind::ShaderPack => ContentDestination::ShaderPacks,
+            ResourceKind::DataPack => ContentDestination::DataPacks(self.world.clone()?),
+            _ => return None,
+        })
     }
 
     fn change_optional(

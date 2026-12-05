@@ -8,8 +8,8 @@ use std::{
 
 use axlauncher_core::desktop::{
     content::{
-        ContentDestination, ContentError, ContentInstallReport, ContentInstance, ContentList,
-        DesktopContent, Platform, ProjectRef,
+        ContentError, ContentInstallReport, ContentInstance, ContentList, DesktopContent, Platform,
+        ProjectRef, ResourceKind,
     },
     content_catalog::{ProjectKind, ProjectSummary, Provider, SearchTarget},
     instance_model::InstanceKey,
@@ -44,7 +44,7 @@ pub(crate) struct InstanceSearch {
     key: InstanceKey,
     instance: ContentInstance,
     name: String,
-    targets: Vec<(ContentDestination, SearchTarget)>,
+    targets: Vec<(ResourceKind, SearchTarget)>,
     selected: usize,
     service: DesktopContent,
     installed: BTreeSet<ProjectRef>,
@@ -68,7 +68,7 @@ impl InstanceSearch {
         })
     }
 
-    fn selected(&self) -> Option<&(ContentDestination, SearchTarget)> {
+    fn selected(&self) -> Option<&(ResourceKind, SearchTarget)> {
         self.targets.get(self.selected)
     }
 
@@ -117,7 +117,7 @@ impl Discover {
         }
     }
 
-    pub(super) fn target(&self) -> Option<&(ContentDestination, SearchTarget)> {
+    pub(super) fn target(&self) -> Option<&(ResourceKind, SearchTarget)> {
         self.instance_search()?.selected()
     }
 
@@ -138,7 +138,7 @@ impl Discover {
 
     fn apply_targets(
         &mut self,
-        result: Result<Vec<(ContentDestination, SearchTarget)>, ContentError>,
+        result: Result<Vec<(ResourceKind, SearchTarget)>, ContentError>,
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -163,8 +163,11 @@ impl Discover {
         source.selected()?;
         Some(
             RadioGroup::horizontal("instance-content-kind")
-                .children(source.targets.iter().map(|(destination, _)| {
-                    super::kind_picker::kind_label(ProjectKind::for_destination(*destination), cx)
+                .children(source.targets.iter().filter_map(|(kind, _)| {
+                    Some(super::kind_picker::kind_label(
+                        ProjectKind::for_resource(*kind)?,
+                        cx,
+                    ))
                 }))
                 .selected_index(Some(source.selected))
                 .on_change(cx.listener(Self::choose_destination)),
@@ -264,11 +267,11 @@ impl Discover {
     ) -> Option<AnyElement> {
         let source = self.instance_search()?;
         let key = source.cart_key()?;
-        if !project.kinds.contains(&ProjectKind::for_destination(key.1)) {
+        if !project.kinds.contains(&ProjectKind::for_resource(key.1)?) {
             return None;
         }
         let project = self.project_reference(&project.id)?;
-        if source.installed.contains(&project) {
+        if key.1 != ResourceKind::DataPack && source.installed.contains(&project) {
             return Some(
                 Label::new(tr(cx, "content-cart.satisfied-group"))
                     .text_sm()
@@ -325,7 +328,7 @@ impl Discover {
         let request = ReviewRequest {
             service: source.service.clone(),
             instance: source.instance.clone(),
-            destination: key.1,
+            kind: key.1,
             roots: roots.clone(),
         };
         let entity = cx.weak_entity();

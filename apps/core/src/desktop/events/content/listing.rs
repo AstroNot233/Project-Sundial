@@ -4,7 +4,7 @@
 use std::{io, path::PathBuf};
 
 use axlauncher_content_index::{Cache, CacheRow, ContentIndex, ContentPath, Target};
-use axlauncher_state::profile::{self, ContentDestination, ResourceKind};
+use axlauncher_state::profile::{self, ResourceKind};
 use axlauncher_storage::DataDir;
 
 use crate::desktop::content_catalog::SearchTarget;
@@ -26,14 +26,32 @@ impl DesktopContent {
     pub async fn browse_targets(
         &self,
         instance: &ContentInstance,
-    ) -> Result<Vec<(ContentDestination, SearchTarget)>, ContentError> {
+    ) -> Result<Vec<(ResourceKind, SearchTarget)>, ContentError> {
+        self.read_location(instance, ContentInstance::browse_targets)
+            .await
+    }
+
+    /// Local saves eligible for data pack installation in this instance.
+    pub async fn data_pack_worlds(
+        &self,
+        instance: &ContentInstance,
+    ) -> Result<Vec<String>, ContentError> {
+        self.read_location(instance, ContentInstance::data_pack_worlds)
+            .await
+    }
+
+    async fn read_location<T: Send + 'static>(
+        &self,
+        instance: &ContentInstance,
+        read: fn(&ContentInstance) -> Result<T, ContentError>,
+    ) -> Result<T, ContentError> {
         if !instance.belongs_to(&self.data) {
             return Err(ContentError::InstanceChanged);
         }
         let instance = instance.clone();
         runtime()
             .ok_or(ContentError::Runtime)?
-            .spawn_blocking(move || instance.browse_targets())
+            .spawn_blocking(move || read(&instance))
             .await
             .map_err(|_| ContentError::Runtime)?
     }

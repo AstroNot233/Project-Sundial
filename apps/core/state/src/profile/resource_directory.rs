@@ -62,44 +62,60 @@ pub(super) fn file_error(error: io::Error) -> ContentFileError {
 }
 
 /// The instance directory where a content transaction publishes its archives.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContentDestination {
     Mods,
     ResourcePacks,
     ShaderPacks,
+    DataPacks(String),
 }
 
 impl ContentDestination {
-    pub fn kind(self) -> ResourceKind {
+    pub fn kind(&self) -> ResourceKind {
         match self {
             Self::Mods => ResourceKind::Mod,
             Self::ResourcePacks => ResourceKind::ResourcePack,
             Self::ShaderPacks => ResourceKind::ShaderPack,
+            Self::DataPacks(_) => ResourceKind::DataPack,
         }
     }
 
-    fn location(self) -> ManagedFile<'static> {
-        match self {
-            Self::Mods => ManagedFile::InstanceMods,
-            Self::ResourcePacks => ManagedFile::InstanceResourcePacks,
-            Self::ShaderPacks => ManagedFile::InstanceShaderPacks,
-        }
+    fn path(&self, root: &Path) -> Result<PathBuf, ContentFileError> {
+        let folder = match self {
+            Self::Mods => ManagedFile::InstanceMods.path(root),
+            Self::ResourcePacks => ManagedFile::InstanceResourcePacks.path(root),
+            Self::ShaderPacks => ManagedFile::InstanceShaderPacks.path(root),
+            Self::DataPacks(world) => ManagedFile::WorldDataPacks.path(&world_path(root, world)?),
+        };
+        Ok(folder)
     }
 
-    fn directory_name(self) -> &'static str {
+    pub(super) fn relative_directory(&self) -> std::borrow::Cow<'_, str> {
         match self {
-            Self::Mods => super::resources::MODS_FOLDER,
-            Self::ResourcePacks => super::resources::RESOURCE_PACKS_FOLDER,
-            Self::ShaderPacks => super::resources::SHADER_PACKS_FOLDER,
+            Self::Mods => super::resources::MODS_FOLDER.into(),
+            Self::ResourcePacks => super::resources::RESOURCE_PACKS_FOLDER.into(),
+            Self::ShaderPacks => super::resources::SHADER_PACKS_FOLDER.into(),
+            Self::DataPacks(world) => format!("saves/{world}/datapacks").into(),
         }
     }
 
     /// A portable archive name with the enabled extension for this destination.
-    pub fn accepts(self, name: &str) -> bool {
+    pub fn accepts(&self, name: &str) -> bool {
         is_portable_directory_name(name)
             && toggle_state(self.kind(), name).is_some_and(|state| state.enabled)
     }
+}
+
+pub(super) fn world_path(root: &Path, world: &str) -> Result<PathBuf, ContentFileError> {
+    if !is_portable_directory_name(world) {
+        return Err(ContentFileError::InvalidPath);
+    }
+    let saves = ManagedFile::InstanceSaves.path(root);
+    require_directory(&saves)?;
+    let path = saves.join(world);
+    require_directory(&path)?;
+    Ok(path)
 }
 
 pub(super) struct ResourceDirectory {
@@ -108,18 +124,21 @@ pub(super) struct ResourceDirectory {
 }
 
 impl ResourceDirectory {
-    pub(super) fn new(directory: &Path, destination: ContentDestination) -> Self {
-        Self {
-            path: destination.location().path(directory),
-            destination,
-        }
+    pub(super) fn new(
+        directory: &Path,
+        destination: &ContentDestination,
+    ) -> Result<Self, ContentFileError> {
+        Ok(Self {
+            path: destination.path(directory)?,
+            destination: destination.clone(),
+        })
     }
 
     pub(super) fn existing(
         directory: &Path,
         destination: ContentDestination,
     ) -> Result<Self, ContentFileError> {
-        let folder = Self::new(directory, destination);
+        let folder = Self::new(directory, &destination)?;
         if !folder.exists()? {
             return Err(ContentFileError::Changed);
         }
@@ -130,8 +149,8 @@ impl ResourceDirectory {
         &self.path
     }
 
-    pub(super) fn destination(&self) -> ContentDestination {
-        self.destination
+    pub(super) fn destination(&self) -> &ContentDestination {
+        &self.destination
     }
 
     pub(super) fn exists(&self) -> Result<bool, ContentFileError> {
@@ -150,9 +169,8 @@ impl ResourceDirectory {
         &self,
         path: &'a str,
     ) -> Result<(&'a str, ToggleState), ContentFileError> {
-        let (folder, leaf) = path.split_once('/').ok_or(ContentFileError::InvalidPath)?;
-        if folder != self.destination.directory_name() || leaf.contains('/') || !relative_path(path)
-        {
+        let (folder, leaf) = path.rsplit_once('/').ok_or(ContentFileError::InvalidPath)?;
+        if folder != self.destination.relative_directory() || !relative_path(path) {
             return Err(ContentFileError::InvalidPath);
         }
         let state =
@@ -168,7 +186,7 @@ impl ResourceDirectory {
         if !self.is_enabled_filename(name) {
             return Err(ContentFileError::InvalidPath);
         }
-        let path = format!("{}/{name}", self.destination.directory_name());
+        let path = format!("{}/{name}", self.destination.relative_directory());
         let (_, state) = self.content_file(&path)?;
         Ok(if enabled { path } else { state.counterpart })
     }

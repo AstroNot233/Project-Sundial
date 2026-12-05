@@ -20,8 +20,8 @@ pub(in crate::desktop::events::content::operations) async fn fixture_for(
     destination: ContentDestination,
     roots: &[&str],
 ) -> ContentPlan {
-    let target = instance.target_for(destination).unwrap().unwrap();
-    let basis = content_basis(instance.game_directory(), destination).unwrap();
+    let target = instance.target_for(destination.kind()).unwrap().unwrap();
+    let basis = content_basis(instance.game_directory(), &destination).unwrap();
     let resolved = plan::plan(
         Some(&Catalog),
         &Catalog,
