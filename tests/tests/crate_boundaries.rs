@@ -102,6 +102,10 @@ fn scheduler_edge(owner: &str, dependency: &str) -> bool {
     }
 }
 
+#[path = "crate_boundaries/content.rs"]
+mod content;
+use content::instance_content_edge;
+
 fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
     if let Some(required) = platform_dependency(owner) {
         return dependency == required;
@@ -155,22 +159,6 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_host" => matches!(dependency, "axlauncher_core" | "axlauncher_frontend"),
         _ => implementation_edge(owner, dependency),
     }
-}
-
-fn instance_content_edge(owner: &str, dependency: &str) -> bool {
-    if owner == "axlauncher_content_index" {
-        return matches!(
-            dependency,
-            "axlauncher_storage" | "axlauncher_mod_metadata" | "axlauncher_domain"
-        );
-    }
-    matches!(
-        dependency,
-        "axlauncher_content_index"
-            | "axlauncher_download_spi"
-            | "axlauncher_spi"
-            | "axlauncher_domain"
-    )
 }
 
 fn minecraft_instances_edge(dependency: &str) -> bool {
