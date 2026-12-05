@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::BTreeSet;
+
 use axlauncher_core::desktop::content::{
     ContentPlan, PlanNoteKind, ProjectRef, Suggestion, UnresolvedReason,
 };
@@ -91,14 +93,18 @@ impl Review {
             .gap_3()
             .children(install_section(plan, cx))
             .children(section(
-                tr(cx, "content-cart.enable-group"),
-                plan.enables()
-                    .map(|(project, path)| project_row(plan, project, path, cx)),
+                "content-cart.enable-group",
+                plan.enables().map(|(project, path)| {
+                    item_row(path.to_owned(), display_name(plan, project), path, cx)
+                }),
+                cx,
             ))
             .children(section(
-                tr(cx, "content-cart.satisfied-group"),
-                plan.satisfied()
-                    .map(|(project, path)| project_row(plan, project, path, cx)),
+                "content-cart.satisfied-group",
+                plan.satisfied().map(|(project, path)| {
+                    item_row(path.to_owned(), display_name(plan, project), path, cx)
+                }),
+                cx,
             ))
             .children(unresolved_section(plan, cx));
         v_flex().gap_3().child(Label::new(total).text_sm()).child(
@@ -169,13 +175,18 @@ fn display_name<'a>(plan: &'a ContentPlan, project: &'a ProjectRef) -> &'a str {
         .map_or_else(|| project.as_str(), |project| project.name())
 }
 
-fn section(title: &'static str, rows: impl Iterator<Item = AnyElement>) -> Option<AnyElement> {
+fn section(
+    key: &'static str,
+    rows: impl Iterator<Item = AnyElement>,
+    cx: &App,
+) -> Option<AnyElement> {
     let mut rows = rows.peekable();
     rows.peek()?;
     Some(
         v_flex()
+            .id(key)
             .gap_1()
-            .child(Label::new(title).text_sm())
+            .child(Label::new(tr(cx, key)).text_sm())
             .children(rows)
             .into_any_element(),
     )
@@ -183,7 +194,7 @@ fn section(title: &'static str, rows: impl Iterator<Item = AnyElement>) -> Optio
 
 fn install_section(plan: &ContentPlan, cx: &App) -> Option<AnyElement> {
     section(
-        tr(cx, "content-cart.install-group"),
+        "content-cart.install-group",
         plan.installs().map(|(project, version, _)| {
             let detail = plan
                 .notes()
@@ -197,38 +208,51 @@ fn install_section(plan: &ContentPlan, cx: &App) -> Option<AnyElement> {
                 .chain(detail)
                 .collect::<Vec<_>>()
                 .join(tr(cx, "discover.list-separator"));
-            project_row(plan, project, &detail, cx)
+            item_row(
+                project.as_str().to_owned(),
+                display_name(plan, project),
+                &detail,
+                cx,
+            )
         }),
+        cx,
     )
 }
 
 fn unresolved_section(plan: &ContentPlan, cx: &App) -> Option<AnyElement> {
+    let mut seen = BTreeSet::new();
     section(
-        tr(cx, "content-cart.unresolved-group"),
-        plan.unresolved().iter().map(|item| {
-            let name = item
-                .project
-                .as_ref()
-                .map(|project| display_name(plan, project))
-                .or_else(|| item.version.as_ref().map(|version| version.as_str()))
-                .unwrap_or_else(|| tr(cx, "content-cart.unknown"));
+        "content-cart.unresolved-group",
+        plan.unresolved().iter().filter_map(|item| {
             let key = match item.reason {
                 UnresolvedReason::NoCompatibleVersion => "content-cart.no-compatible-version",
                 UnresolvedReason::ProjectUnavailable => "content-cart.project-unavailable",
                 UnresolvedReason::ManualOnly => "content-cart.manual-only",
                 UnresolvedReason::Catalog => "content-cart.catalog-error",
             };
-            item_row(name, tr(cx, key), cx)
+            let project = item.project.as_ref().map(ProjectRef::as_str);
+            let version = item.version.as_ref().map(|version| version.as_str());
+            if !seen.insert((key, project, version)) {
+                return None;
+            }
+            let id =
+                ElementId::from((ElementId::from(key), project.unwrap_or_default().to_owned()));
+            let id = ElementId::from((id, version.unwrap_or_default().to_owned()));
+            let name = item
+                .project
+                .as_ref()
+                .map(|project| display_name(plan, project))
+                .or(version)
+                .unwrap_or_else(|| tr(cx, "content-cart.unknown"));
+            Some(item_row(id, name, tr(cx, key), cx))
         }),
+        cx,
     )
 }
 
-fn project_row(plan: &ContentPlan, project: &ProjectRef, detail: &str, cx: &App) -> AnyElement {
-    item_row(display_name(plan, project), detail, cx)
-}
-
-fn item_row(name: &str, detail: &str, cx: &App) -> AnyElement {
+fn item_row(id: impl Into<ElementId>, name: &str, detail: &str, cx: &App) -> AnyElement {
     h_flex()
+        .id(id)
         .gap_2()
         .min_w_0()
         .child(Label::new(name.to_owned()).text_sm())
@@ -239,6 +263,10 @@ fn item_row(name: &str, detail: &str, cx: &App) -> AnyElement {
         )
         .into_any_element()
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/apps/frontend/src/content_cart/view.rs"]
+mod tests;
 
 fn download_size(bytes: u64) -> String {
     if bytes < 1024 {
