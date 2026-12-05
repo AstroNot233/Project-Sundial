@@ -8,8 +8,9 @@ use axlauncher_content_render::ContentImages;
 use axlauncher_core::desktop::content_catalog::VersionFile;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Input,
-    IntoElement, Label, RadioGroup, Render, Sizable, Window, div, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId,
+    IntoElement, Label, RadioGroup, Render, Sizable, Window, div, folder_tab, folder_tabs, h_flex,
+    primary_button, text_input, v_flex,
 };
 
 use super::kind_picker::kind_names;
@@ -73,18 +74,14 @@ impl Discover {
                     .gap_2()
                     .child(
                         div().min_w_0().flex_1().child(
-                            Input::new(&self.input)
+                            text_input(&self.input, false, cx)
                                 .id("catalog-query")
-                                .small()
                                 .aria_label(input_label),
                         ),
                     )
                     .child(
-                        Button::new("catalog-run")
-                            .small()
-                            .primary()
+                        primary_button("catalog-run", loading, cx)
                             .label(tr(cx, self.mode.action()))
-                            .disabled(loading)
                             .on_click(cx.listener(|view, _, _, cx| view.submit(cx))),
                     )
                     .when(loading, |row| {
@@ -184,10 +181,12 @@ impl Discover {
     }
 
     fn render_project(&self, project: &ProjectOutput, cx: &Context<'_, Self>) -> AnyElement {
-        let tabs = RadioGroup::horizontal("catalog-project-section")
-            .children([tr(cx, "discover.description"), tr(cx, "discover.versions")])
-            .selected_index(Some(usize::from(self.tab == ProjectTab::Versions)))
-            .on_change(cx.listener(Self::select_tab));
+        let tabs = folder_tabs("catalog-project-section", cx)
+            .children(
+                ["discover.description", "discover.versions"].map(|key| folder_tab(tr(cx, key))),
+            )
+            .selected_index(usize::from(self.tab == ProjectTab::Versions))
+            .on_click(cx.listener(Self::select_tab));
         let body = match self.tab {
             ProjectTab::Description => match &project.description {
                 Ok(Some(document)) => document.view().scrollable(false).into_any_element(),

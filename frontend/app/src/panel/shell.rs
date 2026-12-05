@@ -26,6 +26,8 @@ pub(super) enum Page {
     Settings,
     #[cfg(feature = "dev-tools")]
     Debug,
+    #[cfg(feature = "dev-tools")]
+    ComponentPreview,
 }
 
 impl Page {
@@ -39,6 +41,8 @@ impl Page {
             Self::Settings => tr(cx, "navigation.settings"),
             #[cfg(feature = "dev-tools")]
             Self::Debug => tr(cx, "navigation.debug"),
+            #[cfg(feature = "dev-tools")]
+            Self::ComponentPreview => tr(cx, "navigation.component-preview"),
         }
     }
 
@@ -52,6 +56,8 @@ impl Page {
             Self::Settings => IconName::Settings,
             #[cfg(feature = "dev-tools")]
             Self::Debug => IconName::SquareTerminal,
+            #[cfg(feature = "dev-tools")]
+            Self::ComponentPreview => IconName::Palette,
         }
     }
 }
@@ -117,7 +123,9 @@ impl RootView {
             .gap_1()
             .child(self.navigation_button(Page::Settings, cx));
         #[cfg(feature = "dev-tools")]
-        let footer = footer.child(self.navigation_button(Page::Debug, cx));
+        let footer = footer
+            .child(self.navigation_button(Page::Debug, cx))
+            .child(self.navigation_button(Page::ComponentPreview, cx));
         Sidebar::new("main-sidebar")
             .w_40()
             .collapsed(collapsed)
@@ -176,8 +184,12 @@ impl RootView {
     }
 
     fn render_header(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        v_flex()
-            .gap_2()
+        let header = v_flex().gap_2();
+        #[cfg(feature = "dev-tools")]
+        if self.page == Page::ComponentPreview {
+            return header.child(Label::new(self.page.label(cx)).text_xl());
+        }
+        header
             .child(
                 h_flex()
                     .justify_between()
@@ -252,6 +264,8 @@ impl RootView {
                 self.render_download_limits(cx),
                 self.render_service_sources(cx),
             ],
+            #[cfg(feature = "dev-tools")]
+            Page::ComponentPreview => vec![self.component_preview.clone().into_any_element()],
             #[cfg(feature = "dev-tools")]
             Page::Debug => vec![
                 self.content_debug.clone().into_any_element(),

@@ -12,6 +12,7 @@ license.workspace = true
 
 [dependencies]
 gpui-kit = { workspace = true }
+tracing = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 image = { workspace = true }

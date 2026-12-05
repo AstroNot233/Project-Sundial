@@ -31,6 +31,8 @@ use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
 
 pub(crate) mod accounts;
 mod activity;
+#[cfg(feature = "dev-tools")]
+mod component_preview;
 mod construction;
 #[cfg(feature = "dev-tools")]
 #[path = "dev_tools/content_debug.rs"]
@@ -80,6 +82,8 @@ pub(crate) struct RootView {
     download_debug: Entity<download_debug::DownloadDebug>,
     #[cfg(feature = "dev-tools")]
     content_debug: Entity<content_debug::ContentDebug>,
+    #[cfg(feature = "dev-tools")]
+    component_preview: Entity<component_preview::ComponentPreview>,
     content_index: Entity<instances::ContentIndexDebug>,
     discover: Entity<Discover>,
     download_limits: download_limits::DownloadLimits,

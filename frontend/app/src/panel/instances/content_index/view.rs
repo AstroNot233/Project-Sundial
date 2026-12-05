@@ -10,7 +10,8 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Axis, Button, ButtonVariants, Checkbox, Context, Disableable,
     GroupBox, IntoElement, Label, ListSizingBehavior, Render, ScrollableMask, Scrollbar,
-    ScrollbarMode, Select, Sizable, Window, div, h_flex, rems, uniform_list, v_flex,
+    ScrollbarMode, Sizable, Window, compact_select, div, h_flex, rems, secondary_button,
+    uniform_list, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -48,6 +49,7 @@ impl Render for ContentIndexDebug {
 impl ContentIndexDebug {
     fn toolbar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let label = tr(cx, "content-index.instance");
+        let refresh_disabled = self.disabled() || self.active.is_some() || self.working;
         h_flex()
             .debug_selector(|| "content-index-toolbar".into())
             .w_full()
@@ -56,19 +58,16 @@ impl ContentIndexDebug {
             .gap_2()
             .child(Label::new(label).text_sm())
             .child(
-                Select::new(&self.picker)
+                compact_select(&self.picker, false, cx)
                     .id("content-index-instance")
                     .accessibility_label(label)
-                    .small()
                     .w_48()
                     .min_w_0(),
             )
             .child(
-                Button::new("content-index-refresh")
+                secondary_button("content-index-refresh", refresh_disabled, cx)
                     .debug_selector(|| "content-index-refresh-button".into())
                     .label(tr(cx, "content-index.refresh"))
-                    .small()
-                    .disabled(self.disabled() || self.active.is_some() || self.working)
                     .on_click(
                         cx.listener(|panel, _, _, cx| panel.refresh(RefreshMode::Normal, cx)),
                     ),
@@ -78,8 +77,7 @@ impl ContentIndexDebug {
                     .debug_selector(|| "content-index-revalidate-button".into())
                     .label(tr(cx, "content-index.revalidate"))
                     .outline()
-                    .small()
-                    .disabled(self.disabled() || self.active.is_some() || self.working)
+                    .disabled(refresh_disabled)
                     .on_click(
                         cx.listener(|panel, _, _, cx| panel.refresh(RefreshMode::Revalidate, cx)),
                     ),

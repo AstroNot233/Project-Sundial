@@ -6,11 +6,22 @@
 //!
 //! Presentation comes from [GPUI Kit](https://gpui-kit.com) — its `gpui-base`
 //! behaviour layer, its `gpui-component` styled components, and the Lucide
-//! assets bundle. This crate draws nothing itself: it re-exports the kit pieces
-//! under one import path so the frontend never reaches into kit internals, and
+//! assets bundle. This crate re-exports and styles Kit controls
+//! under one import path so the frontend never reaches into Kit internals, and
 //! it owns the app-specific palette.
 //!
 //! Swapping the component system later means rewriting this crate alone.
+
+mod controls;
+mod palette;
+mod tokens;
+
+pub use controls::{
+    compact_secondary_button, compact_select, folder_tab, folder_tabs, outlined_button,
+    prepend_icon_button, primary_button, secondary_button, square_icon_button, text_input,
+    tonal_button,
+};
+pub use palette::Palette;
 
 pub use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, Size, StyledExt, WindowExt,
@@ -36,6 +47,7 @@ pub use gpui_kit::component::{
     skeleton::Skeleton,
     slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
+    tab::{Tab, TabBar},
     text::{MarkdownExtensions, MarkdownNode, TextView, TextViewState},
     tooltip::Tooltip,
     v_flex,
@@ -49,32 +61,4 @@ pub fn application_icon() -> std::sync::Arc<image::RgbaImage> {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .expect("decode the embedded Axolotl Launcher icon");
     std::sync::Arc::new(image.into_rgba8())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Palette {
-    Dark,
-    Light,
-}
-
-impl Palette {
-    pub fn mode(self) -> kit::component::ThemeMode {
-        match self {
-            Palette::Dark => kit::component::ThemeMode::Dark,
-            Palette::Light => kit::component::ThemeMode::Light,
-        }
-    }
-
-    /// Initialises every kit layer and installs this palette. Must run once
-    /// before any component renders.
-    pub fn install(self, cx: &mut kit::App) {
-        kit::init(cx);
-        self.apply(cx);
-    }
-
-    /// Applies this palette to the running application without re-initialising
-    /// the kit.
-    pub fn apply(self, cx: &mut kit::App) {
-        kit::component::Theme::change(self.mode(), None, cx);
-    }
 }

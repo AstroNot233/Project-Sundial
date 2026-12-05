@@ -10,7 +10,7 @@ use axlauncher_core::desktop::{installation::InstallTarget, instance_model::Inst
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, Button, ButtonVariants, Disableable, Div, ElementId, IntoElement, Label,
-    StyledExt, div,
+    StyledExt, compact_secondary_button, div,
 };
 
 use crate::i18n::{language, tr};
@@ -278,10 +278,11 @@ fn launch_button(
     on_action: impl Fn(RowAction, &mut App) + 'static,
     cx: &App,
 ) -> Button {
-    Button::new(ElementId::Name(
-        format!("launch:{}", directory.display()).into(),
-    ))
+    compact_secondary_button(
+        ElementId::Name(format!("launch:{}", directory.display()).into()),
+        busy,
+        cx,
+    )
     .label(tr(cx, "instances.launch"))
-    .disabled(busy)
     .on_click(move |_, _, cx| on_action(RowAction::Launch, cx))
 }
