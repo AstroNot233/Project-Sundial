@@ -161,12 +161,12 @@ axlauncher_storage = { path = "backend/owners/storage" }
 axlauncher_storage_layout = { path = "backend/owners/storage/layout" }
 axlauncher_ui = { path = "frontend/ui" }
 axlauncher_worker = { path = "backend/workers/host" }
-jiff = { version = "=1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "=1.1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 sysinfo = { version = "0.40.4", default-features = false }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde-well-known"] }
-windows-registry = "0.100.0"
-windows-sys = "0.61.2"
+windows-registry = "0.101.0"
+windows-sys = "0.101.0"
 
 # Deliberately absent, with the reason, so a later reader does not add them by
 # reflex: the reference launcher's Tauri stack (tauri, its plugins, wry), its
