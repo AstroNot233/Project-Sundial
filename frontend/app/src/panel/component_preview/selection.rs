@@ -3,9 +3,9 @@
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    App, CheckboxState, Context, Disableable, IconName, IntoElement, QuietSwitch, Tab, Window,
-    active_select, compact_select, filter_button, h_flex, quiet_checkbox, rems, search_input,
-    segmented_control, v_flex,
+    App, CheckboxState, Context, Disableable, Icon, IconName, IntoElement, QuietSwitch, Tab,
+    Window, active_select, compact_select, div, filter_button, h_flex, quiet_checkbox, rems,
+    search_input, segmented_control, v_flex,
 };
 
 use crate::i18n::tr;
@@ -37,23 +37,26 @@ impl ComponentPreview {
                     .flex_wrap()
                     .gap_3()
                     .child(
-                        compact_select(&self.select, false, cx)
-                            .id("preview-select")
-                            .accessibility_label(tr(cx, "component-preview.select"))
-                            .title_prefix(tr(cx, "component-preview.loader"))
-                            .w_40(),
+                        div().w(rems(11.)).h_8().max_w_full().child(
+                            compact_select(&self.select, false, cx)
+                                .id("preview-select")
+                                .accessibility_label(tr(cx, "component-preview.select"))
+                                .title_prefix(tr(cx, "component-preview.loader")),
+                        ),
                     )
                     .child(
-                        active_select(&self.active_select, false, cx)
-                            .id("preview-select-active")
-                            .accessibility_label(tr(cx, "component-preview.active-select"))
-                            .w_40(),
+                        div().w_40().h_8().max_w_full().child(
+                            active_select(&self.active_select, false, cx)
+                                .id("preview-select-active")
+                                .accessibility_label(tr(cx, "component-preview.active-select")),
+                        ),
                     )
                     .child(
-                        compact_select(&self.disabled_select, true, cx)
-                            .id("preview-select-disabled")
-                            .accessibility_label(tr(cx, "component-preview.disabled-select"))
-                            .w_40(),
+                        div().w_40().h_8().max_w_full().child(
+                            compact_select(&self.disabled_select, true, cx)
+                                .id("preview-select-disabled")
+                                .accessibility_label(tr(cx, "component-preview.disabled-select")),
+                        ),
                     )
                     .child(
                         filter_button("preview-sort", IconName::ArrowDown, cx)
@@ -140,14 +143,23 @@ impl ComponentPreview {
         segmented_control("preview-segments", cx)
             .self_start()
             .children(
-                choices
-                    .into_iter()
-                    .map(|(icon, label)| Tab::new().icon(icon).label(tr(cx, label))),
+                choices.into_iter().enumerate().map(|(index, (icon, key))| {
+                    segment_tab(icon, tr(cx, key), index == self.segment)
+                }),
             )
             .selected_index(self.segment)
             .on_click(cx.listener(|this, index, _, cx| {
                 this.segment = *index;
                 cx.notify();
             }))
+    }
+}
+
+fn segment_tab(icon: IconName, label: &'static str, selected: bool) -> Tab {
+    let tab = Tab::new().aria_label(label);
+    if selected {
+        tab.prefix(Icon::new(icon)).label(label)
+    } else {
+        tab.icon(icon)
     }
 }

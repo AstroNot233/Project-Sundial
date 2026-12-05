@@ -181,7 +181,7 @@ pub fn quiet_checkbox(
         .when(!checked, |indicator| {
             indicator
                 .border_1()
-                .border_color(theme.input)
+                .border_color(disabled_color(theme.muted_foreground, disabled))
                 .shadow(colors.recessed_elevation())
         })
         .when(focus.is_focused(window), |indicator| {

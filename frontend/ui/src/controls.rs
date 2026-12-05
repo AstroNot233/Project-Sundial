@@ -85,6 +85,7 @@ pub fn play_button(id: impl Into<ElementId>, disabled: bool, cx: &App) -> Button
     primary_button(id, disabled, cx)
         .large()
         .h(tokens::PLAY_BUTTON_HEIGHT)
+        .min_w(tokens::PLAY_BUTTON_WIDTH)
         .rounded(tokens::PLAY_BUTTON_RADIUS)
         .icon(IconName::Play)
 }

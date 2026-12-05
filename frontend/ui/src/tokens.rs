@@ -14,6 +14,7 @@ pub(super) const COMPACT_BUTTON_HEIGHT: Pixels = px(34.);
 pub(super) const SMALL_BUTTON_HEIGHT: Pixels = px(30.);
 pub(super) const SMALL_BUTTON_RADIUS: Pixels = px(9.);
 pub(super) const PLAY_BUTTON_HEIGHT: Pixels = px(56.);
+pub(super) const PLAY_BUTTON_WIDTH: Pixels = px(208.);
 pub(super) const PLAY_BUTTON_RADIUS: Pixels = px(14.);
 pub(super) const GLASS_HEIGHT: Pixels = px(38.);
 pub(super) const GLASS_RADIUS: Pixels = px(11.);

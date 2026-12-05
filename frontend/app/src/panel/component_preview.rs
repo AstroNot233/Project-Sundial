@@ -3,6 +3,10 @@
 
 mod selection;
 
+#[cfg(test)]
+#[path = "../../../../tests/frontend/app/src/panel/component_preview.rs"]
+mod tests;
+
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, Button, CheckboxState, Context, ElementId, Entity, GroupBox, IconName,
@@ -228,14 +232,6 @@ impl ComponentPreview {
     }
 
     fn render_tags(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        let badges = [
-            (TagKind::Primary, tr(cx, "component-preview.optimization")),
-            (TagKind::Neutral, tr(cx, "component-preview.client")),
-            (TagKind::Source, "Modrinth"),
-            (TagKind::Snapshot, tr(cx, "component-preview.snapshot")),
-            (TagKind::AprilFools, tr(cx, "component-preview.april-fools")),
-            (TagKind::Count, "2"),
-        ];
         let categories = [
             ("preview-all", "component-preview.all", 12, false),
             ("preview-projects", "component-preview.mods", 10, false),
@@ -246,34 +242,26 @@ impl ComponentPreview {
                 true,
             ),
         ];
-        v_flex()
-            .gap_3()
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(badges.into_iter().map(|(kind, title)| tag(kind, title, cx))),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(categories.into_iter().enumerate().map(
-                        |(index, (id, label, count, warning))| {
-                            category_chip(
-                                id,
-                                tr(cx, label),
-                                count,
-                                self.category == index,
-                                warning,
-                                cx,
-                            )
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.select_category(index, cx)),
-                            )
-                        },
-                    )),
-            )
+        v_flex().gap_3().child(render_badges(cx)).child(
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .children(categories.into_iter().enumerate().map(
+                    |(index, (id, label, count, warning))| {
+                        category_chip(
+                            id,
+                            tr(cx, label),
+                            count,
+                            self.category == index,
+                            warning,
+                            cx,
+                        )
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.select_category(index, cx)),
+                        )
+                    },
+                )),
+        )
     }
 
     fn render_navigation(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
@@ -344,5 +332,37 @@ fn preview_group(key: &'static str, cx: &App) -> GroupBox {
         Label::new(tr(cx, key))
             .text_sm()
             .text_color(cx.theme().muted_foreground),
+    )
+}
+
+fn render_badges(cx: &App) -> impl IntoElement + use<> {
+    let badges = [
+        (
+            "preview-optimization",
+            TagKind::Primary,
+            tr(cx, "component-preview.optimization"),
+        ),
+        (
+            "preview-client",
+            TagKind::Neutral,
+            tr(cx, "component-preview.client"),
+        ),
+        ("preview-source", TagKind::Source, "Modrinth"),
+        (
+            "preview-snapshot",
+            TagKind::Snapshot,
+            tr(cx, "component-preview.snapshot"),
+        ),
+        (
+            "preview-april-fools",
+            TagKind::AprilFools,
+            tr(cx, "component-preview.april-fools"),
+        ),
+        ("preview-count", TagKind::Count, "2"),
+    ];
+    h_flex().flex_wrap().gap_2().children(
+        badges
+            .into_iter()
+            .map(|(id, kind, title)| tag(id, kind, title, cx)),
     )
 }

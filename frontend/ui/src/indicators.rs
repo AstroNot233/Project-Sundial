@@ -7,8 +7,9 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveTheme, App, Button, ButtonVariants, Div, ElementId, Hsla, Icon, Label, Palette,
-    ParentElement, SharedString, Styled, h_flex, rgb, rgba, tokens, tonal_button, v_flex,
+    ActiveTheme, App, Button, ButtonVariants, Div, ElementId, Hsla, Icon, InteractiveElement,
+    Label, Palette, ParentElement, SharedString, Stateful, Styled, h_flex, rgb, rgba, tokens,
+    tonal_button, v_flex,
 };
 
 /// Visual meaning of a non-interactive tag in a content row.
@@ -23,7 +24,12 @@ pub enum TagKind {
 }
 
 /// Renders metadata such as a content kind, provider, or count.
-pub fn tag(kind: TagKind, label: impl Into<SharedString>, cx: &App) -> Div {
+pub fn tag(
+    id: impl Into<ElementId>,
+    kind: TagKind,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
     let colors = Palette::current(cx).colors();
     let muted = cx.theme().muted_foreground;
     let (fill, text): (Hsla, Hsla) = match kind {
@@ -40,6 +46,7 @@ pub fn tag(kind: TagKind, label: impl Into<SharedString>, cx: &App) -> Div {
         TagKind::AprilFools => (rgba(colors.teal_fill).into(), rgb(colors.teal).into()),
     };
     h_flex()
+        .id(id)
         .items_center()
         .justify_center()
         .h(tokens::TAG_HEIGHT)
@@ -124,6 +131,7 @@ pub fn navigation_tile(
         .px_1()
         .rounded(tokens::NAV_RADIUS)
         .accessibility_label(label.clone())
+        .tooltip(label.clone())
         .when(selected, |button| {
             button.shadow(colors.secondary_elevation())
         })
