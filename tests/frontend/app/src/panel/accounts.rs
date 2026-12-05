@@ -105,6 +105,14 @@ fn account_root_observes_successful_snapshots_only_for_this_session() {
         assert_eq!(observed.recv_timeout(deadline).unwrap(), root);
     }
     assert!(observed.try_recv().is_err());
-    assert!(!Document::Accounts.path(left.path(DataPath::Root)).exists());
-    assert!(!Document::Accounts.path(right.path(DataPath::Root)).exists());
+    assert!(
+        !Document::Launchers
+            .path(left.layers().device_user())
+            .exists()
+    );
+    assert!(
+        !Document::Launchers
+            .path(right.layers().device_user())
+            .exists()
+    );
 }

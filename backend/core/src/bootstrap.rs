@@ -13,7 +13,7 @@ use axlauncher_event::{
     LifecyclePhase,
 };
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::DataDir;
 
 pub use super::data::DataRoot;
 use super::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
@@ -168,9 +168,7 @@ fn read_data_root(
         DataRootRequest::Reload(data) => data.0,
         DataRootRequest::Select { root } => axlauncher_storage::select_installed_data_dir(&root)?,
     };
-    let version = events
-        .root_events(data.path(DataPath::Root))
-        .state_version();
+    let version = events.root_events(data.layers().archive()).state_version();
     let (state, settings) = load_startup_with_events(data, events);
     let snapshot = state.settings.as_ref().ok_or_else(|| {
         DataRootError::Settings(
@@ -266,7 +264,7 @@ fn activate_network_settings(
         SettingsSnapshot::apply_network_settings(None);
         return true;
     };
-    let root = events.root_events(paths.root());
+    let root = events.root_events(paths.archive_root());
     events.activate_network_settings(&root, version, || {
         SettingsSnapshot::apply_network_settings(state.settings.as_ref());
     })

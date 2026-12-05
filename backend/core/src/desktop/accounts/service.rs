@@ -11,7 +11,7 @@ use axlauncher_event::{
 };
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_observability::{TraceContext, instrument_result, metric};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::DataDir;
 use axlauncher_worker::{
     DesktopAccounts as Worker, ObserveCommit,
     accounts::{Action, Identity, Reply},
@@ -96,7 +96,7 @@ pub fn root_scope(root: &std::path::Path, events: &DesktopEvents) -> RootScope {
 /// A fresh handle keeps its session identity even across worker process reap and restart.
 pub fn for_root(data: impl Into<DataRoot>, events: &DesktopEvents) -> Arc<DesktopAccounts> {
     let data = data.into().0;
-    let root = events.root_events(data.path(DataPath::Root));
+    let root = events.root_events(data.layers().archive());
     Arc::new(DesktopAccounts {
         worker: Worker::new(data),
         events: events.clone(),

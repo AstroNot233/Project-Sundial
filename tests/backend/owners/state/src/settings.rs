@@ -33,7 +33,8 @@ fn concurrent_updates_keep_both_language_and_theme() {
 }
 
 fn seed(root: &Path, contents: &str) -> PathBuf {
-    let path = root.join("settings.json");
+    let path = Document::Settings.path(root);
+    fs::create_dir_all(path.parent().unwrap()).expect("settings parent");
     fs::write(&path, contents).expect("seed");
     path
 }
@@ -47,7 +48,7 @@ fn a_missing_file_is_created_with_defaults() {
     assert_eq!(loaded.origin, SettingsOrigin::Created);
     assert_eq!(loaded.data, SettingsData::default());
 
-    let written = fs::read_to_string(temp.path().join("settings.json")).expect("read back");
+    let written = fs::read_to_string(Document::Settings.path(temp.path())).expect("read back");
     assert!(written.contains(r#""schema_version": 1"#));
     assert!(written.contains(r#""theme": "dark""#));
 }
@@ -213,7 +214,7 @@ fn an_unreadable_document_is_quarantined_and_defaults_apply() {
         fs::read_to_string(path).expect("kept bytes"),
         "{ not a document }"
     );
-    assert!(temp.path().join("settings.json").is_file());
+    assert!(Document::Settings.path(temp.path()).is_file());
 }
 
 #[test]
@@ -273,7 +274,7 @@ fn saving_preserves_fields_written_by_a_newer_build() {
     settings.apply_change(SettingsChange::Theme(ThemeChoice::Dark));
     save_settings(temp.path(), &settings).expect("save");
 
-    let text = fs::read_to_string(temp.path().join("settings.json")).expect("read");
+    let text = fs::read_to_string(Document::Settings.path(temp.path())).expect("read");
     assert!(text.contains("future_setting"), "{text}");
     assert!(text.contains("\"theme\": \"dark\""), "{text}");
 }
@@ -356,7 +357,7 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
 
 #[test]
 fn a_saved_download_limit_survives_renaming_and_other_settings_edits() {
-    for (legacy, current, expected) in [(12, None, 12), (0, None, 256), (12, Some(40), 40)] {
+    for (legacy, current, expected) in [(12, None, 256), (0, None, 256), (12, Some(40), 40)] {
         let temp = TempRoot::new();
         let mut old = serde_json::json!({
             "schema_version": 1,
@@ -380,7 +381,10 @@ fn a_saved_download_limit_survives_renaming_and_other_settings_edits() {
         })
         .unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert!(saved["data"].get("max_concurrent_downloads").is_none());
+        assert_eq!(
+            saved["data"].get("max_concurrent_downloads"),
+            Some(&serde_json::json!(legacy))
+        );
         assert_eq!(
             load_settings(temp.path())
                 .unwrap()

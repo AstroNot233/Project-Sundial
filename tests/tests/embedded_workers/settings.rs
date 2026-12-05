@@ -100,7 +100,7 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
 ) {
     let marker = Document::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
-    let root = fixture.data.path(DataPath::Root);
+    let root = fixture.data.layers().archive();
     assert!(!fixture.has_extracted_libraries());
     for (baseline, choice, expected) in [
         (
@@ -334,7 +334,7 @@ fn mismatched_settings_image_is_refused_without_a_write() {
     assert!(error.contains("worker library does not match the embedded image"));
     assert!(
         !Document::Settings
-            .path(fixture.data.path(DataPath::Root))
+            .path(fixture.data.layers().archive())
             .exists()
     );
     fixture.wait_for_cleanup();

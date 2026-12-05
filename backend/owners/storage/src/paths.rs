@@ -60,6 +60,8 @@ pub enum RunMode {
 #[derive(Clone, Copy)]
 pub enum DataPath {
     Root,
+    DeviceRoot,
+    ArchiveRoot,
     ContentIndex,
     ContentIcons,
     Cache,
@@ -204,6 +206,24 @@ impl DataDir {
         })
     }
 
+    /// Rebuilds the snapshot with an optional selected Minecraft account root.
+    pub fn with_account(&self, account: Option<PathBuf>) -> io::Result<Self> {
+        if account.as_ref().is_some_and(|path| !path.is_absolute()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The account root is not absolute.",
+            ));
+        }
+        let layers = self.paths.layers.clone();
+        let layers = Layers::new(
+            layers.global().to_path_buf(),
+            layers.device_user().to_path_buf(),
+            layers.archive().to_path_buf(),
+            account,
+        );
+        Self::from_resolved_roots(layers, self.paths.mode)
+    }
+
     pub fn layers(&self) -> &Layers {
         &self.paths.layers
     }
@@ -219,6 +239,8 @@ impl DataDir {
                 RunMode::Installed => paths.layers.global(),
                 RunMode::Portable => paths.layers.archive(),
             },
+            DataPath::DeviceRoot => paths.layers.device_user(),
+            DataPath::ArchiveRoot => paths.layers.archive(),
             DataPath::ContentIndex => &paths.content_index,
             DataPath::ContentIcons => &paths.content_icons,
             DataPath::Cache => &paths.caches,

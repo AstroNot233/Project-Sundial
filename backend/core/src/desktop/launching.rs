@@ -21,7 +21,7 @@ use axlauncher_launch::{
 };
 use axlauncher_observability::operation_span;
 use axlauncher_state::{javas, profile::count_enabled_mods};
-use axlauncher_storage::{DataDir, DataPath, GameAccess};
+use axlauncher_storage::{DataDir, GameAccess};
 
 use super::{
     accounts::{AccountKey, DesktopAccounts, SignInProxy},
@@ -210,7 +210,7 @@ impl LaunchJob {
     }
 
     fn configured_java(&self) -> Result<(SystemJava, LaunchRequest), FlowError> {
-        let saved = javas::load(self.data.path(DataPath::Root)).map_err(|error| {
+        let saved = javas::load(self.data.layers().device_user()).map_err(|error| {
             FlowError::JavaConfiguration {
                 source: std::io::Error::other(error),
             }

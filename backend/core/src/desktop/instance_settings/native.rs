@@ -57,7 +57,7 @@ impl Target {
     }
 
     pub(super) fn check_scope(&self, data: &DataDir) -> Result<(), EditError> {
-        let saved = state::load_settings(data.path(DataPath::Root)).map_err(EditError::Settings)?;
+        let saved = state::load_settings(data.layers().archive()).map_err(EditError::Settings)?;
         if saved.data.minecraft_roots().any(|root| root == &self.root) {
             return Ok(());
         }
@@ -155,7 +155,7 @@ impl Target {
         edits: &FolderEdits<'_>,
         to: &str,
     ) -> Result<PathBuf, EditError> {
-        let root = data.path(DataPath::Root);
+        let root = data.layers().device_user();
         let saved = state::javas::load(root).map_err(EditError::Java)?;
         let id = self.root.id();
         if saved.minecraft_preference(id, from).is_none()
@@ -200,7 +200,7 @@ impl Target {
             .begin_change(CommitSelection::MayChange)
             .map_err(EditError::Admission)?;
         let edits = self.edits()?;
-        let removed = self.remove_with_preference(data.path(DataPath::Root), &edits)?;
+        let removed = self.remove_with_preference(data.layers().device_user(), &edits)?;
         commits.publish(
             Some(self.event_id()),
             InstanceChange::Removed(removed.into()),

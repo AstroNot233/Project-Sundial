@@ -48,6 +48,10 @@ impl DataRoot {
         self.0.path(DataPath::Workspace)
     }
 
+    pub fn archive_root(&self) -> &Path {
+        self.0.layers().archive()
+    }
+
     pub fn profiles(&self) -> &Path {
         self.0.path(DataPath::Profiles)
     }

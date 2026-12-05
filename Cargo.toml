@@ -125,7 +125,7 @@ roxmltree = "0.21.2"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache", "libsqlite3-sys"] }
 rustix = "1.1.6"
 url = "2.5.9"
-uuid = { version = "1.29.3", features = ["serde", "v4"] }
+uuid = { version = "1.29.3", features = ["serde", "v4", "v5"] }
 
 # Credentials in the platform store, for accounts.
 keyring = "4.2.0"

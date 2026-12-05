@@ -228,7 +228,7 @@ impl SettingsSnapshot {
 
 /// Reads the settings document for a data directory.
 pub fn load(data: &DataDir) -> Result<SettingsSnapshot, SettingsError> {
-    let loaded = state::load_settings(data.path(DataPath::Root))?;
+    let loaded = state::load_settings(data.layers().archive())?;
     Ok(SettingsSnapshot::from_state(loaded.data, loaded.origin))
 }
 
@@ -243,6 +243,6 @@ pub(crate) fn summarize(data: &DataDir) -> DataDirectorySummary {
         versions: game.versions().to_owned(),
         libraries: game.libraries().to_owned(),
         assets: game.assets().to_owned(),
-        settings_file: Document::Settings.path(data.path(DataPath::Root)),
+        settings_file: Document::Settings.path(data.layers().archive()),
     }
 }

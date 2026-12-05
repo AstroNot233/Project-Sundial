@@ -9,9 +9,14 @@ use crate::minecraft;
 /// A launcher document with a separately locked read-modify-write operation.
 #[derive(Clone, Copy)]
 pub enum Document {
-    Accounts,
+    Archives,
+    Rollout,
+    Launchers,
     Settings,
     JavaCatalog,
+    Archive,
+    Identity,
+    Preferences,
     Profile,
     RuntimeReceipt,
 }
@@ -19,13 +24,18 @@ pub enum Document {
 impl Document {
     /// The document path under its existing app or instance directory.
     pub fn path(self, directory: &Path) -> PathBuf {
-        directory.join(match self {
-            Self::Accounts => "accounts.json",
-            Self::Settings => "settings.json",
-            Self::JavaCatalog => "javas.json",
-            Self::Profile => ".axlprofile",
-            Self::RuntimeReceipt => ".axlauncher-complete",
-        })
+        match self {
+            Self::Profile => directory.join(".axlprofile"),
+            Self::RuntimeReceipt => directory.join(".axlauncher-complete"),
+            Self::Archives => layered(directory, "archives.json"),
+            Self::Rollout => layered(directory, "rollout.json"),
+            Self::Launchers => layered(directory, "launchers.json"),
+            Self::Settings => layered(directory, "settings.json"),
+            Self::JavaCatalog => layered(directory, "javas.json"),
+            Self::Archive => layered(directory, "archive.json"),
+            Self::Identity => layered(directory, "identity.json"),
+            Self::Preferences => layered(directory, "preferences.json"),
+        }
     }
 
     /// Serializes writers. Runtime installers use a nonblocking lock.
@@ -35,9 +45,14 @@ impl Document {
                 // Windows cannot move a directory while its lock file is open inside it.
                 return file_lock::profile(directory, Mode::WaitExclusive);
             }
-            Self::Accounts => ("accounts.lock", Mode::WaitExclusive),
-            Self::Settings => ("settings.lock", Mode::WaitExclusive),
-            Self::JavaCatalog => ("javas.lock", Mode::WaitExclusive),
+            Self::Archives => (".axolotl/archives.lock", Mode::WaitExclusive),
+            Self::Rollout => (".axolotl/rollout.lock", Mode::WaitExclusive),
+            Self::Launchers => (".axolotl/launchers.lock", Mode::WaitExclusive),
+            Self::Settings => (".axolotl/settings.lock", Mode::WaitExclusive),
+            Self::JavaCatalog => (".axolotl/javas.lock", Mode::WaitExclusive),
+            Self::Archive => (".axolotl/archive.lock", Mode::WaitExclusive),
+            Self::Identity => (".axolotl/identity.lock", Mode::WaitExclusive),
+            Self::Preferences => (".axolotl/preferences.lock", Mode::WaitExclusive),
             Self::RuntimeReceipt => (".axlauncher-install.lock", Mode::TryExclusive),
         };
         file_lock::with_parents(&directory.join(name), mode)
@@ -47,6 +62,10 @@ impl Document {
     pub fn try_lock_profile(directory: &Path) -> Result<File, LockError> {
         file_lock::profile(directory, Mode::TryExclusive)
     }
+}
+
+fn layered(directory: &Path, name: &str) -> PathBuf {
+    directory.join(".axolotl").join(name)
 }
 
 /// A fixed launcher location relative to the directory owned by a workflow.
@@ -79,7 +98,7 @@ pub enum ManagedFile<'name> {
     },
     InstanceOptions,
     InstanceMods,
-    JobDocument(&'name str),
+    AccountCosmetics,
     DownloadBatchOutput(usize),
     RuntimeStaging,
     RuntimePackedObject(&'name str),
@@ -118,7 +137,7 @@ impl ManagedFile<'_> {
             }
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
-            Self::JobDocument(id) => directory.join(format!("{id}.json")),
+            Self::AccountCosmetics => layered(directory, "cosmetics"),
             Self::RuntimeStaging => directory.join(".axlauncher-staging"),
             Self::RuntimePackedObject(name) => Self::RuntimeStaging
                 .path(directory)

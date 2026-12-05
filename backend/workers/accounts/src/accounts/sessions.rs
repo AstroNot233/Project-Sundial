@@ -111,7 +111,7 @@ impl<S: CredentialStore> AccountService<S> {
             root.summaries(),
             launcher.id(),
             accounts,
-            launcher.selection(),
+            root.active_selection(),
         ))
     }
 
@@ -150,7 +150,7 @@ impl<S: CredentialStore> AccountService<S> {
                 .select_launcher(launcher)?
                 .then(|| SelectionChange::Launcher {
                     launcher,
-                    minecraft: root.active().selection(),
+                    minecraft: root.active_selection(),
                 }))
         })
     }
@@ -163,7 +163,7 @@ impl<S: CredentialStore> AccountService<S> {
     ) -> Result<AccountKey, AccountError> {
         let account = McAccount::offline(name, uuid)?;
         self.file
-            .update(|root| root.launcher_mut(launcher)?.add_offline(account))
+            .update(|root| root.add_offline(launcher, account))
             .map(|id| AccountKey::new(launcher, id))
     }
 
@@ -172,8 +172,7 @@ impl<S: CredentialStore> AccountService<S> {
         launcher: LauncherId,
         id: Option<AccountId>,
     ) -> Result<bool, AccountError> {
-        self.file
-            .update(|root| root.launcher_mut(launcher)?.select(id))
+        self.file.update(|root| root.select(launcher, id))
     }
 
     /// Removes an account and reports credential cleanup and any deselection.

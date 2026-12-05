@@ -42,7 +42,16 @@ impl AccountId {
 
     /// Encodes the Minecraft profile UUID as an L3 directory component.
     pub fn directory_id(self) -> String {
-        axlauncher_storage::directory_id::encode(*self.uuid().as_bytes())
+        let bytes = match self {
+            Self::Offline(uuid) | Self::Microsoft(uuid) => *uuid.as_bytes(),
+            Self::Yggdrasil { profile, server } => {
+                let mut name = [0u8; 32];
+                name[..16].copy_from_slice(profile.as_bytes());
+                name[16..].copy_from_slice(server.as_bytes());
+                *Uuid::new_v5(&Uuid::NAMESPACE_OID, &name).as_bytes()
+            }
+        };
+        axlauncher_storage::directory_id::encode(bytes)
     }
 
     pub fn is_online(self) -> bool {

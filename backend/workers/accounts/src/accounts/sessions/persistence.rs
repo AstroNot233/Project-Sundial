@@ -49,7 +49,7 @@ impl<S: CredentialStore> AccountService<S> {
         if let Some(expected) = expected {
             transaction.credential(AccountKey::new(launcher, expected))?;
         }
-        let key = CredentialRef::Scoped {
+        let key = CredentialRef {
             key: Uuid::new_v4(),
         };
         // Reserve before touching the keyring so a failed or interrupted save is recoverable.
@@ -63,11 +63,7 @@ impl<S: CredentialStore> AccountService<S> {
             .is_ok();
         commit.begin()?;
         let fresh = persisted.then_some(key);
-        let (credential, changed) = transaction.update(|root| {
-            let changed = root.launcher(launcher)?.selection() != Some(account.id);
-            let credential = root.remember(launcher, account, old, fresh)?;
-            Ok((credential, changed))
-        })?;
+        let (credential, changed) = transaction.remember(launcher, account, old, fresh)?;
         Ok((credential, persisted, changed))
     }
 

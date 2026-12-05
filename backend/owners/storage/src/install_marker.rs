@@ -87,7 +87,7 @@ impl InstallMarker {
     }
 }
 
-pub(super) fn launcher_executable() -> io::Result<PathBuf> {
+pub fn launcher_executable() -> io::Result<PathBuf> {
     #[cfg(target_os = "linux")]
     if let Some(path) = std::env::var_os("AXLAUNCHER_EXECUTABLE").map(PathBuf::from)
         && path.is_absolute()
