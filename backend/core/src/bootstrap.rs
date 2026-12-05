@@ -160,13 +160,22 @@ pub fn load_data_root(
     )
 }
 
+/// Resolves the active L2 archive and its optional L3 account before logging.
+pub fn prepare_data_directory(data: DataDir) -> io::Result<DataDir> {
+    let archive = axlauncher_state::archives::prepare(&data).map_err(io::Error::other)?;
+    let account = archive.account_root(&data);
+    data.with_account(account)
+}
+
 fn read_data_root(
     request: DataRootRequest,
     events: &DesktopEvents,
 ) -> Result<LoadedDataRoot, DataRootError> {
     let data = match request {
         DataRootRequest::Reload(data) => data.0,
-        DataRootRequest::Select { root } => axlauncher_storage::select_installed_data_dir(&root)?,
+        DataRootRequest::Select { root } => {
+            prepare_data_directory(axlauncher_storage::select_installed_data_dir(&root)?)?
+        }
     };
     let version = events.root_events(data.layers().archive()).state_version();
     let (state, settings) = load_startup_with_events(data, events);

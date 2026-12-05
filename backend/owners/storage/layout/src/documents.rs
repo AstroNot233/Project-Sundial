@@ -22,6 +22,55 @@ pub enum Document {
 }
 
 impl Document {
+    /// The file name inside the managed `.axolotl` directory.
+    pub fn file_name(self) -> Option<&'static str> {
+        match self {
+            Self::Archives => Some("archives.json"),
+            Self::Rollout => Some("rollout.json"),
+            Self::Launchers => Some("launchers.json"),
+            Self::Settings => Some("settings.json"),
+            Self::JavaCatalog => Some("javas.json"),
+            Self::Archive => Some("archive.json"),
+            Self::Identity => Some("identity.json"),
+            Self::Preferences => Some("preferences.json"),
+            Self::Profile | Self::RuntimeReceipt => None,
+        }
+    }
+
+    /// The lock file name beside the managed document.
+    pub fn lock_name(self) -> Option<&'static str> {
+        match self {
+            Self::Archives => Some("archives.lock"),
+            Self::Rollout => Some("rollout.lock"),
+            Self::Launchers => Some("launchers.lock"),
+            Self::Settings => Some("settings.lock"),
+            Self::JavaCatalog => Some("javas.lock"),
+            Self::Archive => Some("archive.lock"),
+            Self::Identity => Some("identity.lock"),
+            Self::Preferences => Some("preferences.lock"),
+            Self::Profile | Self::RuntimeReceipt => None,
+        }
+    }
+
+    /// Whether `name` is one of the files this build manages in `.axolotl`.
+    pub fn is_managed_entry(name: &str) -> bool {
+        if name.starts_with(".removed-") || name.starts_with("settings.json.invalid") {
+            return true;
+        }
+        [
+            Self::Archives,
+            Self::Rollout,
+            Self::Launchers,
+            Self::Settings,
+            Self::JavaCatalog,
+            Self::Archive,
+            Self::Identity,
+            Self::Preferences,
+        ]
+        .into_iter()
+        .any(|document| document.file_name() == Some(name) || document.lock_name() == Some(name))
+    }
+
     /// The document path under its existing app or instance directory.
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
@@ -71,7 +120,7 @@ fn layered(directory: &Path, name: &str) -> PathBuf {
 /// A fixed launcher location relative to the directory owned by a workflow.
 #[derive(Clone, Copy)]
 pub enum ManagedFile<'name> {
-    SettingsQuarantine,
+    SettingsQuarantine(usize),
     InstanceContentCache,
     InstanceContentStaging,
     InstanceRuntime,
@@ -99,6 +148,11 @@ pub enum ManagedFile<'name> {
     InstanceOptions,
     InstanceMods,
     AccountCosmetics,
+    AccountRoot(&'name str),
+    AccountRemoval {
+        account: &'name str,
+        nonce: &'name str,
+    },
     DownloadBatchOutput(usize),
     RuntimeStaging,
     RuntimePackedObject(&'name str),
@@ -107,7 +161,10 @@ pub enum ManagedFile<'name> {
 impl ManagedFile<'_> {
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
-            Self::SettingsQuarantine => directory.join("settings.json.invalid"),
+            Self::SettingsQuarantine(0) => layered(directory, "settings.json.invalid"),
+            Self::SettingsQuarantine(index) => {
+                layered(directory, &format!("settings.json.invalid.{index}"))
+            }
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
             Self::InstanceRuntime => directory.join(".axl-runtime"),
@@ -138,6 +195,10 @@ impl ManagedFile<'_> {
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
             Self::AccountCosmetics => layered(directory, "cosmetics"),
+            Self::AccountRoot(account) => directory.join(account),
+            Self::AccountRemoval { account, nonce } => {
+                directory.join(format!(".removed-{account}-{nonce}"))
+            }
             Self::RuntimeStaging => directory.join(".axlauncher-staging"),
             Self::RuntimePackedObject(name) => Self::RuntimeStaging
                 .path(directory)

@@ -156,17 +156,23 @@ pub(super) fn reconcile(
     }
 
     let old_root = previous.root_path.clone();
-    let copied = old_archive_id(&old_root)?.is_some_and(|old| old == archive.archive_id)
-        && !same_directory(&old_root, current_root);
-    if copied {
-        archive.archive_id = directory_id::encode(*Uuid::new_v4().as_bytes());
-        registry.archives.push(registration(
-            archive.archive_id.clone(),
-            current_root,
-            executable,
-            mode,
-        ));
-        return Ok(ArchiveOutcome::Copied);
+    match old_archive_id(&old_root)? {
+        OldArchive::Same(id) if id == archive.archive_id => {
+            archive.archive_id = directory_id::encode(*Uuid::new_v4().as_bytes());
+            registry.archives.push(registration(
+                archive.archive_id.clone(),
+                current_root,
+                executable,
+                mode,
+            ));
+            return Ok(ArchiveOutcome::Copied);
+        }
+        OldArchive::Unreadable => {
+            return Err(ArchiveError::RefusedUnreadable {
+                path: Document::Archive.path(&old_root),
+            });
+        }
+        OldArchive::Missing | OldArchive::Same(_) => {}
     }
 
     registry.archives[index].root_path = current_root.to_owned();
@@ -175,24 +181,31 @@ pub(super) fn reconcile(
     Ok(ArchiveOutcome::Moved)
 }
 
-fn old_archive_id(root: &Path) -> Result<Option<String>, ArchiveError> {
+enum OldArchive {
+    Missing,
+    Unreadable,
+    Same(String),
+}
+
+fn old_archive_id(root: &Path) -> Result<OldArchive, ArchiveError> {
     let path = Document::Archive.path(root);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(OldArchive::Missing),
         Err(source) => {
             return Err(ArchiveError::Read { path, source });
         }
     };
     let Ok(schema) = serde_json::from_slice::<Schema>(&bytes) else {
-        return Ok(None);
+        return Ok(OldArchive::Unreadable);
     };
     if schema.schema_version != super::ARCHIVE_SCHEMA_VERSION {
-        return Ok(None);
+        return Ok(OldArchive::Unreadable);
     }
     Ok(serde_json::from_slice::<ArchiveDocument>(&bytes)
-        .ok()
-        .map(|archive| archive.archive_id))
+        .map_or(OldArchive::Unreadable, |archive| {
+            OldArchive::Same(archive.archive_id)
+        }))
 }
 
 fn registration(

@@ -6,6 +6,7 @@ use axlauncher_worker::accounts::LauncherAccount as LauncherSummary;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::launcher_account::LauncherAccount;
 use super::launcher_file::{LAUNCHERS_SCHEMA_VERSION, LaunchersFile, StoredLauncher};
 use super::{AccountError, AccountId, AccountKey, CredentialRef, LauncherId, McAccount};
 
@@ -18,11 +19,12 @@ pub(super) struct DeviceRootUser {
     selected_account: Option<AccountId>,
     retired_credentials: Vec<CredentialRef>,
     extra: Map<String, Value>,
+    recovered: bool,
 }
 
 impl DeviceRootUser {
     pub(super) fn from_parts(
-        launchers: Vec<(LauncherId, Option<String>)>,
+        launchers: Vec<(LauncherId, Option<String>, Map<String, Value>)>,
         selected_launcher: Option<LauncherId>,
         identities: Vec<(LauncherId, McAccount)>,
         selected_account: Option<String>,
@@ -30,20 +32,28 @@ impl DeviceRootUser {
         extra: Map<String, Value>,
     ) -> Result<Self, AccountError> {
         let mut records = Vec::with_capacity(launchers.len());
-        for (id, name) in launchers {
-            records.push(LauncherAccount::new(id, name));
+        for (id, name, extra) in launchers {
+            records.push(LauncherAccount::new(id, name, extra));
         }
+        let mut recovered = false;
+        let mut recovered_launcher = None;
         let mut seen = HashSet::new();
         for (launcher_id, account) in identities {
-            let launcher = records
-                .iter_mut()
-                .find(|launcher| launcher.id == launcher_id)
-                .ok_or(AccountError::InvalidHierarchy)?;
+            let index = identity_slot(
+                &mut records,
+                &mut recovered,
+                &mut recovered_launcher,
+                launcher_id,
+            );
+            let launcher = &mut records[index];
             seen.insert(account.id)
                 .then_some(())
                 .ok_or(AccountError::InvalidHierarchy)?;
             launcher.mc_accounts.push(account);
         }
+        let selected_launcher = selected_launcher
+            .or(recovered_launcher)
+            .or_else(|| records.first().map(LauncherAccount::id));
         let selected_account = selected_account
             .and_then(|selected| seen.into_iter().find(|id| id.directory_id() == selected));
         Ok(Self {
@@ -52,11 +62,12 @@ impl DeviceRootUser {
             selected_account,
             retired_credentials,
             extra,
+            recovered,
         })
     }
 
     pub(super) fn ensure_local(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = std::mem::take(&mut self.recovered);
         if self.launchers.is_empty() {
             self.insert_launcher(None);
             changed = true;
@@ -74,7 +85,7 @@ impl DeviceRootUser {
         let mut credentials = HashSet::new();
         for launcher in &self.launchers {
             launchers
-                .insert(launcher.id)
+                .insert(launcher.id())
                 .then_some(())
                 .ok_or(AccountError::InvalidHierarchy)?;
             launcher.validate(&mut accounts, &mut credentials)?;
@@ -154,7 +165,7 @@ impl DeviceRootUser {
     }
 
     fn insert_launcher(&mut self, name: Option<String>) -> LauncherId {
-        let launcher = LauncherAccount::new(LauncherId::new(Uuid::new_v4()), name);
+        let launcher = LauncherAccount::new(LauncherId::new(Uuid::new_v4()), name, Map::new());
         let id = launcher.id();
         self.selected_launcher = Some(id);
         self.launchers.push(launcher);
@@ -190,6 +201,7 @@ impl DeviceRootUser {
                 .map(|launcher| StoredLauncher {
                     id: launcher.id(),
                     name: launcher.name().map(str::to_owned),
+                    extra: launcher.extra().clone(),
                 })
                 .collect(),
             selected_launcher: self.selected_launcher,
@@ -289,100 +301,34 @@ impl DeviceRootUser {
     }
 }
 
-pub(super) struct LauncherAccount {
-    id: LauncherId,
-    name: Option<String>,
-    mc_accounts: Vec<McAccount>,
+fn identity_slot(
+    records: &mut Vec<LauncherAccount>,
+    recovered: &mut bool,
+    recovered_launcher: &mut Option<LauncherId>,
+    launcher_id: LauncherId,
+) -> usize {
+    if let Some(index) = records
+        .iter()
+        .position(|launcher| launcher.id() == launcher_id)
+    {
+        return index;
+    }
+    *recovered = true;
+    let index = anonymous_launcher(records);
+    *recovered_launcher = Some(records[index].id());
+    index
 }
 
-impl LauncherAccount {
-    fn new(id: LauncherId, name: Option<String>) -> Self {
-        Self {
-            id,
-            name,
-            mc_accounts: Vec::new(),
-        }
-    }
-
-    pub(super) fn id(&self) -> LauncherId {
-        self.id
-    }
-
-    pub(super) fn name(&self) -> Option<&str> {
-        self.name.as_deref()
-    }
-
-    fn is_anonymous(&self) -> bool {
-        self.name.is_none()
-    }
-
-    fn is_named(&self, name: &str) -> bool {
-        self.name
-            .as_ref()
-            .is_some_and(|existing| existing.eq_ignore_ascii_case(name))
-    }
-
-    fn summary(&self) -> LauncherSummary {
-        LauncherSummary::new(self.id, self.name.clone())
-    }
-
-    pub(super) fn accounts(&self) -> impl ExactSizeIterator<Item = &McAccount> {
-        self.mc_accounts.iter()
-    }
-
-    fn credentials(&self) -> impl Iterator<Item = CredentialRef> + '_ {
-        self.accounts().filter_map(|account| account.credential)
-    }
-
-    fn validate(
-        &self,
-        accounts: &mut HashSet<AccountId>,
-        credentials: &mut HashSet<CredentialRef>,
-    ) -> Result<(), AccountError> {
-        for account in self.accounts() {
-            account
-                .has_expected_provider()
-                .then_some(())
-                .ok_or(AccountError::InvalidServer)?;
-            let unique = accounts.insert(account.id)
-                && account.credential.is_none_or(|key| credentials.insert(key));
-            unique.then_some(()).ok_or(AccountError::InvalidHierarchy)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn find(&self, id: AccountId) -> Result<&McAccount, AccountError> {
-        self.mc_accounts
-            .iter()
-            .find(|account| account.id == id)
-            .ok_or(AccountError::Missing)
-    }
-
-    fn add_offline(&mut self, account: McAccount) -> Result<AccountId, AccountError> {
-        if self.find(account.id).is_ok() {
-            return Err(AccountError::Duplicate);
-        }
-        let id = account.id;
-        self.mc_accounts.push(account);
-        Ok(id)
-    }
-
-    fn remove(&mut self, id: AccountId) -> Result<Option<CredentialRef>, AccountError> {
-        let credential = self.find(id)?.credential;
-        self.mc_accounts.retain(|account| account.id != id);
-        Ok(credential)
-    }
-
-    fn remember(&mut self, mut account: McAccount) {
-        if let Some(index) = self
-            .mc_accounts
-            .iter()
-            .position(|existing| existing.id == account.id)
-        {
-            account.credential = account
-                .credential
-                .or(self.mc_accounts.remove(index).credential);
-        }
-        self.mc_accounts.push(account);
-    }
+fn anonymous_launcher(records: &mut Vec<LauncherAccount>) -> usize {
+    records
+        .iter()
+        .position(|launcher| launcher.is_anonymous())
+        .unwrap_or_else(|| {
+            records.push(LauncherAccount::new(
+                LauncherId::new(Uuid::new_v4()),
+                None,
+                Map::new(),
+            ));
+            records.len() - 1
+        })
 }

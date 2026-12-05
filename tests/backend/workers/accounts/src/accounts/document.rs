@@ -4,6 +4,7 @@
 use std::fs;
 
 use axlauncher_storage::{DataDir, Document};
+use uuid::Uuid;
 
 use super::*;
 use crate::test_support::TempRoot;
@@ -32,4 +33,12 @@ fn an_account_identity_and_selection_land_in_their_layers() {
     )
     .unwrap();
     assert_eq!(launchers["launchers"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn offline_and_microsoft_accounts_with_one_uuid_keep_distinct_l3_directories() {
+    let uuid = Uuid::new_v4();
+    let offline = AccountId::Offline(uuid);
+    let microsoft = AccountId::Microsoft(uuid);
+    assert_ne!(offline.directory_id(), microsoft.directory_id());
 }

@@ -124,3 +124,19 @@ async fn a_dangling_launcher_selection_is_rejected_without_rewriting() {
         assert_eq!(fs::read(&file).unwrap(), bytes);
     }
 }
+
+#[tokio::test]
+async fn an_orphaned_l3_identity_is_claimed_without_losing_its_account() {
+    let directory = TempRoot::new();
+    let data = DataDir::isolated(directory.path()).unwrap();
+    let keyring = CredentialMemory::default();
+    let service = AccountService::for_principal(data.clone(), &keyring, OWNER.to_owned());
+    let launcher = service.snapshot().await.unwrap().launcher();
+    service.add_offline(launcher, "Player", None).unwrap();
+    let key = service.snapshot().await.unwrap().selected_key().unwrap();
+
+    fs::remove_file(Document::Launchers.path(data.layers().device_user())).unwrap();
+    let reopened = AccountService::for_principal(data, &keyring, OWNER.to_owned());
+    let snapshot = reopened.snapshot().await.unwrap();
+    assert_eq!(snapshot.selected_key().unwrap().id(), key.id());
+}

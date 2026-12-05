@@ -150,3 +150,31 @@ fn another_archive_schema_is_refused_without_rewriting() {
     ));
     assert_eq!(fs::read(path).unwrap(), contents);
 }
+
+#[test]
+fn an_unreadable_old_archive_never_reassigns_the_registration() {
+    let root = TempRoot::new();
+    let global = root.path().join("global");
+    let old = root.path().join("old");
+    let new = root.path().join("new");
+    let old_data = portable(&global, &old);
+    let id = prepare(&old_data).unwrap().archive_id;
+    copy_archive(&old, &new);
+    let old_path = Document::Archive.path(&old);
+    let contents = br#"{"schema_version":9}"#;
+    fs::write(&old_path, contents).unwrap();
+    let new_data = portable(&global, &new);
+
+    assert!(matches!(
+        prepare(&new_data),
+        Err(ArchiveError::RefusedUnreadable { .. })
+    ));
+    assert_eq!(fs::read(&old_path).unwrap(), contents);
+    let registry: ArchiveRegistry = serde_json::from_slice(
+        &fs::read(Document::Archives.path(new_data.layers().device_user())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(registry.archives.len(), 1);
+    assert_eq!(registry.archives[0].archive_id, id);
+    assert_eq!(registry.archives[0].root_path, old);
+}

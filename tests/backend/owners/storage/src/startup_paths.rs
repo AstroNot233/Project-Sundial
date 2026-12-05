@@ -93,6 +93,13 @@ fn startup_prioritizes_portable_then_marker_then_registration_then_override() {
         current.join(".axolotl/profiles")
     );
     assert_eq!(portable.game().root(), current.join(".axolotl/share"));
+    let archive = Document::Archive.path(&current);
+    fs::create_dir_all(archive.parent().unwrap()).unwrap();
+    fs::write(&archive, br#"{"schema_version":1}"#).unwrap();
+    assert_eq!(
+        run(|| panic!("A published archive remains portable")).path(DataPath::Root),
+        current
+    );
     assert!(select_installed_data_dir(&current).is_err());
     assert!(!current.join(".axolotl/device-users").exists());
 }
@@ -167,6 +174,35 @@ fn unreadable_portable_contents_do_not_block_registration_or_override() {
             if registered { &root } else { &override_root }
         );
     }
+}
+
+#[test]
+fn managed_residue_keeps_a_portable_archive_reopenable() {
+    let temp = tempfile::tempdir().unwrap();
+    let current = temp.path().join("current");
+    let private = current.join(".axolotl");
+    fs::create_dir_all(private.join("profiles")).unwrap();
+    fs::create_dir(private.join("share")).unwrap();
+    for name in [
+        ".removed-aaaaaaaaaaaaaaaaaaaaaaaaaa-00000000-0000-0000-0000-000000000000",
+        "settings.json.invalid",
+        "settings.json.invalid.0",
+    ] {
+        fs::write(private.join(name), "{}").unwrap();
+    }
+    let global = temp.path().join("system");
+
+    let resolved = select(
+        Ok((current.clone(), PortableStatus::Ready)),
+        None,
+        || Ok(global),
+        || Ok(false),
+        || false,
+        |_| false,
+    )
+    .unwrap();
+
+    assert_eq!(resolved.path(DataPath::ArchiveRoot), current);
 }
 
 #[test]

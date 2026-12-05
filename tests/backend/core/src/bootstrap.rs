@@ -17,7 +17,7 @@ use super::*;
 
 #[test]
 fn startup_resolves_the_selected_l3_only_when_its_directory_exists() {
-    use crate::host_bootstrap::prepare_data_directory;
+    use crate::desktop::bootstrap::prepare_data_directory;
 
     let temp = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temp.path()).unwrap();

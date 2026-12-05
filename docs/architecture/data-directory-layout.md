@@ -10,8 +10,8 @@ directories keep their own game layout.
 | Level | Physical root | Phase 2 layout |
 | --- | --- | --- |
 | L0 global | `AXLauncher` under the platform user data directory, or the explicit development root | `.axolotl/device-users`, `.axolotl/share`, `.axolotl/data/content.db`, `.axolotl/cache` and `.axolotl/tmp` |
-| L1 device user | `<L0>/<device-user-id>` | `.axolotl/logs`, `archives.json`, `rollout.json`, `javas.json` and `launchers.json` |
-| L2 archive | `<L1>/<archive-id>` when installed, or the launch working directory when portable | `archive.json`, `settings.json`, `profiles` and, for portable archives, `share` under `.axolotl` |
+| L1 device user | `<L0>/<device-user-id>` | `.axolotl/logs`, `.axolotl/archives.json`, `.axolotl/rollout.json`, `.axolotl/javas.json` and `.axolotl/launchers.json` |
+| L2 archive | `<L1>/<archive-id>` when installed, or the launch working directory when portable | `.axolotl/archive.json`, `.axolotl/settings.json`, `.axolotl/profiles` and, for portable archives, `.axolotl/share` |
 | L3 Minecraft account | `<L2>/<mc-account-id>` when selected | `identity.json`, `cosmetics/` and `preferences.json` under `.axolotl`. Optional in the snapshot. |
 
 `DataPath::Root` identifies the active application data directory (installed L0
@@ -31,7 +31,7 @@ worker image extraction.
 
 | Order | Evidence | Result |
 | --- | --- | --- |
-| Portable scan | Working directory contains a real `.axolotl` directory whose entries are the real `profiles` and `share` directories | Use this directory as portable L2 with platform L0 and L1 |
+| Portable scan | Working directory contains a real `.axolotl` directory whose only entries are the real `profiles` and `share` directories, this build's managed documents and lock files, or managed quarantine/staging residue | Use this directory as portable L2 with platform L0 and L1 |
 | P1 | Executable has valid installer metadata | Use the platform installed roots |
 | P2 | Executable matches an OS registration or a conventional system installation path | Use the platform installed roots |
 | P3 | `AXLAUNCHER_DATA_DIR` is nonempty | Use it as the isolated installed L0 |
@@ -141,17 +141,21 @@ account:
 
 `selected_account` is the L3 directory ID, not a credential or profile name.
 `settings.json` schema 1 keeps the existing launcher preferences and their
-quarantine/read-only policy. Both documents use a sibling `.lock` file.
+quarantine/read-only policy. A document that does not parse is moved to the
+same L2 directory as `.axolotl/settings.json.invalid`, with `.1`, `.2` and so
+on when earlier quarantine files exist; defaults are then written and the
+stored bytes are never overwritten. Both documents use a sibling `.lock` file.
 `SettingsClient`, the scheduler pipeline and the settings finalizer remain the
 only settings read/write path; the document location changed, not the
 pipeline.
 
 ## L3 documents
 
-An L3 directory is named by the 26-character Minecraft account ID. For offline
-and Microsoft accounts that is the profile UUID bytes. A Yggdrasil account uses
-a UUID-v5 value derived from the profile and server UUIDs, so the same profile
-on two servers cannot share an identity directory.
+An L3 directory is named by the 26-character Minecraft account directory ID. It
+is a UUID-v5 value whose input includes the account kind, so an offline account
+and a Microsoft account with the same profile UUID keep separate identities. A
+Yggdrasil account also includes the profile and server UUIDs, so the same
+profile on two servers cannot share an identity directory.
 
 `identity.json` schema 1 stores the launcher-account ID and the Minecraft
 identity with its OS Keyring `CredentialRef`. It never stores a refresh token,
@@ -175,11 +179,13 @@ when native identity probes fail or become available. The `os-principal` and
 `local-installation` hashes use their own `axlauncher:<kind>:v2\0` domains.
 
 Archive IDs encode UUID bytes directly. The installed default archive reserves
-the nil UUID. Minecraft account IDs encode the UUID bytes, or the namespaced
-Yggdrasil UUID described above. Worker `DataRoots` version 2 carries L0, L1, L2,
-optional L3 and `RunMode`. It preserves native path encoding and rebuilds paths
-without probing platform settings. The Accounts and Install worker exports are
-version 2. Workers inherit the existing credential environment sanitization.
+the nil UUID. Minecraft account directory IDs are the namespaced UUID-v5 values
+described above. Worker `DataRoots` version 2 carries L0, L1, L2, optional L3
+and `RunMode`. It preserves native path encoding and rebuilds paths without
+probing platform settings. The Accounts and Install worker exports are version
+2. Workers inherit the existing credential environment sanitization. Keyring
+entries are scoped by device-user principal, archive ID and credential UUID, so
+a copied archive does not share credentials with its source.
 
 ## Install marker
 
@@ -203,7 +209,12 @@ untouched and is not read. Users sign in again to create L3 identities, the
 launcher creates L2 settings defaults, and Java discovery rebuilds the L1
 catalog. Account selection is now one archive-level `selected_account`, not a
 separate selection per launcher. Saved accounts scoped to a legacy hex
-device-user ID still require re-adding under the current namespace.
+device-user ID still require re-adding under the current namespace. Account
+removal moves L3 directories to hidden `.removed-*` staging before documents
+are rewritten and deletes them afterwards, so an interrupted removal never
+leaves a discoverable identity. A device-user record missing for an existing L3
+identity is recovered under the anonymous launcher; credentials missing on the
+current machine still report `SignInRequired`.
 
 ## Later phases
 

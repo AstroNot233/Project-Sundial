@@ -16,14 +16,7 @@ pub type DataDirectory = DataDir;
 /// Selects the launcher data directory and run mode.
 pub fn resolve_data_directory() -> io::Result<DataDirectory> {
     let data = axlauncher_storage::startup_data_dir()?;
-    prepare_data_directory(data)
-}
-
-/// Resolves the active L2 archive and its optional L3 account before logging.
-pub fn prepare_data_directory(data: DataDirectory) -> io::Result<DataDirectory> {
-    let archive = axlauncher_state::archives::prepare(&data).map_err(io::Error::other)?;
-    let account = archive.account_root(&data);
-    data.with_account(account)
+    bootstrap::prepare_data_directory(data)
 }
 
 /// Starts main-process file logging under the resolved data snapshot.

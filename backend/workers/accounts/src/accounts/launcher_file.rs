@@ -40,4 +40,6 @@ pub(super) struct StoredLauncher {
     pub(super) id: LauncherId,
     #[serde(default)]
     pub(super) name: Option<String>,
+    #[serde(flatten, default)]
+    pub(super) extra: Map<String, Value>,
 }

@@ -85,6 +85,7 @@ pub struct DesktopAccounts {
     worker: Worker,
     events: DesktopEvents,
     root: Arc<RootEvents>,
+    device: Arc<RootEvents>,
     session: Uuid,
 }
 
@@ -97,12 +98,26 @@ pub fn root_scope(root: &std::path::Path, events: &DesktopEvents) -> RootScope {
 pub fn for_root(data: impl Into<DataRoot>, events: &DesktopEvents) -> Arc<DesktopAccounts> {
     let data = data.into().0;
     let root = events.root_events(data.layers().archive());
+    let device = events.root_events(data.layers().device_user());
     Arc::new(DesktopAccounts {
         worker: Worker::new(data),
         events: events.clone(),
         root,
+        device,
         session: Uuid::new_v4(),
     })
+}
+
+impl DesktopAccounts {
+    fn commit_roots(&self, change: &Change) -> [&Arc<RootEvents>; 2] {
+        match change {
+            Change::Read | Change::Select { .. } => [&self.root, &self.root],
+            Change::CreateLauncher { .. }
+            | Change::SelectLauncher(_)
+            | Change::AddOffline { .. } => [&self.root, &self.device],
+            Change::Remove(_) => [&self.root, &self.root],
+        }
+    }
 }
 
 impl DesktopAccounts {
@@ -159,7 +174,8 @@ impl DesktopAccounts {
         let receipt = if matches!(change, Change::Read) {
             None
         } else {
-            Some(self.commit_receipt().await?)
+            let [first, second] = self.commit_roots(&change);
+            Some(self.commit_receipt(first, second).await?)
         };
         self.worker
             .change(change, receipt)
@@ -204,7 +220,7 @@ impl DesktopAccounts {
                 }
                 return Ok(None);
             }
-            receipt = self.commit_receipt() => receipt?,
+            receipt = self.commit_receipt(&self.root, &self.root) => receipt?,
         };
         let reply = self
             .worker
@@ -251,18 +267,34 @@ impl DesktopAccounts {
         self.root.scope()
     }
 
-    async fn commit_receipt(&self) -> Result<ObserveCommit, ReserveError> {
-        let scope = self.root().event_scope();
+    async fn commit_receipt(
+        &self,
+        primary: &Arc<RootEvents>,
+        shared: &Arc<RootEvents>,
+    ) -> Result<ObserveCommit, ReserveError> {
+        let scope = primary.scope().event_scope();
         let slot = self.events.reserve(scope)?;
-        let order = self.events.order_account_commits(&self.root).await?;
+        let shared_scope = shared.scope().event_scope();
+        let shared_slot = self.events.reserve(shared_scope)?;
+        let order = self.events.order_account_commits(primary).await?;
         let metrics = self.events.metrics();
         Ok(Box::new(move |commit| {
             let event = slot.envelope(EventOrigin::User, AccountCommitted(commit), None);
             publish_reserved(slot, event);
+            publish_shared(shared_slot, shared_scope != scope, commit);
             metrics.counter(metric::ACCOUNT_COMMITS).inc();
             drop(order);
         }))
     }
+}
+
+fn publish_shared(slot: Reservation, shared: bool, commit: AccountCommit) {
+    if !shared {
+        drop(slot);
+        return;
+    }
+    let event = slot.envelope(EventOrigin::User, AccountCommitted(commit), None);
+    publish_reserved(slot, event);
 }
 
 /// An accepted account snapshot changed the view within the current desktop session.

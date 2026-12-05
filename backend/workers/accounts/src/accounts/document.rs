@@ -6,17 +6,18 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_storage::{DataDir, Document, ManagedFile, directory_id, write_atomic};
+use axlauncher_storage::{DataDir, Document, ManagedFile, write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
-use super::hierarchy::{DeviceRootUser, LauncherAccount};
-use super::launcher_file::{LAUNCHERS_SCHEMA_VERSION, LaunchersFile};
+use super::account_documents::{
+    ArchiveSelection, IDENTITY_SCHEMA_VERSION, IdentityFile, PREFERENCES_SCHEMA_VERSION,
+    read_archive, read_identities, read_launchers,
+};
+use super::hierarchy::DeviceRootUser;
+use super::launcher_account::LauncherAccount;
 use super::{AccountError, AccountId, AccountKey, CredentialRef, LauncherId, McAccount};
-
-const IDENTITY_SCHEMA_VERSION: u32 = 1;
-const PREFERENCES_SCHEMA_VERSION: u32 = 1;
-const ARCHIVE_SCHEMA_VERSION: u32 = 1;
 
 pub(super) struct AccountFile {
     data: DataDir,
@@ -37,11 +38,20 @@ impl AccountFile {
     }
 
     fn account_root(&self, id: AccountId) -> PathBuf {
-        self.archive_root().join(id.directory_id())
+        ManagedFile::AccountRoot(&id.directory_id()).path(self.archive_root())
     }
 
-    pub(super) fn credential_key(&self, reference: CredentialRef) -> String {
-        format!("{}:{}", self.principal, reference.key)
+    fn archive_id(&self) -> Result<String, AccountError> {
+        read_archive(self.archive_root()).map(|archive| archive.archive_id)
+    }
+
+    pub(super) fn credential_key(&self, reference: CredentialRef) -> Result<String, AccountError> {
+        Ok(format!(
+            "{}:{}:{}",
+            self.principal,
+            self.archive_id()?,
+            reference.key
+        ))
     }
 
     pub(super) fn read(&self) -> Result<DeviceRootUser, AccountError> {
@@ -65,16 +75,23 @@ impl AccountFile {
             .map_err(|error| AccountError::Write(error.into()))?;
         let launchers = read_launchers(&launchers_path)?;
         let archive = read_archive(self.archive_root())?;
-        let identities = read_identities(self.archive_root())?;
+        let mut identities = read_identities(self.archive_root())?;
+        let identity_extra = identities
+            .iter()
+            .map(|record| (record.account.id(), record.extra.clone()))
+            .collect();
         let selected_account = archive.selected_account.clone();
         let mut root = DeviceRootUser::from_parts(
             launchers
                 .launchers
                 .into_iter()
-                .map(|launcher| (launcher.id, launcher.name))
+                .map(|launcher| (launcher.id, launcher.name, launcher.extra))
                 .collect(),
             launchers.selected_launcher,
-            identities,
+            identities
+                .drain(..)
+                .map(|record| (record.launcher, record.account))
+                .collect(),
             selected_account,
             launchers.retired_credentials,
             launchers.extra,
@@ -88,6 +105,7 @@ impl AccountFile {
             archive,
             root,
             removed: Vec::new(),
+            identity_extra,
         };
         if initialized {
             transaction.save()?;
@@ -103,6 +121,7 @@ pub(super) struct Transaction<'file> {
     archive: ArchiveSelection,
     root: DeviceRootUser,
     removed: Vec<AccountId>,
+    identity_extra: std::collections::HashMap<AccountId, Map<String, Value>>,
 }
 
 impl Transaction<'_> {
@@ -153,6 +172,7 @@ impl Transaction<'_> {
         self.root.validate()?;
         let launchers = self.root.launchers_file();
         self.archive.selected_account = self.root.selected_account().map(AccountId::directory_id);
+        let removed_directories = self.stage_removals()?;
         write_json(&self.owner.launchers_path(), &launchers)?;
         write_json(
             &Document::Archive.path(self.owner.archive_root()),
@@ -161,15 +181,48 @@ impl Transaction<'_> {
         for launcher in self.root.launchers() {
             self.write_launcher(launcher)?;
         }
-        for id in self.removed.drain(..) {
-            let root = self.owner.account_root(id);
-            match fs::remove_dir_all(&root) {
+        for (_, directory, _) in removed_directories {
+            match fs::remove_dir_all(&directory) {
                 Ok(()) => (),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => (),
                 Err(error) => return Err(AccountError::Write(error)),
             }
         }
+        self.removed.clear();
         Ok(())
+    }
+
+    fn stage_removals(&mut self) -> Result<Vec<(AccountId, PathBuf, PathBuf)>, AccountError> {
+        let mut staged = Vec::with_capacity(self.removed.len());
+        for id in self.removed.iter().copied() {
+            let target = self.stage_removal(id, &staged)?;
+            staged.extend(target);
+        }
+        for (id, _, _) in &staged {
+            self.identity_extra.remove(id);
+        }
+        Ok(staged)
+    }
+
+    fn stage_removal(
+        &self,
+        id: AccountId,
+        staged: &[(AccountId, PathBuf, PathBuf)],
+    ) -> Result<Option<(AccountId, PathBuf, PathBuf)>, AccountError> {
+        let original = self.owner.account_root(id);
+        if !original.exists() {
+            return Ok(None);
+        }
+        let target = ManagedFile::AccountRemoval {
+            account: &id.directory_id(),
+            nonce: &Uuid::new_v4().to_string(),
+        }
+        .path(self.owner.archive_root());
+        fs::rename(&original, &target).map_err(|error| {
+            rollback_removals(staged);
+            AccountError::Write(error)
+        })?;
+        Ok(Some((id, target, original)))
     }
 
     fn write_launcher(&self, launcher: &LauncherAccount) -> Result<(), AccountError> {
@@ -189,7 +242,11 @@ impl Transaction<'_> {
             schema_version: IDENTITY_SCHEMA_VERSION,
             launcher,
             account: account.clone(),
-            extra: Map::new(),
+            extra: self
+                .identity_extra
+                .get(&account.id())
+                .cloned()
+                .unwrap_or_default(),
         };
         write_json(&Document::Identity.path(&root), &identity)?;
         fs::create_dir_all(ManagedFile::AccountCosmetics.path(&root))
@@ -210,117 +267,16 @@ impl Transaction<'_> {
     }
 }
 
-fn read_launchers(path: &Path) -> Result<LaunchersFile, AccountError> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(LaunchersFile::default());
-        }
-        Err(error) => return Err(AccountError::Read(error)),
-    };
-    let schema: Schema = serde_json::from_slice(&bytes).map_err(|_| AccountError::Decode)?;
-    if schema.schema_version != LAUNCHERS_SCHEMA_VERSION {
-        return Err(AccountError::UnsupportedSchema(schema.schema_version));
+fn rollback_removals(removals: &[(AccountId, PathBuf, PathBuf)]) {
+    for (_, staged, original) in removals {
+        let _ = fs::rename(staged, original);
     }
-    serde_json::from_slice(&bytes).map_err(|_| AccountError::Decode)
-}
-
-fn read_archive(root: &Path) -> Result<ArchiveSelection, AccountError> {
-    let path = Document::Archive.path(root);
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(ArchiveSelection::default());
-        }
-        Err(error) => return Err(AccountError::Read(error)),
-    };
-    let schema: Schema = serde_json::from_slice(&bytes).map_err(|_| AccountError::Decode)?;
-    if schema.schema_version != ARCHIVE_SCHEMA_VERSION {
-        return Err(AccountError::UnsupportedSchema(schema.schema_version));
-    }
-    serde_json::from_slice(&bytes).map_err(|_| AccountError::Decode)
-}
-
-fn read_identities(root: &Path) -> Result<Vec<(LauncherId, McAccount)>, AccountError> {
-    let entries = match fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(AccountError::Read(error)),
-    };
-    let mut identities = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(AccountError::Read)?;
-        let file_type = entry.file_type().map_err(AccountError::Read)?;
-        if !file_type.is_dir() {
-            continue;
-        }
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let Some(directory) = directory_id::decode(&name) else {
-            continue;
-        };
-        let path = Document::Identity.path(&entry.path());
-        let contents = match fs::read(&path) {
-            Ok(contents) => contents,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(AccountError::Read(error)),
-        };
-        let schema: Schema = serde_json::from_slice(&contents).map_err(|_| AccountError::Decode)?;
-        if schema.schema_version != IDENTITY_SCHEMA_VERSION {
-            return Err(AccountError::UnsupportedSchema(schema.schema_version));
-        }
-        let identity: IdentityFile =
-            serde_json::from_slice(&contents).map_err(|_| AccountError::Decode)?;
-        if directory_id::decode(&identity.account.id.directory_id()) != Some(directory) {
-            return Err(AccountError::InvalidHierarchy);
-        }
-        identities.push((identity.launcher, identity.account));
-    }
-    Ok(identities)
 }
 
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), AccountError> {
     let bytes = serde_json::to_vec_pretty(value)
         .map_err(|error| AccountError::Write(io::Error::other(error)))?;
     write_atomic(path, &bytes).map_err(AccountError::Write)
-}
-
-#[derive(Deserialize)]
-struct Schema {
-    schema_version: u32,
-}
-
-#[derive(Deserialize, Serialize)]
-struct IdentityFile {
-    schema_version: u32,
-    launcher: LauncherId,
-    account: McAccount,
-    #[serde(flatten, default)]
-    extra: Map<String, Value>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct ArchiveSelection {
-    schema_version: u32,
-    archive_id: String,
-    name: String,
-    #[serde(default)]
-    selected_account: Option<String>,
-    #[serde(flatten, default)]
-    extra: Map<String, Value>,
-}
-
-impl Default for ArchiveSelection {
-    fn default() -> Self {
-        Self {
-            schema_version: ARCHIVE_SCHEMA_VERSION,
-            archive_id: directory_id::encode(*uuid::Uuid::nil().as_bytes()),
-            name: "Default".to_owned(),
-            selected_account: None,
-            extra: Map::new(),
-        }
-    }
 }
 
 #[derive(Deserialize, Serialize)]

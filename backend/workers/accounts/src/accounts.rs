@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+mod account_documents;
 mod document;
 mod hierarchy;
+mod launcher_account;
 mod launcher_file;
 pub mod microsoft;
 mod sessions;

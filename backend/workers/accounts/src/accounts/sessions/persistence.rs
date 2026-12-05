@@ -59,7 +59,7 @@ impl<S: CredentialStore> AccountService<S> {
         })?;
         let persisted = self
             .store
-            .write(&self.file.credential_key(key), secret)
+            .write(&self.file.credential_key(key)?, secret)
             .is_ok();
         commit.begin()?;
         let fresh = persisted.then_some(key);
@@ -72,7 +72,9 @@ impl<S: CredentialStore> AccountService<S> {
         target: Option<CredentialRef>,
     ) -> Result<bool, AccountError> {
         self.file.lock()?.cleanup_retired(target, |key| {
-            self.store.remove(&self.file.credential_key(key)).is_ok()
+            self.file
+                .credential_key(key)
+                .is_ok_and(|key| self.store.remove(&key).is_ok())
         })
     }
 
@@ -88,7 +90,7 @@ impl<S: CredentialStore> AccountService<S> {
         }
         Ok(self
             .store
-            .write(&self.file.credential_key(credential), secret)
+            .write(&self.file.credential_key(credential)?, secret)
             .is_ok())
     }
 
@@ -105,7 +107,10 @@ impl<S: CredentialStore> AccountService<S> {
         let Some(key) = account.credential else {
             return Persistence::SignInRequired;
         };
-        match self.store.read(&self.file.credential_key(key)) {
+        let Ok(key) = self.file.credential_key(key) else {
+            return Persistence::SignInRequired;
+        };
+        match self.store.read(&key) {
             Ok(Some(secret)) if usable_credential(account.id, &secret) => Persistence::Saved,
             Ok(_) => Persistence::SignInRequired,
             Err(_) => Persistence::StoreUnavailable,
