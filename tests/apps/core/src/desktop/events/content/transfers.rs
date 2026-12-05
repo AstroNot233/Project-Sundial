@@ -159,14 +159,9 @@ fn upgrade_stages_verified_provider_downloads_before_replacing_mods() {
         entries.push(entry);
         versions.insert(version.record.reference.clone(), Ok(version));
     }
-    let plan = plan_upgrade_mods(
-        &index,
-        entries,
-        Some(&target),
-        false,
-        false,
-        profile::is_enabled_mod_filename,
-    )
+    let plan = plan_upgrade_mods(&index, entries, Some(&target), false, false, |name| {
+        profile::ContentDestination::Mods.accepts(name)
+    })
     .unwrap();
     let modern = Transfer {
         origins: PackOrigins::Modrinth,

@@ -21,7 +21,9 @@ use axlauncher_instance_content::{
 };
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use axlauncher_spi::modrinth::ProjectKey;
-use axlauncher_state::profile::{ContentBasis, ResourceKind, content_basis, scan_kind};
+use axlauncher_state::profile::{
+    ContentBasis, ContentDestination, ResourceKind, content_basis, scan_kind,
+};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
 use uuid::Uuid;
@@ -227,7 +229,7 @@ fn inventory(
     data: &DataDir,
     directory: &std::path::Path,
 ) -> Result<(ContentBasis, InstalledSet, Vec<(ProjectRef, ProjectRef)>), ContentError> {
-    let basis = content_basis(directory, ResourceKind::Mod).map_err(plan_error)?;
+    let basis = content_basis(directory, ContentDestination::Mods).map_err(plan_error)?;
     let inventory = scan_kind(directory, ResourceKind::Mod)?
         .into_iter()
         .filter_map(|file| Some((ContentPath::new(file.relative_path).ok()?, file.enabled?)))
@@ -264,7 +266,7 @@ fn inventory(
             })
         })
         .collect();
-    if content_basis(directory, ResourceKind::Mod).map_err(plan_error)? != basis {
+    if content_basis(directory, ContentDestination::Mods).map_err(plan_error)? != basis {
         return Err(ContentError::Plan(
             "the content directory changed during review".into(),
         ));

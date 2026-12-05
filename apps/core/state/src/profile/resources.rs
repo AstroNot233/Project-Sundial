@@ -32,6 +32,8 @@ const RESOURCE_KINDS: [ResourceKind; 7] = [
     ResourceKind::Screenshot,
 ];
 pub(super) const MODS_FOLDER: &str = "mods";
+pub(super) const RESOURCE_PACKS_FOLDER: &str = "resourcepacks";
+pub(super) const SHADER_PACKS_FOLDER: &str = "shaderpacks";
 const DISABLED_SUFFIX: &str = ".disabled";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,8 +82,8 @@ pub fn content_kind(path: &str) -> Option<ResourceKind> {
     let (parent, _) = path.rsplit_once('/')?;
     let kind = match parent {
         MODS_FOLDER => ResourceKind::Mod,
-        "resourcepacks" => ResourceKind::ResourcePack,
-        "shaderpacks" => ResourceKind::ShaderPack,
+        RESOURCE_PACKS_FOLDER => ResourceKind::ResourcePack,
+        SHADER_PACKS_FOLDER => ResourceKind::ShaderPack,
         "datapacks" => ResourceKind::DataPack,
         _ => {
             let world = parent.strip_prefix("saves/")?.strip_suffix("/datapacks")?;
@@ -122,8 +124,8 @@ fn scan_inventory(
 fn collect_kind(root: &Path, kind: ResourceKind, resources: &mut Vec<Resource>) -> io::Result<()> {
     let folder = match kind {
         ResourceKind::Mod => MODS_FOLDER,
-        ResourceKind::ResourcePack => "resourcepacks",
-        ResourceKind::ShaderPack => "shaderpacks",
+        ResourceKind::ResourcePack => RESOURCE_PACKS_FOLDER,
+        ResourceKind::ShaderPack => SHADER_PACKS_FOLDER,
         ResourceKind::DataPack => "datapacks",
         ResourceKind::Schematic => "schematics",
         ResourceKind::World => return scan_saves(root, kind, resources),

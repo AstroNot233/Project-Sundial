@@ -72,7 +72,7 @@ impl DesktopContent {
             target.as_ref(),
             game.is_vanilla(),
             catalog_incomplete,
-            profile::is_enabled_mod_filename,
+            |name| profile::ContentDestination::Mods.accepts(name),
         )
         .map_err(|error| ContentError::Catalog(error.to_string()))?;
         let partial = catalog_incomplete && mods.iter().any(InstanceUpgradeMod::keeps_unverified);

@@ -47,7 +47,7 @@ fn a_staged_mod_changed_after_preview_invalidates_the_plan() {
         None,
         true,
         false,
-        profile::is_enabled_mod_filename,
+        |name| profile::ContentDestination::Mods.accepts(name),
     )
     .unwrap();
     verify_upgrade_mods(&staged, &planned).unwrap();

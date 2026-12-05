@@ -146,7 +146,7 @@ async fn prepare_replacement(
     let published = replacement(versions, candidate)?;
     let name = item
         .replacement_file_name(&published.file_name)
-        .filter(|name| profile::is_enabled_mod_filename(name))
+        .filter(|name| profile::ContentDestination::Mods.accepts(name))
         .ok_or_else(|| format!("Invalid replacement filename for {}.", candidate.label))?;
     let source = published
         .download
@@ -173,7 +173,7 @@ fn replacement<'a>(
         .as_ref()
         .map_err(Clone::clone)?;
     if !published.belongs_to(&candidate.project)
-        || !profile::is_enabled_mod_filename(&published.file_name)
+        || !profile::ContentDestination::Mods.accepts(&published.file_name)
     {
         return Err(format!(
             "The provider returned an invalid mod file for {}.",

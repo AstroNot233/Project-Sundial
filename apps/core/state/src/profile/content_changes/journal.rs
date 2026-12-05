@@ -11,7 +11,7 @@ use axlauncher_storage::{ManagedFile, move_file, remove_file_permanently, write_
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ContentFileStamp, ResourceKind,
+    ContentDestination, ContentFileStamp,
     resource_directory::{ResourceDirectory, require_directory},
 };
 use crate::profile::is_link;
@@ -135,13 +135,19 @@ impl Change {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Journal {
+    destination: ContentDestination,
     create_directory: bool,
     changes: Vec<Change>,
 }
 
 impl Journal {
-    pub(super) fn new(create_directory: bool, changes: Vec<Change>) -> Self {
+    pub(super) fn new(
+        destination: ContentDestination,
+        create_directory: bool,
+        changes: Vec<Change>,
+    ) -> Self {
         Self {
+            destination,
             create_directory,
             changes,
         }
@@ -213,8 +219,7 @@ impl Journal {
 pub(super) fn recover(directory: &Path, staging: &Path) -> io::Result<()> {
     let path = ManagedFile::ContentChangeJournal.path(staging);
     if let Some(journal) = Journal::read(&path)? {
-        let folder =
-            ResourceDirectory::new(directory, ResourceKind::Mod).map_err(io::Error::other)?;
+        let folder = ResourceDirectory::new(directory, journal.destination);
         journal.rollback(&folder, staging, &path)?;
     }
     Ok(())

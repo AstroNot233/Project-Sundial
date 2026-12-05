@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, ffi::OsString, fs, io, path::Path};
 use axlauncher_storage::{ManagedFile, move_file};
 
 use super::{
-    ContentFileError, ContentFileStamp, ContentFiles, ResourceKind,
+    ContentDestination, ContentFileError, ContentFileStamp, ContentFiles,
     resource_directory::{ResourceDirectory, file_error, require_directory},
 };
 
@@ -15,6 +15,7 @@ use super::content_journal::{Change, Journal, Source, file_stamp};
 /// The observed names and file stamps of one resource directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentBasis {
+    destination: ContentDestination,
     entries: Vec<(OsString, ContentFileStamp)>,
     directory_exists: bool,
 }
@@ -27,7 +28,7 @@ pub struct ContentAddition<'a> {
 
 /// The additions and enables to publish together under the content writer lock.
 pub struct ContentChangeSet<'a> {
-    pub kind: ResourceKind,
+    pub destination: ContentDestination,
     pub basis: &'a ContentBasis,
     pub additions: &'a [ContentAddition<'a>],
     pub enables: &'a [String],
@@ -70,10 +71,10 @@ impl From<io::Error> for ContentChangeError {
 /// A sorted snapshot of the directory before preparing a content change.
 pub fn content_basis(
     game_dir: &Path,
-    kind: ResourceKind,
+    destination: ContentDestination,
 ) -> Result<ContentBasis, ContentChangeError> {
     require_directory(game_dir)?;
-    snapshot(&ResourceDirectory::new(game_dir, kind)?)
+    snapshot(&ResourceDirectory::new(game_dir, destination))
 }
 
 fn snapshot(folder: &ResourceDirectory) -> Result<ContentBasis, ContentChangeError> {
@@ -94,6 +95,7 @@ fn snapshot(folder: &ResourceDirectory) -> Result<ContentBasis, ContentChangeErr
     }
     entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     Ok(ContentBasis {
+        destination: folder.destination(),
         entries,
         directory_exists,
     })
@@ -112,7 +114,7 @@ impl ContentFiles {
     ) -> Result<(), ContentChangeError> {
         self.recover_interrupted()
             .map_err(ContentChangeError::RollbackIncomplete)?;
-        let folder = ResourceDirectory::new(self.directory(), set.kind)?;
+        let folder = ResourceDirectory::new(self.directory(), set.destination);
         let basis = snapshot(&folder)?;
         if &basis != set.basis {
             return Err(ContentChangeError::Stale);
@@ -123,7 +125,7 @@ impl ContentFiles {
         }
         self.ensure_staging()?;
         let path = ManagedFile::ContentChangeJournal.path(self.staging_root());
-        let journal = Journal::new(!basis.directory_exists, changes);
+        let journal = Journal::new(set.destination, !basis.directory_exists, changes);
         journal.write(&path)?;
         let result = journal.apply(&folder, self.staging_root(), &path, move_one);
         if let Err(error) = result {

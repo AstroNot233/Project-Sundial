@@ -5,8 +5,8 @@ use std::{collections::BTreeSet, path::Path};
 
 use axlauncher_download_spi::{FileDownloader, PackOrigins};
 use axlauncher_state::profile::{
-    self, ContentAddition, ContentChangeError, ContentChangeSet, ContentFileError, ContentStage,
-    ResourceKind,
+    self, ContentAddition, ContentChangeError, ContentChangeSet, ContentDestination,
+    ContentFileError, ContentStage,
 };
 use axlauncher_storage::DataDir;
 
@@ -164,7 +164,7 @@ impl StagedInstall {
             .collect();
         files
             .apply(ContentChangeSet {
-                kind: ResourceKind::Mod,
+                destination: ContentDestination::Mods,
                 basis: self.plan.basis(),
                 additions: &additions,
                 enables: &enables,
@@ -204,7 +204,7 @@ impl StagedInstall {
 fn check_names(plan: &ContentPlan) -> Result<(), OperationError> {
     let mut names = BTreeSet::new();
     for item in plan.downloads() {
-        if !profile::is_enabled_mod_filename(&item.file_name)
+        if !ContentDestination::Mods.accepts(&item.file_name)
             || !names.insert(item.file_name.to_lowercase())
         {
             return Err(OperationError::TargetExists);

@@ -61,27 +61,65 @@ pub(super) fn file_error(error: io::Error) -> ContentFileError {
     }
 }
 
+/// The instance directory where a content transaction publishes its archives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentDestination {
+    Mods,
+    ResourcePacks,
+    ShaderPacks,
+}
+
+impl ContentDestination {
+    pub fn kind(self) -> ResourceKind {
+        match self {
+            Self::Mods => ResourceKind::Mod,
+            Self::ResourcePacks => ResourceKind::ResourcePack,
+            Self::ShaderPacks => ResourceKind::ShaderPack,
+        }
+    }
+
+    fn location(self) -> ManagedFile<'static> {
+        match self {
+            Self::Mods => ManagedFile::InstanceMods,
+            Self::ResourcePacks => ManagedFile::InstanceResourcePacks,
+            Self::ShaderPacks => ManagedFile::InstanceShaderPacks,
+        }
+    }
+
+    fn directory_name(self) -> &'static str {
+        match self {
+            Self::Mods => super::resources::MODS_FOLDER,
+            Self::ResourcePacks => super::resources::RESOURCE_PACKS_FOLDER,
+            Self::ShaderPacks => super::resources::SHADER_PACKS_FOLDER,
+        }
+    }
+
+    /// A portable archive name with the enabled extension for this destination.
+    pub fn accepts(self, name: &str) -> bool {
+        is_portable_directory_name(name)
+            && toggle_state(self.kind(), name).is_some_and(|state| state.enabled)
+    }
+}
+
 pub(super) struct ResourceDirectory {
     path: PathBuf,
-    kind: ResourceKind,
-    name: &'static str,
+    destination: ContentDestination,
 }
 
 impl ResourceDirectory {
-    pub(super) fn new(directory: &Path, kind: ResourceKind) -> Result<Self, ContentFileError> {
-        let ResourceKind::Mod = kind else {
-            return Err(ContentFileError::InvalidPath);
-        };
-        let location = ManagedFile::InstanceMods;
-        Ok(Self {
-            path: location.path(directory),
-            kind,
-            name: super::resources::MODS_FOLDER,
-        })
+    pub(super) fn new(directory: &Path, destination: ContentDestination) -> Self {
+        Self {
+            path: destination.location().path(directory),
+            destination,
+        }
     }
 
-    pub(super) fn existing(directory: &Path, kind: ResourceKind) -> Result<Self, ContentFileError> {
-        let folder = Self::new(directory, kind)?;
+    pub(super) fn existing(
+        directory: &Path,
+        destination: ContentDestination,
+    ) -> Result<Self, ContentFileError> {
+        let folder = Self::new(directory, destination);
         if !folder.exists()? {
             return Err(ContentFileError::Changed);
         }
@@ -90,6 +128,10 @@ impl ResourceDirectory {
 
     pub(super) fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(super) fn destination(&self) -> ContentDestination {
+        self.destination
     }
 
     pub(super) fn exists(&self) -> Result<bool, ContentFileError> {
@@ -109,10 +151,12 @@ impl ResourceDirectory {
         path: &'a str,
     ) -> Result<(&'a str, ToggleState), ContentFileError> {
         let (folder, leaf) = path.split_once('/').ok_or(ContentFileError::InvalidPath)?;
-        if folder != self.name || leaf.contains('/') || !relative_path(path) {
+        if folder != self.destination.directory_name() || leaf.contains('/') || !relative_path(path)
+        {
             return Err(ContentFileError::InvalidPath);
         }
-        let state = toggle_state(self.kind, path).ok_or(ContentFileError::InvalidPath)?;
+        let state =
+            toggle_state(self.destination.kind(), path).ok_or(ContentFileError::InvalidPath)?;
         Ok((leaf, state))
     }
 
@@ -124,13 +168,13 @@ impl ResourceDirectory {
         if !self.is_enabled_filename(name) {
             return Err(ContentFileError::InvalidPath);
         }
-        let path = format!("{}/{name}", self.name);
+        let path = format!("{}/{name}", self.destination.directory_name());
         let (_, state) = self.content_file(&path)?;
         Ok(if enabled { path } else { state.counterpart })
     }
 
     pub(super) fn is_enabled_filename(&self, name: &str) -> bool {
-        is_enabled_filename(self.kind, name)
+        self.destination.accepts(name)
     }
 
     pub(super) fn check_collision(&self, old: &str, target: &str) -> Result<(), ContentFileError> {
@@ -149,13 +193,4 @@ impl ResourceDirectory {
         self.check_collision(name, target)?;
         move_file(&self.file_path(name), &self.file_path(target)).map_err(file_error)
     }
-}
-
-/// A replacement must be a portable filename for an enabled mod archive.
-pub fn is_enabled_mod_filename(name: &str) -> bool {
-    is_enabled_filename(ResourceKind::Mod, name)
-}
-
-fn is_enabled_filename(kind: ResourceKind, name: &str) -> bool {
-    is_portable_directory_name(name) && toggle_state(kind, name).is_some_and(|state| state.enabled)
 }

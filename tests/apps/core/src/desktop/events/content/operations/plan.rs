@@ -13,7 +13,7 @@ pub(in crate::desktop::events::content::operations) async fn fixture(
     roots: &[&str],
 ) -> ContentPlan {
     let target = instance.target().unwrap().unwrap();
-    let basis = content_basis(instance.game_directory(), ResourceKind::Mod).unwrap();
+    let basis = content_basis(instance.game_directory(), ContentDestination::Mods).unwrap();
     let resolved = plan::plan(
         Some(&Catalog),
         &Catalog,

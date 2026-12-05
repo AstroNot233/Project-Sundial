@@ -83,6 +83,8 @@ pub enum ManagedFile<'name> {
     },
     InstanceOptions,
     InstanceMods,
+    InstanceResourcePacks,
+    InstanceShaderPacks,
     JobDocument(&'name str),
     DownloadBatchOutput(usize),
     RuntimeStaging,
@@ -124,6 +126,8 @@ impl ManagedFile<'_> {
             }
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
+            Self::InstanceResourcePacks => directory.join("resourcepacks"),
+            Self::InstanceShaderPacks => directory.join("shaderpacks"),
             Self::JobDocument(id) => directory.join(format!("{id}.json")),
             Self::RuntimeStaging => directory.join(".axlauncher-staging"),
             Self::RuntimePackedObject(name) => Self::RuntimeStaging

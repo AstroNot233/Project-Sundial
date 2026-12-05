@@ -38,7 +38,7 @@ impl Fixture {
     }
 
     fn basis(&self) -> ContentBasis {
-        content_basis(&self.directory, ResourceKind::Mod).unwrap()
+        content_basis(&self.directory, ContentDestination::Mods).unwrap()
     }
 
     fn mods(&self) -> PathBuf {
@@ -69,7 +69,7 @@ fn changes<'a>(
     enables: &'a [String],
 ) -> ContentChangeSet<'a> {
     ContentChangeSet {
-        kind: ResourceKind::Mod,
+        destination: ContentDestination::Mods,
         basis,
         additions,
         enables,
@@ -172,12 +172,12 @@ fn interrupted_changes_restore_disables_even_if_the_download_stage_was_removed()
         staged: &path,
         file_name: NEW,
     }];
-    let folder = ResourceDirectory::new(&fixture.directory, ResourceKind::Mod).unwrap();
+    let folder = ResourceDirectory::new(&fixture.directory, ContentDestination::Mods);
     let moves = fixture
         .files
         .changes(&folder, &basis, &changes(&basis, &additions, &enables))
         .unwrap();
-    Journal::new(false, moves)
+    Journal::new(ContentDestination::Mods, false, moves)
         .write(&fixture.journal())
         .unwrap();
     move_file(&path, &fixture.mods().join(NEW)).unwrap();
@@ -209,4 +209,41 @@ fn an_addition_creates_the_missing_mods_directory() {
     assert_eq!(fs::read(fixture.mods().join(NEW)).unwrap(), NEW.as_bytes());
     assert!(!path.exists());
     assert!(!fixture.journal().exists());
+}
+
+#[test]
+fn pack_changes_and_recovery_use_the_selected_directory() {
+    for destination in [
+        ContentDestination::ResourcePacks,
+        ContentDestination::ShaderPacks,
+    ] {
+        let fixture = Fixture::new();
+        let basis = content_basis(&fixture.directory, destination).unwrap();
+        let (_stage, path) = fixture.stage("pack.zip");
+        let additions = [ContentAddition {
+            staged: &path,
+            file_name: "pack.zip",
+        }];
+        let set = ContentChangeSet {
+            destination,
+            basis: &basis,
+            additions: &additions,
+            enables: &[],
+        };
+        let folder = ResourceDirectory::new(&fixture.directory, destination);
+        let moves = fixture.files.changes(&folder, &basis, &set).unwrap();
+        Journal::new(destination, true, moves)
+            .write(&fixture.journal())
+            .unwrap();
+        fs::create_dir(folder.path()).unwrap();
+        let installed = folder.file_path("pack.zip");
+        move_file(&path, &installed).unwrap();
+
+        drop(fixture.files.stage().unwrap());
+        assert!(!folder.path().exists());
+        assert!(!fixture.journal().exists());
+        fixture.files.apply(set).unwrap();
+        assert_eq!(fs::read(installed).unwrap(), b"pack.zip");
+        assert!(!fixture.mods().exists());
+    }
 }

@@ -42,7 +42,7 @@ pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discove
 pub use folders::{ProfileFolderName, delete_folder, open_folder};
 pub use game::{Game, Loader};
 pub use installation::{mark_failed, mark_installed};
-pub use resource_directory::{ContentFileError, ContentFileStamp, is_enabled_mod_filename};
+pub use resource_directory::{ContentDestination, ContentFileError, ContentFileStamp};
 pub use resources::{
     Resource, ResourceKind, ToggleState, content_kind, count_enabled_mods, scan_kind,
     scan_resources, toggle_state,

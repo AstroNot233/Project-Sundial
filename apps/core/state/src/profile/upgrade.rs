@@ -14,7 +14,7 @@ use axlauncher_storage::{
 };
 
 use super::{
-    ContentFileError, Game, Profile, ResourceKind, StagedProfile,
+    ContentDestination, ContentFileError, Game, Profile, StagedProfile,
     content_files::promote,
     folders::{current_directory, restore_after_move_failure},
     installation::set_ready,
@@ -95,14 +95,14 @@ impl StagedProfile {
 
     /// Only a portable archive in the staged mods directory can be edited.
     pub fn upgrade_mod_path(&self, relative_path: &str) -> Result<PathBuf, ContentFileError> {
-        let mods = ResourceDirectory::existing(self.directory(), ResourceKind::Mod)?;
+        let mods = ResourceDirectory::existing(self.directory(), ContentDestination::Mods)?;
         let (name, _) = mods.content_file(relative_path)?;
         Ok(mods.file_path(name))
     }
 
     /// Renames a staged mod to its disabled name, preserving both files on conflict.
     pub fn disable_upgrade_mod(&self, relative_path: &str) -> Result<(), ContentFileError> {
-        let mods = ResourceDirectory::existing(self.directory(), ResourceKind::Mod)?;
+        let mods = ResourceDirectory::existing(self.directory(), ContentDestination::Mods)?;
         let (name, state) = mods.content_file(relative_path)?;
         if !state.enabled {
             return Err(ContentFileError::InvalidPath);
@@ -117,7 +117,7 @@ impl StagedProfile {
         new_name: &str,
         verified: &Path,
     ) -> Result<(), ContentFileError> {
-        let mods = ResourceDirectory::existing(self.directory(), ResourceKind::Mod)?;
+        let mods = ResourceDirectory::existing(self.directory(), ContentDestination::Mods)?;
         let (old, state) = mods.content_file(previous)?;
         let new_path = mods.replacement_path(new_name, state.enabled)?;
         let (new, _) = mods.content_file(&new_path)?;

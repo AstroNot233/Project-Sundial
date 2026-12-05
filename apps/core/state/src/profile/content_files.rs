@@ -13,7 +13,7 @@ use super::resource_directory::{
     ContentFileError, ContentFileStamp, ResourceDirectory, file_error, require_directory,
     staging_error,
 };
-use super::{ResourceKind, content_kind, folders, is_link, relative_path};
+use super::{ContentDestination, content_kind, folders, is_link, relative_path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentRemoval {
@@ -86,9 +86,11 @@ pub fn content_file_location(
     relative: Option<&str>,
 ) -> Result<PathBuf, ContentFileError> {
     let Some(relative) = relative else {
-        return Ok(ResourceDirectory::existing(directory, ResourceKind::Mod)?
-            .path()
-            .to_owned());
+        return Ok(
+            ResourceDirectory::existing(directory, ContentDestination::Mods)?
+                .path()
+                .to_owned(),
+        );
     };
     let (parent, name) = relative
         .rsplit_once('/')
@@ -171,7 +173,7 @@ impl ContentFiles {
         removal: ContentRemoval,
     ) -> Result<RemovedContent, ContentFileError> {
         self.recover_interrupted()?;
-        let mods = ResourceDirectory::existing(&self.directory, ResourceKind::Mod)?;
+        let mods = ResourceDirectory::existing(&self.directory, ContentDestination::Mods)?;
         let (name, _) = mods.content_file(relative_path)?;
         let path = mods.file_path(name);
         check_stamp(&path, expected)?;
@@ -192,7 +194,7 @@ impl ContentFiles {
         enabled: bool,
     ) -> Result<(), ContentFileError> {
         self.recover_interrupted()?;
-        let mods = ResourceDirectory::existing(&self.directory, ResourceKind::Mod)?;
+        let mods = ResourceDirectory::existing(&self.directory, ContentDestination::Mods)?;
         let (name, state) = mods.content_file(relative_path)?;
         let source = mods.file_path(name);
         check_stamp(&source, expected)?;
@@ -217,7 +219,7 @@ impl ContentFiles {
         recycle: impl FnOnce(&Path) -> io::Result<()>,
     ) -> Result<ReplacedContent, ContentFileError> {
         self.recover_interrupted()?;
-        let mods = ResourceDirectory::existing(&self.directory, ResourceKind::Mod)?;
+        let mods = ResourceDirectory::existing(&self.directory, ContentDestination::Mods)?;
         let (old_name, old_state) = mods.content_file(request.old_relative_path)?;
         let new_path = mods.replacement_path(request.new_file_name, old_state.enabled)?;
         let (new_name, _) = mods.content_file(&new_path)?;
