@@ -40,6 +40,7 @@ pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
     VersionSummary,
 };
+pub use axlauncher_state::profile::ContentDestination;
 pub use instance::ContentInstance;
 pub use listing::ContentList;
 pub use observe::{

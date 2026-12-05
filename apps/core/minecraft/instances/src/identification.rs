@@ -15,6 +15,7 @@ use serde::Deserialize;
 pub struct Game {
     minecraft: Option<String>,
     loader: Option<Loader>,
+    optifine: bool,
 }
 
 impl Game {
@@ -24,6 +25,10 @@ impl Game {
 
     pub fn loader(&self) -> Option<&Loader> {
         self.loader.as_ref()
+    }
+
+    pub fn uses_optifine(&self) -> bool {
+        self.optifine
     }
 }
 
@@ -54,19 +59,34 @@ pub(super) fn identify(
 ) -> (Game, Option<ChainError>) {
     let own_jar = version.jar.clone().unwrap_or_else(|| folder.to_owned());
     let own_loader = identify_loader(&version);
-    let (ancestor, jar, loader, issue) = match chain::resolve_for_folder(game, folder, version) {
-        Ok((resolved, ancestor)) => {
-            let jar = resolved.jar_id().to_owned();
-            (ancestor, jar, identify_loader(&resolved), None)
-        }
-        Err(issue) => (None, own_jar, own_loader, Some(issue)),
-    };
+    let own_optifine = version.uses_optifine();
+    let (ancestor, jar, loader, optifine, issue) =
+        match chain::resolve_for_folder(game, folder, version) {
+            Ok((resolved, ancestor)) => {
+                let jar = resolved.jar_id().to_owned();
+                (
+                    ancestor,
+                    jar,
+                    identify_loader(&resolved),
+                    resolved.uses_optifine(),
+                    None,
+                )
+            }
+            Err(issue) => (None, own_jar, own_loader, own_optifine, Some(issue)),
+        };
     let (loader, encoded_base) = loader;
     let minecraft = ancestor
         .or_else(|| client_version(game, folder))
         .or_else(|| JarReader.game_id(&game.version_path(&jar, VersionPath::ClientJar)))
         .or(encoded_base);
-    (Game { minecraft, loader }, issue)
+    (
+        Game {
+            minecraft,
+            loader,
+            optifine,
+        },
+        issue,
+    )
 }
 
 fn client_version(game: &GameDir, folder: &str) -> Option<String> {

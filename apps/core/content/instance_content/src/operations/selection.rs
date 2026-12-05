@@ -36,14 +36,7 @@ pub fn pick_version<'a>(
         .filter(|version| {
             let record = &version.record;
             record.channel <= channels.maximum()
-                && record
-                    .game_versions
-                    .iter()
-                    .any(|game| game == target.minecraft())
-                && target
-                    .loaders()
-                    .iter()
-                    .any(|loader| record.loaders.contains(loader))
+                && crate::targets::matches_target(record, target, false)
         })
         .min_by_key(|version| {
             let record = &version.record;

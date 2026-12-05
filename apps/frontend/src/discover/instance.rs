@@ -8,21 +8,24 @@ use std::{
 
 use axlauncher_core::desktop::{
     content::{
-        ContentError, ContentInstallReport, ContentInstance, ContentList, DesktopContent, Platform,
-        ProjectRef, ResourceKind,
+        ContentDestination, ContentError, ContentInstallReport, ContentInstance, ContentList,
+        DesktopContent, Platform, ProjectRef,
     },
-    content_catalog::{ProjectSummary, Provider, SearchTarget},
+    content_catalog::{ProjectKind, ProjectSummary, Provider, SearchTarget},
     instance_model::InstanceKey,
 };
 use axlauncher_scheduler::UiKey;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, App, Button, Context, Disableable, ElementId, IntoElement, Label, Sizable,
-    WeakEntity, Window, h_flex,
+    AnyElement, App, Button, Context, Disableable, ElementId, IntoElement, Label, RadioGroup,
+    Sizable, WeakEntity, Window, h_flex,
 };
 
 use crate::{
-    content_cart::review::{self, ReviewRequest},
+    content_cart::{
+        CartKey,
+        review::{self, ReviewRequest},
+    },
     i18n::{interpolate, tr},
     ui_scheduler::{submit_latest_window_reply, ui_scheduler},
 };
@@ -30,6 +33,7 @@ use crate::{
 use super::{Discover, Mode};
 
 const INVENTORY: UiKey = "discover.instance-inventory";
+const TARGETS: UiKey = "discover.instance-targets";
 
 pub(crate) enum DiscoverContext {
     Catalog,
@@ -40,7 +44,8 @@ pub(crate) struct InstanceSearch {
     key: InstanceKey,
     instance: ContentInstance,
     name: String,
-    target: SearchTarget,
+    targets: Vec<(ContentDestination, SearchTarget)>,
+    selected: usize,
     service: DesktopContent,
     installed: BTreeSet<ProjectRef>,
 }
@@ -49,7 +54,6 @@ impl InstanceSearch {
     pub(crate) fn new(
         instance: ContentInstance,
         name: String,
-        target: SearchTarget,
         service: DesktopContent,
     ) -> Option<Self> {
         let key = instance.key()?;
@@ -57,10 +61,19 @@ impl InstanceSearch {
             key,
             instance,
             name,
-            target,
+            targets: Vec::new(),
+            selected: 0,
             service,
             installed: BTreeSet::new(),
         })
+    }
+
+    fn selected(&self) -> Option<&(ContentDestination, SearchTarget)> {
+        self.targets.get(self.selected)
+    }
+
+    fn cart_key(&self) -> Option<CartKey> {
+        Some((self.key.clone(), self.selected()?.0))
     }
 }
 
@@ -75,7 +88,7 @@ impl Discover {
         self.mode = Mode::Search;
         self.context = DiscoverContext::Instance(Box::new(source));
         self.load_instance_inventory(window, cx);
-        self.submit(window, cx);
+        self.load_instance_targets(window, cx);
     }
 
     pub(crate) fn open_catalog(&mut self, cx: &mut Context<'_, Self>) {
@@ -104,8 +117,76 @@ impl Discover {
         }
     }
 
-    pub(super) fn target(&self) -> Option<SearchTarget> {
-        self.instance_search().map(|source| source.target.clone())
+    pub(super) fn target(&self) -> Option<&(ContentDestination, SearchTarget)> {
+        self.instance_search()?.selected()
+    }
+
+    fn load_instance_targets(&self, window: &Window, cx: &mut Context<'_, Self>) {
+        let Some(source) = self.instance_search() else {
+            return;
+        };
+        let (service, instance) = (source.service.clone(), source.instance.clone());
+        submit_latest_window_reply(
+            &self.inventory_scheduler,
+            TARGETS,
+            async move { service.browse_targets(&instance).await },
+            |view, result, window, cx| view.apply_targets(result, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    fn apply_targets(
+        &mut self,
+        result: Result<Vec<(ContentDestination, SearchTarget)>, ContentError>,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let DiscoverContext::Instance(source) = &mut self.context else {
+            return;
+        };
+        match result {
+            Ok(targets) if !targets.is_empty() => {
+                source.targets = targets;
+                self.submit(window, cx);
+            }
+            Ok(_) => self.error = Some(tr(cx, "content-cart.target-unavailable").into()),
+            Err(error) => {
+                tracing::debug!(%error, "could not read catalog targets for Discover");
+                self.error = Some(tr(cx, "content-cart.target-unavailable").into());
+            }
+        }
+    }
+
+    pub(super) fn render_destinations(&self, cx: &Context<'_, Self>) -> Option<RadioGroup> {
+        let source = self.instance_search()?;
+        source.selected()?;
+        Some(
+            RadioGroup::horizontal("instance-content-kind")
+                .children(source.targets.iter().map(|(destination, _)| {
+                    super::kind_picker::kind_label(ProjectKind::for_destination(*destination), cx)
+                }))
+                .selected_index(Some(source.selected))
+                .on_change(cx.listener(Self::choose_destination)),
+        )
+    }
+
+    fn choose_destination(
+        &mut self,
+        index: &usize,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let DiscoverContext::Instance(source) = &mut self.context else {
+            return;
+        };
+        if *index == source.selected || *index >= source.targets.len() {
+            return;
+        }
+        source.selected = *index;
+        self.mode = Mode::Search;
+        self.clear_results(cx);
+        self.submit(window, cx);
     }
 
     fn load_instance_inventory(&self, window: &Window, cx: &mut Context<'_, Self>) {
@@ -139,7 +220,7 @@ impl Discover {
                 source.installed = list
                     .entries
                     .iter()
-                    .filter(|entry| entry.kind() == ResourceKind::Mod && entry.enabled)
+                    .filter(|entry| entry.enabled)
                     .flat_map(|entry| entry.identities().cloned())
                     .collect()
             }
@@ -149,7 +230,7 @@ impl Discover {
 
     pub(super) fn cart_summary(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
         let source = self.instance_search()?;
-        let count = self.cart.projects(&source.key).count();
+        let count = self.cart.projects(&source.cart_key()?).count();
         let name = interpolate(
             tr(cx, "content-cart.discover-instance"),
             &[("name", &source.name)],
@@ -182,7 +263,8 @@ impl Discover {
         cx: &Context<'_, Self>,
     ) -> Option<AnyElement> {
         let source = self.instance_search()?;
-        if !project.kinds.contains(&super::ProjectKind::Mod) {
+        let key = source.cart_key()?;
+        if !project.kinds.contains(&ProjectKind::for_destination(key.1)) {
             return None;
         }
         let project = self.project_reference(&project.id)?;
@@ -193,7 +275,7 @@ impl Discover {
                     .into_any_element(),
             );
         }
-        let pending = self.cart.contains(&source.key, &project);
+        let pending = self.cart.contains(&key, &project);
         let label = if pending {
             "content-cart.in-list"
         } else {
@@ -224,11 +306,10 @@ impl Discover {
     }
 
     fn toggle_pending(&mut self, project: ProjectRef, cx: &mut Context<'_, Self>) {
-        let Some(source) = self.instance_search() else {
+        let Some(key) = self.instance_search().and_then(InstanceSearch::cart_key) else {
             return;
         };
-        let key = source.key.clone();
-        self.cart.toggle(&key, project);
+        self.cart.toggle(key, project);
         cx.notify();
     }
 
@@ -236,16 +317,18 @@ impl Discover {
         let Some(source) = self.instance_search() else {
             return;
         };
-        let roots = self.cart.projects(&source.key).cloned().collect::<Vec<_>>();
+        let Some(key) = source.cart_key() else { return };
+        let roots = self.cart.projects(&key).cloned().collect::<Vec<_>>();
         if roots.is_empty() {
             return;
         }
         let request = ReviewRequest {
             service: source.service.clone(),
             instance: source.instance.clone(),
+            destination: key.1,
             roots: roots.clone(),
         };
-        let (entity, key) = (cx.weak_entity(), source.key.clone());
+        let entity = cx.weak_entity();
         review::open(
             request,
             &source.name,
@@ -258,7 +341,7 @@ impl Discover {
 
     fn finish_pending(
         entity: &WeakEntity<Self>,
-        key: &InstanceKey,
+        key: &CartKey,
         projects: &[ProjectRef],
         report: &ContentInstallReport,
         cx: &mut App,
@@ -272,14 +355,14 @@ impl Discover {
 
     fn settle_pending(
         &mut self,
-        key: &InstanceKey,
+        key: &CartKey,
         projects: &[ProjectRef],
         report: &ContentInstallReport,
         cx: &mut Context<'_, Self>,
     ) {
         self.cart.settled(key, projects);
         if let DiscoverContext::Instance(source) = &mut self.context
-            && &source.key == key
+            && source.key == key.0
         {
             let installed = projects
                 .iter()

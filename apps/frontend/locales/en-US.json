@@ -120,6 +120,7 @@
   "content-cart.review-failed": "Couldn’t review this installation. Try again.",
   "content-cart.review-title": "Install content in {name}",
   "content-cart.satisfied-group": "Already installed",
+  "content-cart.target-unavailable": "Could not determine compatible content for this instance.",
   "content-cart.stale": "The instance content changed. Review the plan again.",
   "content-cart.total": "Download size · {size}",
   "content-cart.unknown": "Unknown project",

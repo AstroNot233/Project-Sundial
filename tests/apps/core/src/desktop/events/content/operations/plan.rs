@@ -12,8 +12,16 @@ pub(in crate::desktop::events::content::operations) async fn fixture(
     instance: ContentInstance,
     roots: &[&str],
 ) -> ContentPlan {
-    let target = instance.target().unwrap().unwrap();
-    let basis = content_basis(instance.game_directory(), ContentDestination::Mods).unwrap();
+    fixture_for(instance, ContentDestination::Mods, roots).await
+}
+
+pub(in crate::desktop::events::content::operations) async fn fixture_for(
+    instance: ContentInstance,
+    destination: ContentDestination,
+    roots: &[&str],
+) -> ContentPlan {
+    let target = instance.target_for(destination).unwrap().unwrap();
+    let basis = content_basis(instance.game_directory(), destination).unwrap();
     let resolved = plan::plan(
         Some(&Catalog),
         &Catalog,
@@ -34,6 +42,7 @@ pub(in crate::desktop::events::content::operations) async fn fixture(
     .unwrap();
     ContentPlan(Arc::new(Plan {
         instance,
+        destination,
         target,
         resolved: resolved.into_parts(),
         projects: BTreeMap::new(),
@@ -46,7 +55,7 @@ impl ModrinthCatalog for Catalog {
     async fn project_versions(
         &self,
         project: &mr::ProjectKey,
-        _: &mr::VersionFilters,
+        filters: &mr::VersionFilters,
     ) -> Result<Vec<mr::Version>, mr::CatalogError> {
         let id = project.as_str();
         Ok(vec![mr::Version {
@@ -57,9 +66,13 @@ impl ModrinthCatalog for Catalog {
             version_type: mr::VersionType::Release,
             date_published: "2026-02-01T00:00:00Z".into(),
             game_versions: vec!["1.21.11".into()],
-            loaders: vec!["fabric".into()],
+            loaders: filters.loaders.clone(),
             files: vec![mr::VersionFile {
-                filename: format!("{id}.jar"),
+                filename: if filters.loaders == ["fabric"] {
+                    format!("{id}.jar")
+                } else {
+                    format!("{id}.zip")
+                },
                 url: "https://cdn.modrinth.com/mod.jar".into(),
                 size: 3,
                 primary: true,

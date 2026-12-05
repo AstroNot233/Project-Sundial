@@ -168,6 +168,7 @@ impl Instance {
                     location.registered_root()?.id(),
                     entry.content(&self.tree),
                     game,
+                    entry.game().uses_optifine(),
                     entry.settings().source().is_some(),
                 ))
             }
@@ -182,13 +183,6 @@ impl Instance {
                 .map(|game| GameDescriptor::profile(game, entry.profile.memory())),
             InstanceData::Minecraft(entry) => Some(GameDescriptor::minecraft(entry)),
         }
-    }
-
-    /// The catalog filter for the discovered game and loader.
-    pub fn search_target(&self) -> Option<crate::desktop::content_catalog::SearchTarget> {
-        let game = content_target(self.game()?)?;
-        axlauncher_instance_content::targets::target(&game)
-            .map(crate::desktop::content_catalog::SearchTarget::from_instance)
     }
 }
 

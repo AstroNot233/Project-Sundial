@@ -5,8 +5,7 @@ use std::{collections::BTreeSet, path::Path};
 
 use axlauncher_download_spi::{FileDownloader, PackOrigins};
 use axlauncher_state::profile::{
-    self, ContentAddition, ContentChangeError, ContentChangeSet, ContentDestination,
-    ContentFileError, ContentStage,
+    self, ContentAddition, ContentChangeError, ContentChangeSet, ContentFileError, ContentStage,
 };
 use axlauncher_storage::DataDir;
 
@@ -164,7 +163,7 @@ impl StagedInstall {
             .collect();
         files
             .apply(ContentChangeSet {
-                destination: ContentDestination::Mods,
+                destination: self.plan.destination(),
                 basis: self.plan.basis(),
                 additions: &additions,
                 enables: &enables,
@@ -204,7 +203,7 @@ impl StagedInstall {
 fn check_names(plan: &ContentPlan) -> Result<(), OperationError> {
     let mut names = BTreeSet::new();
     for item in plan.downloads() {
-        if !ContentDestination::Mods.accepts(&item.file_name)
+        if !plan.destination().accepts(&item.file_name)
             || !names.insert(item.file_name.to_lowercase())
         {
             return Err(OperationError::TargetExists);
@@ -214,7 +213,7 @@ fn check_names(plan: &ContentPlan) -> Result<(), OperationError> {
 }
 
 fn validate_target(instance: &ContentInstance, plan: &ContentPlan) -> Result<(), OperationError> {
-    if instance.target()?.as_ref() != Some(plan.target()) {
+    if instance.target_for(plan.destination())?.as_ref() != Some(plan.target()) {
         return Err(OperationError::Stale);
     }
     Ok(())

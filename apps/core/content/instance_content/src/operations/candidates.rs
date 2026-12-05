@@ -216,7 +216,7 @@ fn modrinth_version(
     let version = modrinth_file(version)?;
     let compatible = target.is_some_and(|target| {
         version.record.channel <= target.channel()
-            && targets::matches_mod_target(&version.record, target, false)
+            && targets::matches_target(&version.record, target, false)
     });
     Ok(Published {
         version,
@@ -281,6 +281,7 @@ fn curseforge_pages(
     }
     let loaders = match query.scope {
         CandidateScope::All => vec![None],
+        CandidateScope::Compatible if target.is_some_and(targets::is_pack) => vec![None],
         CandidateScope::Compatible => target
             .into_iter()
             .flat_map(targets::curseforge)
@@ -311,7 +312,7 @@ fn curseforge_version(
         .extend(loader.map(|loader| targets::loader_name(loader).to_owned()));
     let compatible = target.is_some_and(|target| {
         version.record.channel <= target.channel()
-            && targets::matches_mod_target(&version.record, target, loader.is_some())
+            && targets::matches_target(&version.record, target, loader.is_some())
     });
     Ok(Published {
         version,

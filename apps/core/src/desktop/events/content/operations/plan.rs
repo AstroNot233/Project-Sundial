@@ -21,9 +21,7 @@ use axlauncher_instance_content::{
 };
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use axlauncher_spi::modrinth::ProjectKey;
-use axlauncher_state::profile::{
-    ContentBasis, ContentDestination, ResourceKind, content_basis, scan_kind,
-};
+use axlauncher_state::profile::{ContentBasis, ContentDestination, content_basis, scan_kind};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
 use uuid::Uuid;
@@ -48,6 +46,7 @@ pub struct ContentPlan(Arc<Plan>);
 
 struct Plan {
     instance: ContentInstance,
+    destination: ContentDestination,
     target: Target,
     resolved: plan::PlanParts<ContentBasis>,
     projects: BTreeMap<ProjectRef, ContentPlanProject>,
@@ -59,6 +58,8 @@ mod tests;
 
 #[cfg(test)]
 pub(super) use tests::fixture as plan_fixture;
+#[cfg(test)]
+pub(super) use tests::fixture_for as plan_fixture_for;
 
 #[derive(Clone, Debug)]
 pub struct ContentPlanProject {
@@ -78,6 +79,9 @@ impl ContentPlanProject {
 impl ContentPlan {
     pub(super) fn instance(&self) -> &ContentInstance {
         &self.0.instance
+    }
+    pub(super) fn destination(&self) -> ContentDestination {
+        self.0.destination
     }
     pub(super) fn target(&self) -> &Target {
         &self.0.target
@@ -131,6 +135,7 @@ impl ContentPlan {
 #[derive(Clone)]
 struct Review {
     instance: ContentInstance,
+    destination: ContentDestination,
     roots: Vec<ProjectRef>,
     accepted: Vec<ProjectRef>,
 }
@@ -151,6 +156,7 @@ impl DesktopContent {
     pub fn plan(
         &self,
         instance: &ContentInstance,
+        destination: ContentDestination,
         roots: Vec<ProjectRef>,
         accepted: Vec<ProjectRef>,
     ) -> Reply<ContentPlan, ContentError> {
@@ -160,6 +166,7 @@ impl DesktopContent {
         let data = self.data.clone();
         let request = Review {
             instance: instance.clone(),
+            destination,
             roots,
             accepted,
         };
@@ -177,10 +184,12 @@ impl DesktopContent {
 async fn review(data: DataDir, request: Review) -> Result<ContentPlan, ContentError> {
     let target = request
         .instance
-        .target()?
-        .ok_or_else(|| ContentError::Plan("the instance has no supported mod loader".into()))?;
+        .target_for(request.destination)?
+        .ok_or_else(|| {
+            ContentError::Plan("the instance has no compatible content target".into())
+        })?;
     let directory = request.instance.game_directory();
-    let (basis, installed, equivalences) = inventory(&data, directory)?;
+    let (basis, installed, equivalences) = inventory(&data, directory, request.destination)?;
     let modrinth =
         DesktopModrinth::new(data).map_err(|error| ContentError::Catalog(error.to_string()));
     let client = match &modrinth {
@@ -211,6 +220,7 @@ async fn review(data: DataDir, request: Review) -> Result<ContentPlan, ContentEr
     let projects = project_details(client, &resolved).await;
     Ok(ContentPlan(Arc::new(Plan {
         instance: request.instance,
+        destination: request.destination,
         target,
         resolved,
         projects,
@@ -228,9 +238,10 @@ fn channel(target: &Target) -> ChannelPolicy {
 fn inventory(
     data: &DataDir,
     directory: &std::path::Path,
+    destination: ContentDestination,
 ) -> Result<(ContentBasis, InstalledSet, Vec<(ProjectRef, ProjectRef)>), ContentError> {
-    let basis = content_basis(directory, ContentDestination::Mods).map_err(plan_error)?;
-    let inventory = scan_kind(directory, ResourceKind::Mod)?
+    let basis = content_basis(directory, destination).map_err(plan_error)?;
+    let inventory = scan_kind(directory, destination.kind())?
         .into_iter()
         .filter_map(|file| Some((ContentPath::new(file.relative_path).ok()?, file.enabled?)))
         .map(|(path, enabled)| {
@@ -266,7 +277,7 @@ fn inventory(
             })
         })
         .collect();
-    if content_basis(directory, ContentDestination::Mods).map_err(plan_error)? != basis {
+    if content_basis(directory, destination).map_err(plan_error)? != basis {
         return Err(ContentError::Plan(
             "the content directory changed during review".into(),
         ));

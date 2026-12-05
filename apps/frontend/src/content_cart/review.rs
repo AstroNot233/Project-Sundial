@@ -4,8 +4,8 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use axlauncher_core::desktop::content::{
-    ContentInstallReport, ContentInstance, ContentOperation, ContentOutput, ContentPlan,
-    DesktopContent, OperationError, ProjectRef,
+    ContentDestination, ContentInstallReport, ContentInstance, ContentOperation, ContentOutput,
+    ContentPlan, DesktopContent, OperationError, ProjectRef,
 };
 use axlauncher_scheduler::{FrontendScheduler, UiKey};
 use axlauncher_ui::prelude::*;
@@ -27,6 +27,7 @@ type Installed = Rc<dyn Fn(&ContentInstallReport, &mut App)>;
 pub(crate) struct ReviewRequest {
     pub(crate) service: DesktopContent,
     pub(crate) instance: ContentInstance,
+    pub(crate) destination: ContentDestination,
     pub(crate) roots: Vec<ProjectRef>,
 }
 
@@ -89,6 +90,7 @@ impl Review {
         self.state = State::Loading;
         let reply = self.request.service.plan(
             &self.request.instance,
+            self.request.destination,
             self.request.roots.clone(),
             self.accepted.iter().cloned().collect(),
         );

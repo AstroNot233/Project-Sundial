@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 
 use crate::desktop::{bootstrap::content_client, events::DesktopLifecycle};
 
-use super::super::plan::plan_fixture;
+use super::super::plan::{plan_fixture, plan_fixture_for};
 use super::*;
 
 struct Fixture {
@@ -178,11 +178,60 @@ async fn the_desktop_query_and_install_share_the_reviewed_basis() {
     let fixture = Fixture::new();
     let client = content_client(&fixture.lifecycle.events()).bind(fixture.data.clone());
     let plan = client
-        .plan(&fixture.instance, Vec::new(), Vec::new())
+        .plan(
+            &fixture.instance,
+            profile::ContentDestination::Mods,
+            Vec::new(),
+            Vec::new(),
+        )
         .await
         .unwrap();
     assert!(plan.unresolved().is_empty());
     fs::create_dir(fixture.mods()).unwrap();
     let result = client.install(plan).unwrap().result().await;
     assert!(matches!(result, Err(OperationError::Stale)));
+}
+
+#[tokio::test]
+async fn resource_and_shader_plans_publish_only_into_their_reviewed_folders() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.mods()).unwrap();
+    fs::write(fixture.mods().join("iris-release.jar"), b"iris").unwrap();
+    for (destination, folder) in [
+        (
+            profile::ContentDestination::ResourcePacks,
+            ManagedFile::InstanceResourcePacks,
+        ),
+        (
+            profile::ContentDestination::ShaderPacks,
+            ManagedFile::InstanceShaderPacks,
+        ),
+    ] {
+        let plan = plan_fixture_for(fixture.instance.clone(), destination, &["pack"]).await;
+        let directory = fixture
+            .instance
+            .files(&fixture.data)
+            .unwrap()
+            .stage()
+            .unwrap();
+        download_all(&plan, directory.path(), [&Download, &Download])
+            .await
+            .unwrap();
+        let writer = fixture.writer();
+        let _hold = writer
+            .tasks
+            .admit_operation(fixture.instance.game_directory())
+            .unwrap();
+        let staged = StagedInstall {
+            plan,
+            directory: Some(directory),
+        };
+        let (report, _) = writer.commit_install(&fixture.instance, staged).unwrap();
+        assert_eq!(report.installed.len(), 1);
+        assert_eq!(
+            fs::read(folder.path(fixture.instance.directory()).join("pack.zip")).unwrap(),
+            b"abc"
+        );
+    }
+    assert!(!fixture.mods().join("pack.zip").exists());
 }

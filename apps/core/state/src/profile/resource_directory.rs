@@ -62,7 +62,7 @@ pub(super) fn file_error(error: io::Error) -> ContentFileError {
 }
 
 /// The instance directory where a content transaction publishes its archives.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContentDestination {
     Mods,

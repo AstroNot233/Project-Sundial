@@ -120,6 +120,7 @@
   "content-cart.review-failed": "无法审核此次安装，请重试。",
   "content-cart.review-title": "安装内容到「{name}」",
   "content-cart.satisfied-group": "已安装",
+  "content-cart.target-unavailable": "无法确定此实例兼容的内容。",
   "content-cart.stale": "实例内容已变更，请重新审核安装计划。",
   "content-cart.total": "下载大小 · {size}",
   "content-cart.unknown": "未知项目",

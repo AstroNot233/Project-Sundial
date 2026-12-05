@@ -208,7 +208,7 @@ impl Discover {
     }
 
     fn submit(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
-        if self.request.is_some() {
+        if self.request.is_some() || (self.instance_search().is_some() && self.target().is_none()) {
             return;
         }
         let input = self.input.read(cx).value();
@@ -234,10 +234,10 @@ impl Discover {
 
     fn start(&mut self, mut query: Query, window: &Window, cx: &mut Context<'_, Self>) {
         if let Query::Search { target, kind, .. } = &mut query
-            && let Some(instance_target) = self.target()
+            && let Some((destination, instance_target)) = self.target()
         {
-            *target = Some(instance_target);
-            *kind = Some(ProjectKind::Mod);
+            *target = Some(instance_target.clone());
+            *kind = Some(ProjectKind::for_destination(*destination));
         }
         self.error = None;
         let (sender, cancellation) = oneshot::channel();

@@ -110,7 +110,7 @@ pub(super) fn kind_names(kinds: &[ProjectKind], cx: &App) -> Option<String> {
     })
 }
 
-fn kind_label(kind: ProjectKind, cx: &App) -> &'static str {
+pub(super) fn kind_label(kind: ProjectKind, cx: &App) -> &'static str {
     let key = match kind {
         ProjectKind::Mod => "discover.kind.mod",
         ProjectKind::Modpack => "discover.kind.modpack",

@@ -109,7 +109,7 @@ impl RootView {
         cx: &Context<'_, Self>,
     ) -> Option<Button> {
         let instance = entry.content_instance()?;
-        let target = entry.search_target()?;
+        entry.game()?.base()?;
         let service = self
             .content_index
             .read(cx)
@@ -121,12 +121,8 @@ impl RootView {
                 .small()
                 .outline()
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    let source = InstanceSearch::new(
-                        instance.clone(),
-                        name.clone(),
-                        target.clone(),
-                        service.clone(),
-                    );
+                    let source =
+                        InstanceSearch::new(instance.clone(), name.clone(), service.clone());
                     view.discover_instance(source, window, cx);
                 })),
         )

@@ -4,11 +4,14 @@
 use std::{io, path::PathBuf};
 
 use axlauncher_content_index::{Cache, CacheRow, ContentIndex, ContentPath, Target};
-use axlauncher_state::profile::{self, ResourceKind};
+use axlauncher_state::profile::{self, ContentDestination, ResourceKind};
 use axlauncher_storage::DataDir;
+
+use crate::desktop::content_catalog::SearchTarget;
 
 use super::{
     ContentEntry, ContentError, ContentInstance, DesktopContent, RefreshTicket, UpdateState,
+    runtime,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +22,22 @@ pub struct ContentList {
 }
 
 impl DesktopContent {
+    /// The supported catalog filters for an instance, including installed shader loaders.
+    pub async fn browse_targets(
+        &self,
+        instance: &ContentInstance,
+    ) -> Result<Vec<(ContentDestination, SearchTarget)>, ContentError> {
+        if !instance.belongs_to(&self.data) {
+            return Err(ContentError::InstanceChanged);
+        }
+        let instance = instance.clone();
+        runtime()
+            .ok_or(ContentError::Runtime)?
+            .spawn_blocking(move || instance.browse_targets())
+            .await
+            .map_err(|_| ContentError::Runtime)?
+    }
+
     /// The current location of an indexed archive, validated without catalog access.
     pub fn entry_path(
         &self,

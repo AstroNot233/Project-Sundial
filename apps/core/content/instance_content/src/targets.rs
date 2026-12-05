@@ -2,13 +2,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_index::{Channel, Target, VersionRecord};
-use axlauncher_domain::content::Platform;
+use axlauncher_domain::{ResourceKind, content::Platform};
 use axlauncher_spi::curseforge::ModLoaderType;
 use axlauncher_spi::modrinth::{UpdateFilters, VersionType};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameTarget {
     pub minecraft: String,
     pub loader: Option<String>,
+}
+
+pub const IRIS: &str = "iris";
+pub const OPTIFINE: &str = "optifine";
+const RESOURCE_PACK_LOADER: &str = "minecraft";
+
+/// Catalog compatibility for a downloadable instance resource.
+pub fn for_kind(game: &GameTarget, kind: ResourceKind, shaders: &[&str]) -> Option<Target> {
+    let loaders = match kind {
+        ResourceKind::Mod => return target(game),
+        ResourceKind::ResourcePack => &[RESOURCE_PACK_LOADER],
+        ResourceKind::ShaderPack if !shaders.is_empty() => shaders,
+        _ => return None,
+    };
+    Some(Target::new(
+        loaders.iter().map(ToString::to_string).collect(),
+        game.minecraft.clone(),
+        Channel::Release,
+    ))
 }
 
 pub fn target(game: &GameTarget) -> Option<Target> {
@@ -84,7 +104,7 @@ pub fn loader_tags(tags: &[String]) -> Vec<String> {
 }
 
 /// A filtered CurseForge result can establish loader support without a loader tag.
-pub(crate) fn matches_mod_target(
+pub(crate) fn matches_target(
     record: &VersionRecord,
     target: &Target,
     curseforge_loader_filtered: bool,
@@ -102,16 +122,25 @@ pub(crate) fn matches_mod_target(
             .iter()
             .any(|loader| target.loaders().contains(loader)),
         Some(Platform::CurseForge) => {
-            curseforge_loader_filtered
+            is_pack(target)
+                || curseforge_loader_filtered
                 || target.loaders().iter().any(|loader| {
-                    record
-                        .game_versions
-                        .iter()
-                        .any(|tag| tag.eq_ignore_ascii_case(loader))
+                    record.loaders.contains(loader)
+                        || record
+                            .game_versions
+                            .iter()
+                            .any(|tag| tag.eq_ignore_ascii_case(loader))
                 })
         }
         None => false,
     }
+}
+
+pub(crate) fn is_pack(target: &Target) -> bool {
+    matches!(
+        target.loaders().first().map(String::as_str),
+        Some(RESOURCE_PACK_LOADER | IRIS | OPTIFINE)
+    )
 }
 
 #[cfg(test)]

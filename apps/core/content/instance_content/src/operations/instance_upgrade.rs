@@ -187,7 +187,7 @@ fn plan_mod(
         (true, _, _, None) if catalog_incomplete => Change::KeepUnverified,
         (true, _, _, None) => Change::Disable(Unidentified),
         (true, _, Some(target), Some(installed)) => {
-            if targets::matches_mod_target(&installed, target, false) {
+            if targets::matches_target(&installed, target, false) {
                 Change::Keep(Some(Box::new(installed)))
             } else if let Some(candidate) = versions
                 .candidate
