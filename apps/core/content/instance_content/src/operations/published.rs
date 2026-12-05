@@ -26,6 +26,18 @@ pub async fn published_versions(
     curseforge: &impl CurseForgeCatalog,
     versions: &BTreeSet<VersionRef>,
 ) -> BTreeMap<VersionRef, Result<PublishedVersion, String>> {
+    lookup_versions(modrinth, curseforge, versions)
+        .await
+        .into_iter()
+        .map(|(reference, result)| (reference, result.map_err(|error| error.to_string())))
+        .collect()
+}
+
+pub(crate) async fn lookup_versions(
+    modrinth: Option<&impl ModrinthCatalog>,
+    curseforge: &impl CurseForgeCatalog,
+    versions: &BTreeSet<VersionRef>,
+) -> VersionLookup {
     let (modern, forge) = tokio::join!(
         fetch_modrinth(modrinth, versions),
         fetch_curseforge(curseforge, versions)
@@ -33,12 +45,20 @@ pub async fn published_versions(
     modern.into_iter().chain(forge).collect()
 }
 
-type Published = BTreeMap<VersionRef, Result<PublishedVersion, String>>;
+pub(crate) type VersionLookup = BTreeMap<VersionRef, Result<PublishedVersion, VersionLookupError>>;
+
+#[derive(Clone, Debug, thiserror::Error)]
+pub(crate) enum VersionLookupError {
+    #[error("provider did not return the requested version")]
+    Unavailable,
+    #[error("{0}")]
+    Catalog(String),
+}
 
 async fn fetch_modrinth(
     catalog: Option<&impl ModrinthCatalog>,
     versions: &BTreeSet<VersionRef>,
-) -> Published {
+) -> VersionLookup {
     let mut results = missing(versions, Platform::Modrinth);
     let ids: Vec<_> = results
         .keys()
@@ -53,16 +73,22 @@ async fn fetch_modrinth(
     let files = match catalog.versions_by_id(&ids).await {
         Ok(files) => files,
         Err(error) => {
+            let error = if matches!(error, mr::CatalogError::NotFound) {
+                VersionLookupError::Unavailable
+            } else {
+                VersionLookupError::Catalog(error.to_string())
+            };
             results
                 .values_mut()
-                .for_each(|result| *result = Err(error.to_string()));
+                .for_each(|result| *result = Err(error.clone()));
             return results;
         }
     };
     for file in files {
         let reference = VersionRef::new(Platform::Modrinth, &file.id);
         if let Some(result) = results.get_mut(&reference) {
-            *result = modrinth_file(file).map_err(|error| error.to_string());
+            *result =
+                modrinth_file(file).map_err(|error| VersionLookupError::Catalog(error.to_string()));
         }
     }
     results
@@ -71,7 +97,7 @@ async fn fetch_modrinth(
 async fn fetch_curseforge(
     catalog: &impl CurseForgeCatalog,
     versions: &BTreeSet<VersionRef>,
-) -> Published {
+) -> VersionLookup {
     let mut results = missing(versions, Platform::CurseForge);
     let ids: Vec<_> = results
         .keys()
@@ -83,32 +109,33 @@ async fn fetch_curseforge(
     let files = match catalog.files(&ids).await {
         Ok(files) => files,
         Err(error) => {
+            let error = if matches!(error, cf::CatalogError::NotFound) {
+                VersionLookupError::Unavailable
+            } else {
+                VersionLookupError::Catalog(error.to_string())
+            };
             results
                 .values_mut()
-                .for_each(|result| *result = Err(error.to_string()));
+                .for_each(|result| *result = Err(error.clone()));
             return results;
         }
     };
     for file in files {
         let reference = VersionRef::new(Platform::CurseForge, file.id);
         if let Some(result) = results.get_mut(&reference) {
-            *result = curseforge_file(&file).map_err(|error| error.to_string());
+            *result = curseforge_file(&file)
+                .map_err(|error| VersionLookupError::Catalog(error.to_string()));
         }
     }
     results
 }
 
-fn missing(versions: &BTreeSet<VersionRef>, platform: Platform) -> Published {
+fn missing(versions: &BTreeSet<VersionRef>, platform: Platform) -> VersionLookup {
     versions
         .iter()
         .filter(|version| version.platform() == Some(platform))
         .cloned()
-        .map(|version| {
-            (
-                version,
-                Err("provider did not return the requested version".into()),
-            )
-        })
+        .map(|version| (version, Err(VersionLookupError::Unavailable)))
         .collect()
 }
 

@@ -834,6 +834,7 @@ dependencies = [
  "axlauncher_download_spi",
  "axlauncher_spi",
  "axlauncher_storage",
+ "futures",
  "hex",
  "serde_json",
  "tempfile",
