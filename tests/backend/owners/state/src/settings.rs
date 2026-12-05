@@ -203,7 +203,8 @@ fn heap_edits_preserve_old_v1_envelopes_and_non_memory_values() {
 fn an_unreadable_document_is_quarantined_and_defaults_apply() {
     let temp = TempRoot::new();
     seed(temp.path(), "{ not a document }");
-
+    let existing = temp.path().join("settings.json.invalid");
+    fs::write(&existing, "existing backup").unwrap();
     let loaded = load_settings(temp.path()).expect("load");
 
     assert_eq!(loaded.data, SettingsData::default());
@@ -214,6 +215,9 @@ fn an_unreadable_document_is_quarantined_and_defaults_apply() {
         fs::read_to_string(path).expect("kept bytes"),
         "{ not a document }"
     );
+    assert_eq!(path, &ManagedFile::SettingsQuarantine(0).path(temp.path()));
+    assert_eq!(path.parent(), Document::Settings.path(temp.path()).parent());
+    assert_eq!(fs::read_to_string(existing).unwrap(), "existing backup");
     assert!(Document::Settings.path(temp.path()).is_file());
 }
 
@@ -357,7 +361,7 @@ fn an_unrecognized_launcher_language_survives_unrelated_updates() {
 
 #[test]
 fn a_saved_download_limit_survives_renaming_and_other_settings_edits() {
-    for (legacy, current, expected) in [(12, None, 256), (0, None, 256), (12, Some(40), 40)] {
+    for (legacy, current, expected) in [(12, None, 12), (0, None, 256), (12, Some(40), 40)] {
         let temp = TempRoot::new();
         let mut old = serde_json::json!({
             "schema_version": 1,
@@ -381,10 +385,7 @@ fn a_saved_download_limit_survives_renaming_and_other_settings_edits() {
         })
         .unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(
-            saved["data"].get("max_concurrent_downloads"),
-            Some(&serde_json::json!(legacy))
-        );
+        assert!(saved["data"].get("max_concurrent_downloads").is_none());
         assert_eq!(
             load_settings(temp.path())
                 .unwrap()

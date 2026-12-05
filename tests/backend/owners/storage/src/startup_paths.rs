@@ -260,6 +260,48 @@ fn an_unmarked_custom_installation_does_not_initialize_an_unrelated_directory() 
     assert!(!current.join(AXOLOTL_DIRECTORY).exists());
 }
 
+#[test]
+fn a_prepared_portable_archive_reopens_after_writing_its_managed_documents() {
+    let temp = tempfile::tempdir().unwrap();
+    let current = temp.path().join("current");
+    let private = current.join(AXOLOTL_DIRECTORY);
+    fs::create_dir_all(private.join("profiles")).unwrap();
+    fs::create_dir_all(private.join("share")).unwrap();
+    let archive = Document::Archive.path(&current);
+    fs::write(&archive, br#"{"schema_version":1}"#).unwrap();
+    {
+        let _lock = Document::Archive.lock(&current).unwrap();
+        assert!(matches!(
+            portable_status(&current).unwrap(),
+            PortableStatus::Ready
+        ));
+    }
+    let global = temp.path().join("global");
+    fs::create_dir(&global).unwrap();
+    let first = select(
+        Ok((current.clone(), PortableStatus::Ready)),
+        None,
+        || Ok(global.clone()),
+        || Ok(false),
+        || false,
+        |_| false,
+    )
+    .unwrap();
+    let second = select(
+        Ok((current.clone(), portable_status(&current).unwrap())),
+        None,
+        || Ok(global),
+        || Ok(false),
+        || false,
+        |_| false,
+    )
+    .unwrap();
+
+    assert_eq!(first.run_mode(), RunMode::Portable);
+    assert_eq!(first.layers().archive(), current);
+    assert_eq!(second.layers().archive(), current);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_recognizes_a_user_local_installation() {

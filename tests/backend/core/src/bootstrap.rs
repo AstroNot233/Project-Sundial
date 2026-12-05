@@ -138,7 +138,13 @@ fn data_root_query_reads_the_selected_scope_and_rejects_files() {
     let scope = snapshot.scope();
     assert_eq!(snapshot.state_version(), None);
     let (state, settings, instances) = snapshot.into_parts();
-    assert_eq!(state.paths.unwrap().root(), selected);
+    let paths = state.paths.unwrap();
+    assert_eq!(paths.root(), selected);
+    let archive = axlauncher_state::archives::read(paths.archive_root())
+        .unwrap()
+        .unwrap();
+    let registry = std::fs::read_to_string(Document::Archives.path(paths.device_root())).unwrap();
+    assert!(registry.contains(&archive.archive_id));
     assert_eq!(instances.len(), 1);
     let commit = futures::executor::block_on(settings.submit(SettingsRequest::Environment {
         theme: Some(ThemeChoice::Light),

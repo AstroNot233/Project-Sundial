@@ -52,6 +52,10 @@ impl DataRoot {
         self.0.layers().archive()
     }
 
+    pub fn device_root(&self) -> &Path {
+        self.0.layers().device_user()
+    }
+
     pub fn profiles(&self) -> &Path {
         self.0.path(DataPath::Profiles)
     }

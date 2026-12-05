@@ -120,7 +120,18 @@ struct RawSettings {
 }
 
 fn read_settings_data(raw: &mut Map<String, Value>) -> serde_json::Result<SettingsData> {
+    migrate_download_connections(raw);
     serde_json::from_value(Value::Object(raw.clone()))
+}
+
+#[axlauncher_attributes::compat(
+    reason = "Read retired max_concurrent_downloads key from early schema 1 settings.json",
+    remove_when = "SETTINGS_SCHEMA_VERSION is bumped to 2"
+)]
+fn migrate_download_connections(raw: &mut Map<String, Value>) {
+    if let Some(previous) = raw.remove("max_concurrent_downloads") {
+        raw.entry("download_connections").or_insert(previous);
+    }
 }
 
 fn quarantine(path: PathBuf, root: &Path) -> Result<LoadedSettings, SettingsError> {
