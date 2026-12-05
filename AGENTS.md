@@ -64,7 +64,7 @@ distribution input. Converting installed foreign instances, launcher settings
 or custom launch components belongs in an independent tool. An unknown instance
 `schema_version` must yield `DiscoveryError::UnsupportedSchema`. The
 [path policy](tests/tests/external_formats.rs) and
-[profile tests](tests/apps/core/state/src/profile.rs) cover these boundaries.
+[profile tests](tests/backend/owners/state/src/profile.rs) cover these boundaries.
 For Minecraft's own manifests, [game format notes](docs/game-format-changes.md)
 explain which fields select each launch path.
 

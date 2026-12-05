@@ -16,7 +16,10 @@ use rules::{
     imports_directory_api_glob, reads_environment,
 };
 
-const STORAGE: [&str; 2] = ["apps/core/storage/src/", "apps/core/storage/layout/src/"];
+const STORAGE: [&str; 2] = [
+    "backend/owners/storage/src/",
+    "backend/owners/storage/layout/src/",
+];
 const MAX_LITERAL_RESOLUTION_DEPTH: usize = 16;
 
 #[test]
@@ -484,11 +487,11 @@ fn path_policy_leaves_external_inputs_and_non_path_strings_alone() {
     "#;
     assert!(inspect("apps/example/src/lib.rs", source).is_empty());
     let java = r#"fn java_bin(root: &Path) { root.join("bin"); }"#;
-    assert!(inspect("apps/core/minecraft/launch/src/platform.rs", java).is_empty());
+    assert!(inspect("backend/owners/launch/src/platform.rs", java).is_empty());
     assert_eq!(inspect("apps/example/src/lib.rs", java).len(), 1);
     assert_eq!(
         inspect(
-            "apps/core/minecraft/launch/src/platform.rs",
+            "backend/owners/launch/src/platform.rs",
             &java.replace("java_bin", "other")
         )
         .len(),

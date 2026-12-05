@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const WORKSPACE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-const SOURCE_ROOTS: [&str; 5] = ["apps", "frontend", "host", "shared", "tests"];
+const SOURCE_ROOTS: [&str; 5] = ["backend", "frontend", "host", "shared", "tests"];
 
 /// Opening verbs that restate a signature. All are lowercased for comparison.
 const MECHANICAL_OPENERS: [&str; 22] = [

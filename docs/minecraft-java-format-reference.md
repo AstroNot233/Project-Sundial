@@ -192,9 +192,9 @@ selected loader consumes.
 [pcl-assets]: https://github.com/PCL-Community/PCL-CE/blob/d530811c8e464d631e8d159e76c8f78d238812a9/PCL.Launcher.Core/Minecraft/GameAssets/GameAssets.cs#L115-L161
 [pcl-launch]: https://github.com/PCL-Community/PCL-CE/blob/d530811c8e464d631e8d159e76c8f78d238812a9/PCL.Launcher.Core/Launch/Core.cs#L436-L543
 [pcl-process]: https://github.com/PCL-Community/PCL-CE/blob/d530811c8e464d631e8d159e76c8f78d238812a9/PCL.Launcher.Core/Launch/Run.cs#L435-L457
-[game-format]: ../docs/game-format-changes.md
-[axolotl-assets]: ../apps/core/minecraft/install/src/assets.rs
-[axolotl-loader-check]: ../apps/core/minecraft/install/src/loader.rs
-[axolotl-natives]: ../apps/core/minecraft/launch/src/natives.rs
-[axolotl-java-paths]: ../apps/core/storage/src/java_paths.rs
-[axolotl-processor-paths]: ../apps/core/minecraft/install/src/processors/templates.rs
+[game-format]: game-format-changes.md
+[axolotl-assets]: ../backend/owners/install/src/assets.rs
+[axolotl-loader-check]: ../backend/owners/install/src/loader.rs
+[axolotl-natives]: ../backend/owners/launch/src/natives.rs
+[axolotl-java-paths]: ../backend/owners/storage/src/java_paths.rs
+[axolotl-processor-paths]: ../backend/owners/install/src/processors/templates.rs

@@ -44,7 +44,8 @@ pnpm dev
 current OS's release launcher. The script builds the host worker libraries
 for embedding, then Cargo builds the desktop shell and its dependencies in
 one invocation. The root `dev`, `test`, and `lint` scripts use
-[`scripts/turbo.ts`](scripts/turbo.ts) to limit Turbo to `apps/*` and the
+[`scripts/turbo.ts`](scripts/turbo.ts) to limit Turbo to the backend Core and
+content catalog packages, `frontend/*`, and the
 current OS's platform shell. To start a specific development shell, use a
 command such as `pnpm dev:windows`. To invoke Cargo
 directly for a desktop package, run it through `node scripts/desktop.ts exec`
@@ -207,8 +208,11 @@ tweakers, or refers to an external artifact requires additional translation.
 
 | Path | Responsibility |
 |---|---|
-| `apps/core/domain` and `apps/core/spi` | Shared domain values and launcher, network, and download provider contracts |
-| `apps/core` | System crates for installation, launch, persistence, networking, and other launcher services. The root crate re-exports these systems. |
+| `backend/contracts` | Shared domain values and launcher, network, and download provider contracts |
+| `backend/core` | Typed desktop facades, command coordination, and the Host bootstrap port |
+| `backend/event` | In-process event envelopes and dispatch primitives |
+| `backend/owners` | Crates that own installation, launch, persistence, networking, and other launcher resources |
+| `backend/workers` | Worker process host and the six embedded worker libraries |
 | `frontend/ui` | Palette, theme installation, and the GPUI Kit components used by the launcher |
 | `frontend/content-render` | Native Markdown and HTML rendering |
 | `frontend/app` | Application state, layouts, windows, and provider selection |
@@ -217,8 +221,8 @@ tweakers, or refers to an external artifact requires additional translation.
 | `tests` | Repository policy and cross-crate contract tests |
 
 Core callers use SPI ports such as `Network`, `Storage`, and `Launcher`.
-The system crates implement those ports and the frontend selects providers at
-startup. Asynchronous ports use return-position `impl Trait` to avoid boxing
+The resource owners implement those ports and Core wires the providers.
+Asynchronous ports use return-position `impl Trait` to avoid boxing
 every call. The [SPI contract tests](tests/tests/spi_contract.rs) exercise
 callers with interchangeable providers. See the
 [crate ownership guide](.agents/docs/crates.md) for the full crate inventory,

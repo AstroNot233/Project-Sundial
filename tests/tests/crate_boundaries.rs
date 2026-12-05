@@ -74,23 +74,17 @@ fn provider_contract(package: &str) -> bool {
     )
 }
 
-fn core_system(package: &str, directory: &Path) -> bool {
-    package == "axlauncher_worker"
-        || package == "axlauncher_content_catalog"
-        || provider_contract(package)
-        || directory.parent() == Some(Path::new("apps/core"))
-        || (matches!(
-            package,
-            "axlauncher_install"
-                | "axlauncher_launch"
-                | "axlauncher_loader"
-                | "axlauncher_mc_version"
-                | "axlauncher_minecraft_instances"
-        ) && directory.parent() == Some(Path::new("apps/core/minecraft")))
-        || (matches!(
-            package,
-            "axlauncher_content_index" | "axlauncher_instance_content" | "axlauncher_mod_metadata"
-        ) && directory.parent() == Some(Path::new("apps/core/content")))
+fn core_system(directory: &Path) -> bool {
+    directory == Path::new("backend/workers/host")
+        || directory.parent().is_some_and(|parent| {
+            [
+                "backend/contracts",
+                "backend/owners",
+                "backend/owners/content",
+            ]
+            .iter()
+            .any(|root| parent == Path::new(root))
+        })
 }
 
 fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
@@ -150,9 +144,7 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_storage" => {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }
-        "axlauncher_core" => {
-            dependency == "axlauncher_modpack" || core_system(dependency, target_dir)
-        }
+        "axlauncher_core" => core_system(target_dir),
         "axlauncher_content_render" => dependency == "axlauncher_ui",
         "axlauncher_frontend" => matches!(
             dependency,

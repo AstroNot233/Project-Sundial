@@ -7,14 +7,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SETTINGS_FINALIZE: &str = include_str!("../../apps/core/src/desktop/settings/finalize.rs");
-const SETTINGS_COMMAND: &str = include_str!("../../apps/core/src/desktop/settings/command.rs");
-const SETTINGS_FACADE: &str = include_str!("../../apps/core/src/desktop/settings/facade.rs");
+const SETTINGS_FINALIZE: &str = include_str!("../../backend/core/src/desktop/settings/finalize.rs");
+const SETTINGS_COMMAND: &str = include_str!("../../backend/core/src/desktop/settings/command.rs");
+const SETTINGS_FACADE: &str = include_str!("../../backend/core/src/desktop/settings/facade.rs");
 const ENVIRONMENT: &str = include_str!("../../frontend/app/src/panel/environment.rs");
 const LANGUAGE: &str = include_str!("../../frontend/app/src/panel/environment/language.rs");
 const SOURCES: &str = include_str!("../../frontend/app/src/panel/service_sources.rs");
 const GLOBAL_HEAP: &str = include_str!("../../frontend/app/src/panel/java/memory.rs");
-const INSTANCE_SETTINGS: &str = include_str!("../../apps/core/src/desktop/instance_settings.rs");
+const INSTANCE_SETTINGS: &str = include_str!("../../backend/core/src/desktop/instance_settings.rs");
 const SETTINGS_COMMANDS: &str =
     include_str!("../../frontend/app/src/panel/environment/settings_commands.rs");
 const SETTINGS_COMMANDS_STATE: &str =
@@ -119,7 +119,7 @@ fn settings_frontend_submits_and_never_blocks() {
 
 #[test]
 fn desktop_payloads_use_the_state_version_envelope() {
-    let desktop = repository_root().join("apps/core/src/desktop");
+    let desktop = repository_root().join("backend/core/src/desktop");
     for_each_rust_file(&desktop, &mut |path, source| {
         for payload in source.split("impl EventPayload for ").skip(1) {
             let schema = payload
@@ -184,13 +184,13 @@ fn modpack_queries_and_installs_enter_through_the_facade() {
             assert!(!source.contains(banned), "{path:?} uses {banned}");
         }
     });
-    let facade = include_str!("../../apps/core/src/desktop/modpacks/facade.rs");
+    let facade = include_str!("../../backend/core/src/desktop/modpacks/facade.rs");
     assert!(facade.contains(".query(") && facade.contains(".submit_cancellable("));
     let java = include_str!("../../frontend/app/src/panel/java/install_events.rs");
     assert!(java.contains("ModpackInstallTerminal") && java.contains("self.refresh(cx)"));
     for owner in ["command.rs", "install.rs", "acquisition.rs"] {
         let source =
-            fs::read_to_string(root.join("apps/core/src/desktop/modpacks").join(owner)).unwrap();
+            fs::read_to_string(root.join("backend/core/src/desktop/modpacks").join(owner)).unwrap();
         assert!(!source.contains("DesktopEvents") && !source.contains("publish_reserved"));
     }
 }
