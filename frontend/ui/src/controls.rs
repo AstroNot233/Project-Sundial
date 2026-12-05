@@ -12,8 +12,8 @@ use gpui_kit::{
 
 use crate::{
     ActiveTheme, App, Button, ButtonVariants, Disableable, ElementId, Entity, Icon, IconName,
-    Input, InputState, Palette, Pixels, Select, SelectDelegate, SelectItem, SelectState,
-    SharedString, Sizable, Size, Styled, Tab, TabBar, px, rgb, rgba, tokens,
+    Input, InputState, Palette, ParentElement, Pixels, Select, SelectDelegate, SelectItem,
+    SelectState, SharedString, Sizable, Size, Styled, Tab, TabBar, px, rgb, rgba, tokens,
 };
 
 /// Builds the filled action button for the primary action in a decision area.
@@ -336,6 +336,37 @@ pub fn segmented_control(id: impl Into<ElementId>, cx: &App) -> TabBar {
         .rounded(tokens::GLASS_RADIUS)
         .bg(colors.recessed())
         .shadow(colors.recessed_elevation())
+}
+
+/// Builds the icon and current caption for a segmented choice.
+pub fn segmented_tab(
+    icon: impl Into<Icon>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    cx: &App,
+) -> Tab {
+    let label = label.into();
+    let tab = Tab::new().aria_label(label.clone());
+    let icon = icon.into().size(tokens::SEGMENT_ICON_SIZE);
+    tab.child(
+        crate::h_flex()
+            .flex_row_dir(cx)
+            .items_center()
+            .gap(tokens::COMPACT_INLINE_GAP)
+            .child(icon)
+            .when(selected, |row| {
+                row.child(
+                    crate::div()
+                        .relative()
+                        // Center the visible glyphs against the icon at desktop density.
+                        .bottom(tokens::SEGMENT_LABEL_LIFT)
+                        .text_size(tokens::SELECT_TEXT)
+                        .line_height(tokens::SELECT_LINE)
+                        .font_weight(tokens::SELECT_WEIGHT)
+                        .child(label),
+                )
+            }),
+    )
 }
 
 /// Builds a compact sort or filter action with a leading icon.

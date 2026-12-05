@@ -22,7 +22,7 @@ pub use controls::{
     active_select, add_button, compact_secondary_button, compact_select, filled_icon_button,
     filter_button, folder_tab, folder_tabs, glass_button, launch_button, outlined_button,
     play_button, prepend_icon_button, primary_button, search_input, secondary_button,
-    segmented_control, square_icon_button, text_input, tonal_button,
+    segmented_control, segmented_tab, square_icon_button, text_input, tonal_button,
 };
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_tile, tag};
 pub use palette::Palette;

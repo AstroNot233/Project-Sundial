@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use gpui_kit::{
+    base::LogicalStyledExt,
     component::{Selectable, button::ButtonCustomVariant},
     prelude::FluentBuilder,
 };
 
 use crate::{
     ActiveTheme, App, Button, ButtonVariants, Div, ElementId, Hsla, Icon, InteractiveElement,
-    Label, Palette, ParentElement, SharedString, Stateful, Styled, h_flex, rgb, rgba, tokens,
+    Label, Palette, ParentElement, SharedString, Stateful, Styled, div, h_flex, rgb, rgba, tokens,
     tonal_button, v_flex,
 };
 
@@ -45,6 +46,11 @@ pub fn tag(
         TagKind::Snapshot => (rgba(colors.amber_fill).into(), rgb(colors.amber).into()),
         TagKind::AprilFools => (rgba(colors.teal_fill).into(), rgb(colors.teal).into()),
     };
+    let weight = match kind {
+        TagKind::Snapshot | TagKind::AprilFools => tokens::SELECT_WEIGHT,
+        _ => tokens::INPUT_WEIGHT,
+    };
+    let source = matches!(kind, TagKind::Source);
     h_flex()
         .id(id)
         .items_center()
@@ -54,11 +60,26 @@ pub fn tag(
         .px(tokens::TAG_INSET)
         .rounded(tokens::TAG_RADIUS)
         .bg(fill)
+        .when(source, |tag| {
+            tag.min_w(tokens::TAG_SOURCE_WIDTH)
+                .pb(tokens::TAG_SOURCE_BOTTOM_INSET)
+        })
+        .when(matches!(kind, TagKind::Primary | TagKind::Neutral), |tag| {
+            tag.shadow(colors.tag_elevation())
+        })
         .child(
             Label::new(label)
                 .text_size(tokens::TAG_TEXT)
+                .line_height(if source {
+                    tokens::CHIP_COUNT_LINE
+                } else {
+                    tokens::TAG_HEIGHT
+                })
                 .text_color(text)
-                .font_weight(tokens::INPUT_WEIGHT),
+                .font_weight(weight)
+                .when(matches!(kind, TagKind::Count), |label| {
+                    label.font_family(tokens::TAG_COUNT_FONT_FAMILY)
+                }),
         )
 }
 
@@ -73,15 +94,26 @@ pub fn category_chip(
 ) -> Button {
     let colors = Palette::current(cx).colors();
     let label = label.into();
-    let (button, count_color) = if selected {
-        (tonal_button(id, false, cx), rgb(colors.accent_text).into())
+    let (button, label_color, count_color, weight) = if selected {
+        let accent = rgb(colors.accent_text).into();
+        (
+            tonal_button(id, false, cx),
+            accent,
+            accent,
+            tokens::SELECT_WEIGHT,
+        )
     } else {
         let count_color = if warning {
             rgb(colors.amber).into()
         } else {
             cx.theme().muted_foreground
         };
-        (crate::secondary_button(id, false, cx), count_color)
+        (
+            crate::secondary_button(id, false, cx),
+            rgb(colors.icon_button_foreground).into(),
+            count_color,
+            tokens::INPUT_WEIGHT,
+        )
     };
     button
         .h(tokens::SELECT_HEIGHT)
@@ -89,12 +121,31 @@ pub fn category_chip(
         .selected(selected)
         .toggled(selected)
         .accessibility_label(crate::SharedString::from(format!("{label}, {count}")))
-        .label(label)
         .child(
-            Label::new(count.to_string())
-                .text_size(tokens::TAG_TEXT)
-                .text_color(count_color)
-                .font_weight(tokens::SELECT_WEIGHT),
+            h_flex()
+                .flex_row_dir(cx)
+                .items_center()
+                .min_w_0()
+                .gap(tokens::COMPACT_INLINE_GAP)
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .text_size(tokens::SELECT_TEXT)
+                        .line_height(tokens::SELECT_LINE)
+                        .font_weight(weight)
+                        .text_color(label_color)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(tokens::TAG_TEXT)
+                        .line_height(tokens::CHIP_COUNT_LINE)
+                        .font_weight(tokens::SELECT_WEIGHT)
+                        .text_color(count_color)
+                        .child(count.to_string()),
+                ),
         )
 }
 

@@ -20,6 +20,9 @@ pub(super) const GLASS_HEIGHT: Pixels = px(38.);
 pub(super) const GLASS_RADIUS: Pixels = px(11.);
 pub(super) const SELECT_HEIGHT: Pixels = px(32.);
 pub(super) const SEGMENT_PADDING: Pixels = px(3.);
+pub(super) const SEGMENT_ICON_SIZE: Pixels = px(15.);
+pub(super) const COMPACT_INLINE_GAP: Pixels = px(6.);
+pub(super) const SEGMENT_LABEL_LIFT: Pixels = px(1.);
 pub(super) const SWITCH_WIDTH: Pixels = px(34.);
 pub(super) const SWITCH_HEIGHT: Pixels = px(20.);
 pub(super) const SWITCH_THUMB: Pixels = px(16.);
@@ -30,6 +33,10 @@ pub(super) const TAG_RADIUS: Pixels = px(6.);
 pub(super) const TAG_HEIGHT: Pixels = px(20.);
 pub(super) const TAG_TEXT: Pixels = px(11.);
 pub(super) const TAG_INSET: Pixels = px(7.);
+pub(super) const TAG_SOURCE_WIDTH: Pixels = px(66.);
+pub(super) const TAG_SOURCE_BOTTOM_INSET: Pixels = px(2.);
+pub(super) const CHIP_COUNT_LINE: Pixels = px(16.);
+pub(super) const TAG_COUNT_FONT_FAMILY: &str = "JetBrains Mono";
 pub(super) const NAV_SIZE: Pixels = px(56.);
 pub(super) const NAV_RADIUS: Pixels = px(12.);
 pub(super) const TAB_HEIGHT: Pixels = px(38.);
@@ -80,6 +87,7 @@ pub(super) struct Colors {
     primary_shadow: u32,
     secondary_highlight: u32,
     secondary_shadow: Option<u32>,
+    tag_highlight: u32,
     input_shadow: u32,
     glass_highlight: u32,
     glass_shadow: u32,
@@ -117,6 +125,7 @@ pub(super) const DARK: Colors = Colors {
     primary_shadow: 0x00000059,
     secondary_highlight: 0xFFFFFF0F,
     secondary_shadow: None,
+    tag_highlight: 0xFFFFFF12,
     input_shadow: 0x00000047,
     glass_highlight: 0xFFFFFF12,
     glass_shadow: 0x00000059,
@@ -154,6 +163,7 @@ pub(super) const LIGHT: Colors = Colors {
     primary_shadow: 0x96285A40,
     secondary_highlight: 0xFFFFFFB3,
     secondary_shadow: Some(0x00000017),
+    tag_highlight: 0xFFFFFFD9,
     input_shadow: 0x00000014,
     glass_highlight: 0xFFFFFFE6,
     glass_shadow: 0x1E233224,
@@ -190,6 +200,10 @@ impl Colors {
 
     pub(super) fn recessed_elevation(&self) -> Vec<BoxShadow> {
         vec![shadow(self.input_shadow, px(2.), true)]
+    }
+
+    pub(super) fn tag_elevation(&self) -> Vec<BoxShadow> {
+        vec![shadow(self.tag_highlight, px(0.), true)]
     }
 
     pub(super) fn glass_elevation(&self) -> Vec<BoxShadow> {
