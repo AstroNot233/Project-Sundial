@@ -4,30 +4,30 @@ use std::path::Path;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Safety, Signature};
 
-const NATIVE: &str = "apps/core/lib/src/native.rs";
+const NATIVE: &str = "backend/workers/host/src/native.rs";
 const EXPORTS: &[(&str, &str)] = &[
     (
-        "apps/core/lib/accounts/src/worker.rs",
+        "backend/workers/accounts/src/worker.rs",
         "axlauncher_accounts_v1",
     ),
     (
-        "apps/core/lib/download_engine/src/worker.rs",
+        "backend/workers/download/src/worker.rs",
         "axlauncher_downloads_v1",
     ),
     (
-        "apps/core/lib/java_discovery/src/worker.rs",
+        "backend/workers/java_discovery/src/worker.rs",
         "axlauncher_java_discovery_v1",
     ),
     (
-        "apps/core/lib/instance_settings/src/worker.rs",
+        "backend/workers/instance_settings/src/worker.rs",
         "axlauncher_instance_settings_v1",
     ),
     (
-        "apps/core/lib/installation/src/worker.rs",
+        "backend/workers/installation/src/worker.rs",
         "axlauncher_install_v1",
     ),
     (
-        "apps/core/lib/modrinth/src/worker.rs",
+        "backend/workers/modrinth/src/worker.rs",
         "axlauncher_modrinth_v1",
     ),
 ];
@@ -35,7 +35,15 @@ const EXPORTS: &[(&str, &str)] = &[
 #[test]
 fn unsafe_is_local_to_the_embedded_library_boundary() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for directory in ["apps", "platforms", "shared", "tools"] {
+    for directory in [
+        "backend",
+        "frontend",
+        "host/linux",
+        "host/macos",
+        "host/windows",
+        "shared",
+        "tools",
+    ] {
         scan(root, &root.join(directory));
     }
 }
@@ -99,10 +107,10 @@ impl Boundary<'_> {
         matches!(
             (self.file, self.function.as_deref()),
             (
-                "apps/core/lib/src/process/unix.rs",
+                "backend/workers/host/src/process/unix.rs",
                 Some("leader_exited" | "terminate_group" | "group_empty")
             ) | (
-                "apps/core/lib/src/process/windows.rs",
+                "backend/workers/host/src/process/windows.rs",
                 Some("new" | "attach" | "terminate" | "empty")
             )
         )

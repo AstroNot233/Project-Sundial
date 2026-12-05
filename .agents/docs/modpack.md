@@ -301,7 +301,7 @@ only when it is still usable. Keep user-created files outside the managed
 set and define how to handle edits to tracked files before removing them.
 The current download engine verifies SHA-1, while packwiz commonly uses
 SHA-256 for its index and metadata and can use other algorithms for payloads.
-[Crate ownership](crates.md) · [Download engine](../../apps/core/lib/download_engine/src/lib.rs)
+[Crate ownership](crates.md) · [Download engine](../../backend/workers/download/src/lib.rs)
 
 ## Implications for Axolotl
 
@@ -320,16 +320,16 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
   Root-level `datapacks/` is a storage location.
   Vanilla Minecraft loads data packs from a world or through the new-world
   Data Packs screen. [CurseForge data pack guide][cf-datapacks]
-  [Plugin entry point](../../apps/plugins/modpack/src/lib.rs)
+  [Plugin entry point](../../backend/owners/modpack/src/lib.rs)
 - `core::desktop::modpacks` stages pack files and prepares the game concurrently
   for both destinations. A registered Minecraft root holds its install lock
   during game preparation and again during publication. Manual file selection
   runs with the lock released. The service verifies file digests and publishes
-  once the staged game and pack are ready. Import and Download debug
-  display the same task progress. Download debug samples the engine's global
-  transfer statistics while an import is running.
-  [Desktop modpack service](../../apps/core/src/desktop/modpacks/service.rs) ·
-  [Download debug](../../apps/frontend/src/panel/download_debug.rs)
+  once the staged game and pack are ready. The import and the Downloads page
+  display progress from the same task. With `dev-tools` enabled, Download
+  Debug samples global transfer statistics while a diagnostic probe runs.
+  [Desktop modpack service](../../backend/core/src/desktop/modpacks/service.rs) ·
+  [Download Debug](../../frontend/app/src/dev_tools/download_debug.rs)
 - Keep Modrinth, CurseForge, and MultiMC exports as distribution inputs to a
   new instance. MultiMC exports contribute bundled files and game requirements
   to the same plan. Converting installed foreign launcher data belongs in an
@@ -347,7 +347,7 @@ SHA-256 for its index and metadata and can use other algorithms for payloads.
   `.mrpack` integrity checks need a way to validate SHA-512 before publishing
   the profile. Use the Modrinth `fileSize` as a scheduling hint and validate
   the downloaded bytes against both manifest digests before publication.
-  [Crate ownership](crates.md) · [Download engine](../../apps/core/lib/download_engine/src/lib.rs)
+  [Crate ownership](crates.md) · [Download engine](../../backend/workers/download/src/lib.rs)
 - Plan selected files before writing. Validate archive entry paths, manifest
   paths, and API-derived file names against the destination root. Account for
   absolute paths, traversal, links, Windows path rules, case collisions, and

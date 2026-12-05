@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Filesystem and cache primitives: paths, atomic writes, locks, and the content-addressed store."
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+axlauncher_spi = { workspace = true }
+axlauncher_storage_layout = { workspace = true }
+cap-fs-ext = { workspace = true }
+cap-std = { workspace = true }
+dirs = { workspace = true }
+dunce = { workspace = true }
+hex = { workspace = true }
+keyring = { workspace = true }
+open = { workspace = true }
+sha2 = { workspace = true }
+sysinfo = { workspace = true, features = ["system"] }
+tempfile = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+trash = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = { workspace = true }
+objc2-foundation = { workspace = true, features = ["FoundationErrors", "NSArray", "NSError", "NSFileManager", "NSString", "NSURL", "std"] }
+
+[target."cfg(windows)".dependencies]
+atomicwrites = { workspace = true }
+axlauncher_attributes = { workspace = true }
+sysinfo = { workspace = true, features = ["disk"] }
+windows-registry = { workspace = true }
+windows-sys = { workspace = true, features = ["Win32_UI_Shell"] }
+
+[lints]
+workspace = true

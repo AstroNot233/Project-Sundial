@@ -7,18 +7,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SETTINGS_FINALIZE: &str = include_str!("../../apps/core/src/desktop/settings/finalize.rs");
-const SETTINGS_COMMAND: &str = include_str!("../../apps/core/src/desktop/settings/command.rs");
-const SETTINGS_FACADE: &str = include_str!("../../apps/core/src/desktop/settings/facade.rs");
-const ENVIRONMENT: &str = include_str!("../../apps/frontend/src/panel/environment/mod.rs");
-const LANGUAGE: &str = include_str!("../../apps/frontend/src/panel/environment/language.rs");
-const SOURCES: &str = include_str!("../../apps/frontend/src/panel/service_sources.rs");
-const GLOBAL_HEAP: &str = include_str!("../../apps/frontend/src/panel/java/memory.rs");
-const INSTANCE_SETTINGS: &str = include_str!("../../apps/core/src/desktop/instance_settings.rs");
+const SETTINGS_FINALIZE: &str = include_str!("../../backend/core/src/desktop/settings/finalize.rs");
+const SETTINGS_COMMAND: &str = include_str!("../../backend/core/src/desktop/settings/command.rs");
+const SETTINGS_FACADE: &str = include_str!("../../backend/core/src/desktop/settings/facade.rs");
+const ENVIRONMENT: &str = include_str!("../../frontend/app/src/panel/environment.rs");
+const LANGUAGE: &str = include_str!("../../frontend/app/src/panel/environment/language.rs");
+const SOURCES: &str = include_str!("../../frontend/app/src/panel/service_sources.rs");
+const GLOBAL_HEAP: &str = include_str!("../../frontend/app/src/panel/java/memory.rs");
+const INSTANCE_SETTINGS: &str = include_str!("../../backend/core/src/desktop/instance_settings.rs");
 const SETTINGS_COMMANDS: &str =
-    include_str!("../../apps/frontend/src/panel/environment/settings_commands.rs");
+    include_str!("../../frontend/app/src/panel/environment/settings_commands.rs");
 const SETTINGS_COMMANDS_STATE: &str =
-    include_str!("../../apps/frontend/src/panel/environment/settings_commands/state.rs");
+    include_str!("../../frontend/app/src/panel/environment/settings_commands/state.rs");
 const SCHEDULER_LIB: &str = include_str!("../../shared/scheduler/src/lib.rs");
 
 #[test]
@@ -119,7 +119,7 @@ fn settings_frontend_submits_and_never_blocks() {
 
 #[test]
 fn desktop_payloads_use_the_state_version_envelope() {
-    let desktop = repository_root().join("apps/core/src/desktop");
+    let desktop = repository_root().join("backend/core/src/desktop");
     for_each_rust_file(&desktop, &mut |path, source| {
         for payload in source.split("impl EventPayload for ").skip(1) {
             let schema = payload
@@ -143,7 +143,7 @@ fn desktop_payloads_use_the_state_version_envelope() {
 
 #[test]
 fn the_frontend_cannot_name_the_backend_scheduler() {
-    let frontend = repository_root().join("apps/frontend/src");
+    let frontend = repository_root().join("frontend/app/src");
     for_each_rust_file(&frontend, &mut |path, source| {
         assert!(
             !source.contains("axlauncher_scheduler_backend"),
@@ -163,7 +163,7 @@ fn the_frontend_cannot_name_the_backend_scheduler() {
 #[test]
 fn modpack_queries_and_installs_enter_through_the_facade() {
     let root = repository_root();
-    let frontend = root.join("apps/frontend/src");
+    let frontend = root.join("frontend/app/src");
     for_each_rust_file(&frontend, &mut |path, source| {
         for banned in [
             "DesktopModpacks",
@@ -184,13 +184,13 @@ fn modpack_queries_and_installs_enter_through_the_facade() {
             assert!(!source.contains(banned), "{path:?} uses {banned}");
         }
     });
-    let facade = include_str!("../../apps/core/src/desktop/modpacks/facade.rs");
+    let facade = include_str!("../../backend/core/src/desktop/modpacks/facade.rs");
     assert!(facade.contains(".query(") && facade.contains(".submit_cancellable("));
-    let java = include_str!("../../apps/frontend/src/panel/java/install_events.rs");
+    let java = include_str!("../../frontend/app/src/panel/java/install_events.rs");
     assert!(java.contains("ModpackInstallTerminal") && java.contains("self.refresh(cx)"));
     for owner in ["command.rs", "install.rs", "acquisition.rs"] {
         let source =
-            fs::read_to_string(root.join("apps/core/src/desktop/modpacks").join(owner)).unwrap();
+            fs::read_to_string(root.join("backend/core/src/desktop/modpacks").join(owner)).unwrap();
         assert!(!source.contains("DesktopEvents") && !source.contains("publish_reserved"));
     }
 }
@@ -198,7 +198,7 @@ fn modpack_queries_and_installs_enter_through_the_facade() {
 #[test]
 fn content_mutations_enter_through_the_injected_facade() {
     let root = repository_root();
-    for_each_rust_file(&root.join("apps/frontend/src"), &mut |path, source| {
+    for_each_rust_file(&root.join("frontend/app/src"), &mut |path, source| {
         for bypass in [
             "DesktopContent::new",
             "ContentClient::new",
@@ -207,11 +207,12 @@ fn content_mutations_enter_through_the_injected_facade() {
             assert!(!source.contains(bypass), "{path:?} uses {bypass}");
         }
     });
-    let client = include_str!("../../apps/core/src/desktop/events/content/operations/client.rs");
+    let client = include_str!("../../backend/core/src/desktop/events/content/operations/client.rs");
     assert!(client.contains(".command_pipeline("));
-    let facade = include_str!("../../apps/core/src/desktop/events/content/operations/submit.rs");
+    let facade = include_str!("../../backend/core/src/desktop/events/content/operations/submit.rs");
     assert!(facade.contains(".try_submit_cancellable("));
-    let handler = include_str!("../../apps/core/src/desktop/events/content/operations/command.rs");
+    let handler =
+        include_str!("../../backend/core/src/desktop/events/content/operations/command.rs");
     for bypass in ["DesktopEvents", "publish_reserved", "hold_mutation"] {
         assert!(!handler.contains(bypass));
     }
@@ -219,7 +220,7 @@ fn content_mutations_enter_through_the_injected_facade() {
 
 #[test]
 fn desktop_writes_enter_through_the_observing_core_services() {
-    let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
+    let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontend/app/src");
     verify_desktop_event_paths(&frontend, &frontend);
 }
 
@@ -236,15 +237,11 @@ fn verify_desktop_event_paths(root: &Path, directory: &Path) {
 }
 
 fn verify_desktop_source(root: &Path, path: &Path) {
-    const DIRECT_PATHS: [&str; 28] = [
-        "profile::create",
-        "StagedProfile",
+    const DIRECT_PATHS: &[&str] = &[
         "delete_folder",
         "set_memory_if_current",
         "rename_if_current",
         "rename_with_folder_if_current",
-        "state::javas",
-        "Document::Profile",
         "AccountSelectionChanged",
         "ImportEvent::Installed",
         "apply_heap_snapshot",
@@ -256,18 +253,11 @@ fn verify_desktop_source(root: &Path, path: &Path) {
         "no_bus",
         "without_events",
         "fallback_events",
-        "EventBus",
-        "try_publish",
-        "close_with",
-        "publish_reserved",
         "subscribe_lossy",
         "AccountCommitted",
-        "update_settings",
-        "load_settings",
-        "SettingsData",
     ];
     let source = fs::read_to_string(path).unwrap();
-    for bypass in DIRECT_PATHS {
+    for &bypass in DIRECT_PATHS {
         assert!(
             !source.contains(bypass),
             "{path:?} bypasses Core via {bypass}"

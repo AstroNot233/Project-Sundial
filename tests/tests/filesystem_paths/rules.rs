@@ -1,49 +1,59 @@
 use syn::UseTree;
 
+pub(super) const SOURCE_ROOTS: [&str; 7] = [
+    "backend",
+    "frontend",
+    "host/linux",
+    "host/macos",
+    "host/windows",
+    "shared",
+    "tools",
+];
+
 const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
     (
-        "apps/core/lib/installation/src/runtime.rs",
+        "backend/workers/installation/src/runtime.rs",
         "executable_in",
         &["bin", "JAVA_BIN"],
     ),
     (
-        "apps/core/lib/installation/src/runtime.rs",
+        "backend/workers/installation/src/runtime.rs",
         "home_of",
         &["jre.bundle/Contents/Home"],
     ),
     (
-        "apps/core/minecraft/launch/src/java/runtime.rs",
+        "backend/owners/launch/src/java/runtime.rs",
         "read_release",
         &["release"],
     ),
     (
-        "apps/core/minecraft/launch/src/java/application.rs",
+        "backend/owners/launch/src/java/application.rs",
         "matches_runtime",
         &["product-info.json", "Resources/product-info.json"],
     ),
     (
-        "apps/core/minecraft/launch/src/platform.rs",
+        "backend/owners/launch/src/platform.rs",
         "java_bin",
         &["bin"],
     ),
     (
-        "apps/core/minecraft/launch/src/platform.rs",
+        "backend/owners/launch/src/platform.rs",
         "managed_home",
         &["jre.bundle"],
     ),
     (
-        "apps/core/minecraft/launch/src/platform.rs",
+        "backend/owners/launch/src/platform.rs",
         "bundle_home",
         &["Contents", "Home"],
     ),
     (
-        "apps/core/state/src/profile/resources.rs",
+        "backend/owners/state/src/profile/resources.rs",
         "collect_entry",
         &["{folder}/{name}"],
     ),
-    ("apps/core/src/secrets.rs", "load_curseforge", &["."]),
+    ("backend/core/src/secrets.rs", "load_curseforge", &["."]),
     (
-        "apps/core/lib/src/bootstrap.rs",
+        "backend/workers/host/src/bootstrap.rs",
         "worker_executable",
         &["/proc/self/exe"],
     ),

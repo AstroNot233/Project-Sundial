@@ -33,21 +33,7 @@ const MAX_CHANGED_FILES = 40;
 
 const TESTS_DIRECTORY = "tests";
 const TEST_ROOT = `${TESTS_DIRECTORY}/`;
-const APPS_ROOT = "apps";
-const HOST_ROOT = "host";
-const SHARED_ROOT = "shared";
-const CORE_GROUP = "core";
-const LIB_DIRECTORY = "lib";
-const SOURCE_DIRECTORY = "src";
-
-/// Positional parts of a path, named where the index arithmetic matters.
-const SEGMENT = {
-  root: 0,
-  first: 1,
-  second: 2,
-  third: 3,
-  fourth: 4,
-} as const;
+const CRATE_ROOTS: readonly string[] = ["backend", "frontend", "host", "shared"];
 
 const SOURCE_EXTENSIONS = [
   ".rs",
@@ -64,13 +50,6 @@ const SOURCE_EXTENSIONS = [
 /// Sort keys that place mirrored test groups before dependent ones.
 const MIRRORED_FIRST = -1;
 const DEPENDENT_FIRST = 1;
-
-/// How many segments after the app prefix a crate directory starts.
-const CRATE_OFFSET = {
-  underApps: 1,
-  underGroup: 2,
-  underLib: 3,
-} as const;
 
 /// The files CodeGraph reports as test files that the repository does not keep
 /// under `tests/`. They are still affected, and still worth naming.
@@ -126,79 +105,22 @@ export function changedFileKind(path: string): ChangedFileKind {
   return path.startsWith(TEST_ROOT) ? "test" : "source";
 }
 
-/// The crate directory a file under `apps/`, `host/` or their mirrored tests
-/// belongs to, such as `apps/core/state` or `host/entry`. `lib` only groups the
-/// crate sources, so it is not part of the directory; `src`, `tests`,
+/// The crate directory containing a file or its mirrored test, such as
+/// `backend/owners/state`, `frontend/app` or `host/entry`. `src`, `tests`,
 /// `examples` and `benches` mark where the crate's own tree begins.
 export function crateDirectory(path: string): string | undefined {
   const segments = path.split("/");
-  const prefixLength = segments[SEGMENT.root] === TESTS_DIRECTORY ? SEGMENT.first : 0;
-  if (segments[prefixLength] === HOST_ROOT) {
-    return hostCrateDirectory(segments, prefixLength);
-  }
-  if (segments[prefixLength] === SHARED_ROOT) {
-    return sharedCrateDirectory(segments, prefixLength);
-  }
-  if (segments[prefixLength] !== APPS_ROOT) {
-    return undefined;
-  }
-  const crateIndex = prefixLength + crateOffset(segments, prefixLength);
-  if (segments[crateIndex] === undefined) {
+  const rootIndex = segments[0] === TESTS_DIRECTORY ? 1 : 0;
+  const root = segments[rootIndex];
+  const firstCrateSegment = rootIndex + 1;
+  if (root === undefined || !CRATE_ROOTS.includes(root) || !segments[firstCrateSegment]) {
     return undefined;
   }
   const end = segments.findIndex(
-    (segment, index) => index > crateIndex && CRATE_TREE_MARKERS.has(segment),
+    (segment, index) => index > firstCrateSegment && CRATE_TREE_MARKERS.has(segment),
   );
   const last = end < 0 ? segments.length : end;
   return segments.slice(0, last).join("/");
-}
-
-/// A host crate is one directory below `host/`, with no grouping level.
-function hostCrateDirectory(segments: readonly string[], hostIndex: number): string | undefined {
-  const crateIndex = hostIndex + SEGMENT.first;
-  if (segments[crateIndex] === undefined) {
-    return undefined;
-  }
-  const end = segments.findIndex(
-    (segment, index) => index > crateIndex && CRATE_TREE_MARKERS.has(segment),
-  );
-  const last = end < 0 ? segments.length : end;
-  return segments.slice(0, last).join("/");
-}
-
-/// A shared crate is one directory below `shared/`.
-function sharedCrateDirectory(
-  segments: readonly string[],
-  sharedIndex: number,
-): string | undefined {
-  const crateIndex = sharedIndex + SEGMENT.first;
-  if (segments[crateIndex] === undefined) {
-    return undefined;
-  }
-  const end = segments.findIndex(
-    (segment, index) => index > crateIndex && CRATE_TREE_MARKERS.has(segment),
-  );
-  const last = end < 0 ? segments.length : end;
-  return segments.slice(0, last).join("/");
-}
-
-/// Where the crate directory starts, relative to the `apps` segment.
-/// `apps/<app>` is the crate itself. Under `apps/core`, `lib/<crate>` nests one
-/// level deeper, while `apps/core/src` belongs to the umbrella `core` crate
-/// rather than to a crate named `src`.
-function crateOffset(segments: readonly string[], appsIndex: number): number {
-  if (segments[appsIndex + SEGMENT.first] !== CORE_GROUP) {
-    return CRATE_OFFSET.underApps;
-  }
-  const group = segments[appsIndex + SEGMENT.second];
-  const followedBySource = segments[appsIndex + SEGMENT.third] === SOURCE_DIRECTORY;
-  if (group === LIB_DIRECTORY && !followedBySource) {
-    return CRATE_OFFSET.underLib;
-  }
-  if (group === SOURCE_DIRECTORY) {
-    return CRATE_OFFSET.underApps;
-  }
-  return CRATE_OFFSET.underGroup;
 }
 
 /// Trees inside a crate that hold its own code or tests.
@@ -210,17 +132,13 @@ export function moduleOf(path: string): string {
   return modulesForPaths([sourcePath])[0] ?? "repository";
 }
 
-/// The crate a mirrored test belongs to, such as `apps/core/state`.
+/// The crate a mirrored test belongs to, such as `backend/owners/state`.
 export function mirroredCrate(path: string): string | undefined {
   const sourcePath = mirroredSourcePath(path);
   return sourcePath === undefined ? undefined : crateDirectory(sourcePath);
 }
 
-const MIRRORED_SOURCE_ROOTS = [
-  `${TEST_ROOT}${APPS_ROOT}/`,
-  `${TEST_ROOT}${HOST_ROOT}/`,
-  `${TEST_ROOT}${SHARED_ROOT}/`,
-] as const;
+const MIRRORED_SOURCE_ROOTS = CRATE_ROOTS.map((root) => `${TEST_ROOT}${root}/`);
 
 function mirroredSourcePath(path: string): string | undefined {
   return MIRRORED_SOURCE_ROOTS.some((root) => path.startsWith(root))
@@ -246,8 +164,7 @@ export function groupTests(
   const groups = new Map<string, Group>();
   for (const test of affectedTests) {
     const crate = mirroredCrate(test);
-    /// Only the test's own crate can mirror it: an umbrella crate such as
-    /// `apps/core` does not own the tests of the crates nested under it.
+    /// Only the test's own crate can mirror it.
     const mirrored = crate !== undefined && mirrors.has(crate);
     /// A crate groups its whole mirrored tree, dependencies included, so a
     /// crate cannot appear twice with different nested directories.

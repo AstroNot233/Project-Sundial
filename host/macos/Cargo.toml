@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_platform_macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "macOS executable shell for Axolotl Launcher"
+repository.workspace = true
+license.workspace = true
+
+[features]
+dev-tools = ["axlauncher_host/dev-tools"]
+logging-smoke = ["axlauncher_host/logging-smoke"]
+
+[[bin]]
+name = "axlauncher"
+path = "src/main.rs"
+
+[dependencies]
+axlauncher_host = { workspace = true }
+
+[lints]
+workspace = true

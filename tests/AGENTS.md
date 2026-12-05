@@ -13,21 +13,21 @@ A unit test belongs to the source file it exercises, so its path mirrors that
 file under `tests/`:
 
 ```
-apps/core/minecraft/launch/src/flow.rs  ->  tests/apps/core/minecraft/launch/src/flow.rs
+backend/owners/launch/src/flow.rs  ->  tests/backend/owners/launch/src/flow.rs
 ```
 
 Attach it from the source module:
 
 ```rust
 #[cfg(test)]
-#[path = "../../../../../tests/apps/core/minecraft/launch/src/flow.rs"]
+#[path = "../../../../tests/backend/owners/launch/src/flow.rs"]
 mod tests;
 ```
 
 The module stays a child of the source module, so it keeps access to private
 items. When one source file has several test modules, the first uses the
 mirrored file and the others live in a directory named after it, for example
-`tests/apps/core/minecraft/launch/src/chain/document_tests.rs`.
+`tests/backend/owners/launch/src/chain/document_tests.rs`.
 
 A test-only helper shared by several modules follows the same rule: it lives
 here and the source module re-exports it under `#[cfg(test)]`.
@@ -37,7 +37,7 @@ here and the source module re-exports it under `#[cfg(test)]`.
 - Repository-wide policy tests belong to the `axlauncher_policy_tests` package
   and live in `tests/tests/`.
 - A test that needs only a crate's public API lives under
-  `tests/apps/<crate path>/tests/` and is declared as a `[[test]]` target in
+  `tests/<workspace-relative crate path>/tests/` and is declared as a `[[test]]` target in
   `Cargo.toml`.
 
 ## Rules

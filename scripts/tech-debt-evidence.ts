@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { execFileSync } from "node:child_process";
-import { LEDGER_PATH } from "./tech-debt-ledger.ts";
+import { DebtValidationError, LEDGER_PATH } from "./tech-debt-ledger.ts";
 import type { ClosedEntry } from "./tech-debt-ledger.ts";
 import type { RepositorySnapshot } from "./ratchet-snapshot.ts";
 import type { MetricValue, Offender } from "./ratchet-types.ts";
@@ -30,10 +30,10 @@ function evidenceLocation(value: string): { path: string; line: number; side: "b
   const path = reference.slice(0, separator);
   const line = Number(reference.slice(separator + 1));
   if (!Number.isSafeInteger(line) || line < 1 || path.split("/").some((part) => ["", ".", "..", ".git"].includes(part))) {
-    throw new Error(`Invalid evidence location ${value}`);
+    throw new DebtValidationError(`Invalid evidence location ${value}`);
   }
   if (path === LEDGER_PATH || path === BASELINE_PATH) {
-    throw new Error(`Debt credit requires source or policy evidence for ${value}`);
+    throw new DebtValidationError(`Debt credit requires source or policy evidence for ${value}`);
   }
   return { path, line, side: deletion ? "base" : "candidate" };
 }
@@ -102,12 +102,12 @@ export function verifyEvidence(comparison: EvidenceComparison, entries: readonly
     const location = evidenceLocation(entry.evidence);
     const { path, line, side } = location;
     if (locations.has(entry.evidence)) {
-      throw new Error(`Debt credit requires a separate evidence location for ${entry.id}`);
+      throw new DebtValidationError(`Debt credit requires a separate evidence location for ${entry.id}`);
     }
     locations.add(entry.evidence);
     const tree = side === "base" ? comparison.before : comparison.after;
     if (!tree.has(path) || tree.isBinary(path) || tree.lineCount(path) < line) {
-      throw new Error(`${entry.id} evidence does not exist at ${entry.evidence}`);
+      throw new DebtValidationError(`${entry.id} evidence does not exist at ${entry.evidence}`);
     }
     const patch = git(tree.root, [
       "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
@@ -122,7 +122,7 @@ export function verifyEvidence(comparison: EvidenceComparison, entries: readonly
     const key = `${path}:${group}`;
     const credit = pathCredits.get(key) ?? 0;
     if (subject === undefined || units <= credit || (entry.metric === "duplicate_crate_names" && after.some((item) => item.subject === subject))) {
-      throw new Error(`${entry.id} evidence must cite a changed line linked to ${entry.metric} at ${entry.evidence}`);
+      throw new DebtValidationError(`${entry.id} evidence must cite a changed line linked to ${entry.metric} at ${entry.evidence}`);
     }
     pathCredits.set(key, credit + 1);
   }

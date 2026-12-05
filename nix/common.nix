@@ -11,10 +11,10 @@ let
     fileset = lib.fileset.unions [
       ../Cargo.lock
       ../.cargo/config.toml
-      # apps/ui embeds the window icon with include_bytes!.
+      # frontend/ui embeds the window icon with include_bytes!.
       ../packaging/icons
-      ../apps/ui/content-render/assets
-      ../apps/frontend/locales
+      ../frontend/content-render/assets
+      ../frontend/app/locales
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml") ../.)
       (lib.fileset.fileFilter (file: file.hasExt "rs") ../.)
     ];
@@ -109,7 +109,7 @@ in
       # include_bytes! does not fingerprint the image contents, so a cached
       # platform binary can retain an older worker image. Invalidate the
       # platform entry that embeds them before relinking.
-      touch platforms/linux/src/main.rs
+      touch host/linux/src/main.rs
       rm -f target/release/axlauncher
       cargo build --locked --offline --release -p axlauncher_platform_linux --bin axlauncher
 

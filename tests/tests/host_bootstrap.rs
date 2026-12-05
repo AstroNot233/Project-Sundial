@@ -7,7 +7,8 @@ use std::fs;
 use std::path::Path;
 
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
-const CORE_BOOTSTRAP: &str = include_str!("../../apps/core/src/bootstrap.rs");
+const CORE_BOOTSTRAP: &str = include_str!("../../backend/core/src/bootstrap.rs");
+const HOST_BOOTSTRAP: &str = include_str!("../../backend/core/src/host_bootstrap.rs");
 
 const WORKER_VARIABLES: [&str; 6] = [
     "AXLAUNCHER_DOWNLOAD_IMAGE",
@@ -19,12 +20,9 @@ const WORKER_VARIABLES: [&str; 6] = [
 ];
 
 const PLATFORM_MAINS: [(&str, &str); 3] = [
-    (
-        "windows",
-        include_str!("../../platforms/windows/src/main.rs"),
-    ),
-    ("linux", include_str!("../../platforms/linux/src/main.rs")),
-    ("macos", include_str!("../../platforms/macos/src/main.rs")),
+    ("windows", include_str!("../../host/windows/src/main.rs")),
+    ("linux", include_str!("../../host/linux/src/main.rs")),
+    ("macos", include_str!("../../host/macos/src/main.rs")),
 ];
 
 #[test]
@@ -47,7 +45,8 @@ fn host_owns_bootstrap_and_frontend_handoff() {
     assert!(HOST_ENTRY.contains("axlauncher_frontend::run("));
     assert!(HOST_ENTRY.contains("begin_shutdown"));
     assert!(HOST_ENTRY.contains("bootstrap::shutdown_logging"));
-    assert!(CORE_BOOTSTRAP.contains("DesktopLifecycle::start()?"));
+    assert!(HOST_BOOTSTRAP.contains("DesktopLifecycle::start()?"));
+    assert!(HOST_BOOTSTRAP.contains("bootstrap::initialize(&mut lifecycle, paths)"));
     for stage in [
         "Stage::Config",
         "Stage::Secrets",
@@ -99,7 +98,7 @@ fn platform_manifests_depend_only_on_the_host() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for (platform, _) in PLATFORM_MAINS {
         let manifest =
-            fs::read_to_string(root.join("platforms").join(platform).join("Cargo.toml")).unwrap();
+            fs::read_to_string(root.join("host").join(platform).join("Cargo.toml")).unwrap();
         assert!(manifest.contains("axlauncher_host = { workspace = true }"));
         assert!(!manifest.contains("axlauncher_frontend"));
     }
@@ -108,5 +107,5 @@ fn platform_manifests_depend_only_on_the_host() {
 #[test]
 fn the_shared_platform_entry_fragment_is_gone() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    assert!(!root.join("platforms/entry.rs").exists());
+    assert!(!root.join("platforms").exists());
 }

@@ -31,7 +31,7 @@ mod native_minecraft;
 mod process_control;
 #[path = "embedded_workers/settings.rs"]
 mod settings;
-#[path = "../apps/core/lib/installation/tests/stand_in.rs"]
+#[path = "../backend/workers/installation/tests/stand_in.rs"]
 mod stand_in;
 
 use accounts::account_snapshot;

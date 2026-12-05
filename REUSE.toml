@@ -17,7 +17,7 @@ SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]
-path = "tests/apps/core/content/content_names/names.sqlite3"
+path = "tests/backend/owners/content/content_names/names.sqlite3"
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
@@ -33,67 +33,73 @@ SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]
 path = [
-  "apps/core/minecraft/mc_version/**",
-  "apps/core/src/desktop/installation/preparation.rs",
-  "apps/core/src/desktop/events/subscription.rs",
-  "apps/core/src/desktop/instance_settings/tree_commands.rs",
-  "apps/core/src/desktop/instance_settings/directory.rs",
-  "apps/core/src/desktop/instance_settings/facade.rs",
-  "apps/core/src/desktop/instance_settings/selection.rs",
-  "apps/core/src/desktop_java/commands.rs",
-  "apps/core/src/desktop_java/runtime_view.rs",
-  "apps/core/src/desktop_data.rs",
-  "apps/core/src/desktop_discovery.rs",
-  "apps/core/src/desktop/launching/player.rs",
-  "apps/core/src/desktop/launching/preflight.rs",
-  "apps/core/spi/src/mc_version.rs",
-  "apps/core/src/desktop/modpacks/acquisition/staging.rs",
-  "apps/core/src/desktop/modpacks/acquisition/manual.rs",
-  "apps/core/src/desktop/modpacks/command.rs",
-  "apps/core/src/desktop/modpacks/facade.rs",
-  "apps/core/src/desktop/modpacks/finalize.rs",
-  "apps/core/src/desktop/modpacks/suspended.rs",
-  "apps/frontend/src/panel/java/install_events.rs",
-  "apps/frontend/src/modpacks/view/inspection.rs",
-  "apps/frontend/src/panel/profile_creation/modpack_import.rs",
+  "backend/owners/mc_version/**",
+  "backend/core/src/desktop/installation/preparation.rs",
+  "backend/core/src/desktop/events/subscription.rs",
+  "backend/core/src/desktop/instance_settings/tree_commands.rs",
+  "backend/core/src/desktop/instance_settings/directory.rs",
+  "backend/core/src/desktop/instance_settings/facade.rs",
+  "backend/core/src/desktop/instance_settings/selection.rs",
+  "backend/core/src/desktop_java/commands.rs",
+  "backend/core/src/desktop_java/runtime_view.rs",
+  "backend/core/src/desktop_data.rs",
+  "backend/core/src/desktop_discovery.rs",
+  "backend/core/src/host_bootstrap.rs",
+  "backend/core/src/desktop/accounts/sign_in.rs",
+  "backend/core/src/downloads/debug.rs",
+  "backend/core/src/desktop/launching/player.rs",
+  "backend/core/src/desktop/launching/preflight.rs",
+  "backend/contracts/spi/src/mc_version.rs",
+  "backend/core/src/desktop/modpacks/acquisition/staging.rs",
+  "backend/core/src/desktop/modpacks/acquisition/manual.rs",
+  "backend/core/src/desktop/modpacks/command.rs",
+  "backend/core/src/desktop/modpacks/facade.rs",
+  "backend/core/src/desktop/modpacks/finalize.rs",
+  "backend/core/src/desktop/modpacks/suspended.rs",
+  "frontend/app/src/panel/java/install_events.rs",
+  "frontend/app/src/modpacks/view/inspection.rs",
+  "frontend/app/src/panel/profile_creation/modpack_import.rs",
   "shared/scheduler-backend/src/context.rs",
-  "tests/apps/core/minecraft/mc_version/**",
-  "tests/apps/core/spi/src/mc_version.rs",
-  "tests/apps/core/src/desktop/modpacks/facade.rs",
-  "tests/apps/core/src/desktop/modpacks/inspect.rs",
-  "tests/apps/core/src/desktop/modpacks/manual.rs",
-  "tests/apps/core/src/desktop/modpacks/native.rs",
-  "tests/apps/frontend/src/modpacks/service.rs",
+  "tests/backend/owners/mc_version/**",
+  "tests/backend/contracts/spi/src/mc_version.rs",
+  "tests/backend/core/src/desktop/modpacks/facade.rs",
+  "tests/backend/core/src/desktop/modpacks/inspect.rs",
+  "tests/backend/core/src/desktop/modpacks/manual.rs",
+  "tests/backend/core/src/desktop/modpacks/native.rs",
+  "tests/frontend/app/src/modpacks/service.rs",
   "tests/tests/event_paths/frontend_boundary.rs",
+  "tests/tests/event_paths/dev_tools_graph.rs",
+  "tests/tests/event_paths/dependency_graph.rs",
   "tests/shared/scheduler-backend/src/pipeline/cancellation.rs",
 ]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]
-path = ["apps/event/**", "tests/apps/event/**"]
+path = ["backend/event/**", "tests/backend/event/**"]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]
 path = [
-  "apps/core/lib/**",
-  "apps/core/network/src/metadata.rs",
-  "apps/core/minecraft/install/src/loader.rs",
-  "apps/core/minecraft/install/src/prepare.rs",
-  "apps/core/minecraft/install/src/vanilla.rs",
-  "apps/core/spi/download/**",
-  "apps/core/spi/network/Cargo.toml",
-  "apps/core/spi/network/src/lib.rs",
-  "apps/core/spi/src/credentials.rs",
+  "backend/workers/**",
+  "backend/owners/network/src/metadata.rs",
+  "backend/owners/install/src/loader.rs",
+  "backend/owners/install/src/prepare.rs",
+  "backend/owners/install/src/vanilla.rs",
+  "backend/contracts/download_spi/**",
+  "backend/contracts/network_spi/Cargo.toml",
+  "backend/contracts/network_spi/src/lib.rs",
+  "backend/contracts/spi/src/credentials.rs",
   "host/entry/**",
   "scripts/desktop.ts",
-  "tests/apps/core/lib/**",
-  "apps/core/src/desktop/instance_settings.rs",
-  "apps/frontend/src/panel/memory_edits.rs",
-  "tests/apps/core/src/desktop/instance_settings.rs",
-  "tests/apps/core/state/src/profile/update.rs",
-  "tests/apps/frontend/src/panel/memory_edits.rs",
+  "scripts/tech-debt-client.ts",
+  "tests/backend/workers/**",
+  "backend/core/src/desktop/instance_settings.rs",
+  "frontend/app/src/panel/memory_edits.rs",
+  "tests/backend/core/src/desktop/instance_settings.rs",
+  "tests/backend/owners/state/src/profile/update.rs",
+  "tests/frontend/app/src/panel/memory_edits.rs",
   "tests/tests/embedded_workers.rs",
   "tests/tests/embedded_workers/**",
   "tests/tests/unsafe_boundaries.rs",
@@ -104,12 +110,12 @@ SPDX-License-Identifier = "GPL-3.0-only"
 [[annotations]]
 path = [
   ".agents/docs/filesystem-paths.md",
-  "apps/core/storage/layout/**",
-  "apps/core/storage/src/device_user.rs",
-  "tests/apps/core/storage/src/device_user.rs",
-  "tests/apps/core/storage/layout/**",
-  "tests/apps/frontend/src/panel/instances.rs",
-  "tests/apps/frontend/src/panel/accounts.rs",
+  "backend/owners/storage/layout/**",
+  "backend/owners/storage/src/device_user.rs",
+  "tests/backend/owners/storage/src/device_user.rs",
+  "tests/backend/owners/storage/layout/**",
+  "tests/frontend/app/src/panel/instances.rs",
+  "tests/frontend/app/src/panel/accounts.rs",
   "tests/tests/filesystem_paths.rs",
   "tests/tests/filesystem_paths/rules.rs",
 ]
@@ -119,7 +125,7 @@ SPDX-License-Identifier = "GPL-3.0-only"
 # JSON cannot carry comments. turbo.jsonc is listed separately below because it
 # is JSONC and does accept `//`.
 [[annotations]]
-path = [".vscode/settings.json", "package.json", "**/package.json", "apps/frontend/locales/*.json", "tsconfig.json"]
+path = [".vscode/settings.json", "package.json", "**/package.json", "frontend/app/locales/*.json", "tsconfig.json"]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
@@ -133,15 +139,15 @@ SPDX-License-Identifier = "GPL-3.0-only"
 [[annotations]]
 path = [
   ".env.example",
-  "apps/content_catalog/**",
-  "apps/core/spi/src/curseforge.rs",
-  "apps/core/spi/src/modrinth.rs",
-  "apps/core/spi/src/modrinth/**",
-  "apps/core/src/desktop/content_catalog/desktop_service.rs",
-  "apps/core/src/secrets.rs",
-  "tests/apps/content_catalog/**",
-  "tests/apps/core/spi/src/modrinth.rs",
-  "tests/apps/core/src/secrets.rs",
+  "backend/owners/content/catalog/**",
+  "backend/contracts/spi/src/curseforge.rs",
+  "backend/contracts/spi/src/modrinth.rs",
+  "backend/contracts/spi/src/modrinth/**",
+  "backend/core/src/desktop/content_catalog/desktop_service.rs",
+  "backend/core/src/secrets.rs",
+  "tests/backend/owners/content/catalog/**",
+  "tests/backend/contracts/spi/src/modrinth.rs",
+  "tests/backend/core/src/secrets.rs",
   "tests/tests/curseforge_secret_boundary.rs",
 ]
 SPDX-FileCopyrightText = "2026 Axolotl Team"

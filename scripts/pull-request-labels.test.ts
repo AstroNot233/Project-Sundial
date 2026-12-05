@@ -9,27 +9,28 @@ import { test } from "node:test";
 import { modulesForPaths } from "./pull-request-labels.ts";
 
 void test("a system crate maps to its module", () => {
-  assert.deepEqual(modulesForPaths(["apps/core/network/src/lib.rs"]), ["network"]);
-  assert.deepEqual(modulesForPaths(["apps/core/content/mod_metadata/src/lib.rs"]), [
+  assert.deepEqual(modulesForPaths(["backend/owners/network/src/lib.rs"]), ["network"]);
+  assert.deepEqual(modulesForPaths(["backend/owners/content/mod_metadata/src/lib.rs"]), [
     "mod-metadata",
   ]);
-  assert.deepEqual(modulesForPaths(["apps/core/content/content_index/src/lib.rs"]), [
+  assert.deepEqual(modulesForPaths(["backend/owners/content/content_index/src/lib.rs"]), [
     "content",
   ]);
-  assert.deepEqual(modulesForPaths(["apps/content_catalog/src/modrinth.rs"]), ["content"]);
+  assert.deepEqual(modulesForPaths(["backend/owners/content/catalog/src/modrinth.rs"]), ["content"]);
 });
 
 void test("the aggregator maps to domain", () => {
-  assert.deepEqual(modulesForPaths(["apps/core/src/lib.rs"]), ["domain"]);
+  assert.deepEqual(modulesForPaths(["backend/core/src/lib.rs"]), ["domain"]);
 });
 
 void test("ui and frontend are distinct modules", () => {
-  assert.deepEqual(modulesForPaths(["apps/ui/src/lib.rs"]), ["ui"]);
-  assert.deepEqual(modulesForPaths(["apps/frontend/src/lib.rs"]), ["frontend"]);
+  assert.deepEqual(modulesForPaths(["frontend/ui/src/lib.rs"]), ["ui"]);
+  assert.deepEqual(modulesForPaths(["frontend/content-render/src/lib.rs"]), ["ui"]);
+  assert.deepEqual(modulesForPaths(["frontend/app/src/lib.rs"]), ["frontend"]);
 });
 
 void test("platform shells map to platforms", () => {
-  assert.deepEqual(modulesForPaths(["platforms/windows/src/main.rs"]), [
+  assert.deepEqual(modulesForPaths(["host/windows/src/main.rs"]), [
     "platforms",
   ]);
 });
@@ -53,6 +54,9 @@ void test("tests, scripts and CI map to repository", () => {
   assert.deepEqual(modulesForPaths(["tests/tests/spi_contract.rs"]), [
     "repository",
   ]);
+  assert.deepEqual(modulesForPaths(["shared/attributes/src/lib.rs"]), [
+    "repository",
+  ]);
 });
 
 void test("root manifests map to repository", () => {
@@ -63,10 +67,10 @@ void test("root manifests map to repository", () => {
 void test("several modules are deduplicated and sorted", () => {
   assert.deepEqual(
     modulesForPaths([
-      "apps/core/network/src/lib.rs",
-      "apps/ui/src/lib.rs",
-      "apps/core/network/src/other.rs",
-      "apps/frontend/src/lib.rs",
+      "backend/owners/network/src/lib.rs",
+      "frontend/ui/src/lib.rs",
+      "backend/owners/network/src/other.rs",
+      "frontend/app/src/lib.rs",
     ]),
     ["frontend", "network", "ui"],
   );

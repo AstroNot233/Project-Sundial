@@ -22,8 +22,8 @@ const TEST_COUNT_PLUS_ONE = MAX_LISTED_TESTS + 1;
 const group: TestGroup = {
   module: "state",
   mirrored: true,
-  directory: "tests/apps/core/state/",
-  tests: ["tests/apps/core/state/src/profile.rs"],
+  directory: "tests/backend/owners/state/",
+  tests: ["tests/backend/owners/state/src/profile.rs"],
 };
 
 function report(overrides: Partial<ImpactReport> = {}): ImpactReport {
@@ -39,7 +39,7 @@ function report(overrides: Partial<ImpactReport> = {}): ImpactReport {
     sourceFiles: 1,
     testFiles: 0,
     otherFiles: 0,
-    changedFiles: [{ path: "apps/core/state/src/profile.rs", kind: "source" }],
+    changedFiles: [{ path: "backend/owners/state/src/profile.rs", kind: "source" }],
     changedFileListingLimit: 40,
     affectedTestCount: 1,
     affectedLookupOmitted: 0,
@@ -91,15 +91,15 @@ void test("the analysis range is shown as short commits", () => {
 });
 
 void test("a mirrored group is labelled as such", () => {
-  assert.match(renderComment(report()), /#### Mirrors \(`tests\/apps\/core\/state\/`\)/);
+  assert.match(renderComment(report()), /#### Mirrors \(`tests\/backend\/owners\/state\/`\)/);
 });
 
 void test("a dependent group explains why it is listed", () => {
   const dependent: TestGroup = {
     module: "install",
     mirrored: false,
-    directory: "tests/apps/core/minecraft/install/",
-    tests: ["tests/apps/core/minecraft/install/src/runtime.rs"],
+    directory: "tests/backend/owners/install/",
+    tests: ["tests/backend/owners/install/src/runtime.rs"],
   };
   const markdown = renderComment(report({ testGroups: [dependent], affectedTestCount: 1 }));
   assert.match(markdown, /#### Dependent tests/);
@@ -109,13 +109,13 @@ void test("a dependent group explains why it is listed", () => {
 void test("a long group is capped and its remainder counted", () => {
   const tests = Array.from(
     { length: TEST_COUNT_PLUS_ONE },
-    (_value, index) => `tests/apps/core/state/src/file${String(index)}.rs`,
+    (_value, index) => `tests/backend/owners/state/src/file${String(index)}.rs`,
   );
   const markdown = renderComment(
     report({ testGroups: [{ ...group, tests }], affectedTestCount: tests.length }),
   );
   assert.match(markdown, /… 1 more in this group/);
-  assert.equal(markdown.match(/^- `tests\/apps\/core\/state\/src\/file/gm)?.length, MAX_LISTED_TESTS);
+  assert.equal(markdown.match(/^- `tests\/backend\/owners\/state\/src\/file/gm)?.length, MAX_LISTED_TESTS);
 });
 
 void test("no affected tests is stated rather than left blank", () => {
@@ -135,7 +135,7 @@ void test("when every path was omitted the comment does not claim a clean lookup
 });
 
 void test("a touched cycle group lists its members and the distinct file count", () => {
-  const cycles = [["apps/core/state/src/javas.rs", "apps/core/state/src/profile.rs"]];
+  const cycles = [["backend/owners/state/src/javas.rs", "backend/owners/state/src/profile.rs"]];
   const markdown = renderComment(
     report({
       touchedCycleCount: 1,
@@ -146,7 +146,7 @@ void test("a touched cycle group lists its members and the distinct file count",
   assert.match(markdown, /Touched 1 import cycle group containing 2 distinct files/);
   assert.match(
     markdown,
-    /`apps\/core\/state\/src\/javas\.rs`, `apps\/core\/state\/src\/profile\.rs`/,
+    /`backend\/owners\/state\/src\/javas\.rs`, `backend\/owners\/state\/src\/profile\.rs`/,
   );
 });
 

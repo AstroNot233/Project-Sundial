@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "HTTP and protocol clients: the shared client, retries, and the Minecraft server ping."
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+axlauncher_attributes = { workspace = true }
+axlauncher_network_spi = { workspace = true }
+axlauncher_observability = { workspace = true }
+bytes = { workspace = true }
+futures = { workspace = true }
+hex = { workspace = true }
+hickory-proto = { workspace = true }
+http-body-util = { workspace = true }
+httpdate = { workspace = true }
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+reqwest = { workspace = true }
+serde = { workspace = true }
+sha1_smol = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net"] }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[lints]
+workspace = true

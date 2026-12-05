@@ -43,7 +43,7 @@ const DENY_EXCEPTION_ENTRIES = 5;
 
 void test("normalises CRLF text and Windows paths", () => {
   assert.equal(normalizeText("first\r\nsecond\r\n"), "first\nsecond\n");
-  assert.equal(normalizePath("apps\\core\\lib.rs"), "apps/core/lib.rs");
+  assert.equal(normalizePath("backend\\core\\lib.rs"), "backend/core/lib.rs");
   assert.equal(normalizePath("scripts/ratchet.ts"), "scripts/ratchet.ts");
 });
 

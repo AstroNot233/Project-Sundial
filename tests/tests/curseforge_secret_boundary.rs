@@ -7,8 +7,8 @@ use std::path::Path;
 fn workers_and_catalog_do_not_load_curseforge_credentials() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for directory in [
-        "apps/core/lib",
-        "apps/content_catalog/src",
+        "backend/workers",
+        "backend/owners/content",
         "shared/scheduler/src",
         "shared/scheduler-backend/src",
     ] {
@@ -29,13 +29,13 @@ fn workers_and_catalog_do_not_load_curseforge_credentials() {
 fn frontend_and_plugin_do_not_receive_or_resolve_the_key() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for directory in [
-        "apps/frontend/src",
-        "apps/plugins/modpack",
+        "frontend/app/src",
+        "backend/owners/modpack",
         "host/entry/src",
     ] {
         for_rust_file(&root.join(directory), &assert_credential_free);
     }
-    let operations = include_str!("../../apps/core/spi/src/desktop/operations/content.rs");
+    let operations = include_str!("../../backend/contracts/spi/src/desktop/operations/content.rs");
     assert!(!operations.contains("curseforge_set_api_key"));
     assert!(!operations.contains("curseforge_api_key_override"));
 }
@@ -43,10 +43,10 @@ fn frontend_and_plugin_do_not_receive_or_resolve_the_key() {
 #[test]
 fn modpack_acquisition_does_not_resolve_the_curseforge_key() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let service = root.join("apps/core/src/desktop/modpacks/service.rs");
+    let service = root.join("backend/core/src/desktop/modpacks/service.rs");
     assert_credential_free(&service, &fs::read_to_string(&service).unwrap());
     for_rust_file(
-        &root.join("apps/core/src/desktop/modpacks"),
+        &root.join("backend/core/src/desktop/modpacks"),
         &assert_credential_free,
     );
 }

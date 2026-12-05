@@ -16,13 +16,15 @@ path = "src/lib.rs"
 
 [[test]]
 name = "real_manifest"
-path = "apps/core/minecraft/launch/tests/real_manifest.rs"
+path = "backend/owners/launch/tests/real_manifest.rs"
 
 [dev-dependencies]
+axlauncher_attributes = { workspace = true }
 axlauncher_core = { workspace = true }
 axlauncher_domain = { workspace = true }
 axlauncher_download_engine = { workspace = true }
 axlauncher_download_spi = { workspace = true }
+axlauncher_event = { workspace = true }
 axlauncher_install = { workspace = true }
 axlauncher_install_runtime = { workspace = true }
 axlauncher_launch = { workspace = true }

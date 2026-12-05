@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 
 # Track each leaked field and its readers without truncating the baseline key.
+# Count a named Rust module root and its same-stem directory as one entry.
 
 diff --git a/src/allow.rs b/src/allow.rs
 index 1d9a076..d0474d5 100644
@@ -114,8 +115,139 @@ index ac625d7..ab8cbcd 100644
 +                "p::queue::RunQueue::head @ p::sched",
 +                "p::queue::RunQueue::items @ p::sched",
 +            ]
+diff --git a/src/lint/layout.rs b/src/lint/layout.rs
+index dfc50de..9b7abae 100644
+--- a/src/lint/layout.rs
++++ b/src/lint/layout.rs
+@@ -4 +4,2 @@
+-//! are its Rust files and its directories that hold Rust files; a file's
++//! are its Rust files and its directories that hold Rust files. A named Rust
++//! module file and its same-stem child directory share one entry. A file's
+@@ -9,0 +11 @@ use std::collections::{BTreeMap, BTreeSet};
++use std::path::Path;
+@@ -23 +25 @@ const MOST_LINES: usize = 2_000;
+-pub fn check(model: &Model, scope: Option<NodeId>) -> Vec<Diagnostic> {
++pub fn check(model: &Model, scope: Option<NodeId>, root: &Path) -> Vec<Diagnostic> {
+@@ -40,6 +42,10 @@ pub fn check(model: &Model, scope: Option<NodeId>) -> Vec<Diagnostic> {
+-    diagnostics.extend(
+-        directories
+-            .iter()
+-            .filter(|(_, (members, below))| *below && members.len() > MOST_MEMBERS)
+-            .map(|(directory, (members, _))| wide_directory(model, directory, members)),
+-    );
++    for (directory, (members, below)) in directories {
++        if !below || members.len() <= MOST_MEMBERS {
++            continue;
++        }
++        let paired = paired_roots(&root.join(directory), &members);
++        let width = members.len() - paired.len();
++        if width > MOST_MEMBERS {
++            diagnostics.push(wide_directory(model, directory, &members, &paired, width));
++        }
++    }
+@@ -48,0 +55,15 @@ pub fn check(model: &Model, scope: Option<NodeId>) -> Vec<Diagnostic> {
++fn paired_roots(directory: &Path, members: &BTreeSet<&str>) -> Vec<String> {
++    members
++        .iter()
++        .filter_map(|&member| {
++            let stem = member.strip_suffix(".rs")?;
++            let children = format!("{stem}/");
++            (members.contains(children.as_str())
++                && std::fs::symlink_metadata(directory.join(member))
++                    .is_ok_and(|meta| meta.is_file())
++                && std::fs::symlink_metadata(directory.join(stem)).is_ok_and(|meta| meta.is_dir()))
++            .then(|| member.to_owned())
++        })
++        .collect()
++}
++
+@@ -87 +108,7 @@ fn long_file(file: &File) -> Diagnostic {
+-fn wide_directory(model: &Model, directory: &str, members: &BTreeSet<&str>) -> Diagnostic {
++fn wide_directory(
++    model: &Model,
++    directory: &str,
++    members: &BTreeSet<&str>,
++    paired: &[String],
++    width: usize,
++) -> Diagnostic {
+@@ -102 +129 @@ fn wide_directory(model: &Model, directory: &str, members: &BTreeSet<&str>) -> D
+-    let notes = [
++    let mut notes: Vec<_> = [
+@@ -112,0 +140,6 @@ fn wide_directory(model: &Model, directory: &str, members: &BTreeSet<&str>) -> D
++    if !paired.is_empty() {
++        notes.push(format!(
++            "Rust files paired with sibling directories: {}",
++            listed(paired)
++        ));
++    }
+@@ -128,2 +161 @@ fn wide_directory(model: &Model, directory: &str, members: &BTreeSet<&str>) -> D
+-            "`{shown}` is wide: it holds {} files and directories, more than {MOST_MEMBERS}",
+-            members.len()
++            "`{shown}` is wide: it holds {width} files and directories, more than {MOST_MEMBERS}"
+@@ -135 +167 @@ fn wide_directory(model: &Model, directory: &str, members: &BTreeSet<&str>) -> D
+-            length: members.len(),
++            length: width,
+@@ -164 +196 @@ mod tests {
+-        check(&sample.model, scope)
++        diagnostics(sample, scope)
+@@ -169,0 +202,4 @@ mod tests {
++    fn diagnostics(sample: &Sample, scope: Option<NodeId>) -> Vec<Diagnostic> {
++        check(&sample.model, scope, Path::new("."))
++    }
++
+@@ -178 +214 @@ mod tests {
+-        let diagnostics = check(&sample.model, None);
++        let diagnostics = diagnostics(&sample, None);
+@@ -209,0 +246,22 @@ mod tests {
++    #[test]
++    fn standalone_and_non_rust_entries_still_count_separately() {
++        let (mut sample, p) = crate_p();
++        for name in letters(11) {
++            sample.module(&name);
++        }
++        for path in [
++            "src/standalone.rs",
++            "src/Standalone/child.rs",
++            "src/other.txt",
++            "src/other/child.rs",
++        ] {
++            sample.file(p, path, 1);
++        }
++        let diagnostics = diagnostics(&sample, None);
++        assert_eq!(diagnostics.len(), 1);
++        assert_eq!(
++            diagnostics[0].message,
++            "`src/` is wide: it holds 16 files and directories, more than 15"
++        );
++    }
++
+@@ -219 +277 @@ mod tests {
+-            check(&sample.model, None)
++            diagnostics(sample, None)
+@@ -257 +315 @@ mod tests {
+-        let diagnostics = check(&sample.model, None);
++        let diagnostics = diagnostics(&sample, None);
+diff --git a/src/lint/mod.rs b/src/lint/mod.rs
+index d36f6cf..04d1ce2 100644
+--- a/src/lint/mod.rs
++++ b/src/lint/mod.rs
+@@ -12,0 +13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
++use std::path::Path;
+@@ -124 +125 @@ pub struct Step {
+-pub fn check(model: &Model, scope: Option<NodeId>) -> Vec<Diagnostic> {
++pub fn check(model: &Model, scope: Option<NodeId>, root: &Path) -> Vec<Diagnostic> {
+@@ -130 +131 @@ pub fn check(model: &Model, scope: Option<NodeId>) -> Vec<Diagnostic> {
+-    diagnostics.extend(layout::check(model, scope));
++    diagnostics.extend(layout::check(model, scope, root));
+diff --git a/src/main.rs b/src/main.rs
+index 443efd6..35c0b15 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -193 +193 @@ fn run(options: Options) -> Result<bool, Error> {
+-    let all = lint::check(&model, scope);
++    let all = lint::check(&model, scope, &workspace.root);
 diff --git a/tests/end_to_end.rs b/tests/end_to_end.rs
-index 0bb8480..f1f3de1 100644
+index 0bb8480..fb8b8a0 100644
 --- a/tests/end_to_end.rs
 +++ b/tests/end_to_end.rs
 @@ -166,2 +166,2 @@ fn a_leaked_field_leaks_however_it_is_reached_and_not_once_the_type_does_the_wor
@@ -147,9 +279,38 @@ index 0bb8480..f1f3de1 100644
 +            "field-leak runqueue::queue::ring::RunQueue::items @ runqueue::queue::ring",
 +        ]
 +    );
-@@ -491 +499 @@ fn across_crates_a_field_leaks_and_test_code_is_left_out() {
+@@ -428,0 +437,28 @@ fn a_long_file_and_a_wide_directory_are_reported_until_they_are_split() {
++#[test]
++fn a_named_module_root_and_its_child_directory_share_one_entry() {
++    let workspace = workspace("clean", None, "named-module-width");
++    let source = workspace.join("src");
++    std::fs::rename(source.join("socket/mod.rs"), source.join("socket.rs")).unwrap();
++    let lib = source.join("lib.rs");
++    let mut declarations = std::fs::read_to_string(&lib).unwrap();
++    for number in 0..12 {
++        declarations.push_str(&format!("mod part{number};\n"));
++        std::fs::write(source.join(format!("part{number}.rs")), "").unwrap();
++    }
++    std::fs::write(lib, declarations).unwrap();
++    assert_eq!(keys(&workspace), Vec::<String>::new());
++
++    for path in ["socket.rs", "socket/datagram.rs"] {
++        let file = source.join(path);
++        let text = std::fs::read_to_string(&file).unwrap() + &"\n".repeat(2_001);
++        std::fs::write(file, text).unwrap();
++    }
++    assert_eq!(
++        keys(&workspace),
++        [
++            "long-file src/socket.rs",
++            "long-file src/socket/datagram.rs"
++        ]
++    );
++}
++
+@@ -491 +527 @@ fn across_crates_a_field_leaks_and_test_code_is_left_out() {
 -    assert_eq!(keys(&workspace), ["field-leak lib::Vault::leaked"]);
 +    assert_eq!(keys(&workspace), ["field-leak lib::Vault::leaked @ app"]);
-@@ -550 +558 @@ fn a_binary_that_includes_another_binarys_root_changes_nothing_however_the_two_s
+@@ -550 +586 @@ fn a_binary_that_includes_another_binarys_root_changes_nothing_however_the_two_s
 -    let leaked = ["field-leak wt::cli::Args::verbose"];
 +    let leaked = ["field-leak wt::cli::Args::verbose @ wt"];

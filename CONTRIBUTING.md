@@ -44,11 +44,15 @@ pnpm dev
 current OS's release launcher. The script builds the host worker libraries
 for embedding, then Cargo builds the desktop shell and its dependencies in
 one invocation. The root `dev`, `test`, and `lint` scripts use
-[`scripts/turbo.ts`](scripts/turbo.ts) to limit Turbo to `apps/*` and the
+[`scripts/turbo.ts`](scripts/turbo.ts) to limit Turbo to the backend Core and
+content catalog packages, `frontend/*`, and the
 current OS's platform shell. To start a specific development shell, use a
 command such as `pnpm dev:windows`. To invoke Cargo
 directly for a desktop package, run it through `node scripts/desktop.ts exec`
 so the artifacts are available. The standalone converter does not need this step.
+The Debug page and its diagnostic commands are not included by default. Use
+`node scripts/desktop.ts dev --features dev-tools` to opt in on your platform.
+Downloads and Instance Content are available in either build.
 The workspace enables incremental Cargo builds in
 [`.cargo/config.toml`](.cargo/config.toml).
 
@@ -132,7 +136,7 @@ repository.
 The desktop launcher has built-in endpoints for BMCLAPI, Minecraft Mirror
 (MCIM), Aliyun Maven, and Fallen-Proxy.
 
-In **Development → Download debug**, **Automatic** uses upstream for
+In the download source settings, **Automatic** uses upstream for
 installation data without an independent digest. **Trust built-in mirror**
 also permits those inputs from the mirror for that category.
 MCIM still follows the upstream source. Fallen-Proxy has a separate opt-in.
@@ -204,17 +208,21 @@ tweakers, or refers to an external artifact requires additional translation.
 
 | Path | Responsibility |
 |---|---|
-| `apps/core/domain` and `apps/core/spi` | Shared domain values and launcher, network, and download provider contracts |
-| `apps/core` | System crates for installation, launch, persistence, networking, and other launcher services. The root crate re-exports these systems. |
-| `apps/ui` | Palette, theme installation, and the GPUI Kit components used by the launcher |
-| `apps/frontend` | Application state, layouts, windows, and provider selection |
+| `backend/contracts` | Shared domain values and launcher, network, and download provider contracts |
+| `backend/core` | Typed desktop facades, command coordination, and the Host bootstrap port |
+| `backend/event` | In-process event envelopes and dispatch primitives |
+| `backend/owners` | Crates that own installation, launch, persistence, networking, and other launcher resources |
+| `backend/workers` | Worker process host and the six embedded worker libraries |
+| `frontend/ui` | Palette, theme installation, and the GPUI Kit components used by the launcher |
+| `frontend/content-render` | Native Markdown and HTML rendering |
+| `frontend/app` | Application state, layouts, windows, and provider selection |
 | `shared/scheduler*` | Frontend-facing scheduling and the backend command pipeline |
-| `platforms/*` | Thin executable entry points for Windows, Linux, and macOS |
+| `host/{linux,macos,windows}` | Thin executable entry points for Windows, Linux, and macOS |
 | `tests` | Repository policy and cross-crate contract tests |
 
 Core callers use SPI ports such as `Network`, `Storage`, and `Launcher`.
-The system crates implement those ports and the frontend selects providers at
-startup. Asynchronous ports use return-position `impl Trait` to avoid boxing
+The resource owners implement those ports and Core wires the providers.
+Asynchronous ports use return-position `impl Trait` to avoid boxing
 every call. The [SPI contract tests](tests/tests/spi_contract.rs) exercise
 callers with interchangeable providers. See the
 [crate ownership guide](.agents/docs/crates.md) for the full crate inventory,
@@ -274,9 +282,9 @@ an expired hotfix record from an open PR or renew it for the current week.
 [deslop-please](https://github.com/deterministic-machines/deslop-please) enforces
 the "deep modules, narrow interfaces" rule from *A Philosophy of Software
 Design*. Install `rust-analyzer` with `rustup component add rust-analyzer`. The
-architecture script applies the repository's field-leak patch to the pinned
-`deslop-please` 0.1.4 source, then builds it with `cargo install --locked`. CI and
-`pnpm architecture` use the same script and patch.
+architecture script applies the repository's field-leak and directory-width
+patches to the pinned `deslop-please` 0.1.4 source, then builds it with
+`cargo install --locked`. CI and `pnpm architecture` use the same script and patch.
 
 The CI gate covers the Linux host target with default features. The local check
 uses the current Cargo target and default features. Run it on Linux to reproduce
@@ -295,6 +303,8 @@ module names from the baseline.
 
 The tool checks for module cycles, tangles, field leaks, shallow modules,
 directories with too many Rust files or subdirectories, and long Rust files.
+A regular named Rust module file and its same-stem child directory count as
+one immediate directory entry. Both are still scanned individually.
 
 ## Dependency policy
 
@@ -318,7 +328,7 @@ The workspace uses `gpui-kit 0.10.0`, with `gpui-pre 0.3.12` as its pinned
 Zed GPUI snapshot. The same release family provides `gpui-base` for component
 behaviour, `gpui-component` for styled components, and `gpui-kit-assets` for
 Lucide icons. Upgrade GPUI Kit and its pinned GPUI snapshot together so the
-components remain compatible. `apps/ui` owns the direct dependency. Other
+components remain compatible. `frontend/ui` owns the direct dependency. Other
 crates use the `axlauncher_ui` re-exports.
 
 ## Code rules
@@ -510,7 +520,7 @@ wrote part of the change. See `AGENTS.md` for the full convention.
 
 ## Desktop translations
 
-The desktop launcher reads bundled string catalogs in `apps/frontend/locales/`.
+The desktop launcher reads bundled string catalogs in `frontend/app/locales/`.
 JSON catalogs in that directory are embedded at build time. Use a stable,
 feature-scoped key in `en-US.json`, and add it to each translation catalog.
 Put complete sentences in the catalog. Named arguments such as `{code}` may be

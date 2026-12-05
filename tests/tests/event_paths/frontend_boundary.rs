@@ -1,17 +1,19 @@
-//! Phase 3C restricts the frontend's core imports outside Phase 4 debug code.
+//! Core exposes only the desktop facade, the brand and the host bootstrap seam.
 
 use std::fs;
 use std::path::Path;
 
 use proc_macro2::{Span, TokenStream, TokenTree};
-use syn::{ItemExternCrate, ItemUse, Macro, Path as RustPath, UseTree, visit::Visit};
+use syn::{
+    Attribute, Item, ItemExternCrate, ItemUse, Macro, Meta, Path as RustPath, UseTree, Visibility,
+    visit::Visit,
+};
 
 const CORE: &str = "axlauncher_core";
-const EXCEPTIONS: &[&str] = &[
-    "panel/downloads/diagnostics.rs",
-    "panel/downloads/diagnostics/batch.rs",
-    "panel/downloads/diagnostics/batch/run.rs",
-];
+const CORE_LIB: &str = include_str!("../../../backend/core/src/lib.rs");
+const DOWNLOAD_CONTRACT: &str = include_str!("../../../backend/core/src/downloads/contract.rs");
+const FRONTEND_PANEL: &str = include_str!("../../../frontend/app/src/panel.rs");
+const FRONTEND_SHELL: &str = include_str!("../../../frontend/app/src/panel/shell.rs");
 
 #[derive(Default)]
 struct Boundary {
@@ -107,9 +109,6 @@ fn check(root: &Path, directory: &Path, violations: &mut Vec<String>) {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        if EXCEPTIONS.contains(&relative.as_str()) {
-            continue;
-        }
         let source = fs::read_to_string(&path).expect("read Rust source");
         let file = syn::parse_file(&source).unwrap_or_else(|error| panic!("{relative}: {error}"));
         let mut boundary = Boundary::default();
@@ -124,8 +123,82 @@ fn check(root: &Path, directory: &Path, violations: &mut Vec<String>) {
 }
 
 #[test]
+fn core_has_no_public_passthrough_to_owners_or_workers() {
+    let root = syn::parse_file(CORE_LIB).unwrap();
+    let mut exports = Vec::new();
+    for item in root.items {
+        match item {
+            Item::Mod(module) if matches!(module.vis, Visibility::Public(_)) => {
+                exports.push(module.ident.to_string());
+            }
+            Item::Const(constant) if matches!(constant.vis, Visibility::Public(_)) => {
+                exports.push(constant.ident.to_string());
+            }
+            Item::Mod(module) => assert!(matches!(module.vis, Visibility::Inherited)),
+            _ => panic!("unexpected Core root declaration"),
+        }
+    }
+    exports.sort_unstable();
+    assert_eq!(exports, ["BRAND_NAME", "desktop", "host_bootstrap"]);
+}
+
+fn dev_only(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        let Meta::List(list) = &attribute.meta else {
+            return false;
+        };
+        if !list.path.is_ident("cfg") {
+            return false;
+        }
+        let Ok(Meta::NameValue(condition)) = syn::parse2::<Meta>(list.tokens.clone()) else {
+            return false;
+        };
+        let syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(value),
+            ..
+        }) = condition.value
+        else {
+            return false;
+        };
+        condition.path.is_ident("feature") && value.value() == "dev-tools"
+    })
+}
+
+#[test]
+fn the_debug_route_and_download_port_require_dev_tools() {
+    for (source, names) in [
+        (DOWNLOAD_CONTRACT, &["debug"][..]),
+        (FRONTEND_PANEL, &["download_debug", "content_debug"][..]),
+    ] {
+        let file = syn::parse_file(source).unwrap();
+        for name in names {
+            let module = file.items.iter().find_map(|item| match item {
+                Item::Mod(module) if module.ident == *name => Some(module),
+                _ => None,
+            });
+            assert!(
+                module.is_some_and(|module| dev_only(&module.attrs)),
+                "{name}"
+            );
+        }
+    }
+    let file = syn::parse_file(FRONTEND_SHELL).unwrap();
+    let page = file.items.iter().find_map(|item| match item {
+        Item::Enum(page) if page.ident == "Page" => Some(page),
+        _ => None,
+    });
+    let page = page.expect("frontend navigation routes");
+    let debug = page.variants.iter().find(|route| route.ident == "Debug");
+    assert!(debug.is_some_and(|route| dev_only(&route.attrs)));
+    for name in ["Downloads", "InstanceContent"] {
+        let route = page.variants.iter().find(|route| route.ident == name);
+        assert!(route.is_some_and(|route| route.attrs.is_empty()), "{name}");
+    }
+}
+
+#[test]
 fn frontend_production_uses_only_the_desktop_facade_and_brand() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/frontend/src");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontend/app/src");
     let mut violations = Vec::new();
     check(&root, &root, &mut violations);
     violations.sort_unstable();
@@ -137,15 +210,15 @@ fn frontend_production_uses_only_the_desktop_facade_and_brand() {
 }
 
 #[test]
-fn policy_rejects_core_aliases_nested_owner_imports_and_macro_bypasses() {
+fn policy_rejects_core_aliases_host_bootstrap_imports_and_macro_bypasses() {
     let file = syn::parse_file(
         r"
         use axlauncher_core as core;
         extern crate axlauncher_core as other;
-        use {axlauncher_core::{desktop as desktop_api, BRAND_NAME, state as owner}};
+        use {axlauncher_core::{desktop as desktop_api, BRAND_NAME, host_bootstrap as boot}};
         fn valid() { ::axlauncher_core::desktop::start(); }
-        fn invalid() { ::axlauncher_core::storage::load(); }
-        macro_rules! bypass { () => { axlauncher_core::event } }
+        fn invalid() { ::axlauncher_core::host_bootstrap::start(); }
+        macro_rules! bypass { () => { axlauncher_core::host_bootstrap } }
         ",
     )
     .unwrap();

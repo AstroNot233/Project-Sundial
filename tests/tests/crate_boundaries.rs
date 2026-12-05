@@ -12,6 +12,11 @@ use serde::Deserialize;
 
 const GUIDE: &str = include_str!("../../.agents/docs/crates.md");
 
+#[path = "event_paths/dev_tools_graph.rs"]
+mod dev_tools;
+#[path = "event_paths/dependency_graph.rs"]
+mod event_graph;
+
 const WORKER_IMPLEMENTATIONS: [&str; 6] = [
     "axlauncher_accounts",
     "axlauncher_download_engine",
@@ -32,12 +37,14 @@ struct Package {
     name: String,
     manifest_path: PathBuf,
     dependencies: Vec<Dependency>,
+    features: HashMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
 struct Dependency {
     name: String,
     kind: Option<String>,
+    features: Vec<String>,
 }
 
 fn workspace() -> Workspace {
@@ -67,26 +74,17 @@ fn provider_contract(package: &str) -> bool {
     )
 }
 
-fn core_system(package: &str, directory: &Path) -> bool {
-    package == "axlauncher_worker"
-        || package == "axlauncher_content_catalog"
-        || provider_contract(package)
-        || directory.parent() == Some(Path::new("apps/core"))
-        || (matches!(
-            package,
-            "axlauncher_install"
-                | "axlauncher_launch"
-                | "axlauncher_loader"
-                | "axlauncher_mc_version"
-                | "axlauncher_minecraft_instances"
-        ) && directory.parent() == Some(Path::new("apps/core/minecraft")))
-        || (matches!(
-            package,
-            "axlauncher_content_index"
-                | "axlauncher_content_names"
-                | "axlauncher_instance_content"
-                | "axlauncher_mod_metadata"
-        ) && directory.parent() == Some(Path::new("apps/core/content")))
+fn core_system(directory: &Path) -> bool {
+    directory == Path::new("backend/workers/host")
+        || directory.parent().is_some_and(|parent| {
+            [
+                "backend/contracts",
+                "backend/owners",
+                "backend/owners/content",
+            ]
+            .iter()
+            .any(|root| parent == Path::new(root))
+        })
 }
 
 fn permitted_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
@@ -114,7 +112,8 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         return dependency == required;
     }
     match owner {
-        "axlauncher_domain"
+        "axlauncher_attributes"
+        | "axlauncher_domain"
         | "axlauncher_event"
         | "axlauncher_ui"
         | "axlauncher_policy_tests"
@@ -142,9 +141,7 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_storage" => {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }
-        "axlauncher_core" => {
-            dependency == "axlauncher_modpack" || core_system(dependency, target_dir)
-        }
+        "axlauncher_core" => core_system(target_dir),
         "axlauncher_content_render" => dependency == "axlauncher_ui",
         "axlauncher_frontend" => matches!(
             dependency,
@@ -152,14 +149,11 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         ),
         "axlauncher_modpack" => provider_contract(dependency),
         "axlauncher_minecraft_instances" => minecraft_instances_edge(dependency),
-        "axlauncher_mmc_convert" => matches!(
+        "axlauncher_mmc_convert" => event_graph::converter_edge(dependency),
+        "axlauncher_host" => matches!(
             dependency,
-            "axlauncher_core"
-                | "axlauncher_modpack"
-                | "axlauncher_download_engine"
-                | "axlauncher_install_runtime"
+            "axlauncher_core" | "axlauncher_frontend" | "axlauncher_worker"
         ),
-        "axlauncher_host" => matches!(dependency, "axlauncher_core" | "axlauncher_frontend"),
         _ => implementation_edge(owner, dependency),
     }
 }
@@ -235,6 +229,9 @@ fn resource_owners(dependency: &str) -> Option<&'static [&'static str]> {
 }
 
 fn dependency_allowed(owner: &str, name: &str, directory: Option<&Path>) -> bool {
+    if name == "axlauncher_attributes" {
+        return owner != "axlauncher_attributes";
+    }
     if name == "axlauncher_event" {
         return matches!(
             owner,
@@ -311,34 +308,6 @@ fn the_frontend_does_not_link_modpack_acquisition() {
             .all(|dependency| dependency.name != "axlauncher_modpack"),
         "axlauncher_frontend -> axlauncher_modpack must go through axlauncher_core"
     );
-}
-
-#[test]
-fn only_core_links_the_event_crate_in_production() {
-    let workspace = workspace();
-    for package in &workspace.packages {
-        if matches!(
-            package.name.as_str(),
-            "axlauncher_event"
-                | "axlauncher_core"
-                | "axlauncher_scheduler"
-                | "axlauncher_scheduler_backend"
-                | "axlauncher_policy_tests"
-        ) {
-            continue;
-        }
-        for dependency in package
-            .dependencies
-            .iter()
-            .filter(|dependency| dependency.kind.as_deref() != Some("dev"))
-        {
-            assert_ne!(
-                dependency.name, "axlauncher_event",
-                "{} -> axlauncher_event must stay inside Core",
-                package.name
-            );
-        }
-    }
 }
 
 #[test]

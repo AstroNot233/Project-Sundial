@@ -7,8 +7,7 @@
 // is markdown, not a form. The paths it touches are the reliable signal, so
 // this table mirrors the crate layout.
 //
-// Paths are matched in order and every match is applied, so a change under
-// apps/core/ui also selects the frontend when it touches both.
+// Each path uses its first matching route; more specific crate paths go first.
 
 export interface ModuleRoute {
   readonly prefix: string;
@@ -16,24 +15,27 @@ export interface ModuleRoute {
 }
 
 export const MODULE_ROUTES: readonly ModuleRoute[] = [
-  { prefix: "apps/content_catalog/", module: "content" },
-  { prefix: "apps/core/domain/", module: "domain" },
-  { prefix: "apps/core/content/mod_metadata/", module: "mod-metadata" },
-  { prefix: "apps/core/content/", module: "content" },
-  { prefix: "apps/core/minecraft/install/", module: "install" },
-  { prefix: "apps/core/minecraft/launch/", module: "launch" },
-  { prefix: "apps/core/state/", module: "state" },
-  { prefix: "apps/core/storage/", module: "storage" },
-  { prefix: "apps/core/network/", module: "network" },
-  { prefix: "apps/core/observability/", module: "observability" },
-  { prefix: "apps/core/spi/", module: "domain" },
-  { prefix: "apps/core/", module: "domain" },
-  { prefix: "apps/ui/", module: "ui" },
-  { prefix: "apps/frontend/", module: "frontend" },
+  { prefix: "backend/owners/content/mod_metadata/", module: "mod-metadata" },
+  { prefix: "backend/owners/content/", module: "content" },
+  { prefix: "backend/owners/install/", module: "install" },
+  { prefix: "backend/owners/launch/", module: "launch" },
+  { prefix: "backend/owners/state/", module: "state" },
+  { prefix: "backend/owners/storage/", module: "storage" },
+  { prefix: "backend/owners/network/", module: "network" },
+  { prefix: "backend/owners/observability/", module: "observability" },
+  { prefix: "backend/owners/loader/", module: "domain" },
+  { prefix: "backend/owners/mc_version/", module: "domain" },
+  { prefix: "backend/owners/minecraft_instances/", module: "domain" },
+  { prefix: "backend/contracts/", module: "domain" },
+  { prefix: "backend/workers/", module: "domain" },
+  { prefix: "backend/core/", module: "domain" },
+  { prefix: "frontend/ui/", module: "ui" },
+  { prefix: "frontend/content-render/", module: "ui" },
+  { prefix: "frontend/app/", module: "frontend" },
+  { prefix: "shared/attributes/", module: "repository" },
   { prefix: "shared/scheduler/", module: "scheduler" },
   { prefix: "shared/scheduler-backend/", module: "scheduler" },
   { prefix: "host/", module: "platforms" },
-  { prefix: "platforms/", module: "platforms" },
   { prefix: "tests/", module: "repository" },
   { prefix: "scripts/", module: "repository" },
   { prefix: ".github/", module: "repository" },

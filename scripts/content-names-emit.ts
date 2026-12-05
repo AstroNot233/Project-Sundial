@@ -9,7 +9,7 @@ import type { Link } from "./content-names-urls.ts";
 import { pairLinks } from "./content-names-pair.ts";
 import type { Resolution } from "./content-names-pair.ts";
 
-const schema = new URL("../apps/core/content/content_names/data/schema.sql", import.meta.url);
+const schema = new URL("../backend/owners/content/content_names/data/schema.sql", import.meta.url);
 
 export interface Entry {
   zh: string | null;

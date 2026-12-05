@@ -402,7 +402,7 @@ fn register_fixture_runtime(fixture: &Fixture) {
 }
 
 fn assert_launch_starts(job: LaunchJob, session: Session, events: &DesktopEvents) {
-    use axlauncher_core::event::{
+    use axlauncher_event::{
         CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
     };
 

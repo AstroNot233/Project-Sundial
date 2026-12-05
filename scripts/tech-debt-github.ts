@@ -3,163 +3,17 @@
 
 import { appendFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
+import { GitHub, object, prNumber, sha, text } from "./tech-debt-client.ts";
+import type { JsonObject, Status } from "./tech-debt-client.ts";
 import { git } from "./tech-debt-evidence.ts";
-import { isoWeek } from "./tech-debt-ledger.ts";
+import { DebtValidationError, isoWeek } from "./tech-debt-ledger.ts";
 import { checkPullRequest } from "./tech-debt.ts";
 import type { PullRequest } from "./tech-debt-policy.ts";
 
-const API = "https://api.github.com";
-const SHA = /^[a-f0-9]{40}$/;
-const HTTP_NOT_FOUND = 404;
-const HTTP_RETRY = 500;
 const REQUEST_TRIES = 3;
 const MERGE_RETRY_MS = 2000;
-const REQUEST_TIMEOUT_MS = 15000;
-const STATUS_CONTEXT = "Weekly debt quota";
-const GITHUB_ACTIONS_APP_ID = 15368;
-type JsonObject = Record<string, unknown>;
-type Status = "success" | "failure" | "pending" | "error";
 
 class Pending extends Error {}
-class GitHubReadError extends Error {}
-
-function object(value: unknown): JsonObject {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("Expected a GitHub API object");
-  }
-  return Object.fromEntries(Object.entries(value));
-}
-
-function text(value: unknown): string {
-  if (typeof value !== "string") {
-    throw new Error("Expected text in GitHub API data");
-  }
-  return value;
-}
-
-function sha(value: unknown): string {
-  const commit = text(value);
-  if (!SHA.test(commit)) {
-    throw new Error("Invalid GitHub commit SHA");
-  }
-  return commit;
-}
-
-function prNumber(value: unknown): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-    throw new Error("Invalid GitHub pull request number");
-  }
-  return value;
-}
-
-class GitHub {
-  private readonly repo: string;
-  private readonly headers: Readonly<Record<string, string>>;
-
-  constructor(repo: string, token: string) {
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) {
-      throw new Error("GITHUB_REPOSITORY and GH_TOKEN are required");
-    }
-    this.repo = repo;
-    this.headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "content-type": "application/json" };
-  }
-
-  async request(path: string, body?: JsonObject): Promise<Response> {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        const options: RequestInit = body === undefined ? {} : {
-          method: "POST", body: JSON.stringify(body),
-        };
-        const response = await fetch(`${API}/repos/${this.repo}${path}`, {
-          ...options, headers: this.headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        });
-        if (body !== undefined || response.status < HTTP_RETRY || attempt === REQUEST_TRIES) {
-          return response;
-        }
-        await response.body?.cancel();
-      } catch (error) {
-        if (body !== undefined || attempt === REQUEST_TRIES) {
-          throw error;
-        }
-      }
-      await setTimeout(MERGE_RETRY_MS);
-    }
-  }
-
-  async read(path: string): Promise<unknown> {
-    const response = await this.request(path);
-    if (!response.ok) {
-      throw new GitHubReadError(`GitHub returned ${String(response.status)} for ${path}`);
-    }
-    return response.json();
-  }
-
-  async list(path: string): Promise<JsonObject[]> {
-    const results: JsonObject[] = [];
-    const separator = path.includes("?") ? "&" : "?";
-    for (let page = 1; ; page += 1) {
-      const response = await this.request(`${path}${separator}per_page=100&page=${String(page)}`);
-      if (!response.ok) {
-        throw new GitHubReadError(`GitHub returned ${String(response.status)} for ${path}`);
-      }
-      const data: unknown = await response.json();
-      if (!Array.isArray(data)) {
-        throw new Error(`Expected a GitHub list for ${path}`);
-      }
-      results.push(...data.map(object));
-      if (!response.headers.get("link")?.includes('rel="next"')) {
-        return results;
-      }
-    }
-  }
-
-  async maintainer(login: string): Promise<boolean> {
-    const response = await this.request(`/collaborators/${encodeURIComponent(login)}/permission`);
-    if (response.status === HTTP_NOT_FOUND) {
-      return false;
-    }
-    if (!response.ok) {
-      throw new GitHubReadError(`GitHub could not verify maintainer permission for ${login}`);
-    }
-    const data = object(await response.json());
-    return data.role_name === "admin" || data.role_name === "maintain";
-  }
-
-  async quotaRequired(): Promise<boolean> {
-    const rules = await this.list("/rules/branches/main");
-    return rules.some((rule) => {
-      if (rule.type !== "required_status_checks") {
-        return false;
-      }
-      const checks = object(rule.parameters).required_status_checks;
-      return Array.isArray(checks) && checks.map(object).some((check) =>
-        check.context === STATUS_CONTEXT && check.integration_id === GITHUB_ACTIONS_APP_ID);
-    });
-  }
-
-  async publish(head: string, state: Status, details: string, verify?: () => Promise<void>): Promise<void> {
-    const current = state !== "error" && await this.isPublished(head, state, details);
-    await verify?.();
-    if (current) {
-      return;
-    }
-    const response = await this.request(`/statuses/${head}`, {
-      context: STATUS_CONTEXT, state, description: details,
-    });
-    if (!response.ok) {
-      throw new Error(`GitHub refused the debt status with HTTP ${String(response.status)}`);
-    }
-  }
-
-  private async isPublished(head: string, state: Status, details: string): Promise<boolean> {
-    const { statuses } = object(await this.read(`/commits/${head}/status`));
-    if (!Array.isArray(statuses)) {
-      throw new Error("GitHub did not return commit statuses");
-    }
-    const prior = statuses.map(object).find(({ context }) => context === STATUS_CONTEXT);
-    return prior?.state === state && prior.description === details;
-  }
-}
 
 export function approvalLogins(reviews: readonly JsonObject[], head: string): ReadonlySet<string> {
   const latest = new Map<string, boolean>();
@@ -197,24 +51,44 @@ interface Candidate {
   readonly labels: string[];
 }
 
-function targetsMain(data: JsonObject): boolean {
-  return data.state === "open" && object(data.base).ref === "main";
+interface PullRequestRefs {
+  readonly number: number;
+  readonly baseRef: string;
+  readonly base: string;
+  readonly head: string;
 }
 
-function candidate(data: JsonObject): Candidate {
-  const number = prNumber(data.number);
-  if (data.mergeable === null) {
-    throw new Pending(`GitHub is preparing the merge tree for PR #${String(number)}`);
+function openRefs(data: JsonObject, number: number): PullRequestRefs | undefined {
+  if (prNumber(data.number) !== number) {
+    throw new Error("GitHub returned a different pull request");
   }
-  if (data.mergeable !== true || data.merge_commit_sha === null) {
-    throw new Error(`GitHub has no current merge tree for PR #${String(number)}`);
+  if (data.state === "closed") {
+    return undefined;
+  }
+  if (data.state !== "open") {
+    throw new Error("GitHub did not return a pull request state");
+  }
+  const base = object(data.base);
+  return { number, baseRef: text(base.ref), base: sha(base.sha), head: sha(object(data.head).sha) };
+}
+
+function mergeability(data: JsonObject): boolean | null {
+  if (data.mergeable !== null && typeof data.mergeable !== "boolean") {
+    throw new Error("GitHub did not return pull request mergeability");
+  }
+  return data.mergeable;
+}
+
+function candidate(data: JsonObject, { number, base, head }: PullRequestRefs): Candidate {
+  if (mergeability(data) !== true || data.merge_commit_sha === null) {
+    throw new Pending(`GitHub has no current merge tree for PR #${String(number)}`);
   }
   const labels = data.labels;
   if (!Array.isArray(labels)) {
     throw new Error("GitHub did not return pull request labels");
   }
   return {
-    number, base: sha(object(data.base).sha), head: sha(object(data.head).sha), merge: sha(data.merge_commit_sha),
+    number, base, head, merge: sha(data.merge_commit_sha),
     author: text(object(data.user).login).toLowerCase(), createdAt: text(data.created_at),
     labels: labels.map((label: unknown) => text(object(label).name)).sort(),
   };
@@ -228,10 +102,21 @@ async function pullRequest(api: GitHub, item: Candidate): Promise<PullRequest> {
     approvedBy, approvedByMaintainers: new Set(eligible.filter(({ valid }) => valid).map(({ login }) => login)) };
 }
 
+function fetchMergeRef(root: string, ref: string, shallow: boolean): void {
+  try {
+    git(root, ["fetch", "--no-tags", ...(shallow ? ["--depth=2"] : []), "origin", ref]);
+  } catch (error) {
+    if (String(error).includes("couldn't find remote ref")) {
+      throw new Pending("The GitHub merge tree changed during evaluation");
+    }
+    throw error;
+  }
+}
+
 function mergeTree(root: string, item: Candidate): string {
   const ref = `refs/pull/${String(item.number)}/merge`;
   const shallow = git(root, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
-  git(root, ["fetch", "--no-tags", ...(shallow ? ["--depth=2"] : []), "origin", ref]);
+  fetchMergeRef(root, ref, shallow);
   const merge = sha(git(root, ["rev-parse", "FETCH_HEAD"]).trim());
   if (merge !== item.merge || git(root, ["rev-parse", `${merge}^1`]).trim() !== item.base
       || git(root, ["rev-parse", `${merge}^2`]).trim() !== item.head) {
@@ -242,7 +127,8 @@ function mergeTree(root: string, item: Candidate): string {
 
 async function verifyCurrent(api: GitHub, item: Candidate, pr: PullRequest): Promise<void> {
   const data = object(await api.read(`/pulls/${String(item.number)}`));
-  if (!targetsMain(data) || JSON.stringify(item) !== JSON.stringify(candidate(data))) {
+  const refs = openRefs(data, item.number);
+  if (!refs || refs.baseRef !== "main" || JSON.stringify(item) !== JSON.stringify(candidate(data, refs))) {
     throw new Pending("Pull request state changed while the quota was checked");
   }
   const verified = await pullRequest(api, item);
@@ -251,8 +137,7 @@ async function verifyCurrent(api: GitHub, item: Candidate, pr: PullRequest): Pro
       || !sameApprovals(pr.approvedByMaintainers, verified.approvedByMaintainers)) {
     throw new Pending("The week or approval state changed during evaluation");
   }
-  const main = object(await api.read("/git/ref/heads/main"));
-  if (sha(object(main.object).sha) !== item.base) {
+  if (await api.mainHead() !== item.base || item.head === item.base) {
     throw new Pending("The main branch changed while the quota was checked");
   }
 }
@@ -261,55 +146,146 @@ function sameApprovals(left: ReadonlySet<string>, right: ReadonlySet<string>): b
   return left.size === right.size && [...left].every((login) => right.has(login));
 }
 
-async function readPullRequest(api: GitHub, number: number): Promise<JsonObject> {
+async function clearRetargeted(api: GitHub, refs: PullRequestRefs): Promise<void> {
+  const { number, head } = refs;
+  await api.publish(number, head, "success", "Pull request does not target main", async () => {
+    const openPulls = await api.list("/pulls?state=open");
+    if (openPulls.some((pr) => prNumber(pr.number) !== number && sha(object(pr.head).sha) === head)
+        || await api.mainHead() === head) {
+      throw new Pending("The head is still used by main or a pull request targeting main");
+    }
+    const current = openRefs(object(await api.read(`/pulls/${String(number)}`)), number);
+    if (!current || current.baseRef !== refs.baseRef || current.base !== refs.base || current.head !== head) {
+      throw new Pending("Pull request target changed while clearing debt status");
+    }
+  }, true);
+}
+
+async function reportConflict(api: GitHub, { number, base, head }: PullRequestRefs, publish: boolean): Promise<void> {
+  const verify = async (): Promise<void> => {
+    const data = object(await api.read(`/pulls/${String(number)}`));
+    const current = openRefs(data, number);
+    if (!current || current.baseRef !== "main" || current.base !== base || current.head !== head
+        || mergeability(data) !== false || await api.mainHead() !== base || head === base) {
+      throw new Pending("Pull request state changed while conflicts were checked");
+    }
+  };
+  if (!publish) {
+    await verify();
+    throw new Error(`Pull request #${String(number)} conflicts with main`);
+  }
+  await api.publish(number, head, "failure", "Pull request conflicts with main", verify);
+  process.stderr.write(`PR #${String(number)} conflicts with main\n`);
+}
+
+async function readPullRequest(api: GitHub, number: number, initial: JsonObject): Promise<JsonObject> {
   const path = `/pulls/${String(number)}`;
-  let data = object(await api.read(path));
-  for (let attempt = 1; data.mergeable === null && attempt < REQUEST_TRIES; attempt += 1) {
+  let data = initial;
+  for (let attempt = 1; attempt < REQUEST_TRIES; attempt += 1) {
+    if (openRefs(data, number)?.baseRef !== "main") {
+      break;
+    }
+    const mergeable = mergeability(data);
+    if (mergeable !== null && (!mergeable || data.merge_commit_sha !== null)) {
+      break;
+    }
     await setTimeout(MERGE_RETRY_MS);
     data = object(await api.read(path));
   }
   return data;
 }
 
-async function refresh(api: GitHub, root: string, number: number, fallbackHead: string, publish: boolean): Promise<void> {
-  let head = fallbackHead;
-  let checkedCandidate = false;
+function evaluateQuota(root: string, item: Candidate, tree: string, pr: PullRequest): Error | undefined {
   try {
-    const data = await readPullRequest(api, number);
-    if (!targetsMain(data)) {
+    return checkPullRequest(root, item.base, tree, pr) ? undefined : new Error("Weekly debt quota shortfall");
+  } catch (error) {
+    if (!(error instanceof DebtValidationError)) {
+      throw error;
+    }
+    return error;
+  }
+}
+
+async function checkQuota(api: GitHub, root: string, item: Candidate, publish: boolean): Promise<void> {
+  if (publish && git(root, ["rev-parse", "HEAD"]).trim() !== item.base) {
+    throw new Pending("The trusted checkout is behind main");
+  }
+  const tree = mergeTree(root, item);
+  const pr = await pullRequest(api, item);
+  const failure = evaluateQuota(root, item, tree, pr);
+  const verify = (): Promise<void> => verifyCurrent(api, item, pr);
+  if (publish) {
+    const details = failure instanceof DebtValidationError ? "Pull request debt validation failed"
+      : failure?.message ?? "Weekly debt quota satisfied";
+    await api.publish(item.number, item.head, failure === undefined ? "success" : "failure", details, verify);
+    if (failure !== undefined) {
+      process.stderr.write(`${failure.message}\n`);
+    }
+  } else {
+    await verify();
+    if (failure !== undefined) {
+      throw failure;
+    }
+  }
+}
+
+async function publishIncomplete(
+  api: GitHub, number: number, head: string, refs: PullRequestRefs | undefined,
+  state: Status, details: string, initialLookupFailed: boolean,
+): Promise<void> {
+  try {
+    await api.publish(number, head, state, details, async () => {
+      const data = initialLookupFailed
+        ? (await api.list("/pulls?state=open&base=main")).find((entry) => entry.number === number)
+        : object(await api.read(`/pulls/${String(number)}`));
+      const current = data && openRefs(data, number);
+      const main = await api.mainHead();
+      if (current?.baseRef !== "main" || current.head !== head
+          || (refs && current.base !== refs.base) || current.base !== main) {
+        throw new Pending("Pull request is no longer eligible for a debt status");
+      }
+    });
+  } catch (error) {
+    if (!(error instanceof Pending)) {
+      throw error;
+    }
+  }
+}
+
+async function refresh(api: GitHub, root: string, number: number, expectedHead: string, publish: boolean): Promise<void> {
+  let refs: PullRequestRefs | undefined;
+  try {
+    const initial = object(await api.read(`/pulls/${String(number)}`));
+    refs = openRefs(initial, number);
+    const data = await readPullRequest(api, number, initial);
+    refs = openRefs(data, number);
+    if (!refs || refs.baseRef !== "main") {
+      if (refs && publish) {
+        await clearRetargeted(api, refs);
+      }
       return;
     }
-    head = sha(object(data.head).sha);
-    if (!publish && head !== fallbackHead) {
+    if (!publish && refs.head !== expectedHead) {
       throw new Pending("The pull request head changed after CI started");
     }
-    const item = candidate(data);
-    if (git(root, ["rev-parse", "HEAD"]).trim() !== item.base && publish) {
-      throw new Pending("The trusted checkout is behind main");
+    if (mergeability(data) === false) {
+      await reportConflict(api, refs, publish);
+      return;
     }
-    const tree = mergeTree(root, item);
-    const pr = await pullRequest(api, item);
-    checkedCandidate = true;
-    const allowed = checkPullRequest(root, item.base, tree, pr);
-    if (publish) {
-      await api.publish(head, allowed ? "success" : "failure",
-        allowed ? "Weekly debt quota satisfied" : "Weekly debt quota shortfall", () => verifyCurrent(api, item, pr));
-    } else {
-      await verifyCurrent(api, item, pr);
-      if (!allowed) {
-        throw new Error("Weekly debt quota shortfall");
-      }
-    }
+    await checkQuota(api, root, candidate(data, refs), publish);
   } catch (error) {
-    if (publish) {
-      const state = error instanceof Pending ? "pending"
-        : checkedCandidate && !(error instanceof GitHubReadError) ? "failure" : "error";
-      const details = state === "pending" ? "Waiting for current GitHub pull request state" : "Weekly debt quota could not be verified";
-      await api.publish(head, state, details);
-      if (state === "pending") {
-        process.stderr.write(`${String(error)}\n`);
-        return;
+    if (publish && (!refs || refs.baseRef === "main")) {
+      const pending = error instanceof Pending;
+      try {
+        await publishIncomplete(api, number, refs?.head ?? expectedHead, refs, pending ? "pending" : "error",
+          pending ? "Waiting for current GitHub pull request state" : "Weekly debt quota could not be verified", !refs);
+      } catch (statusError) {
+        throw new AggregateError([error, statusError], "Could not evaluate or report the weekly debt status", { cause: statusError });
       }
+    }
+    if (publish && error instanceof Pending) {
+      process.stderr.write(`${String(error)}\n`);
+      return;
     }
     throw error;
   }
@@ -323,7 +299,7 @@ async function discover(api: GitHub): Promise<void> {
   if (explicit && explicitHead && signal) {
     targets = [{ number: prNumber(Number(explicit)), head: sha(explicitHead) }];
   } else {
-    const prs = await api.list("/pulls?state=open&base=main");
+    const prs = await api.list(signal ? "/pulls?state=open" : "/pulls?state=open&base=main");
     targets = prs.filter((data) => !signal || matchesSignal(object(data.head)))
       .map((data) => ({ number: prNumber(data.number), head: sha(object(data.head).sha) }));
   }

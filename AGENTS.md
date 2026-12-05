@@ -64,7 +64,7 @@ distribution input. Converting installed foreign instances, launcher settings
 or custom launch components belongs in an independent tool. An unknown instance
 `schema_version` must yield `DiscoveryError::UnsupportedSchema`. The
 [path policy](tests/tests/external_formats.rs) and
-[profile tests](tests/apps/core/state/src/profile.rs) cover these boundaries.
+[profile tests](tests/backend/owners/state/src/profile.rs) cover these boundaries.
 For Minecraft's own manifests, [game format notes](docs/game-format-changes.md)
 explain which fields select each launch path.
 
@@ -77,7 +77,11 @@ See the [engineering principles spec](docs/engineering-principles.md) for
 first-principles redesign, subtract-before-add, and premise-checking.
 
 1. **No backward compatibility.** Delete what is obsolete. Do not add a
-   compatibility layer, a migration script or a fallback path.
+   compatibility layer, a migration script or a fallback path. Where a
+   compatibility branch is required (for an active launcher schema transition or
+   an upstream historical game, loader, modpack or API format), isolate it and
+   mark it with `#[compat(reason = "...", remove_when = "...")]` from
+   `axlauncher_attributes`.
 2. **Simplest implementation that meets the need.** No preventive abstraction
    and no configuration layer kept for a use case that does not exist yet.
 3. **Grow in layers.** Get a minimal end-to-end path working, then add to it.
@@ -97,6 +101,16 @@ first-principles redesign, subtract-before-add, and premise-checking.
 
 - Express constraints with types or lints. Where those cannot carry a rule,
   write a test. Make CI fail on violations and wire new tooling into an actual task.
+- Tag every compatibility branch in production Rust with
+  `#[compat(reason = "...", remove_when = "...")]` (plus optional `issue = "AXL-..."`)
+  on its owning item (`fn`, `struct`, `enum`, inline `mod`, `const`, `impl`), or place
+  `#[compat_scope]` above `#[derive(...)]` on the enclosing item to mark a
+  `struct` field, `enum` variant or `match` arm. Never alias `compat` or
+  `compat_scope` in `use` declarations. Every marker counts toward the
+  `compat_branches` ceiling in `tests/ci-ratchet.toml` and is checked by
+  [compatibility branch policy](tests/tests/external_formats.rs). Operational
+  resilience (network retries, mirror failover, OS fallback) and same-schema
+  unknown-field envelopes (`extra`) do not take `#[compat]`.
 - Give each function one job, prefer early returns, use meaningful names and
   name magic numbers. Remove dead code. Reserve comments for non-obvious reasons
   or external constraints. Give doc comments a meaningful opening, as checked

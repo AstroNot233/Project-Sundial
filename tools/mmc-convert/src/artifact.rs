@@ -6,9 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use axlauncher_core::launch::version::maven_path;
-use axlauncher_core::storage::AtomicFile;
+use axlauncher_launch::version::maven_path;
 use axlauncher_modpack::MultiMcExport;
+use axlauncher_storage::AtomicFile;
 use serde::Deserialize;
 
 use crate::Result;

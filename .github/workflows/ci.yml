@@ -176,6 +176,9 @@ jobs:
       - name: Run desktop workspace tests
         run: node scripts/desktop.ts exec cargo nextest run --workspace --profile ci --locked --no-tests=fail
 
+      - name: Run opt-in developer tools tests
+        run: node scripts/desktop.ts exec cargo nextest run -p axlauncher_core -p axlauncher_frontend --features dev-tools --profile ci --locked --no-tests=fail
+
       - name: Exercise embedded worker libraries
         run: node scripts/desktop.ts smoke
 

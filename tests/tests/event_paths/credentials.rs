@@ -9,14 +9,14 @@ use super::{for_each_rust_file, repository_root};
 #[test]
 fn event_payload_fields_are_credential_free() {
     let root = repository_root();
-    let desktop = root.join("apps/core/src/desktop");
+    let desktop = root.join("backend/core/src/desktop");
     let mut payloads = Vec::new();
     for_each_rust_file(&desktop, &mut |_, source| {
         payloads.extend(payload_names(source));
     });
     let mut definitions = HashMap::new();
     collect_type_definitions(&desktop, &mut definitions);
-    collect_type_definitions(&root.join("apps/core/lib/src"), &mut definitions);
+    collect_type_definitions(&root.join("backend/workers/host/src"), &mut definitions);
     let fields = reachable_fields(&payloads, &definitions);
     assert_fields_credential_free("desktop event payloads", &fields);
 }

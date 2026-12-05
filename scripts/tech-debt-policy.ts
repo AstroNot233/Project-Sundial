@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import {
-  adjacentWeek, aggregate, DIRECTIONS, exemptionKey, movement,
+  adjacentWeek, aggregate, DebtValidationError, DIRECTIONS, exemptionKey, movement,
 } from "./tech-debt-ledger.ts";
 import type { ClosedEntry, Exemption, Ledger, OpenEntry } from "./tech-debt-ledger.ts";
 import type { MetricValue } from "./ratchet-types.ts";
@@ -44,23 +44,23 @@ function newClosures(base: Ledger, candidate: Ledger, pr: PullRequest): ClosedEn
     previous.delete(entry.id);
     if (original === undefined) {
       if (entry.status !== "open" || !recordedDuringPR(entry.openedWeek, pr)) {
-        throw new Error(`${entry.id} must be registered open during the pull request`);
+        throw new DebtValidationError(`${entry.id} must be registered open during the pull request`);
       }
       continue;
     }
     if (original.status === "closed" || entry.status === "open") {
       if (!isDeepStrictEqual(original, entry)) {
-        throw new Error(`${entry.id} is immutable after registration`);
+        throw new DebtValidationError(`${entry.id} is immutable after registration`);
       }
       continue;
     }
     if (!isDeepStrictEqual(original, savedFields(entry)) || !recordedDuringPR(entry.closedWeek, pr)) {
-      throw new Error(`${entry.id} must preserve its registration and close during the pull request`);
+      throw new DebtValidationError(`${entry.id} must preserve its registration and close during the pull request`);
     }
     closures.push(entry);
   }
   if (previous.size !== 0) {
-    throw new Error("The debt ledger cannot remove registered entries");
+    throw new DebtValidationError("The debt ledger cannot remove registered entries");
   }
   return closures;
 }
@@ -70,7 +70,7 @@ function addedRecords<T>(previous: readonly T[], current: readonly T[], key: (va
   for (const record of previous) {
     const id = key(record);
     if (!isDeepStrictEqual(record, records.get(id))) {
-      throw new Error(`Cannot change or remove approved ledger record ${String(id)}`);
+      throw new DebtValidationError(`Cannot change or remove approved ledger record ${String(id)}`);
     }
     records.delete(id);
   }
@@ -107,27 +107,27 @@ function validateApprovals(base: Ledger, candidate: Ledger, pr: PullRequest): Ex
   for (const pause of addedRecords(base.pauses, candidate.pauses, ({ week }) => week)) {
     if (!recordedDuringPR(pause.approvedWeek, pr) || pause.week <= pr.currentWeek
         || pause.approvedBy === pr.author || !pr.approvedByMaintainers.has(pause.approvedBy)) {
-      throw new Error("A future pause requires an approving review from the named maintainer");
+      throw new DebtValidationError("A future pause requires an approving review from the named maintainer");
     }
   }
   const exemptions = addedRecords(base.exemptions, candidate.exemptions, exemptionKey);
   for (const exemption of exemptions) {
     if (exemption.pr !== pr.number || !recordedDuringPR(exemption.week, pr) || exemption.approvedBy === pr.author) {
-      throw new Error("An exemption must reference its pull request, a recorded week and a separate maintainer");
+      throw new DebtValidationError("An exemption must reference its pull request, a recorded week and a separate maintainer");
     }
     if (exemption.week === pr.currentWeek && !pr.approvedByMaintainers.has(exemption.approvedBy)) {
-      throw new Error("An exemption requires an approving review from the named maintainer on the designated PR");
+      throw new DebtValidationError("An exemption requires an approving review from the named maintainer on the designated PR");
     }
     if (exemption.week === pr.currentWeek && !pr.labels.includes(exemption.label)) {
-      throw new Error("A new current-week exemption requires its matching GitHub label");
+      throw new DebtValidationError("A new current-week exemption requires its matching GitHub label");
     }
     if (exemption.week < pr.currentWeek && exemption.label === "hotfix") {
-      throw new Error("Remove the expired hotfix record before merging or renew it for the current week");
+      throw new DebtValidationError("Remove the expired hotfix record before merging or renew it for the current week");
     }
   }
   for (const week of new Set(exemptions.map((exemption) => exemption.week))) {
     if (hotfixes(candidate, week) > MAX_HOTFIXES) {
-      throw new Error(`At most ${String(MAX_HOTFIXES)} hotfix deferrals are allowed per ISO week`);
+      throw new DebtValidationError(`At most ${String(MAX_HOTFIXES)} hotfix deferrals are allowed per ISO week`);
     }
   }
   return candidate.exemptions.find((exemption) => exemption.pr === pr.number
@@ -137,7 +137,7 @@ function validateApprovals(base: Ledger, candidate: Ledger, pr: PullRequest): Ex
 
 export function pullRequestChanges(base: Ledger, candidate: Ledger, pr: PullRequest): PullRequestChanges {
   if (base.startWeek !== candidate.startWeek) {
-    throw new Error("The enforcement start week is immutable after activation");
+    throw new DebtValidationError("The enforcement start week is immutable after activation");
   }
   const exemption = validateApprovals(base, candidate, pr);
   const closures = newClosures(base, candidate, pr);
@@ -146,14 +146,14 @@ export function pullRequestChanges(base: Ledger, candidate: Ledger, pr: PullRequ
   const settlements = closures.filter(({ settlesWeek }) => settlesWeek !== undefined);
   if (settlements.some(({ settlesWeek }) => settlesWeek !== previousWeek)
       || settlements.length > previous.missing || (settlements.length > 0 && !previous.enforced)) {
-    throw new Error("Late credit can only settle the outstanding quota from the previous week");
+    throw new DebtValidationError("Late credit can only settle the outstanding quota from the previous week");
   }
   for (const closure of closures) {
     if (closure.closedWeek < pr.currentWeek && closure.settlesWeek === undefined) {
-      throw new Error(`${closure.id} requires settles_week to credit a previous week`);
+      throw new DebtValidationError(`${closure.id} requires settles_week to credit a previous week`);
     }
     if (closure.verifiedBy === pr.author || !pr.approvedBy.has(closure.verifiedBy)) {
-      throw new Error(`${closure.id} requires an approving review from the named independent verifier`);
+      throw new DebtValidationError(`${closure.id} requires an approving review from the named independent verifier`);
     }
   }
   return { closures, exemption, result: audit(candidate, previousWeek) };
@@ -179,20 +179,20 @@ export function validateRatchetCredit(
   for (const metric of DIRECTIONS.keys()) {
     const change = movement(metric, number(base, metric), number(candidate, metric));
     if (change < 0) {
-      throw new Error(`Debt credit requires no ratchet regressions. ${metric} regressed`);
+      throw new DebtValidationError(`Debt credit requires no ratchet regressions. ${metric} regressed`);
     }
     delta.set(metric, change);
   }
   for (const entry of closures) {
     const { metric } = entry;
     if (entry.before !== number(base, metric) || entry.after !== number(candidate, metric)) {
-      throw new Error(`${entry.id} values must match the base and candidate ratchet baselines`);
+      throw new DebtValidationError(`${entry.id} values must match the base and candidate ratchet baselines`);
     }
     const creditMetric = metric === "duplicate_crate_names" ? "duplicate_extra_versions" : aggregate(metric);
     for (const key of new Set([metric, creditMetric])) {
       const remaining = (delta.get(key) ?? 0) - 1;
       if (remaining < 0) {
-        throw new Error(`${entry.id} has insufficient net improvement in ${key}`);
+        throw new DebtValidationError(`${entry.id} has insufficient net improvement in ${key}`);
       }
       delta.set(key, remaining);
     }

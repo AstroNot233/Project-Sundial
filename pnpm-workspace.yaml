@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 packages:
-  - 'apps/*'
-  - 'platforms/*'
+  - 'backend/core'
+  - 'backend/owners/content/catalog'
+  - 'frontend/*'
+  - 'host/*'
   - 'tests'
 
 # Refuse packages published more recently than this. A compromised release is

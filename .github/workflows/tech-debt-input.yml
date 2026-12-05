@@ -5,7 +5,6 @@ name: Debt input changed
 
 on:
   pull_request:
-    branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled, edited]
   pull_request_review:
     types: [submitted, dismissed]
@@ -14,6 +13,9 @@ permissions: {}
 
 jobs:
   signal:
+    if: >-
+      github.event.pull_request.base.ref == 'main' ||
+      github.event.changes.base.ref.from == 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
