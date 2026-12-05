@@ -93,7 +93,7 @@ impl RootView {
         if self
             .paths
             .as_ref()
-            .is_some_and(|paths| root == root_scope(paths.root(), &self.events))
+            .is_some_and(|paths| root == root_scope(paths.archive_root(), &self.events))
         {
             #[cfg(feature = "dev-tools")]
             self.invalidate_inspection();

@@ -41,6 +41,7 @@ impl<S: CredentialStore> AccountService<S> {
         if !commit.is_pending() {
             return Err(AccountError::Cancelled);
         }
+        transaction.ensure_can_remember(launcher, account.id)?;
         let old = match transaction.credential(AccountKey::new(launcher, account.id)) {
             Ok(credential) => credential,
             Err(AccountError::Missing) => None,

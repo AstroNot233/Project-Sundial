@@ -125,6 +125,14 @@ pub(super) struct Transaction<'file> {
 }
 
 impl Transaction<'_> {
+    pub(super) fn ensure_can_remember(
+        &self,
+        launcher: LauncherId,
+        id: AccountId,
+    ) -> Result<(), AccountError> {
+        self.root.reject_duplicate(launcher, id)
+    }
+
     pub(super) fn credential(
         &self,
         key: AccountKey,

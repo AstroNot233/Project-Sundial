@@ -64,6 +64,50 @@ async fn anonymous_and_named_launchers_keep_independent_minecraft_lists() {
 }
 
 #[tokio::test]
+async fn an_account_cannot_join_a_second_launcher() {
+    let directory = TempRoot::new();
+    let data = DataDir::isolated(directory.path()).unwrap();
+    let keyring = CredentialMemory::default();
+    let service = AccountService::for_principal(data, &keyring, OWNER.to_owned());
+    let launcher = service.snapshot().await.unwrap().launcher();
+    let key = service.add_offline(launcher, "Player", None).unwrap();
+    let second = service.create_launcher("Second").unwrap();
+
+    assert!(matches!(
+        service.add_offline(second, "Player", None),
+        Err(AccountError::Duplicate)
+    ));
+    assert!(matches!(
+        service.select(second, Some(key.id())),
+        Err(AccountError::Missing)
+    ));
+    let snapshot = service.snapshot().await.unwrap();
+    assert_eq!(snapshot.launcher(), second);
+    assert!(snapshot.iter().all(|account| account.id() != key.id()));
+}
+
+#[tokio::test]
+async fn a_dangling_archive_selection_is_rejected_without_rewriting() {
+    let directory = TempRoot::new();
+    let data = DataDir::isolated(directory.path()).unwrap();
+    let keyring = CredentialMemory::default();
+    let service = AccountService::for_principal(data.clone(), &keyring, OWNER.to_owned());
+    let launcher = service.snapshot().await.unwrap().launcher();
+    service.add_offline(launcher, "Player", None).unwrap();
+    let path = Document::Archive.path(data.layers().archive());
+    let mut archive: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    archive["selected_account"] = json!("aaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let bytes = serde_json::to_vec(&archive).unwrap();
+    fs::write(&path, &bytes).unwrap();
+
+    assert!(matches!(
+        service.snapshot().await,
+        Err(AccountError::InvalidHierarchy)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[tokio::test]
 async fn separate_device_roots_keep_documents_and_keyring_keys_scoped() {
     let left_root = TempRoot::new();
     let right_root = TempRoot::new();

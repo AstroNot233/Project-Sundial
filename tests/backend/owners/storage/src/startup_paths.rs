@@ -202,7 +202,7 @@ fn managed_residue_keeps_a_portable_archive_reopenable() {
     )
     .unwrap();
 
-    assert_eq!(resolved.path(DataPath::ArchiveRoot), current);
+    assert_eq!(resolved.layers().archive(), current);
 }
 
 #[test]

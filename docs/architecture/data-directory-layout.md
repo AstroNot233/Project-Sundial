@@ -15,10 +15,10 @@ directories keep their own game layout.
 | L3 Minecraft account | `<L2>/<mc-account-id>` when selected | `identity.json`, `cosmetics/` and `preferences.json` under `.axolotl`. Optional in the snapshot. |
 
 `DataPath::Root` identifies the active application data directory (installed L0
-or portable L2). `DataPath::DeviceRoot` is L1, `DataPath::ArchiveRoot` is L2 and
-`DataPath::Workspace` resolves to L2 `.axolotl`. `DataPath::Profiles` resolves
-its `profiles` child. Settings, accounts and Java documents use the layer that
-owns them rather than `DataPath::Root`.
+or portable L2). `DataPath::Workspace` resolves to L2 `.axolotl`, and
+`DataPath::Profiles` resolves its `profiles` child. `DataDir::layers()` is the
+only accessor for L1 and L2 roots. Settings, accounts and Java documents use the
+layer that owns them rather than `DataPath::Root`.
 
 The game tree is `share`. It contains versions, libraries, assets, classifier
 archives at `natives/archive`, extracted natives at `natives/extracted`, managed

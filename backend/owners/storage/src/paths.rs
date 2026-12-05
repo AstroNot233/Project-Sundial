@@ -60,8 +60,6 @@ pub enum RunMode {
 #[derive(Clone, Copy)]
 pub enum DataPath {
     Root,
-    DeviceRoot,
-    ArchiveRoot,
     ContentIndex,
     ContentIcons,
     Cache,
@@ -239,8 +237,6 @@ impl DataDir {
                 RunMode::Installed => paths.layers.global(),
                 RunMode::Portable => paths.layers.archive(),
             },
-            DataPath::DeviceRoot => paths.layers.device_user(),
-            DataPath::ArchiveRoot => paths.layers.archive(),
             DataPath::ContentIndex => &paths.content_index,
             DataPath::ContentIcons => &paths.content_icons,
             DataPath::Cache => &paths.caches,

@@ -8,7 +8,7 @@ use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
     Registration,
 };
-use axlauncher_storage::{DataDir, DataPath, Document};
+use axlauncher_storage::{DataDir, Document};
 
 use super::*;
 
@@ -69,11 +69,11 @@ fn account_root_observes_successful_snapshots_only_for_this_session() {
     let fixture = tempfile::tempdir().unwrap();
     let left = DataDir::isolated(fixture.path().join("left")).unwrap();
     let right = DataDir::isolated(fixture.path().join("right")).unwrap();
-    let left_root = root_scope(left.path(DataPath::Root), &events);
-    let right_root = root_scope(right.path(DataPath::Root), &events);
+    let left_root = root_scope(left.layers().archive(), &events);
+    let right_root = root_scope(right.layers().archive(), &events);
     assert_eq!(
         left_root,
-        root_scope(left.path(DataPath::Root), &lifecycle.events())
+        root_scope(left.layers().archive(), &lifecycle.events())
     );
     let deadline = Duration::from_secs(5);
     let (sender, observed) = mpsc::channel();

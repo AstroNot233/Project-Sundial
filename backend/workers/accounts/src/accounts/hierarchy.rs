@@ -54,8 +54,15 @@ impl DeviceRootUser {
         let selected_launcher = selected_launcher
             .or(recovered_launcher)
             .or_else(|| records.first().map(LauncherAccount::id));
-        let selected_account = selected_account
-            .and_then(|selected| seen.into_iter().find(|id| id.directory_id() == selected));
+        let selected_account = match selected_account {
+            Some(selected) => Some(
+                seen.iter()
+                    .find(|id| id.directory_id() == selected)
+                    .copied()
+                    .ok_or(AccountError::InvalidHierarchy)?,
+            ),
+            None => None,
+        };
         Ok(Self {
             launchers: records,
             selected_launcher,
@@ -225,9 +232,22 @@ impl DeviceRootUser {
         launcher: LauncherId,
         account: McAccount,
     ) -> Result<AccountId, AccountError> {
+        self.reject_duplicate(launcher, account.id)?;
         let id = self.launcher_mut(launcher)?.add_offline(account)?;
         self.selected_account = Some(id);
         Ok(id)
+    }
+
+    pub(super) fn reject_duplicate(
+        &self,
+        launcher: LauncherId,
+        id: AccountId,
+    ) -> Result<(), AccountError> {
+        let duplicate = self
+            .launchers
+            .iter()
+            .any(|existing| existing.id() != launcher && existing.find(id).is_ok());
+        (!duplicate).then_some(()).ok_or(AccountError::Duplicate)
     }
 
     pub(super) fn select(
@@ -268,6 +288,7 @@ impl DeviceRootUser {
         old: Option<CredentialRef>,
         fresh: Option<CredentialRef>,
     ) -> Result<Option<CredentialRef>, AccountError> {
+        self.reject_duplicate(launcher, account.id)?;
         let credential = fresh.or(old);
         account.credential = credential;
         self.launcher_mut(launcher)?.remember(account.clone());
