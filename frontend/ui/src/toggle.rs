@@ -94,7 +94,6 @@ impl QuietSwitch {
         } else {
             (theme.switch, rgb(colors.switch_off_thumb).into())
         };
-        let thumb_border = theme.primary_foreground;
         let transparent = theme.transparent;
         let target = if self.checked {
             tokens::SWITCH_WIDTH - tokens::SWITCH_THUMB - tokens::SWITCH_INSET * 2
@@ -135,10 +134,7 @@ impl QuietSwitch {
                     .rounded_full()
                     .size(tokens::SWITCH_THUMB)
                     .inset_s(offset, cx)
-                    .bg(disabled_color(thumb_color, self.disabled))
-                    .when(self.checked && !self.disabled, |thumb| {
-                        thumb.border_1().border_color(thumb_border)
-                    }),
+                    .bg(disabled_color(thumb_color, self.disabled)),
             )
     }
 }
