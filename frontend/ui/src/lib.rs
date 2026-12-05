@@ -13,15 +13,20 @@
 //! Swapping the component system later means rewriting this crate alone.
 
 mod controls;
+mod indicators;
 mod palette;
+mod toggle;
 mod tokens;
 
 pub use controls::{
-    compact_secondary_button, compact_select, folder_tab, folder_tabs, outlined_button,
-    prepend_icon_button, primary_button, secondary_button, square_icon_button, text_input,
-    tonal_button,
+    active_select, add_button, compact_secondary_button, compact_select, filled_icon_button,
+    filter_button, folder_tab, folder_tabs, glass_button, launch_button, outlined_button,
+    play_button, prepend_icon_button, primary_button, search_input, secondary_button,
+    segmented_control, square_icon_button, text_input, tonal_button,
 };
+pub use indicators::{TagKind, category_chip, edge_tabs, navigation_tile, tag};
 pub use palette::Palette;
+pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox};
 
 pub use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, Size, StyledExt, WindowExt,

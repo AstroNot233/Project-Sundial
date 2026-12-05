@@ -11,7 +11,26 @@ pub(super) const UI_FONT_FAMILY: &str = "Noto Sans SC";
 pub(super) const CONTROL_RADIUS: Pixels = px(10.);
 pub(super) const CONTROL_HEIGHT: Pixels = px(36.);
 pub(super) const COMPACT_BUTTON_HEIGHT: Pixels = px(34.);
+pub(super) const SMALL_BUTTON_HEIGHT: Pixels = px(30.);
+pub(super) const SMALL_BUTTON_RADIUS: Pixels = px(9.);
+pub(super) const PLAY_BUTTON_HEIGHT: Pixels = px(56.);
+pub(super) const PLAY_BUTTON_RADIUS: Pixels = px(14.);
+pub(super) const GLASS_HEIGHT: Pixels = px(38.);
+pub(super) const GLASS_RADIUS: Pixels = px(11.);
 pub(super) const SELECT_HEIGHT: Pixels = px(32.);
+pub(super) const SEGMENT_PADDING: Pixels = px(3.);
+pub(super) const SWITCH_WIDTH: Pixels = px(34.);
+pub(super) const SWITCH_HEIGHT: Pixels = px(20.);
+pub(super) const SWITCH_THUMB: Pixels = px(16.);
+pub(super) const SWITCH_INSET: Pixels = px(2.);
+pub(super) const SWITCH_ON_THUMB: &str = "#FFFFFF";
+pub(super) const CHECKBOX_RADIUS: Pixels = px(5.);
+pub(super) const TAG_RADIUS: Pixels = px(6.);
+pub(super) const TAG_HEIGHT: Pixels = px(20.);
+pub(super) const TAG_TEXT: Pixels = px(11.);
+pub(super) const TAG_INSET: Pixels = px(7.);
+pub(super) const NAV_SIZE: Pixels = px(56.);
+pub(super) const NAV_RADIUS: Pixels = px(12.);
 pub(super) const TAB_HEIGHT: Pixels = px(38.);
 pub(super) const TAB_BAR_HEIGHT: Pixels = px(42.);
 pub(super) const CONTROL_TEXT: Pixels = px(14.);
@@ -36,18 +55,34 @@ pub(super) struct Colors {
     pub(super) primary: &'static str,
     pub(super) on_primary: &'static str,
     pub(super) secondary: &'static str,
+    pub(super) secondary_hover: &'static str,
     pub(super) focus: &'static str,
     pub(super) selected_tab: &'static str,
+    pub(super) toolbar: u32,
     pub(super) icon_button_foreground: u32,
-    pub(super) icon_button_selected: u32,
+    pub(super) accent_soft: u32,
+    pub(super) accent_text: u32,
+    pub(super) nav_selected: u32,
+    pub(super) glass: u32,
+    pub(super) tag: u32,
+    pub(super) amber: u32,
+    pub(super) amber_fill: u32,
+    pub(super) teal: u32,
+    pub(super) teal_fill: u32,
     pub(super) icon_button_hover: u32,
     pub(super) switch_track: &'static str,
+    pub(super) switch_off_thumb: u32,
+    chrome: &'static str,
+    field: &'static str,
     recessed: u32,
     primary_highlight: u32,
     primary_shadow: u32,
     secondary_highlight: u32,
     secondary_shadow: Option<u32>,
     input_shadow: u32,
+    glass_highlight: u32,
+    glass_shadow: u32,
+    glass_blur: Pixels,
 }
 
 pub(super) const DARK: Colors = Colors {
@@ -56,18 +91,35 @@ pub(super) const DARK: Colors = Colors {
     primary: "#F066A4",
     on_primary: "#1E1418",
     secondary: "#3F4259",
+    secondary_hover: "#484C66",
     focus: "#F066A4",
     selected_tab: "#1F212E",
+    toolbar: 0x323549,
     icon_button_foreground: 0xB0B2C4,
-    icon_button_selected: 0x4A2C3D,
+    accent_soft: 0x4A2C3D,
+    // The brand pink needs a lighter tone over the soft accent surface.
+    accent_text: 0xF477AF,
+    nav_selected: 0x44303F,
+    glass: 0x323549D1,
+    tag: 0x343649,
+    amber: 0xDDB055,
+    amber_fill: 0xDDB05524,
+    teal: 0x57BDB7,
+    teal_fill: 0x57BDB724,
     icon_button_hover: 0xFFFFFF18,
-    switch_track: "#81849A",
+    switch_track: "#45485E",
+    switch_off_thumb: 0xA4A7BB,
+    chrome: "#181923",
+    field: "#1A1B26",
     recessed: 0x1A1B26,
     primary_highlight: 0xFFFFFF47,
     primary_shadow: 0x00000059,
     secondary_highlight: 0xFFFFFF0F,
     secondary_shadow: None,
     input_shadow: 0x00000047,
+    glass_highlight: 0xFFFFFF12,
+    glass_shadow: 0x00000059,
+    glass_blur: px(24.),
 };
 
 pub(super) const LIGHT: Colors = Colors {
@@ -77,21 +129,45 @@ pub(super) const LIGHT: Colors = Colors {
     // White lettering in the mockup falls below 4.5:1 on this pink.
     on_primary: "#1E1418",
     secondary: "#FFFFFF",
+    secondary_hover: "#FFFFFF",
     focus: "#A12F65",
     selected_tab: "#E3E6EA",
+    toolbar: 0xF7F8FA,
     icon_button_foreground: 0x555A63,
-    icon_button_selected: 0xF5DEE8,
+    accent_soft: 0xF5DEE8,
+    accent_text: 0x9B2E60,
+    nav_selected: 0xEEDDE5,
+    glass: 0xFFFFFFD6,
+    tag: 0xE6E9ED,
+    amber: 0x75500F,
+    amber_fill: 0xA874141F,
+    teal: 0x146963,
+    teal_fill: 0x198E871F,
     icon_button_hover: 0x00000012,
-    switch_track: "#777B85",
+    switch_track: "#CDD1D8",
+    switch_off_thumb: 0x686D77,
+    chrome: "#DCDFE4",
+    field: "#E2E5E9",
     recessed: 0xE2E5E9,
     primary_highlight: 0xFFFFFF59,
     primary_shadow: 0x96285A40,
     secondary_highlight: 0xFFFFFFB3,
     secondary_shadow: Some(0x00000017),
     input_shadow: 0x00000014,
+    glass_highlight: 0xFFFFFFE6,
+    glass_shadow: 0x1E233224,
+    glass_blur: px(20.),
 };
 
 impl Colors {
+    pub(super) fn chrome(&self) -> &'static str {
+        self.chrome
+    }
+
+    pub(super) fn field(&self) -> &'static str {
+        self.field
+    }
+
     pub(super) fn recessed(&self) -> Hsla {
         rgb(self.recessed).into()
     }
@@ -113,6 +189,13 @@ impl Colors {
 
     pub(super) fn recessed_elevation(&self) -> Vec<BoxShadow> {
         vec![shadow(self.input_shadow, px(2.), true)]
+    }
+
+    pub(super) fn glass_elevation(&self) -> Vec<BoxShadow> {
+        vec![
+            shadow(self.glass_shadow, self.glass_blur, false),
+            shadow(self.glass_highlight, px(0.), true),
+        ]
     }
 }
 

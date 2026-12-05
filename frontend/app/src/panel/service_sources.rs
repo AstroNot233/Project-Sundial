@@ -8,7 +8,7 @@ use axlauncher_scheduler::UiKey;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Context, Disableable, Entity, GroupBox, IndexPath, IntoElement,
-    Label, Select, SelectEvent, SelectItem, SelectState, SharedString, Switch, Window, h_flex,
+    Label, QuietSwitch, Select, SelectEvent, SelectItem, SelectState, SharedString, Window, h_flex,
     v_flex,
 };
 
@@ -369,9 +369,7 @@ impl RootView {
             .gap_1()
             .pt_2()
             .child(
-                Switch::new("doh")
-                    .label(tr(cx, "settings.sources.doh.label"))
-                    .checked(enabled)
+                QuietSwitch::new("doh", tr(cx, "settings.sources.doh.label"), enabled)
                     .disabled(disabled)
                     .on_change(cx.listener(|view, enabled, window, cx| {
                         view.save_doh(*enabled, window, cx);
@@ -390,13 +388,15 @@ impl RootView {
             .gap_1()
             .pt_2()
             .child(
-                Switch::new("fallen-proxy")
-                    .label(tr(cx, "settings.sources.fallen-proxy.label"))
-                    .checked(self.fallen_proxy().is_some())
-                    .disabled(disabled)
-                    .on_change(cx.listener(|view, enabled, window, cx| {
-                        view.save_fallen_proxy(*enabled, window, cx);
-                    })),
+                QuietSwitch::new(
+                    "fallen-proxy",
+                    tr(cx, "settings.sources.fallen-proxy.label"),
+                    self.fallen_proxy().is_some(),
+                )
+                .disabled(disabled)
+                .on_change(cx.listener(|view, enabled, window, cx| {
+                    view.save_fallen_proxy(*enabled, window, cx);
+                })),
             )
             .child(
                 Label::new(tr(cx, "settings.sources.fallen-proxy.description"))

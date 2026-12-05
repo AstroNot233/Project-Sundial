@@ -24,7 +24,7 @@ fn config_applies_design_colors_to_native_controls_in_both_modes() {
         assert_eq!(theme.tokens.button_secondary.color, rgb(secondary).into());
         assert_eq!(theme.tokens.tab_active.color, rgb(selected_tab).into());
         assert_ne!(theme.tokens.switch.color, theme.tokens.primary.color);
-        assert_ne!(theme.tokens.switch.color, theme.tokens.switch_thumb.color);
+        assert_eq!(theme.tokens.switch_thumb.color, rgb(0xFFFFFF).into());
     }
 }
 
@@ -49,9 +49,10 @@ fn normal_control_text_has_readable_contrast() {
         assert!(
             contrast(
                 color(colors.switch_track).into(),
-                color(colors.on_primary).into()
+                rgb(colors.switch_off_thumb)
             ) >= 3.
         );
+        assert!(contrast(rgb(colors.accent_soft), rgb(colors.accent_text)) >= 4.5);
     }
 }
 

@@ -70,6 +70,9 @@ impl Palette {
         .into();
         config.font_family = Some(tokens::UI_FONT_FAMILY.into());
         let colors = self.colors();
+        config.colors.background = Some(colors.selected_tab.into());
+        config.colors.title_bar = Some(colors.chrome().into());
+        config.colors.sidebar = Some(colors.chrome().into());
         config.colors.foreground = Some(colors.foreground.into());
         config.colors.muted_foreground = Some(colors.muted_text.into());
         config.colors.primary = Some(colors.primary.into());
@@ -84,7 +87,7 @@ impl Palette {
         config.colors.secondary_foreground = Some(colors.foreground.into());
         config.colors.button_secondary = None;
         config.colors.button_secondary_foreground = None;
-        config.colors.button_secondary_hover = None;
+        config.colors.button_secondary_hover = Some(colors.secondary_hover.into());
         config.colors.button_secondary_active = None;
         config.colors.secondary_hover = None;
         config.colors.secondary_active = None;
@@ -92,8 +95,9 @@ impl Palette {
         config.colors.tab_active = Some(colors.selected_tab.into());
         config.colors.tab_active_foreground = Some(colors.foreground.into());
         config.colors.tab_foreground = Some(colors.muted_text.into());
+        config.colors.tab_bar_segmented = Some(colors.field().into());
         config.colors.switch = Some(colors.switch_track.into());
-        config.colors.switch_thumb = Some(colors.on_primary.into());
+        config.colors.switch_thumb = Some(tokens::SWITCH_ON_THUMB.into());
         config
     }
 }

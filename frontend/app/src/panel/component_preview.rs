@@ -1,25 +1,38 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_ui::kit::assets::IconName;
+mod selection;
+
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, Button, Context, Entity, GroupBox, IndexPath, InputState, IntoElement, Label,
-    Render, SelectState, Switch, Window, compact_secondary_button, compact_select, folder_tab,
-    folder_tabs, h_flex, outlined_button, prepend_icon_button, primary_button, rems,
-    secondary_button, square_icon_button, text_input, tonal_button, v_flex,
+    ActiveTheme, App, Button, CheckboxState, Context, ElementId, Entity, GroupBox, IconName,
+    IndexPath, InputState, IntoElement, Label, Render, SelectState, TagKind, Window, add_button,
+    category_chip, edge_tabs, filled_icon_button, folder_tab, folder_tabs, glass_button, h_flex,
+    launch_button, navigation_tile, outlined_button, play_button, prepend_icon_button,
+    primary_button, secondary_button, square_icon_button, tag, tonal_button, v_flex,
 };
 
 use crate::i18n::tr;
 
 const CHOICES: [&str; 3] = ["Vanilla", "Fabric", "NeoForge"];
+const DESTINATIONS: [(IconName, &str); 3] = [
+    (IconName::Star, "component-preview.favorites"),
+    (IconName::LayoutDashboard, "component-preview.dashboard"),
+    (IconName::FileText, "component-preview.news"),
+];
 
 pub(super) struct ComponentPreview {
     input: Entity<InputState>,
+    compact_input: Entity<InputState>,
     select: Entity<SelectState<Vec<&'static str>>>,
+    active_select: Entity<SelectState<Vec<&'static str>>>,
     disabled_select: Entity<SelectState<Vec<&'static str>>>,
     selected_tab: usize,
-    selected_icon: IconName,
+    selected_destination: usize,
+    segment: usize,
+    category: usize,
+    checkboxes: [CheckboxState; 3],
+    added: bool,
     switch_on: bool,
 }
 
@@ -29,54 +42,74 @@ impl ComponentPreview {
             input: cx.new(|cx| {
                 InputState::new(window, cx).placeholder(tr(cx, "component-preview.input"))
             }),
+            compact_input: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(tr(cx, "component-preview.compact-search"))
+            }),
             select: cx
                 .new(|cx| SelectState::new(CHOICES.to_vec(), Some(IndexPath::new(1)), window, cx)),
+            active_select: cx
+                .new(|cx| SelectState::new(CHOICES.to_vec(), Some(IndexPath::new(2)), window, cx)),
             disabled_select: cx
                 .new(|cx| SelectState::new(CHOICES.to_vec(), Some(IndexPath::new(1)), window, cx)),
             selected_tab: 0,
-            selected_icon: IconName::Star,
+            selected_destination: 0,
+            segment: 0,
+            category: 0,
+            checkboxes: [
+                CheckboxState::Unchecked,
+                CheckboxState::Checked,
+                CheckboxState::Indeterminate,
+            ],
+            added: false,
             switch_on: true,
         }
     }
 }
 
 impl Render for ComponentPreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         v_flex()
             .id("component-preview")
             .flex_shrink_0()
             .gap_4()
             .child(
-                GroupBox::new()
-                    .id("preview-buttons")
-                    .title(
-                        Label::new(tr(cx, "component-preview.buttons"))
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(
-                        v_flex()
-                            .gap_3()
-                            .child(self.render_buttons(cx))
-                            .child(self.render_icon_buttons(cx)),
-                    ),
+                preview_group("component-preview.buttons", cx).child(
+                    v_flex()
+                        .gap_3()
+                        .child(self.render_buttons(cx))
+                        .child(self.render_icon_buttons(cx)),
+                ),
             )
-            .child(self.render_fields(cx))
-            .child(self.render_tabs(cx))
             .child(
-                Switch::new("component-preview-switch")
-                    .checked(self.switch_on)
-                    .label(tr(cx, "component-preview.switch"))
-                    .on_change(cx.listener(|this, checked, _, cx| {
-                        this.switch_on = *checked;
-                        cx.notify();
-                    })),
+                preview_group("component-preview.inputs", cx).child(
+                    v_flex()
+                        .gap_3()
+                        .child(self.render_fields(cx))
+                        .child(self.render_switches(window, cx))
+                        .child(self.render_segments(cx)),
+                ),
+            )
+            .child(preview_group("component-preview.tags", cx).child(self.render_tags(cx)))
+            .child(
+                preview_group("component-preview.navigation", cx).child(
+                    v_flex()
+                        .gap_3()
+                        .child(self.render_navigation(cx))
+                        .child(self.render_tabs(cx)),
+                ),
             )
     }
 }
 
 impl ComponentPreview {
-    fn render_buttons(&self, cx: &App) -> impl IntoElement + use<> {
+    fn render_buttons(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        v_flex()
+            .gap_3()
+            .child(self.render_standard_buttons(cx))
+            .child(self.render_launch_buttons(cx))
+    }
+
+    fn render_standard_buttons(&self, cx: &App) -> impl IntoElement + use<> {
         h_flex()
             .flex_wrap()
             .items_center()
@@ -88,10 +121,6 @@ impl ComponentPreview {
             .child(
                 secondary_button("preview-secondary", false, cx)
                     .label(tr(cx, "component-preview.secondary")),
-            )
-            .child(
-                compact_secondary_button("preview-compact", false, cx)
-                    .label(tr(cx, "component-preview.compact")),
             )
             .child(
                 primary_button("preview-disabled", true, cx)
@@ -108,72 +137,189 @@ impl ComponentPreview {
                 outlined_button("preview-outlined", false, cx)
                     .label(tr(cx, "component-preview.outlined")),
             )
+            .child(
+                glass_button("preview-glass", cx)
+                    .icon(IconName::ChevronsUpDown)
+                    .label(tr(cx, "component-preview.glass")),
+            )
+    }
+
+    fn render_launch_buttons(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let launch = tr(cx, "instances.launch");
+        h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .child(launch_button("preview-launch", false, false, false, cx).label(launch))
+            .child(launch_button("preview-launch-primary", true, false, false, cx).label(launch))
+            .child(launch_button("preview-launch-small", false, true, false, cx).label(launch))
+            .child(
+                launch_button("preview-launch-small-primary", true, true, false, cx).label(launch),
+            )
+            .child(
+                add_button("preview-add", false, self.added, cx)
+                    .label(tr(
+                        cx,
+                        if self.added {
+                            "component-preview.added"
+                        } else {
+                            "component-preview.add"
+                        },
+                    ))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.added = true;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                add_button("preview-add-primary", true, false, cx)
+                    .label(tr(cx, "component-preview.add"))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.added = !view.added;
+                        cx.notify();
+                    })),
+            )
+            .child(play_button("preview-play", false, cx).label(tr(cx, "component-preview.play")))
     }
 
     fn render_icon_buttons(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
-        let examples = [
-            (
-                "preview-favorites",
+        h_flex()
+            .gap_1()
+            .children(
+                DESTINATIONS
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (icon, label))| {
+                        self.render_icon_button(
+                            ("preview-icon", index).into(),
+                            index,
+                            icon,
+                            tr(cx, label),
+                            cx,
+                        )
+                    }),
+            )
+            .child(filled_icon_button(
+                "preview-filled",
                 IconName::Star,
-                "component-preview.favorites",
-            ),
-            (
-                "preview-dashboard",
-                IconName::LayoutDashboard,
-                "component-preview.dashboard",
-            ),
-            ("preview-news", IconName::FileText, "component-preview.news"),
-        ];
-        h_flex().gap_1().children(
-            examples
-                .into_iter()
-                .map(|(id, icon, label)| self.render_icon_button(id, icon, tr(cx, label), cx)),
-        )
+                tr(cx, "component-preview.favorites"),
+                false,
+                cx,
+            ))
+            .child(filled_icon_button(
+                "preview-small-icon",
+                IconName::FileText,
+                tr(cx, "component-preview.news"),
+                true,
+                cx,
+            ))
     }
 
     fn render_icon_button(
         &self,
-        id: &'static str,
+        id: ElementId,
+        index: usize,
         icon: IconName,
         label: &'static str,
         cx: &Context<'_, Self>,
     ) -> Button {
-        square_icon_button(id, icon, label, self.selected_icon == icon, cx).on_click(cx.listener(
-            move |this, _, _, cx| {
-                this.selected_icon = icon;
-                cx.notify();
-            },
-        ))
+        square_icon_button(id, icon, label, self.selected_destination == index, cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.select_destination(index, cx)))
     }
 
-    fn render_fields(&self, cx: &App) -> impl IntoElement + use<> {
+    fn render_tags(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let badges = [
+            (TagKind::Primary, tr(cx, "component-preview.optimization")),
+            (TagKind::Neutral, tr(cx, "component-preview.client")),
+            (TagKind::Source, "Modrinth"),
+            (TagKind::Snapshot, tr(cx, "component-preview.snapshot")),
+            (TagKind::AprilFools, tr(cx, "component-preview.april-fools")),
+            (TagKind::Count, "2"),
+        ];
+        let categories = [
+            ("preview-all", "component-preview.all", 12, false),
+            ("preview-projects", "component-preview.mods", 10, false),
+            (
+                "preview-duplicates",
+                "component-preview.duplicates",
+                2,
+                true,
+            ),
+        ];
         v_flex()
-            .w_full()
-            .max_w(rems(36.))
             .gap_3()
             .child(
-                text_input(&self.input, false, cx)
-                    .id("preview-input")
-                    .aria_label(tr(cx, "component-preview.input-label"))
-                    .w_full(),
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(badges.into_iter().map(|(kind, title)| tag(kind, title, cx))),
             )
             .child(
                 h_flex()
-                    .w_full()
-                    .gap_3()
-                    .child(
-                        compact_select(&self.select, false, cx)
-                            .id("preview-select")
-                            .accessibility_label(tr(cx, "component-preview.select"))
-                            .w_40(),
-                    )
-                    .child(
-                        compact_select(&self.disabled_select, true, cx)
-                            .id("preview-select-disabled")
-                            .accessibility_label(tr(cx, "component-preview.disabled-select"))
-                            .w_40(),
-                    ),
+                    .flex_wrap()
+                    .gap_2()
+                    .children(categories.into_iter().enumerate().map(
+                        |(index, (id, label, count, warning))| {
+                            category_chip(
+                                id,
+                                tr(cx, label),
+                                count,
+                                self.category == index,
+                                warning,
+                                cx,
+                            )
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.select_category(index, cx)),
+                            )
+                        },
+                    )),
             )
+    }
+
+    fn render_navigation(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        h_flex()
+            .items_start()
+            .gap_3()
+            .child(
+                edge_tabs(cx).children(DESTINATIONS.into_iter().enumerate().map(
+                    |(index, (icon, label))| {
+                        self.render_icon_button(
+                            ("preview-edge", index).into(),
+                            index,
+                            icon,
+                            tr(cx, label),
+                            cx,
+                        )
+                    },
+                )),
+            )
+            .children(
+                DESTINATIONS
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (icon, label))| {
+                        navigation_tile(
+                            ("preview-nav", index),
+                            icon,
+                            tr(cx, label),
+                            self.selected_destination == index,
+                            cx,
+                        )
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.select_destination(index, cx)),
+                        )
+                    }),
+            )
+    }
+
+    fn select_category(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        self.category = index;
+        cx.notify();
+    }
+
+    fn select_destination(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        self.selected_destination = index;
+        cx.notify();
     }
 
     fn render_tabs(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
@@ -191,4 +337,12 @@ impl ComponentPreview {
                 cx.notify();
             }))
     }
+}
+
+fn preview_group(key: &'static str, cx: &App) -> GroupBox {
+    GroupBox::new().id(key).title(
+        Label::new(tr(cx, key))
+            .text_sm()
+            .text_color(cx.theme().muted_foreground),
+    )
 }

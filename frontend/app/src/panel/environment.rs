@@ -15,7 +15,7 @@ use axlauncher_core::desktop::settings::{
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
-    GroupBox, Hsla, Input, InputEvent, InputState, IntoElement, Label, Switch, Window, h_flex,
+    GroupBox, Hsla, Input, InputEvent, InputState, IntoElement, Label, QuietSwitch, Window, h_flex,
     v_flex,
 };
 
@@ -189,13 +189,14 @@ impl RootView {
         v_flex()
             .gap_3()
             .child(
-                Switch::new("theme-switch")
-                    .self_start()
-                    .checked(self.theme == ThemeChoice::Light)
-                    .label(tr(cx, "settings.theme.light"))
-                    .on_change(cx.listener(|this, light, _window, cx| {
-                        this.toggle_theme(*light, cx);
-                    })),
+                QuietSwitch::new(
+                    "theme-switch",
+                    tr(cx, "settings.theme.light"),
+                    self.theme == ThemeChoice::Light,
+                )
+                .on_change(cx.listener(|this, light, _window, cx| {
+                    this.toggle_theme(*light, cx);
+                })),
             )
             .child(
                 h_flex()

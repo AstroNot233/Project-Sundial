@@ -10,7 +10,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId,
     IntoElement, Label, RadioGroup, Render, Sizable, Window, div, folder_tab, folder_tabs, h_flex,
-    primary_button, text_input, v_flex,
+    primary_button, search_input, v_flex,
 };
 
 use super::kind_picker::kind_names;
@@ -74,7 +74,7 @@ impl Discover {
                     .gap_2()
                     .child(
                         div().min_w_0().flex_1().child(
-                            text_input(&self.input, false, cx)
+                            search_input(&self.input, false, false, cx)
                                 .id("catalog-query")
                                 .aria_label(input_label),
                         ),
