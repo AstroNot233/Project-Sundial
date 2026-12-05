@@ -188,24 +188,11 @@ enum OldArchive {
 }
 
 fn old_archive_id(root: &Path) -> Result<OldArchive, ArchiveError> {
-    let path = Document::Archive.path(root);
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(OldArchive::Missing),
-        Err(source) => {
-            return Err(ArchiveError::Read { path, source });
-        }
-    };
-    let Ok(schema) = serde_json::from_slice::<Schema>(&bytes) else {
-        return Ok(OldArchive::Unreadable);
-    };
-    if schema.schema_version != super::ARCHIVE_SCHEMA_VERSION {
-        return Ok(OldArchive::Unreadable);
+    match super::read_archive_unlocked(root) {
+        Ok(Some(archive)) => Ok(OldArchive::Same(archive.archive_id)),
+        Ok(None) => Ok(OldArchive::Missing),
+        Err(_) => Ok(OldArchive::Unreadable),
     }
-    Ok(serde_json::from_slice::<ArchiveDocument>(&bytes)
-        .map_or(OldArchive::Unreadable, |archive| {
-            OldArchive::Same(archive.archive_id)
-        }))
 }
 
 fn registration(
