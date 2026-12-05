@@ -13,7 +13,9 @@
 //! Swapping the component system later means rewriting this crate alone.
 
 mod controls;
+mod feedback;
 mod indicators;
+mod overlays;
 mod palette;
 mod toggle;
 mod tokens;
@@ -28,7 +30,12 @@ pub use controls::{
     play_button, prepend_icon_button, primary_button, search_input, secondary_button,
     segmented_control, segmented_tab, square_icon_button, text_input, tonal_button,
 };
+pub use feedback::{ProgressState, quiet_progress, quiet_toast};
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_tile, tag};
+pub use overlays::{
+    ConfirmationKind, open_quiet_confirmation, open_quiet_dialog, quiet_dropdown, quiet_popover,
+    quiet_tooltip,
+};
 pub use palette::Palette;
 pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox};
 
@@ -36,7 +43,8 @@ pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox};
 pub use gpui_kit::base::test_support::snapshots as accessibility_snapshots;
 
 pub use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, Size, StyledExt, WindowExt,
+    ActiveTheme, Disableable, Icon, IconName, IndexPath, Placement, Sizable, Size, StyledExt,
+    WindowExt,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     dialog::{DialogEntrance, DialogFooter},
@@ -46,7 +54,7 @@ pub use gpui_kit::component::{
     label::Label,
     link::Link,
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-    notification::Notification,
+    notification::NotificationType,
     pagination::Pagination,
     progress::Progress,
     radio::RadioGroup,

@@ -13,10 +13,10 @@ use axlauncher_core::desktop::{
     instance_model::Instance,
     instance_settings::{InstanceTarget, submit_deletion, submit_isolation},
 };
-use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    App, AsyncWindowContext, Button, ButtonVariants, Context, DialogFooter, Disableable, ElementId,
-    Notification, Sizable, WeakEntity, Window, WindowExt,
+    App, AsyncWindowContext, Button, ButtonVariants, ConfirmationKind, Context, Disableable,
+    ElementId, NotificationType, Sizable, WeakEntity, Window, WindowExt, open_quiet_confirmation,
+    quiet_toast,
 };
 
 use super::{InstanceOperation, RootView};
@@ -99,7 +99,10 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         if let Err(error) = result {
-            window.push_notification(Notification::error(error.to_string()), cx);
+            window.push_notification(
+                quiet_toast(NotificationType::Error, error.to_string(), cx),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -187,9 +190,13 @@ impl RootView {
 
     fn report_open_folder(result: Result<(), InstanceCommandError>, cx: &mut AsyncWindowContext) {
         let Err(error) = result else { return };
-        let notification =
-            Notification::error(error.to_string()).title("Could not open the instance folder");
-        let _ = cx.update(|window, cx| window.push_notification(notification, cx));
+        if let Err(error) = cx.update(|window, cx| {
+            let notification = quiet_toast(NotificationType::Error, error.to_string(), cx)
+                .title("Could not open the instance folder");
+            window.push_notification(notification, cx);
+        }) {
+            tracing::debug!(%error, "instance folder feedback window closed");
+        }
     }
 
     fn confirm_instance_deletion(
@@ -202,35 +209,26 @@ impl RootView {
             return;
         };
         let view = cx.weak_entity();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let target = folder.clone();
-            let view = view.clone();
-            let cancel = Button::new("cancel-delete-instance")
-                .label("Cancel")
-                .on_click(|_, window, cx| window.close_dialog(cx));
-            let delete = Button::new("confirm-delete-instance")
-                .danger()
-                .label("Delete")
-                .on_click(move |_, window, cx| Self::submit_deletion(&view, &target, window, cx));
-            dialog
-                .title(format!("Delete “{}”?", folder.name))
-                .description(deletion_description(folder.target.is_minecraft()))
-                // Enter on the dialog itself must not commit a destructive action.
-                .on_ok(|_, _, _| false)
-                .footer(DialogFooter::new().child(cancel).child(delete))
-        });
+        open_quiet_confirmation(
+            window,
+            cx,
+            ConfirmationKind::Destructive,
+            format!("Delete “{}”?", folder.name),
+            deletion_description(folder.target.is_minecraft()),
+            ("Cancel", "Delete"),
+            move |window, cx| Self::submit_deletion(&view, &folder, window, cx),
+        );
     }
 
     fn submit_deletion(
         view: &WeakEntity<Self>,
-        target: &InstanceFolder,
+        folder: &InstanceFolder,
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.close_dialog(cx);
-        let _ = view.update(cx, |view, cx| {
-            view.delete_instance(target.clone(), window, cx)
-        });
+        let Some(view) = view.upgrade() else { return };
+        let folder = folder.clone();
+        view.update(cx, |view, cx| view.delete_instance(folder, window, cx));
     }
 
     fn delete_instance(
@@ -245,15 +243,21 @@ impl RootView {
             || current.is_none_or(|entry| !folder.target.matches(entry))
         {
             window.push_notification(
-                Notification::error("This instance changed. Reopen the confirmation to continue."),
+                quiet_toast(
+                    NotificationType::Error,
+                    "This instance changed. Reopen the confirmation to continue.",
+                    cx,
+                ),
                 cx,
             );
             return;
         }
         if self.instance_files_busy(&folder.directory) {
             window.push_notification(
-                Notification::error(
+                quiet_toast(
+                    NotificationType::Error,
                     "Close Minecraft or let the installation finish before deleting this instance.",
+                    cx,
                 ),
                 cx,
             );
@@ -303,8 +307,8 @@ impl RootView {
         let removal = match result {
             Ok(removal) => removal,
             Err(error) => {
-                let notification =
-                    Notification::error(error).title(format!("Could not delete {name}"));
+                let notification = quiet_toast(NotificationType::Error, error, cx)
+                    .title(format!("Could not delete {name}"));
                 return window.push_notification(notification, cx);
             }
         };

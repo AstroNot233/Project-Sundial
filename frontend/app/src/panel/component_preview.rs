@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod interaction;
 mod selection;
 
 #[cfg(test)]
@@ -39,6 +40,8 @@ pub(super) struct ComponentPreview {
     added: bool,
     primary_added: bool,
     switch_on: bool,
+    show_snapshots: bool,
+    descending_sort: bool,
 }
 
 impl ComponentPreview {
@@ -68,6 +71,8 @@ impl ComponentPreview {
             added: false,
             primary_added: false,
             switch_on: true,
+            show_snapshots: false,
+            descending_sort: false,
         }
     }
 }
@@ -104,6 +109,7 @@ impl Render for ComponentPreview {
                         .child(self.render_tabs(cx)),
                 ),
             )
+            .child(self.render_interactions(cx))
     }
 }
 

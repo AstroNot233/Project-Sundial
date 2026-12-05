@@ -8,9 +8,9 @@ use axlauncher_core::desktop::content::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, Anchor, App, Button, ButtonVariants, Checkbox, Div, DropdownMenu, ElementId,
-    IconName, IntoElement, ObjectFit, PopupMenuItem, SharedString, Sizable, Tooltip, Window, div,
-    h_flex, img, rems,
+    ActiveTheme, Anchor, App, Button, ButtonVariants, Checkbox, Div, ElementId, IconName,
+    IntoElement, ObjectFit, PopupMenuItem, SharedString, Sizable, Window, div, h_flex, img,
+    quiet_dropdown, quiet_tooltip, rems,
 };
 
 use super::super::selection::Selection;
@@ -87,7 +87,7 @@ pub(super) fn row(
         .child(
             cell(full_path.clone(), PATH_WIDTH)
                 .id("path")
-                .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx)),
+                .tooltip(move |window, cx| quiet_tooltip(full_path.clone(), window, cx)),
         )
         .children(COLUMNS.into_iter().enumerate().skip(1).zip(columns).map(
             |((index, (_, width)), value)| {
@@ -131,15 +131,22 @@ fn row_menu(
     let enabled = !entry.enabled;
     let versions = entry.catalog_details().project.is_some() && !busy;
     let label = tr(cx, "content-index.row-actions");
-    h_flex().w_7().flex_shrink_0().justify_end().child(
-        Button::new(ElementId::Name(format!("content-actions:{path}").into()))
-            .debug_selector(|| format!("content-index-row-menu:{path}"))
-            .small()
-            .ghost()
-            .icon(IconName::Ellipsis)
-            .accessibility_label(label)
-            .tooltip(label)
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+    let trigger = Button::new(ElementId::Name(format!("content-actions:{path}").into()))
+        .debug_selector(|| format!("content-index-row-menu:{path}"))
+        .small()
+        .ghost()
+        .icon(IconName::Ellipsis)
+        .accessibility_label(label)
+        .tooltip(label);
+    h_flex()
+        .w_7()
+        .flex_shrink_0()
+        .justify_end()
+        .child(quiet_dropdown(
+            trigger,
+            Anchor::TopRight,
+            false,
+            move |menu, _, cx| {
                 let reveal = row_menu_item(
                     &path,
                     &action,
@@ -160,8 +167,8 @@ fn row_menu(
                         )
                         .disabled(!versions),
                     )
-            }),
-    )
+            },
+        ))
 }
 
 fn kind_label(kind: ResourceKind, cx: &App) -> &'static str {

@@ -43,7 +43,10 @@ impl Palette {
             Self::Light => registry.default_light_theme(),
         };
         let config = Rc::new(self.configure(base));
-        Theme::update(cx, |theme| theme.apply_config(&config));
+        Theme::update(cx, |theme| {
+            theme.apply_config(&config);
+            theme.notification.width = tokens::TOAST_WIDTH;
+        });
     }
 
     pub(super) fn current(cx: &App) -> Self {
@@ -98,6 +101,10 @@ impl Palette {
         config.colors.tab_bar_segmented = Some(colors.field().into());
         config.colors.switch = Some(colors.switch_track.into());
         config.colors.switch_thumb = Some(tokens::SWITCH_ON_THUMB.into());
+        config.colors.popover = Some(colors.menu.into());
+        config.colors.popover_foreground = Some(colors.foreground.into());
+        config.colors.accent = Some(colors.menu_highlight.into());
+        config.colors.accent_foreground = Some(colors.foreground.into());
         config
     }
 }

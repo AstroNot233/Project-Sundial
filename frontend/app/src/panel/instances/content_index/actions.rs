@@ -9,8 +9,8 @@ use axlauncher_core::desktop::content::{
     UpgradeReport, VersionRef,
 };
 use axlauncher_ui::{
-    App, AppContext, AsyncWindowContext, Button, ButtonVariants, Context, DialogFooter,
-    Notification, ParentElement, WeakEntity, Window, WindowExt,
+    App, AppContext, AsyncWindowContext, ConfirmationKind, Context, NotificationType, WeakEntity,
+    Window, WindowExt, open_quiet_confirmation, quiet_toast,
 };
 
 use crate::{
@@ -89,18 +89,32 @@ impl ContentIndexDebug {
                 tr(cx, "content-index.modpack-warning")
             );
         }
-        let label = tr(cx, action);
-        window.open_alert_dialog(cx, move |dialog, _, cx| {
-            let cancel = Button::new("content-index-cancel-action")
-                .label(tr(cx, "content-index.cancel"))
-                .on_click(|_, window, cx| window.close_dialog(cx));
-            let execute = Self::confirm_button(label, &command, &instance, &panel);
-            dialog
-                .title(title.clone())
-                .description(description.clone())
-                .on_ok(|_, _, _| false)
-                .footer(DialogFooter::new().child(cancel).child(execute))
-        });
+        let kind = match command {
+            Command::Remove(..) => ConfirmationKind::Destructive,
+            Command::Upgrade(..) => ConfirmationKind::Standard,
+        };
+        let actions = (tr(cx, "content-index.cancel"), tr(cx, action));
+        open_quiet_confirmation(
+            window,
+            cx,
+            kind,
+            title,
+            description,
+            actions,
+            move |window, cx| Self::run_confirmation(&panel, &instance, &command, window, cx),
+        );
+    }
+
+    fn run_confirmation(
+        panel: &WeakEntity<Self>,
+        instance: &ContentInstance,
+        command: &Command,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(panel) = panel.upgrade() else { return };
+        let command = command.clone();
+        panel.update(cx, |panel, cx| panel.execute(instance, command, window, cx));
     }
 
     fn execute(
@@ -335,25 +349,6 @@ impl Command {
 }
 
 impl ContentIndexDebug {
-    fn confirm_button(
-        label: &'static str,
-        command: &Command,
-        instance: &ContentInstance,
-        panel: &WeakEntity<Self>,
-    ) -> Button {
-        let button = Button::new("content-index-confirm-action").label(label);
-        let button = match command {
-            Command::Remove(..) => button.danger(),
-            Command::Upgrade(..) => button.primary(),
-        };
-        let (command, instance, panel) = (command.clone(), instance.clone(), panel.clone());
-        button.on_click(move |_, window, cx| {
-            window.close_dialog(cx);
-            let command = command.clone();
-            let _ = panel.update(cx, |p, cx| p.execute(&instance, command, window, cx));
-        })
-    }
-
     fn finish_operation<R>(
         panel: WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
@@ -388,7 +383,7 @@ impl ContentIndexDebug {
         if failed > 0 {
             notify_error(message, window, cx);
         } else if succeeded > 0 {
-            window.push_notification(Notification::success(message), cx);
+            window.push_notification(quiet_toast(NotificationType::Success, message, cx), cx);
         }
     }
 
@@ -462,14 +457,14 @@ fn report_required(
         "content-index.missing-required",
         projects.iter().map(|project| project.as_str()),
     ) {
-        window.push_notification(Notification::warning(message), cx);
+        window.push_notification(quiet_toast(NotificationType::Warning, message, cx), cx);
     }
 }
 
 fn report_backup(outcome: &SwitchOutcome, window: &mut Window, cx: &mut App) {
     if let SwitchOutcome::Replaced(BackupOutcome::Kept { file_name }) = outcome {
         let message = interpolate(tr(cx, "content-index.backup-kept"), &[("file", file_name)]);
-        window.push_notification(Notification::warning(message), cx);
+        window.push_notification(quiet_toast(NotificationType::Warning, message, cx), cx);
     }
 }
 
@@ -485,5 +480,5 @@ pub(super) fn warning_text<'a>(
 }
 
 fn notify_error(message: impl Into<String>, window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::error(message.into()), cx);
+    window.push_notification(quiet_toast(NotificationType::Error, message.into(), cx), cx);
 }

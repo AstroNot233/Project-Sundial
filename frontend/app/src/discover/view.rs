@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod controls;
+
 use std::collections::BTreeMap;
 
 use crate::i18n::interpolate;
@@ -8,16 +10,14 @@ use axlauncher_content_render::ContentImages;
 use axlauncher_core::desktop::content_catalog::VersionFile;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId,
-    IntoElement, Label, RadioGroup, Render, Sizable, Window, div, folder_tab, folder_tabs, h_flex,
-    primary_button, search_input, v_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, IntoElement, Label,
+    Render, Sizable, Window, div, folder_tab, folder_tabs, h_flex, v_flex,
 };
 
 use super::kind_picker::kind_names;
 use super::project_icon::project_icon;
 use super::{
-    Discover, MODES, Mode, Output, PROVIDERS, PageCursor, ProjectOutput, ProjectSummary,
-    ProjectTab, Provider, VersionSummary, sort_options, tr,
+    Discover, Output, PageCursor, ProjectOutput, ProjectSummary, ProjectTab, VersionSummary, tr,
 };
 
 impl Render for Discover {
@@ -41,84 +41,6 @@ impl Render for Discover {
 }
 
 impl Discover {
-    fn render_controls(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        let providers = RadioGroup::horizontal("catalog-provider")
-            .children(["Modrinth", "CurseForge"])
-            .selected_index(
-                PROVIDERS
-                    .iter()
-                    .position(|provider| *provider == self.provider),
-            )
-            .on_change(cx.listener(Self::select_provider));
-        let modes = RadioGroup::horizontal("catalog-mode")
-            .children(MODES.map(|mode| tr(cx, mode.label())))
-            .selected_index(MODES.iter().position(|mode| *mode == self.mode))
-            .on_change(cx.listener(Self::select_mode));
-        let input_label = tr(cx, self.input_label());
-        let loading = self.request.is_some();
-        v_flex()
-            .gap_2()
-            .child(providers)
-            .child(modes)
-            .when(
-                self.mode == Mode::Search
-                    || (self.mode == Mode::Project && self.provider == Provider::CurseForge),
-                |controls| controls.child(self.render_kind_picker(cx)),
-            )
-            .when(self.mode == Mode::Search, |controls| {
-                controls.child(self.render_sort(cx))
-            })
-            .child(Label::new(input_label).text_sm())
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div().min_w_0().flex_1().child(
-                            search_input(&self.input, false, false, cx)
-                                .id("catalog-query")
-                                .aria_label(input_label),
-                        ),
-                    )
-                    .child(
-                        primary_button("catalog-run", loading, cx)
-                            .label(tr(cx, self.mode.action()))
-                            .on_click(cx.listener(|view, _, _, cx| view.submit(cx))),
-                    )
-                    .when(loading, |row| {
-                        row.child(
-                            Button::new("catalog-cancel")
-                                .small()
-                                .ghost()
-                                .label(tr(cx, "discover.cancel"))
-                                .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
-                        )
-                    }),
-            )
-    }
-
-    fn render_sort(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        v_flex()
-            .gap_1()
-            .child(Label::new(tr(cx, "discover.sort.label")).text_sm())
-            .child(
-                RadioGroup::horizontal("catalog-sort")
-                    .children(sort_options(self.provider).map(|(_, key)| tr(cx, key)))
-                    .selected_index(
-                        sort_options(self.provider).position(|(sort, _)| sort == self.sort),
-                    )
-                    .on_change(cx.listener(Self::select_sort)),
-            )
-    }
-
-    fn input_label(&self) -> &'static str {
-        match (self.mode, self.provider) {
-            (Mode::Search, _) => "discover.search-terms",
-            (Mode::Project, _) => "discover.project-key",
-            (Mode::Match, Provider::Modrinth) => "discover.sha1",
-            (Mode::Match, Provider::CurseForge) => "discover.fingerprint",
-        }
-    }
-
     fn render_output(
         &self,
         result: &Output,
@@ -402,24 +324,6 @@ impl Discover {
                 })
                 .into_any_element(),
         )
-    }
-}
-
-impl Mode {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Search => "discover.search",
-            Self::Project => "discover.project",
-            Self::Match => "discover.match",
-        }
-    }
-
-    fn action(self) -> &'static str {
-        match self {
-            Self::Search => "discover.search",
-            Self::Project => "discover.view-project",
-            Self::Match => "discover.match-action",
-        }
     }
 }
 

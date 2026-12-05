@@ -11,7 +11,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, AsyncWindowContext, Button, ButtonVariants, Checkbox, Context, Disableable,
     Entity, FocusHandle, Focusable, Input, InputEvent, InputState, IntoElement, Label, Render,
-    Task, WeakEntity, Window, WindowExt, h_flex, v_flex,
+    Task, WeakEntity, Window, WindowExt, h_flex, open_quiet_dialog, v_flex,
 };
 
 type Save = Task<Result<(), String>>;
@@ -26,7 +26,7 @@ pub(super) fn open(
 ) {
     let editor = cx.new(|cx| RenameEditor::new(Box::new(commit), name, minecraft, window, cx));
     let first_render = Cell::new(true);
-    window.open_dialog(cx, move |dialog, window, cx| {
+    open_quiet_dialog(window, cx, move |dialog, window, cx| {
         if first_render.replace(false) {
             let focus = editor.read(cx).name_focus(cx);
             focus.focus(window, cx);

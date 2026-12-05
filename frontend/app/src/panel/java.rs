@@ -15,7 +15,8 @@ use axlauncher_ui::EventEmitter;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId,
-    GroupBox, Hsla, IntoElement, Label, Render, Sizable, Tooltip, Window, div, h_flex, v_flex,
+    GroupBox, Hsla, IntoElement, Label, Render, Sizable, Window, div, h_flex, quiet_tooltip,
+    v_flex,
 };
 
 use crate::i18n::tr;
@@ -454,7 +455,7 @@ fn java_path_label(id: ElementId, text: String, color: Hsla) -> impl IntoElement
         .id(id.clone())
         .flex_1()
         .min_w_0()
-        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+        .tooltip(move |window, cx| quiet_tooltip(full.clone(), window, cx))
         .child(
             Label::new(text)
                 .id(id)

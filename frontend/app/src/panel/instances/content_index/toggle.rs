@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_core::desktop::content::{ContentSelection, SetEnabledOutcome};
-use axlauncher_ui::{App, Context, Notification, Window, WindowExt};
+use axlauncher_ui::{App, Context, NotificationType, Window, WindowExt, quiet_toast};
 
 use crate::i18n::{interpolate, tr};
 
@@ -47,7 +47,8 @@ impl ContentIndexDebug {
         cx: &mut Context<'_, Self>,
     ) {
         if outcome != SetEnabledOutcome::Applied {
-            window.push_notification(Notification::error(toggle_error(outcome, cx)), cx);
+            let message = toggle_error(outcome, cx);
+            window.push_notification(quiet_toast(NotificationType::Error, message, cx), cx);
             return;
         }
         let key = if enabled {

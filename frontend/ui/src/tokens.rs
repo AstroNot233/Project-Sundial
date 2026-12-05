@@ -49,6 +49,15 @@ pub(super) const SELECT_LINE: Pixels = px(18.);
 pub(super) const SELECT_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
 pub(super) const ACTION_WEIGHT: FontWeight = FontWeight::EXTRA_BOLD;
 
+pub(super) const DIALOG_WIDTH: Pixels = px(480.);
+pub(super) const DIALOG_RADIUS: Pixels = px(20.);
+pub(super) const POPUP_RADIUS: Pixels = px(12.);
+pub(super) const TOAST_WIDTH: Pixels = px(360.);
+pub(super) const MENU_MIN_WIDTH: Pixels = px(212.);
+pub(super) const PROGRESS_HEIGHT: Pixels = px(6.);
+pub(super) const PROGRESS_SUCCESS: u32 = 0x6BC63E;
+pub(super) const PROGRESS_ERROR: u32 = 0xF2545B;
+
 pub(super) const BUTTON_START: Pixels = px(12.);
 pub(super) const BUTTON_END: Pixels = px(14.);
 pub(super) const INPUT_START: Pixels = px(12.);
@@ -80,6 +89,10 @@ pub(super) struct Colors {
     pub(super) icon_button_hover: u32,
     pub(super) switch_track: &'static str,
     pub(super) switch_off_thumb: u32,
+    pub(super) surface: u32,
+    pub(super) menu: &'static str,
+    pub(super) menu_highlight: &'static str,
+    pub(super) progress_track: u32,
     chrome: &'static str,
     field: &'static str,
     recessed: u32,
@@ -118,6 +131,10 @@ pub(super) const DARK: Colors = Colors {
     icon_button_hover: 0xFFFFFF18,
     switch_track: "#45485E",
     switch_off_thumb: 0xA4A7BB,
+    surface: 0x2D3138,
+    menu: "#35384D",
+    menu_highlight: "#5B3450",
+    progress_track: 0x4C515B,
     chrome: "#181923",
     field: "#1A1B26",
     recessed: 0x1A1B26,
@@ -156,6 +173,10 @@ pub(super) const LIGHT: Colors = Colors {
     icon_button_hover: 0x00000012,
     switch_track: "#CDD1D8",
     switch_off_thumb: 0x686D77,
+    surface: 0xFFFFFF,
+    menu: "#FFFFFF",
+    menu_highlight: "#F7D9E6",
+    progress_track: 0xD4D6DA,
     chrome: "#DCDFE4",
     field: "#E2E5E9",
     recessed: 0xE2E5E9,
