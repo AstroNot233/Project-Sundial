@@ -132,6 +132,7 @@ keyring = "4.2.0"
 
 axlauncher_content_catalog = { path = "apps/content_catalog" }
 axlauncher_content_index = { path = "apps/core/content/content_index" }
+axlauncher_content_names = { path = "apps/core/content/content_names" }
 axlauncher_content_render = { path = "apps/ui/content-render" }
 axlauncher_core = { path = "apps/core" }
 axlauncher_domain = { path = "apps/core/domain" }

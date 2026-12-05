@@ -6,10 +6,10 @@
 use axlauncher_content_render::{ContentDocument, ContentImages, ContentRenderer, ContentType};
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content_catalog::{
-    Description, DescriptionFormat, Lookup, MatchInputError, Page, PageCursor, ProjectDetails,
+    Description, DescriptionFormat, LocalSuggestion, Lookup, Page, PageCursor, ProjectDetails,
     ProjectKind, ProjectSummary, Provider, Query, SearchSort, VersionSummary,
 };
-use axlauncher_core::desktop::discovery::lookup;
+use axlauncher_core::desktop::discovery::{LookupError, lookup, suggest};
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_scheduler::{FrontendScheduler, UiKey};
 use axlauncher_ui::prelude::*;
@@ -28,20 +28,9 @@ mod project_icon;
 mod view;
 
 const LOOKUP: UiKey = "discover.lookup";
+const SUGGESTIONS: UiKey = "discover.suggestions";
 const PROVIDERS: [Provider; 2] = [Provider::Modrinth, Provider::CurseForge];
 const MODES: [Mode; 3] = [Mode::Search, Mode::Project, Mode::Match];
-const SORT_OPTIONS: [(SearchSort, &str); 3] = [
-    (SearchSort::Downloads, "discover.sort.downloads"),
-    (SearchSort::Relevance, "discover.sort.relevance"),
-    (SearchSort::Featured, "discover.sort.featured"),
-];
-
-fn sort_options(provider: Provider) -> impl Iterator<Item = (SearchSort, &'static str)> {
-    SORT_OPTIONS
-        .into_iter()
-        .filter(move |(sort, _)| sort.is_supported_by(provider))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Search,
@@ -73,6 +62,7 @@ pub(super) struct Discover {
     output: Option<Output>,
     error: Option<String>,
     download: download::Status,
+    suggestions: Vec<LocalSuggestion>,
 }
 
 enum Output {
@@ -123,6 +113,7 @@ impl Discover {
             output: None,
             error: None,
             download: download::Status::default(),
+            suggestions: Vec::new(),
         }
     }
 
@@ -186,6 +177,7 @@ impl Discover {
         self.cancel_lookup();
         self.output = None;
         self.error = None;
+        self.suggestions.clear();
         cx.notify();
     }
 
@@ -196,6 +188,9 @@ impl Discover {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if matches!(event, InputEvent::Change) {
+            self.schedule_suggestions(window, cx);
+        }
         if matches!(
             event,
             InputEvent::PressEnter {
@@ -205,6 +200,27 @@ impl Discover {
         ) {
             self.submit(window, cx);
         }
+    }
+
+    fn schedule_suggestions(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
+        if self.mode != Mode::Search || self.request.is_some() {
+            return;
+        }
+        let query = self.input.read(cx).value();
+        self.suggestions.clear();
+        cx.notify();
+        let reply = suggest(&self.events, self.provider, query.to_string());
+        submit_latest_window_reply(
+            &self.scheduler,
+            SUGGESTIONS,
+            reply,
+            |view, result, _, _| match result {
+                Ok(suggestions) => view.suggestions = suggestions,
+                Err(error) => tracing::debug!(%error, "could not read content suggestions"),
+            },
+            window,
+            cx,
+        );
     }
 
     fn submit(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
@@ -233,6 +249,8 @@ impl Discover {
     }
 
     fn start(&mut self, mut query: Query, window: &Window, cx: &mut Context<'_, Self>) {
+        self.scheduler.cancel_pending();
+        self.suggestions.clear();
         if let Query::Search { target, kind, .. } = &mut query
             && let Some((destination, instance_target)) = self.target()
         {
@@ -259,7 +277,7 @@ impl Discover {
             LOOKUP,
             reply,
             move |view, response, _, cx| {
-                view.finish(query, response.map_err(|error| error.to_string()), cx);
+                view.finish(query, response, cx);
             },
             window,
             cx,
@@ -270,13 +288,13 @@ impl Discover {
     fn finish(
         &mut self,
         query: Query,
-        response: Result<Lookup, String>,
+        response: Result<Lookup, LookupError>,
         cx: &mut Context<'_, Self>,
     ) {
         self.request = None;
         match response {
             Ok(result) => self.show_results(query, result, cx),
-            Err(error) => self.error = Some(error),
+            Err(error) => self.error = Some(error.to_string()),
         }
     }
 
@@ -401,32 +419,9 @@ impl Discover {
     }
 }
 
-fn query_for(
-    provider: Provider,
-    mode: Mode,
-    value: &str,
-    kind: Option<ProjectKind>,
-    sort: SearchSort,
-) -> Result<Query, &'static str> {
-    match mode {
-        Mode::Search => Ok(Query::Search {
-            target: None,
-            term: value.to_owned(),
-            kind,
-            sort: Some(sort),
-            cursor: None,
-        }),
-        Mode::Project if value.is_empty() => Err("discover.enter-project"),
-        Mode::Project => Ok(Query::Project {
-            key: value.to_owned(),
-            kind,
-        }),
-        Mode::Match => Query::match_file(provider, value).map_err(|error| match error {
-            MatchInputError::Sha1 => "discover.invalid-sha1",
-            MatchInputError::Fingerprint => "discover.invalid-fingerprint",
-        }),
-    }
-}
+#[path = "query.rs"]
+mod query;
+use query::{query_for, sort_options};
 
 #[cfg(test)]
 #[path = "../../../../tests/apps/frontend/src/discover.rs"]

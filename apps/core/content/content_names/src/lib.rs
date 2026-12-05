@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::LazyLock;
 
 use axlauncher_domain::content::{Platform, ProjectRef};
 use unicode_normalization::UnicodeNormalization;
@@ -84,6 +85,15 @@ pub struct NameIndex<'data> {
     terms: BTreeSet<String>,
 }
 
+impl NameIndex<'static> {
+    /// The bundled content name table, parsed once per process.
+    pub fn embedded() -> Result<&'static Self, InvalidTable> {
+        static INDEX: LazyLock<Result<NameIndex<'static>, InvalidTable>> =
+            LazyLock::new(|| NameIndex::from_tsv(include_str!("../data/names.tsv")));
+        INDEX.as_ref().map_err(|error| *error)
+    }
+}
+
 impl<'data> NameIndex<'data> {
     /// Validated records from a processed UTF-8 names table.
     pub fn from_tsv(table: &'data str) -> Result<Self, InvalidTable> {
@@ -156,8 +166,22 @@ impl<'data> NameIndex<'data> {
         self.counterparts.get(project).into_iter().flatten()
     }
 
+    /// Each curated Modrinth and CurseForge pair appears once.
+    pub fn pairs(&self) -> impl Iterator<Item = (&ProjectRef, &ProjectRef)> {
+        self.counterparts
+            .iter()
+            .filter(|(project, _)| project.platform() == Some(Platform::Modrinth))
+            .flat_map(|(modern, forge)| forge.iter().map(move |forge| (modern, forge)))
+    }
+
     /// Best matching project per reference, with a bounded ambiguous abbreviation tier.
     pub fn search(&self, query: &str, provider: Option<Platform>) -> Vec<Hit<'_>> {
+        let segments = self
+            .segment(query)
+            .into_iter()
+            .map(normalize)
+            .filter(|segment| !segment.is_empty())
+            .collect::<Vec<_>>();
         let query = normalize(query);
         if query.is_empty() {
             return Vec::new();
@@ -168,7 +192,7 @@ impl<'data> NameIndex<'data> {
             .filter(|(project, _)| {
                 provider.is_none_or(|provider| project.platform() == Some(provider))
             })
-            .filter_map(|(project, rows)| best_match(&query, project, rows))
+            .filter_map(|(project, rows)| best_match(&query, &segments, project, rows))
             .collect();
         hits.sort_by_key(|hit| (hit.tier, hit.project));
         let mut abbreviations = 0;
@@ -186,6 +210,26 @@ impl<'data> NameIndex<'data> {
             .into_iter()
             .take(limit)
             .collect()
+    }
+
+    /// Rewrites unambiguous recognized names and abbreviations for provider text search.
+    pub fn rewrite(&self, query: &str) -> String {
+        self.segment(query)
+            .into_iter()
+            .map(|segment| {
+                let names = self
+                    .search(segment, None)
+                    .into_iter()
+                    .filter(|hit| matches!(hit.tier(), Tier::Abbreviation | Tier::Name))
+                    .filter_map(|hit| hit.names().en())
+                    .collect::<BTreeSet<_>>();
+                names
+                    .first()
+                    .copied()
+                    .filter(|_| names.len() == 1)
+                    .unwrap_or(segment)
+            })
+            .fold(String::new(), append_query_segment)
     }
 
     /// Splits a mixed search at known aliases for the remote query rewrite.
@@ -223,6 +267,14 @@ impl<'data> NameIndex<'data> {
         let word = normalize(word);
         !word.is_empty() && self.terms.contains(&word)
     }
+}
+
+fn append_query_segment(mut query: String, segment: &str) -> String {
+    if !query.is_empty() {
+        query.push(char::from(32));
+    }
+    query.push_str(segment);
+    query
 }
 
 impl<'data> Row<'data> {
@@ -265,16 +317,35 @@ impl<'data> Row<'data> {
     }
 }
 
-fn best_match<'a>(query: &str, project: &'a ProjectRef, rows: &'a [Row<'_>]) -> Option<Hit<'a>> {
+fn best_match<'a>(
+    query: &str,
+    segments: &[String],
+    project: &'a ProjectRef,
+    rows: &'a [Row<'_>],
+) -> Option<Hit<'a>> {
     rows.iter()
         .filter_map(|row| {
             Some(Hit {
                 project,
                 names: row.names,
-                tier: row.matching_tier(query)?,
+                tier: row
+                    .matching_tier(query)
+                    .or_else(|| mixed_tier(row, segments))?,
             })
         })
         .min_by_key(|hit| hit.tier)
+}
+
+fn mixed_tier(row: &Row<'_>, segments: &[String]) -> Option<Tier> {
+    if segments.len() < 2 {
+        return None;
+    }
+    segments
+        .iter()
+        .map(|segment| row.matching_tier(segment))
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .max()
 }
 
 fn named(field: &str) -> Option<&str> {

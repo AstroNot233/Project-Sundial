@@ -36,4 +36,14 @@ fn paired_projects_share_names_and_keep_their_provider_ids() {
     assert_eq!(index.counterparts(&modern).collect::<Vec<_>>(), [&forge]);
     assert_eq!(index.names(&modern), index.names(&forge));
     assert!(NameIndex::from_tsv("invalid header").is_err());
+    assert_eq!(index.pairs().collect::<Vec<_>>(), [(&modern, &forge)]);
+}
+
+#[test]
+fn mixed_terms_and_rewrites_use_the_same_index() {
+    let index = NameIndex::from_tsv(NAMES).unwrap();
+    let hits = index.search("机械动力 附属", Some(Platform::Modrinth));
+    assert_eq!(hits.first().unwrap().project().id(), "Addon");
+    assert_eq!(index.rewrite("CR 自动化"), "Create 自动化");
+    assert!(NameIndex::embedded().is_ok());
 }

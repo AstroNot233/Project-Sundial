@@ -11,7 +11,7 @@ use axlauncher_core::desktop::{
         ContentError, ContentInstallReport, ContentInstance, ContentList, DesktopContent, Platform,
         ProjectRef, ResourceKind,
     },
-    content_catalog::{ProjectKind, ProjectSummary, Provider, SearchTarget},
+    content_catalog::{ProjectKind, ProjectSummary, Provider, SearchTarget, matches_identity},
     instance_model::InstanceKey,
 };
 use axlauncher_scheduler::UiKey;
@@ -74,6 +74,10 @@ impl InstanceSearch {
 
     fn cart_key(&self) -> Option<CartKey> {
         Some((self.key.clone(), self.selected()?.0))
+    }
+
+    fn installed_contains(&self, project: &ProjectRef) -> bool {
+        matches_identity(project, &self.installed)
     }
 }
 
@@ -271,7 +275,7 @@ impl Discover {
             return None;
         }
         let project = self.project_reference(&project.id)?;
-        if key.1 != ResourceKind::DataPack && source.installed.contains(&project) {
+        if key.1 != ResourceKind::DataPack && source.installed_contains(&project) {
             return Some(
                 Label::new(tr(cx, "content-cart.satisfied-group"))
                     .text_sm()

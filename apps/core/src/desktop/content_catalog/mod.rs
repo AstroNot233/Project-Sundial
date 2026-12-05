@@ -3,7 +3,7 @@
 
 //! Desktop browsing and file identification across the remote content catalogs.
 
-use std::time::Duration;
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use url::Url;
 
 use super::data::DataRoot;
@@ -15,6 +15,7 @@ mod download;
 pub mod images;
 mod kind;
 mod modrinth;
+mod search;
 
 pub use download::{CatalogDownloadError, VersionFile};
 pub use kind::ProjectKind;
@@ -70,6 +71,52 @@ impl SearchTarget {
     }
 }
 
+/// One bounded project suggestion from the bundled multilingual index.
+pub struct LocalSuggestion {
+    pub name: String,
+    pub project_id: String,
+}
+
+/// Local name and abbreviation suggestions for one provider.
+pub(super) fn suggestions(term: &str, provider: Provider, limit: usize) -> Vec<LocalSuggestion> {
+    if term.trim().is_empty() || term.len() > 512 {
+        return Vec::new();
+    }
+    let Ok(names) = axlauncher_content_names::NameIndex::embedded() else {
+        return Vec::new();
+    };
+    let platform = match provider {
+        Provider::Modrinth => axlauncher_domain::content::Platform::Modrinth,
+        Provider::CurseForge => axlauncher_domain::content::Platform::CurseForge,
+    };
+    names
+        .suggest(term, Some(platform), limit)
+        .into_iter()
+        .map(|hit| LocalSuggestion {
+            name: hit
+                .names()
+                .en()
+                .or(hit.names().zh())
+                .unwrap_or(hit.project().id())
+                .to_owned(),
+            project_id: hit.project().id().to_owned(),
+        })
+        .collect()
+}
+
+/// Whether a project matches an installed provider identity or its known equivalent.
+pub fn matches_identity(
+    project: &axlauncher_domain::content::ProjectRef,
+    installed: &BTreeSet<axlauncher_domain::content::ProjectRef>,
+) -> bool {
+    installed.contains(project)
+        || axlauncher_content_names::NameIndex::embedded().is_ok_and(|names| {
+            names
+                .counterparts(project)
+                .any(|counterpart| installed.contains(counterpart))
+        })
+}
+
 /// Explicit ordering for a search. Omit it to sort by downloads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchSort {
@@ -114,8 +161,26 @@ impl Query {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct PageCursor(Cursor);
+#[derive(Clone)]
+pub struct PageCursor(Cursor, Option<Arc<BTreeSet<String>>>);
+
+impl PageCursor {
+    fn new(cursor: Cursor) -> Self {
+        Self(cursor, None)
+    }
+
+    fn provider_cursor(&self) -> Cursor {
+        self.0
+    }
+
+    fn local_ids(&self) -> Option<&Arc<BTreeSet<String>>> {
+        self.1.as_ref()
+    }
+
+    fn with_local_ids(self, ids: Option<Arc<BTreeSet<String>>>) -> Self {
+        Self(self.0, ids)
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Cursor {
@@ -144,6 +209,8 @@ pub struct ProjectSummary {
     pub summary: String,
     pub icon_url: Option<String>,
     pub kinds: Vec<ProjectKind>,
+    pub name_zh: Option<String>,
+    pub name_en: Option<String>,
 }
 
 #[non_exhaustive]
@@ -201,8 +268,10 @@ async fn read_provider(
     provider: Provider,
     query: Query,
 ) -> Result<Lookup, String> {
-    match provider {
+    let mut result = match provider {
         Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), query).await,
         Provider::CurseForge => curseforge::query(query).await,
-    }
+    }?;
+    search::describe(provider, &mut result);
+    Ok(result)
 }

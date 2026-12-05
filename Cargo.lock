@@ -686,6 +686,7 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_content_catalog",
  "axlauncher_content_index",
+ "axlauncher_content_names",
  "axlauncher_domain",
  "axlauncher_download_engine",
  "axlauncher_download_spi",

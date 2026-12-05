@@ -31,6 +31,7 @@ pub struct Mod {
     pub authors: Vec<Author>,
     pub logo: Option<Logo>,
     pub download_count: Option<u64>,
+    pub is_featured: Option<bool>,
     pub date_created: Option<String>,
     pub date_modified: Option<String>,
     pub date_released: Option<String>,

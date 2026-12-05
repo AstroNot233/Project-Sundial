@@ -8,15 +8,17 @@ use axlauncher_ui::{
     IntoElement, Label, RadioGroup, Render, Sizable, Window, div, h_flex, v_flex,
 };
 
-use super::kind_picker::kind_names;
 use super::project_icon::project_icon;
 use super::{
     Discover, MODES, Mode, Output, PROVIDERS, PageCursor, ProjectOutput, ProjectSummary,
     ProjectTab, Provider, sort_options, tr,
 };
 
+#[path = "view/project.rs"]
+mod project;
 #[path = "view/versions.rs"]
 mod versions;
+use project::project_heading;
 #[cfg(test)]
 use versions::file_id;
 
@@ -29,6 +31,7 @@ impl Render for Discover {
             .children(self.cart_summary(cx))
             .children(self.render_destinations(cx))
             .child(self.render_controls(cx))
+            .children(self.suggestion_list(cx))
             .children(self.download.label(cx))
             .children(self.error.as_ref().map(|error| error_label(error, cx)))
             .when(self.request.is_some(), |view| {
@@ -43,6 +46,29 @@ impl Render for Discover {
 }
 
 impl Discover {
+    fn suggestion_list(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
+        if self.suggestions.is_empty() {
+            return None;
+        }
+        let buttons = self
+            .suggestions
+            .iter()
+            .map(|suggestion| self.suggestion_button(&suggestion.name, &suggestion.project_id, cx));
+        Some(v_flex().gap_1().children(buttons).into_any_element())
+    }
+
+    fn suggestion_button(&self, name: &str, id: &str, cx: &Context<'_, Self>) -> Button {
+        let key = id.to_owned();
+        Button::new(ElementId::Name(format!("discover-suggest-{id}").into()))
+            .ghost()
+            .small()
+            .label(name.to_owned())
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.suggestions.clear();
+                view.project(key.clone(), window, cx);
+            }))
+    }
+
     fn render_controls(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
         let providers = RadioGroup::horizontal("catalog-provider")
             .children(["Modrinth", "CurseForge"])
@@ -151,7 +177,7 @@ impl Discover {
                         .iter()
                         .map(|project| self.render_search_result(project, images, window, cx)),
                 )
-                .children(self.render_pagination(*paged, page.next, cx))
+                .children(self.render_pagination(*paged, page.next.clone(), cx))
                 .into_any_element(),
             Output::Project(project) => self.render_project(project, cx),
             Output::Matches(matches) => self.render_versions(matches, true, cx).into_any_element(),
@@ -222,7 +248,7 @@ impl Discover {
             Ok(page) => v_flex()
                 .gap_2()
                 .child(self.render_versions(&page.items, false, cx))
-                .children(self.render_pagination(project.paged, page.next, cx))
+                .children(self.render_pagination(project.paged, page.next.clone(), cx))
                 .into_any_element(),
             Err(error) => v_flex()
                 .gap_2()
@@ -295,7 +321,9 @@ impl Discover {
             .small()
             .label(tr(cx, "discover.next-page"))
             .disabled(loading)
-            .on_click(cx.listener(move |view, _, window, cx| view.page(Some(cursor), window, cx)))
+            .on_click(
+                cx.listener(move |view, _, window, cx| view.page(Some(cursor.clone()), window, cx)),
+            )
     }
 }
 
@@ -315,29 +343,6 @@ impl Mode {
             Self::Match => "discover.match-action",
         }
     }
-}
-
-fn project_heading(
-    project: &ProjectSummary,
-    show_types: bool,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let identity = project.slug.as_ref().map_or_else(
-        || project.id.clone(),
-        |slug| format!("{} · {slug}", project.id),
-    );
-    let kinds = show_types.then(|| kind_names(&project.kinds, cx)).flatten();
-    let identity = kinds
-        .map(|kinds| format!("{identity} · {kinds}"))
-        .unwrap_or(identity);
-    v_flex()
-        .min_w_0()
-        .gap_1()
-        .child(Label::new(project.name.clone()).text_sm())
-        .child(muted(identity, cx))
-        .when(!project.summary.is_empty(), |header| {
-            header.child(muted(project.summary.clone(), cx))
-        })
 }
 
 // Labels derive their default accessibility ID from the caller's location.

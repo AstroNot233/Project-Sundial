@@ -285,10 +285,16 @@ fn inventory(
             "the content directory changed during review".into(),
         ));
     }
-    let equivalences = index
+    let mut equivalences = index
         .session()
         .and_then(|session| session.learned_equivalences())
         .map_err(plan_error)?;
+    let names = axlauncher_content_names::NameIndex::embedded().map_err(plan_error)?;
+    equivalences.extend(
+        names
+            .pairs()
+            .map(|(left, right)| (left.clone(), right.clone())),
+    );
     Ok((basis, InstalledSet(files), equivalences))
 }
 
