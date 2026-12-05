@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{ProjectRef, VersionRef};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::PreparedIcon;
-use crate::{ProjectRef, Sha1, VersionRef, clock::DAY};
+use crate::{Sha1, clock::DAY};
 
 use super::{IndexError, IndexSession, Lookup, ProjectRecord, UpdateRecord, VersionRecord, icons};
 

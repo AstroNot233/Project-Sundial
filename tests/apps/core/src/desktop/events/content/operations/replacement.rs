@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::Platform;
 use std::{fs, path::Path, time::SystemTime};
 
 use axlauncher_content_index::{
     CacheRow, Channel, ContentIndex, ContentPath, Dependency, DependencyKind, FileStamp, Lookup,
-    Platform, Sha1, unix_nanos,
+    Sha1, unix_nanos,
 };
 use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest};
 use axlauncher_spi::curseforge::{File, FileHash, FileReleaseType};

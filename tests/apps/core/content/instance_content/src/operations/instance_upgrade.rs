@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Channel, Dependency, Platform, VersionRecord, VersionRef};
+use axlauncher_content_index::{Channel, Dependency, VersionRecord};
+use axlauncher_domain::content::{Platform, VersionRef};
 
 use super::*;
 

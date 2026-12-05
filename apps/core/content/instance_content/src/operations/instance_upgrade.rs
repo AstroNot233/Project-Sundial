@@ -3,11 +3,11 @@
 
 //! Selects compatible mods for an instance upgrade and resolves their blockers.
 
+use axlauncher_domain::content::ProjectRef;
 use std::collections::{HashMap, VecDeque};
 
 use axlauncher_content_index::{
-    ContentIndex, DependencyKind, IndexError, ProjectRef, Sha1, Target, UpgradeVersions,
-    VersionRecord,
+    ContentIndex, DependencyKind, IndexError, Sha1, Target, UpgradeVersions, VersionRecord,
 };
 
 use crate::{ContentEntry, targets};

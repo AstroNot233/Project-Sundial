@@ -15,6 +15,7 @@ license.workspace = true
 ignored = ["tempfile"]
 
 [dependencies]
+axlauncher_domain = { workspace = true }
 axlauncher_mod_metadata = { workspace = true }
 axlauncher_storage = { workspace = true }
 fastrand = { workspace = true }

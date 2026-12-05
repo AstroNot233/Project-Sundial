@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef};
 use std::fs;
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Lookup, Platform, ProjectRef, Sha1, Target, UpdateKey, UpdateRecord,
+    Channel, ContentIndex, Lookup, Sha1, Target, UpdateKey, UpdateRecord,
 };
 use axlauncher_download_spi::{DownloadJob, ExtraDigest};
 use axlauncher_instance_content::{ContentEntry, UpdateState, operations::plan_upgrade_mods};
@@ -53,9 +54,19 @@ fn extra_digest(origins: PackOrigins) -> ExtraDigest {
 fn version(platform: Platform, release: u8, minecraft: &str) -> VersionRecord {
     let name = platform.as_str();
     let id = format!("{name}-{release}");
+    let (reference, project) = match platform {
+        Platform::Modrinth => (
+            VersionRef::new(platform, &id),
+            ProjectRef::new(platform, "test"),
+        ),
+        Platform::CurseForge => (
+            VersionRef::new(platform, release),
+            ProjectRef::new(platform, 5),
+        ),
+    };
     VersionRecord {
-        reference: VersionRef::new(platform, &id),
-        project: ProjectRef::new(platform, name),
+        reference,
+        project,
         file_name: Some(format!("{id}.jar")),
         label: id,
         channel: Channel::Release,

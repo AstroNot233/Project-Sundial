@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::Platform;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Mutex,
 };
 
-use axlauncher_content_index::{Channel, Platform};
+use axlauncher_content_index::Channel;
 use axlauncher_spi::{curseforge as cf, modrinth as mr};
 use serde_json::json;
 

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef, clock::DAY};
+use crate::{Channel, Sha1, Target, clock::DAY};
 
 use super::*;
 

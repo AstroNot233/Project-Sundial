@@ -644,6 +644,7 @@ dependencies = [
 name = "axlauncher_content_index"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_domain",
  "axlauncher_mod_metadata",
  "axlauncher_storage",
  "fastrand",

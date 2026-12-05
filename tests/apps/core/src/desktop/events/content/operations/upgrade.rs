@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef};
 use std::{
     cell::Cell,
     fs,
@@ -8,8 +9,7 @@ use std::{
 };
 
 use axlauncher_content_index::{
-    CacheRow, Channel, ContentPath, FileStamp, Lookup, Platform, ProjectRef, Sha1, VersionRecord,
-    unix_nanos,
+    CacheRow, Channel, ContentPath, FileStamp, Lookup, Sha1, VersionRecord, unix_nanos,
 };
 use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest, PackOrigins};
 use axlauncher_instance_content::operations::DownloadSource;

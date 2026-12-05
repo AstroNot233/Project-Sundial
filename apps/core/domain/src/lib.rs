@@ -3,6 +3,7 @@
 
 //! Domain types shared by every system.
 
+pub mod content;
 pub mod maven;
 pub mod memory;
 

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef};
 use std::collections::BTreeMap;
 
-use axlauncher_content_index::{Channel, Platform, ProjectRef, Target};
+use axlauncher_content_index::{Channel, Target};
 use axlauncher_spi::{curseforge as cf, modrinth as mr};
 
 use crate::{
@@ -319,7 +320,7 @@ fn curseforge_version(
 }
 
 pub(super) fn merge_version(
-    unique: &mut BTreeMap<axlauncher_content_index::VersionRef, Published>,
+    unique: &mut BTreeMap<axlauncher_domain::content::VersionRef, Published>,
     candidate: Published,
 ) {
     use std::collections::btree_map::Entry;

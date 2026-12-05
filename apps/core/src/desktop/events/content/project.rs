@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{ContentIndex, Platform, ProjectRef};
+use axlauncher_content_index::ContentIndex;
+use axlauncher_domain::content::{Platform, ProjectRef};
 use axlauncher_instance_content::{ProjectRefresh, refresh_with_ports};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;

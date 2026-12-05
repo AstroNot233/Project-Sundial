@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Channel, Platform, Target, VersionRecord};
+use axlauncher_content_index::{Channel, Target, VersionRecord};
+use axlauncher_domain::content::Platform;
 use axlauncher_spi::curseforge::ModLoaderType;
 use axlauncher_spi::modrinth::{UpdateFilters, VersionType};
 

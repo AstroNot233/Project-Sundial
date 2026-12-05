@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Dependency, DependencyKind, Platform, ProjectRef, VersionRef};
+use axlauncher_content_index::{Dependency, DependencyKind};
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use axlauncher_spi::{
     curseforge::FileDependency,
     modrinth::{DependencyType, VersionDependency},

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::{BTreeMap, BTreeSet};
 
-use axlauncher_content_index::{Platform, ProjectRef, VersionRecord, VersionRef};
+use axlauncher_content_index::VersionRecord;
 use axlauncher_spi::{curseforge as cf, modrinth as mr};
 
 use crate::{

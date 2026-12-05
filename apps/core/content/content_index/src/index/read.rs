@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 
-use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
+use crate::{Channel, Sha1, Target};
 
 use super::{
     Dependency, DependencyKind, Description, Freshen, IndexError, IndexSession, InstalledMatch,
@@ -201,7 +202,7 @@ fn installed_matches(
                     Ok(InstalledMatch {
                         platform,
                         reference: reference.clone(),
-                        project: ProjectRef::stored(row.get(0)?),
+                        project: project_ref(row, 0)?,
                         channel: Channel::stored(&channel).ok_or(rusqlite::Error::InvalidQuery)?,
                         file_name: row.get(2)?,
                     })
@@ -359,9 +360,21 @@ fn lookup(
 }
 
 fn version_ref(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<VersionRef>> {
-    Ok(row
-        .get::<_, Option<String>>(column)?
-        .map(VersionRef::stored))
+    reference(row, column, VersionRef::parse)
+}
+
+pub(super) fn project_ref(row: &Row<'_>, column: usize) -> rusqlite::Result<ProjectRef> {
+    reference(row, column, ProjectRef::parse)?.ok_or(rusqlite::Error::InvalidQuery)
+}
+
+fn reference<T>(
+    row: &Row<'_>,
+    column: usize,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> rusqlite::Result<Option<T>> {
+    row.get::<_, Option<String>>(column)?
+        .map(|value| parse(&value).ok_or(rusqlite::Error::InvalidQuery))
+        .transpose()
 }
 
 fn update(
@@ -420,8 +433,8 @@ fn dependencies(
     )?;
     query
         .query_map([version.as_str()], |row| {
-            let project = row.get::<_, Option<String>>(0)?.map(ProjectRef::stored);
-            let version = row.get::<_, Option<String>>(1)?.map(VersionRef::stored);
+            let project = reference(row, 0, ProjectRef::parse)?;
+            let version = version_ref(row, 1)?;
             let kind = DependencyKind::stored(row.get(2)?).ok_or(rusqlite::Error::InvalidQuery)?;
             Ok(Dependency {
                 project,
@@ -444,7 +457,7 @@ fn read_version(row: &Row<'_>, reference: &VersionRef) -> rusqlite::Result<Versi
         })?;
     Ok(VersionRecord {
         reference: reference.clone(),
-        project: ProjectRef::stored(row.get(0)?),
+        project: project_ref(row, 0)?,
         label: row.get(1)?,
         channel,
         published_at: row.get(3)?,

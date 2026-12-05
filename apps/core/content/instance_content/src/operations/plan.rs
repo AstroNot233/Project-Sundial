@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{ContentPath, FileStamp, ProjectRef, Sha1, Target, VersionRef};
+use axlauncher_content_index::{ContentPath, FileStamp, Sha1, Target};
+use axlauncher_domain::content::{ProjectRef, VersionRef};
 
 use crate::{
     operations::ChannelPolicy,

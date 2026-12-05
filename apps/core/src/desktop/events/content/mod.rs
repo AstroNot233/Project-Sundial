@@ -29,8 +29,9 @@ mod tasks;
 pub(in crate::desktop) mod transfers;
 mod versions;
 
-pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};
+pub use axlauncher_content_index::{Channel, Sha1};
 pub use axlauncher_domain::ResourceKind;
+pub use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 pub use axlauncher_instance_content::operations::{
     CandidateScope, DownloadSource, InstanceUpgradeMod, InstanceUpgradeModAction,
     InstanceUpgradeModReason, VersionCandidate, VersionCursor, VersionPage, VersionQuery,

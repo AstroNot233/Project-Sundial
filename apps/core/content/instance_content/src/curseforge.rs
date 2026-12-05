@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Freshen, IndexError, IndexSession, InstalledMatch, Lookup, Platform,
-    ProjectRecord, ProjectRef, Sha1, Target, UpdateKey, UpdateRecord, VersionRecord, VersionRef,
+    Channel, ContentIndex, Freshen, IndexError, IndexSession, InstalledMatch, Lookup,
+    ProjectRecord, Sha1, Target, UpdateKey, UpdateRecord, VersionRecord,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;

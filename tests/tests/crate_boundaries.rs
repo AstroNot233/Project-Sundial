@@ -114,16 +114,9 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         | "axlauncher_storage_layout"
         | "axlauncher_network_spi" => false,
         "axlauncher_download_spi" => dependency == "axlauncher_network_spi",
-        "axlauncher_content_index" => {
-            matches!(dependency, "axlauncher_storage" | "axlauncher_mod_metadata")
+        "axlauncher_content_index" | "axlauncher_instance_content" => {
+            instance_content_edge(owner, dependency)
         }
-        "axlauncher_instance_content" => matches!(
-            dependency,
-            "axlauncher_content_index"
-                | "axlauncher_download_spi"
-                | "axlauncher_spi"
-                | "axlauncher_domain"
-        ),
         "axlauncher_spi" => matches!(dependency, "axlauncher_domain" | "axlauncher_network_spi"),
         "axlauncher_java_discovery" => matches!(
             dependency,
@@ -162,6 +155,22 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_host" => matches!(dependency, "axlauncher_core" | "axlauncher_frontend"),
         _ => implementation_edge(owner, dependency),
     }
+}
+
+fn instance_content_edge(owner: &str, dependency: &str) -> bool {
+    if owner == "axlauncher_content_index" {
+        return matches!(
+            dependency,
+            "axlauncher_storage" | "axlauncher_mod_metadata" | "axlauncher_domain"
+        );
+    }
+    matches!(
+        dependency,
+        "axlauncher_content_index"
+            | "axlauncher_download_spi"
+            | "axlauncher_spi"
+            | "axlauncher_domain"
+    )
 }
 
 fn minecraft_instances_edge(dependency: &str) -> bool {
