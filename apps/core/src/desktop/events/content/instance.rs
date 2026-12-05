@@ -69,6 +69,18 @@ impl ContentInstance {
         }
     }
 
+    /// Stable identity for pending content in this launcher session.
+    pub fn key(&self) -> Option<crate::desktop::instance_identity::InstanceKey> {
+        use crate::desktop::instance_identity::InstanceKey;
+        match &self.owner {
+            Owner::Profile(id) => uuid::Uuid::try_parse(id).ok().map(InstanceKey::Profile),
+            Owner::Minecraft { root, .. } => Some(InstanceKey::Minecraft {
+                root: *root,
+                folder: self.directory.file_name()?.to_str()?.to_owned(),
+            }),
+        }
+    }
+
     pub fn directory(&self) -> &Path {
         &self.directory
     }
@@ -100,14 +112,6 @@ impl ContentInstance {
             Owner::Profile(_) => self.directory.parent() == Some(data.path(DataPath::Profiles)),
             Owner::Minecraft { root, content, .. } => registered(data, *root, content.root()),
         }
-    }
-
-    pub fn search_target(
-        &self,
-    ) -> Result<Option<crate::desktop::content_catalog::SearchTarget>, ContentError> {
-        Ok(self
-            .target()?
-            .map(crate::desktop::content_catalog::SearchTarget::from_instance))
     }
 
     pub(super) fn target(&self) -> Result<Option<Target>, ContentError> {

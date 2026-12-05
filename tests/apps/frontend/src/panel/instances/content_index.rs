@@ -426,13 +426,7 @@ fn populated(
     use axlauncher_core::storage::{DataDir, DataPath};
 
     let client = axlauncher_core::desktop::bootstrap::content_client(&events);
-    let mut view = ContentIndexDebug::new(
-        events,
-        client,
-        crate::ui_scheduler::ui_scheduler(cx),
-        window,
-        cx,
-    );
+    let mut view = ContentIndexDebug::new(events, client, window, cx);
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let profiles = data.path(DataPath::Profiles);

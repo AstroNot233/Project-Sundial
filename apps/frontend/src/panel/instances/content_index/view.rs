@@ -41,9 +41,6 @@ impl Render for ContentIndexDebug {
                     .gap_3()
                     .child(self.toolbar(cx))
                     .child(self.management_toolbar(cx))
-                    .when(self.debug_surface, |column| {
-                        column.child(self.cart_entry(cx))
-                    })
                     .child(
                         div()
                             .debug_selector(|| "content-index-status".into())

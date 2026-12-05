@@ -6,7 +6,6 @@
 use axlauncher_core::desktop::{
     content::ContentClient, events::DesktopEvents, instance_model::InstanceId,
 };
-use axlauncher_scheduler::FrontendScheduler;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
@@ -14,7 +13,7 @@ use axlauncher_ui::{
     Sizable, StyledExt, Window, div, h_flex, v_flex,
 };
 
-use crate::i18n::tr;
+use crate::{discover::InstanceSearch, i18n::tr};
 
 use super::RootView;
 
@@ -89,7 +88,11 @@ impl RootView {
         match instance {
             Some(instance) => v_flex()
                 .gap_4()
-                .child(header.child(Label::new(instance.name().to_owned())))
+                .child(
+                    header
+                        .child(Label::new(instance.name().to_owned()))
+                        .children(self.add_instance_content(instance, cx)),
+                )
                 .child(self.content_index.clone())
                 .into_any_element(),
             None => v_flex()
@@ -98,6 +101,49 @@ impl RootView {
                 .child(Label::new(tr(cx, "content-index.no-instance")))
                 .into_any_element(),
         }
+    }
+
+    fn add_instance_content(
+        &self,
+        entry: &axlauncher_core::desktop::instance_model::Instance,
+        cx: &Context<'_, Self>,
+    ) -> Option<Button> {
+        let instance = entry.content_instance()?;
+        let target = entry.search_target()?;
+        let service = self
+            .content_index
+            .read(cx)
+            .content_service(self.paths.clone()?);
+        let name = entry.name().to_owned();
+        Some(
+            Button::new("instance-add-content")
+                .label(tr(cx, "content-cart.add-content"))
+                .small()
+                .outline()
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    let source = InstanceSearch::new(
+                        instance.clone(),
+                        name.clone(),
+                        target.clone(),
+                        service.clone(),
+                    );
+                    view.discover_instance(source, window, cx);
+                })),
+        )
+    }
+
+    fn discover_instance(
+        &mut self,
+        source: Option<InstanceSearch>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(source) = source else {
+            return;
+        };
+        self.navigate(Page::Discover, window, cx);
+        self.discover
+            .update(cx, |view, cx| view.open_instance(source, window, cx));
     }
 
     fn open_content_project(
@@ -119,12 +165,11 @@ impl RootView {
     pub(super) fn new_content_index(
         events: DesktopEvents,
         client: ContentClient,
-        ui: FrontendScheduler,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<super::instances::ContentIndexDebug> {
         let panel =
-            cx.new(|cx| super::instances::ContentIndexDebug::new(events, client, ui, window, cx));
+            cx.new(|cx| super::instances::ContentIndexDebug::new(events, client, window, cx));
         cx.subscribe_in(&panel, window, Self::open_content_project)
             .detach();
         cx.subscribe(
@@ -205,6 +250,9 @@ impl RootView {
                 .update(cx, |view, cx| view.set_visible(page == Page::Downloads, cx));
         }
         self.page = page;
+        if page == Page::Discover {
+            self.discover.update(cx, |view, cx| view.open_catalog(cx));
+        }
         if matches!(page, Page::Debug | Page::InstanceContent(_)) {
             self.sync_content_index(window, cx);
         }

@@ -55,8 +55,16 @@ impl Review {
                 .primary()
                 .on_click(cx.listener(|view, _, window, cx| view.load(window, cx)));
         }
+        let key =
+            if self.plan.as_ref().is_some_and(|plan| {
+                plan.installs().next().is_none() && plan.enables().next().is_none()
+            }) {
+                "content-cart.done"
+            } else {
+                "content-cart.install"
+            };
         Button::new("content-cart-install")
-            .label(tr(cx, "content-cart.install"))
+            .label(tr(cx, key))
             .primary()
             .disabled(self.ready_plan().is_none())
             .on_click(cx.listener(|view, _, window, cx| view.install(window, cx)))
@@ -68,15 +76,6 @@ impl Review {
             State::Installing => "content-cart.installing",
             State::Installed => "content-cart.installed",
             State::Failed(message) => message,
-            State::Ready
-                if self.ready_plan().is_none()
-                    && self
-                        .plan
-                        .as_ref()
-                        .is_some_and(|plan| plan.unresolved().is_empty()) =>
-            {
-                "content-cart.no-changes"
-            }
             State::Ready => return None,
         };
         Some(Label::new(tr(cx, key)).text_sm())

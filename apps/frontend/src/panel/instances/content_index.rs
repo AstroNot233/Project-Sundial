@@ -12,17 +12,15 @@ use axlauncher_core::desktop::content::{
 use axlauncher_core::desktop::content_catalog::Provider;
 use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
 use axlauncher_core::desktop::instance_model::Instance;
-use axlauncher_scheduler::FrontendScheduler;
 use axlauncher_ui::{
-    AnyWindowHandle, AppContext, AsyncApp, Context, Entity, EventEmitter, InputState, SelectEvent,
-    SelectItem, SelectState, SharedString, Task, UniformListScrollHandle, WeakEntity, Window,
+    AnyWindowHandle, AppContext, AsyncApp, Context, Entity, EventEmitter, SelectEvent, SelectItem,
+    SelectState, SharedString, Task, UniformListScrollHandle, WeakEntity, Window,
 };
 
 use crate::event_subscriptions::{PanelSubscriptions, subscribe_event};
 
 mod actions;
 mod binding;
-mod cart_entry;
 mod reload;
 mod selection;
 mod toggle;
@@ -88,8 +86,6 @@ impl SelectItem for Choice {
 pub(in crate::panel) struct ContentIndexDebug {
     events: DesktopEvents,
     client: ContentClient,
-    ui: FrontendScheduler,
-    cart_project: Entity<InputState>,
     debug_surface: bool,
     window: AnyWindowHandle,
     service: Option<DesktopContent>,
@@ -117,19 +113,14 @@ impl ContentIndexDebug {
     pub(in crate::panel) fn new(
         events: DesktopEvents,
         client: ContentClient,
-        ui: FrontendScheduler,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let picker = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         cx.subscribe_in(&picker, window, Self::selected).detach();
-        let cart_project =
-            cx.new(|cx| InputState::new(window, cx).placeholder("modrinth:P7dR8mSH"));
         Self {
             events,
             client,
-            ui,
-            cart_project,
             debug_surface: true,
             window: window.window_handle(),
             service: None,
@@ -257,6 +248,10 @@ impl ContentIndexDebug {
         if let Some(ticket) = service.running(instance) {
             self.watch(ticket, cx);
         }
+    }
+
+    pub(in crate::panel) fn content_service(&self, data: DataRoot) -> DesktopContent {
+        self.client.bind(data)
     }
 
     fn selection(&self) -> Option<(&DesktopContent, &ContentInstance)> {

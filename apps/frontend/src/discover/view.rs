@@ -25,6 +25,7 @@ impl Render for Discover {
             .id("discover")
             .flex_shrink_0()
             .gap_4()
+            .children(self.cart_summary(cx))
             .child(self.render_controls(cx))
             .children(self.download.label(cx))
             .children(self.error.as_ref().map(|error| error_label(error, cx)))
@@ -60,7 +61,7 @@ impl Discover {
             .child(providers)
             .child(modes)
             .when(
-                self.mode == Mode::Search
+                self.mode == Mode::Search && self.instance_search().is_none()
                     || (self.mode == Mode::Project && self.provider == Provider::CurseForge),
                 |controls| controls.child(self.render_kind_picker(cx)),
             )
@@ -180,6 +181,7 @@ impl Discover {
                     .min_w_0()
                     .child(project_heading(project, true, cx)),
             )
+            .children(self.cart_button(project, cx))
             .child(self.project_button("catalog-search-project", &project.id, &project.id, cx))
     }
 
@@ -199,6 +201,7 @@ impl Discover {
         v_flex()
             .gap_3()
             .child(project_heading(&project.project, false, cx))
+            .children(self.cart_button(&project.project, cx))
             .child(tabs)
             .child(body)
             .into_any_element()

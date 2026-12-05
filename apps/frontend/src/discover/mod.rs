@@ -21,7 +21,9 @@ use crate::project_content;
 use crate::ui_scheduler::{submit_latest_window_reply, ui_scheduler};
 
 mod download;
+mod instance;
 mod kind_picker;
+pub(crate) use instance::InstanceSearch;
 mod project_icon;
 mod view;
 
@@ -65,6 +67,9 @@ pub(super) struct Discover {
     renderer: ContentRenderer,
     request: Option<oneshot::Sender<()>>,
     scheduler: FrontendScheduler,
+    inventory_scheduler: FrontendScheduler,
+    context: instance::DiscoverContext,
+    cart: crate::content_cart::ContentCart,
     output: Option<Output>,
     error: Option<String>,
     download: download::Status,
@@ -112,6 +117,9 @@ impl Discover {
             renderer: project_content::renderer(),
             request: None,
             scheduler: ui_scheduler(cx),
+            inventory_scheduler: ui_scheduler(cx),
+            context: instance::DiscoverContext::Catalog,
+            cart: crate::content_cart::ContentCart::default(),
             output: None,
             error: None,
             download: download::Status::default(),
@@ -126,6 +134,7 @@ impl Discover {
         };
         self.paths = paths;
         if changed {
+            self.open_catalog(cx);
             self.clear_results(cx);
         }
     }
@@ -223,7 +232,13 @@ impl Discover {
         self.scheduler.cancel_pending();
     }
 
-    fn start(&mut self, query: Query, window: &Window, cx: &mut Context<'_, Self>) {
+    fn start(&mut self, mut query: Query, window: &Window, cx: &mut Context<'_, Self>) {
+        if let Query::Search { target, kind, .. } = &mut query
+            && let Some(instance_target) = self.target()
+        {
+            *target = Some(instance_target);
+            *kind = Some(ProjectKind::Mod);
+        }
         self.error = None;
         let (sender, cancellation) = oneshot::channel();
         self.request = Some(sender);

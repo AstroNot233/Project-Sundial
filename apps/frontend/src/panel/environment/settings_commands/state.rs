@@ -224,6 +224,7 @@ impl RootView {
         if self.content_surface_is_open() {
             self.sync_content_index(window, cx);
         }
+        self.prune_content_cart(cx);
         self.record_loaded_selection(previous_selection);
         self.invalidate_inspection();
 

@@ -4,11 +4,12 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use axlauncher_core::desktop::content::{
-    ContentInstance, ContentPlan, DesktopContent, OperationError, ProjectRef,
+    ContentInstallReport, ContentInstance, ContentOperation, ContentOutput, ContentPlan,
+    DesktopContent, OperationError, ProjectRef,
 };
 use axlauncher_scheduler::{FrontendScheduler, UiKey};
 use axlauncher_ui::prelude::*;
-use axlauncher_ui::{App, Context, Window, WindowExt};
+use axlauncher_ui::{App, AsyncApp, Context, Window, WindowExt};
 
 use crate::{
     i18n::{interpolate, tr},
@@ -21,7 +22,7 @@ const INSTALL_KEY: UiKey = "content-cart.install";
 mod view;
 use view::optional_pages;
 
-type Installed = Rc<dyn Fn(u64, &mut App)>;
+type Installed = Rc<dyn Fn(&ContentInstallReport, &mut App)>;
 
 pub(crate) struct ReviewRequest {
     pub(crate) service: DesktopContent,
@@ -140,15 +141,14 @@ impl Review {
             }
         };
         self.state = State::Installing;
+        let receipt = self.installed.clone();
+        let app = cx.to_async();
         submit_window_reply(
             &self.ui,
             INSTALL_KEY,
-            operation.result(),
-            |view, result, _, cx| match result {
-                Ok(output) => {
-                    (view.installed)(output.revision, cx);
-                    view.state = State::Installed;
-                }
+            install_with_receipt(operation, app, receipt),
+            |view, result, _, _| match result {
+                Ok(_) => view.state = State::Installed,
                 Err(error) => view.state = State::Failed(install_error(error)),
             },
             window,
@@ -159,11 +159,18 @@ impl Review {
 
     fn ready_plan(&self) -> Option<&ContentPlan> {
         let plan = self.plan.as_ref()?;
-        (self.state == State::Ready
-            && plan.unresolved().is_empty()
-            && (plan.installs().next().is_some() || plan.enables().next().is_some()))
-        .then_some(plan)
+        (self.state == State::Ready && plan.unresolved().is_empty()).then_some(plan)
     }
+}
+
+async fn install_with_receipt(
+    operation: ContentOperation<ContentInstallReport>,
+    app: AsyncApp,
+    receipt: Installed,
+) -> Result<ContentOutput<ContentInstallReport>, OperationError> {
+    let result = operation.result().await?;
+    app.update(|cx| receipt(&result.report, cx));
+    Ok(result)
 }
 
 fn install_error(error: OperationError) -> &'static str {

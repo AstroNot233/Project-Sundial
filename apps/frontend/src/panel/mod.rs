@@ -18,17 +18,19 @@ use axlauncher_scheduler::{FrontendScheduler, UiKey};
 use axlauncher_ui::{AppContext, Context, Entity, InputEvent, InputState, Task, Window};
 
 use crate::Loaded;
-use crate::content_debug::ContentDebug;
 use crate::discover::Discover;
 use crate::event_subscriptions::PanelSubscriptions;
 use crate::installations::Installation;
 use crate::launches::Launch;
 use crate::modpacks::ModpackImport;
 use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
+use content_debug::ContentDebug;
 
 pub(crate) mod accounts;
 mod activity;
 mod construction;
+#[path = "environment/content_debug.rs"]
+mod content_debug;
 #[path = "downloads/diagnostics.rs"]
 mod download_debug;
 #[path = "downloads/limits.rs"]
@@ -202,6 +204,7 @@ impl RootView {
         self.record_loaded_selection(previous);
         self.invalidate_inspection();
         self.defer_content_index(cx);
+        self.prune_content_cart(cx);
         cx.notify();
     }
     fn record_loaded_selection(

@@ -25,9 +25,7 @@ use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOption
 
 use crate::i18n::tr;
 
-#[path = "content_cart/review.rs"]
 mod content_cart;
-mod content_debug;
 mod discover;
 mod event_subscriptions;
 mod file_picker;

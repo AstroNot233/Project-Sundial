@@ -12,6 +12,16 @@ use crate::i18n::tr;
 use super::super::RootView;
 
 impl RootView {
+    pub(in crate::panel) fn prune_content_cart(&self, cx: &mut Context<'_, Self>) {
+        let entries = self
+            .instances
+            .entries()
+            .filter_map(Instance::content_instance)
+            .collect::<Vec<_>>();
+        self.discover
+            .update(cx, |view, cx| view.prune_cart(&entries, cx));
+    }
+
     pub(in crate::panel) fn content_instance_entry(&self, id: InstanceId) -> Option<&Instance> {
         self.instances
             .entries()

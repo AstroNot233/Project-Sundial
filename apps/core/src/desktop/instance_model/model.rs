@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_storage::GameLayout;
-use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
-use std::sync::OnceLock;
 
 use axlauncher_domain::memory::MaximumHeap;
 use axlauncher_event::EventScope;
@@ -23,31 +21,7 @@ use crate::desktop::events::DesktopEvents;
 mod snapshot;
 pub use snapshot::InstanceDirectorySnapshot;
 
-/// The stable identity of an instance within the launcher's settings.
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub enum InstanceKey {
-    Profile(Uuid),
-    Minecraft { root: Uuid, folder: String },
-}
-
-/// A nonpersistent instance identifier suitable for desktop events.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub struct InstanceId(u64);
-
-impl InstanceId {
-    pub fn from_profile(id: &str) -> Option<Self> {
-        Uuid::try_parse(id)
-            .ok()
-            .map(|id| InstanceKey::Profile(id).id())
-    }
-}
-
-impl InstanceKey {
-    pub fn id(&self) -> InstanceId {
-        static KEYS: OnceLock<RandomState> = OnceLock::new();
-        InstanceId(KEYS.get_or_init(RandomState::new).hash_one(self))
-    }
-}
+pub use crate::desktop::instance_identity::{InstanceId, InstanceKey};
 
 /// The registered Minecraft tree or the managed workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,7 +162,7 @@ impl Instance {
             InstanceData::Profile(entry) => Some(ContentInstance::new(entry)),
             InstanceData::Minecraft(entry) => {
                 let location = self.location();
-                let game = self.game().and_then(native_content_target);
+                let game = self.game().and_then(content_target);
                 Some(ContentInstance::minecraft(
                     entry.directory().to_owned(),
                     location.registered_root()?.id(),
@@ -208,6 +182,13 @@ impl Instance {
                 .map(|game| GameDescriptor::profile(game, entry.profile.memory())),
             InstanceData::Minecraft(entry) => Some(GameDescriptor::minecraft(entry)),
         }
+    }
+
+    /// The catalog filter for the discovered game and loader.
+    pub fn search_target(&self) -> Option<crate::desktop::content_catalog::SearchTarget> {
+        let game = content_target(self.game()?)?;
+        axlauncher_instance_content::targets::target(&game)
+            .map(crate::desktop::content_catalog::SearchTarget::from_instance)
     }
 }
 
@@ -327,7 +308,7 @@ impl<'a> LoaderDescriptor<'a> {
     }
 }
 
-fn native_content_target(
+fn content_target(
     game: GameDescriptor<'_>,
 ) -> Option<axlauncher_instance_content::targets::GameTarget> {
     Some(axlauncher_instance_content::targets::GameTarget {
