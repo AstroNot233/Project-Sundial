@@ -114,13 +114,18 @@ fn invalid() -> io::Error {
 
 #[cfg(target_os = "macos")]
 fn marker_for_executable(executable: &Path) -> Option<PathBuf> {
+    application_bundle(executable).map(marker_path)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn application_bundle(executable: &Path) -> Option<&Path> {
     let directory = executable.parent()?;
     let contents = directory.parent()?;
     let bundle = contents.parent()?;
     (directory.ends_with("MacOS")
         && contents.ends_with("Contents")
         && bundle.extension().is_some_and(|ext| ext == "app"))
-    .then(|| marker_path(bundle))
+    .then_some(bundle)
 }
 
 #[cfg(not(target_os = "macos"))]

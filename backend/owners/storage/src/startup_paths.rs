@@ -14,14 +14,16 @@ const PORTABLE_DIRECTORIES: [&str; 2] = ["profiles", "share"];
 
 /// Applies the desktop startup cascade using the current directory and executable.
 pub fn startup_data_dir() -> io::Result<DataDir> {
+    let executable = launcher_executable()?;
     select(
-        std::env::current_dir(),
-        &launcher_executable()?,
+        std::env::current_dir().and_then(scan_portable),
         std::env::var_os(DATA_DIR_ENV)
             .filter(|root| !root.is_empty())
             .map(PathBuf::from),
         system_data_root,
-        system_installation,
+        || InstallMarker::read_for_exe(&executable).map(|marker| marker.is_some()),
+        || system_installation(&executable),
+        |current| portable_launch_directory(&executable, current),
     )
 }
 
@@ -41,36 +43,74 @@ pub fn select_installed_data_dir(root: &Path) -> io::Result<DataDir> {
 }
 
 fn select(
-    current: io::Result<PathBuf>,
-    executable: &Path,
+    candidate: io::Result<(PathBuf, PortableStatus)>,
     override_root: Option<PathBuf>,
     installed_root: impl FnOnce() -> io::Result<PathBuf>,
-    registered: impl FnOnce(&Path) -> bool,
+    read_marker: impl FnOnce() -> io::Result<bool>,
+    registered: impl FnOnce() -> bool,
+    can_initialize: impl FnOnce(&Path) -> bool,
 ) -> io::Result<DataDir> {
-    let candidate =
-        current.and_then(|current| portable_status(&current).map(|status| (current, status)));
     if let Ok((current, PortableStatus::Ready)) = &candidate {
         return portable_snapshot(installed_root()?, current.clone());
     }
-    let marker = InstallMarker::read_for_exe(executable);
-    if marker.as_ref().is_ok_and(Option::is_some) || registered(executable) {
+    if let Err(error) = &candidate {
+        eprintln!("Could not scan for a portable launcher directory: {error}");
+    }
+    if has_install_marker(read_marker()) || registered() {
         return DataDir::resolve_layers(installed_root()?, None);
     }
     if let Some(root) = override_root {
         return select_installed_data_dir(&root);
     }
-    if let Err(error) = marker
-        && error.kind() != io::ErrorKind::InvalidData
-    {
-        return Err(error);
-    }
     let (current, status) = candidate?;
+    if !can_initialize(&current) {
+        return DataDir::resolve_layers(installed_root()?, None);
+    }
+    initialize_portable_snapshot(installed_root()?, current, status)
+}
+
+fn scan_portable(current: PathBuf) -> io::Result<(PathBuf, PortableStatus)> {
+    let status = portable_status(&current)?;
+    Ok((current, status))
+}
+
+fn has_install_marker(marker: io::Result<bool>) -> bool {
+    match marker {
+        Ok(present) => present,
+        Err(error) => {
+            eprintln!("Could not use the Axolotl installation marker: {error}");
+            false
+        }
+    }
+}
+
+fn initialize_portable_snapshot(
+    global: PathBuf,
+    current: PathBuf,
+    status: PortableStatus,
+) -> io::Result<DataDir> {
     if status == PortableStatus::Occupied {
         return Err(portable_conflict(&current));
     }
-    let snapshot = portable_snapshot(installed_root()?, current.clone())?;
+    let snapshot = portable_snapshot(global, current.clone())?;
     initialize_portable(&current)?;
     Ok(snapshot)
+}
+
+fn portable_launch_directory(executable: &Path, current: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    let app_image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    #[cfg(target_os = "linux")]
+    let executable = app_image.as_deref().unwrap_or(executable);
+    let directory = executable.parent();
+    #[cfg(target_os = "macos")]
+    let directory = crate::install_marker::application_bundle(executable)
+        .and_then(Path::parent)
+        .or(directory);
+    let distribution = directory.and_then(|path| dunce::canonicalize(path).ok());
+    dunce::canonicalize(current)
+        .ok()
+        .is_some_and(|path| Some(path) == distribution)
 }
 
 fn portable_snapshot(global: PathBuf, current: PathBuf) -> io::Result<DataDir> {
@@ -174,10 +214,12 @@ fn system_installation(executable: &Path) -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        let relative = Path::new("AXLauncher.app/Contents/MacOS/axlauncher");
-        executable == Path::new("/Applications").join(relative)
-            || dirs::home_dir()
-                .is_some_and(|home| executable == home.join("Applications").join(relative))
+        crate::install_marker::application_bundle(&executable)
+            .and_then(Path::parent)
+            .is_some_and(|parent| {
+                parent == Path::new("/Applications")
+                    || dirs::home_dir().is_some_and(|home| parent == home.join("Applications"))
+            })
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {

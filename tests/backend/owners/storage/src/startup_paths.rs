@@ -62,28 +62,29 @@ fn startup_prioritizes_portable_then_marker_then_registration_then_override() {
     let executable = install.join("axlauncher");
     let system = temp.path().join("system");
     let isolated = temp.path().join("override");
-    let run = |registered: fn(&Path) -> bool| {
+    let run = |registered: fn() -> bool| {
         select(
-            Ok(current.clone()),
-            &executable,
+            scan_portable(current.clone()),
             Some(isolated.clone()),
             || Ok(system.clone()),
+            || InstallMarker::read_for_exe(&executable).map(|marker| marker.is_some()),
             registered,
+            |_| true,
         )
         .unwrap()
     };
 
-    assert_eq!(run(|_| false).path(DataPath::Root), isolated);
-    assert_eq!(run(|_| true).path(DataPath::Root), system);
+    assert_eq!(run(|| false).path(DataPath::Root), isolated);
+    assert_eq!(run(|| true).path(DataPath::Root), system);
     let marker = InstallMarker::new("stable".into(), "fixture".into(), 1).unwrap();
     marker.write_to_install_dir(&install).unwrap();
     assert_eq!(
-        run(|_| panic!("P1 takes precedence")).path(DataPath::Root),
+        run(|| panic!("P1 takes precedence")).path(DataPath::Root),
         system
     );
 
     initialize_portable(&current).unwrap();
-    let portable = run(|_| panic!("Portable takes precedence"));
+    let portable = run(|| panic!("Portable takes precedence"));
     assert_eq!(portable.run_mode(), RunMode::Portable);
     assert_eq!(portable.path(DataPath::Root), current);
     assert_eq!(portable.layers().global(), system);
@@ -101,15 +102,15 @@ fn startup_creates_and_reopens_portable_storage_without_adopting_partial_trees()
     let temp = tempfile::tempdir().unwrap();
     let current = temp.path().join("current");
     fs::create_dir(&current).unwrap();
-    let executable = temp.path().join("remote/axlauncher");
     let system = temp.path().join("system");
     let start = || {
         select(
-            Ok(current.clone()),
-            &executable,
+            scan_portable(current.clone()),
             None,
             || Ok(system.clone()),
-            |_| false,
+            || Ok(false),
+            || false,
+            |_| true,
         )
     };
 
@@ -126,20 +127,101 @@ fn startup_creates_and_reopens_portable_storage_without_adopting_partial_trees()
 }
 
 #[test]
-fn a_missing_working_directory_still_allows_an_installed_launch() {
+fn an_unavailable_working_directory_does_not_block_installed_evidence() {
     let temp = tempfile::tempdir().unwrap();
-    let executable = temp.path().join("axlauncher");
     let root = temp.path().join("system");
-    let installed = select(
-        Err(io::ErrorKind::NotFound.into()),
-        &executable,
+    for error in [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied] {
+        let installed = select(
+            Err(error.into()),
+            None,
+            || Ok(root.clone()),
+            || Ok(true),
+            || panic!("P1 takes precedence"),
+            |_| panic!("no portable writes"),
+        )
+        .unwrap();
+        assert_eq!(installed.path(DataPath::Root), root);
+    }
+}
+
+#[test]
+fn unreadable_portable_contents_do_not_block_registration_or_override() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("system");
+    let override_root = temp.path().join("override");
+    for registered in [true, false] {
+        let installed = select(
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "cannot read .axolotl",
+            )),
+            Some(override_root.clone()),
+            || Ok(root.clone()),
+            || Ok(false),
+            || registered,
+            |_| panic!("no portable writes"),
+        )
+        .unwrap();
+        assert_eq!(
+            installed.path(DataPath::Root),
+            if registered { &root } else { &override_root }
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_install_marker_does_not_block_the_cascade() {
+    let temp = tempfile::tempdir().unwrap();
+    let current = temp.path().join("current");
+    fs::create_dir(&current).unwrap();
+    let root = temp.path().join("system");
+    let override_root = temp.path().join("override");
+    for (registered, override_root, expected) in [
+        (true, Some(override_root.clone()), RunMode::Installed),
+        (false, Some(override_root), RunMode::Installed),
+        (false, None, RunMode::Portable),
+    ] {
+        let data = select(
+            scan_portable(current.clone()),
+            override_root.clone(),
+            || Ok(root.clone()),
+            || Err(io::ErrorKind::PermissionDenied.into()),
+            || registered,
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(data.run_mode(), expected);
+        let expected = if registered {
+            &root
+        } else {
+            override_root.as_ref().unwrap_or(&current)
+        };
+        assert_eq!(data.path(DataPath::Root), expected);
+    }
+}
+
+#[test]
+fn an_unmarked_custom_installation_does_not_initialize_an_unrelated_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let current = temp.path().join("current");
+    let install = temp.path().join("custom-install");
+    fs::create_dir(&current).unwrap();
+    fs::create_dir(&install).unwrap();
+    let executable = install.join("axlauncher");
+    let root = temp.path().join("system");
+    assert!(portable_launch_directory(&executable, &install));
+    let data = select(
+        scan_portable(current.clone()),
         None,
         || Ok(root.clone()),
-        |_| true,
+        || Ok(false),
+        || false,
+        |path| portable_launch_directory(&executable, path),
     )
     .unwrap();
-    assert_eq!(installed.path(DataPath::Root), root);
-    assert_eq!(installed.run_mode(), RunMode::Installed);
+    assert_eq!(data.run_mode(), RunMode::Installed);
+    assert_eq!(data.path(DataPath::Root), root);
+    assert!(!current.join(AXOLOTL_DIRECTORY).exists());
 }
 
 #[cfg(target_os = "linux")]

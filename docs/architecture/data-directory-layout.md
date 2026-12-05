@@ -36,8 +36,9 @@ worker image extraction.
 | P1 | Executable has valid installer metadata | Use the platform installed roots |
 | P2 | Executable matches an OS registration or a conventional system installation path | Use the platform installed roots |
 | P3 | `AXLAUNCHER_DATA_DIR` is nonempty | Use it as the isolated installed L0 |
-| Initialization | No preceding match and `.axolotl` is absent | Publish the portable root structure atomically in the working directory |
-| Occupied | No preceding match and `.axolotl` is incomplete, linked or has foreign entries | Report a path error and preserve the existing directory |
+| Initialization | No preceding match, working directory is beside the executable, bundle or AppImage, and `.axolotl` is absent | Publish the portable root structure atomically in the working directory |
+| Installed fallback | No preceding match and working directory is elsewhere | Use the platform installed roots |
+| Occupied or unreadable | The portable target is occupied or cannot be scanned, and no installed evidence or override applies | Report a path error and preserve the existing directory |
 
 Phase 1 uses the portable directory shape as its startup contract. Platform
 install registrations include Windows App Paths and matching Axolotl uninstall
@@ -46,9 +47,9 @@ records. System paths include AXLauncher under Windows Program Files,
 the default Nix user profile or NixOS system profile, and `AXLauncher.app`
 in the system or user Applications directory. A Linux loader wrapper can
 supply its launcher path through the existing `AXLAUNCHER_EXECUTABLE`
-environment variable. Bare launches use the process working directory when
-the installed checks and development override miss, so launch from the
-intended writable portable directory.
+environment variable. To initialize a portable archive, launch from the
+writable directory containing the executable, bundle or AppImage. A valid
+existing archive still wins from any working directory.
 
 ## IDs and worker transport
 
@@ -75,8 +76,13 @@ inherit the existing credential environment sanitization.
 executable on Windows and Linux, or under `Contents/Resources` in the macOS
 application bundle. Schema 1 requires `channel` and `installer_kind` tokens and
 a positive Unix timestamp in seconds in `installed_at`. Invalid metadata
-does not satisfy P1. The marker describes an installation and carries no
-credentials.
+does not satisfy P1. Read errors produce a startup diagnostic and allow the
+remaining checks to run. The Nix installed binary ships the marker next to
+the real executable, including when invoked through a profile symlink.
+Reproducible Nix builds use their source epoch as the packaging timestamp.
+Portable artifacts omit the marker. Installer authors using arbitrary
+prefixes should publish it so a launch from the installation directory
+is also recognized as installed.
 
 ## Later phases
 
