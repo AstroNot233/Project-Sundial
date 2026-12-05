@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_content_names"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Searches bilingual content names and provider identities."
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+axlauncher_domain = { workspace = true }
+unicode-normalization = { workspace = true }
+
+[lints]
+workspace = true

@@ -7,6 +7,7 @@ members = [
   "apps/content_catalog",
   "apps/core",
   "apps/core/content/content_index",
+  "apps/core/content/content_names",
   "apps/core/content/instance_content",
   "apps/core/content/mod_metadata",
   "apps/core/domain",

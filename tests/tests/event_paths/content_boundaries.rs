@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 pub(super) fn instance_content_edge(owner: &str, dependency: &str) -> bool {
+    if owner == "axlauncher_content_names" {
+        return dependency == "axlauncher_domain";
+    }
     if owner == "axlauncher_content_index" {
         return matches!(
             dependency,
@@ -11,6 +14,7 @@ pub(super) fn instance_content_edge(owner: &str, dependency: &str) -> bool {
     matches!(
         dependency,
         "axlauncher_content_index"
+            | "axlauncher_content_names"
             | "axlauncher_download_spi"
             | "axlauncher_spi"
             | "axlauncher_domain"

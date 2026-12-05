@@ -657,6 +657,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "axlauncher_content_names"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_domain",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "axlauncher_content_render"
 version = "0.1.0"
 dependencies = [

@@ -163,6 +163,7 @@ queueing and transfer.
 | `axlauncher_network_spi` | [network SPI](../../apps/core/spi/network/src/lib.rs) | Buffered network requests, incremental HTTP transfers and authenticated HTTP exchanges. This crate has no workspace dependencies. |
 | `axlauncher_download_spi` | [download SPI](../../apps/core/spi/download/src/lib.rs) | Integrity-checked file and batch downloads. Uses network SPI for the transfer protocol. |
 | `axlauncher_content_index` | [content_index](../../apps/core/content/content_index/src/lib.rs) | Per-instance file cache, streaming hashes and the shared SQLite cache for remote content metadata. This crate alone links `rusqlite`. |
+| `axlauncher_content_names` | [content_names](../../apps/core/content/content_names/src/lib.rs) | Bilingual names, abbreviations, and curated links between catalog projects from the processed names table. |
 | `axlauncher_instance_content` | [instance_content](../../apps/core/content/instance_content/src/lib.rs) | Instance content identification, update checks and read models over the content index and injected catalogs. |
 | `axlauncher_content_catalog` | [content_catalog](../../apps/content_catalog/src/lib.rs) | Remote Modrinth and CurseForge lookups using Network transport and shared SPI types. Core wires the CurseForge client. The embedded Modrinth adapter wires the anonymous client. |
 | `axlauncher_loader` | [loader](../../apps/core/minecraft/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Legacy Fabric, Quilt, Forge and NeoForge. |

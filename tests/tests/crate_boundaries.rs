@@ -82,7 +82,10 @@ fn core_system(package: &str, directory: &Path) -> bool {
         ) && directory.parent() == Some(Path::new("apps/core/minecraft")))
         || (matches!(
             package,
-            "axlauncher_content_index" | "axlauncher_instance_content" | "axlauncher_mod_metadata"
+            "axlauncher_content_index"
+                | "axlauncher_content_names"
+                | "axlauncher_instance_content"
+                | "axlauncher_mod_metadata"
         ) && directory.parent() == Some(Path::new("apps/core/content")))
 }
 
@@ -118,7 +121,7 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         | "axlauncher_storage_layout"
         | "axlauncher_network_spi" => false,
         "axlauncher_download_spi" => dependency == "axlauncher_network_spi",
-        "axlauncher_content_index" | "axlauncher_instance_content" => {
+        "axlauncher_content_index" | "axlauncher_content_names" | "axlauncher_instance_content" => {
             instance_content_edge(owner, dependency)
         }
         "axlauncher_spi" => matches!(dependency, "axlauncher_domain" | "axlauncher_network_spi"),
