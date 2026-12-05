@@ -7,6 +7,26 @@ import { pairLinks, verifyPair } from "./content-names-pair.ts";
 import { lookupKey } from "./content-names-urls.ts";
 import type { Link } from "./content-names-urls.ts";
 
+void test("pairs variant labels without trailing game versions and accounts for unresolved variants", () => {
+  const links: Link[] = [
+    { provider: "modrinth", kind: "mod", key: "create", suffix: "forge/neoforge 1.18.2+" },
+    { provider: "modrinth", kind: "mod", key: "create-fabric", suffix: "fabric/quilt" },
+    { provider: "curseforge", kind: "mod", key: "create", suffix: "forge/neoforge" },
+    { provider: "curseforge", kind: "mod", key: "create-fabric", suffix: "fabric/quilt" },
+  ];
+  const resolutions = new Map([
+    ["modrinth:mod:create", "LNytGWDc"], ["modrinth:mod:create-fabric", "Xbc0uyRg"],
+    ["curseforge:mod:create", "328085"], ["curseforge:mod:create-fabric", "624165"],
+  ]);
+  assert.deepEqual(pairLinks(links, resolutions), [
+    { modern: "LNytGWDc", forge: "328085", confidence: "curated" },
+    { modern: "Xbc0uyRg", forge: "624165", confidence: "curated" },
+  ]);
+  resolutions.delete("curseforge:mod:create");
+  resolutions.delete("modrinth:mod:create-fabric");
+  assert.deepEqual(pairLinks(links, resolutions), []);
+});
+
 void test("pairs only unambiguous suffixes within the same kind", () => {
   const links: Link[] = [
     { provider: "modrinth", kind: "mod", key: "modern", suffix: "fabric" },

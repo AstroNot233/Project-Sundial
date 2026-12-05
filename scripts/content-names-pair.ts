@@ -12,7 +12,7 @@ export interface Pair {
 }
 
 interface ResolvedLink {
-  id: string;
+  id: string | null;
   suffix: string;
 }
 
@@ -24,13 +24,13 @@ export function pairLinks(links: readonly Link[], resolutions: Resolution): Pair
 function pairKind(links: readonly Link[], resolutions: Resolution, kind: Kind): Pair[] {
   const modern = resolvedLinks(links, resolutions, "modrinth", kind);
   const forge = resolvedLinks(links, resolutions, "curseforge", kind);
-  if (modern.length === 1 && forge.length === 1 && modern[0] && forge[0]) {
+  if (modern.length === 1 && forge.length === 1 && modern[0]?.id && forge[0]?.id) {
     return [pair(modern[0].id, forge[0].id)];
   }
   return modern.flatMap((link) => {
-    if (!link.suffix || modern.filter((other) => link.suffix === other.suffix).length !== 1) return [];
+    if (!link.id || !link.suffix || modern.filter((other) => link.suffix === other.suffix).length !== 1) return [];
     const matches = forge.filter((other) => link.suffix === other.suffix);
-    return matches.length === 1 && matches[0] ? [pair(link.id, matches[0].id)] : [];
+    return matches.length === 1 && matches[0]?.id ? [pair(link.id, matches[0].id)] : [];
   });
 }
 
@@ -42,10 +42,11 @@ function resolvedLinks(links: readonly Link[], resolutions: Resolution, provider
   const resolved = new Map<string, ResolvedLink>();
   for (const link of links) {
     if (link.provider !== provider || link.kind !== kind) continue;
-    const id = resolutions.get(lookupKey(link));
-    if (!id) continue;
-    const existing = resolved.get(id);
-    if (!existing?.suffix) resolved.set(id, { id, suffix: link.suffix });
+    const id = resolutions.get(lookupKey(link)) ?? null;
+    const key = id ? `id:${id}` : `unresolved:${link.key}`;
+    const suffix = link.suffix.replace(/(?<=\S)\s+\d+(?:\.\d+)+\+?$/u, "");
+    const existing = resolved.get(key);
+    if (!existing?.suffix) resolved.set(key, { id, suffix });
   }
   return [...resolved.values()];
 }
