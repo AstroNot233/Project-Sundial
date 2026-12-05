@@ -4,6 +4,7 @@
 //! The navigation sidebar and scrollable page layout.
 
 use axlauncher_core::desktop::{content::ContentClient, events::DesktopEvents};
+use axlauncher_scheduler::FrontendScheduler;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
@@ -69,11 +70,12 @@ impl RootView {
     pub(super) fn new_content_index(
         events: DesktopEvents,
         client: ContentClient,
+        ui: FrontendScheduler,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<super::instances::ContentIndexDebug> {
         let panel =
-            cx.new(|cx| super::instances::ContentIndexDebug::new(events, client, window, cx));
+            cx.new(|cx| super::instances::ContentIndexDebug::new(events, client, ui, window, cx));
         cx.subscribe_in(&panel, window, Self::open_content_project)
             .detach();
         cx.subscribe(

@@ -51,6 +51,27 @@ macro_rules! reference {
 reference!(ProjectRef);
 reference!(VersionRef);
 
+impl ProjectRef {
+    /// Provider-qualified project IDs used in content plans.
+    pub fn parse(value: &str) -> Option<Self> {
+        let (platform, id) = value.split_once(':')?;
+        match platform {
+            "modrinth"
+                if !id.is_empty()
+                    && id.len() <= 128
+                    && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) =>
+            {
+                Some(Self::new(Platform::Modrinth, id))
+            }
+            "curseforge" => id
+                .parse::<std::num::NonZeroU32>()
+                .ok()
+                .map(|id| Self::new(Platform::CurseForge, id)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Channel {
     Release,
