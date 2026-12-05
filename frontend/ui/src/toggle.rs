@@ -63,7 +63,7 @@ impl RenderOnce for QuietSwitch {
             .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
-        let track = self.track(focus.is_focused(window), window, cx);
+        let track = self.track(!self.disabled && focus.is_focused(window), window, cx);
         Switch::new(self.id)
             .checked(self.checked)
             .disabled(self.disabled)
@@ -71,7 +71,6 @@ impl RenderOnce for QuietSwitch {
             .when_some(self.on_change, |switch, handler| {
                 switch.on_change(move |next, _, window, cx| handler(&next, window, cx))
             })
-            .tab_stop(true)
             .track_focus(&focus)
             .h_flex()
             .flex_row_dir(cx)
