@@ -85,7 +85,7 @@ impl Discover {
                             .primary()
                             .label(tr(cx, self.mode.action()))
                             .disabled(loading)
-                            .on_click(cx.listener(|view, _, _, cx| view.submit(cx))),
+                            .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
                     )
                     .when(loading, |row| {
                         row.child(
@@ -225,7 +225,7 @@ impl Discover {
                         .outline()
                         .label(tr(cx, "discover.retry-versions"))
                         .disabled(self.request.is_some())
-                        .on_click(cx.listener(|view, _, _, cx| view.page(None, cx))),
+                        .on_click(cx.listener(|view, _, window, cx| view.page(None, window, cx))),
                 )
                 .into_any_element(),
         }
@@ -363,7 +363,7 @@ impl Discover {
             .flex_shrink_0()
             .label(tr(cx, "discover.view-project"))
             .disabled(self.request.is_some())
-            .on_click(cx.listener(move |view, _, _, cx| view.project(key.clone(), cx)))
+            .on_click(cx.listener(move |view, _, window, cx| view.project(key.clone(), window, cx)))
     }
 
     fn render_pagination(
@@ -386,23 +386,25 @@ impl Discover {
                             .small()
                             .label(tr(cx, "discover.first-page"))
                             .disabled(loading)
-                            .on_click(cx.listener(|view, _, _, cx| view.page(None, cx))),
-                    )
-                })
-                .when_some(next, |row, cursor| {
-                    row.child(
-                        Button::new("catalog-next-page")
-                            .outline()
-                            .small()
-                            .label(tr(cx, "discover.next-page"))
-                            .disabled(loading)
                             .on_click(
-                                cx.listener(move |view, _, _, cx| view.page(Some(cursor), cx)),
+                                cx.listener(|view, _, window, cx| view.page(None, window, cx)),
                             ),
                     )
                 })
+                .when_some(next, |row, cursor| {
+                    row.child(Self::next_page_button(cursor, loading, cx))
+                })
                 .into_any_element(),
         )
+    }
+
+    fn next_page_button(cursor: PageCursor, loading: bool, cx: &Context<'_, Self>) -> Button {
+        Button::new("catalog-next-page")
+            .outline()
+            .small()
+            .label(tr(cx, "discover.next-page"))
+            .disabled(loading)
+            .on_click(cx.listener(move |view, _, window, cx| view.page(Some(cursor), window, cx)))
     }
 }
 

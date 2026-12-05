@@ -11,18 +11,21 @@ use axlauncher_core::desktop::content_catalog::{
 };
 use axlauncher_core::desktop::discovery::lookup;
 use axlauncher_core::desktop::events::DesktopEvents;
+use axlauncher_scheduler::{FrontendScheduler, UiKey};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Context, Entity, InputEvent, InputState, Window};
 use futures::channel::oneshot;
 
 use crate::i18n::tr;
 use crate::project_content;
+use crate::ui_scheduler::{submit_latest_window_reply, ui_scheduler};
 
 mod download;
 mod kind_picker;
 mod project_icon;
 mod view;
 
+const LOOKUP: UiKey = "discover.lookup";
 const PROVIDERS: [Provider; 2] = [Provider::Modrinth, Provider::CurseForge];
 const MODES: [Mode; 3] = [Mode::Search, Mode::Project, Mode::Match];
 const SORT_OPTIONS: [(SearchSort, &str); 3] = [
@@ -60,17 +63,11 @@ pub(super) struct Discover {
     tab: ProjectTab,
     input: Entity<InputState>,
     renderer: ContentRenderer,
-    request: Option<Request>,
-    sequence: u64,
+    request: Option<oneshot::Sender<()>>,
+    scheduler: FrontendScheduler,
     output: Option<Output>,
     error: Option<String>,
     download: download::Status,
-}
-
-struct Request {
-    id: u64,
-    // Dropping the sender stops the desktop runtime's pending lookup.
-    _cancel: oneshot::Sender<()>,
 }
 
 enum Output {
@@ -101,7 +98,7 @@ impl Discover {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
-        cx.subscribe(&input, Self::input_event).detach();
+        cx.subscribe_in(&input, window, Self::input_event).detach();
         let provider = Provider::Modrinth;
         Self {
             paths,
@@ -114,7 +111,7 @@ impl Discover {
             input,
             renderer: project_content::renderer(),
             request: None,
-            sequence: 0,
+            scheduler: ui_scheduler(cx),
             output: None,
             error: None,
             download: download::Status::default(),
@@ -164,7 +161,7 @@ impl Discover {
         }
     }
 
-    fn select_sort(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
+    fn select_sort(&mut self, index: &usize, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some((sort, _)) = sort_options(self.provider)
             .nth(*index)
             .filter(|(sort, _)| *sort != self.sort)
@@ -173,11 +170,11 @@ impl Discover {
         };
         self.sort = sort;
         self.clear_results(cx);
-        self.submit(cx);
+        self.submit(window, cx);
     }
 
     fn clear_results(&mut self, cx: &mut Context<'_, Self>) {
-        self.request = None;
+        self.cancel_lookup();
         self.output = None;
         self.error = None;
         cx.notify();
@@ -185,8 +182,9 @@ impl Discover {
 
     fn input_event(
         &mut self,
-        _: Entity<InputState>,
+        _: &Entity<InputState>,
         event: &InputEvent,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         if matches!(
@@ -196,18 +194,18 @@ impl Discover {
                 shift: false
             }
         ) {
-            self.submit(cx);
+            self.submit(window, cx);
         }
     }
 
-    fn submit(&mut self, cx: &mut Context<'_, Self>) {
+    fn submit(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
         if self.request.is_some() {
             return;
         }
         let input = self.input.read(cx).value();
         let value = input.trim();
         match query_for(self.provider, self.mode, value, self.kind(cx), self.sort) {
-            Ok(query) => self.start(query, cx),
+            Ok(query) => self.start(query, window, cx),
             Err(key) => {
                 self.error = Some(tr(cx, key).into());
                 cx.notify();
@@ -216,53 +214,55 @@ impl Discover {
     }
 
     fn cancel(&mut self, cx: &mut Context<'_, Self>) {
-        self.request = None;
+        self.cancel_lookup();
         cx.notify();
     }
 
-    fn start(&mut self, query: Query, cx: &mut Context<'_, Self>) {
-        if self.request.is_some() {
-            return;
-        }
+    fn cancel_lookup(&mut self) {
+        self.request = None;
+        self.scheduler.cancel_pending();
+    }
+
+    fn start(&mut self, query: Query, window: &Window, cx: &mut Context<'_, Self>) {
         self.error = None;
-        self.sequence = self.sequence.wrapping_add(1);
-        let id = self.sequence;
         let (sender, cancellation) = oneshot::channel();
-        self.request = Some(Request {
-            id,
-            _cancel: sender,
-        });
-        let paths = self.paths.clone();
-        let provider = self.provider;
-        let lookup_query = query.clone();
+        self.request = Some(sender);
         let cancelled = async move {
-            let _ = cancellation.await;
+            match cancellation.await {
+                Ok(()) | Err(oneshot::Canceled) => (),
+            }
         };
-        let reply = lookup(&self.events, paths, provider, lookup_query, cancelled);
-        cx.spawn(async move |view, cx| {
-            let response = reply.await.map_err(|error| error.to_string());
-            let _ = view.update(cx, |view, cx| view.finish(id, query, response, cx));
-        })
-        .detach();
+        let reply = lookup(
+            &self.events,
+            self.paths.clone(),
+            self.provider,
+            query.clone(),
+            cancelled,
+        );
+        submit_latest_window_reply(
+            &self.scheduler,
+            LOOKUP,
+            reply,
+            move |view, response, _, cx| {
+                view.finish(query, response.map_err(|error| error.to_string()), cx);
+            },
+            window,
+            cx,
+        );
         cx.notify();
     }
 
     fn finish(
         &mut self,
-        id: u64,
         query: Query,
         response: Result<Lookup, String>,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.request.as_ref().map(|request| request.id) != Some(id) {
-            return;
-        }
         self.request = None;
         match response {
             Ok(result) => self.show_results(query, result, cx),
             Err(error) => self.error = Some(error),
         }
-        cx.notify();
     }
 
     fn show_results(&mut self, query: Query, result: Lookup, cx: &mut Context<'_, Self>) {
@@ -344,8 +344,8 @@ impl Discover {
         )
     }
 
-    fn project(&mut self, key: String, cx: &mut Context<'_, Self>) {
-        self.start(Query::Project { key, kind: None }, cx);
+    fn project(&mut self, key: String, window: &Window, cx: &mut Context<'_, Self>) {
+        self.start(Query::Project { key, kind: None }, window, cx);
     }
 
     pub(crate) fn open_project(
@@ -362,10 +362,10 @@ impl Discover {
         self.mode = Mode::Project;
         self.input
             .update(cx, |input, cx| input.set_value(key.clone(), window, cx));
-        self.project(key, cx);
+        self.project(key, window, cx);
     }
 
-    fn page(&mut self, cursor: Option<PageCursor>, cx: &mut Context<'_, Self>) {
+    fn page(&mut self, cursor: Option<PageCursor>, window: &Window, cx: &mut Context<'_, Self>) {
         let query = match &self.output {
             Some(Output::Search {
                 term, kind, sort, ..
@@ -382,7 +382,7 @@ impl Discover {
             },
             _ => return,
         };
-        self.start(query, cx);
+        self.start(query, window, cx);
     }
 }
 
