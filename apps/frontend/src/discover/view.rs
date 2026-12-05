@@ -30,6 +30,9 @@ impl Render for Discover {
             .gap_4()
             .children(self.cart_summary(cx))
             .children(self.render_destinations(cx))
+            .when(self.mode == Mode::Search, |view| {
+                view.children(self.render_instance_filters(cx))
+            })
             .child(self.render_controls(cx))
             .children(self.suggestion_list(cx))
             .children(self.download.label(cx))

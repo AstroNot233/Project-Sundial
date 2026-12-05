@@ -34,21 +34,14 @@ impl Render for Review {
 impl Review {
     fn actions(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let close = Button::new("content-cart-close")
-            .label(tr(
-                cx,
-                match self.state {
-                    State::Installed | State::Installing => "content-cart.close",
-                    _ => "content-index.cancel",
-                },
-            ))
+            .label(tr(cx, "content-index.cancel"))
+            .disabled(self.state == State::Installing)
             .on_click(|_, window, cx| window.close_dialog(cx));
         h_flex()
             .justify_end()
             .gap_2()
             .child(close)
-            .when(self.state != State::Installed, |row| {
-                row.child(self.primary_action(cx))
-            })
+            .child(self.primary_action(cx))
     }
 
     fn primary_action(&self, cx: &mut Context<'_, Self>) -> Button {
@@ -76,8 +69,7 @@ impl Review {
     fn status(&self, cx: &App) -> Option<Label> {
         let key = match self.state {
             State::Loading => "content-cart.checking",
-            State::Installing => "content-cart.installing",
-            State::Installed => "content-cart.installed",
+            State::Installing => "content-cart.creating-task",
             State::Failed(message) => message,
             State::Ready | State::ChooseWorld => return None,
         };
@@ -159,7 +151,7 @@ impl Review {
             .label(label)
             .small()
             .checked(self.accepted.contains(&project))
-            .disabled(matches!(self.state, State::Installing | State::Installed))
+            .disabled(self.state == State::Installing)
             .on_click(cx.listener(move |view, checked, window, cx| {
                 view.change_optional(project.clone(), *checked, window, cx)
             }))
@@ -171,8 +163,7 @@ pub(super) fn optional_pages(plan: &ContentPlan) -> usize {
 }
 
 fn display_name<'a>(plan: &'a ContentPlan, project: &'a ProjectRef) -> &'a str {
-    plan.project(project)
-        .map_or_else(|| project.as_str(), |project| project.name())
+    plan.project_name(project).unwrap_or(project.as_str())
 }
 
 fn section(

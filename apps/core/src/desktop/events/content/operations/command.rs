@@ -8,7 +8,7 @@ use axlauncher_event::{
 };
 use axlauncher_scheduler_backend::{Command, CommandContext, Handler, HandlerOutcome};
 use axlauncher_storage::DataDir;
-use futures::future::BoxFuture;
+use futures::{channel::oneshot, future::BoxFuture};
 
 use crate::desktop::downloads::{DownloadCenter, DownloadTaskKind};
 
@@ -40,7 +40,7 @@ pub(super) const CONTENT_HANDLER: CallbackOptions =
     CallbackOptions::new("content-mutation", 0, Duration::from_hours(24));
 
 pub(super) enum ContentRequest {
-    Install(ContentPlan),
+    Install(ContentPlan, std::sync::Mutex<Option<oneshot::Sender<()>>>),
     Remove(Vec<ContentSelection>, ContentRemoval),
     SetEnabled(ContentSelection, bool),
     Switch(ContentSelection, VersionRef),
@@ -48,6 +48,19 @@ pub(super) enum ContentRequest {
 }
 
 impl ContentRequest {
+    fn report_task_created(&self) -> Result<(), OperationError> {
+        let Self::Install(_, sender) = self else {
+            return Ok(());
+        };
+        let sender = sender.lock().map_err(|_| OperationError::Runtime)?.take();
+        if let Some(sender) = sender
+            && sender.send(()).is_err()
+        {
+            tracing::debug!("install task admission receiver closed");
+        }
+        Ok(())
+    }
+
     pub(super) fn kind(&self) -> ContentOperationKind {
         match self {
             Self::Install(..) => ContentOperationKind::Install,
@@ -145,6 +158,7 @@ impl ContentHandler {
             context.cancellation().clone(),
             &self.tasks,
         )?;
+        command.request.report_task_created()?;
         let cancellation = pending.stages()?.cancellation();
         tokio::select! {
             biased;
@@ -163,7 +177,7 @@ impl ContentHandler {
             instance,
             request,
         } = command;
-        if let ContentRequest::Install(plan) = request {
+        if let ContentRequest::Install(plan, _) = request {
             let (data, instance, plan, stages) = (
                 data.clone(),
                 instance.clone(),

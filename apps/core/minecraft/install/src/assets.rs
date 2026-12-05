@@ -147,6 +147,7 @@ pub(crate) fn missing_library_files(
                     path,
                     sha1: artifact.sha1.clone(),
                     sha1_alternatives: artifact.sha1_alternatives,
+                    digest: None,
                     size: artifact.size,
                 }
             })
@@ -202,6 +203,7 @@ pub fn client_jar(
         url: download.url.clone(),
         path,
         sha1: download.sha1.clone(),
+        digest: None,
         sha1_alternatives: Vec::new(),
         size: download.size,
     })
@@ -222,6 +224,7 @@ pub fn log_config(
         url: client.file.url.clone(),
         path,
         sha1: client.file.sha1.clone(),
+        digest: None,
         sha1_alternatives: Vec::new(),
         size: client.file.size,
     })
@@ -245,6 +248,7 @@ pub fn missing_assets(game_root: &GameDir, index: &AssetIndexDocument) -> Vec<Mi
                 url: format!("{ASSET_OBJECT_BASE}/{prefix}/{hash}"),
                 path,
                 sha1: Some(hash.clone()),
+                digest: None,
                 sha1_alternatives: Vec::new(),
                 size: Some(object.size),
             })

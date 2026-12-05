@@ -3,6 +3,7 @@
 
 use axlauncher_event::{EventEnvelope, EventOrigin};
 use axlauncher_scheduler_backend::{Cancellation, Reply};
+use futures::channel::oneshot;
 
 use super::super::super::{
     ContentInstallReport, ContentInstance, ContentPlan, ContentRemoval, ContentSelection,
@@ -58,20 +59,28 @@ impl DesktopContent {
         )
     }
 
-    /// Installs the reviewed plan in its original instance.
+    /// Submits the plan and reports when its Downloads task has been registered.
     pub fn install(
         &self,
         plan: ContentPlan,
-    ) -> Result<ContentOperation<ContentInstallReport>, OperationError> {
+    ) -> Result<
+        (
+            ContentOperation<ContentInstallReport>,
+            oneshot::Receiver<()>,
+        ),
+        OperationError,
+    > {
         let instance = plan.instance().clone();
-        self.submit(
+        let (started, admission) = oneshot::channel();
+        let operation = self.submit(
             &instance,
-            ContentRequest::Install(plan),
+            ContentRequest::Install(plan, std::sync::Mutex::new(Some(started))),
             |report| match report {
                 Report::Install(report) => Some(report),
                 _ => None,
             },
-        )
+        )?;
+        Ok((operation, admission))
     }
 
     pub fn remove(

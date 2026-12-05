@@ -3,7 +3,7 @@
 
 use std::{fs, path::PathBuf};
 
-use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest};
+use axlauncher_download_spi::{DownloadFailure, DownloadJob, DownloadMode, ExtraDigest};
 use axlauncher_scheduler_backend::Cancellation;
 use axlauncher_storage::{DataPath, ManagedFile};
 use tokio::sync::Notify;
@@ -58,8 +58,10 @@ impl FileDownloader for Download {
     async fn download(
         &self,
         job: DownloadJob<'_>,
-        _: Option<ExtraDigest>,
+        digest: Option<ExtraDigest>,
     ) -> Result<(), DownloadFailure> {
+        assert_eq!(job.mode, DownloadMode::Batch);
+        digest.unwrap().verify(&b"abc"[..]).unwrap();
         fs::write(job.destination, b"abc").unwrap();
         Ok(())
     }
@@ -188,7 +190,11 @@ async fn the_desktop_query_and_install_share_the_reviewed_basis() {
         .unwrap();
     assert!(plan.unresolved().is_empty());
     fs::create_dir(fixture.mods()).unwrap();
-    let result = client.install(plan).unwrap().result().await;
+    let (operation, admission) = client.install(plan).unwrap();
+    admission.await.unwrap();
+    let (_, tasks) = fixture.lifecycle.events().download_center().snapshot();
+    assert_eq!(tasks.len(), 1);
+    let result = operation.result().await;
     assert!(matches!(result, Err(OperationError::Stale)));
 }
 

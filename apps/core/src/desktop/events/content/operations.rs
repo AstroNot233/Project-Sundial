@@ -25,10 +25,7 @@ pub use axlauncher_state::profile::{BackupOutcome, ContentRemoval, RemovedConten
 pub use client::ContentClient;
 pub use command::{ContentOperation, ContentOutput};
 pub use install::ContentInstallReport;
-pub use plan::{
-    ContentPlan, ContentPlanProject, PlanNote, PlanNoteKind, Suggestion, Unresolved,
-    UnresolvedReason,
-};
+pub use plan::{ContentPlan, PlanNote, PlanNoteKind, Suggestion, Unresolved, UnresolvedReason};
 pub use remove::{RemovalItem, RemovalOutcome, RemovalReport};
 
 impl OperationError {

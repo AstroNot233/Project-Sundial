@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use axlauncher_download_spi::{
-    DownloadFailure, DownloadJob, ExtraDigest, FileDownloader, PackOrigins,
+    DownloadFailure, DownloadJob, DownloadMode, ExtraDigest, FileDownloader, MissingFile,
+    PackOrigins,
 };
 use axlauncher_spi::{curseforge, modrinth};
 use url::Url;
@@ -104,6 +105,19 @@ impl DownloadSource {
             sha1_alternatives: &[],
             size: Some(self.size),
             mode: axlauncher_download_spi::DownloadMode::Standalone,
+        }
+    }
+
+    /// Carries the catalog's integrity checks into an engine batch.
+    pub fn batch_file(&self, path: PathBuf) -> MissingFile {
+        MissingFile {
+            mode: DownloadMode::Batch,
+            url: self.url.to_string(),
+            path,
+            sha1: self.sha1.clone(),
+            sha1_alternatives: Vec::new(),
+            digest: self.digest,
+            size: Some(self.size),
         }
     }
 

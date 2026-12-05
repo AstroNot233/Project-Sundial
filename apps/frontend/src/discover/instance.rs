@@ -1,36 +1,29 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    collections::{BTreeSet, HashSet},
-    rc::Rc,
-};
+use std::collections::{BTreeSet, HashSet};
 
 use axlauncher_core::desktop::{
-    content::{
-        ContentError, ContentInstallReport, ContentInstance, DesktopContent, Platform, ProjectRef,
-        ResourceKind,
-    },
-    content_catalog::{ProjectKind, ProjectSummary, Provider, SearchTarget},
+    content::{ContentError, ContentInstance, DesktopContent, ProjectRef, ResourceKind},
+    content_catalog::{ProjectKind, SearchTarget},
     instance_model::InstanceKey,
 };
 use axlauncher_scheduler::UiKey;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, App, Button, Context, Disableable, ElementId, IntoElement, Label, RadioGroup,
-    Sizable, WeakEntity, Window, h_flex,
+    AnyElement, Button, Context, IntoElement, Label, RadioGroup, Sizable, Window, h_flex,
 };
 
 use crate::{
-    content_cart::{
-        CartKey,
-        review::{self, ReviewRequest},
-    },
+    content_cart::CartKey,
     i18n::{interpolate, tr},
-    ui_scheduler::{submit_latest_window_reply, ui_scheduler},
+    ui_scheduler::submit_latest_window_reply,
 };
 
 use super::{Discover, Mode};
+
+#[path = "instance/cart.rs"]
+mod cart;
 
 const INVENTORY: UiKey = "discover.instance-inventory";
 const TARGETS: UiKey = "discover.instance-targets";
@@ -48,6 +41,7 @@ pub(crate) struct InstanceSearch {
     selected: usize,
     service: DesktopContent,
     installed: BTreeSet<ProjectRef>,
+    filter_by_instance: bool,
 }
 
 impl InstanceSearch {
@@ -65,6 +59,7 @@ impl InstanceSearch {
             selected: 0,
             service,
             installed: BTreeSet::new(),
+            filter_by_instance: true,
         })
     }
 
@@ -121,6 +116,66 @@ impl Discover {
         self.instance_search()?.selected()
     }
 
+    pub(super) fn search_target(&self) -> Option<&(ResourceKind, SearchTarget)> {
+        self.instance_search()
+            .filter(|source| source.filter_by_instance)?
+            .selected()
+    }
+
+    fn toggle_instance_filters(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
+        let DiscoverContext::Instance(source) = &mut self.context else {
+            return;
+        };
+        source.filter_by_instance = !source.filter_by_instance;
+        self.clear_results(cx);
+        self.submit(window, cx);
+    }
+
+    pub(super) fn render_instance_filters(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
+        let source = self.instance_search()?;
+        let (kind, target) = source.selected()?;
+        let kind = ProjectKind::for_resource(*kind)?;
+        let (summary, action) = if source.filter_by_instance {
+            let separator = tr(cx, "discover.list-separator");
+            let loaders = target
+                .loaders()
+                .iter()
+                .map(|loader| loader_label(loader))
+                .collect::<Vec<_>>()
+                .join(separator);
+            let summary = format!(
+                "{} · Minecraft {} · {loaders}",
+                super::kind_picker::kind_label(kind, cx),
+                target.minecraft()
+            );
+            let text = interpolate(
+                tr(cx, "discover.active-instance-filters"),
+                &[("filters", &summary)],
+            );
+            (text, "discover.clear-instance-filters")
+        } else {
+            (
+                tr(cx, "discover.no-instance-filters").to_owned(),
+                "discover.restore-instance-filters",
+            )
+        };
+        Some(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(Label::new(summary).text_sm())
+                .child(
+                    Button::new("discover-instance-target-filters")
+                        .small()
+                        .label(tr(cx, action))
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.toggle_instance_filters(window, cx)
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn load_instance_targets(&self, window: &Window, cx: &mut Context<'_, Self>) {
         let Some(source) = self.instance_search() else {
             return;
@@ -169,7 +224,7 @@ impl Discover {
                         cx,
                     ))
                 }))
-                .selected_index(Some(source.selected))
+                .selected_index(source.filter_by_instance.then_some(source.selected))
                 .on_change(cx.listener(Self::choose_destination)),
         )
     }
@@ -183,10 +238,13 @@ impl Discover {
         let DiscoverContext::Instance(source) = &mut self.context else {
             return;
         };
-        if *index == source.selected || *index >= source.targets.len() {
+        if *index >= source.targets.len()
+            || (*index == source.selected && source.filter_by_instance)
+        {
             return;
         }
         source.selected = *index;
+        source.filter_by_instance = true;
         self.mode = Mode::Search;
         self.clear_results(cx);
         self.submit(window, cx);
@@ -227,150 +285,17 @@ impl Discover {
             Err(error) => tracing::debug!(%error, "could not read installed content for Discover"),
         }
     }
+}
 
-    pub(super) fn cart_summary(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
-        let source = self.instance_search()?;
-        let count = self.cart.projects(&source.cart_key()?).count();
-        let name = interpolate(
-            tr(cx, "content-cart.discover-instance"),
-            &[("name", &source.name)],
-        );
-        let button = interpolate(
-            tr(cx, "content-cart.review-count"),
-            &[("count", &count.to_string())],
-        );
-        Some(
-            h_flex()
-                .justify_between()
-                .gap_3()
-                .child(Label::new(name))
-                .child(
-                    Button::new("content-cart-review-pending")
-                        .label(button)
-                        .small()
-                        .disabled(count == 0)
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.review_pending(window, cx)),
-                        ),
-                )
-                .into_any_element(),
-        )
-    }
-
-    pub(super) fn cart_button(
-        &self,
-        project: &ProjectSummary,
-        cx: &Context<'_, Self>,
-    ) -> Option<AnyElement> {
-        let source = self.instance_search()?;
-        let key = source.cart_key()?;
-        if !project.kinds.contains(&ProjectKind::for_resource(key.1)?) {
-            return None;
-        }
-        let project = self.project_reference(&project.id)?;
-        if key.1 != ResourceKind::DataPack && source.installed.contains(&project) {
-            return Some(
-                Label::new(tr(cx, "content-cart.satisfied-group"))
-                    .text_sm()
-                    .into_any_element(),
-            );
-        }
-        let pending = self.cart.contains(&key, &project);
-        let label = if pending {
-            "content-cart.in-list"
-        } else {
-            "content-cart.add-to-list"
-        };
-        Some(
-            Button::new(ElementId::Name(
-                format!(
-                    "content-cart-toggle-{project_id}",
-                    project_id = project.as_str()
-                )
-                .into(),
-            ))
-            .label(tr(cx, label))
-            .small()
-            .outline()
-            .on_click(cx.listener(move |view, _, _, cx| view.toggle_pending(project.clone(), cx)))
-            .into_any_element(),
-        )
-    }
-
-    fn project_reference(&self, id: &str) -> Option<ProjectRef> {
-        let platform = match self.provider {
-            Provider::Modrinth => Platform::Modrinth,
-            Provider::CurseForge => Platform::CurseForge,
-        };
-        ProjectRef::parse(&format!("{platform}:{id}"))
-    }
-
-    fn toggle_pending(&mut self, project: ProjectRef, cx: &mut Context<'_, Self>) {
-        let Some(key) = self.instance_search().and_then(InstanceSearch::cart_key) else {
-            return;
-        };
-        self.cart.toggle(key, project);
-        cx.notify();
-    }
-
-    fn review_pending(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(source) = self.instance_search() else {
-            return;
-        };
-        let Some(key) = source.cart_key() else { return };
-        let roots = self.cart.projects(&key).cloned().collect::<Vec<_>>();
-        if roots.is_empty() {
-            return;
-        }
-        let request = ReviewRequest {
-            service: source.service.clone(),
-            instance: source.instance.clone(),
-            kind: key.1,
-            roots: roots.clone(),
-        };
-        let entity = cx.weak_entity();
-        review::open(
-            request,
-            &source.name,
-            ui_scheduler(cx),
-            Rc::new(move |report, cx| Self::finish_pending(&entity, &key, &roots, report, cx)),
-            window,
-            cx,
-        );
-    }
-
-    fn finish_pending(
-        entity: &WeakEntity<Self>,
-        key: &CartKey,
-        projects: &[ProjectRef],
-        report: &ContentInstallReport,
-        cx: &mut App,
-    ) {
-        if let Err(error) = entity.update(cx, |view, cx| {
-            view.settle_pending(key, projects, report, cx);
-        }) {
-            tracing::debug!(%error, "Discover closed before the install completed");
-        }
-    }
-
-    fn settle_pending(
-        &mut self,
-        key: &CartKey,
-        projects: &[ProjectRef],
-        report: &ContentInstallReport,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.cart.settled(key, projects);
-        if let DiscoverContext::Instance(source) = &mut self.context
-            && source.key == key.0
-        {
-            let installed = projects
-                .iter()
-                .chain(&report.installed)
-                .chain(&report.enabled)
-                .chain(&report.satisfied);
-            source.installed.extend(installed.cloned());
-        }
-        cx.notify();
+fn loader_label(loader: &str) -> &str {
+    match loader {
+        "fabric" => "Fabric",
+        "legacy-fabric" => "Legacy Fabric",
+        "forge" => "Forge",
+        "neoforge" => "NeoForge",
+        "quilt" => "Quilt",
+        "iris" => "Iris",
+        "optifine" => "OptiFine",
+        _ => loader,
     }
 }

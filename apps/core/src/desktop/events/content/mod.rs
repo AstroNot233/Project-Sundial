@@ -49,8 +49,8 @@ pub use observe::{
 };
 pub use operations::{
     BackupOutcome, ContentClient, ContentInstallReport, ContentOperation, ContentOutput,
-    ContentPlan, ContentPlanProject, ContentRemoval, PlanNote, PlanNoteKind, RemovalItem,
-    RemovalOutcome, RemovalReport, RemovedContent, Suggestion, Unresolved, UnresolvedReason,
+    ContentPlan, ContentRemoval, PlanNote, PlanNoteKind, RemovalItem, RemovalOutcome,
+    RemovalReport, RemovedContent, Suggestion, Unresolved, UnresolvedReason,
 };
 pub use selection::ContentSelection;
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};

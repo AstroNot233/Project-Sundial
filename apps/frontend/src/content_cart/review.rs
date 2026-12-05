@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use axlauncher_core::desktop::content::{
-    ContentDestination, ContentInstallReport, ContentInstance, ContentOperation, ContentOutput,
+    ContentError, ContentInstallReport, ContentInstance, ContentOperation, ContentOutput,
     ContentPlan, DesktopContent, OperationError, ProjectRef, ResourceKind,
 };
 use axlauncher_scheduler::{FrontendScheduler, UiKey};
@@ -16,35 +16,45 @@ use crate::{
     ui_scheduler::{submit_latest_window_reply, submit_window_reply},
 };
 
+use super::{Analysis, destination};
+
 const REVIEW_KEY: UiKey = "content-cart.review";
 const INSTALL_KEY: UiKey = "content-cart.install";
+const ADMISSION_KEY: UiKey = "content-cart.install-admission";
 #[path = "view.rs"]
 mod view;
 #[path = "world.rs"]
 mod world;
 use view::optional_pages;
 
-type Installed = Rc<dyn Fn(&ContentInstallReport, &mut App)>;
+type InstallFinished = Rc<dyn Fn(Result<&ContentInstallReport, OperationError>, &mut App)>;
 
 pub(crate) struct ReviewRequest {
     pub(crate) service: DesktopContent,
     pub(crate) instance: ContentInstance,
     pub(crate) kind: ResourceKind,
     pub(crate) roots: Vec<ProjectRef>,
+    pub(crate) analysis: Option<Analysis>,
 }
 
 pub(crate) fn open(
     request: ReviewRequest,
     name: &str,
     ui: FrontendScheduler,
-    installed: Installed,
+    finished: InstallFinished,
     window: &mut Window,
     cx: &mut App,
 ) {
     let title = interpolate(tr(cx, "content-cart.review-title"), &[("name", name)]);
-    let review = cx.new(|cx| Review::new(request, ui, installed, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title(title.clone()).child(review.clone())
+    let review = cx.new(|cx| Review::new(request, ui, finished, window, cx));
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let dismissible = review.read(cx).state != State::Installing;
+        dialog
+            .title(title.clone())
+            .close_button(dismissible)
+            .overlay_closable(dismissible)
+            .keyboard(dismissible)
+            .child(review.clone())
     });
 }
 
@@ -55,13 +65,12 @@ enum State {
     Ready,
     Failed(&'static str),
     Installing,
-    Installed,
 }
 
 struct Review {
     request: ReviewRequest,
     ui: FrontendScheduler,
-    installed: Installed,
+    finished: InstallFinished,
     plan: Option<ContentPlan>,
     state: State,
     accepted: BTreeSet<ProjectRef>,
@@ -74,14 +83,14 @@ impl Review {
     fn new(
         request: ReviewRequest,
         ui: FrontendScheduler,
-        installed: Installed,
+        finished: InstallFinished,
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let mut view = Self {
             request,
             ui,
-            installed,
+            finished,
             plan: None,
             state: State::Loading,
             accepted: BTreeSet::new(),
@@ -89,12 +98,16 @@ impl Review {
             worlds: None,
             world: None,
         };
-        view.reload(window, cx);
+        match view.request.analysis.take() {
+            Some(Analysis::Plan(reply)) => view.await_plan(reply, window, cx),
+            Some(Analysis::Worlds(reply)) => view.await_worlds(reply, window, cx),
+            None => view.reload(window, cx),
+        }
         view
     }
 
     fn reload(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
-        if self.request.kind == ResourceKind::DataPack {
+        if self.request.kind == ResourceKind::DataPack && self.world.is_none() {
             self.load_worlds(window, cx);
         } else {
             self.load(window, cx);
@@ -102,16 +115,27 @@ impl Review {
     }
 
     fn load(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
-        let Some(destination) = self.destination() else {
+        let Some(destination) = destination(self.request.kind, self.world.as_deref()) else {
             return;
         };
-        self.state = State::Loading;
-        let reply = self.request.service.plan(
-            &self.request.instance,
-            destination,
-            self.request.roots.clone(),
-            self.accepted.iter().cloned().collect(),
+        let service = self.request.service.clone();
+        let instance = self.request.instance.clone();
+        let roots = self.request.roots.clone();
+        let accepted = self.accepted.iter().cloned().collect();
+        self.await_plan(
+            async move { service.plan(&instance, destination, roots, accepted).await },
+            window,
+            cx,
         );
+    }
+
+    fn await_plan(
+        &mut self,
+        reply: impl Future<Output = Result<ContentPlan, ContentError>> + 'static,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.state = State::Loading;
         submit_latest_window_reply(
             &self.ui,
             REVIEW_KEY,
@@ -133,16 +157,6 @@ impl Review {
         cx.notify();
     }
 
-    fn destination(&self) -> Option<ContentDestination> {
-        Some(match self.request.kind {
-            ResourceKind::Mod => ContentDestination::Mods,
-            ResourceKind::ResourcePack => ContentDestination::ResourcePacks,
-            ResourceKind::ShaderPack => ContentDestination::ShaderPacks,
-            ResourceKind::DataPack => ContentDestination::DataPacks(self.world.clone()?),
-            _ => return None,
-        })
-    }
-
     fn change_optional(
         &mut self,
         project: ProjectRef,
@@ -162,7 +176,7 @@ impl Review {
         let Some(plan) = self.ready_plan().cloned() else {
             return;
         };
-        let operation = match self.request.service.install(plan) {
+        let (operation, admission) = match self.request.service.install(plan) {
             Ok(operation) => operation,
             Err(error) => {
                 self.state = State::Failed(install_error(error));
@@ -171,20 +185,47 @@ impl Review {
             }
         };
         self.state = State::Installing;
-        let receipt = self.installed.clone();
+        submit_window_reply(
+            &self.ui,
+            ADMISSION_KEY,
+            admission,
+            Self::close_after_admission,
+            window,
+            cx,
+        );
+        let receipt = self.finished.clone();
         let app = cx.to_async();
         submit_window_reply(
             &self.ui,
             INSTALL_KEY,
             install_with_receipt(operation, app, receipt),
-            |view, result, _, _| match result {
-                Ok(_) => view.state = State::Installed,
-                Err(error) => view.state = State::Failed(install_error(error)),
-            },
+            Self::show_install_error,
             window,
             cx,
         );
         cx.notify();
+    }
+
+    fn close_after_admission(
+        &mut self,
+        admitted: Result<(), futures::channel::oneshot::Canceled>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if admitted.is_ok() {
+            window.close_dialog(cx);
+        }
+    }
+
+    fn show_install_error(
+        &mut self,
+        result: Result<ContentOutput<ContentInstallReport>, OperationError>,
+        _: &mut Window,
+        _: &mut Context<'_, Self>,
+    ) {
+        if let Err(error) = result {
+            self.state = State::Failed(install_error(error));
+        }
     }
 
     fn ready_plan(&self) -> Option<&ContentPlan> {
@@ -196,11 +237,19 @@ impl Review {
 async fn install_with_receipt(
     operation: ContentOperation<ContentInstallReport>,
     app: AsyncApp,
-    receipt: Installed,
+    receipt: InstallFinished,
 ) -> Result<ContentOutput<ContentInstallReport>, OperationError> {
-    let result = operation.result().await?;
-    app.update(|cx| receipt(&result.report, cx));
-    Ok(result)
+    let result = operation.result().await;
+    app.update(|cx| {
+        receipt(
+            result
+                .as_ref()
+                .map(|output| &output.report)
+                .map_err(|&error| error),
+            cx,
+        )
+    });
+    result
 }
 
 fn install_error(error: OperationError) -> &'static str {

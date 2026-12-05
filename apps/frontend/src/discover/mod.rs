@@ -259,10 +259,12 @@ impl Discover {
         self.scheduler.cancel_pending();
         self.suggestions.clear();
         if let Query::Search { target, kind, .. } = &mut query
-            && let Some((destination, instance_target)) = self.target()
+            && self.instance_search().is_some()
         {
-            *target = Some(instance_target.clone());
-            *kind = ProjectKind::for_resource(*destination);
+            *target = self.search_target().map(|(_, target)| target.clone());
+            *kind = self
+                .search_target()
+                .and_then(|(destination, _)| ProjectKind::for_resource(*destination));
         }
         self.error = None;
         let (sender, cancellation) = oneshot::channel();

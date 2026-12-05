@@ -61,10 +61,10 @@ impl SearchTarget {
         Self(target)
     }
 
-    fn minecraft(&self) -> &str {
+    pub fn minecraft(&self) -> &str {
         self.0.minecraft()
     }
-    fn loaders(&self) -> &[String] {
+    pub fn loaders(&self) -> &[String] {
         self.0.loaders()
     }
     fn curseforge_loaders(&self) -> Vec<super::curseforge::ModLoaderType> {

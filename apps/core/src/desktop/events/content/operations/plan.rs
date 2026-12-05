@@ -19,7 +19,7 @@ use axlauncher_instance_content::{
     operations::ChannelPolicy,
     plan::{self, InstalledFile, InstalledSet, PlanRequest, PlannedInstall},
 };
-use axlauncher_scheduler_backend::{Reply, SchedulerError};
+use axlauncher_scheduler_backend::SchedulerError;
 use axlauncher_spi::modrinth::ProjectKey;
 use axlauncher_state::profile::{
     ContentBasis, ContentDestination, content_basis, scan_destination,
@@ -51,7 +51,7 @@ struct Plan {
     destination: ContentDestination,
     target: Target,
     resolved: plan::PlanParts<ContentBasis>,
-    projects: BTreeMap<ProjectRef, ContentPlanProject>,
+    projects: BTreeMap<ProjectRef, String>,
 }
 
 #[cfg(test)]
@@ -62,21 +62,6 @@ mod tests;
 pub(super) use tests::fixture as plan_fixture;
 #[cfg(test)]
 pub(super) use tests::fixture_for as plan_fixture_for;
-
-#[derive(Clone, Debug)]
-pub struct ContentPlanProject {
-    name: String,
-    icon: Option<String>,
-}
-
-impl ContentPlanProject {
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-    pub fn icon(&self) -> Option<&str> {
-        self.icon.as_deref()
-    }
-}
 
 impl ContentPlan {
     pub(super) fn instance(&self) -> &ContentInstance {
@@ -129,8 +114,8 @@ impl ContentPlan {
     pub fn total_bytes(&self) -> u64 {
         self.0.resolved.total_bytes
     }
-    pub fn project(&self, project: &ProjectRef) -> Option<&ContentPlanProject> {
-        self.0.projects.get(project)
+    pub fn project_name(&self, project: &ProjectRef) -> Option<&str> {
+        self.0.projects.get(project).map(String::as_str)
     }
 }
 
@@ -155,15 +140,16 @@ impl From<SchedulerError> for ContentError {
 }
 
 impl DesktopContent {
-    pub fn plan(
+    /// Resolves a cart against the current instance and cancels pending catalog work when dropped.
+    pub async fn plan(
         &self,
         instance: &ContentInstance,
         destination: ContentDestination,
         roots: Vec<ProjectRef>,
         accepted: Vec<ProjectRef>,
-    ) -> Reply<ContentPlan, ContentError> {
+    ) -> Result<ContentPlan, ContentError> {
         if !instance.belongs_to(&self.data) {
-            return Reply::ready(Err(ContentError::InstanceChanged));
+            return Err(ContentError::InstanceChanged);
         }
         let data = self.data.clone();
         let request = Review {
@@ -177,9 +163,19 @@ impl DesktopContent {
             EventOrigin::User,
             request,
         );
-        self.plan_events.query(event, PLAN_QUERY, move |request| {
-            on_remote(move || review(data, request))
-        })
+        let (keep_alive, cancelled) = futures::channel::oneshot::channel::<()>();
+        let result = self
+            .plan_events
+            .query(event, PLAN_QUERY, move |request| async move {
+                tokio::select! {
+                    biased;
+                    _ = cancelled => Err(SchedulerError::Cancelled.into()),
+                    result = on_remote(move || review(data, request)) => result,
+                }
+            })
+            .await;
+        drop(keep_alive);
+        result
     }
 }
 
@@ -307,7 +303,7 @@ fn plan_error(error: impl std::fmt::Display) -> ContentError {
 async fn project_details(
     client: Option<&DesktopModrinth>,
     plan: &plan::PlanParts<ContentBasis>,
-) -> BTreeMap<ProjectRef, ContentPlanProject> {
+) -> BTreeMap<ProjectRef, String> {
     let projects: BTreeSet<_> = plan
         .install
         .iter()
@@ -342,7 +338,7 @@ async fn project_details(
 async fn modern_projects(
     client: Option<&DesktopModrinth>,
     projects: &[ProjectKey],
-) -> Vec<(ProjectRef, ContentPlanProject)> {
+) -> Vec<(ProjectRef, String)> {
     let Some(client) = client.filter(|_| !projects.is_empty()) else {
         return Vec::new();
     };
@@ -352,10 +348,7 @@ async fn modern_projects(
             .map(|project| {
                 (
                     ProjectRef::new(Platform::Modrinth, project.id),
-                    ContentPlanProject {
-                        name: project.title,
-                        icon: project.icon_url,
-                    },
+                    project.title,
                 )
             })
             .collect(),
@@ -366,7 +359,7 @@ async fn modern_projects(
     }
 }
 
-async fn forge_projects(projects: &[u32]) -> Vec<(ProjectRef, ContentPlanProject)> {
+async fn forge_projects(projects: &[u32]) -> Vec<(ProjectRef, String)> {
     if projects.is_empty() {
         return Vec::new();
     }
@@ -376,10 +369,7 @@ async fn forge_projects(projects: &[u32]) -> Vec<(ProjectRef, ContentPlanProject
             .map(|project| {
                 (
                     ProjectRef::new(Platform::CurseForge, project.id),
-                    ContentPlanProject {
-                        name: project.name,
-                        icon: project.logo.and_then(|logo| logo.thumbnail_url),
-                    },
+                    project.name,
                 )
             })
             .collect(),

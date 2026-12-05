@@ -33,6 +33,7 @@ pub(super) fn run_batch(
             url: link.url,
             path: ManagedFile::DownloadBatchOutput(link.line).path(&directory),
             sha1: None,
+            digest: None,
             sha1_alternatives: Vec::new(),
             size: None,
         })

@@ -79,7 +79,13 @@ impl ModrinthCatalog for Catalog {
                 file_type: None,
                 hashes: mr::VersionHashes {
                     sha1: Some("a9993e364706816aba3e25717850c26c9cd0d89d".into()),
-                    sha512: None,
+                    sha512: Some(
+                        concat!(
+                            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a",
+                            "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+                        )
+                        .into(),
+                    ),
                 },
             }],
             changelog: None,

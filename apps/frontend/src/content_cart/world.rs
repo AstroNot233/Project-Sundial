@@ -38,17 +38,23 @@ impl Review {
         self.worlds = None;
         self.plan = None;
         self.accepted.clear();
-        self.state = State::Loading;
         let service = self.request.service.clone();
         let instance = self.request.instance.clone();
-        submit_latest_window_reply(
-            &self.ui,
-            WORLDS,
+        self.await_worlds(
             async move { service.data_pack_worlds(&instance).await },
-            Self::apply_worlds,
             window,
             cx,
         );
+    }
+
+    pub(super) fn await_worlds(
+        &mut self,
+        reply: impl Future<Output = Result<Vec<String>, ContentError>> + 'static,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.state = State::Loading;
+        submit_latest_window_reply(&self.ui, WORLDS, reply, Self::apply_worlds, window, cx);
         cx.notify();
     }
 
@@ -88,9 +94,7 @@ impl Review {
         let SelectEvent::Confirm(Some(name)) = event else {
             return;
         };
-        if self.world.as_ref() == Some(name)
-            || matches!(self.state, State::Installing | State::Installed)
-        {
+        if self.world.as_ref() == Some(name) || self.state == State::Installing {
             return;
         }
         self.world = Some(name.clone());
@@ -111,7 +115,7 @@ impl Review {
                     Select::new(picker)
                         .id("content-cart-world")
                         .accessibility_label(label)
-                        .disabled(matches!(self.state, State::Installing | State::Installed)),
+                        .disabled(self.state == State::Installing),
                 )
                 .into_any_element(),
         )

@@ -3,19 +3,18 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-use axlauncher_download_spi::{FileDownloader, PackOrigins};
+use axlauncher_download_spi::{DEFAULT_CONCURRENCY, FileDownloader, PackOrigins};
 use axlauncher_state::profile::{
     self, ContentAddition, ContentChangeError, ContentChangeSet, ContentFileError, ContentStage,
 };
 use axlauncher_storage::DataDir;
+use futures::StreamExt;
 
 use crate::desktop::downloads::{StageKind, TaskStages};
 
 use super::super::{
-    ContentInstance, OperationError, OperationOutcome, ProjectRef,
-    adapters::spawn_remote,
+    ContentInstance, OperationError, OperationOutcome, ProjectRef, adapters::spawn_remote,
     seed::seed_installed,
-    transfers::{mod_downloader, stage_in_selection_order},
 };
 use super::{ContentWriter, plan::ContentPlan};
 
@@ -75,7 +74,6 @@ async fn stage_install(
     let forge = stage
         .pack_downloader(&data, PackOrigins::CurseForge)
         .with_cancellation(cancel);
-    let _lease = modern.hold();
     download_all(&plan, directory.path(), [&modern, &forge]).await?;
     Ok(StagedInstall {
         plan,
@@ -86,22 +84,32 @@ async fn stage_install(
 async fn download_all(
     plan: &ContentPlan,
     directory: &Path,
-    downloaders: [&impl FileDownloader; 2],
+    [modern, forge]: [&impl FileDownloader; 2],
 ) -> Result<(), OperationError> {
-    let downloaded = stage_in_selection_order(plan.downloads(), |item| async move {
+    let mut modern_files = Vec::new();
+    let mut forge_files = Vec::new();
+    for item in plan.downloads() {
         let source = &item.download;
-        let downloader =
-            mod_downloader(downloaders, source.origins).ok_or(OperationError::Unresolved)?;
-        source
-            .download(downloader, &directory.join(&item.file_name))
-            .await
-            .map_err(|error| {
-                tracing::debug!(%error, "content installation download failed");
-                OperationError::Runtime
-            })
-    })
-    .await;
-    downloaded.into_iter().collect()
+        let files = match source.origins {
+            PackOrigins::Modrinth => &mut modern_files,
+            PackOrigins::CurseForge => &mut forge_files,
+            PackOrigins::None => return Err(OperationError::Unresolved),
+        };
+        files.push(source.batch_file(directory.join(&item.file_name)));
+    }
+    let outcomes = futures::stream::select(
+        modern.batch(&modern_files, DEFAULT_CONCURRENCY),
+        forge.batch(&forge_files, DEFAULT_CONCURRENCY),
+    );
+    futures::pin_mut!(outcomes);
+    let mut status = Ok(());
+    while let Some(outcome) = outcomes.next().await {
+        if let Err(error) = outcome.result {
+            tracing::debug!(%error, "content installation download failed");
+            status = Err(OperationError::Runtime);
+        }
+    }
+    status
 }
 
 impl ContentWriter {
