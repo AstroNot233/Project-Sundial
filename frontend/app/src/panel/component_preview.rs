@@ -14,10 +14,10 @@ mod tests;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, Button, CheckboxState, Context, ElementId, Entity, GroupBox, IconName,
-    IndexPath, InputState, IntoElement, Label, Render, SelectState, TagKind, Window, add_button,
-    category_chip, edge_tabs, filled_icon_button, folder_tab, folder_tabs, glass_button, h_flex,
-    launch_button, navigation_tile, outlined_button, play_button, prepend_icon_button,
-    primary_button, secondary_button, square_icon_button, tag, tonal_button, v_flex,
+    IndexPath, InputState, IntoElement, Label, QuietTabs, Render, SelectState, TagKind, Window,
+    add_button, category_chip, edge_tabs, filled_icon_button, glass_button, h_flex, launch_button,
+    navigation_tile, outlined_button, play_button, prepend_icon_button, primary_button,
+    secondary_button, square_icon_button, tag, tonal_button, v_flex,
 };
 
 use crate::i18n::tr;
@@ -330,12 +330,13 @@ impl ComponentPreview {
             tr(cx, "component-preview.description"),
             tr(cx, "component-preview.versions"),
         ];
-        folder_tabs("preview-tabs", cx)
-            .children(labels.into_iter().enumerate().map(|(index, label)| {
-                folder_tab(label).debug_selector(move || format!("preview-tab-{index}"))
-            }))
+        labels
+            .into_iter()
+            .fold(QuietTabs::folder("preview-tabs"), |tabs, label| {
+                tabs.counted_tab(Some(IconName::FileText.into()), label, "2")
+            })
             .selected_index(self.selected_tab)
-            .on_click(cx.listener(|this, index, _, cx| {
+            .on_change(cx.listener(|this, index: &usize, _, cx| {
                 this.selected_tab = *index;
                 cx.notify();
             }))

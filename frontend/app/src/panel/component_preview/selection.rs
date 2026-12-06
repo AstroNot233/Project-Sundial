@@ -3,9 +3,9 @@
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    CheckboxState, Context, Disableable, IconName, IntoElement, QuietSwitch, Window, active_select,
-    compact_select, div, filter_button, h_flex, quiet_checkbox, rems, search_input,
-    segmented_control, segmented_tab, v_flex,
+    CheckboxState, Context, Disableable, IconName, IntoElement, QuietSwitch, QuietTabs, Window,
+    active_select, compact_select, div, filter_button, h_flex, quiet_checkbox, rems, search_input,
+    v_flex,
 };
 
 use crate::i18n::tr;
@@ -152,15 +152,20 @@ impl ComponentPreview {
             (IconName::LayoutDashboard, "component-preview.grid"),
             (IconName::GalleryVerticalEnd, "component-preview.gallery"),
         ];
-        segmented_control("preview-segments", cx)
-            .self_start()
-            .children(choices.into_iter().enumerate().map(|(index, (icon, key))| {
-                segmented_tab(icon, tr(cx, key), index == self.segment, cx)
-            }))
+        choices
+            .into_iter()
+            .fold(
+                QuietTabs::segmented("preview-segments"),
+                |tabs, (icon, key)| tabs.tab(Some(icon.into()), tr(cx, key)),
+            )
             .selected_index(self.segment)
-            .on_click(cx.listener(|this, index, _, cx| {
+            .on_change(cx.listener(|this, index: &usize, _, cx| {
                 this.segment = *index;
                 cx.notify();
             }))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/frontend/app/src/panel/component_preview/selection.rs"]
+mod tests;

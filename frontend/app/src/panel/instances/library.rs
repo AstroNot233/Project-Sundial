@@ -6,10 +6,9 @@
 use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Context, DesignIcon, ElementId, IconName, IntoElement, ListRowKind, card_art,
-    card_body, card_footer, card_loader, gallery_badge, gallery_body, gallery_cover, h_flex,
-    instance_card, launch_button, list_meta, list_meta_line, list_title, segmented_control,
-    segmented_tab, v_flex,
+    AnyElement, Context, DesignIcon, ElementId, IconName, IntoElement, ListRowKind, QuietTabs,
+    card_art, card_body, card_footer, card_loader, gallery_badge, gallery_body, gallery_cover,
+    h_flex, instance_card, launch_button, list_meta, list_meta_line, list_title, v_flex,
 };
 
 use crate::i18n::tr;
@@ -54,18 +53,12 @@ impl RootView {
             .iter()
             .position(|(view, _, _)| *view == self.library_view)
             .unwrap_or_default();
-        segmented_control("library-view", cx)
-            .self_end()
-            .children(
-                VIEWS
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (_, icon, key))| {
-                        segmented_tab(icon, tr(cx, key), index == selected, cx)
-                    }),
-            )
-            .selected_index(selected)
-            .on_click(cx.listener(|view, index: &usize, _, cx| {
+        let tabs = VIEWS.into_iter().fold(
+            QuietTabs::segmented("library-view"),
+            |tabs, (_, icon, key)| tabs.tab(Some(icon.into()), tr(cx, key)),
+        );
+        tabs.selected_index(selected)
+            .on_change(cx.listener(|view, index: &usize, _, cx| {
                 view.library_view = VIEWS.get(*index).map_or(view.library_view, |entry| entry.0);
                 cx.notify();
             }))

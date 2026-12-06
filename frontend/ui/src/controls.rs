@@ -10,10 +10,6 @@ use gpui_kit::{
     prelude::FluentBuilder,
 };
 
-mod tabs;
-
-pub use tabs::{folder_tab, folder_tabs, segmented_control, segmented_tab};
-
 use crate::{
     ActiveTheme, App, Button, ButtonVariants, Disableable, ElementId, Entity, Icon, IconName,
     Input, InputState, Palette, Pixels, Select, SelectDelegate, SelectItem, SelectState,

@@ -28,6 +28,7 @@ mod overlays;
 mod palette;
 mod select;
 mod shell;
+mod tabs;
 mod toggle;
 mod tokens;
 mod toolbar;
@@ -50,9 +51,8 @@ pub use cart::{
 };
 pub use controls::{
     active_select, add_button, compact_secondary_button, compact_select, filled_icon_button,
-    filter_button, folder_tab, folder_tabs, glass_button, launch_button, outlined_button,
-    play_button, prepend_icon_button, primary_button, search_input, secondary_button,
-    segmented_control, segmented_tab, square_icon_button, text_input, tonal_button,
+    filter_button, glass_button, launch_button, outlined_button, play_button, prepend_icon_button,
+    primary_button, search_input, secondary_button, square_icon_button, text_input, tonal_button,
 };
 pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast};
 pub use home::{
@@ -78,6 +78,7 @@ pub use overlays::{
 pub use palette::Palette;
 pub use select::{Select, SelectEvent, SelectState};
 pub use shell::{shell_title_bar, shell_window_options};
+pub use tabs::QuietTabs;
 pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox, quiet_row_checkbox};
 pub use toolbar::{
     detail_header_surface, detail_header_title, detail_toolbar_surface, toolbar_divider,

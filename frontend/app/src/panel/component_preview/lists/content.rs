@@ -4,13 +4,12 @@
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     CheckboxState, Context, DesignIcon, IconName, IntoElement, ListColumn, ListRowKind,
-    QuietSwitch, TagKind, Window, add_button, breadcrumb, breadcrumb_item, category_chip,
-    detail_header_surface, detail_header_title, detail_toolbar_surface, filled_icon_button,
-    folder_tab, folder_tabs, h_flex, list_action_spacer, list_actions, list_art, list_badge,
-    list_cell, list_description, list_header, list_header_cell, list_icon_button, list_meta,
-    list_meta_line, list_primary, list_row, list_stat, list_stat_line, list_title,
-    list_update_icon, list_version, play_button, quiet_row_checkbox, search_input,
-    secondary_button, tag, tonal_button, v_flex,
+    QuietSwitch, QuietTabs, TagKind, Window, add_button, breadcrumb, breadcrumb_item,
+    category_chip, detail_header_surface, detail_header_title, detail_toolbar_surface,
+    filled_icon_button, h_flex, list_action_spacer, list_actions, list_art, list_badge, list_cell,
+    list_description, list_header, list_header_cell, list_icon_button, list_meta, list_meta_line,
+    list_primary, list_row, list_stat, list_stat_line, list_title, list_update_icon, list_version,
+    play_button, quiet_row_checkbox, search_input, secondary_button, tag, tonal_button, v_flex,
 };
 
 use super::super::{ComponentPreview, tr};
@@ -98,10 +97,15 @@ impl ComponentPreview {
             ],
             cx,
         );
-        let tabs = folder_tabs("preview-detail-tabs", cx)
-            .children(
-                ["component-preview.mods", "component-preview.details"]
-                    .map(|key| folder_tab(tr(cx, key))),
+        let tabs = QuietTabs::folder("preview-detail-tabs")
+            .counted_tab(
+                Some(DesignIcon::Package.into()),
+                tr(cx, "component-preview.mods"),
+                "71",
+            )
+            .tab(
+                Some(IconName::FileText.into()),
+                tr(cx, "component-preview.details"),
             )
             .selected_index(0);
         detail_header_surface(cx)

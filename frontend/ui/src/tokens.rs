@@ -27,7 +27,6 @@ pub(super) const SELECT_GAP: Pixels = px(5.);
 pub(super) const SEGMENT_PADDING: Pixels = px(3.);
 pub(super) const SEGMENT_ICON_SIZE: Pixels = px(15.);
 pub(super) const COMPACT_INLINE_GAP: Pixels = px(6.);
-pub(super) const SEGMENT_LABEL_LIFT: Pixels = px(1.);
 pub(super) const SWITCH_WIDTH: Pixels = px(34.);
 pub(super) const SWITCH_HEIGHT: Pixels = px(20.);
 pub(super) const SWITCH_THUMB: Pixels = px(16.);

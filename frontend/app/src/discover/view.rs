@@ -11,8 +11,8 @@ use axlauncher_core::desktop::content_catalog::VersionFile;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, IntoElement, Label,
-    ListRowKind, Render, Sizable, Window, div, folder_tab, folder_tabs, h_flex, list_description,
-    list_meta, list_meta_line, list_primary, list_row, list_title, v_flex,
+    ListRowKind, QuietTabs, Render, Sizable, Window, div, h_flex, list_description, list_meta,
+    list_meta_line, list_primary, list_row, list_title, toolbar_surface, v_flex,
 };
 
 use super::kind_picker::kind_names;
@@ -119,12 +119,20 @@ impl Discover {
     }
 
     fn render_project(&self, project: &ProjectOutput, cx: &Context<'_, Self>) -> AnyElement {
-        let tabs = folder_tabs("catalog-project-section", cx)
-            .children(
-                ["discover.description", "discover.versions"].map(|key| folder_tab(tr(cx, key))),
-            )
+        let tabs = ["discover.description", "discover.versions"]
+            .into_iter()
+            .fold(QuietTabs::folder("catalog-project-section"), |tabs, key| {
+                tabs.tab(None, tr(cx, key))
+            })
             .selected_index(usize::from(self.tab == ProjectTab::Versions))
-            .on_click(cx.listener(Self::select_tab));
+            .on_change(cx.listener(Self::select_tab));
+        // The selected folder tab takes the page color, so the row sits on a raised band.
+        let tabs = toolbar_surface(cx)
+            .rounded_t_lg()
+            .pt_2()
+            .pb_0()
+            .px_3()
+            .child(tabs);
         let body = match self.tab {
             ProjectTab::Description => match &project.description {
                 Ok(Some(document)) => document.view().scrollable(false).into_any_element(),
