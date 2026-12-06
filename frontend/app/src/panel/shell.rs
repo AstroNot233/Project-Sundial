@@ -121,7 +121,7 @@ impl RootView {
             self.navigation_button(Page::ComponentPreview, cx)
                 .into_any_element(),
         ]);
-        navigation_rail("main-sidebar", primary, footer, cx)
+        navigation_rail("main-sidebar", primary, footer)
     }
 
     fn navigation_button(&self, page: Page, cx: &Context<'_, Self>) -> Button {
@@ -274,24 +274,31 @@ impl RootView {
 }
 
 impl Render for RootView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        // A client-decorated Linux window rounds its corners; every fill that
+        // touches one follows the radius.
+        let radii = axlauncher_ui::kit::component::window_corner_radii(window, cx);
         v_flex()
             .size_full()
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .bg(cx.theme().title_bar)
-            .child(shell_title_bar(axlauncher_core::BRAND_NAME, cx))
+            .child(shell_title_bar(axlauncher_core::BRAND_NAME, window, cx))
             .child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .child(self.render_sidebar(cx))
-                    .child(self.render_page(cx)),
+                    .child(self.render_page(cx).rounded_br(radii.bottom_right)),
             )
     }
 }
 
 impl RootView {
-    fn render_page(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+    fn render_page(&mut self, cx: &mut Context<'_, Self>) -> axlauncher_ui::Div {
         v_flex()
             .h_full()
             .flex_1()

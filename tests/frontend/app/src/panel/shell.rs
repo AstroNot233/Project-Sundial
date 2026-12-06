@@ -54,7 +54,7 @@ impl Render for SidebarFixture {
         ]);
         h_flex()
             .size_full()
-            .child(navigation_rail("main-sidebar", primary, footer, cx))
+            .child(navigation_rail("main-sidebar", primary, footer))
     }
 }
 

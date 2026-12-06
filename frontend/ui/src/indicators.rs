@@ -228,11 +228,13 @@ pub fn navigation_tile(
 }
 
 /// Vertical 72px navigation rail separating primary and footer tiles.
+///
+/// The rail draws no fill: it sits on the shell's chrome surface, which also
+/// rounds the window's corners.
 pub fn navigation_rail(
     id: impl Into<ElementId>,
     primary: impl IntoIterator<Item = AnyElement>,
     footer: impl IntoIterator<Item = AnyElement>,
-    cx: &App,
 ) -> AnyElement {
     use crate::IntoElement as _;
 
@@ -242,7 +244,6 @@ pub fn navigation_rail(
         .h_full()
         .w(tokens::SIDEBAR_WIDTH)
         .flex_shrink_0()
-        .bg(cx.theme().sidebar)
         .px(tokens::SIDEBAR_INSET_X)
         .pt(tokens::SIDEBAR_TOP)
         .pb(tokens::SIDEBAR_BOTTOM)
