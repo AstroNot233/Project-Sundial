@@ -162,7 +162,7 @@ fn collect_file(path: &Path, literals: &mut Vec<Literal>) {
 struct LiteralVisitor<'a> {
     file: PathBuf,
     literals: &'a mut Vec<Literal>,
-    /// Set while visiting the key argument of `submit_settings`.
+    /// True while visiting the key argument of `submit_settings`.
     admission: bool,
 }
 
