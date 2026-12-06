@@ -33,7 +33,8 @@ fn concurrent_updates_keep_both_language_and_theme() {
 }
 
 fn seed(root: &Path, contents: &str) -> PathBuf {
-    let path = root.join("settings.json");
+    let path = Document::Settings.path(root);
+    fs::create_dir_all(path.parent().unwrap()).expect("settings parent");
     fs::write(&path, contents).expect("seed");
     path
 }
@@ -47,7 +48,7 @@ fn a_missing_file_is_created_with_defaults() {
     assert_eq!(loaded.origin, SettingsOrigin::Created);
     assert_eq!(loaded.data, SettingsData::default());
 
-    let written = fs::read_to_string(temp.path().join("settings.json")).expect("read back");
+    let written = fs::read_to_string(Document::Settings.path(temp.path())).expect("read back");
     assert!(written.contains(r#""schema_version": 1"#));
     assert!(written.contains(r#""theme": "dark""#));
 }
@@ -202,7 +203,8 @@ fn heap_edits_preserve_old_v1_envelopes_and_non_memory_values() {
 fn an_unreadable_document_is_quarantined_and_defaults_apply() {
     let temp = TempRoot::new();
     seed(temp.path(), "{ not a document }");
-
+    let existing = temp.path().join("settings.json.invalid");
+    fs::write(&existing, "existing backup").unwrap();
     let loaded = load_settings(temp.path()).expect("load");
 
     assert_eq!(loaded.data, SettingsData::default());
@@ -213,7 +215,10 @@ fn an_unreadable_document_is_quarantined_and_defaults_apply() {
         fs::read_to_string(path).expect("kept bytes"),
         "{ not a document }"
     );
-    assert!(temp.path().join("settings.json").is_file());
+    assert_eq!(path, &ManagedFile::SettingsQuarantine(0).path(temp.path()));
+    assert_eq!(path.parent(), Document::Settings.path(temp.path()).parent());
+    assert_eq!(fs::read_to_string(existing).unwrap(), "existing backup");
+    assert!(Document::Settings.path(temp.path()).is_file());
 }
 
 #[test]
@@ -273,7 +278,7 @@ fn saving_preserves_fields_written_by_a_newer_build() {
     settings.apply_change(SettingsChange::Theme(ThemeChoice::Dark));
     save_settings(temp.path(), &settings).expect("save");
 
-    let text = fs::read_to_string(temp.path().join("settings.json")).expect("read");
+    let text = fs::read_to_string(Document::Settings.path(temp.path())).expect("read");
     assert!(text.contains("future_setting"), "{text}");
     assert!(text.contains("\"theme\": \"dark\""), "{text}");
 }

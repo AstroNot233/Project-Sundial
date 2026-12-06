@@ -10,8 +10,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+mod account_documents;
 mod document;
 mod hierarchy;
+mod launcher_account;
+mod launcher_file;
 pub mod microsoft;
 mod sessions;
 mod sign_in;
@@ -62,6 +65,10 @@ impl McAccount {
         &self.name
     }
 
+    pub fn id(&self) -> AccountId {
+        self.id
+    }
+
     pub fn server(&self) -> Option<&axlauncher_worker::accounts::Server> {
         self.server.as_ref()
     }
@@ -77,18 +84,9 @@ impl McAccount {
     }
 }
 
-#[axlauncher_attributes::compat_scope]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
-enum CredentialRef {
-    #[compat(
-        reason = "Read bare UUID credential references written before device-scoped keyring keys",
-        remove_when = "accounts.json SCHEMA_VERSION is bumped to 5"
-    )]
-    Legacy(Uuid),
-    Scoped {
-        key: Uuid,
-    },
+struct CredentialRef {
+    key: Uuid,
 }
 
 fn offline_uuid(name: &str) -> Uuid {
@@ -119,17 +117,17 @@ pub enum AccountError {
         "Could not identify the device user. Check that the launcher's local configuration directory is accessible."
     )]
     DeviceUser,
-    #[error("The account file uses unsupported schema {0}.")]
+    #[error("An account document uses unsupported schema {0}.")]
     UnsupportedSchema(u32),
-    #[error("Could not read the account file: {0}")]
+    #[error("Could not read an account document: {0}")]
     Read(#[source] io::Error),
-    #[error("The account file is unreadable.")]
+    #[error("An account document is unreadable.")]
     Decode,
-    #[error("The account file contains an invalid Minecraft account provider.")]
+    #[error("An account document contains an invalid Minecraft account provider.")]
     InvalidServer,
-    #[error("The account file contains invalid or duplicate account references.")]
+    #[error("Account documents contain invalid or duplicate account references.")]
     InvalidHierarchy,
-    #[error("Could not save the account file: {0}")]
+    #[error("Could not save an account document: {0}")]
     Write(#[source] io::Error),
     #[error("Could not access the system credential store. Unlock it or sign in again.")]
     CredentialStore,

@@ -89,7 +89,7 @@ pub fn load_settings(root: &Path) -> Result<LoadedSettings, SettingsError> {
 
     let schema = match serde_json::from_slice::<Schema>(&bytes) {
         Ok(schema) => schema,
-        Err(_) => return quarantine(path, ManagedFile::SettingsQuarantine.path(root)),
+        Err(_) => return quarantine(path, root),
     };
     if schema.schema_version != SETTINGS_SCHEMA_VERSION {
         return Ok(LoadedSettings {
@@ -103,7 +103,7 @@ pub fn load_settings(root: &Path) -> Result<LoadedSettings, SettingsError> {
         .and_then(|mut document| read_settings_data(&mut document.data))
     {
         Ok(document) => document,
-        Err(_) => return quarantine(path, ManagedFile::SettingsQuarantine.path(root)),
+        Err(_) => return quarantine(path, root),
     };
     Ok(LoadedSettings {
         data: document,
@@ -134,7 +134,14 @@ fn migrate_download_connections(raw: &mut Map<String, Value>) {
     }
 }
 
-fn quarantine(path: PathBuf, invalid: PathBuf) -> Result<LoadedSettings, SettingsError> {
+fn quarantine(path: PathBuf, root: &Path) -> Result<LoadedSettings, SettingsError> {
+    let invalid = (0..)
+        .map(|index| ManagedFile::SettingsQuarantine(index).path(root))
+        .find(|candidate| !candidate.exists())
+        .ok_or_else(|| SettingsError::Quarantine {
+            path: path.clone(),
+            source: io::Error::new(io::ErrorKind::AlreadyExists, "no free quarantine path"),
+        })?;
     fs::rename(&path, &invalid).map_err(|source| SettingsError::Quarantine {
         path: path.clone(),
         source,

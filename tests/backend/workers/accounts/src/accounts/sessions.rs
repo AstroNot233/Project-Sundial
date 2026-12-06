@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use axlauncher_network_spi::auth::{Body, Request, Response, TransportError};
 use axlauncher_spi::credentials::CredentialError;
-use axlauncher_storage::{DataPath, Document};
+use axlauncher_storage::{DataDir, Document};
 use axlauncher_worker::accounts::Persistence;
 use uuid::Uuid;
 
@@ -18,8 +18,12 @@ use crate::test_support::TempRoot;
 #[path = "sessions/hierarchy.rs"]
 mod hierarchy;
 
-fn path(data: &DataDir) -> std::path::PathBuf {
-    Document::Accounts.path(data.path(DataPath::Root))
+fn launchers_path(data: &DataDir) -> std::path::PathBuf {
+    Document::Launchers.path(data.layers().device_user())
+}
+
+fn identity_path(data: &DataDir, id: AccountId) -> std::path::PathBuf {
+    Document::Identity.path(&data.layers().archive().join(id.directory_id()))
 }
 
 #[derive(Default)]
@@ -184,7 +188,7 @@ fn cancellation_while_waiting_for_the_session_lock_prevents_persistence() {
         let keyring = CredentialMemory::default();
         let service = AccountService::new(data.clone(), &keyring).unwrap();
         let launcher = service.snapshot().await.unwrap().launcher();
-        let before = std::fs::read(path(&data)).unwrap();
+        let before = std::fs::read(launchers_path(&data)).unwrap();
         let commit = SignInCommit::default();
         let lock = service.sessions.lock().await;
         let mut saving =
@@ -197,7 +201,7 @@ fn cancellation_while_waiting_for_the_session_lock_prevents_persistence() {
         commit.cancel();
         drop(lock);
         assert!(matches!(saving.await, Err(AccountError::Cancelled)));
-        assert_eq!(std::fs::read(path(&data)).unwrap(), before);
+        assert_eq!(std::fs::read(launchers_path(&data)).unwrap(), before);
         assert!(keyring.values.lock().unwrap().is_empty());
     });
 }
@@ -316,12 +320,12 @@ fn saves_offline_identity_and_protects_an_unknown_schema() {
         ));
         assert!(keyring.values.lock().unwrap().is_empty());
         let newer = br#"{"schema_version":42,"new_fields":["keep"]}"#;
-        std::fs::write(path(&data), newer).unwrap();
+        std::fs::write(launchers_path(&data), newer).unwrap();
         assert!(matches!(
             reopened.select(launcher, None),
             Err(AccountError::UnsupportedSchema(42))
         ));
-        assert_eq!(std::fs::read(path(&data)).unwrap(), newer);
+        assert_eq!(std::fs::read(launchers_path(&data)).unwrap(), newer);
     });
 }
 
@@ -341,11 +345,11 @@ fn saves_only_identity_in_json_and_coalesces_refresh_after_restart() {
         sign_in.all_requests_sent();
         assert!(sign_in.forms.lock().unwrap()[0].contains("code_verifier="));
         service.remember(launcher, verified, None).await.unwrap();
-        let document = std::fs::read_to_string(path(&data)).unwrap();
+        let id = AccountId::Microsoft(Uuid::parse_str(UUID).unwrap());
+        let document = std::fs::read_to_string(identity_path(&data, id)).unwrap();
         assert!(!document.contains("first-refresh"));
         assert!(!document.contains("minecraft-access"));
         let reopened = AccountService::new(data, &keyring).unwrap();
-        let id = AccountId::Microsoft(Uuid::parse_str(UUID).unwrap());
         let key = AccountKey::new(launcher, id);
         let refresh = Exchange::new(true, true);
         let (first, second) = tokio::join!(

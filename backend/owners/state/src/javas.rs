@@ -3,18 +3,17 @@
 
 //! Machine-local Java registrations and preferences.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_attributes::{compat, compat_scope};
 use axlauncher_storage::{Document, write_atomic};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 /// The user's preferred installation for a Java major.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,17 +23,10 @@ struct PreferredJava {
 }
 
 /// The local catalog entries and selections that persist across scans.
-#[compat_scope]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Javas {
-    // Older catalogs used `chosen` for entries recorded automatically at install time.
     preferred: Vec<PreferredJava>,
-    #[compat(
-        reason = "Accept retired manual field name in schema 1 javas.json",
-        remove_when = "javas.json SCHEMA_VERSION is bumped to 2"
-    )]
-    #[serde(alias = "manual", deserialize_with = "read_installations")]
     installations: BTreeMap<PathBuf, Option<u32>>,
     profiles: BTreeMap<String, PathBuf>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -129,27 +121,6 @@ impl Javas {
             self.minecraft.remove(&root);
         }
     }
-}
-
-#[compat(
-    reason = "Read path-list installations format from early schema 1 javas.json",
-    remove_when = "javas.json SCHEMA_VERSION is bumped to 2"
-)]
-fn read_installations<'de, D>(deserializer: D) -> Result<BTreeMap<PathBuf, Option<u32>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Entries {
-        Installations(BTreeMap<PathBuf, Option<u32>>),
-        Paths(BTreeSet<PathBuf>),
-    }
-
-    Ok(match Entries::deserialize(deserializer)? {
-        Entries::Installations(installations) => installations,
-        Entries::Paths(paths) => paths.into_iter().map(|path| (path, None)).collect(),
-    })
 }
 
 #[derive(Debug, Serialize, Deserialize)]

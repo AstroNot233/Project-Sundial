@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::install_marker::launcher_executable;
 use crate::paths::{AXOLOTL_DIRECTORY, absolute_directory};
-use crate::{DataDir, InstallMarker, is_real_directory};
+use crate::{DataDir, Document, InstallMarker, is_real_directory};
 
 const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
 const APP_DIRECTORY: &str = "AXLauncher";
@@ -157,12 +157,12 @@ fn portable_status(current: &Path) -> io::Result<PortableStatus> {
     }
     for entry in fs::read_dir(&private)? {
         let entry = entry?;
-        if !PORTABLE_DIRECTORIES
-            .iter()
-            .any(|name| entry.file_name() == *name)
-        {
-            return Ok(PortableStatus::Occupied);
+        let name = entry.file_name();
+        let name = name.to_str().unwrap_or_default();
+        if PORTABLE_DIRECTORIES.contains(&name) || Document::is_managed_entry(name) {
+            continue;
         }
+        return Ok(PortableStatus::Occupied);
     }
     Ok(PortableStatus::Ready)
 }

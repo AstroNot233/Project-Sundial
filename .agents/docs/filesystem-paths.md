@@ -26,6 +26,15 @@ defines storage layers, startup precedence and the worker snapshot.
 | Launcher logs | L1 `.axolotl/logs` | `DataDir::path(DataPath::Logs)` |
 | Axolotl workspace | L2 `.axolotl` | `DataDir::path(DataPath::Workspace)` |
 | Axolotl instances | `profiles` under the workspace | `DataDir::path(DataPath::Profiles)` |
+| Archive registry | L1 `.axolotl/archives.json` and `.axolotl/archives.lock` | `Document::Archives` |
+| Rollout state | L1 `.axolotl/rollout.json` and `.axolotl/rollout.lock` | `Document::Rollout` |
+| Launcher accounts | L1 `.axolotl/launchers.json` and `.axolotl/launchers.lock` | `Document::Launchers` |
+| Java catalog | L1 `.axolotl/javas.json` and `.axolotl/javas.lock` | `Document::JavaCatalog` |
+| Archive identity | L2 `.axolotl/archive.json` and `.axolotl/archive.lock` | `Document::Archive` |
+| Launcher settings | L2 `.axolotl/settings.json` and `.axolotl/settings.lock` | `Document::Settings` |
+| Minecraft identity | L3 `.axolotl/identity.json` | `Document::Identity` |
+| Minecraft account preferences | L3 `.axolotl/preferences.json` | `Document::Preferences` |
+| Minecraft account cosmetics | L3 `.axolotl/cosmetics` | `ManagedFile::AccountCosmetics` |
 | Shared game tree | `.axolotl/share` under L0 when installed or L2 when portable | `DataDir::game()` |
 | Shared native archive cache | `natives/archive` under the game tree | `GameDir::native_classifier_archive()` |
 | Third-party authentication agent | `authlib-injector/authlib-injector-1.2.8.jar` under the game tree | `DataDir::path(DataPath::AuthAgent)` |
@@ -36,7 +45,8 @@ defines storage layers, startup precedence and the worker snapshot.
 and standalone tools use `DataDir::isolated()` for an explicit installed root.
 Each operation keeps its immutable snapshot. Workers reconstruct snapshots
 from host-supplied roots without probing the environment again. Workers use
-the host-selected device-user ID to scope the existing account document.
+the host-selected device-user ID to scope L1 documents and the archive root to
+scope L2 and L3 documents.
 
 ## Layout and filesystem operations
 

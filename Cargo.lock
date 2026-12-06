@@ -606,7 +606,6 @@ dependencies = [
 name = "axlauncher_accounts"
 version = "0.1.0"
 dependencies = [
- "axlauncher_attributes",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_spi",

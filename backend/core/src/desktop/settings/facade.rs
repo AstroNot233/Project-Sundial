@@ -12,7 +12,7 @@ use axlauncher_domain::memory::MemoryAllocation;
 use axlauncher_event::{EventEnvelope, EventOrigin, EventScope};
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_scheduler_backend::{Cancellation, Pipeline};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::DataDir;
 
 use super::super::events::DesktopEvents;
 use super::configuration::{self, summarize};
@@ -45,7 +45,7 @@ impl SettingsCancellation {
 
 impl SettingsClient {
     pub(in crate::desktop) fn new(data: DataDir, events: &DesktopEvents) -> Self {
-        let root = events.root_events(data.path(DataPath::Root));
+        let root = events.root_events(data.layers().archive());
         let scope = root.scope().event_scope();
         let handler = SettingsHandler(data.clone());
         let finalizer = SettingsFinalizer {

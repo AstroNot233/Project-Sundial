@@ -8,10 +8,44 @@ use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
     Registration,
 };
+use axlauncher_storage::DataPath;
+use axlauncher_storage::{Document, directory_id};
 
 use crate::desktop::events::LifecycleEvent;
 
 use super::*;
+
+#[test]
+fn startup_resolves_the_selected_l3_only_when_its_directory_exists() {
+    use crate::desktop::bootstrap::prepare_data_directory;
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path()).unwrap();
+    let prepared = prepare_data_directory(data.clone()).unwrap();
+    assert_eq!(prepared.layers().account(), None);
+    assert!(Document::Archive.path(data.layers().archive()).is_file());
+
+    let account_id = directory_id::encode(*uuid::Uuid::new_v4().as_bytes());
+    axlauncher_state::archives::set_selected_account(
+        data.layers().archive(),
+        Some(account_id.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        prepare_data_directory(data.clone())
+            .unwrap()
+            .layers()
+            .account(),
+        None
+    );
+
+    let account = data.layers().archive().join(&account_id);
+    std::fs::create_dir_all(account.join(".axolotl")).unwrap();
+    assert_eq!(
+        prepare_data_directory(data).unwrap().layers().account(),
+        Some(account.as_path())
+    );
+}
 
 struct Stages(mpsc::Sender<LifecycleEvent>);
 
@@ -104,7 +138,13 @@ fn data_root_query_reads_the_selected_scope_and_rejects_files() {
     let scope = snapshot.scope();
     assert_eq!(snapshot.state_version(), None);
     let (state, settings, instances) = snapshot.into_parts();
-    assert_eq!(state.paths.unwrap().root(), selected);
+    let paths = state.paths.unwrap();
+    assert_eq!(paths.root(), selected);
+    let archive = axlauncher_state::archives::read(paths.archive_root())
+        .unwrap()
+        .unwrap();
+    let registry = std::fs::read_to_string(Document::Archives.path(paths.device_root())).unwrap();
+    assert!(registry.contains(&archive.archive_id));
     assert_eq!(instances.len(), 1);
     let commit = futures::executor::block_on(settings.submit(SettingsRequest::Environment {
         theme: Some(ThemeChoice::Light),
@@ -131,8 +171,9 @@ fn data_root_query_reads_the_selected_scope_and_rejects_files() {
 #[test]
 fn data_root_query_does_not_accept_a_failed_settings_read() {
     let temporary = tempfile::tempdir().unwrap();
-    let settings = axlauncher_storage::Document::Settings.path(temporary.path());
-    std::fs::create_dir(&settings).unwrap();
+    let data = DataDir::isolated(temporary.path()).unwrap();
+    let settings = axlauncher_storage::Document::Settings.path(data.layers().archive());
+    std::fs::create_dir_all(&settings).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let result = futures::executor::block_on(load_data_root(
         &lifecycle.events(),

@@ -9,23 +9,82 @@ use crate::minecraft;
 /// A launcher document with a separately locked read-modify-write operation.
 #[derive(Clone, Copy)]
 pub enum Document {
-    Accounts,
+    Archives,
+    Rollout,
+    Launchers,
     Settings,
     JavaCatalog,
+    Archive,
+    Identity,
+    Preferences,
     Profile,
     RuntimeReceipt,
 }
 
 impl Document {
+    /// The file name inside the managed `.axolotl` directory.
+    pub fn file_name(self) -> Option<&'static str> {
+        match self {
+            Self::Archives => Some("archives.json"),
+            Self::Rollout => Some("rollout.json"),
+            Self::Launchers => Some("launchers.json"),
+            Self::Settings => Some("settings.json"),
+            Self::JavaCatalog => Some("javas.json"),
+            Self::Archive => Some("archive.json"),
+            Self::Identity => Some("identity.json"),
+            Self::Preferences => Some("preferences.json"),
+            Self::Profile | Self::RuntimeReceipt => None,
+        }
+    }
+
+    /// The lock file name beside the managed document.
+    pub fn lock_name(self) -> Option<&'static str> {
+        match self {
+            Self::Archives => Some("archives.lock"),
+            Self::Rollout => Some("rollout.lock"),
+            Self::Launchers => Some("launchers.lock"),
+            Self::Settings => Some("settings.lock"),
+            Self::JavaCatalog => Some("javas.lock"),
+            Self::Archive => Some("archive.lock"),
+            Self::Identity => Some("identity.lock"),
+            Self::Preferences => Some("preferences.lock"),
+            Self::Profile | Self::RuntimeReceipt => None,
+        }
+    }
+
+    /// Whether `name` is one of the files this build manages in `.axolotl`.
+    pub fn is_managed_entry(name: &str) -> bool {
+        if name.starts_with(".removed-") || name.starts_with("settings.json.invalid") {
+            return true;
+        }
+        [
+            Self::Archives,
+            Self::Rollout,
+            Self::Launchers,
+            Self::Settings,
+            Self::JavaCatalog,
+            Self::Archive,
+            Self::Identity,
+            Self::Preferences,
+        ]
+        .into_iter()
+        .any(|document| document.file_name() == Some(name) || document.lock_name() == Some(name))
+    }
+
     /// The document path under its existing app or instance directory.
     pub fn path(self, directory: &Path) -> PathBuf {
-        directory.join(match self {
-            Self::Accounts => "accounts.json",
-            Self::Settings => "settings.json",
-            Self::JavaCatalog => "javas.json",
-            Self::Profile => ".axlprofile",
-            Self::RuntimeReceipt => ".axlauncher-complete",
-        })
+        match self {
+            Self::Profile => directory.join(".axlprofile"),
+            Self::RuntimeReceipt => directory.join(".axlauncher-complete"),
+            Self::Archives => layered(directory, "archives.json"),
+            Self::Rollout => layered(directory, "rollout.json"),
+            Self::Launchers => layered(directory, "launchers.json"),
+            Self::Settings => layered(directory, "settings.json"),
+            Self::JavaCatalog => layered(directory, "javas.json"),
+            Self::Archive => layered(directory, "archive.json"),
+            Self::Identity => layered(directory, "identity.json"),
+            Self::Preferences => layered(directory, "preferences.json"),
+        }
     }
 
     /// Serializes writers. Runtime installers use a nonblocking lock.
@@ -35,9 +94,14 @@ impl Document {
                 // Windows cannot move a directory while its lock file is open inside it.
                 return file_lock::profile(directory, Mode::WaitExclusive);
             }
-            Self::Accounts => ("accounts.lock", Mode::WaitExclusive),
-            Self::Settings => ("settings.lock", Mode::WaitExclusive),
-            Self::JavaCatalog => ("javas.lock", Mode::WaitExclusive),
+            Self::Archives => (".axolotl/archives.lock", Mode::WaitExclusive),
+            Self::Rollout => (".axolotl/rollout.lock", Mode::WaitExclusive),
+            Self::Launchers => (".axolotl/launchers.lock", Mode::WaitExclusive),
+            Self::Settings => (".axolotl/settings.lock", Mode::WaitExclusive),
+            Self::JavaCatalog => (".axolotl/javas.lock", Mode::WaitExclusive),
+            Self::Archive => (".axolotl/archive.lock", Mode::WaitExclusive),
+            Self::Identity => (".axolotl/identity.lock", Mode::WaitExclusive),
+            Self::Preferences => (".axolotl/preferences.lock", Mode::WaitExclusive),
             Self::RuntimeReceipt => (".axlauncher-install.lock", Mode::TryExclusive),
         };
         file_lock::with_parents(&directory.join(name), mode)
@@ -49,10 +113,14 @@ impl Document {
     }
 }
 
+fn layered(directory: &Path, name: &str) -> PathBuf {
+    directory.join(".axolotl").join(name)
+}
+
 /// A fixed launcher location relative to the directory owned by a workflow.
 #[derive(Clone, Copy)]
 pub enum ManagedFile<'name> {
-    SettingsQuarantine,
+    SettingsQuarantine(usize),
     InstanceContentCache,
     InstanceContentStaging,
     InstanceRuntime,
@@ -79,7 +147,12 @@ pub enum ManagedFile<'name> {
     },
     InstanceOptions,
     InstanceMods,
-    JobDocument(&'name str),
+    AccountCosmetics,
+    AccountRoot(&'name str),
+    AccountRemoval {
+        account: &'name str,
+        nonce: &'name str,
+    },
     DownloadBatchOutput(usize),
     RuntimeStaging,
     RuntimePackedObject(&'name str),
@@ -88,7 +161,10 @@ pub enum ManagedFile<'name> {
 impl ManagedFile<'_> {
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
-            Self::SettingsQuarantine => directory.join("settings.json.invalid"),
+            Self::SettingsQuarantine(0) => layered(directory, "settings.json.invalid"),
+            Self::SettingsQuarantine(index) => {
+                layered(directory, &format!("settings.json.invalid.{index}"))
+            }
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
             Self::InstanceRuntime => directory.join(".axl-runtime"),
@@ -118,7 +194,11 @@ impl ManagedFile<'_> {
             }
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
-            Self::JobDocument(id) => directory.join(format!("{id}.json")),
+            Self::AccountCosmetics => layered(directory, "cosmetics"),
+            Self::AccountRoot(account) => directory.join(account),
+            Self::AccountRemoval { account, nonce } => {
+                directory.join(format!(".removed-{account}-{nonce}"))
+            }
             Self::RuntimeStaging => directory.join(".axlauncher-staging"),
             Self::RuntimePackedObject(name) => Self::RuntimeStaging
                 .path(directory)
