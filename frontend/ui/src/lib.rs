@@ -15,6 +15,7 @@
 mod asset_source;
 mod button;
 mod card;
+mod cart;
 mod controls;
 mod feedback;
 mod home;
@@ -37,6 +38,10 @@ use gpui_component as _;
 pub use asset_source::{DesignIcon, LauncherAssets};
 pub use button::Button;
 pub use card::{card_art, card_body, card_footer, instance_card, new_instance_card};
+pub use cart::{
+    cart_art, cart_caption, cart_instance_selector, cart_list, cart_list_header, cart_panel,
+    cart_remove_button, cart_row, cart_row_name, cart_row_text, cart_section,
+};
 pub use controls::{
     active_select, add_button, compact_secondary_button, compact_select, filled_icon_button,
     filter_button, folder_tab, folder_tabs, glass_button, launch_button, outlined_button,

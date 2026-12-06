@@ -3,7 +3,7 @@
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Context, DesignIcon, IconName, IntoElement, ListRowKind, TagKind, Window,
+    AnyElement, Context, DesignIcon, IconName, IntoElement, ListRowKind, TagKind, Window, div,
     filter_button, h_flex, launch_button, list_actions, list_art, list_game_version,
     list_group_header, list_group_toggle, list_icon_button, list_loader, list_meta, list_meta_line,
     list_primary, list_row, list_section_label, list_title, primary_button, search_input,
@@ -13,6 +13,7 @@ use axlauncher_ui::{
 use super::{ComponentPreview, preview_group, tr};
 
 mod cards;
+mod cart;
 mod content;
 
 /// Selection and toggle state of the list examples.
@@ -80,7 +81,13 @@ impl ComponentPreview {
                 .child(self.render_library(cx))
                 .child(self.render_cards(cx))
                 .child(self.render_content_list(window, cx))
-                .child(self.render_resources(cx)),
+                .child(
+                    h_flex()
+                        .items_start()
+                        .gap_4()
+                        .child(div().flex_1().min_w_0().child(self.render_resources(cx)))
+                        .child(self.render_cart(window, cx)),
+                ),
         )
     }
 
