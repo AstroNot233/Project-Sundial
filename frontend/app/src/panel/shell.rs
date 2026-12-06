@@ -9,12 +9,15 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
     IconName, IntoElement, Label, Render, ScrollableElement, Sizable, StyledExt, Window, div,
-    h_flex, navigation_rail, navigation_tile, v_flex,
+    h_flex, navigation_rail, navigation_tile, shell_title_bar, v_flex,
 };
 
 use crate::i18n::tr;
 
 use super::RootView;
+
+/// Corner where the page surface meets the title bar and navigation rail.
+const PAGE_RADIUS: axlauncher_ui::Pixels = axlauncher_ui::px(12.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
@@ -269,29 +272,42 @@ impl RootView {
 
 impl Render for RootView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        h_flex()
+        v_flex()
             .size_full()
-            .bg(cx.theme().background)
-            .child(self.render_sidebar(cx))
+            .bg(cx.theme().title_bar)
+            .child(shell_title_bar(axlauncher_core::BRAND_NAME, cx))
             .child(
-                v_flex()
-                    .h_full()
+                h_flex()
                     .flex_1()
-                    .min_w_0()
-                    .gap_4()
-                    .child(div().px_6().pt_6().child(self.render_header(cx)))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .px_6()
-                            .pb_6()
-                            .gap_5()
-                            .overflow_y_scrollbar()
-                            .id(ElementId::named_usize("page-scroll", self.page as usize))
-                            .children(self.page_sections(cx)),
-                    ),
+                    .min_h_0()
+                    .w_full()
+                    .child(self.render_sidebar(cx))
+                    .child(self.render_page(cx)),
+            )
+    }
+}
+
+impl RootView {
+    fn render_page(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+        v_flex()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .gap_4()
+            .bg(cx.theme().background)
+            .rounded_tl(PAGE_RADIUS)
+            .child(div().px_6().pt_6().child(self.render_header(cx)))
+            .child(
+                div()
+                    .v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .px_6()
+                    .pb_6()
+                    .gap_5()
+                    .overflow_y_scrollbar()
+                    .id(ElementId::named_usize("page-scroll", self.page as usize))
+                    .children(self.page_sections(cx)),
             )
     }
 }

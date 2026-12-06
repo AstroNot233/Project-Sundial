@@ -22,6 +22,7 @@ mod menu;
 mod overlays;
 mod palette;
 mod select;
+mod shell;
 mod toggle;
 mod tokens;
 mod toolbar;
@@ -57,6 +58,7 @@ pub use overlays::{
 };
 pub use palette::Palette;
 pub use select::{Select, SelectEvent, SelectState};
+pub use shell::{shell_title_bar, shell_window_options};
 pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox, quiet_row_checkbox};
 pub use toolbar::{detail_toolbar_surface, toolbar_divider, toolbar_surface};
 
