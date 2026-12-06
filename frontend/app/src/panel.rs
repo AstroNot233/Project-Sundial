@@ -62,6 +62,7 @@ pub(crate) struct RootView {
     paths: Option<DataRoot>,
     notice: Option<String>,
     operation_feedback: Option<Result<String, String>>,
+    library_grid: bool,
     settings: Option<SettingsSnapshot>,
     settings_client: Option<SettingsClient>,
     last_settings_commit: Option<(EventScope, NonZeroU64)>,

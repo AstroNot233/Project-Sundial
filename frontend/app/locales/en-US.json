@@ -414,6 +414,8 @@
   "instances.create.minecraft.type.pre-release": "Pre-release",
   "instances.create.minecraft.type.release-candidate": "Release Candidate",
   "instances.create.minecraft.type.other": "Other",
+  "instances.view-grid": "Grid",
+  "instances.view-list": "Details",
   "launch.diagnostics.inspect": "Inspect version",
   "launch.diagnostics.preview": "Preview command",
   "launch.diagnostics.reading": "Reading local game files",

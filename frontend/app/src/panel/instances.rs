@@ -358,14 +358,10 @@ impl RootView {
                         has_entries && self.accounts.read(cx).selected().is_none(),
                         |column| column.child(self.offline_player(cx)),
                     )
-                    .child(
-                        v_flex().w_full().overflow_hidden().rounded_lg().children(
-                            self.instances
-                                .entries()
-                                .enumerate()
-                                .map(|(index, entry)| self.render_instance(index, entry, cx)),
-                        ),
-                    ),
+                    .when(has_entries, |column| {
+                        column.child(self.render_view_switch(cx))
+                    })
+                    .child(self.render_library(cx)),
             )
             .into_any_element()
     }
