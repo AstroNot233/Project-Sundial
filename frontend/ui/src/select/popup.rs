@@ -34,6 +34,7 @@ where
 
         let mut surface = v_flex()
             .id("quiet-select-menu")
+            .debug_selector(|| "quiet-select-menu".into())
             .test_support()
             .role(Role::Menu)
             .track_focus(&self.list_focus_handle)
@@ -94,11 +95,21 @@ where
         .h(tokens::MENU_ITEM_HEIGHT * count as f32)
         .max_h(self.menu_max_h);
 
+        // Pin the rail to the list's own box; in flow it would paint past the menu.
         div()
             .relative()
             .w_full()
             .child(list)
-            .child(Scrollbar::vertical(&list_scroll).viewport_from_layout())
+            .child(
+                div()
+                    .debug_selector(|| "quiet-select-scrollbar".into())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(Scrollbar::width())
+                    .child(Scrollbar::vertical(&list_scroll).viewport_from_layout()),
+            )
             .into_any_element()
     }
 
