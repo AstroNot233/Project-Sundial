@@ -22,6 +22,7 @@ fn config_applies_design_colors_to_native_controls_in_both_modes() {
             theme.tokens.primary.color
         );
         assert_eq!(theme.tokens.button_secondary.color, rgb(secondary).into());
+        assert_eq!(theme.tokens.button.color, rgb(secondary).into());
         assert_eq!(theme.tokens.tab_active.color, rgb(selected_tab).into());
         assert_ne!(theme.tokens.switch.color, theme.tokens.primary.color);
         assert_eq!(theme.tokens.switch_thumb.color, rgb(0xFFFFFF).into());

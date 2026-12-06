@@ -94,6 +94,12 @@ impl Palette {
         config.colors.primary_hover = None;
         config.colors.primary_active = None;
         config.colors.secondary = Some(colors.secondary.into());
+        // Buttons built straight from Kit take the Quiet secondary surface.
+        config.colors.button = Some(colors.secondary.into());
+        config.colors.button_foreground = Some(colors.foreground.into());
+        config.colors.button_hover = Some(colors.secondary_hover.into());
+        config.colors.button_active = None;
+        config.colors.input = Some(colors.control_border.into());
         config.colors.secondary_foreground = Some(colors.foreground.into());
         config.colors.button_secondary = None;
         config.colors.button_secondary_foreground = None;

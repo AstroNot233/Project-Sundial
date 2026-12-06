@@ -115,6 +115,8 @@ pub(super) struct Colors {
     pub(super) on_primary: &'static str,
     pub(super) secondary: &'static str,
     pub(super) secondary_hover: &'static str,
+    /// The hairline around Kit's default buttons and plain fields.
+    pub(super) control_border: &'static str,
     pub(super) focus: &'static str,
     pub(super) selected_tab: &'static str,
     pub(super) toolbar: u32,
@@ -176,6 +178,7 @@ pub(super) const DARK: Colors = Colors {
     on_primary: "#1E1418",
     secondary: "#3F4259",
     secondary_hover: "#484C66",
+    control_border: "#FFFFFF14",
     focus: "#F066A4",
     selected_tab: "#1F212E",
     toolbar: 0x323549,
@@ -239,6 +242,7 @@ pub(super) const LIGHT: Colors = Colors {
     on_primary: "#1E1418",
     secondary: "#FFFFFF",
     secondary_hover: "#FFFFFF",
+    control_border: "#00000014",
     focus: "#A12F65",
     selected_tab: "#E3E6EA",
     toolbar: 0xF7F8FA,
@@ -283,10 +287,9 @@ pub(super) const LIGHT: Colors = Colors {
     primary_highlight: 0xFFFFFF59,
     primary_shadow: 0x96285A40,
     secondary_highlight: 0xFFFFFFB3,
-    // The mockup's lone 9% drop leaves white buttons hard to see on the light
-    // page and toolbar; a hairline outline and a firmer drop keep their edges.
-    secondary_shadow: Some(0x00000024),
-    secondary_outline: Some(0x0000001F),
+    // A white button on the light page needs a hairline beside the mockup's drop.
+    secondary_shadow: Some(0x00000017),
+    secondary_outline: Some(0x00000014),
     tag_highlight: 0xFFFFFFD9,
     input_shadow: 0x00000014,
     glass_highlight: 0xFFFFFFE6,
