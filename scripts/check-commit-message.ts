@@ -23,7 +23,7 @@
 // https://github.com/daniel63194/whowrote/tree/d9fcc50660062ee2d1eb7befc6ea7fe18a88561b/registry
 // Copyright (c) 2026 Daniel Eremeev and the whowrote contributors, MIT.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,6 +31,7 @@ import { pathToFileURL } from "node:url";
 const TRAILER_LINE = /^[A-Za-z][A-Za-z-]*: \S/u;
 const SIGN_OFF = /^Signed-off-by: .+ <.+@.+>$/mu;
 const COMMIT_FIELDS = 3;
+const TWO_PARENTS = 2;
 const NON_ASCII = /[^ -~]/u;
 const CO_AUTHOR_KEY = /^co-authored-by$/u;
 const TRAILER_OUTPUT = /^([A-Za-z][A-Za-z0-9-]{0,63}):[ \t]*(.*)$/u;
@@ -364,24 +365,29 @@ function checkMessageFile(messagePath: string): number {
   return nonEnglish.length === 0 && offenders.length === 0 ? 0 : 1;
 }
 
-function unsignedCommit(sha: string): string | undefined {
-  const [shortSha, subject, message] = git([
-    "show", "-s", "--no-show-signature", "--format=%h%x00%s%x00%B",
-    sha, "--",
-  ]).split("\0", COMMIT_FIELDS);
+function unsignedCommit(record: string): string | undefined {
+  const [sha = "", ...parents] = record.split(" ");
+  if (parents.length === TWO_PARENTS && isRoutineMerge(sha, parents)) return undefined;
+  const [shortSha, subject, message] = git(["show", "-s", "--no-show-signature",
+    "--format=%h%x00%s%x00%B", sha, "--"]).split("\0", COMMIT_FIELDS);
   const trailers = git(["interpret-trailers", "--parse", "--no-divider"], message ?? "");
   return SIGN_OFF.test(trailers) ? undefined : `${shortSha ?? sha} ${subject ?? ""}`;
 }
 
+/// Routine only when `git merge-tree` reproduces the tree without conflicts; a
+/// hand-resolved conflict, including one kept to a parent's version, needs the trailer.
+function isRoutineMerge(sha: string, parents: readonly string[]): boolean {
+  const result = spawnSync("git", ["merge-tree", "--write-tree", "--no-messages", ...parents], { encoding: "utf8" });
+  return result.status === 0 && result.stdout === git(["rev-parse", `${sha}^{tree}`]);
+}
+
 function checkCommitRange(base: string, head: string): number {
-  const commits = git([
-    "rev-list", "--no-merges", "--reverse", `${base}..${head}`, "--",
-  ]).trim().split("\n").filter(Boolean);
+  const commits = git(["rev-list", "--parents", "--reverse", `${base}..${head}`, "--"]).trim().split("\n").filter(Boolean);
   const unsigned = commits.map(unsignedCommit)
     .filter((commit) => commit !== undefined);
 
   if (unsigned.length === 0) {
-    console.log("All non-merge commits in the range satisfy the DCO sign-off check.");
+    console.log("All commits in the range that need a sign-off satisfy the DCO check.");
     return 0;
   }
 
