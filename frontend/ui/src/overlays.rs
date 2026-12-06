@@ -3,13 +3,13 @@
 
 //! Quiet overlays use GPUI Kit's window-scoped dismissal and focus handling.
 
-use gpui_kit::component::{dialog::Dialog, popover::Popover};
+use gpui_kit::component::dialog::Dialog;
 use gpui_kit::prelude::FluentBuilder;
 
 use crate::{
-    ActiveTheme, AnyElement, AnyView, App, Button, ButtonVariants, DialogEntrance, DialogFooter,
-    Disableable, ElementId, Hsla, Icon, IconName, IntoElement, Palette, ParentElement,
-    SharedString, Styled, Tooltip, Window, WindowExt, div, primary_button, px, rgb,
+    ActiveTheme, Anchor, AnyElement, AnyView, App, Button, ButtonVariants, DialogEntrance,
+    DialogFooter, Disableable, ElementId, Hsla, Icon, IconName, IntoElement, Palette,
+    ParentElement, SharedString, Styled, Tooltip, Window, WindowExt, div, primary_button, px, rgb,
     secondary_button, tokens,
 };
 
@@ -138,14 +138,16 @@ pub fn quiet_popover(
     if disabled {
         return trigger.disabled(true).into_any_element();
     }
-    Popover::new(id)
-        .trigger(trigger)
-        .appearance(true)
-        .offset(px(4.))
+    let colors = Palette::current(cx).colors();
+    let surface = div()
         .rounded(tokens::POPUP_RADIUS)
+        .p(tokens::MENU_PADDING)
+        .bg(rgb(colors.menu_bg))
+        .shadow(colors.menu_elevation())
         .text_color(cx.theme().popover_foreground)
         .child(content)
-        .into_any_element()
+        .into_any_element();
+    crate::menu::anchored_element_popup(id.into(), trigger, Anchor::TopLeft, true, surface)
 }
 
 /// Builds a tooltip for text truncation or other non-button triggers.

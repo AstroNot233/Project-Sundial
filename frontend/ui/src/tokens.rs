@@ -65,6 +65,23 @@ pub(super) const MENU_SEPARATOR_X: Pixels = px(8.);
 pub(super) const MENU_SEPARATOR_Y: Pixels = px(6.);
 pub(super) const MENU_ICON_SIZE: Pixels = px(16.);
 pub(super) const MENU_CHECK_SIZE: Pixels = px(15.);
+pub(super) const MENU_FILTER_WIDTH: Pixels = px(248.);
+pub(super) const MENU_PICKER_WIDTH: Pixels = px(288.);
+pub(super) const MENU_PICKER_ROW_HEIGHT: Pixels = px(48.);
+pub(super) const MENU_PICKER_ICON_WELL: Pixels = px(32.);
+pub(super) const MENU_PICKER_ICON_RADIUS: Pixels = px(9.);
+pub(super) const MENU_PICKER_ICON_SIZE: Pixels = px(18.);
+pub(super) const MENU_PICKER_ROW_START: Pixels = px(8.);
+pub(super) const MENU_PICKER_SUBTITLE_LINE: Pixels = px(14.);
+pub(super) const MENU_SEARCH_INSET: Pixels = px(2.);
+pub(super) const MENU_SEARCH_GAP: Pixels = px(6.);
+pub(super) const MENU_SEARCH_ICON_SIZE: Pixels = px(15.);
+pub(super) const MENU_FILTER_ACTION_TEXT: Pixels = px(12.);
+pub(super) const MENU_FILTER_FOOTER_HEIGHT: Pixels = px(36.);
+pub(super) const MENU_FILTER_FOOTER_X: Pixels = px(4.);
+pub(super) const MENU_FILTER_FOOTER_Y: Pixels = px(2.);
+pub(super) const MENU_CHECKBOX_SIZE: Pixels = px(16.);
+pub(super) const MENU_CHECKBOX_TICK: Pixels = px(11.);
 pub(super) const PROGRESS_HEIGHT: Pixels = px(6.);
 pub(super) const PROGRESS_SUCCESS: u32 = 0x6BC63E;
 pub(super) const PROGRESS_ERROR: u32 = 0xF2545B;
@@ -110,9 +127,15 @@ pub(super) struct Colors {
     pub(super) menu_section: u32,
     pub(super) menu_danger: u32,
     pub(super) menu_accent: u32,
+    pub(super) menu_search_bg: u32,
+    pub(super) menu_checkbox_tick: u32,
+    pub(super) menu_picker_well: u32,
     pub(super) menu_inner_highlight: Option<u32>,
     pub(super) menu_shadow_far: u32,
     pub(super) menu_shadow_near: u32,
+    menu_picker_well_inner: u32,
+    menu_picker_well_inner_blur: Pixels,
+    menu_picker_well_drop: Option<u32>,
     pub(super) progress_track: u32,
     chrome: &'static str,
     field: &'static str,
@@ -162,9 +185,15 @@ pub(super) const DARK: Colors = Colors {
     menu_section: 0x808399,
     menu_danger: 0xE5767A,
     menu_accent: 0xF066A4,
+    menu_search_bg: 0x1A1B26,
+    menu_checkbox_tick: 0x1E1418,
+    menu_picker_well: 0x1D1F2B,
     menu_inner_highlight: Some(0xFFFFFF0F),
     menu_shadow_far: 0x0000006B,
     menu_shadow_near: 0x00000047,
+    menu_picker_well_inner: 0x00000061,
+    menu_picker_well_inner_blur: px(1.),
+    menu_picker_well_drop: Some(0xFFFFFF0D),
     progress_track: 0x4C515B,
     chrome: "#181923",
     field: "#1A1B26",
@@ -214,9 +243,15 @@ pub(super) const LIGHT: Colors = Colors {
     menu_section: 0x878C95,
     menu_danger: 0xC94B55,
     menu_accent: 0xD6538C,
+    menu_search_bg: 0xDCE0E6,
+    menu_checkbox_tick: 0xFFFFFF,
+    menu_picker_well: 0xE1E4E9,
     menu_inner_highlight: None,
     menu_shadow_far: 0x1E233229,
     menu_shadow_near: 0x1E233214,
+    menu_picker_well_inner: 0xFFFFFFB3,
+    menu_picker_well_inner_blur: px(0.),
+    menu_picker_well_drop: None,
     progress_track: 0xD4D6DA,
     chrome: "#DCDFE4",
     field: "#E2E5E9",
@@ -280,10 +315,28 @@ impl Colors {
             .into_iter()
             .map(|color| shadow(color, px(0.), true))
             .chain([
-                shadow_offset(self.menu_shadow_far, px(12.), px(32.), false),
-                shadow_offset(self.menu_shadow_near, px(2.), px(6.), false),
+                // CSS/Figma blur radii are 2x GPUI's Gaussian sigma.
+                shadow_offset(self.menu_shadow_far, px(12.), px(16.), false),
+                shadow_offset(self.menu_shadow_near, px(2.), px(3.), false),
             ])
             .collect()
+    }
+
+    pub(super) fn menu_recessed_elevation(&self) -> Vec<BoxShadow> {
+        vec![shadow(self.input_shadow, px(1.), true)]
+    }
+
+    pub(super) fn menu_picker_well_elevation(&self) -> Vec<BoxShadow> {
+        std::iter::once(shadow(
+            self.menu_picker_well_inner,
+            self.menu_picker_well_inner_blur,
+            true,
+        ))
+        .chain(
+            self.menu_picker_well_drop
+                .map(|color| shadow(color, px(0.), false)),
+        )
+        .collect()
     }
 }
 

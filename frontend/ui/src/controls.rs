@@ -288,8 +288,8 @@ where
     D: SelectDelegate + 'static,
     <D::Item as SelectItem>::Value: Clone + PartialEq,
 {
-    let colors = Palette::current(cx).colors();
-    let select = Select::new(state)
+    Select::new(state)
+        .active(active)
         .disabled(disabled)
         .small()
         .h(tokens::SELECT_HEIGHT)
@@ -298,18 +298,7 @@ where
         .rounded(tokens::CONTROL_RADIUS)
         .text_size(tokens::SELECT_TEXT)
         .line_height(tokens::SELECT_LINE)
-        .font_weight(tokens::SELECT_WEIGHT);
-    if disabled {
-        select
-    } else if active {
-        select
-            .bg(rgb(colors.accent_soft))
-            .text_color(rgb(colors.accent_text))
-    } else {
-        select
-            .bg(cx.theme().tokens.secondary)
-            .shadow(colors.secondary_elevation())
-    }
+        .font_weight(tokens::SELECT_WEIGHT)
 }
 
 /// Builds a row of folder tabs for switching between content views.

@@ -3,8 +3,8 @@
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    App, CheckboxState, Context, Disableable, IconName, IntoElement, QuietSwitch, Window,
-    active_select, compact_select, div, filter_button, h_flex, quiet_checkbox, rems, search_input,
+    CheckboxState, Context, Disableable, IconName, IntoElement, QuietSwitch, Window, active_select,
+    compact_select, div, filter_button, h_flex, quiet_checkbox, rems, search_input,
     segmented_control, segmented_tab, v_flex,
 };
 
@@ -13,7 +13,7 @@ use crate::i18n::tr;
 use super::ComponentPreview;
 
 impl ComponentPreview {
-    pub(super) fn render_fields(&self, cx: &App) -> impl IntoElement + use<> {
+    pub(super) fn render_fields(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
         v_flex()
             .w_full()
             .max_w(rems(36.))
@@ -31,41 +31,53 @@ impl ComponentPreview {
                     .w_64()
                     .max_w_full(),
             )
+            .child(self.render_selects_and_filters(cx))
+    }
+
+    fn render_selects_and_filters(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let sort_icon = if self.descending_sort {
+            IconName::ArrowDown
+        } else {
+            IconName::ArrowUp
+        };
+        let sort_label = if self.descending_sort {
+            tr(cx, "component-preview.sort")
+        } else {
+            tr(cx, "component-preview.ascending")
+        };
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap_3()
             .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .gap_3()
-                    .child(
-                        div().w(rems(11.)).h_8().max_w_full().child(
-                            compact_select(&self.select, false, cx)
-                                .id("preview-select")
-                                .accessibility_label(tr(cx, "component-preview.select"))
-                                .title_prefix(tr(cx, "component-preview.loader")),
-                        ),
-                    )
-                    .child(
-                        div().w_40().h_8().max_w_full().child(
-                            active_select(&self.active_select, false, cx)
-                                .id("preview-select-active")
-                                .accessibility_label(tr(cx, "component-preview.active-select")),
-                        ),
-                    )
-                    .child(
-                        div().w_40().h_8().max_w_full().child(
-                            compact_select(&self.disabled_select, true, cx)
-                                .id("preview-select-disabled")
-                                .accessibility_label(tr(cx, "component-preview.disabled-select")),
-                        ),
-                    )
-                    .child(
-                        filter_button("preview-sort", IconName::ArrowDown, cx)
-                            .label(tr(cx, "component-preview.sort")),
-                    )
-                    .child(
-                        filter_button("preview-filter", IconName::Settings2, cx)
-                            .label(tr(cx, "component-preview.filter")),
-                    ),
+                div().w(rems(11.)).h_8().max_w_full().child(
+                    compact_select(&self.select, false, cx)
+                        .id("preview-select")
+                        .accessibility_label(tr(cx, "component-preview.select"))
+                        .title_prefix(tr(cx, "component-preview.loader")),
+                ),
+            )
+            .child(
+                div().w_40().h_8().max_w_full().child(
+                    active_select(&self.active_select, false, cx)
+                        .id("preview-select-active")
+                        .accessibility_label(tr(cx, "component-preview.active-select")),
+                ),
+            )
+            .child(
+                div().w_40().h_8().max_w_full().child(
+                    compact_select(&self.disabled_select, true, cx)
+                        .id("preview-select-disabled")
+                        .accessibility_label(tr(cx, "component-preview.disabled-select")),
+                ),
+            )
+            .child(self.render_sort_dropdown("preview-sort", sort_icon, sort_label, false, cx))
+            .child(
+                self.render_filter_dropdown(
+                    filter_button("preview-filter", IconName::Settings2, cx)
+                        .label(tr(cx, "component-preview.filter")),
+                    cx,
+                ),
             )
     }
 

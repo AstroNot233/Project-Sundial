@@ -13,10 +13,12 @@ pub(super) type ClickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct QuietMenuItem {
     pub(super) id: Option<ElementId>,
     pub(super) label: SharedString,
+    pub(super) subtitle: Option<SharedString>,
     pub(super) icon: Option<Icon>,
     pub(super) checked: Option<bool>,
     pub(super) danger: bool,
     pub(super) disabled: bool,
+    pub(super) pinned: bool,
     pub(super) on_click: Option<ClickHandler>,
 }
 
@@ -26,10 +28,12 @@ impl QuietMenuItem {
         Self {
             id: None,
             label: label.into(),
+            subtitle: None,
             icon: None,
             checked: None,
             danger: false,
             disabled: false,
+            pinned: false,
             on_click: None,
         }
     }
@@ -37,6 +41,18 @@ impl QuietMenuItem {
     /// Assigns an explicit element ID for testing or state correlation.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    /// Secondary line below the title for rich picker rows (`48px` height).
+    pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    /// Keeps this item visible at the bottom of a searchable menu regardless of filter text.
+    pub fn pinned(mut self, pinned: bool) -> Self {
+        self.pinned = pinned;
         self
     }
 
@@ -72,6 +88,18 @@ impl QuietMenuItem {
 
     pub(super) fn is_interactive(&self) -> bool {
         !self.disabled
+    }
+
+    pub(super) fn matches_query(&self, query: &str) -> bool {
+        if self.pinned || query.is_empty() {
+            return true;
+        }
+        let query = query.to_lowercase();
+        self.label.to_lowercase().contains(&query)
+            || self
+                .subtitle
+                .as_ref()
+                .is_some_and(|subtitle| subtitle.to_lowercase().contains(&query))
     }
 }
 

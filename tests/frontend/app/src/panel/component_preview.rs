@@ -3,11 +3,14 @@
 
 use axlauncher_ui::{
     Anchor, AppContext, Button, ConfirmationKind, Context, ElementId, IconName, IntoElement, Label,
-    ParentElement, QuietMenuItem, Render, Role, Window, WindowExt, WindowOptions,
-    accessibility_snapshots, div, kit, open_quiet_confirmation, open_quiet_dialog, point, px,
-    quiet_dropdown, quiet_popover,
+    ParentElement, QuietMenu, QuietMenuItem, Render, Role, Styled, Window, WindowExt,
+    WindowOptions, accessibility_snapshots, div, kit, open_quiet_confirmation, open_quiet_dialog,
+    point, px, quiet_dropdown, quiet_popover,
 };
-use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    Bounds, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
+    WindowBounds, size,
+};
 
 use super::{ComponentPreview, tr};
 
@@ -326,4 +329,70 @@ fn selected_item_label(window: &mut VisualTestContext) -> Option<String> {
             })
             .and_then(|snapshot| snapshot.label().map(str::to_owned))
     })
+}
+
+struct BottomTriggerFixture;
+
+impl Render for BottomTriggerFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let menu = quiet_dropdown(
+            Button::new("bottom-trigger").label("Switch Instance"),
+            Anchor::TopLeft,
+            false,
+            build_bottom_menu,
+        );
+        div()
+            .size_full()
+            .relative()
+            .child(div().absolute().top(px(340.)).left(px(40.)).child(menu))
+    }
+}
+
+fn build_bottom_menu(
+    menu: QuietMenu,
+    window: &mut Window,
+    cx: &mut Context<'_, QuietMenu>,
+) -> QuietMenu {
+    ["Alpha", "Beta", "Gamma", "Delta"]
+        .into_iter()
+        .fold(menu.searchable("Search", window, cx), |menu, label| {
+            menu.item(QuietMenuItem::new(label).on_click(|_, _| {}))
+        })
+}
+
+#[test]
+fn dropdown_flips_above_trigger_without_covering_it_near_window_bottom() -> gpui::Result<()> {
+    let app = TestAppContext::single();
+    let (handle, _) = app.update(|cx| {
+        kit::init(cx);
+        let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(600.), px(400.)), cx));
+        kit::open_window(
+            WindowOptions {
+                window_bounds: Some(bounds),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| cx.new(|_| BottomTriggerFixture),
+        )
+    })?;
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.run_until_parked();
+    focus_trigger(&mut window);
+    press_key(&mut window, "enter");
+
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = accessibility_snapshots(window);
+        let bounds = |role| {
+            snapshots
+                .iter()
+                .find(|s| s.role() == Some(role) && s.visible())
+                .unwrap()
+                .bounds()
+        };
+        let (trigger, menu) = (bounds(Role::Button), bounds(Role::Menu));
+        assert!(menu.bottom() <= trigger.top() && menu.top() >= px(0.));
+    });
+    app.quit();
+    Ok(())
 }

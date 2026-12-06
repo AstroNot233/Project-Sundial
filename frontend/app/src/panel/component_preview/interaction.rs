@@ -3,20 +3,12 @@
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    Anchor, App, Checkbox, ConfirmationKind, Context, IconName, IntoElement, Label,
-    NotificationType, Placement, ProgressState, QuietMenuItem, WeakEntity, Window, WindowExt,
-    filter_button, h_flex, open_quiet_confirmation, open_quiet_dialog, quiet_dropdown,
-    quiet_popover, quiet_progress, quiet_toast, secondary_button, square_icon_button, v_flex,
+    App, ConfirmationKind, Context, IconName, IntoElement, Label, NotificationType, Placement,
+    ProgressState, Window, WindowExt, filter_button, h_flex, open_quiet_confirmation,
+    open_quiet_dialog, quiet_progress, quiet_toast, secondary_button, square_icon_button, v_flex,
 };
 
-use super::{ComponentPreview, preview_group, tr};
-
-const SORT_FIELDS: [&str; 4] = [
-    "component-preview.last-played",
-    "component-preview.name",
-    "component-preview.created-at",
-    "component-preview.play-time",
-];
+use super::{ComponentPreview, menus, preview_group, tr};
 
 impl ComponentPreview {
     pub(super) fn render_interactions(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
@@ -28,23 +20,35 @@ impl ComponentPreview {
                     h_flex()
                         .gap_2()
                         .flex_wrap()
-                        .child(quiet_popover(
-                            "preview-popover",
-                            filter_button("preview-popover-trigger", IconName::ChevronDown, cx)
-                                .label(filter),
+                        .child(
+                            self.render_filter_dropdown(
+                                filter_button("preview-popover-trigger", IconName::ChevronDown, cx)
+                                    .label(filter),
+                                cx,
+                            ),
+                        )
+                        .child(self.render_sort_dropdown(
+                            "preview-menu",
+                            IconName::ChevronDown,
+                            tr(cx, "discover.sort.label"),
                             false,
                             cx,
-                            Checkbox::new("preview-popup-snapshots")
-                                .label(tr(cx, "component-preview.show-snapshots"))
-                                .checked(self.show_snapshots)
-                                .on_click(cx.listener(|view, checked, _, cx| {
-                                    view.show_snapshots = *checked;
-                                    cx.notify();
-                                })),
                         ))
-                        .child(self.render_menu(false, cx))
-                        .child(render_context_menu(cx))
-                        .child(self.render_menu(true, cx))
+                        .child(menus::render_context_menu(cx))
+                        .child(
+                            self.render_instance_picker(
+                                filter_button("preview-instance-picker", IconName::ChevronDown, cx)
+                                    .label(tr(cx, "component-preview.glass")),
+                                cx,
+                            ),
+                        )
+                        .child(self.render_sort_dropdown(
+                            "preview-menu-disabled",
+                            IconName::ChevronDown,
+                            tr(cx, "component-preview.disabled"),
+                            true,
+                            cx,
+                        ))
                         .child(
                             square_icon_button(
                                 "preview-tooltip",
@@ -60,132 +64,6 @@ impl ComponentPreview {
                 .child(render_progress(cx)),
         )
     }
-
-    fn render_menu(&self, disabled: bool, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        let label = if disabled {
-            "component-preview.disabled"
-        } else {
-            "discover.sort.label"
-        };
-        let id = if disabled {
-            "preview-menu-disabled"
-        } else {
-            "preview-menu"
-        };
-        let selected_field = self.sort_field;
-        let sorted = self.descending_sort;
-        let view = cx.weak_entity();
-        quiet_dropdown(
-            filter_button(id, IconName::ChevronDown, cx).label(tr(cx, label)),
-            Anchor::TopLeft,
-            disabled,
-            move |menu, _, cx| build_preview_sort_menu(menu, selected_field, sorted, &view, cx),
-        )
-    }
-
-    fn select_sort_field(&mut self, field: usize, cx: &mut Context<'_, Self>) {
-        self.sort_field = field;
-        cx.notify();
-    }
-
-    fn select_preview_sort(&mut self, descending: bool, cx: &mut Context<'_, Self>) {
-        self.descending_sort = descending;
-        cx.notify();
-    }
-}
-
-fn build_preview_sort_menu(
-    mut menu: axlauncher_ui::QuietMenu,
-    selected_field: usize,
-    sorted: bool,
-    view: &WeakEntity<ComponentPreview>,
-    cx: &App,
-) -> axlauncher_ui::QuietMenu {
-    menu = menu.section(tr(cx, "discover.sort.label"));
-    for (index, key) in SORT_FIELDS.into_iter().enumerate() {
-        menu = menu.item(preview_field_item(
-            tr(cx, key),
-            selected_field == index,
-            index,
-            view.clone(),
-        ));
-    }
-    menu.separator()
-        .section(tr(cx, "component-preview.order"))
-        .item(preview_order_item(
-            tr(cx, "component-preview.sort"),
-            IconName::SortDescending,
-            sorted,
-            true,
-            view.clone(),
-        ))
-        .item(preview_order_item(
-            tr(cx, "component-preview.ascending"),
-            IconName::SortAscending,
-            sorted,
-            false,
-            view.clone(),
-        ))
-        .item(QuietMenuItem::new(tr(cx, "component-preview.disabled")).disabled(true))
-}
-
-fn preview_field_item(
-    label: &'static str,
-    checked: bool,
-    index: usize,
-    view: WeakEntity<ComponentPreview>,
-) -> QuietMenuItem {
-    QuietMenuItem::new(label)
-        .checked(checked)
-        .on_click(move |_, cx| {
-            if let Some(view) = view.upgrade() {
-                view.update(cx, |view, cx| view.select_sort_field(index, cx));
-            }
-        })
-}
-
-fn preview_order_item(
-    label: &'static str,
-    icon: IconName,
-    sorted: bool,
-    descending: bool,
-    view: WeakEntity<ComponentPreview>,
-) -> QuietMenuItem {
-    QuietMenuItem::new(label)
-        .icon(icon)
-        .checked(sorted == descending)
-        .on_click(move |_, cx| {
-            if let Some(view) = view.upgrade() {
-                view.update(cx, |view, cx| view.select_preview_sort(descending, cx));
-            }
-        })
-}
-
-fn render_context_menu(cx: &App) -> impl IntoElement + use<> {
-    quiet_dropdown(
-        filter_button("preview-context-menu", IconName::Ellipsis, cx)
-            .label(tr(cx, "component-preview.context-menu")),
-        Anchor::TopLeft,
-        false,
-        |menu, _, cx| {
-            menu.item(QuietMenuItem::new(tr(cx, "instances.launch")).icon(IconName::Play))
-                .item(QuietMenuItem::new(tr(cx, "content-index.reveal")).icon(IconName::Folder))
-                .item(
-                    QuietMenuItem::new(tr(cx, "component-preview.edit-instance"))
-                        .icon(IconName::Settings2),
-                )
-                .item(
-                    QuietMenuItem::new(tr(cx, "component-preview.copy-instance"))
-                        .icon(IconName::Copy),
-                )
-                .separator()
-                .item(
-                    QuietMenuItem::new(tr(cx, "component-preview.delete-instance"))
-                        .icon(IconName::Delete)
-                        .danger(true),
-                )
-        },
-    )
 }
 
 fn render_feedback_triggers(cx: &App) -> impl IntoElement + use<> {

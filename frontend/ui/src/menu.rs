@@ -3,28 +3,32 @@
 
 //! Quiet dropdown menus implementing Ardot's dark and light menu specifications.
 
+mod anchored;
 mod dropdown;
+mod filter;
+mod filter_view;
 mod item;
 mod render;
 
-use gpui_kit::{
-    base::{
-        TestSupportExt,
-        actions::{Cancel, Confirm, SelectDown, SelectUp},
-    },
-    prelude::FluentBuilder,
+use gpui_kit::base::{
+    TestSupportExt,
+    actions::{Cancel, Confirm, SelectDown, SelectUp},
 };
+use gpui_kit::prelude::FluentBuilder;
 
 use crate::{
-    App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, Modifiers, Palette, ParentElement, Pixels, Render, Role,
-    ScrollHandle, ScrollableElement, SharedString, StatefulInteractiveElement, Styled, Window,
-    rems, rgb, tokens, v_flex,
+    App, AppContext, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
+    InputEvent, InputState, InteractiveElement, IntoElement, KeyDownEvent, Modifiers, Palette,
+    ParentElement, Pixels, Render, Role, ScrollHandle, ScrollableElement, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Window, rems, rgb, tokens, v_flex,
 };
 
+pub(crate) use anchored::anchored_element_popup;
 pub use dropdown::quiet_dropdown;
+pub use filter::{QuietFilterItem, QuietFilterMenu, quiet_filter_dropdown};
 use item::MenuEntry;
 pub use item::QuietMenuItem;
+pub(crate) use render::menu_search_box;
 
 const SCROLL_TO_CHECKED_FRAMES: u8 = 4;
 
@@ -39,6 +43,8 @@ pub struct QuietMenu {
     scrollable: bool,
     scroll_handle: ScrollHandle,
     scroll_to_checked_frames: u8,
+    search_input: Option<Entity<InputState>>,
+    _search_subscription: Option<Subscription>,
 }
 
 impl QuietMenu {
@@ -53,6 +59,8 @@ impl QuietMenu {
             scrollable: false,
             scroll_handle: ScrollHandle::default(),
             scroll_to_checked_frames: SCROLL_TO_CHECKED_FRAMES,
+            search_input: None,
+            _search_subscription: None,
         }
     }
 
@@ -101,14 +109,63 @@ impl QuietMenu {
         self
     }
 
-    fn interactive_indices(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
-        self.entries
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| match entry {
-                MenuEntry::Item(item) if item.is_interactive() => Some(index),
-                _ => None,
-            })
+    /// Prepends a recessed search field that filters non-pinned menu entries.
+    pub fn searchable(
+        mut self,
+        placeholder: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let placeholder = placeholder.into();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let sub = cx.subscribe_in(&input, window, Self::on_search_change);
+        self.search_input = Some(input);
+        self._search_subscription = Some(sub);
+        self
+    }
+
+    fn on_search_change(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        _: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if matches!(event, InputEvent::Change) {
+            self.sync_highlight_after_search(cx);
+            cx.notify();
+        }
+    }
+
+    fn search_query(&self, cx: &App) -> SharedString {
+        self.search_input
+            .as_ref()
+            .map_or_else(SharedString::default, |input| input.read(cx).value())
+    }
+
+    fn visible_indices(&self, cx: &App) -> Vec<usize> {
+        let query = self.search_query(cx);
+        render::visible_entry_indices(&self.entries, &query)
+    }
+
+    fn sync_highlight_after_search(&mut self, cx: &mut Context<'_, Self>) {
+        let visible = self.visible_indices(cx);
+        if !self
+            .highlighted_index
+            .is_some_and(|hi| visible.contains(&hi))
+        {
+            let next = self.interactive_indices(&visible).next();
+            self.highlighted_index = next;
+        }
+    }
+
+    fn interactive_indices<'a>(
+        &'a self,
+        visible: &'a [usize],
+    ) -> impl DoubleEndedIterator<Item = usize> + 'a {
+        visible.iter().copied().filter(
+            |index| matches!(&self.entries[*index], MenuEntry::Item(item) if item.is_interactive()),
+        )
     }
 
     fn highlight(&mut self, index: usize, cx: &mut Context<'_, Self>) {
@@ -123,19 +180,20 @@ impl QuietMenu {
     }
 
     fn move_highlight(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
+        let visible = self.visible_indices(cx);
         let next = if forward {
             match self.highlighted_index {
                 Some(current) => self
-                    .interactive_indices()
+                    .interactive_indices(&visible)
                     .find(|index| *index > current)
-                    .or_else(|| self.interactive_indices().next()),
-                None => self.interactive_indices().next(),
+                    .or_else(|| self.interactive_indices(&visible).next()),
+                None => self.interactive_indices(&visible).next(),
             }
         } else {
             let current = self.highlighted_index.unwrap_or(0);
-            self.interactive_indices()
+            self.interactive_indices(&visible)
                 .rfind(|index| *index < current)
-                .or_else(|| self.interactive_indices().next_back())
+                .or_else(|| self.interactive_indices(&visible).next_back())
         };
         if let Some(index) = next {
             self.highlight(index, cx);
@@ -210,7 +268,7 @@ impl QuietMenu {
             return;
         }
         match event.keystroke.key.as_str() {
-            "space" => {
+            "space" if !self.is_search_focused(window, cx) => {
                 cx.stop_propagation();
                 self.activate_highlighted(window, cx);
             }
@@ -232,49 +290,37 @@ impl QuietMenu {
         }
     }
 
+    fn is_search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.search_input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     fn highlight_edge(&mut self, first: bool, cx: &mut Context<'_, Self>) {
+        let visible = self.visible_indices(cx);
         let target = if first {
-            self.interactive_indices().next()
+            self.interactive_indices(&visible).next()
         } else {
-            self.interactive_indices().next_back()
+            self.interactive_indices(&visible).next_back()
         };
         if let Some(index) = target {
             self.highlight(index, cx);
         }
     }
-
-    fn on_mouse_down_out(
-        &mut self,
-        _: &gpui_kit::MouseDownEvent,
-        _: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.dismiss_menu(cx);
-    }
-
-    fn scroll_to_checked_item(&mut self, cx: &mut Context<'_, Self>) {
-        if !self.scrollable || self.scroll_to_checked_frames == 0 {
-            return;
-        }
-        let checked_index = self.entries.iter().position(|entry| match entry {
-            MenuEntry::Item(item) => item.checked == Some(true),
-            _ => false,
+    fn menu_bounds(&self, window: &Window) -> (Pixels, Pixels, Pixels) {
+        let half = window.window_bounds().get_bounds().size.height * 0.5;
+        let max_height = self
+            .max_height
+            .unwrap_or_else(|| half.min(rems(28.125).to_pixels(window.rem_size())));
+        let min_width = self.min_width.unwrap_or(if self.search_input.is_some() {
+            tokens::MENU_PICKER_WIDTH
+        } else {
+            tokens::MENU_WIDTH
         });
-        let Some(index) = checked_index.filter(|index| *index > 0) else {
-            self.scroll_to_checked_frames = 0;
-            return;
-        };
-        let first = self.scroll_handle.bounds_for_item(0);
-        let checked = self.scroll_handle.bounds_for_item(index);
-        if let (Some(first), Some(checked)) = (first, checked) {
-            self.scroll_to_checked_frames = 0;
-            let mut offset = self.scroll_handle.offset();
-            offset.y = first.top() - checked.top();
-            self.scroll_handle.set_offset(offset);
-            return;
-        }
-        self.scroll_to_checked_frames -= 1;
-        cx.notify();
+        let max_width = self
+            .max_width
+            .unwrap_or_else(|| rems(31.25).to_pixels(window.rem_size()));
+        (min_width, max_width, max_height)
     }
 }
 
@@ -282,24 +328,26 @@ impl FluentBuilder for QuietMenu {}
 impl EventEmitter<DismissEvent> for QuietMenu {}
 
 impl Focusable for QuietMenu {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.search_input
+            .as_ref()
+            .map_or_else(|| self.focus_handle.clone(), |input| input.focus_handle(cx))
     }
 }
 
 impl Render for QuietMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        self.scroll_to_checked_item(cx);
+        if self.scrollable {
+            render::scroll_to_checked(
+                &self.entries,
+                &self.scroll_handle,
+                &mut self.scroll_to_checked_frames,
+                cx,
+            );
+        }
         let colors = Palette::current(cx).colors();
-        let entry_count = self.entries.len();
-        let max_height = self.max_height.unwrap_or_else(|| {
-            let half = window.window_bounds().get_bounds().size.height * 0.5;
-            half.min(rems(28.125).to_pixels(window.rem_size()))
-        });
-        let min_width = self.min_width.unwrap_or(tokens::MENU_WIDTH);
-        let max_width = self
-            .max_width
-            .unwrap_or_else(|| rems(31.25).to_pixels(window.rem_size()));
+        let visible = self.visible_indices(cx);
+        let (min_width, max_width, max_height) = self.menu_bounds(window);
 
         v_flex()
             .id("quiet-menu")
@@ -317,7 +365,7 @@ impl Render for QuietMenu {
             .on_action(cx.listener(Self::on_confirm))
             .on_action(cx.listener(Self::on_cancel))
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
+            .on_mouse_down_out(cx.listener(|menu, _, _, cx| menu.dismiss_menu(cx)))
             .child(
                 v_flex()
                     .id("items")
@@ -325,20 +373,18 @@ impl Render for QuietMenu {
                     .gap_0()
                     .min_w(min_width)
                     .max_w(max_width)
+                    .when_some(self.search_input.as_ref(), |list, input| {
+                        list.child(render::menu_search_box("quiet-menu-search", input, cx))
+                    })
                     .when(self.scrollable, |list| {
                         list.max_h(max_height)
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
                     })
                     .children(
-                        self.entries
-                            .iter()
-                            .enumerate()
-                            .filter(|(index, entry)| {
-                                !(*index + 1 == entry_count
-                                    && matches!(entry, MenuEntry::Separator))
-                            })
-                            .map(|(index, entry)| render::render_entry(self, index, entry, cx)),
+                        visible.into_iter().map(|index| {
+                            render::render_entry(self, index, &self.entries[index], cx)
+                        }),
                     ),
             )
             .when(self.scrollable, |menu| {

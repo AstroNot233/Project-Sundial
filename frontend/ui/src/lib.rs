@@ -18,6 +18,7 @@ mod indicators;
 mod menu;
 mod overlays;
 mod palette;
+mod select;
 mod toggle;
 mod tokens;
 
@@ -33,11 +34,15 @@ pub use controls::{
 };
 pub use feedback::{ProgressState, quiet_progress, quiet_toast};
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_tile, tag};
-pub use menu::{QuietMenu, QuietMenuItem, quiet_dropdown};
+pub use menu::{
+    QuietFilterItem, QuietFilterMenu, QuietMenu, QuietMenuItem, quiet_dropdown,
+    quiet_filter_dropdown,
+};
 pub use overlays::{
     ConfirmationKind, open_quiet_confirmation, open_quiet_dialog, quiet_popover, quiet_tooltip,
 };
 pub use palette::Palette;
+pub use select::{Select, SelectEvent, SelectState};
 pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox};
 
 #[cfg(feature = "test-support")]
@@ -60,7 +65,7 @@ pub use gpui_kit::component::{
     radio::RadioGroup,
     resizable::{HandleEdge, resize_handle},
     scroll::{ScrollableElement, ScrollableMask, Scrollbar, ScrollbarMode},
-    select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
+    select::{SearchableVec, SelectDelegate, SelectItem},
     separator::Separator,
     set_locale as set_component_locale,
     sidebar::{Sidebar, SidebarMenu},

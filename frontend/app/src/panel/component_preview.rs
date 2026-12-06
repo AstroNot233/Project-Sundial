@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod interaction;
+mod menus;
 mod selection;
 
 #[cfg(test)]
@@ -40,7 +41,8 @@ pub(super) struct ComponentPreview {
     added: bool,
     primary_added: bool,
     switch_on: bool,
-    show_snapshots: bool,
+    filter_categories: [bool; 5],
+    selected_instance: usize,
     sort_field: usize,
     descending_sort: bool,
 }
@@ -72,7 +74,8 @@ impl ComponentPreview {
             added: false,
             primary_added: false,
             switch_on: true,
-            show_snapshots: false,
+            filter_categories: [true, false, true, false, false],
+            selected_instance: 0,
             sort_field: 0,
             descending_sort: true,
         }
@@ -123,7 +126,7 @@ impl ComponentPreview {
             .child(self.render_launch_buttons(cx))
     }
 
-    fn render_standard_buttons(&self, cx: &App) -> impl IntoElement + use<> {
+    fn render_standard_buttons(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
         h_flex()
             .flex_wrap()
             .items_center()
@@ -152,9 +155,12 @@ impl ComponentPreview {
                     .label(tr(cx, "component-preview.outlined")),
             )
             .child(
-                glass_button("preview-glass", cx)
-                    .icon(IconName::ChevronsUpDown)
-                    .label(tr(cx, "component-preview.glass")),
+                self.render_instance_picker(
+                    glass_button("preview-glass", cx)
+                        .icon(IconName::ChevronsUpDown)
+                        .label(tr(cx, "component-preview.glass")),
+                    cx,
+                ),
             )
     }
 
