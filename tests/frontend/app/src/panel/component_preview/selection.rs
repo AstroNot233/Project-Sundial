@@ -104,3 +104,36 @@ fn verify_keyboard(folder: bool) -> gpui::Result<()> {
     app.quit();
     Ok(())
 }
+
+struct LabeledButton;
+
+impl Render for LabeledButton {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        div().child(
+            axlauncher_ui::primary_button("save", false, cx)
+                .icon(IconName::Check)
+                .label("Save"),
+        )
+    }
+}
+
+#[test]
+fn a_redrawn_labeled_button_keeps_its_accessible_name() -> gpui::Result<()> {
+    let app = TestAppContext::single();
+    let (handle, _) = app.update(|cx| {
+        Palette::Dark.install(cx);
+        kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|_| LabeledButton)
+        })
+    })?;
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let named = accessibility_snapshots(window)
+            .into_iter()
+            .any(|node| node.role() == Some(Role::Button) && node.label() == Some("Save"));
+        assert!(named, "the button announces its label");
+    });
+    app.quit();
+    Ok(())
+}

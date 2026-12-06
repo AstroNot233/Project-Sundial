@@ -16,6 +16,10 @@ use crate::{
     SharedString, Sizable, Size, Styled, px, rgb, rgba, tokens,
 };
 
+const LAUNCH_ICON: Pixels = px(14.);
+const LAUNCH_SMALL_ICON: Pixels = px(13.);
+const LAUNCH_SMALL_GAP: Pixels = px(5.);
+
 /// Builds the filled action button for the primary action in a decision area.
 pub fn primary_button(id: impl Into<ElementId>, disabled: bool, cx: &App) -> Button {
     let colors = Palette::current(cx).colors();
@@ -70,6 +74,12 @@ pub fn launch_button(
                 .rounded(tokens::SMALL_BUTTON_RADIUS)
                 .ps(tokens::SELECT_START, cx)
                 .pe(tokens::BUTTON_START, cx)
+                .content_gap(LAUNCH_SMALL_GAP)
+        })
+        .icon_size(if compact {
+            LAUNCH_SMALL_ICON
+        } else {
+            LAUNCH_ICON
         })
         .icon(IconName::Play)
 }

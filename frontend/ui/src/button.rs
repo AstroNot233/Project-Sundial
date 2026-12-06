@@ -12,7 +12,8 @@ use gpui_kit::component::{
 
 use crate::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, Interactivity,
-    IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled, Window,
+    IntoElement, ParentElement, Pixels, RenderOnce, SharedString, StyleRefinement, Styled, Window,
+    div, h_flex, px,
     tooltip::{HoverTooltipSpec, extract_layout_participation, hover_tooltip_host},
 };
 
@@ -25,6 +26,20 @@ pub struct Button {
     tooltip_placement: Option<Placement>,
     tooltip_show_delay: Option<Duration>,
     hover_tooltip_enabled: bool,
+    content: Content,
+}
+
+/// The labeled content this wrapper draws instead of Kit's own row, whose
+/// gap, text size and icon size are fixed per Kit size.
+#[derive(Default)]
+struct Content {
+    label: Option<SharedString>,
+    icon: Option<Icon>,
+    size: Size,
+    loading: bool,
+    named: bool,
+    icon_size: Option<Pixels>,
+    gap: Option<Pixels>,
 }
 
 impl From<Button> for AnyElement {
@@ -44,6 +59,7 @@ impl Button {
             tooltip_placement: None,
             tooltip_show_delay: None,
             hover_tooltip_enabled: true,
+            content: Content::default(),
         }
     }
 
@@ -67,7 +83,7 @@ impl Button {
 
     /// Visible text inside the button; omitting it keeps icon-only mode.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.inner = self.inner.label(label);
+        self.content.label = Some(label.into());
         self
     }
 
@@ -79,13 +95,26 @@ impl Button {
 
     /// Screen reader name announced when the visible content is not descriptive.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.content.named = true;
         self.inner = self.inner.accessibility_label(label);
         self
     }
 
     /// Leading icon shown inside the button.
     pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
-        self.inner = self.inner.icon(icon.into());
+        self.content.icon = Some(icon.into());
+        self
+    }
+
+    /// Overrides the leading icon's size beside a label.
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.content.icon_size = Some(size);
+        self
+    }
+
+    /// Overrides the space between the leading icon and the label.
+    pub fn content_gap(mut self, gap: Pixels) -> Self {
+        self.content.gap = Some(gap);
         self
     }
 
@@ -115,6 +144,7 @@ impl Button {
 
     /// Busy state flag that shows the loading indicator and blocks pointer input.
     pub fn loading(mut self, loading: bool) -> Self {
+        self.content.loading = loading;
         self.inner = self.inner.loading(loading);
         self
     }
@@ -217,6 +247,8 @@ impl Selectable for Button {
 
 impl Sizable for Button {
     fn with_size(mut self, size: impl Into<Size>) -> Self {
+        let size = size.into();
+        self.content.size = size;
         self.inner = self.inner.with_size(size);
         self
     }
@@ -252,8 +284,78 @@ impl InteractiveElement for Button {
     }
 }
 
+impl Content {
+    /// Hands the content to Kit, or draws a labeled row with the design's metrics.
+    fn apply(self, inner: KitButton) -> KitButton {
+        let Some(label) = self.label else {
+            return match self.icon {
+                Some(icon) => inner.icon(icon),
+                None => inner,
+            };
+        };
+        if self.loading {
+            let inner = inner.label(label);
+            return match self.icon {
+                Some(icon) => inner.icon(icon),
+                None => inner,
+            };
+        }
+        let metrics = Metrics::for_size(self.size);
+        let inner = if self.named {
+            inner
+        } else {
+            inner.accessibility_label(label.clone())
+        };
+        inner.child(
+            h_flex()
+                .min_w_0()
+                .items_center()
+                .gap(self.gap.unwrap_or(metrics.gap))
+                .children(
+                    self.icon
+                        .map(|icon| icon.size(self.icon_size.unwrap_or(metrics.icon))),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(metrics.text)
+                        .line_height(metrics.line)
+                        .child(label),
+                ),
+        )
+    }
+}
+
+/// Ardot's label metrics for each button size.
+struct Metrics {
+    text: Pixels,
+    line: Pixels,
+    icon: Pixels,
+    gap: Pixels,
+}
+
+impl Metrics {
+    fn for_size(size: Size) -> Self {
+        let (text, line, icon, gap) = match size {
+            Size::XSmall => (12., 16., 12., 4.),
+            Size::Small | Size::Size(_) => (13., 18., 14., 6.),
+            Size::Medium => (14., 20., 16., 6.),
+            Size::Large => (18., 24., 20., 10.),
+        };
+        Self {
+            text: px(text),
+            line: px(line),
+            icon: px(icon),
+            gap: px(gap),
+        }
+    }
+}
+
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let content = std::mem::take(&mut self.content);
+        self.inner = content.apply(self.inner);
         if !self.hover_tooltip_enabled {
             return self.inner.into_any_element();
         }
@@ -275,3 +377,7 @@ impl RenderOnce for Button {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/frontend/ui/src/button.rs"]
+mod tests;
