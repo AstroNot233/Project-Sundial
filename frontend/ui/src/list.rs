@@ -4,6 +4,7 @@
 //! Rows of Ardot's `ListRow` set. A row owns its tier fill, selection and
 //! column geometry; the caller fills the columns and owns every interaction.
 
+mod column;
 mod header;
 
 use gpui_kit::{component::button::ButtonCustomVariant, prelude::FluentBuilder};
@@ -15,6 +16,7 @@ use crate::{
     v_flex,
 };
 
+pub use column::ListColumn;
 pub use header::{
     ListSort, list_group_header, list_group_toggle, list_header, list_header_cell,
     list_section_label,
@@ -38,43 +40,6 @@ impl ListRowKind {
             Self::Instance => Some(list::INSTANCE_HEIGHT),
             Self::Content => Some(list::CONTENT_HEIGHT),
             Self::Resource => None,
-        }
-    }
-}
-
-/// A column shared by a row kind and its column header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ListColumn {
-    /// The leading selection checkbox.
-    Select,
-    /// The icon well.
-    Art,
-    /// The title and metadata column that takes the remaining width.
-    Primary,
-    /// The installed version and file name.
-    Version,
-    /// The mod loader label.
-    Loader,
-    /// The Minecraft version in a monospaced face.
-    GameVersion,
-    /// The trailing actions.
-    Actions,
-}
-
-impl ListColumn {
-    fn sized(self, kind: ListRowKind, cell: Div) -> Div {
-        match self {
-            Self::Select => cell.w(tokens::SWITCH_THUMB).flex_shrink_0(),
-            Self::Art => cell.w(art_size(kind)).flex_shrink_0(),
-            Self::Primary => cell.flex_1().min_w_0(),
-            Self::Version => cell.w(list::VERSION_COLUMN).flex_shrink_1().min_w_0(),
-            Self::Loader => cell.w(list::LOADER_COLUMN).flex_shrink_1().min_w_0(),
-            Self::GameVersion => cell.w(list::GAME_VERSION_COLUMN).flex_shrink_1().min_w_0(),
-            Self::Actions => match kind {
-                ListRowKind::Instance => cell.w(list::INSTANCE_ACTIONS).flex_shrink_0(),
-                ListRowKind::Content => cell.w(list::CONTENT_ACTIONS).flex_shrink_0(),
-                ListRowKind::Resource => cell.flex_shrink_0(),
-            },
         }
     }
 }
@@ -104,7 +69,6 @@ pub fn list_row(
             .pr(list::CONTENT_END)
             .gap(list::CONTENT_GAP),
         ListRowKind::Resource => row
-            .items_start()
             .min_h(list::RESOURCE_MIN_HEIGHT)
             .px(list::CONTENT_START)
             .py(list::RESOURCE_INSET_Y)
@@ -144,7 +108,7 @@ pub fn list_art(kind: ListRowKind, cx: &App) -> Div {
         .overflow_hidden()
         .rounded(radius)
         .bg(rgb(colors.menu_picker_well))
-        .shadow(colors.menu_picker_well_elevation())
+        .shadow(colors.list_well_elevation())
 }
 
 fn art_size(kind: ListRowKind) -> crate::Pixels {
@@ -176,7 +140,11 @@ pub fn list_title(kind: ListRowKind, text: impl Into<SharedString>, dimmed: bool
     } else {
         cx.theme().foreground
     };
-    h_flex().min_w_0().gap(list::TITLE_GAP).child(
+    let gap = match kind {
+        ListRowKind::Resource => list::RESOURCE_TAG_GAP,
+        ListRowKind::Instance | ListRowKind::Content => list::TITLE_GAP,
+    };
+    h_flex().min_w_0().gap(gap).child(
         div()
             .min_w_0()
             .truncate()
@@ -348,7 +316,7 @@ pub fn list_actions(kind: ListRowKind) -> Div {
         ListRowKind::Instance => list::INSTANCE_ACTION_GAP,
         ListRowKind::Content | ListRowKind::Resource => list::ACTION_GAP,
     };
-    ListColumn::Actions.sized(kind, h_flex().justify_end().gap(gap))
+    ListColumn::Actions.sized(kind, h_flex().gap(gap))
 }
 
 /// Builds a quiet icon action for a row; `label` names it for tooltips and assistive technology.
@@ -366,7 +334,7 @@ pub fn list_icon_button(
         ListRowKind::Content | ListRowKind::Resource => (list::ACTION_SIZE, list::ACTION_ICON),
     };
     let style = ButtonCustomVariant::new(cx)
-        .foreground(cx.theme().muted_foreground)
+        .foreground(rgb(colors.icon_button_foreground).into())
         .hover(hover)
         .active(hover);
     let label = label.into();
@@ -380,11 +348,18 @@ pub fn list_icon_button(
         .tooltip(label)
 }
 
-/// Colors an icon with the update-available accent used in content rows.
-pub fn list_update_icon(icon: impl Into<Icon>, cx: &App) -> Icon {
-    icon.into()
-        .size(list::ACTION_ICON)
-        .text_color(rgb(Palette::current(cx).list_colors().update))
+/// Builds the update-available glyph in a row action slot.
+pub fn list_update_icon(icon: impl Into<Icon>, cx: &App) -> Div {
+    h_flex()
+        .size(list::ACTION_SIZE)
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .child(
+            icon.into()
+                .size(list::ACTION_ICON)
+                .text_color(rgb(Palette::current(cx).list_colors().update)),
+        )
 }
 
 #[cfg(test)]

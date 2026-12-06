@@ -342,6 +342,20 @@ impl Colors {
         vec![shadow(self.input_shadow, px(1.), true)]
     }
 
+    /// The picker well's recess at the list rows' unhalved blur radius.
+    pub(super) fn list_well_elevation(&self) -> Vec<BoxShadow> {
+        std::iter::once(shadow(
+            self.menu_picker_well_inner,
+            self.menu_picker_well_inner_blur * 2.,
+            true,
+        ))
+        .chain(
+            self.menu_picker_well_drop
+                .map(|color| shadow(color, px(0.), false)),
+        )
+        .collect()
+    }
+
     pub(super) fn menu_picker_well_elevation(&self) -> Vec<BoxShadow> {
         std::iter::once(shadow(
             self.menu_picker_well_inner,

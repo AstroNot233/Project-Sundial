@@ -42,6 +42,7 @@ pub(crate) const TITLE_LARGE_TEXT: Pixels = px(15.);
 pub(crate) const TITLE_LARGE_LINE: Pixels = px(21.);
 pub(crate) const RESOURCE_TITLE_LINE: Pixels = px(22.);
 pub(crate) const TITLE_GAP: Pixels = px(6.);
+pub(crate) const RESOURCE_TAG_GAP: Pixels = px(8.);
 pub(crate) const CONTENT_TITLE_GAP: Pixels = px(2.);
 pub(crate) const META_TEXT: Pixels = px(12.);
 pub(crate) const META_LINE: Pixels = px(16.);
