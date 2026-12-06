@@ -44,6 +44,9 @@ impl ListRowKind {
     }
 }
 
+/// Kit draws a button's icon at this fraction of the button's custom size.
+const KIT_ICON_SCALE: f32 = 0.75;
+
 /// Builds a row whose fill alternates by `index` and lifts when `selected`.
 pub fn list_row(
     id: impl Into<ElementId>,
@@ -340,7 +343,7 @@ pub fn list_icon_button(
     let label = label.into();
     Button::new(id)
         .custom(style)
-        .with_size(Size::Size(glyph))
+        .with_size(Size::Size(glyph * KIT_ICON_SCALE.recip()))
         .size(side)
         .rounded(list::ACTION_RADIUS)
         .icon(icon.into())

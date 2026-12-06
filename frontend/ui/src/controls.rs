@@ -10,10 +10,14 @@ use gpui_kit::{
     prelude::FluentBuilder,
 };
 
+mod tabs;
+
+pub use tabs::{folder_tab, folder_tabs, segmented_control, segmented_tab};
+
 use crate::{
     ActiveTheme, App, Button, ButtonVariants, Disableable, ElementId, Entity, Icon, IconName,
-    Input, InputState, Palette, ParentElement, Pixels, Select, SelectDelegate, SelectItem,
-    SelectState, SharedString, Sizable, Size, Styled, Tab, TabBar, px, rgb, rgba, tokens,
+    Input, InputState, Palette, Pixels, Select, SelectDelegate, SelectItem, SelectState,
+    SharedString, Sizable, Size, Styled, px, rgb, rgba, tokens,
 };
 
 /// Builds the filled action button for the primary action in a decision area.
@@ -77,6 +81,11 @@ pub fn launch_button(
 /// Builds an add action for a row or its disabled confirmation once added.
 pub fn add_button(id: impl Into<ElementId>, emphasized: bool, added: bool, cx: &App) -> Button {
     action_with_emphasis(id, emphasized && !added, added, cx)
+        .font_weight(if added {
+            tokens::SELECT_WEIGHT
+        } else {
+            tokens::ACTION_WEIGHT
+        })
         .small()
         .h(tokens::SELECT_HEIGHT)
         .icon(if added {
@@ -169,7 +178,7 @@ pub fn square_icon_button(
         soft_variant(cx)
     } else {
         ButtonCustomVariant::new(cx)
-            .foreground(rgb(colors.icon_button_foreground).into())
+            .foreground(cx.theme().muted_foreground)
             .hover(hover)
             .active(hover)
     };
@@ -177,7 +186,7 @@ pub fn square_icon_button(
         Button::new(id).custom(style),
         icon,
         label,
-        tokens::COMPACT_BUTTON_HEIGHT,
+        (tokens::COMPACT_BUTTON_HEIGHT, tokens::MENU_ICON_SIZE),
         cx,
     )
     .selected(selected)
@@ -197,19 +206,30 @@ pub fn filled_icon_button(
     } else {
         tokens::COMPACT_BUTTON_HEIGHT
     };
-    icon_action(secondary_button(id, false, cx), icon, label, side, cx)
+    let colors = Palette::current(cx).colors();
+    let icon = icon.into().text_color(rgb(colors.icon_button_foreground));
+    icon_action(
+        secondary_button(id, false, cx),
+        icon,
+        label,
+        (side, tokens::SEGMENT_ICON_SIZE),
+        cx,
+    )
 }
+
+/// Kit draws a button's icon at this fraction of the button's custom size.
+const KIT_ICON_SCALE: f32 = 0.75;
 
 fn icon_action(
     button: Button,
     icon: impl Into<Icon>,
     label: impl Into<SharedString>,
-    side: Pixels,
+    (side, glyph): (Pixels, Pixels),
     cx: &App,
 ) -> Button {
     let label = label.into();
     button
-        .with_size(Size::Size(px(20.)))
+        .with_size(Size::Size(glyph * KIT_ICON_SCALE.recip()))
         .rounded(tokens::SMALL_BUTTON_RADIUS)
         .size(side)
         .ps(px(0.), cx)
@@ -223,6 +243,7 @@ fn shape_action(button: Button, disabled: bool, cx: &App) -> Button {
     button
         .disabled(disabled)
         .h(tokens::CONTROL_HEIGHT)
+        .line_height(tokens::CONTROL_LINE)
         .ps(tokens::BUTTON_START, cx)
         .pe(tokens::BUTTON_END, cx)
         .rounded(tokens::CONTROL_RADIUS)
@@ -313,69 +334,6 @@ where
         .text_size(tokens::SELECT_TEXT)
         .line_height(tokens::SELECT_LINE)
         .font_weight(tokens::SELECT_WEIGHT)
-}
-
-/// Builds a row of folder tabs for switching between content views.
-pub fn folder_tabs(id: impl Into<ElementId>, cx: &App) -> TabBar {
-    TabBar::new(id)
-        .folder()
-        .min_h(tokens::TAB_BAR_HEIGHT)
-        .items_end()
-        .font_weight(tokens::ACTION_WEIGHT)
-        .rounded_t(tokens::CONTROL_RADIUS)
-        .bg(rgb(Palette::current(cx).colors().toolbar))
-}
-
-/// Builds a labeled folder tab with its design minimum height.
-pub fn folder_tab(label: impl Into<crate::SharedString>) -> Tab {
-    Tab::new()
-        .label(label)
-        .min_h(tokens::TAB_HEIGHT)
-        .text_size(tokens::SELECT_TEXT)
-}
-
-/// Builds an inset segmented selector with native tab navigation.
-pub fn segmented_control(id: impl Into<ElementId>, cx: &App) -> TabBar {
-    let colors = Palette::current(cx).colors();
-    TabBar::new(id)
-        .segmented()
-        .small()
-        .min_h(tokens::SELECT_HEIGHT)
-        .p(tokens::SEGMENT_PADDING)
-        .rounded(tokens::GLASS_RADIUS)
-        .bg(colors.recessed())
-        .shadow(colors.recessed_elevation())
-}
-
-/// Builds the icon and current caption for a segmented choice.
-pub fn segmented_tab(
-    icon: impl Into<Icon>,
-    label: impl Into<SharedString>,
-    selected: bool,
-    cx: &App,
-) -> Tab {
-    let label = label.into();
-    let tab = Tab::new().aria_label(label.clone());
-    let icon = icon.into().size(tokens::SEGMENT_ICON_SIZE);
-    tab.child(
-        crate::h_flex()
-            .flex_row_dir(cx)
-            .items_center()
-            .gap(tokens::COMPACT_INLINE_GAP)
-            .child(icon)
-            .when(selected, |row| {
-                row.child(
-                    crate::div()
-                        .relative()
-                        // Center the visible glyphs against the icon at desktop density.
-                        .bottom(tokens::SEGMENT_LABEL_LIFT)
-                        .text_size(tokens::SELECT_TEXT)
-                        .line_height(tokens::SELECT_LINE)
-                        .font_weight(tokens::SELECT_WEIGHT)
-                        .child(label),
-                )
-            }),
-    )
 }
 
 /// Builds a compact sort or filter action with a leading icon.

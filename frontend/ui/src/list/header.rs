@@ -89,9 +89,11 @@ pub fn list_section_label(label: impl Into<SharedString>, cx: &App) -> Div {
         .w_full()
         .flex_shrink_0()
         .h(list::SECTION_HEIGHT)
+        .pt(list::SECTION_TOP)
+        .pb(list::SECTION_BOTTOM)
         .pl(list::SECTION_START)
         .pr(list::GROUP_END)
-        .gap(list::GROUP_GAP)
+        .gap(list::SECTION_GAP)
         .child(
             div()
                 .flex_shrink_0()
@@ -101,7 +103,7 @@ pub fn list_section_label(label: impl Into<SharedString>, cx: &App) -> Div {
                 .text_color(cx.theme().muted_foreground)
                 .child(label.into()),
         )
-        .child(div().flex_1().h_px().bg(rgba(colors.rule)))
+        .child(div().flex_1().h_px().bg(rgba(colors.section_rule)))
 }
 
 /// Builds a column header row whose columns line up with rows of `kind`.

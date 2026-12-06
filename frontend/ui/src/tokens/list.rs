@@ -15,7 +15,10 @@ pub(crate) const GROUP_END: Pixels = px(28.);
 pub(crate) const GROUP_GAP: Pixels = px(10.);
 pub(crate) const GROUP_CHEVRON: Pixels = px(14.);
 pub(crate) const GROUP_ACTION: Pixels = px(28.);
-pub(crate) const SECTION_HEIGHT: Pixels = px(36.);
+pub(crate) const SECTION_HEIGHT: Pixels = px(42.);
+pub(crate) const SECTION_TOP: Pixels = px(16.);
+pub(crate) const SECTION_BOTTOM: Pixels = px(10.);
+pub(crate) const SECTION_GAP: Pixels = px(12.);
 pub(crate) const SECTION_START: Pixels = px(24.);
 pub(crate) const HEADER_HEIGHT: Pixels = px(36.);
 pub(crate) const HEADER_TEXT: Pixels = px(11.);
@@ -76,6 +79,7 @@ pub(crate) struct ListColors {
     pub(crate) even: u32,
     pub(crate) selected: u32,
     pub(crate) rule: u32,
+    pub(crate) section_rule: u32,
     pub(crate) update: u32,
     selected_highlight: u32,
     selected_shadow: Option<u32>,
@@ -86,6 +90,7 @@ pub(crate) const DARK: ListColors = ListColors {
     even: 0x252635,
     selected: 0x373B55,
     rule: 0xFFFFFF14,
+    section_rule: 0xFFFFFF0F,
     // The mockup's #6BB36B falls below 4.5:1 on the selected row.
     update: 0x76BE76,
     selected_highlight: 0xFFFFFF17,
@@ -97,6 +102,7 @@ pub(crate) const LIGHT: ListColors = ListColors {
     even: 0xE8EBEF,
     selected: 0xFFFFFF,
     rule: 0x00000014,
+    section_rule: 0x00000012,
     // A darker green keeps the update glyph at 4.5:1 on every light row.
     update: 0x2B7330,
     selected_highlight: 0xFFFFFFE6,
