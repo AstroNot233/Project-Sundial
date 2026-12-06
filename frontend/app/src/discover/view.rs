@@ -11,7 +11,8 @@ use axlauncher_core::desktop::content_catalog::VersionFile;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, IntoElement, Label,
-    Render, Sizable, Window, div, folder_tab, folder_tabs, h_flex, v_flex,
+    ListRowKind, Render, Sizable, Window, div, folder_tab, folder_tabs, h_flex, list_description,
+    list_meta, list_meta_line, list_primary, list_row, list_title, v_flex,
 };
 
 use super::kind_picker::kind_names;
@@ -58,11 +59,11 @@ impl Discover {
                 .when(page.items.is_empty(), |list| {
                     list.child(muted(tr(cx, "discover.no-projects"), cx))
                 })
-                .children(
-                    page.items
-                        .iter()
-                        .map(|project| self.render_search_result(project, images, window, cx)),
-                )
+                .child(v_flex().w_full().overflow_hidden().rounded_lg().children(
+                    page.items.iter().enumerate().map(|(index, project)| {
+                        self.render_search_result(index, project, images, window, cx)
+                    }),
+                ))
                 .children(self.render_pagination(*paged, page.next, cx))
                 .into_any_element(),
             Output::Project(project) => self.render_project(project, cx),
@@ -72,34 +73,49 @@ impl Discover {
 
     fn render_search_result(
         &self,
+        index: usize,
         project: &ProjectSummary,
         images: &ContentImages,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
-        h_flex()
-            .id(ElementId::from((
-                ElementId::from("catalog-project-row"),
-                project.id.clone(),
-            )))
-            .items_start()
+        let kind = ListRowKind::Resource;
+        let heading = h_flex()
+            .w_full()
+            .min_w_0()
+            .justify_between()
             .gap_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(project_icon(
-                project.icon_url.as_deref(),
-                images,
-                window,
-                cx,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(project_heading(project, true, cx)),
-            )
-            .child(self.project_button("catalog-search-project", &project.id, &project.id, cx))
+            .child(list_title(kind, project.name.clone(), false, cx))
+            .child(self.project_button("catalog-search-project", &project.id, &project.id, cx));
+        let identity = project.slug.as_ref().map_or_else(
+            || project.id.clone(),
+            |slug| format!("{} · {slug}", project.id),
+        );
+        let kinds = kind_names(&project.kinds, cx);
+        list_row(
+            ElementId::from((ElementId::from("catalog-project-row"), project.id.clone())),
+            kind,
+            index,
+            false,
+            cx,
+        )
+        .child(project_icon(
+            project.icon_url.as_deref(),
+            images,
+            window,
+            cx,
+        ))
+        .child(
+            list_primary(kind, heading)
+                .when(!project.summary.is_empty(), |primary| {
+                    primary.child(list_description(project.summary.clone(), cx))
+                })
+                .child(
+                    list_meta_line()
+                        .child(list_meta(None, identity, cx))
+                        .children(kinds.map(|kinds| list_meta(None, kinds, cx))),
+                ),
+        )
     }
 
     fn render_project(&self, project: &ProjectOutput, cx: &Context<'_, Self>) -> AnyElement {
@@ -119,7 +135,7 @@ impl Discover {
         };
         v_flex()
             .gap_3()
-            .child(project_heading(&project.project, false, cx))
+            .child(project_heading(&project.project, cx))
             .child(tabs)
             .child(body)
             .into_any_element()
@@ -327,19 +343,11 @@ impl Discover {
     }
 }
 
-fn project_heading(
-    project: &ProjectSummary,
-    show_types: bool,
-    cx: &App,
-) -> impl IntoElement + use<> {
+fn project_heading(project: &ProjectSummary, cx: &App) -> impl IntoElement + use<> {
     let identity = project.slug.as_ref().map_or_else(
         || project.id.clone(),
         |slug| format!("{} · {slug}", project.id),
     );
-    let kinds = show_types.then(|| kind_names(&project.kinds, cx)).flatten();
-    let identity = kinds
-        .map(|kinds| format!("{identity} · {kinds}"))
-        .unwrap_or(identity);
     v_flex()
         .min_w_0()
         .gap_1()

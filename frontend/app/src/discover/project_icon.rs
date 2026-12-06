@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A fixed slot for a project icon in search results.
+//! The art well holding a project icon in search results.
 
 use axlauncher_content_render::ContentImages;
 use axlauncher_ui::prelude::*;
-use axlauncher_ui::{ActiveTheme, App, Icon, IconName, IntoElement, ObjectFit, Window, div, img};
+use axlauncher_ui::{
+    ActiveTheme, App, Icon, IconName, IntoElement, ListRowKind, ObjectFit, Window, img, list_art,
+};
 
 pub(super) fn project_icon(
     url: Option<&str>,
@@ -25,14 +27,5 @@ pub(super) fn project_icon(
             .text_color(cx.theme().muted_foreground)
             .into_any_element(),
     };
-    div()
-        .size_10()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .overflow_hidden()
-        .bg(cx.theme().muted)
-        .child(content)
+    list_art(ListRowKind::Resource, cx).child(content)
 }
