@@ -9,8 +9,10 @@ use std::path::Path;
 use axlauncher_core::desktop::{installation::InstallTarget, instance_model::Instance};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, Button, ButtonVariants, Disableable, Div, ElementId, IntoElement, Label,
-    StyledExt, compact_secondary_button, div,
+    App, Button, ButtonVariants, DesignIcon, Disableable, Div, ElementId, IconName,
+    InteractiveElement, ListRowKind, Stateful, compact_secondary_button, h_flex, list_actions,
+    list_art, list_game_version, list_icon_button, list_loader, list_meta, list_meta_line,
+    list_primary, list_row, list_title,
 };
 
 use crate::i18n::{language, tr};
@@ -23,6 +25,7 @@ pub(super) enum RowAction {
     Launch,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Availability {
     pub(super) changing_folder: bool,
     pub(super) launch_pending: bool,
@@ -42,117 +45,165 @@ struct ActionState<'a> {
     repair: bool,
 }
 
-/// One instance row.
-///
-/// The labels take explicit ids: `Label::new` defaults its id to the call site,
-/// so labels built in a loop would share one id and gpui's accessibility tree
-/// panics on the duplicate in debug builds.
-pub(super) fn row(
-    instance: &Instance,
-    selected: bool,
-    installations: Option<&HashMap<String, Installation>>,
-    launch: Option<&(String, Launch)>,
-    availability: Availability,
-    cx: &App,
-    on_action: impl Fn(RowAction, &mut App) + Clone + 'static,
-) -> Div {
-    let action = instance.game().and_then(|game| {
-        let version = game.version();
-        let install = InstallTarget::for_instance(instance)
-            .map(|target| installations.and_then(|states| states.get(&target.key())));
-        let launch = match (version, launch) {
-            (Some(version), Some((started_version, state)))
-                if state.is_active() || started_version == version =>
-            {
-                Some(state)
-            }
-            _ => None,
-        };
-        (install.is_some() || launch.is_some() || version.is_some()).then(|| {
-            instance_actions(
-                ActionState {
-                    directory: instance.location().directory(),
-                    install,
-                    launch,
-                    launchable: version.is_some(),
-                    availability,
-                    repair: instance.profile_id().is_none(),
-                    recorded: instance.profile_id().is_none()
-                        || InstallTarget::profile_version_recorded(instance),
-                },
-                cx,
-                on_action.clone(),
-            )
-        })
-    });
-    let path = instance.location().directory();
-    let select = Button::new(ElementId::Name(
-        format!("inspect:{}", path.display()).into(),
-    ))
-    .label(tr(cx, "instances.select"))
-    .toggled(selected)
-    .accessibility_label(crate::i18n::interpolate(
-        tr(cx, "instances.select-name"),
-        &[("name", instance.name())],
-    ))
-    .on_click(move |_, _, cx| on_action(RowAction::Select, cx));
-    div()
-        .h_flex()
-        .justify_between()
-        .items_start()
-        .gap_3()
-        .child(description(instance, cx))
-        .child(
-            div()
-                .h_flex()
-                .items_start()
-                .gap_2()
-                .child(select)
-                .children(action),
-        )
+/// One instance row; clicking it or its select action inspects the instance.
+pub(super) struct RowState<'a> {
+    pub(super) index: usize,
+    pub(super) selected: bool,
+    pub(super) installations: Option<&'a HashMap<String, Installation>>,
+    pub(super) launch: Option<&'a (String, Launch)>,
+    pub(super) availability: Availability,
 }
 
-fn description(instance: &Instance, cx: &App) -> impl IntoElement + use<> {
-    let details = instance.game().map_or_else(
-        || tr(cx, "instances.no-version").to_string(),
-        |game| {
-            let base = game
-                .base()
-                .unwrap_or_else(|| tr(cx, "instances.no-version"));
-            game.loader().map_or_else(
-                || base.to_owned(),
-                |loader| format!("{base} · {}", loader.kind()),
-            )
+pub(super) fn row(
+    instance: &Instance,
+    state: RowState<'_>,
+    cx: &App,
+    on_action: impl Fn(RowAction, &mut App) + Clone + 'static,
+) -> Stateful<Div> {
+    let kind = ListRowKind::Instance;
+    let action = row_actions(instance, &state, cx, on_action.clone());
+    let path = instance.location().directory();
+    let select = on_action.clone();
+    list_row(
+        ElementId::Name(format!("instance-row:{}", path.display()).into()),
+        kind,
+        state.index,
+        state.selected,
+        cx,
+    )
+    .on_click(move |_, _, cx| select(RowAction::Select, cx))
+    .child(list_art(kind, cx).child(DesignIcon::Box))
+    .child(description(instance, action.message, cx))
+    .child(list_loader(DesignIcon::Layers, loader_name(instance), cx))
+    .child(list_game_version(base_version(instance, cx), cx))
+    .child(
+        list_actions(kind)
+            .child(select_button(instance, state.selected, cx, on_action))
+            .children(action.buttons),
+    )
+}
+
+fn loader_name(instance: &Instance) -> String {
+    let Some(game) = instance.game() else {
+        return "Vanilla".to_owned();
+    };
+    game.loader()
+        .map_or_else(|| "Vanilla".to_owned(), |loader| loader.kind().to_string())
+}
+
+fn base_version(instance: &Instance, cx: &App) -> String {
+    let Some(game) = instance.game() else {
+        return tr(cx, "instances.no-version").to_owned();
+    };
+    game.base()
+        .unwrap_or_else(|| tr(cx, "instances.no-version"))
+        .to_owned()
+}
+
+/// The row's install and launch buttons and the status line they report.
+struct RowActions {
+    buttons: Option<Div>,
+    message: Option<String>,
+}
+
+fn row_actions(
+    instance: &Instance,
+    state: &RowState<'_>,
+    cx: &App,
+    on_action: impl Fn(RowAction, &mut App) + Clone + 'static,
+) -> RowActions {
+    let Some(game) = instance.game() else {
+        return RowActions {
+            buttons: None,
+            message: None,
+        };
+    };
+    let version = game.version();
+    let install = InstallTarget::for_instance(instance).map(|target| {
+        state
+            .installations
+            .and_then(|states| states.get(&target.key()))
+    });
+    let launch = match (version, state.launch) {
+        (Some(version), Some((started_version, launch)))
+            if launch.is_active() || started_version == version =>
+        {
+            Some(launch)
+        }
+        _ => None,
+    };
+    if install.is_none() && launch.is_none() && version.is_none() {
+        return RowActions {
+            buttons: None,
+            message: None,
+        };
+    }
+    instance_actions(
+        ActionState {
+            directory: instance.location().directory(),
+            install,
+            launch,
+            launchable: version.is_some(),
+            availability: state.availability,
+            repair: instance.profile_id().is_none(),
+            recorded: instance.profile_id().is_none()
+                || InstallTarget::profile_version_recorded(instance),
         },
-    );
+        cx,
+        on_action,
+    )
+}
+
+fn select_button(
+    instance: &Instance,
+    selected: bool,
+    cx: &App,
+    on_action: impl Fn(RowAction, &mut App) + 'static,
+) -> Button {
+    let path = instance.location().directory();
+    list_icon_button(
+        ElementId::Name(format!("inspect:{}", path.display()).into()),
+        ListRowKind::Instance,
+        IconName::Check,
+        crate::i18n::interpolate(
+            tr(cx, "instances.select-name"),
+            &[("name", instance.name())],
+        ),
+        cx,
+    )
+    .toggled(selected)
+    .on_click(move |_, _, cx| on_action(RowAction::Select, cx))
+}
+
+fn description(instance: &Instance, message: Option<String>, cx: &App) -> Div {
+    let kind = ListRowKind::Instance;
     let directory = instance.location().directory().display();
     let root = instance
         .location()
         .label(tr(cx, "settings.workspace.label"));
-
-    div()
-        .v_flex()
-        .gap_1()
-        .child(
-            Label::new(instance.name().to_owned())
-                .id(ElementId::Name(format!("instance-name:{directory}").into()))
-                .text_base(),
-        )
-        .child(
-            Label::new(format!("{root} · {details}"))
-                .id(ElementId::Name(
-                    format!("instance-detail:{directory}").into(),
-                ))
-                .text_xs()
-                .text_color(cx.theme().muted_foreground),
-        )
+    list_primary(
+        kind,
+        list_title(kind, instance.name().to_owned(), false, cx),
+    )
+    .child(
+        list_meta_line()
+            .child(list_meta(Some(IconName::Folder.into()), root, cx))
+            .children(message.map(|message| {
+                h_flex()
+                    .id(ElementId::Name(
+                        format!("install-status:{directory}").into(),
+                    ))
+                    .min_w_0()
+                    .child(list_meta(None, message, cx))
+            })),
+    )
 }
 
 fn instance_actions(
     state: ActionState<'_>,
     cx: &App,
     on_action: impl Fn(RowAction, &mut App) + Clone + 'static,
-) -> Div {
+) -> RowActions {
     let ActionState {
         directory,
         install,
@@ -184,9 +235,8 @@ fn instance_actions(
             on_action.clone(),
         )
     });
-    let buttons = div()
-        .h_flex()
-        .gap_2()
+    let buttons = h_flex()
+        .gap_1()
         .children(install_button)
         .children(launchable.then(|| {
             launch_button(
@@ -196,21 +246,10 @@ fn instance_actions(
                 cx,
             )
         }));
-    div()
-        .v_flex()
-        .gap_1()
-        .max_w_full()
-        .child(buttons)
-        .when_some(message, |action, message| {
-            action.child(
-                Label::new(message)
-                    .id(ElementId::Name(
-                        format!("install-status:{}", directory.display()).into(),
-                    ))
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground),
-            )
-        })
+    RowActions {
+        buttons: Some(buttons),
+        message,
+    }
 }
 
 fn install_control(
