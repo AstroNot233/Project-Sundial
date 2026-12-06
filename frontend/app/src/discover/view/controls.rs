@@ -9,7 +9,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     Anchor, AnyElement, App, Button, ButtonVariants, Context, IconName, IntoElement, Label,
     QuietMenu, QuietMenuItem, RadioGroup, Sizable, Window, div, filter_button, h_flex,
-    primary_button, quiet_dropdown, quiet_popover, search_input, v_flex,
+    primary_button, quiet_dropdown, search_input, v_flex,
 };
 
 use super::super::{Discover, MODES, Mode, PROVIDERS, Provider, SearchSort, sort_options, tr};
@@ -68,25 +68,16 @@ impl Discover {
     }
 
     fn render_provider(&self, cx: &Context<'_, Self>) -> AnyElement {
-        let current = match self.provider {
-            Provider::Modrinth => "Modrinth",
-            Provider::CurseForge => "CurseForge",
-        };
-        quiet_popover(
-            "catalog-source-popover",
+        let current = provider_label(self.provider);
+        let selected = self.provider;
+        let select: Rc<IndexSelection> = Rc::new(cx.listener(Self::select_provider));
+        quiet_dropdown(
             filter_button("catalog-source", IconName::Globe, cx)
                 .label(current)
                 .accessibility_label(format!("{} · {current}", tr(cx, "discover.source"))),
+            Anchor::TopLeft,
             false,
-            cx,
-            RadioGroup::vertical("catalog-provider")
-                .children(["Modrinth", "CurseForge"])
-                .selected_index(
-                    PROVIDERS
-                        .iter()
-                        .position(|provider| *provider == self.provider),
-                )
-                .on_change(cx.listener(Self::select_provider)),
+            move |menu, _, cx| provider_menu(menu, selected, &select, cx),
         )
     }
 
@@ -97,7 +88,7 @@ impl Discover {
         let sort = tr(cx, "discover.sort.label");
         let label = format!("{sort} · {}", tr(cx, current));
         let (provider, selected) = (self.provider, self.sort);
-        let select: Rc<SortSelection> = Rc::new(cx.listener(Self::select_sort));
+        let select: Rc<IndexSelection> = Rc::new(cx.listener(Self::select_sort));
         quiet_dropdown(
             filter_button("catalog-sort", IconName::ChevronDown, cx).label(label),
             Anchor::TopLeft,
@@ -116,13 +107,35 @@ impl Discover {
     }
 }
 
-type SortSelection = dyn Fn(&usize, &mut Window, &mut App);
+type IndexSelection = dyn Fn(&usize, &mut Window, &mut App);
+
+fn provider_label(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Modrinth => "Modrinth",
+        Provider::CurseForge => "CurseForge",
+    }
+}
+
+fn provider_menu(
+    mut menu: QuietMenu,
+    selected: Provider,
+    select: &Rc<IndexSelection>,
+    cx: &App,
+) -> QuietMenu {
+    menu = menu.section(tr(cx, "discover.source"));
+    for (index, provider) in PROVIDERS.into_iter().enumerate() {
+        let select = select.clone();
+        let item = QuietMenuItem::new(provider_label(provider)).checked(provider == selected);
+        menu = menu.item(item.on_click(move |window, cx| select(&index, window, cx)));
+    }
+    menu
+}
 
 fn sort_menu(
     mut menu: QuietMenu,
     provider: Provider,
     selected: SearchSort,
-    select: &Rc<SortSelection>,
+    select: &Rc<IndexSelection>,
     cx: &App,
 ) -> QuietMenu {
     menu = menu.section(tr(cx, "discover.sort.label"));

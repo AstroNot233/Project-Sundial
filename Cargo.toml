@@ -217,6 +217,20 @@ unused_must_use = "deny"
 [profile.dev]
 debug = 1
 
+# Optimize UI layout and rendering crates in dev so animations hold 60fps
+# without slowing down incremental workspace builds.
+[profile.dev.package.gpui-base]
+opt-level = 2
+
+[profile.dev.package.gpui-component]
+opt-level = 2
+
+[profile.dev.package.gpui-pre]
+opt-level = 2
+
+[profile.dev.package.taffy]
+opt-level = 2
+
 # Release stays small and stripped. The default is `lto = false` so local
 # release builds stay quick; tagged builds can turn on fat LTO through
 # CARGO_PROFILE_RELEASE_LTO.

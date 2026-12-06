@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::time::Duration;
+
 use super::Page;
 use axlauncher_ui::{
-    AppContext, Context, ElementId, IntoElement, Palette, ParentElement, Pixels, Point, Render,
-    Role, Styled, Window, WindowOptions, accessibility_snapshots, h_flex, kit, navigation_rail,
-    navigation_tile, px,
+    AppContext, Button, Context, ElementId, IntoElement, Palette, ParentElement, Pixels, Point,
+    Render, Role, Styled, Window, WindowOptions, accessibility_snapshots, div, h_flex, kit,
+    navigation_rail, navigation_tile, px, v_flex,
 };
 use gpui::{
-    Bounds, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
-    WindowBounds, size,
+    Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext, WindowBounds, size,
 };
 
 struct SidebarFixture {
@@ -154,4 +156,134 @@ fn click_point(window: &mut VisualTestContext, position: Point<Pixels>) {
         click_count: 1,
         ..Default::default()
     });
+}
+
+struct TooltipButtonFixture {
+    hover_tooltip: bool,
+    tooltip: &'static str,
+    button_id: &'static str,
+}
+
+impl Render for TooltipButtonFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        v_flex().size_full().items_center().justify_center().child(
+            div().child(
+                Button::new(self.button_id)
+                    .size(px(56.))
+                    .label("Go")
+                    .tooltip(self.tooltip)
+                    .hover_tooltip(self.hover_tooltip)
+                    .tooltip_show_delay(Duration::ZERO),
+            ),
+        )
+    }
+}
+
+#[test]
+fn long_hover_tooltip_stays_centered_over_button() -> gpui::Result<()> {
+    let app = TestAppContext::single();
+    let mut window = open_tooltip_fixture(
+        &app,
+        TooltipButtonFixture {
+            hover_tooltip: true,
+            tooltip: "这是一段很长的悬浮提示文字，用于验证按钮上方居中显示并且多行文本也能保持居中对齐",
+            button_id: "centered-tip-btn",
+        },
+    )?;
+
+    let button_bounds = element_bounds(&mut window, "centered-tip-btn");
+    hover_point(&mut window, button_bounds.center());
+    let bubble_bounds = element_bounds(&mut window, "quiet-tooltip-bubble");
+
+    assert!(
+        bubble_bounds.size.width > button_bounds.size.width,
+        "tooltip width {} should exceed trigger width {}",
+        bubble_bounds.size.width,
+        button_bounds.size.width,
+    );
+    assert!(
+        bubble_bounds.size.width <= px(281.),
+        "tooltip width {} should respect 280px cap",
+        bubble_bounds.size.width,
+    );
+    let delta_x = (bubble_bounds.center().x - button_bounds.center().x).abs();
+    assert!(
+        delta_x <= px(1.),
+        "expected tooltip center {} within 1px of button center {}",
+        bubble_bounds.center().x,
+        button_bounds.center().x,
+    );
+    app.quit();
+    Ok(())
+}
+
+#[test]
+fn hover_tooltip_can_be_toggled_off_on_single_button() -> gpui::Result<()> {
+    let app = TestAppContext::single();
+    let mut window = open_tooltip_fixture(
+        &app,
+        TooltipButtonFixture {
+            hover_tooltip: false,
+            tooltip: "Should stay hidden when disabled per button",
+            button_id: "silent-tip-btn",
+        },
+    )?;
+
+    let button_bounds = element_bounds(&mut window, "silent-tip-btn");
+    hover_point(&mut window, button_bounds.center());
+
+    assert!(
+        find_element_bounds(&mut window, "quiet-tooltip-bubble").is_none(),
+        "button with hover_tooltip(false) should not show a hover tooltip",
+    );
+    app.quit();
+    Ok(())
+}
+
+fn open_tooltip_fixture(
+    app: &TestAppContext,
+    fixture: TooltipButtonFixture,
+) -> gpui::Result<VisualTestContext> {
+    let (handle, _) = app.update(|cx| {
+        Palette::Dark.install(cx);
+        let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(800.), px(400.)), cx));
+        kit::open_window(
+            WindowOptions {
+                window_bounds: Some(bounds),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| cx.new(|_| fixture),
+        )
+    })?;
+    let window = VisualTestContext::from_window(handle, app);
+    window.run_until_parked();
+    Ok(window)
+}
+
+fn hover_point(window: &mut VisualTestContext, position: Point<Pixels>) {
+    window.simulate_event(MouseMoveEvent {
+        position,
+        ..Default::default()
+    });
+    window.run_until_parked();
+}
+
+fn element_bounds(window: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+    find_element_bounds(window, name)
+        .unwrap_or_else(|| panic!("expected snapshot for element `{name}`"))
+}
+
+fn find_element_bounds(
+    window: &mut VisualTestContext,
+    name: &'static str,
+) -> Option<Bounds<Pixels>> {
+    let id = ElementId::Name(name.into());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        accessibility_snapshots(window)
+            .into_iter()
+            .find(|snapshot| snapshot.path().last() == Some(&id))
+            .map(|snapshot| snapshot.bounds())
+    })
 }

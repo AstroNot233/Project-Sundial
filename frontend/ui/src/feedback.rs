@@ -3,7 +3,10 @@
 
 //! Quiet feedback for user-visible results and ongoing operations.
 
-use std::time::Duration;
+use std::{
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     base::{
@@ -14,11 +17,13 @@ use gpui_kit::{
 };
 
 use crate::gpui::{
-    Animation, AnimationExt as _, Background, IsZero as _, StyleRefinement, ease_in_out, relative,
+    Background, Bounds, IsZero as _, Point, Size, StyleRefinement, canvas, ease_in_out, fill,
+    relative,
 };
 use crate::{
-    ActiveTheme, App, ElementId, Hsla, IntoElement, NotificationType, Palette, ParentElement,
-    RenderOnce, SharedString, Styled, StyledExt as _, Window, overlays, px, rgb, tokens,
+    ActiveTheme, AnyElement, App, ElementId, Hsla, IntoElement, NotificationType, Palette,
+    ParentElement, Pixels, RenderOnce, SharedString, Styled, StyledExt as _, Window, overlays, px,
+    rgb, tokens,
 };
 
 const INDETERMINATE_WIDTH: f32 = 0.38;
@@ -53,7 +58,7 @@ impl Styled for QuietProgress {
 
 impl RenderOnce for QuietProgress {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let fill: Background = self.color.into();
+        let fill_color: Background = self.color.into();
         let reduce_motion = cx.reduce_motion();
         let rtl = LayoutDirection::global(cx).is_rtl();
         let radius = if cx.theme().radius.is_zero() {
@@ -61,24 +66,28 @@ impl RenderOnce for QuietProgress {
         } else {
             tokens::PROGRESS_HEIGHT / 2.
         };
-        let animated_value = transition(
-            (self.id.clone(), "indicator"),
-            self.value,
-            Transition::new(cx.theme().motion_tokens().duration_normal)
-                .easing(cx.theme().motion_tokens().easing_move.clone()),
-            window,
-            cx,
-        );
 
-        let indicator = render_indicator(
-            self.loading,
-            reduce_motion,
-            rtl,
-            animated_value,
-            fill,
-            radius,
-            cx,
-        );
+        let indicator = if self.loading {
+            render_indeterminate_bar(self.color, radius, reduce_motion, rtl)
+        } else {
+            let animated_value = transition(
+                (self.id.clone(), "indicator"),
+                self.value,
+                Transition::new(cx.theme().motion_tokens().duration_normal)
+                    .easing(cx.theme().motion_tokens().easing_move.clone()),
+                window,
+                cx,
+            );
+            ProgressIndicator::new()
+                .absolute()
+                .top_0()
+                .h_full()
+                .bg(fill_color)
+                .rounded(radius)
+                .inset_s(px(0.), cx)
+                .w(relative((animated_value / 100.).clamp(0., 1.)))
+                .into_any_element()
+        };
 
         BaseProgress::new(self.id)
             .value(self.value)
@@ -95,60 +104,72 @@ impl RenderOnce for QuietProgress {
                 ProgressTrack::new()
                     .absolute()
                     .size_full()
-                    .bg(fill.opacity(0.2))
+                    .bg(fill_color.opacity(0.2))
                     .rounded(radius),
             )
             .child(indicator)
     }
 }
 
-fn render_indicator(
-    loading: bool,
+fn render_indeterminate_bar(
+    color: Hsla,
+    radius: Pixels,
     reduce_motion: bool,
     rtl: bool,
-    animated_value: f32,
-    fill: Background,
-    radius: crate::Pixels,
-    cx: &App,
-) -> crate::AnyElement {
-    let base = ProgressIndicator::new()
-        .absolute()
-        .top_0()
-        .h_full()
-        .bg(fill)
-        .rounded(radius);
-
-    if loading && !reduce_motion {
-        return base
-            .with_animation(
-                "progress-loading",
-                Animation::new(INDETERMINATE_DURATION).repeat(),
-                move |this, delta| apply_indeterminate_span(this, delta, rtl),
-            )
-            .into_any_element();
-    }
-    if loading {
-        return base
-            .left(relative(0.325))
-            .right(relative(0.325))
-            .into_any_element();
-    }
-    base.inset_s(px(0.), cx)
-        .w(relative((animated_value / 100.).clamp(0., 1.)))
-        .into_any_element()
+) -> AnyElement {
+    canvas(
+        move |bounds, window, _| {
+            if reduce_motion {
+                None
+            } else {
+                window.request_animation_frame();
+                let _ = bounds;
+                Some(current_indeterminate_phase())
+            }
+        },
+        move |bounds, phase, window, _| {
+            let (start, end) = phase.map_or((0.325, 0.325), indeterminate_span);
+            let bar = indeterminate_bar_bounds(bounds, start, end, rtl);
+            if bar.size.width > px(0.) {
+                window.paint_quad(fill(bar, color).corner_radii(radius));
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+    .into_any_element()
 }
 
-fn apply_indeterminate_span(
-    indicator: ProgressIndicator,
-    delta: f32,
+fn current_indeterminate_phase() -> f32 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    let epoch = *EPOCH.get_or_init(Instant::now);
+    indeterminate_phase(epoch.elapsed())
+}
+
+fn indeterminate_phase(elapsed: Duration) -> f32 {
+    let cycle = INDETERMINATE_DURATION.as_nanos();
+    let offset = elapsed.as_nanos() % cycle;
+    offset as f32 / cycle as f32
+}
+
+fn indeterminate_bar_bounds(
+    bounds: Bounds<Pixels>,
+    start: f32,
+    end_inset: f32,
     rtl: bool,
-) -> ProgressIndicator {
-    let (start, end) = indeterminate_span(delta);
-    if rtl {
-        indicator.right(relative(start)).left(relative(end))
+) -> Bounds<Pixels> {
+    let (left_frac, right_inset) = if rtl {
+        (end_inset, start)
     } else {
-        indicator.left(relative(start)).right(relative(end))
-    }
+        (start, end_inset)
+    };
+    let span = (1. - left_frac - right_inset).clamp(0., 1.);
+    let x = bounds.origin.x + bounds.size.width * left_frac;
+    let width = bounds.size.width * span;
+    Bounds::new(
+        Point::new(x, bounds.origin.y),
+        Size::new(width, bounds.size.height),
+    )
 }
 
 fn indeterminate_span(delta: f32) -> (f32, f32) {

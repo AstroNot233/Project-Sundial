@@ -42,3 +42,29 @@ fn indeterminate_span_clamps_boundaries_and_non_finite_deltas() {
     assert_eq!(indeterminate_span(f32::NAN), indeterminate_span(0.0));
     assert_eq!(indeterminate_span(f32::INFINITY), indeterminate_span(0.0));
 }
+
+#[test]
+fn indeterminate_phase_wraps_smoothly_across_cycles() {
+    assert_eq!(indeterminate_phase(Duration::ZERO), 0.0);
+    let half = indeterminate_phase(INDETERMINATE_DURATION / 2);
+    assert!((half - 0.5).abs() < 1e-4);
+    assert_eq!(indeterminate_phase(INDETERMINATE_DURATION), 0.0);
+    let wrapped = indeterminate_phase(INDETERMINATE_DURATION * 3 + Duration::from_millis(270));
+    assert!((wrapped - 0.2).abs() < 1e-4);
+}
+
+#[test]
+fn indeterminate_bar_bounds_preserves_subpixel_ltr_and_rtl_coordinates() {
+    let parent = Bounds::new(Point::new(px(10.5), px(20.)), Size::new(px(200.), px(6.)));
+    let ltr = indeterminate_bar_bounds(parent, 0.1234, 0.4966, false);
+    assert!((f32::from(ltr.origin.x) - (10.5 + 200. * 0.1234)).abs() < 1e-3);
+    assert!((f32::from(ltr.size.width) - 200. * 0.38).abs() < 1e-3);
+    assert_eq!(ltr.origin.y, px(20.));
+    assert_eq!(ltr.size.height, px(6.));
+    assert!(ltr.origin.x >= parent.origin.x && ltr.right() <= parent.right());
+
+    let rtl = indeterminate_bar_bounds(parent, 0.1234, 0.4966, true);
+    assert!((f32::from(rtl.origin.x) - (10.5 + 200. * 0.4966)).abs() < 1e-3);
+    assert!((f32::from(rtl.size.width) - 200. * 0.38).abs() < 1e-3);
+    assert!(rtl.origin.x >= parent.origin.x && rtl.right() <= parent.right());
+}

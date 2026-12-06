@@ -154,10 +154,15 @@ pub fn quiet_popover(
 /// Icon buttons can use Kit's managed `tooltip` and `tooltip_placement` builders.
 pub fn quiet_tooltip(label: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> AnyView {
     Tooltip::new(label.into())
+        .m_0()
+        .justify_center()
         .bg(surface(cx))
         .border_color(overlay_border(cx))
         .px(px(10.))
         .py(px(6.))
+        .max_w(px(280.))
         .rounded(px(6.))
+        .text_xs()
+        .text_center()
         .build(window, cx)
 }
