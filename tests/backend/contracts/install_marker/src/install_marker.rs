@@ -90,6 +90,13 @@ fn wire_bytes_keep_the_declaration_order_and_compact_json() {
 }
 
 #[test]
+fn the_public_constants_match_the_shared_wire_contract() {
+    assert_eq!(FILE_NAME, ".axolotl-install.json");
+    assert_eq!(SCHEMA_VERSION, 1);
+    assert_eq!(MAX_BYTES, 4096);
+}
+
+#[test]
 fn the_read_cap_accepts_exactly_the_limit_and_rejects_one_more_byte() {
     let install = TempDir::new();
     let directory = install_root(&install.0);
