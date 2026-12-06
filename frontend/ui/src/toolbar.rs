@@ -15,6 +15,11 @@ const DETAIL_BOTTOM: crate::Pixels = px(12.);
 const DETAIL_START: crate::Pixels = px(20.);
 const DETAIL_END: crate::Pixels = px(24.);
 const ROW_GAP: crate::Pixels = px(12.);
+const HEADER_INSET: crate::Pixels = px(24.);
+const HEADER_GAP: crate::Pixels = px(14.);
+const HEADER_TITLE_TEXT: crate::Pixels = px(20.);
+const HEADER_TITLE_LINE: crate::Pixels = px(26.);
+const HEADER_META_GAP: crate::Pixels = px(14.);
 
 /// Builds the raised band at the top of a library or catalog page.
 pub fn toolbar_surface(cx: &crate::App) -> Div {
@@ -49,6 +54,41 @@ pub fn detail_toolbar_surface(cx: &crate::App) -> Div {
             spread_radius: px(0.),
             inset: true,
         }])
+}
+
+/// Builds the band above an instance detail page; its folder tabs sit flush at the bottom.
+pub fn detail_header_surface(cx: &crate::App) -> Div {
+    let colors = Palette::current(cx).colors();
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .gap(HEADER_GAP)
+        .pt(RAISED_TOP)
+        .px(HEADER_INSET)
+        .bg(rgb(colors.toolbar))
+        .shadow(colors.highlight_elevation())
+}
+
+/// Builds the detail header's title above its line of metadata items.
+pub fn detail_header_title(
+    title: impl Into<crate::SharedString>,
+    meta: impl IntoIterator<Item = Div>,
+    cx: &crate::App,
+) -> Div {
+    use crate::ParentElement as _;
+    v_flex()
+        .min_w_0()
+        .gap_1p5()
+        .child(
+            div()
+                .truncate()
+                .text_size(HEADER_TITLE_TEXT)
+                .line_height(HEADER_TITLE_LINE)
+                .font_weight(crate::tokens::ACTION_WEIGHT)
+                .text_color(crate::ActiveTheme::theme(cx).foreground)
+                .child(title.into()),
+        )
+        .child(crate::h_flex().gap(HEADER_META_GAP).children(meta))
 }
 
 /// Builds the hairline that separates groups of toolbar controls.

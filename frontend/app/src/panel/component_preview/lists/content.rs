@@ -4,10 +4,11 @@
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     CheckboxState, Context, DesignIcon, IconName, IntoElement, ListColumn, ListRowKind,
-    QuietSwitch, TagKind, Window, add_button, category_chip, detail_toolbar_surface, h_flex,
-    list_action_spacer, list_actions, list_art, list_badge, list_cell, list_description,
+    QuietSwitch, TagKind, Window, add_button, category_chip, detail_header_surface,
+    detail_header_title, detail_toolbar_surface, filled_icon_button, folder_tab, folder_tabs,
+    h_flex, list_action_spacer, list_actions, list_art, list_badge, list_cell, list_description,
     list_header, list_header_cell, list_icon_button, list_meta, list_meta_line, list_primary,
-    list_row, list_stat, list_stat_line, list_title, list_update_icon, list_version,
+    list_row, list_stat, list_stat_line, list_title, list_update_icon, list_version, play_button,
     quiet_row_checkbox, search_input, secondary_button, tag, tonal_button, v_flex,
 };
 
@@ -74,6 +75,7 @@ impl ComponentPreview {
             .w_full()
             .overflow_hidden()
             .rounded_lg()
+            .child(self.render_detail_header(cx))
             .child(self.render_detail_tools(cx))
             .child(header)
             .child(content_group_row(cx))
@@ -83,6 +85,59 @@ impl ComponentPreview {
                     .enumerate()
                     .map(|(index, entry)| self.content_row(index, *entry, window, cx)),
             )
+    }
+
+    fn render_detail_header(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let kind = ListRowKind::Resource;
+        let title = detail_header_title(
+            tr(cx, "component-preview.instance-survival"),
+            [
+                list_meta(Some(DesignIcon::Layers.into()), "Fabric 0.16.14", cx),
+                list_meta(Some(DesignIcon::Clock.into()), "2h", cx),
+            ],
+            cx,
+        );
+        let tabs = folder_tabs("preview-detail-tabs", cx)
+            .children(
+                ["component-preview.mods", "component-preview.details"]
+                    .map(|key| folder_tab(tr(cx, key))),
+            )
+            .selected_index(0);
+        detail_header_surface(cx)
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(filled_icon_button(
+                                "preview-detail-back",
+                                IconName::ChevronLeft,
+                                tr(cx, "component-preview.back"),
+                                true,
+                                cx,
+                            ))
+                            .child(list_art(kind, cx).child(DesignIcon::Box))
+                            .child(title),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                play_button("preview-detail-play", false, cx)
+                                    .label(tr(cx, "component-preview.play")),
+                            )
+                            .child(filled_icon_button(
+                                "preview-detail-more",
+                                IconName::EllipsisVertical,
+                                tr(cx, "component-preview.context-menu"),
+                                false,
+                                cx,
+                            )),
+                    ),
+            )
+            .child(tabs)
     }
 
     fn render_detail_tools(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {

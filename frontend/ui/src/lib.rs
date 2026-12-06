@@ -69,7 +69,10 @@ pub use palette::Palette;
 pub use select::{Select, SelectEvent, SelectState};
 pub use shell::{shell_title_bar, shell_window_options};
 pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox, quiet_row_checkbox};
-pub use toolbar::{detail_toolbar_surface, toolbar_divider, toolbar_surface};
+pub use toolbar::{
+    detail_header_surface, detail_header_title, detail_toolbar_surface, toolbar_divider,
+    toolbar_surface,
+};
 
 #[cfg(feature = "test-support")]
 pub use gpui_kit::base::test_support::snapshots as accessibility_snapshots;
