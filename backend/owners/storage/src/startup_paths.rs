@@ -4,9 +4,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::install_marker::launcher_executable;
 use crate::paths::{AXOLOTL_DIRECTORY, absolute_directory};
-use crate::{DataDir, Document, InstallMarker, is_real_directory};
+use crate::{DataDir, Document, InstallMarker, is_real_directory, launcher_executable};
 
 const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
 const APP_DIRECTORY: &str = "AXLauncher";
@@ -104,7 +103,7 @@ fn portable_launch_directory(executable: &Path, current: &Path) -> bool {
     let executable = app_image.as_deref().unwrap_or(executable);
     let directory = executable.parent();
     #[cfg(target_os = "macos")]
-    let directory = crate::install_marker::application_bundle(executable)
+    let directory = axlauncher_install_marker::application_bundle(executable)
         .and_then(Path::parent)
         .or(directory);
     let distribution = directory.and_then(|path| dunce::canonicalize(path).ok());
@@ -214,7 +213,7 @@ fn system_installation(executable: &Path) -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        crate::install_marker::application_bundle(&executable)
+        axlauncher_install_marker::application_bundle(&executable)
             .and_then(Path::parent)
             .is_some_and(|parent| {
                 parent == Path::new("/Applications")

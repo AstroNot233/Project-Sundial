@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub use axlauncher_install_marker::{InstallMarker, launcher_executable};
 use axlauncher_spi::{Storage, StorageError};
 
 mod atomic_file;
@@ -16,10 +17,9 @@ mod credentials;
 pub use credentials::{CURSEFORGE_API_KEY, SystemCredentials, sanitize_child_environment};
 mod device_user;
 pub mod directory_id;
-pub mod install_marker;
-pub use install_marker::InstallMarker;
+mod install_marker_file;
+pub use install_marker_file::write_install_marker;
 mod paths;
-pub use install_marker::launcher_executable;
 pub use paths::{DataDir, DataPath, Layers, RunMode, ScratchSpace, WorkerLibrary};
 mod startup_paths;
 pub use startup_paths::{select_installed_data_dir, startup_data_dir};

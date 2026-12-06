@@ -16,10 +16,6 @@ use rules::{
     imports_directory_api_glob, reads_environment,
 };
 
-const STORAGE: [&str; 2] = [
-    "backend/owners/storage/src/",
-    "backend/owners/storage/layout/src/",
-];
 const MAX_LITERAL_RESOLUTION_DEPTH: usize = 16;
 
 #[test]
@@ -78,7 +74,7 @@ fn scan_tree(root: &Path, directory: &Path, scanned: &mut usize, violations: &mu
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        if !STORAGE.iter().any(|prefix| relative.starts_with(prefix)) {
+        if !rules::path_owner(&relative) {
             *scanned += 1;
             violations.extend(inspect(
                 &relative,
