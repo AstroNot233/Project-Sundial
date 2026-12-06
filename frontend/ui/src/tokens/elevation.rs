@@ -27,9 +27,13 @@ impl Colors {
     }
 
     pub(crate) fn secondary_elevation(&self) -> Vec<BoxShadow> {
-        self.secondary_shadow
+        self.secondary_outline
             .into_iter()
-            .map(|color| shadow(color, px(2.), false))
+            .map(outline)
+            .chain(
+                self.secondary_shadow
+                    .map(|color| shadow(color, px(2.), false)),
+            )
             .chain([shadow(self.secondary_highlight, px(0.), true)])
             .collect()
     }
@@ -111,5 +115,16 @@ impl Colors {
                 .map(|color| shadow(color, px(0.), false)),
         )
         .collect()
+    }
+}
+
+/// A 1px ring that traces a surface's edge without changing its layout.
+fn outline(color: u32) -> BoxShadow {
+    BoxShadow {
+        color: crate::rgba(color).into(),
+        offset: crate::point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(1.),
+        inset: false,
     }
 }

@@ -72,3 +72,18 @@ fn luminance(color: Rgba) -> f32 {
     }
     0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
 }
+
+#[test]
+fn light_secondary_buttons_trace_their_edge() {
+    let light = Palette::Light.colors().secondary_elevation();
+    assert!(
+        light
+            .iter()
+            .any(|shadow| !shadow.inset && shadow.spread_radius == crate::px(1.))
+    );
+    let dark = Palette::Dark.colors().secondary_elevation();
+    assert!(
+        dark.iter()
+            .all(|shadow| shadow.spread_radius == crate::px(0.))
+    );
+}

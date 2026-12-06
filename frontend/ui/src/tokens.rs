@@ -160,6 +160,7 @@ pub(super) struct Colors {
     primary_shadow: u32,
     secondary_highlight: u32,
     secondary_shadow: Option<u32>,
+    secondary_outline: Option<u32>,
     tag_highlight: u32,
     input_shadow: u32,
     glass_highlight: u32,
@@ -221,6 +222,7 @@ pub(super) const DARK: Colors = Colors {
     primary_shadow: 0x00000059,
     secondary_highlight: 0xFFFFFF0F,
     secondary_shadow: None,
+    secondary_outline: None,
     tag_highlight: 0xFFFFFF12,
     input_shadow: 0x00000047,
     glass_highlight: 0xFFFFFF12,
@@ -281,7 +283,10 @@ pub(super) const LIGHT: Colors = Colors {
     primary_highlight: 0xFFFFFF59,
     primary_shadow: 0x96285A40,
     secondary_highlight: 0xFFFFFFB3,
-    secondary_shadow: Some(0x00000017),
+    // The mockup's lone 9% drop leaves white buttons hard to see on the light
+    // page and toolbar; a hairline outline and a firmer drop keep their edges.
+    secondary_shadow: Some(0x00000024),
+    secondary_outline: Some(0x0000001F),
     tag_highlight: 0xFFFFFFD9,
     input_shadow: 0x00000014,
     glass_highlight: 0xFFFFFFE6,
