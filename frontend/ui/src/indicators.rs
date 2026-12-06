@@ -269,7 +269,7 @@ pub fn edge_tabs(cx: &App) -> Div {
         .items_center()
         .gap_1()
         .p_1p5()
-        .rounded(tokens::NAV_RADIUS)
+        .rounded_l(tokens::EDGE_TABS_RADIUS)
         .bg(rgba(colors.glass))
-        .shadow(colors.glass_elevation())
+        .shadow(colors.edge_elevation())
 }

@@ -4,8 +4,9 @@
 //! Component tokens from Ardot's implementation page. Colors are semantic roles;
 //! the metrics are logical pixels at the design's native desktop density.
 
-use crate::{BoxShadow, FontWeight, Hsla, Pixels, point, px, rgb, rgba};
+use crate::{BoxShadow, FontWeight, Pixels, point, px, rgba};
 
+mod elevation;
 pub(crate) mod list;
 
 pub(super) const UI_FONT_FAMILY: &str = "Noto Sans SC";
@@ -41,6 +42,7 @@ pub(super) const CHIP_COUNT_LINE: Pixels = px(16.);
 pub(super) const TAG_COUNT_FONT_FAMILY: &str = "JetBrains Mono";
 pub(super) const NAV_SIZE: Pixels = px(56.);
 pub(super) const NAV_RADIUS: Pixels = px(12.);
+pub(super) const EDGE_TABS_RADIUS: Pixels = px(14.);
 pub(super) const NAV_ICON_SIZE: Pixels = px(20.);
 pub(super) const NAV_GAP: Pixels = px(5.);
 pub(super) const NAV_LABEL_LINE: Pixels = px(14.);
@@ -162,6 +164,7 @@ pub(super) struct Colors {
     glass_highlight: u32,
     glass_shadow: u32,
     glass_blur: Pixels,
+    edge_drop: Pixels,
 }
 
 pub(super) const DARK: Colors = Colors {
@@ -222,6 +225,7 @@ pub(super) const DARK: Colors = Colors {
     glass_highlight: 0xFFFFFF12,
     glass_shadow: 0x00000059,
     glass_blur: px(24.),
+    edge_drop: px(8.),
 };
 
 pub(super) const LIGHT: Colors = Colors {
@@ -282,107 +286,8 @@ pub(super) const LIGHT: Colors = Colors {
     glass_highlight: 0xFFFFFFE6,
     glass_shadow: 0x1E233224,
     glass_blur: px(20.),
+    edge_drop: px(6.),
 };
-
-impl Colors {
-    pub(super) fn chrome(&self) -> &'static str {
-        self.chrome
-    }
-
-    pub(super) fn field(&self) -> &'static str {
-        self.field
-    }
-
-    pub(super) fn recessed(&self) -> Hsla {
-        rgb(self.recessed).into()
-    }
-
-    pub(super) fn primary_elevation(&self) -> Vec<BoxShadow> {
-        vec![
-            shadow(self.primary_shadow, px(2.), false),
-            shadow(self.primary_highlight, px(0.), true),
-        ]
-    }
-
-    pub(super) fn secondary_elevation(&self) -> Vec<BoxShadow> {
-        self.secondary_shadow
-            .into_iter()
-            .map(|color| shadow(color, px(2.), false))
-            .chain([shadow(self.secondary_highlight, px(0.), true)])
-            .collect()
-    }
-
-    /// The lift of a selected filter chip.
-    pub(super) fn selected_chip_elevation(&self) -> Vec<BoxShadow> {
-        vec![
-            shadow(self.chip_shadow, px(2.), false),
-            shadow(self.chip_highlight, px(0.), true),
-        ]
-    }
-
-    /// The top highlight alone, for raised bands and selected tiles without a drop shadow.
-    pub(super) fn highlight_elevation(&self) -> Vec<BoxShadow> {
-        vec![shadow(self.secondary_highlight, px(0.), true)]
-    }
-
-    pub(super) fn recessed_elevation(&self) -> Vec<BoxShadow> {
-        vec![shadow(self.input_shadow, px(2.), true)]
-    }
-
-    pub(super) fn tag_elevation(&self) -> Vec<BoxShadow> {
-        vec![shadow(self.tag_highlight, px(0.), true)]
-    }
-
-    pub(super) fn glass_elevation(&self) -> Vec<BoxShadow> {
-        vec![
-            shadow(self.glass_shadow, self.glass_blur, false),
-            shadow(self.glass_highlight, px(0.), true),
-        ]
-    }
-
-    pub(super) fn menu_elevation(&self) -> Vec<BoxShadow> {
-        self.menu_inner_highlight
-            .into_iter()
-            .map(|color| shadow(color, px(0.), true))
-            .chain([
-                // CSS/Figma blur radii are 2x GPUI's Gaussian sigma.
-                shadow_offset(self.menu_shadow_far, px(12.), px(16.), false),
-                shadow_offset(self.menu_shadow_near, px(2.), px(3.), false),
-            ])
-            .collect()
-    }
-
-    pub(super) fn menu_recessed_elevation(&self) -> Vec<BoxShadow> {
-        vec![shadow(self.input_shadow, px(1.), true)]
-    }
-
-    /// The picker well's recess at the list rows' unhalved blur radius.
-    pub(super) fn list_well_elevation(&self) -> Vec<BoxShadow> {
-        std::iter::once(shadow(
-            self.menu_picker_well_inner,
-            self.menu_picker_well_inner_blur * 2.,
-            true,
-        ))
-        .chain(
-            self.menu_picker_well_drop
-                .map(|color| shadow(color, px(0.), false)),
-        )
-        .collect()
-    }
-
-    pub(super) fn menu_picker_well_elevation(&self) -> Vec<BoxShadow> {
-        std::iter::once(shadow(
-            self.menu_picker_well_inner,
-            self.menu_picker_well_inner_blur,
-            true,
-        ))
-        .chain(
-            self.menu_picker_well_drop
-                .map(|color| shadow(color, px(0.), false)),
-        )
-        .collect()
-    }
-}
 
 fn shadow(color: u32, blur_radius: Pixels, inset: bool) -> BoxShadow {
     shadow_offset(color, px(1.), blur_radius, inset)

@@ -174,7 +174,7 @@ fn trigger_palette(
         return (
             rgb(colors.accent_soft).into(),
             rgb(colors.accent_text).into(),
-            None,
+            Some(colors.selected_chip_elevation()),
         );
     }
     (
