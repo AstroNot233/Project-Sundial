@@ -12,6 +12,8 @@ import { CHECKER, SIGN_OFF, commit, git, withRepository } from "./check-commit-m
 
 const RANGE = ["--range", "main", "HEAD"];
 const CONFLICTED = "conflicted.txt";
+const ATTRIBUTED = "conflicted.dat";
+const ATTRIBUTES = ".gitattributes";
 const LAST_LINE_ONLY = 1;
 
 function check(cwd: string, args: readonly string[]): SpawnSyncReturns<string> {
@@ -55,6 +57,39 @@ function conflictingBranches(cwd: string, resolution?: string): void {
   git(cwd, "add", CONFLICTED);
 }
 
+/// One parent declares the file binary and the other treats it as text, so the
+/// merge cannot resolve the two-sided edit. The resolution is the text-mode
+/// three-way result, which also rewrites the attribute; the caller commits it.
+function binaryConflictMerge(cwd: string): void {
+  git(cwd, "switch", "--quiet", "main");
+  writeFileSync(join(cwd, ATTRIBUTES), "*.dat binary\n");
+  writeFileSync(join(cwd, ATTRIBUTED), "one\ntwo\nthree\n");
+  git(cwd, "add", ATTRIBUTES, ATTRIBUTED);
+  signedCommit(cwd, "feat: add a binary-attributed file");
+  git(cwd, "branch", "--force", "change", "main");
+  git(cwd, "switch", "--quiet", "-c", "topic", "main");
+  writeFileSync(join(cwd, ATTRIBUTES), "*.dat text\n");
+  writeFileSync(join(cwd, ATTRIBUTED), "one\ntwo\nTHREE\n");
+  git(cwd, "add", ATTRIBUTES, ATTRIBUTED);
+  signedCommit(cwd, "feat: treat the file as text on the topic branch");
+  git(cwd, "switch", "--quiet", "change");
+  writeFileSync(join(cwd, ATTRIBUTED), "ONE\ntwo\nthree\n");
+  git(cwd, "add", ATTRIBUTED);
+  signedCommit(cwd, "feat: change the file on the change branch");
+  const merge = spawnSync("git", [
+    "-c", "rerere.enabled=false",
+    "-c", "rerere.autoupdate=false",
+    "merge", "--no-ff", "--no-edit", "topic",
+  ], {
+    cwd,
+    encoding: "utf8",
+  });
+  assert.notEqual(merge.status, 0, "the fixture needs a real merge conflict");
+  writeFileSync(join(cwd, ATTRIBUTES), "*.dat text\n");
+  writeFileSync(join(cwd, ATTRIBUTED), "ONE\ntwo\nTHREE\n");
+  git(cwd, "add", ATTRIBUTES, ATTRIBUTED);
+}
+
 void test("passes a routine no-ff merge of a signed branch", () => {
   withRepository((cwd) => {
     git(cwd, "switch", "--quiet", "-c", "topic", "main");
@@ -93,6 +128,34 @@ void test("fails a conflict resolved by taking the topic branch's version", () =
 void test("passes the same merge when the merge commit is signed", () => {
   withRepository((cwd) => {
     conflictingBranches(cwd, "resolved\n");
+    git(cwd, "commit", "--quiet", "-s", "--no-edit");
+    const result = check(cwd, RANGE);
+    assert.equal(result.status, 0, result.stderr);
+  });
+});
+
+void test("fails an unsigned merge that the first parent's attributes cannot replay", () => {
+  withRepository((cwd) => {
+    binaryConflictMerge(cwd);
+    git(cwd, "commit", "--quiet", "--no-edit");
+    // The merge commit's own attribute is text, so a replay that reads the
+    // checkout resolves the file and would call this merge routine.
+    const replay = spawnSync("git", ["merge-tree", "--write-tree", "--no-messages", "change", "topic"], {
+      cwd,
+      encoding: "utf8",
+    });
+    assert.equal(replay.status, 0, "the fixture needs a checkout-attribute replay to succeed");
+    const merge = git(cwd, "rev-parse", "--short", "HEAD");
+    const result = check(cwd, RANGE);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(`${merge} Merge branch 'topic'`), result.stderr);
+    assert.match(result.stderr, /missing a valid Signed-off-by/);
+  });
+});
+
+void test("passes the same binary-resolution merge when the merge commit is signed", () => {
+  withRepository((cwd) => {
+    binaryConflictMerge(cwd);
     git(cwd, "commit", "--quiet", "-s", "--no-edit");
     const result = check(cwd, RANGE);
     assert.equal(result.status, 0, result.stderr);
