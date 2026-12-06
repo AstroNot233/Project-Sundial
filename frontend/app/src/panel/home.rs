@@ -5,8 +5,8 @@
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Context, DesignIcon, Disableable, IntoElement, div, home_dock, home_version_block,
-    home_version_loader, play_button, v_flex,
+    AnyElement, Context, DesignIcon, Disableable, Icon, IconName, IntoElement, div, home_account,
+    home_dock, home_dock_actions, home_version_block, home_version_loader, play_button, v_flex,
 };
 
 use crate::i18n::tr;
@@ -40,8 +40,32 @@ impl RootView {
                 )
                 .child(loader),
             )
-            .child(home_dock(cx).child(div()).child(play))
+            .child(
+                home_dock(cx).child(div()).child(
+                    home_dock_actions()
+                        .children(self.render_home_account(cx))
+                        .child(play),
+                ),
+            )
             .into_any_element()
+    }
+}
+
+impl RootView {
+    fn render_home_account(&self, cx: &mut Context<'_, Self>) -> Option<impl IntoElement + use<>> {
+        let accounts = self.accounts.read(cx);
+        let account = accounts.selected()?;
+        let provider = match account.server() {
+            Some(server) => server.name().to_owned(),
+            None if account.id().is_online() => tr(cx, "home.account-microsoft").to_owned(),
+            None => tr(cx, "home.account-offline").to_owned(),
+        };
+        Some(home_account(
+            Icon::new(IconName::User),
+            account.name().to_owned(),
+            provider,
+            cx,
+        ))
     }
 }
 

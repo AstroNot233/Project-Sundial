@@ -537,6 +537,8 @@
   "settings.title": "环境与设置",
   "settings.workspace.default": "使用默认目录",
   "settings.workspace.label": "工作区",
+  "home.account-microsoft": "微软账号",
+  "home.account-offline": "离线账号",
   "home.current-instance": "当前实例",
   "home.play": "开始游戏"
 }

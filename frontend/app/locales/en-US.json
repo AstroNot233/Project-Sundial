@@ -537,6 +537,8 @@
   "settings.title": "Environment & settings",
   "settings.workspace.default": "Use Default",
   "settings.workspace.label": "Workspace",
+  "home.account-microsoft": "Microsoft account",
+  "home.account-offline": "Offline account",
   "home.current-instance": "Current instance",
   "home.play": "Play"
 }

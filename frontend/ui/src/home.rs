@@ -32,6 +32,12 @@ const VERSION_GAP: crate::Pixels = px(10.);
 const VERSION_NAME_TEXT: crate::Pixels = px(15.);
 const VERSION_NAME_LINE: crate::Pixels = px(20.);
 const LOADER_MARK: crate::Pixels = px(20.);
+const AVATAR_SIZE: crate::Pixels = px(44.);
+const AVATAR_RADIUS: crate::Pixels = px(10.);
+const ACCOUNT_GAP: crate::Pixels = px(10.);
+const ACCOUNT_NAME_TEXT: crate::Pixels = px(14.);
+const ACCOUNT_NAME_LINE: crate::Pixels = px(19.);
+const DOCK_ACTIONS_GAP: crate::Pixels = px(16.);
 const LOADER_TEXT: crate::Pixels = px(22.);
 const LOADER_LINE: crate::Pixels = px(28.);
 const LOADER_GAP: crate::Pixels = px(8.);
@@ -65,6 +71,47 @@ pub fn home_stats(stats: impl IntoIterator<Item = Div>, cx: &App) -> Div {
         group = group.child(stat);
     }
     group
+}
+
+/// Builds the dock's end group that holds the account and the play action.
+pub fn home_dock_actions() -> Div {
+    h_flex().items_center().gap(DOCK_ACTIONS_GAP)
+}
+
+/// Builds the dock's account block: the avatar well beside the name and sign-in provider.
+pub fn home_account(
+    avatar: impl IntoElement,
+    name: impl Into<SharedString>,
+    provider: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let colors = Palette::current(cx).colors();
+    h_flex()
+        .gap(ACCOUNT_GAP)
+        .child(
+            h_flex()
+                .size(AVATAR_SIZE)
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .rounded(AVATAR_RADIUS)
+                .bg(rgb(colors.menu_picker_well))
+                .child(avatar),
+        )
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(ACCOUNT_NAME_TEXT)
+                        .line_height(ACCOUNT_NAME_LINE)
+                        .font_weight(tokens::ACTION_WEIGHT)
+                        .text_color(cx.theme().foreground)
+                        .child(name.into()),
+                )
+                .child(caption_text(provider, cx.theme().muted_foreground)),
+        )
 }
 
 /// Builds one statistic: a large value, its unit and a caption below.
