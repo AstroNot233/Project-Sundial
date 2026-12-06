@@ -97,10 +97,10 @@ pub fn category_chip(
     let (button, label_color, count_color, weight) = if selected {
         let accent = rgb(colors.accent_text).into();
         (
-            tonal_button(id, false, cx),
+            tonal_button(id, false, cx).shadow(colors.selected_chip_elevation()),
             accent,
             accent,
-            tokens::SELECT_WEIGHT,
+            tokens::ACTION_WEIGHT,
         )
     } else {
         let count_color = if warning {
@@ -109,14 +109,15 @@ pub fn category_chip(
             cx.theme().muted_foreground
         };
         (
-            crate::secondary_button(id, false, cx),
+            unselected_chip(id, cx),
             rgb(colors.icon_button_foreground).into(),
             count_color,
             tokens::INPUT_WEIGHT,
         )
     };
     button
-        .h(tokens::SELECT_HEIGHT)
+        .h(tokens::SMALL_BUTTON_HEIGHT)
+        .rounded(tokens::SMALL_BUTTON_RADIUS)
         .px(tokens::SELECT_START)
         .selected(selected)
         .toggled(selected)
@@ -147,6 +148,17 @@ pub fn category_chip(
                         .child(count.to_string()),
                 ),
         )
+}
+
+/// An unselected chip has no fill until hovered.
+fn unselected_chip(id: impl Into<ElementId>, cx: &App) -> Button {
+    let colors = Palette::current(cx).colors();
+    let hover = rgba(colors.icon_button_hover).into();
+    let style = ButtonCustomVariant::new(cx)
+        .foreground(rgb(colors.icon_button_foreground).into())
+        .hover(hover)
+        .active(hover);
+    Button::new(id).custom(style)
 }
 
 /// Builds a square navigation item with a visible icon and caption.

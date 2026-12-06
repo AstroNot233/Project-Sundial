@@ -145,6 +145,8 @@ pub(super) struct Colors {
     pub(super) menu_shadow_far: u32,
     pub(super) menu_shadow_near: u32,
     menu_picker_well_inner: u32,
+    chip_highlight: u32,
+    chip_shadow: u32,
     menu_picker_well_inner_blur: Pixels,
     menu_picker_well_drop: Option<u32>,
     pub(super) progress_track: u32,
@@ -203,6 +205,8 @@ pub(super) const DARK: Colors = Colors {
     menu_shadow_far: 0x0000006B,
     menu_shadow_near: 0x00000047,
     menu_picker_well_inner: 0x00000061,
+    chip_highlight: 0xFFFFFF1A,
+    chip_shadow: 0x0000004D,
     menu_picker_well_inner_blur: px(1.),
     menu_picker_well_drop: Some(0xFFFFFF0D),
     progress_track: 0x4C515B,
@@ -261,12 +265,14 @@ pub(super) const LIGHT: Colors = Colors {
     menu_shadow_far: 0x1E233229,
     menu_shadow_near: 0x1E233214,
     menu_picker_well_inner: 0xFFFFFFB3,
+    chip_highlight: 0xFFFFFFE6,
+    chip_shadow: 0xD6538C38,
     menu_picker_well_inner_blur: px(0.),
     menu_picker_well_drop: None,
     progress_track: 0xD4D6DA,
     chrome: "#DCDFE4",
     field: "#E2E5E9",
-    recessed: 0xE2E5E9,
+    recessed: 0xDCE0E6,
     primary_highlight: 0xFFFFFF59,
     primary_shadow: 0x96285A40,
     secondary_highlight: 0xFFFFFFB3,
@@ -304,6 +310,14 @@ impl Colors {
             .map(|color| shadow(color, px(2.), false))
             .chain([shadow(self.secondary_highlight, px(0.), true)])
             .collect()
+    }
+
+    /// The lift of a selected filter chip.
+    pub(super) fn selected_chip_elevation(&self) -> Vec<BoxShadow> {
+        vec![
+            shadow(self.chip_shadow, px(2.), false),
+            shadow(self.chip_highlight, px(0.), true),
+        ]
     }
 
     /// The top highlight alone, for raised bands and selected tiles without a drop shadow.

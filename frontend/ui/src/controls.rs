@@ -239,7 +239,8 @@ pub fn text_input(state: &Entity<InputState>, disabled: bool, cx: &App) -> Input
         .rounded(tokens::CONTROL_RADIUS)
         .text_size(tokens::CONTROL_TEXT)
         .line_height(tokens::CONTROL_LINE)
-        .font_weight(tokens::INPUT_WEIGHT);
+        .font_weight(tokens::INPUT_WEIGHT)
+        .border_color(cx.theme().transparent);
     if disabled {
         input
     } else {
@@ -251,13 +252,26 @@ pub fn text_input(state: &Entity<InputState>, disabled: bool, cx: &App) -> Input
 
 /// Builds a search field with a leading search icon and the toolbar or compact height.
 pub fn search_input(state: &Entity<InputState>, compact: bool, disabled: bool, cx: &App) -> Input {
-    let height = if compact {
-        tokens::COMPACT_BUTTON_HEIGHT
+    let (height, text, icon) = if compact {
+        (
+            tokens::COMPACT_BUTTON_HEIGHT,
+            tokens::SELECT_TEXT,
+            tokens::MENU_SEARCH_ICON_SIZE,
+        )
     } else {
-        tokens::CONTROL_HEIGHT
+        (
+            tokens::CONTROL_HEIGHT,
+            tokens::CONTROL_TEXT,
+            tokens::MENU_ICON_SIZE,
+        )
     };
     Styled::h(text_input(state, disabled, cx), height)
-        .prefix(Icon::new(IconName::Search).text_color(cx.theme().muted_foreground))
+        .text_size(text)
+        .prefix(
+            Icon::new(IconName::Search)
+                .size(icon)
+                .text_color(cx.theme().muted_foreground),
+        )
 }
 
 /// Builds a compact picker trigger; the caller controls its width and menu state.
@@ -366,10 +380,13 @@ pub fn segmented_tab(
 
 /// Builds a compact sort or filter action with a leading icon.
 pub fn filter_button(id: impl Into<ElementId>, icon: impl Into<Icon>, cx: &App) -> Button {
+    let colors = Palette::current(cx).colors();
     secondary_button(id, false, cx)
         .small()
         .h(tokens::SELECT_HEIGHT)
         .ps(tokens::SELECT_END, cx)
         .pe(tokens::SELECT_START, cx)
-        .icon(icon.into())
+        .text_size(tokens::SELECT_TEXT)
+        .line_height(tokens::SELECT_LINE)
+        .icon(icon.into().text_color(rgb(colors.icon_button_foreground)))
 }
