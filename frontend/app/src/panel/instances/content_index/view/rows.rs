@@ -10,9 +10,9 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     Anchor, AnyElement, App, Button, ButtonVariants, CheckboxState, Disableable, Div, ElementId,
     IconName, InteractiveElement, IntoElement, ListColumn, ListRowKind, ObjectFit, QuietMenuItem,
-    QuietSwitch, SharedString, Sizable, Window, div, h_flex, img, list_actions, list_art,
-    list_badge, list_cell, list_icon_button, list_meta, list_primary, list_row, list_title,
-    list_update_icon, list_version, quiet_dropdown, quiet_row_checkbox, quiet_tooltip,
+    QuietSwitch, SharedString, Sizable, Window, div, h_flex, img, list_action_spacer, list_actions,
+    list_art, list_badge, list_cell, list_icon_button, list_meta, list_primary, list_row,
+    list_title, list_update_icon, list_version, quiet_dropdown, quiet_row_checkbox, quiet_tooltip,
 };
 
 use super::super::selection::Selection;
@@ -212,8 +212,12 @@ fn actions(
             action(RowAction::SetEnabled(path.clone(), *enabled), window, cx)
         })
     });
+    let update = match update {
+        Some(label) => update_indicator(&entry.relative_path, label, cx).into_any_element(),
+        None => list_action_spacer().into_any_element(),
+    };
     list_actions(KIND)
-        .children(update.map(|label| update_indicator(&entry.relative_path, label, cx)))
+        .child(update)
         .children(switch)
         .child(row_menu(entry, busy, action.clone(), cx))
 }

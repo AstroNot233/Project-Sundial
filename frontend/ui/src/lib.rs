@@ -43,11 +43,11 @@ pub use controls::{
 pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast};
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_rail, navigation_tile, tag};
 pub use list::{
-    ListColumn, ListRowKind, ListSort, list_actions, list_art, list_badge, list_cell,
-    list_description, list_game_version, list_group_header, list_group_toggle, list_header,
-    list_header_cell, list_icon_button, list_loader, list_meta, list_meta_line, list_primary,
-    list_row, list_section_label, list_stat, list_stat_line, list_title, list_update_icon,
-    list_version,
+    ListColumn, ListRowKind, ListSort, list_action_spacer, list_actions, list_art, list_badge,
+    list_cell, list_description, list_game_version, list_group_header, list_group_toggle,
+    list_header, list_header_cell, list_icon_button, list_loader, list_meta, list_meta_line,
+    list_primary, list_row, list_section_label, list_stat, list_stat_line, list_title,
+    list_update_icon, list_version,
 };
 pub use menu::{
     QuietFilterItem, QuietFilterMenu, QuietMenu, QuietMenuItem, quiet_dropdown,

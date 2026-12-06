@@ -5,10 +5,10 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     CheckboxState, Context, DesignIcon, IconName, IntoElement, ListColumn, ListRowKind,
     QuietSwitch, TagKind, Window, add_button, category_chip, detail_toolbar_surface, h_flex,
-    list_actions, list_art, list_badge, list_cell, list_description, list_header, list_header_cell,
-    list_icon_button, list_meta, list_meta_line, list_primary, list_row, list_stat, list_stat_line,
-    list_title, list_update_icon, list_version, quiet_row_checkbox, search_input, secondary_button,
-    tag, tonal_button, v_flex,
+    list_action_spacer, list_actions, list_art, list_badge, list_cell, list_description,
+    list_header, list_header_cell, list_icon_button, list_meta, list_meta_line, list_primary,
+    list_row, list_stat, list_stat_line, list_title, list_update_icon, list_version,
+    quiet_row_checkbox, search_input, secondary_button, tag, tonal_button, v_flex,
 };
 
 use super::super::{ComponentPreview, tr};
@@ -175,8 +175,10 @@ impl ComponentPreview {
         .child(list_version(version, file, !enabled, cx))
         .child(
             list_actions(kind)
-                .when(index == 0, |actions| {
-                    actions.child(list_update_icon(DesignIcon::Download, cx))
+                .child(if index == 0 {
+                    list_update_icon(DesignIcon::Download, cx)
+                } else {
+                    list_action_spacer()
                 })
                 .child(
                     QuietSwitch::new(("preview-content-enabled", index), name, enabled)

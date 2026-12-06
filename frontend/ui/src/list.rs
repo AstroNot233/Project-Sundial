@@ -351,6 +351,11 @@ pub fn list_icon_button(
         .tooltip(label)
 }
 
+/// Keeps an empty action slot so the controls after it stay in their column.
+pub fn list_action_spacer() -> Div {
+    div().size(list::ACTION_SIZE).flex_shrink_0()
+}
+
 /// Builds the update-available glyph in a row action slot.
 pub fn list_update_icon(icon: impl Into<Icon>, cx: &App) -> Div {
     h_flex()
