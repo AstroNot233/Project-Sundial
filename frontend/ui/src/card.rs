@@ -26,6 +26,8 @@ const ART_SIZE: crate::Pixels = px(44.);
 const ART_RADIUS: crate::Pixels = px(12.);
 const NEW_ICON: crate::Pixels = px(18.);
 const NEW_MIN_HEIGHT: crate::Pixels = px(178.);
+const LOADER_MARK: crate::Pixels = px(14.);
+const LOADER_GAP: crate::Pixels = px(6.);
 const COVER_HEIGHT: crate::Pixels = px(172.);
 const COVER_INSET: crate::Pixels = px(12.);
 const GALLERY_TOP: crate::Pixels = px(12.);
@@ -200,6 +202,24 @@ pub fn gallery_body() -> Div {
         .pt(GALLERY_TOP)
         .px(BODY_INSET)
         .pb(GALLERY_BOTTOM)
+}
+
+/// Builds a card's loader item: the loader mark when one is drawn, then its name.
+pub fn card_loader(kind: &str, name: impl Into<SharedString>, cx: &App) -> Div {
+    let mark =
+        crate::LoaderMark::for_kind(kind).map(|mark| crate::loader_mark(mark, LOADER_MARK, cx));
+    h_flex()
+        .flex_shrink_0()
+        .gap(LOADER_GAP)
+        .children(mark)
+        .child(
+            div()
+                .text_size(list::META_TEXT)
+                .line_height(list::META_LINE)
+                .font_weight(tokens::INPUT_WEIGHT)
+                .text_color(rgb(Palette::current(cx).colors().icon_button_foreground))
+                .child(name.into()),
+        )
 }
 
 /// Builds the card that starts a new instance; the caller attaches the action.

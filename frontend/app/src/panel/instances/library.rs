@@ -7,8 +7,8 @@ use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, Context, DesignIcon, ElementId, IconName, IntoElement, ListRowKind, card_art,
-    card_body, card_footer, h_flex, instance_card, launch_button, list_meta, list_meta_line,
-    list_title, segmented_control, segmented_tab, v_flex,
+    card_body, card_footer, card_loader, h_flex, instance_card, launch_button, list_meta,
+    list_meta_line, list_title, segmented_control, segmented_tab, v_flex,
 };
 
 use crate::i18n::tr;
@@ -100,11 +100,16 @@ impl RootView {
                             false,
                             cx,
                         ))
-                        .child(list_meta_line().child(list_meta(
-                            None,
-                            super::loader_label(kind),
-                            cx,
-                        ))),
+                        .child(
+                            list_meta_line()
+                                .child(card_loader(kind, super::loader_label(kind), cx))
+                                .children(
+                                    entry
+                                        .game()
+                                        .and_then(|game| game.base().map(str::to_owned))
+                                        .map(|version| list_meta(None, version, cx)),
+                                ),
+                        ),
                 ),
         )
         .child(

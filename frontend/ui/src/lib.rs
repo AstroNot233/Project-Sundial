@@ -41,8 +41,8 @@ pub use asset_source::{DesignIcon, LauncherAssets};
 pub use breadcrumb::{breadcrumb, breadcrumb_item};
 pub use button::Button;
 pub use card::{
-    card_art, card_body, card_footer, gallery_badge, gallery_body, gallery_cover, gallery_favorite,
-    instance_card, new_instance_card,
+    card_art, card_body, card_footer, card_loader, gallery_badge, gallery_body, gallery_cover,
+    gallery_favorite, instance_card, new_instance_card,
 };
 pub use cart::{
     cart_art, cart_caption, cart_instance_selector, cart_list, cart_list_header, cart_panel,
