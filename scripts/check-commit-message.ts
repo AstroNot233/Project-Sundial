@@ -31,6 +31,7 @@ import { pathToFileURL } from "node:url";
 const TRAILER_LINE = /^[A-Za-z][A-Za-z-]*: \S/u;
 const SIGN_OFF = /^Signed-off-by: .+ <.+@.+>$/mu;
 const COMMIT_FIELDS = 3;
+const MERGE_PARENTS = 2;
 const NON_ASCII = /[^ -~]/u;
 const CO_AUTHOR_KEY = /^co-authored-by$/u;
 const TRAILER_OUTPUT = /^([A-Za-z][A-Za-z0-9-]{0,63}):[ \t]*(.*)$/u;
@@ -364,7 +365,13 @@ function checkMessageFile(messagePath: string): number {
   return nonEnglish.length === 0 && offenders.length === 0 ? 0 : 1;
 }
 
-function unsignedCommit(sha: string): string | undefined {
+/// A routine merge has no content of its own to certify; a conflict resolved
+/// by hand or a tree the merge built does.
+function unsignedCommit(record: string): string | undefined {
+  const [sha = "", ...parents] = record.split(" ");
+  const routineMerge = parents.length >= MERGE_PARENTS &&
+    git(["diff-tree", "--cc", "--no-commit-id", "-r", sha]).trim() === "";
+  if (routineMerge) return undefined;
   const [shortSha, subject, message] = git([
     "show", "-s", "--no-show-signature", "--format=%h%x00%s%x00%B",
     sha, "--",
@@ -374,14 +381,13 @@ function unsignedCommit(sha: string): string | undefined {
 }
 
 function checkCommitRange(base: string, head: string): number {
-  const commits = git([
-    "rev-list", "--no-merges", "--reverse", `${base}..${head}`, "--",
-  ]).trim().split("\n").filter(Boolean);
+  const commits = git(["rev-list", "--parents", "--reverse", `${base}..${head}`, "--"])
+    .trim().split("\n").filter(Boolean);
   const unsigned = commits.map(unsignedCommit)
     .filter((commit) => commit !== undefined);
 
   if (unsigned.length === 0) {
-    console.log("All non-merge commits in the range satisfy the DCO sign-off check.");
+    console.log("All commits in the range that need a sign-off satisfy the DCO check.");
     return 0;
   }
 

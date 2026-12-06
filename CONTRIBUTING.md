@@ -372,12 +372,16 @@ Install prek from the release installer or with `cargo install prek --locked`.
 Use an English [Conventional Commit](https://www.conventionalcommits.org/)
 subject and create each commit with `git commit -s` to add the Developer
 Certificate of Origin (DCO) trailer `Signed-off-by: Name <email>`. Include
-`Assisted-by` when an agent contributed to the commit.
+`Assisted-by` when an agent contributed to the commit. A merge commit needs the
+trailer only when the merge itself introduced content: a routine merge that
+combines its parents is exempt, while a merge that resolves a conflict by hand
+or builds a tree of its own certifies that content like an authored commit.
 
-The `DCO sign-off` CI job checks every non-merge commit introduced by a pull
-request targeting `main` or pushed to `main`. It exempts pull requests with a
-GitHub bot as the author or event sender, and pushes with a GitHub bot as the
-event sender. Its failure log lists the commits that need a valid sign-off.
+The `DCO sign-off` CI job checks every commit introduced by a pull request
+targeting `main` or pushed to `main` that needs a sign-off, meaning authored
+commits and merges that carry content of their own. It exempts pull requests
+with a GitHub bot as the author or event sender, and pushes with a GitHub bot as
+the event sender. Its failure log lists the commits that need a valid sign-off.
 
 `Co-authored-by` is reserved for people. AI agents and AI reviewers belong in
 an `Assisted-by: <tool>` trailer; automation accounts such as Dependabot and
