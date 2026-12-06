@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_i18n"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Bundled desktop translation catalogs and locale-tag message lookup"
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+rust-embed = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

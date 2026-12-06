@@ -135,7 +135,7 @@ SPDX-License-Identifier = "GPL-3.0-only"
 
 # JSON cannot carry comments.
 [[annotations]]
-path = [".vscode/settings.json", "package.json", "host/*/package.json", "frontend/app/locales/*.json", "tsconfig.json"]
+path = [".vscode/settings.json", "package.json", "host/*/package.json", "shared/i18n/locales/*.json", "tsconfig.json"]
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 

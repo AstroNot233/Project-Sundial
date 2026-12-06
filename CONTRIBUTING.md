@@ -527,12 +527,14 @@ wrote part of the change. See `AGENTS.md` for the full convention.
 
 ## Desktop translations
 
-The desktop launcher reads bundled string catalogs in `frontend/app/locales/`.
-JSON catalogs in that directory are embedded at build time. Use a stable,
-feature-scoped key in `en-US.json`, and add it to each translation catalog.
-Put complete sentences in the catalog. Named arguments such as `{code}` may be
-reordered, but their names must not change. Keep technical diagnostics and
-user-supplied content separate from interface copy.
+The desktop launcher reads bundled string catalogs from the `axlauncher_i18n`
+package in `shared/i18n/`. JSON catalogs in `shared/i18n/locales/` are embedded
+at build time, and the package exposes lookup by locale tag without depending
+on the launcher or its UI toolkit. Use a stable, feature-scoped key in
+`en-US.json`, and add it to each translation catalog. Put complete sentences in
+the catalog. Named arguments such as `{code}` may be reordered, but their names
+must not change. Keep technical diagnostics and user-supplied content separate
+from interface copy.
 
 The root `crowdin.yml` configures the source and export paths for a file-based
 Crowdin project. A maintainer can connect the repository in Crowdin's GitHub
@@ -542,5 +544,7 @@ Chinese translations once before enabling synchronization, then review the
 integration's translation pull requests like any other code change. No Crowdin
 credentials or runtime connection are needed by the launcher.
 
-Run `cargo test -p axlauncher_frontend --locked i18n::tests` to check catalog
-coverage and named arguments.
+Run `cargo test -p axlauncher_i18n --locked` for catalog parity, named
+arguments, locale fallback and interpolation. Run
+`cargo test -p axlauncher_policy_tests --locked translation_keys` to check that
+every literal message key in the frontend sources exists in `en-US.json`.
