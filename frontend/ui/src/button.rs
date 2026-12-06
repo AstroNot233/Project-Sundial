@@ -39,6 +39,7 @@ struct Content {
     loading: bool,
     named: bool,
     icon_size: Option<Pixels>,
+    icon_color: Option<crate::Hsla>,
     gap: Option<Pixels>,
 }
 
@@ -109,6 +110,12 @@ impl Button {
     /// Overrides the leading icon's size beside a label.
     pub fn icon_size(mut self, size: Pixels) -> Self {
         self.content.icon_size = Some(size);
+        self
+    }
+
+    /// Colors the leading icon beside a label differently from the label.
+    pub fn icon_color(mut self, color: impl Into<crate::Hsla>) -> Self {
+        self.content.icon_color = Some(color.into());
         self
     }
 
@@ -311,10 +318,13 @@ impl Content {
                 .min_w_0()
                 .items_center()
                 .gap(self.gap.unwrap_or(metrics.gap))
-                .children(
-                    self.icon
-                        .map(|icon| icon.size(self.icon_size.unwrap_or(metrics.icon))),
-                )
+                .children(self.icon.map(|icon| {
+                    let icon = icon.size(self.icon_size.unwrap_or(metrics.icon));
+                    match self.icon_color {
+                        Some(color) => icon.text_color(color),
+                        None => icon,
+                    }
+                }))
                 .child(
                     div()
                         .min_w_0()

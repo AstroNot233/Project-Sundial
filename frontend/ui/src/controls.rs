@@ -34,8 +34,9 @@ pub fn primary_button(id: impl Into<ElementId>, disabled: bool, cx: &App) -> But
 /// Builds the neutral action button for toolbars and dialogs.
 pub fn secondary_button(id: impl Into<ElementId>, disabled: bool, cx: &App) -> Button {
     let colors = Palette::current(cx).colors();
-    let button =
-        shape_action(Button::new(id).secondary(), disabled, cx).font_weight(tokens::SELECT_WEIGHT);
+    let button = shape_action(Button::new(id).secondary(), disabled, cx)
+        .font_weight(tokens::SELECT_WEIGHT)
+        .icon_color(rgb(colors.icon_button_foreground));
     if disabled {
         button
     } else {
@@ -120,7 +121,10 @@ fn action_with_emphasis(
     if emphasized {
         primary_button(id, disabled, cx)
     } else {
-        secondary_button(id, disabled, cx).font_weight(tokens::ACTION_WEIGHT)
+        // Launch and add actions draw their icon in the label's color.
+        secondary_button(id, disabled, cx)
+            .font_weight(tokens::ACTION_WEIGHT)
+            .icon_color(cx.theme().foreground)
     }
 }
 
