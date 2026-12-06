@@ -17,7 +17,7 @@ fn stored_loader_kinds_pick_their_drawn_marks() {
 }
 
 #[test]
-fn forge_switches_its_blue_with_the_theme() {
+fn forge_switches_its_anvil_tone_with_the_theme() {
     let dark = LoaderMark::Forge.image(Palette::Dark);
     let light = LoaderMark::Forge.image(Palette::Light);
     assert_ne!(dark.bytes(), light.bytes());

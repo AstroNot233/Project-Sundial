@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Full-colour marks for the mod loaders the Ardot design draws.
+//! The official marks of the mod loaders, drawn in the loader column and on cards.
 
 use std::sync::{Arc, LazyLock};
 
@@ -40,11 +40,15 @@ fn svg(bytes: &'static [u8]) -> Arc<Image> {
     Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()))
 }
 
+fn png(bytes: &'static [u8]) -> Arc<Image> {
+    Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
+}
+
 static FABRIC: LazyLock<Arc<Image>> =
-    LazyLock::new(|| svg(include_bytes!("../assets/loaders/fabric.svg")));
+    LazyLock::new(|| png(include_bytes!("../assets/loaders/fabric.png")));
 static NEOFORGE: LazyLock<Arc<Image>> =
-    LazyLock::new(|| svg(include_bytes!("../assets/loaders/neoforge.svg")));
-// The light theme darkens Forge's blue so the anvil keeps its contrast.
+    LazyLock::new(|| png(include_bytes!("../assets/loaders/neoforge.png")));
+// Forge's light anvil would vanish on light surfaces, so the light theme draws it dark.
 static FORGE_DARK: LazyLock<Arc<Image>> =
     LazyLock::new(|| svg(include_bytes!("../assets/loaders/forge-dark.svg")));
 static FORGE_LIGHT: LazyLock<Arc<Image>> =

@@ -191,3 +191,14 @@ SPDX-License-Identifier = "BSD-3-Clause"
 path = ".agents/skills/turborepo/**"
 SPDX-FileCopyrightText = "Copyright holder not stated"
 SPDX-License-Identifier = "GPL-3.0-only"
+
+# Official loader marks, used to identify the mod loaders an instance runs.
+[[annotations]]
+path = "frontend/ui/assets/loaders/fabric.png"
+SPDX-FileCopyrightText = "FabricMC contributors"
+SPDX-License-Identifier = "LicenseRef-Loader-Marks"
+
+[[annotations]]
+path = "frontend/ui/assets/loaders/neoforge.png"
+SPDX-FileCopyrightText = "NeoForged contributors"
+SPDX-License-Identifier = "LicenseRef-Loader-Marks"
