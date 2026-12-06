@@ -77,7 +77,7 @@ fn startup_prioritizes_portable_then_marker_then_registration_then_override() {
     assert_eq!(run(|| false).path(DataPath::Root), isolated);
     assert_eq!(run(|| true).path(DataPath::Root), system);
     let marker = InstallMarker::new("stable".into(), "fixture".into(), 1).unwrap();
-    marker.write_to_install_dir(&install).unwrap();
+    crate::write_install_marker(&marker, &install).unwrap();
     assert_eq!(
         run(|| panic!("P1 takes precedence")).path(DataPath::Root),
         system
