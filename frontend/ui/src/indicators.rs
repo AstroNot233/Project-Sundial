@@ -62,6 +62,7 @@ pub fn tag(
         .bg(fill)
         .when(source, |tag| {
             tag.min_w(tokens::TAG_SOURCE_WIDTH)
+                .px_0()
                 .pb(tokens::TAG_SOURCE_BOTTOM_INSET)
         })
         .when(matches!(kind, TagKind::Primary | TagKind::Neutral), |tag| {
