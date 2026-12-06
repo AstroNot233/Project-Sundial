@@ -7,16 +7,16 @@
 use axlauncher_ui::GroupBox;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity, Icon,
-    IconName, IntoElement, Label, Render, ScrollableElement, Sidebar, SidebarMenu, Sizable,
-    StyledExt, Window, div, h_flex, v_flex,
+    ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
+    IconName, IntoElement, Label, Render, ScrollableElement, Sizable, StyledExt, Window, div,
+    h_flex, navigation_rail, navigation_tile, v_flex,
 };
 
 use crate::i18n::tr;
 
 use super::RootView;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
     Home,
     Instances,
@@ -98,60 +98,37 @@ impl RootView {
         panel
     }
 
-    fn render_sidebar(&self, cx: &Context<'_, Self>) -> Sidebar<SidebarMenu> {
-        let collapsed = self.sidebar_collapsed;
-        let toggle_label = if collapsed {
-            tr(cx, "navigation.sidebar.expand")
-        } else {
-            tr(cx, "navigation.sidebar.collapse")
-        };
-        let toggle = sidebar_button(
-            "toggle-sidebar",
-            IconName::Menu,
-            toggle_label,
-            (!collapsed).then_some("Axolotl"),
-        )
-        .tooltip(toggle_label)
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.sidebar_collapsed = !view.sidebar_collapsed;
-            cx.notify();
-        }));
-
-        // The Button controls keep both groups keyboard-operable.
-        let footer = v_flex()
-            .w_full()
-            .gap_1()
-            .child(self.navigation_button(Page::Settings, cx));
+    fn render_sidebar(&self, cx: &Context<'_, Self>) -> AnyElement {
+        let primary = [
+            Page::Home,
+            Page::Instances,
+            Page::Content,
+            Page::Discover,
+            Page::Downloads,
+        ]
+        .into_iter()
+        .map(|page| self.navigation_button(page, cx).into_any_element());
+        let mut footer = vec![
+            self.navigation_button(Page::Settings, cx)
+                .into_any_element(),
+        ];
         #[cfg(feature = "dev-tools")]
-        let footer = footer
-            .child(self.navigation_button(Page::Debug, cx))
-            .child(self.navigation_button(Page::ComponentPreview, cx));
-        Sidebar::new("main-sidebar")
-            .w_40()
-            .collapsed(collapsed)
-            .header(
-                v_flex()
-                    .w_full()
-                    .gap_1()
-                    .child(toggle)
-                    .child(self.navigation_button(Page::Home, cx))
-                    .child(self.navigation_button(Page::Instances, cx))
-                    .child(self.navigation_button(Page::Content, cx))
-                    .child(self.navigation_button(Page::Discover, cx))
-                    .child(self.navigation_button(Page::Downloads, cx)),
-            )
-            .footer(footer)
+        footer.extend([
+            self.navigation_button(Page::Debug, cx).into_any_element(),
+            self.navigation_button(Page::ComponentPreview, cx)
+                .into_any_element(),
+        ]);
+        navigation_rail("main-sidebar", primary, footer, cx)
     }
 
     fn navigation_button(&self, page: Page, cx: &Context<'_, Self>) -> Button {
-        let label = page.label(cx);
-        sidebar_button(
+        navigation_tile(
             ElementId::named_usize("navigate", page as usize),
             page.icon(),
-            label,
-            (!self.sidebar_collapsed).then_some(label),
+            page.label(cx),
+            self.page == page,
+            cx,
         )
-        .toggled(self.page == page)
         .on_click(cx.listener(move |view, _, window, cx| {
             view.navigate(page, window, cx);
         }))
@@ -319,25 +296,6 @@ impl Render for RootView {
     }
 }
 
-fn sidebar_button(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    label: &'static str,
-    text: Option<&'static str>,
-) -> Button {
-    let button = Button::new(id)
-        .small()
-        .w_full()
-        .ghost()
-        .accessibility_label(label);
-    match text {
-        Some(text) => button.child(
-            h_flex()
-                .w_full()
-                .gap_2()
-                .child(Icon::new(icon).size_4().flex_shrink_0())
-                .child(text),
-        ),
-        None => button.icon(icon).tooltip(label),
-    }
-}
+#[cfg(test)]
+#[path = "../../../../tests/frontend/app/src/panel/shell.rs"]
+mod tests;

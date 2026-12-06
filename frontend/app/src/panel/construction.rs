@@ -67,7 +67,6 @@ impl RootView {
         let component_preview = cx.new(|cx| component_preview::ComponentPreview::new(window, cx));
         Self {
             page: shell::Page::Home,
-            sidebar_collapsed: false,
             downloads: Self::new_downloads(&init.events, window, cx),
             discover: Self::new_discover(&loaded, &init.events, window, cx),
             #[cfg(feature = "dev-tools")]

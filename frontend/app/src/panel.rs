@@ -56,7 +56,6 @@ const DEFAULT_PLAYER: &str = "Player";
 
 pub(crate) struct RootView {
     page: shell::Page,
-    sidebar_collapsed: bool,
     events: DesktopEvents,
     ui: FrontendScheduler,
     paths: Option<DataRoot>,

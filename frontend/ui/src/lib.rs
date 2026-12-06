@@ -32,8 +32,8 @@ pub use controls::{
     play_button, prepend_icon_button, primary_button, search_input, secondary_button,
     segmented_control, segmented_tab, square_icon_button, text_input, tonal_button,
 };
-pub use feedback::{ProgressState, quiet_progress, quiet_toast};
-pub use indicators::{TagKind, category_chip, edge_tabs, navigation_tile, tag};
+pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast};
+pub use indicators::{TagKind, category_chip, edge_tabs, navigation_rail, navigation_tile, tag};
 pub use menu::{
     QuietFilterItem, QuietFilterMenu, QuietMenu, QuietMenuItem, quiet_dropdown,
     quiet_filter_dropdown,

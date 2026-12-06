@@ -447,8 +447,6 @@
   "navigation.instances": "实例",
   "navigation.reload": "重新加载",
   "navigation.settings": "设置",
-  "navigation.sidebar.collapse": "收起侧栏",
-  "navigation.sidebar.expand": "展开侧栏",
   "settings.data-directory.apply": "应用",
   "settings.data-directory.hint": "选择数据目录后即可使用其他设置。",
   "settings.data-directory.label": "数据目录",

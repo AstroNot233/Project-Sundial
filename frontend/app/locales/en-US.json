@@ -447,8 +447,6 @@
   "navigation.instances": "Instances",
   "navigation.reload": "Reload",
   "navigation.settings": "Settings",
-  "navigation.sidebar.collapse": "Collapse sidebar",
-  "navigation.sidebar.expand": "Expand sidebar",
   "settings.data-directory.apply": "Apply",
   "settings.data-directory.hint": "Choose a data directory to enable the other sections.",
   "settings.data-directory.label": "Data directory",

@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use gpui_kit::{
-    base::LogicalStyledExt,
+    base::{LogicalStyledExt, TestSupportExt as _},
     component::{Selectable, button::ButtonCustomVariant},
     prelude::FluentBuilder,
 };
 
 use crate::{
-    ActiveTheme, App, Button, ButtonVariants, Div, ElementId, Hsla, Icon, InteractiveElement,
-    Label, Palette, ParentElement, SharedString, Stateful, Styled, div, h_flex, rgb, rgba, tokens,
-    tonal_button, v_flex,
+    ActiveTheme, AnyElement, App, Button, ButtonVariants, Div, ElementId, Hsla, Icon,
+    InteractiveElement, Label, Palette, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, div, h_flex, rgb, rgba, tokens, tonal_button, v_flex,
 };
 
 /// Visual meaning of a non-interactive tag in a content row.
@@ -170,6 +170,11 @@ pub fn navigation_tile(
     } else {
         foreground
     };
+    let weight = if selected {
+        tokens::SELECT_WEIGHT
+    } else {
+        tokens::INPUT_WEIGHT
+    };
     let style = ButtonCustomVariant::new(cx)
         .foreground(foreground)
         .hover(rgba(colors.icon_button_hover).into())
@@ -191,14 +196,63 @@ pub fn navigation_tile(
                 .size_full()
                 .items_center()
                 .justify_center()
-                .gap_1()
-                .child(Into::<Icon>::into(icon).text_color(icon_foreground))
+                .gap(tokens::NAV_GAP)
                 .child(
-                    Label::new(label)
+                    Into::<Icon>::into(icon)
+                        .size(tokens::NAV_ICON_SIZE)
+                        .text_color(icon_foreground),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_center()
                         .text_size(tokens::TAG_TEXT)
-                        .text_color(foreground),
+                        .line_height(tokens::NAV_LABEL_LINE)
+                        .font_weight(weight)
+                        .text_color(foreground)
+                        .child(label),
                 ),
         )
+}
+
+/// Vertical 72px navigation rail separating primary and footer tiles.
+pub fn navigation_rail(
+    id: impl Into<ElementId>,
+    primary: impl IntoIterator<Item = AnyElement>,
+    footer: impl IntoIterator<Item = AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    use crate::IntoElement as _;
+
+    v_flex()
+        .id(id)
+        .test_support()
+        .h_full()
+        .w(tokens::SIDEBAR_WIDTH)
+        .flex_shrink_0()
+        .bg(cx.theme().sidebar)
+        .px(tokens::SIDEBAR_INSET_X)
+        .pt(tokens::SIDEBAR_TOP)
+        .pb(tokens::SIDEBAR_BOTTOM)
+        .overflow_y_scroll()
+        .child(
+            v_flex()
+                .w_full()
+                .gap(tokens::SIDEBAR_GROUP_GAP)
+                .children(primary),
+        )
+        .child(div().flex_1().min_h(tokens::SIDEBAR_SPACER_MIN))
+        .child(
+            v_flex()
+                .w_full()
+                .gap(tokens::SIDEBAR_GROUP_GAP)
+                .children(footer),
+        )
+        .into_any_element()
 }
 
 /// Frames an icon-only group of edge navigation controls.
