@@ -45,6 +45,7 @@ mod download_limits;
 #[path = "panel/downloads/page.rs"]
 mod downloads;
 mod environment;
+mod home;
 mod instances;
 mod java;
 mod memory_edits;

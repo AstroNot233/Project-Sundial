@@ -232,7 +232,10 @@ impl RootView {
 
     fn page_sections(&mut self, cx: &mut Context<'_, Self>) -> Vec<AnyElement> {
         match self.page {
-            Page::Home => vec![self.accounts.clone().into_any_element()],
+            Page::Home => vec![
+                self.render_home(cx),
+                self.accounts.clone().into_any_element(),
+            ],
             Page::Instances => vec![self.render_instances(cx)],
             Page::Content => vec![self.content_index.clone().into_any_element()],
             Page::Discover => vec![self.discover.clone().into_any_element()],
