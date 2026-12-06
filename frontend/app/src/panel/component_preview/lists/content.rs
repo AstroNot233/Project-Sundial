@@ -4,12 +4,13 @@
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     CheckboxState, Context, DesignIcon, IconName, IntoElement, ListColumn, ListRowKind,
-    QuietSwitch, TagKind, Window, add_button, category_chip, detail_header_surface,
-    detail_header_title, detail_toolbar_surface, filled_icon_button, folder_tab, folder_tabs,
-    h_flex, list_action_spacer, list_actions, list_art, list_badge, list_cell, list_description,
-    list_header, list_header_cell, list_icon_button, list_meta, list_meta_line, list_primary,
-    list_row, list_stat, list_stat_line, list_title, list_update_icon, list_version, play_button,
-    quiet_row_checkbox, search_input, secondary_button, tag, tonal_button, v_flex,
+    QuietSwitch, TagKind, Window, add_button, breadcrumb, breadcrumb_item, category_chip,
+    detail_header_surface, detail_header_title, detail_toolbar_surface, filled_icon_button,
+    folder_tab, folder_tabs, h_flex, list_action_spacer, list_actions, list_art, list_badge,
+    list_cell, list_description, list_header, list_header_cell, list_icon_button, list_meta,
+    list_meta_line, list_primary, list_row, list_stat, list_stat_line, list_title,
+    list_update_icon, list_version, play_button, quiet_row_checkbox, search_input,
+    secondary_button, tag, tonal_button, v_flex,
 };
 
 use super::super::{ComponentPreview, tr};
@@ -104,6 +105,7 @@ impl ComponentPreview {
             )
             .selected_index(0);
         detail_header_surface(cx)
+            .child(detail_breadcrumb(cx))
             .child(
                 h_flex()
                     .w_full()
@@ -353,4 +355,24 @@ fn content_group_row(cx: &Context<'_, ComponentPreview>) -> impl IntoElement + u
                     cx,
                 )),
         )
+}
+
+fn detail_breadcrumb(cx: &Context<'_, ComponentPreview>) -> impl IntoElement + use<> {
+    breadcrumb(
+        [
+            breadcrumb_item(
+                "preview-crumb-library",
+                tr(cx, "component-preview.dashboard"),
+                false,
+                cx,
+            ),
+            breadcrumb_item(
+                "preview-crumb-instance",
+                tr(cx, "component-preview.instance-survival"),
+                true,
+                cx,
+            ),
+        ],
+        cx,
+    )
 }

@@ -13,6 +13,7 @@
 //! Swapping the component system later means rewriting this crate alone.
 
 mod asset_source;
+mod breadcrumb;
 mod button;
 mod card;
 mod cart;
@@ -36,6 +37,7 @@ mod tooltip;
 use gpui_component as _;
 
 pub use asset_source::{DesignIcon, LauncherAssets};
+pub use breadcrumb::{breadcrumb, breadcrumb_item};
 pub use button::Button;
 pub use card::{
     card_art, card_body, card_footer, gallery_badge, gallery_body, gallery_cover, gallery_favorite,
