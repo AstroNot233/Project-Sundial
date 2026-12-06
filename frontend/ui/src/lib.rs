@@ -14,6 +14,7 @@
 
 mod asset_source;
 mod button;
+mod card;
 mod controls;
 mod feedback;
 mod indicators;
@@ -34,6 +35,7 @@ use gpui_component as _;
 
 pub use asset_source::{DesignIcon, LauncherAssets};
 pub use button::Button;
+pub use card::{card_art, card_body, card_footer, instance_card, new_instance_card};
 pub use controls::{
     active_select, add_button, compact_secondary_button, compact_select, filled_icon_button,
     filter_button, folder_tab, folder_tabs, glass_button, launch_button, outlined_button,

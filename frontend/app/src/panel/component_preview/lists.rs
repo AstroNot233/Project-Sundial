@@ -12,6 +12,7 @@ use axlauncher_ui::{
 
 use super::{ComponentPreview, preview_group, tr};
 
+mod cards;
 mod content;
 
 /// Selection and toggle state of the list examples.
@@ -77,6 +78,7 @@ impl ComponentPreview {
             v_flex()
                 .gap_4()
                 .child(self.render_library(cx))
+                .child(self.render_cards(cx))
                 .child(self.render_content_list(window, cx))
                 .child(self.render_resources(cx)),
         )

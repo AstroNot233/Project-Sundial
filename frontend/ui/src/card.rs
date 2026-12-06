@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Ardot's grid view cards: an instance card with a body and footer band, and
+//! the card that starts a new instance. The caller fills the slots and owns
+//! every interaction.
+
+use crate::{
+    ActiveTheme, App, BoxShadow, Div, ElementId, Icon, IconName, InteractiveElement, Palette,
+    ParentElement, SharedString, Stateful, Styled, div, h_flex, point, px, rgb, rgba,
+    tokens::{self, list},
+    v_flex,
+};
+
+const CARD_WIDTH: crate::Pixels = px(261.);
+const CARD_RADIUS: crate::Pixels = px(14.);
+const BODY_TOP: crate::Pixels = px(14.);
+const BODY_INSET: crate::Pixels = px(14.);
+const BODY_BOTTOM: crate::Pixels = px(12.);
+const BODY_GAP: crate::Pixels = px(10.);
+const FOOTER_TOP: crate::Pixels = px(10.);
+const ART_SIZE: crate::Pixels = px(44.);
+const ART_RADIUS: crate::Pixels = px(12.);
+const NEW_ICON: crate::Pixels = px(18.);
+const NEW_MIN_HEIGHT: crate::Pixels = px(178.);
+
+struct CardColors {
+    footer: u32,
+    resting_shadow: Option<u32>,
+}
+
+const DARK: CardColors = CardColors {
+    footer: 0x00000024,
+    resting_shadow: None,
+};
+
+const LIGHT: CardColors = CardColors {
+    footer: 0x00000006,
+    resting_shadow: Some(0x0000000A),
+};
+
+fn card_colors(palette: Palette) -> &'static CardColors {
+    match palette {
+        Palette::Dark => &DARK,
+        Palette::Light => &LIGHT,
+    }
+}
+
+/// Builds an instance card; a `selected` card takes the selected row's lift.
+pub fn instance_card(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
+    let palette = Palette::current(cx);
+    let rows = palette.list_colors();
+    let colors = palette.colors();
+    let (fill, elevation) = if selected {
+        (rows.selected, rows.selected_elevation())
+    } else {
+        let mut lift = colors.highlight_elevation();
+        lift.extend(card_colors(palette).resting_shadow.map(resting_drop));
+        (rows.odd, lift)
+    };
+    v_flex()
+        .id(id)
+        .w(CARD_WIDTH)
+        .flex_shrink_0()
+        .overflow_hidden()
+        .rounded(CARD_RADIUS)
+        .bg(rgb(fill))
+        .shadow(elevation)
+}
+
+fn resting_drop(color: u32) -> BoxShadow {
+    BoxShadow {
+        color: rgba(color).into(),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(2.),
+        spread_radius: px(0.),
+        inset: false,
+    }
+}
+
+/// Builds the card body that holds the art, title and metadata.
+pub fn card_body() -> Div {
+    v_flex()
+        .w_full()
+        .gap(BODY_GAP)
+        .pt(BODY_TOP)
+        .px(BODY_INSET)
+        .pb(BODY_BOTTOM)
+}
+
+/// Builds the recessed well for a card's instance art.
+pub fn card_art(cx: &App) -> Div {
+    let colors = Palette::current(cx).colors();
+    h_flex()
+        .size(ART_SIZE)
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .rounded(ART_RADIUS)
+        .bg(rgb(colors.menu_picker_well))
+        .shadow(colors.list_well_elevation())
+}
+
+/// Builds the footer band whose actions align to the card's end.
+pub fn card_footer(cx: &App) -> Div {
+    let palette = Palette::current(cx);
+    h_flex()
+        .w_full()
+        .justify_end()
+        .gap(BODY_GAP)
+        .pt(FOOTER_TOP)
+        .px(BODY_INSET)
+        .pb(BODY_BOTTOM)
+        .bg(rgba(card_colors(palette).footer))
+        .shadow(vec![BoxShadow {
+            color: rgba(palette.colors().menu_separator).into(),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+            inset: true,
+        }])
+}
+
+/// Builds the card that starts a new instance; the caller attaches the action.
+pub fn new_instance_card(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let colors = Palette::current(cx).colors();
+    let tone = rgb(colors.icon_button_foreground);
+    let well = h_flex()
+        .size(ART_SIZE)
+        .items_center()
+        .justify_center()
+        .rounded(ART_RADIUS)
+        .bg(cx.theme().secondary)
+        .shadow(colors.list_well_elevation())
+        .child(Icon::new(IconName::Plus).size(NEW_ICON).text_color(tone));
+    v_flex()
+        .id(id)
+        .w(CARD_WIDTH)
+        .min_h(NEW_MIN_HEIGHT)
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .gap(BODY_GAP)
+        .rounded(CARD_RADIUS)
+        .bg(rgb(Palette::current(cx).list_colors().even))
+        .cursor_pointer()
+        .child(well)
+        .child(
+            div()
+                .text_size(list::VALUE_TEXT)
+                .line_height(list::VALUE_LINE)
+                .font_weight(tokens::SELECT_WEIGHT)
+                .text_color(tone)
+                .child(label.into()),
+        )
+}
+
+#[cfg(test)]
+#[path = "../../../tests/frontend/ui/src/card.rs"]
+mod tests;
