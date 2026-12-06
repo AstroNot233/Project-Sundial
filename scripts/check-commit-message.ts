@@ -4,9 +4,17 @@
 
 // Checks commit-message text in the local hook and commit trailers in CI.
 //
-// A trailer block is the trailing run of `Key: value` lines after a blank line,
-// so the subject stays in scope for the English check. `Co-authored-by` is
-// reserved for people; an agent belongs in `Assisted-by`.
+// The log is read by people and agents whose first language differs, and a
+// mixed-language history is harder to search than a uniform one. A name in a
+// sign-off trailer is the documented exception, so trailers are exempt while
+// the subject and body are not.
+//
+// A trailer block is the trailing run of `Key: value` lines after a blank line.
+// The subject is never a trailer: `feat: add x` starts the message, so it stays
+// in scope.
+//
+// `Co-authored-by` is reserved for people. An AI agent or reviewer belongs in
+// an `Assisted-by` trailer, and an automation account is not a co-author.
 //
 // The identity data is a trimmed static copy of whowrote's registry at commit
 // d9fcc50660062ee2d1eb7befc6ea7fe18a88561b. It keeps only explicit logins,
@@ -16,17 +24,14 @@
 // Copyright (c) 2026 Daniel Eremeev and the whowrote contributors, MIT.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const TRAILER_LINE = /^[A-Za-z][A-Za-z-]*: \S/u;
 const SIGN_OFF = /^Signed-off-by: .+ <.+@.+>$/mu;
 const COMMIT_FIELDS = 3;
 const TWO_PARENTS = 2;
-const TEMP_PREFIX = "check-commit-message-";
-const TEMP_SUFFIX = ".idx";
 const NON_ASCII = /[^ -~]/u;
 const CO_AUTHOR_KEY = /^co-authored-by$/u;
 const TRAILER_OUTPUT = /^([A-Za-z][A-Za-z0-9-]{0,63}):[ \t]*(.*)$/u;
@@ -37,7 +42,9 @@ const BOT_SUFFIX = /\[bot\]$/iu;
 const BOT_WORD = /(?:^|[-_.\s])(?:ro)?bot$/iu;
 const BOT_EMAIL_LOCAL = /^(?:bot|(?:[a-z0-9._%+-]{1,64}[-_.+])bot)$/iu;
 const MAX_IDENTITY = 300;
-const MAX_OUTPUT = 67_108_864; // 64 MiB; messages can exceed the 1 MiB default.
+// A full release range can exceed execFileSync's 1 MiB default; 64 MiB bounds
+// memory while leaving room for the commit messages themselves.
+const MAX_OUTPUT = 67_108_864;
 const NODE_ARGUMENT_OFFSET = 2;
 const NOT_FOUND = -1;
 
@@ -73,8 +80,10 @@ function normalizeIdentity(value: string): string {
     .slice(0, MAX_IDENTITY);
 }
 
-// Entries without an explicit login, email or name pattern are omitted rather
-// than promoted from aliases ("claude", "cursor", ...) that can be names.
+// Registry entries without an explicit login, email or name pattern are
+// omitted rather than promoted from their generic aliases. The broad aliases
+// whowrote also carries ("claude", "cursor", "jules", ...) are unsafe here
+// because they can be people's names.
 const IDENTITY_DATA: readonly IdentityEntry[] = [
   { label: "Aider", kind: "agent", emails: ["aider@aider.chat"] },
   { label: "Amp", kind: "agent", emails: ["amp@ampcode.com"] },
@@ -357,25 +366,17 @@ function unsignedCommit(record: string): string | undefined {
   return SIGN_OFF.test(trailers) ? undefined : `${shortSha ?? sha} ${subject ?? ""}`;
 }
 
-/// A routine merge reproduces an automatic merge of its parents: it introduced
-/// no content, even when it resolved a conflict by keeping one parent's version.
-/// A conflicted or different result carries content of its own, and an octopus
-/// merge has no two-parent automatic equivalent, so it always carries content.
+/// A merge is routine only when `git merge-tree` reproduces its tree without
+/// conflicts. A conflict resolved by hand, including one resolved to a parent's
+/// own version, is not routine and needs the trailer.
 function isRoutineMerge(sha: string, parents: readonly string[]): boolean {
   if (parents.length !== TWO_PARENTS) return false;
-  const index = join(tmpdir(), `${TEMP_PREFIX}${String(process.pid)}${TEMP_SUFFIX}`);
-  try {
-    const result = spawnSync("git", ["merge-tree", "--write-tree", "--no-messages", ...parents], {
-      encoding: "utf8",
-      env: { ...process.env, GIT_INDEX_FILE: index },
-      maxBuffer: MAX_OUTPUT,
-    });
-    const tree = result.stdout.split("\n")[0]?.trim() ?? "";
-    return result.status === 0 && tree !== "" &&
-      tree === git(["rev-parse", `${sha}^{tree}`]).trim();
-  } finally {
-    rmSync(index, { force: true });
-  }
+  const result = spawnSync("git", ["merge-tree", "--write-tree", "--no-messages", ...parents], {
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT,
+  });
+  return result.status === 0 &&
+    result.stdout.split("\n")[0]?.trim() === git(["rev-parse", `${sha}^{tree}`]).trim();
 }
 
 function checkCommitRange(base: string, head: string): number {
