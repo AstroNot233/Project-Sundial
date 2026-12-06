@@ -8,39 +8,17 @@ use axlauncher_core::desktop::content::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, Anchor, App, Button, ButtonVariants, Checkbox, Div, ElementId, IconName,
-    IntoElement, ObjectFit, QuietMenuItem, SharedString, Sizable, Window, div, h_flex, img,
-    quiet_dropdown, quiet_tooltip, rems,
+    Anchor, AnyElement, App, Button, ButtonVariants, CheckboxState, Disableable, Div, ElementId,
+    IconName, InteractiveElement, IntoElement, ListColumn, ListRowKind, ObjectFit, QuietMenuItem,
+    QuietSwitch, SharedString, Sizable, Window, div, h_flex, img, list_actions, list_art,
+    list_badge, list_cell, list_icon_button, list_meta, list_primary, list_row, list_title,
+    list_update_icon, list_version, quiet_dropdown, quiet_row_checkbox, quiet_tooltip,
 };
 
 use super::super::selection::Selection;
 use crate::i18n::{interpolate, tr};
 
-const PROJECT_COLUMN: usize = 3;
-const PATH_WIDTH: f32 = 2.0;
-
-pub(super) const COLUMNS: [(&str, f32); 8] = [
-    ("content-index.path", PATH_WIDTH),
-    ("content-index.kind", 1.0),
-    ("content-index.state", 1.15),
-    ("content-index.project", 1.4),
-    ("content-index.authors", 1.2),
-    ("content-index.installed", 0.95),
-    ("content-index.latest", 0.95),
-    ("content-index.update", 1.15),
-];
-
-pub(super) fn cell(text: impl Into<SharedString>, weight: f32) -> Div {
-    let text = text.into();
-    div()
-        .debug_selector(|| format!("content-index-cell:{text}"))
-        .flex_basis(rems(0.0))
-        .flex_grow(weight)
-        .min_w_0()
-        .truncate()
-        .text_xs()
-        .child(text)
-}
+const KIND: ListRowKind = ListRowKind::Content;
 
 pub(super) enum RowAction {
     Open(ProjectRef),
@@ -52,75 +30,204 @@ pub(super) enum RowAction {
 
 pub(super) type RowHandler = dyn Fn(RowAction, &mut Window, &mut App);
 
+/// What one content row shows and which of its controls accept input.
+#[derive(Clone, Copy)]
+pub(super) struct RowContext<'a> {
+    pub(super) index: usize,
+    pub(super) selected: &'a Selection,
+    pub(super) busy: bool,
+    pub(super) action: &'a Rc<RowHandler>,
+}
+
+/// Builds the rows for a visible slice; `context.index` is the slice's first index.
+pub(super) fn rows(
+    entries: &[ContentEntry],
+    context: RowContext<'_>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let start = context.index;
+    let mut built = Vec::with_capacity(entries.len());
+    for (offset, entry) in entries.iter().enumerate() {
+        let context = RowContext {
+            index: start + offset,
+            ..context
+        };
+        built.push(row(entry, context, window, cx).into_any_element());
+    }
+    built
+}
+
 pub(super) fn row(
     entry: &ContentEntry,
-    selected: &Selection,
+    context: RowContext<'_>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let path = &entry.relative_path;
+    let is_mod = entry.kind() == ResourceKind::Mod;
+    let checkbox = is_mod.then(|| {
+        row_checkbox(
+            path,
+            context.selected.contains(path),
+            context.action.clone(),
+            window,
+            cx,
+        )
+    });
+    list_row(
+        ElementId::Name(format!("content-index-row:{path}").into()),
+        KIND,
+        context.index,
+        false,
+        cx,
+    )
+    .debug_selector(|| format!("content-index-row:{path}"))
+    .child(list_cell(KIND, ListColumn::Select).children(checkbox))
+    .child(project_art(entry.catalog_details().icon, path, cx))
+    .child(primary(entry, context.action, cx))
+    .child(version(entry, cx))
+    .child(actions(entry, context.busy, context.action, cx))
+}
+
+fn row_checkbox(
+    path: &str,
+    checked: bool,
+    action: Rc<RowHandler>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let state = if checked {
+        CheckboxState::Checked
+    } else {
+        CheckboxState::Unchecked
+    };
+    let owned = path.to_owned();
+    quiet_row_checkbox(
+        ElementId::Name(format!("select:{path}").into()),
+        path.to_owned(),
+        state,
+        false,
+        window,
+        cx,
+    )
+    .on_change(move |next, _, window, cx| {
+        action(
+            RowAction::Select(owned.clone(), next == CheckboxState::Checked),
+            window,
+            cx,
+        )
+    })
+}
+
+fn project_art(icon: Option<&Path>, row_path: &str, cx: &App) -> Div {
+    list_art(KIND, cx).children(icon.map(|icon| {
+        img(icon.to_owned())
+            .debug_selector(|| format!("content-index-project-icon:{row_path}"))
+            .size_full()
+            .object_fit(ObjectFit::Contain)
+    }))
+}
+
+fn primary(entry: &ContentEntry, action: &Rc<RowHandler>, cx: &App) -> Div {
+    let details = entry.catalog_details();
+    let path = &entry.relative_path;
+    let name = details
+        .project_name
+        .map_or_else(|| file_name(path).to_owned(), str::to_owned);
+    let title = match details.project {
+        Some(project) => {
+            open_project_button(project.clone(), path, name, action.clone()).into_any_element()
+        }
+        None => list_title(KIND, name, !entry.enabled, cx).into_any_element(),
+    };
+    let title = h_flex()
+        .min_w_0()
+        .gap_1p5()
+        .child(title)
+        .when(!entry.enabled, |title| {
+            title.child(list_badge(tr(cx, "content-index.disabled-badge"), cx))
+        });
+    let kind = kind_label(entry.kind(), cx);
+    list_primary(KIND, title).child(
+        h_flex()
+            .min_w_0()
+            .gap_1()
+            .child(
+                list_meta(None, kind, cx)
+                    .flex_shrink_0()
+                    .debug_selector(move || format!("content-index-cell:{kind}")),
+            )
+            .child(list_meta(None, subtitle(entry, cx), cx)),
+    )
+}
+
+fn subtitle(entry: &ContentEntry, cx: &App) -> String {
+    let separator = tr(cx, "discover.list-separator");
+    let authors = entry.catalog_details().authors;
+    let state = entry_state(entry, cx);
+    if authors.is_empty() {
+        return format!("{separator}{state}");
+    }
+    format!("{separator}{state}{separator}{}", authors.join(separator))
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn version(entry: &ContentEntry, cx: &App) -> impl IntoElement + use<> {
+    let details = entry.catalog_details();
+    let path: SharedString = entry.relative_path.clone().into();
+    let selector = entry.relative_path.clone();
+    list_version(
+        details.installed.unwrap_or("—").to_owned(),
+        path.clone(),
+        !entry.enabled,
+        cx,
+    )
+    .id("path")
+    .debug_selector(move || format!("content-index-cell:{selector}"))
+    .tooltip(move |window, cx| quiet_tooltip(path.clone(), window, cx))
+}
+
+fn actions(
+    entry: &ContentEntry,
     busy: bool,
     action: &Rc<RowHandler>,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let details = entry.catalog_details();
-    let path = &entry.relative_path;
-    let full_path: SharedString = path.clone().into();
-    let columns = [
-        kind_label(entry.kind(), cx).to_owned(),
-        entry_state(entry, cx),
-        details.project_name.unwrap_or("—").to_owned(),
-        authors(details.authors, cx),
-        details.installed.unwrap_or("—").to_owned(),
-        details.latest.unwrap_or("—").to_owned(),
-        update(details.update, cx),
-    ];
-    h_flex()
-        .debug_selector(|| format!("content-index-row:{path}"))
-        .id(ElementId::Name(format!("content-index-row:{path}").into()))
-        .w_full()
-        .h_8()
-        .gap_2()
-        .pl_2()
-        .pr_4()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .child(checkbox_slot((entry.kind() == ResourceKind::Mod).then(
-            || row_checkbox(path, selected.contains(path), action.clone()),
-        )))
-        .child(
-            cell(full_path.clone(), PATH_WIDTH)
-                .id("path")
-                .tooltip(move |window, cx| quiet_tooltip(full_path.clone(), window, cx)),
+    let path = entry.relative_path.clone();
+    let update = update(entry.catalog_details().update, cx);
+    let switch = (entry.kind() == ResourceKind::Mod).then(|| {
+        let action = action.clone();
+        QuietSwitch::new(
+            ElementId::Name(format!("content-enabled:{path}").into()),
+            tr(cx, "content-index.enabled"),
+            entry.enabled,
         )
-        .children(COLUMNS.into_iter().enumerate().skip(1).zip(columns).map(
-            |((index, (_, width)), value)| {
-                if index == PROJECT_COLUMN {
-                    return project_cell(details.icon, details.project, path, value, width, action)
-                        .into_any_element();
-                }
-                cell(value, width).into_any_element()
-            },
-        ))
+        .hide_label()
+        .disabled(busy)
+        .on_change(move |enabled, window, cx| {
+            action(RowAction::SetEnabled(path.clone(), *enabled), window, cx)
+        })
+    });
+    list_actions(KIND)
+        .children(update.map(|label| update_indicator(&entry.relative_path, label, cx)))
+        .children(switch)
         .child(row_menu(entry, busy, action.clone(), cx))
 }
 
-pub(super) fn checkbox_slot(checkbox: Option<Checkbox>) -> impl IntoElement {
-    h_flex()
-        .justify_center()
-        .w_6()
+fn update_indicator(path: &str, label: String, cx: &App) -> impl IntoElement + use<> {
+    let tooltip: SharedString = label.into();
+    div()
+        .id(ElementId::Name(format!("content-update:{path}").into()))
         .flex_shrink_0()
-        .children(checkbox)
+        .child(list_update_icon(IconName::ArrowDown, cx))
+        .tooltip(move |window, cx| quiet_tooltip(tooltip.clone(), window, cx))
 }
 
-fn row_checkbox(path: &str, checked: bool, action: Rc<RowHandler>) -> Checkbox {
-    let path = path.to_owned();
-    Checkbox::new(ElementId::Name(format!("select:{path}").into()))
-        .small()
-        .accessibility_label(path.clone())
-        .checked(checked)
-        .on_click(move |checked, window, cx| {
-            action(RowAction::Select(path.clone(), *checked), window, cx)
-        })
-}
-
-fn row_menu(
+pub(super) fn row_menu(
     entry: &ContentEntry,
     busy: bool,
     action: Rc<RowHandler>,
@@ -130,45 +237,36 @@ fn row_menu(
     let is_mod = entry.kind() == ResourceKind::Mod;
     let enabled = !entry.enabled;
     let versions = entry.catalog_details().project.is_some() && !busy;
-    let label = tr(cx, "content-index.row-actions");
-    let trigger = Button::new(ElementId::Name(format!("content-actions:{path}").into()))
-        .debug_selector(|| format!("content-index-row-menu:{path}"))
-        .small()
-        .ghost()
-        .icon(IconName::Ellipsis)
-        .accessibility_label(label)
-        .tooltip(label);
-    h_flex()
-        .w_7()
-        .flex_shrink_0()
-        .justify_end()
-        .child(quiet_dropdown(
-            trigger,
-            Anchor::TopRight,
-            false,
-            move |menu, _, cx| {
-                let reveal = row_menu_item(
+    let trigger = list_icon_button(
+        ElementId::Name(format!("content-actions:{path}").into()),
+        KIND,
+        IconName::EllipsisVertical,
+        tr(cx, "content-index.row-actions"),
+        cx,
+    )
+    .debug_selector(|| format!("content-index-row-menu:{path}"));
+    quiet_dropdown(trigger, Anchor::TopRight, false, move |menu, _, cx| {
+        let reveal = row_menu_item(
+            &path,
+            &action,
+            RowAction::Reveal,
+            tr(cx, "content-index.reveal"),
+        );
+        if !is_mod {
+            return menu.item(reveal);
+        }
+        menu.item(toggle_item(&path, &action, enabled, cx).disabled(busy))
+            .item(reveal)
+            .item(
+                row_menu_item(
                     &path,
                     &action,
-                    RowAction::Reveal,
-                    tr(cx, "content-index.reveal"),
-                );
-                if !is_mod {
-                    return menu.item(reveal);
-                }
-                menu.item(toggle_item(&path, &action, enabled, cx).disabled(busy))
-                    .item(reveal)
-                    .item(
-                        row_menu_item(
-                            &path,
-                            &action,
-                            RowAction::Versions,
-                            tr(cx, "content-index.versions"),
-                        )
-                        .disabled(!versions),
-                    )
-            },
-        ))
+                    RowAction::Versions,
+                    tr(cx, "content-index.versions"),
+                )
+                .disabled(!versions),
+            )
+    })
 }
 
 fn kind_label(kind: ResourceKind, cx: &App) -> &'static str {
@@ -204,47 +302,6 @@ fn row_menu_item(
         .on_click(move |window, cx| action(request(path.clone()), window, cx))
 }
 
-fn authors(names: &[String], cx: &App) -> String {
-    if names.is_empty() {
-        return "—".into();
-    }
-    names.join(tr(cx, "discover.list-separator"))
-}
-
-fn project_cell(
-    path: Option<&Path>,
-    project: Option<&ProjectRef>,
-    row_path: &str,
-    name: String,
-    width: f32,
-    action: &Rc<RowHandler>,
-) -> impl IntoElement + use<> {
-    let icon = div()
-        .size_4()
-        .flex_shrink_0()
-        .rounded_sm()
-        .overflow_hidden()
-        .children(path.map(|path| {
-            img(path.to_owned())
-                .debug_selector(|| format!("content-index-project-icon:{row_path}"))
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-        }));
-    let label = match project {
-        Some(project) => {
-            open_project_button(project.clone(), row_path, name, action.clone()).into_any_element()
-        }
-        None => cell(name, 1.0).into_any_element(),
-    };
-    h_flex()
-        .gap_1()
-        .flex_basis(rems(0.0))
-        .flex_grow(width)
-        .min_w_0()
-        .child(icon)
-        .child(label)
-}
-
 fn open_project_button(
     project: ProjectRef,
     path: &str,
@@ -269,37 +326,33 @@ fn open_project_button(
 #[path = "../../../../../../../tests/frontend/app/src/panel/instances/content_index/view/rows.rs"]
 mod tests;
 
-fn entry_state(entry: &ContentEntry, cx: &App) -> String {
-    let state = match entry.state {
+fn entry_state(entry: &ContentEntry, cx: &App) -> &'static str {
+    match entry.state {
         ContentState::Unhashed => tr(cx, "content-index.unhashed"),
         ContentState::Unresolved => tr(cx, "content-index.unresolved"),
         ContentState::Unmatched => tr(cx, "content-index.unmatched"),
         ContentState::Identified(Platform::Modrinth) => "Modrinth",
         ContentState::Identified(Platform::CurseForge) => "CurseForge",
-    };
-    if entry.enabled {
-        state.into()
-    } else {
-        interpolate(tr(cx, "content-index.disabled"), &[("state", state)])
     }
 }
 
-fn update(state: &UpdateState, cx: &App) -> String {
+/// The update tooltip, or nothing when the row has no update to offer.
+fn update(state: &UpdateState, cx: &App) -> Option<String> {
     match state {
-        UpdateState::NotApplicable => "—".into(),
-        UpdateState::Unchecked => tr(cx, "content-index.unchecked").into(),
-        UpdateState::UpToDate { stale: false } => tr(cx, "content-index.up-to-date").into(),
-        UpdateState::UpToDate { stale: true } => tr(cx, "content-index.stale").into(),
         UpdateState::Available {
             version,
             stale: true,
-        } => interpolate(
+        } => Some(interpolate(
             tr(cx, "content-index.stale-version"),
             &[("version", &version.label)],
-        ),
+        )),
         UpdateState::Available {
             version,
             stale: false,
-        } => version.label.clone(),
+        } => Some(interpolate(
+            tr(cx, "content-index.update-to"),
+            &[("version", &version.label)],
+        )),
+        UpdateState::NotApplicable | UpdateState::Unchecked | UpdateState::UpToDate { .. } => None,
     }
 }

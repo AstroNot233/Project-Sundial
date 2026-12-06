@@ -31,6 +31,17 @@ pub enum ListRowKind {
     Resource,
 }
 
+impl ListRowKind {
+    /// The fixed row height, or `None` when the row grows with its content.
+    pub fn height(self) -> Option<crate::Pixels> {
+        match self {
+            Self::Instance => Some(list::INSTANCE_HEIGHT),
+            Self::Content => Some(list::CONTENT_HEIGHT),
+            Self::Resource => None,
+        }
+    }
+}
+
 /// A column shared by a row kind and its column header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListColumn {

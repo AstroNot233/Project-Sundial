@@ -88,7 +88,7 @@ fn a_world_data_pack_shows_its_type_and_reveals_its_file() {
     struct DataPackRow(Rc<RowHandler>);
 
     impl Render for DataPackRow {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
             let entry = ContentEntry::local(
                 PACK,
                 ResourceKind::DataPack,
@@ -97,7 +97,14 @@ fn a_world_data_pack_shows_its_type_and_reveals_its_file() {
                 true,
                 UpdateState::NotApplicable,
             );
-            row(&entry, &Selection::default(), false, &self.0, cx)
+            let selected = Selection::default();
+            let context = RowContext {
+                index: 0,
+                selected: &selected,
+                busy: false,
+                action: &self.0,
+            };
+            row(&entry, context, window, cx)
         }
     }
 
@@ -138,28 +145,35 @@ fn a_world_data_pack_shows_its_type_and_reveals_its_file() {
 }
 
 #[cfg(debug_assertions)]
+struct ProjectRow(Rc<RowHandler>);
+
+#[cfg(debug_assertions)]
+impl gpui::Render for ProjectRow {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<'_, Self>) -> impl IntoElement {
+        let project = ProjectRef::new(Platform::Modrinth, "abcd1234");
+        let title = open_project_button(
+            project,
+            "mods/example.jar",
+            "Fabulously Optimized".into(),
+            self.0.clone(),
+        );
+        list_row("project-row", KIND, 0, false, cx)
+            .child(project_art(
+                Some(Path::new("project.png")),
+                "mods/example.jar",
+                cx,
+            ))
+            .child(list_primary(KIND, h_flex().min_w_0().child(title)))
+    }
+}
+
+#[cfg(debug_assertions)]
 #[test]
 fn the_project_name_has_visible_space_beside_the_icon_and_opens_discover() {
     use std::cell::RefCell;
 
     use axlauncher_ui::{WindowOptions, kit, px, size};
-    use gpui::{Modifiers, Render, TestAppContext, VisualTestContext};
-
-    struct ProjectRow(Rc<RowHandler>);
-
-    impl Render for ProjectRow {
-        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<'_, Self>) -> impl IntoElement {
-            let project = ProjectRef::new(Platform::Modrinth, "abcd1234");
-            h_flex().w_40().child(project_cell(
-                Some(Path::new("project.png")),
-                Some(&project),
-                "mods/example.jar",
-                "Fabulously Optimized".into(),
-                1.,
-                &self.0,
-            ))
-        }
-    }
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     let opened = Rc::new(RefCell::new(None));
     let result = opened.clone();
