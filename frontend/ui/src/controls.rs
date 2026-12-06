@@ -130,7 +130,10 @@ pub fn prepend_icon_button(
 
 /// Builds an action with a soft accent fill instead of a solid primary fill.
 pub fn tonal_button(id: impl Into<ElementId>, disabled: bool, cx: &App) -> Button {
+    let fill: crate::Hsla = rgb(Palette::current(cx).colors().accent_soft).into();
+    // Kit paints a custom variant's color at a fraction of its strength at rest.
     shape_action(Button::new(id).custom(soft_variant(cx)), disabled, cx)
+        .bg(fill)
         .font_weight(tokens::SELECT_WEIGHT)
 }
 
@@ -153,7 +156,9 @@ pub fn glass_button(id: impl Into<ElementId>, cx: &App) -> Button {
         .foreground(cx.theme().foreground)
         .hover(cx.theme().secondary)
         .active(fill);
+    // Kit paints a custom variant's color at a fraction of its strength at rest.
     shape_action(Button::new(id).small().custom(style), false, cx)
+        .bg(fill)
         .h(tokens::GLASS_HEIGHT)
         .rounded(tokens::GLASS_RADIUS)
         .shadow(colors.glass_elevation())
