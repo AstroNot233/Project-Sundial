@@ -27,14 +27,16 @@ fn arguments(message: &str) -> Vec<&str> {
     let mut names = message
         .split('{')
         .skip(1)
-        .map(|part| {
-            let (name, _) = part.split_once('}').expect("named argument closes");
-            assert!(!name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
-            name
-        })
+        .map(name_before_closing_brace)
         .collect::<Vec<_>>();
     names.sort_unstable();
     names
+}
+
+fn name_before_closing_brace(part: &str) -> &str {
+    let name = part.split_once('}').map_or(part, |(name, _)| name);
+    assert!(!name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
+    name
 }
 
 #[test]

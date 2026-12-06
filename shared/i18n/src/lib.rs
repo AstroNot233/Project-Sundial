@@ -81,5 +81,4 @@ pub fn interpolate(template: &str, arguments: &[(&str, &str)]) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/shared/i18n/src/lib.rs"]
 mod tests;
