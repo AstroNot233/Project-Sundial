@@ -27,7 +27,7 @@ pub fn toolbar_surface(cx: &crate::App) -> Div {
         .pb(RAISED_BOTTOM)
         .px(RAISED_INSET)
         .bg(rgb(colors.toolbar))
-        .shadow(colors.secondary_elevation())
+        .shadow(colors.highlight_elevation())
 }
 
 /// Builds the flat band that carries an instance detail page's content tools.

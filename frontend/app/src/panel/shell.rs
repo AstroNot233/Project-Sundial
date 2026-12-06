@@ -17,7 +17,7 @@ use crate::i18n::tr;
 use super::RootView;
 
 /// Corner where the page surface meets the title bar and navigation rail.
-const PAGE_RADIUS: axlauncher_ui::Pixels = axlauncher_ui::px(12.);
+const PAGE_RADIUS: axlauncher_ui::Pixels = axlauncher_ui::px(10.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
@@ -296,6 +296,7 @@ impl RootView {
             .gap_4()
             .bg(cx.theme().background)
             .rounded_tl(PAGE_RADIUS)
+            .overflow_hidden()
             .child(div().px_6().pt_6().child(self.render_header(cx)))
             .child(
                 div()

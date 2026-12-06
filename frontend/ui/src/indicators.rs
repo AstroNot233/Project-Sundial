@@ -165,11 +165,6 @@ pub fn navigation_tile(
     } else {
         cx.theme().muted_foreground
     };
-    let icon_foreground = if selected {
-        rgb(colors.accent_text).into()
-    } else {
-        foreground
-    };
     let weight = if selected {
         tokens::SELECT_WEIGHT
     } else {
@@ -184,12 +179,12 @@ pub fn navigation_tile(
         .selected(selected)
         .toggled(selected)
         .size(tokens::NAV_SIZE)
-        .px_1()
+        .px_0()
         .rounded(tokens::NAV_RADIUS)
         .accessibility_label(label.clone())
         .tooltip(label.clone())
         .when(selected, |button| {
-            button.shadow(colors.secondary_elevation())
+            button.shadow(colors.highlight_elevation())
         })
         .child(
             v_flex()
@@ -200,7 +195,7 @@ pub fn navigation_tile(
                 .child(
                     Into::<Icon>::into(icon)
                         .size(tokens::NAV_ICON_SIZE)
-                        .text_color(icon_foreground),
+                        .text_color(foreground),
                 )
                 .child(
                     div()

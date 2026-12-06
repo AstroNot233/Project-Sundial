@@ -306,6 +306,11 @@ impl Colors {
             .collect()
     }
 
+    /// The top highlight alone, for raised bands and selected tiles without a drop shadow.
+    pub(super) fn highlight_elevation(&self) -> Vec<BoxShadow> {
+        vec![shadow(self.secondary_highlight, px(0.), true)]
+    }
+
     pub(super) fn recessed_elevation(&self) -> Vec<BoxShadow> {
         vec![shadow(self.input_shadow, px(2.), true)]
     }
