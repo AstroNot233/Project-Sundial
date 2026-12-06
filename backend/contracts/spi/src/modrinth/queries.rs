@@ -1,9 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{
-    CatalogError, MAX_QUERY_BYTES, ProjectKey, VersionId, VersionKey, VersionType, filters,
-    keys::{MAX_BATCH, valid_key},
-};
+use super::{CatalogError, MAX_QUERY_BYTES, ProjectKey, VersionKey, keys::valid_key};
 
 const MAX_KEY_BYTES: usize = 128;
 
@@ -15,60 +12,6 @@ pub(super) fn validate_query(query: &str, allow_empty: bool) -> Result<(), Catal
         return Err(CatalogError::InvalidRequest);
     }
     Ok(())
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ContentType {
-    Mod,
-    Modpack,
-    Shader,
-    ResourcePack,
-    DataPack,
-    Plugin,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ResolutionPreferences {
-    pub game_versions: Vec<String>,
-    pub loaders: Vec<String>,
-}
-
-impl ResolutionPreferences {
-    fn validate(&self) -> Result<(), CatalogError> {
-        filters::validate_filters(&self.loaders, &self.game_versions)
-    }
-}
-
-/// Requests a dependency plan; the worker does not install or download its files.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ContentRequest {
-    pub project_id: ProjectKey,
-    pub version_id: Option<VersionId>,
-    pub content_type: ContentType,
-    pub selected: ResolutionPreferences,
-    pub target: ResolutionPreferences,
-    pub existing_project_ids: Vec<ProjectKey>,
-    pub update_channel: Option<VersionType>,
-}
-
-impl ContentRequest {
-    pub(super) fn validate(&self) -> Result<(), CatalogError> {
-        self.project_id.validate()?;
-        if let Some(version) = &self.version_id {
-            version.validate()?;
-        }
-        if self.existing_project_ids.len() > MAX_BATCH {
-            return Err(CatalogError::InvalidRequest);
-        }
-        self.existing_project_ids
-            .iter()
-            .try_for_each(ProjectKey::validate)?;
-        self.selected.validate()?;
-        self.target.validate()
-    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

@@ -7,7 +7,7 @@ use axlauncher_event::{
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use uuid::Uuid;
 
-use super::content_catalog::{Lookup, Provider, Query, read_lookup};
+use super::content_catalog::{LocalSuggestion, Lookup, Provider, Query, read_lookup, suggestions};
 use super::data::DataRoot;
 use super::events::DesktopEvents;
 
@@ -39,6 +39,32 @@ pub fn lookup(
     })
 }
 
+/// Local name suggestions for the active provider, scheduled beside catalog lookup.
+pub fn suggest(
+    events: &DesktopEvents,
+    paths: Option<DataRoot>,
+    provider: Provider,
+    term: String,
+) -> Reply<Vec<LocalSuggestion>, LookupError> {
+    let event = EventEnvelope::new(
+        EventScope::Installation(Uuid::new_v4()),
+        EventOrigin::User,
+        SuggestRequest {
+            paths,
+            provider,
+            term,
+        },
+    );
+    let options = CallbackOptions::new("content-suggestions", 0, Duration::from_secs(5));
+    events.query(event, options, |request| async move {
+        tokio::task::spawn_blocking(move || {
+            suggestions(request.paths.as_ref(), &request.term, request.provider, 5)
+        })
+        .await
+        .map_err(|_| SchedulerError::Interrupted.into())
+    })
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct LookupError(String);
@@ -54,6 +80,19 @@ struct LookupRequest {
     paths: Option<DataRoot>,
     provider: Provider,
     query: Query,
+}
+
+#[derive(Clone)]
+struct SuggestRequest {
+    paths: Option<DataRoot>,
+    provider: Provider,
+    term: String,
+}
+
+impl EventPayload for SuggestRequest {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Requested;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
 impl EventPayload for LookupRequest {

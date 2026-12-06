@@ -196,6 +196,29 @@ fn modpack_queries_and_installs_enter_through_the_facade() {
 }
 
 #[test]
+fn content_mutations_enter_through_the_injected_facade() {
+    let root = repository_root();
+    for_each_rust_file(&root.join("frontend/app/src"), &mut |path, source| {
+        for bypass in [
+            "DesktopContent::new",
+            "ContentClient::new",
+            "ContentOperationTerminal",
+        ] {
+            assert!(!source.contains(bypass), "{path:?} uses {bypass}");
+        }
+    });
+    let client = include_str!("../../backend/core/src/desktop/events/content/operations/client.rs");
+    assert!(client.contains(".command_pipeline("));
+    let facade = include_str!("../../backend/core/src/desktop/events/content/operations/submit.rs");
+    assert!(facade.contains(".try_submit_cancellable("));
+    let handler =
+        include_str!("../../backend/core/src/desktop/events/content/operations/command.rs");
+    for bypass in ["DesktopEvents", "publish_reserved", "hold_mutation"] {
+        assert!(!handler.contains(bypass));
+    }
+}
+
+#[test]
 fn desktop_writes_enter_through_the_observing_core_services() {
     let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../frontend/app/src");
     verify_desktop_event_paths(&frontend, &frontend);

@@ -38,13 +38,14 @@ impl Finalizer<SettingsCommand> for SettingsFinalizer {
     fn reserve(
         &self,
         command: &EventEnvelope<SettingsCommand>,
-    ) -> Result<Self::Slots, SchedulerError> {
-        self.events
+    ) -> Result<Self::Slots, SettingsCommandError> {
+        Ok(self
+            .events
             .try_reserve_pair(command.metadata().scope)
             .map_err(|error| match error {
                 ReserveError::Closed => SchedulerError::Closed,
                 ReserveError::TimedOut => SchedulerError::Busy,
-            })
+            })?)
     }
 
     fn commit(

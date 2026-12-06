@@ -40,6 +40,7 @@ fn missing_file(root: &Path, name: &str, sha1: &str, size: u64) -> MissingFile {
         path: root.join(name),
         sha1: Some(sha1.into()),
         sha1_alternatives: Vec::new(),
+        digest: None,
         size: Some(size),
     }
 }

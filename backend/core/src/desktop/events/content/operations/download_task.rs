@@ -1,70 +1,84 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Download tasks for mutations that stage replacements before committing them.
+use std::sync::Arc;
 
-use crate::desktop::downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskStages};
+use axlauncher_scheduler_backend::Cancellation;
+use tokio_util::sync::CancellationToken;
 
-use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, DesktopContent, OperationError,
-    OperationOutcome,
+use crate::desktop::downloads::{
+    DownloadCenter, DownloadTaskKind, StageKind, TaskOutcome, TaskOwner, TaskStages,
 };
 
-impl DesktopContent {
-    pub(super) fn operate_download<R, F>(
-        &self,
+use super::super::{ContentInstance, ContentTasks, OperationError, OperationOutcome};
+
+pub(in super::super) struct PendingDownload {
+    owner: Option<TaskOwner>,
+    command: Cancellation,
+    shutdown: CancellationToken,
+}
+
+impl PendingDownload {
+    pub(in super::super) fn begin(
+        downloads: &DownloadCenter,
+        kind: DownloadTaskKind,
         instance: &ContentInstance,
-        kind: ContentOperationKind,
-        download: DownloadTaskKind,
-        work: impl FnOnce(Self, ContentInstance, TaskStages) -> F + Send + 'static,
-    ) -> Result<ContentOperation<R>, OperationError>
-    where
-        R: Send + 'static,
-        F: Future<Output = Result<(R, OperationOutcome), OperationError>> + Send + 'static,
-    {
-        self.operate(instance, kind, move |content, instance| {
-            let label = instance
-                .directory()
-                .file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .unwrap_or("Minecraft");
-            let owner = content.downloads.begin(
-                download,
-                label,
-                &[StageKind::ContentFiles, StageKind::Publish],
-            );
-            Self::finish_download(owner, content, instance, work)
+        command: Cancellation,
+        tasks: &Arc<ContentTasks>,
+    ) -> Result<Self, OperationError> {
+        let label = instance
+            .directory()
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("Minecraft");
+        let owner = downloads
+            .begin(kind, label, &[StageKind::ContentFiles, StageKind::Publish])
+            .map_err(|_| OperationError::Closed)?;
+        Ok(Self {
+            owner: Some(owner),
+            command,
+            shutdown: tasks.shutdown(),
         })
     }
 
-    async fn finish_download<
-        R,
-        F: Future<Output = Result<(R, OperationOutcome), OperationError>>,
-    >(
-        owner: Result<
-            crate::desktop::downloads::TaskOwner,
-            crate::desktop::downloads::DownloadsClosed,
-        >,
-        content: DesktopContent,
-        instance: ContentInstance,
-        work: impl FnOnce(DesktopContent, ContentInstance, TaskStages) -> F,
-    ) -> Result<(R, OperationOutcome), OperationError> {
-        let owner = owner.map_err(|_| OperationError::Closed)?;
-        let result = work(content, instance, owner.stages()).await;
-        owner.finish(match result {
-            Ok((_, OperationOutcome::Completed { failed: 0, .. })) => TaskOutcome::Completed,
-            Err(OperationError::Cancelled) => TaskOutcome::Cancelled,
-            _ => TaskOutcome::Failed,
-        });
-        result
+    pub(in super::super) fn stages(&self) -> Result<TaskStages, OperationError> {
+        self.owner
+            .as_ref()
+            .map(TaskOwner::stages)
+            .ok_or(OperationError::Runtime)
+    }
+
+    pub(in super::super) fn begin_commit(&self) -> Result<(), OperationError> {
+        if self.shutdown.is_cancelled() {
+            return Err(OperationError::Cancelled);
+        }
+        let stages = self.stages()?;
+        if !stages.begin_commit() {
+            return Err(OperationError::Cancelled);
+        }
+        stages.stage(StageKind::ContentFiles).done();
+        stages.stage(StageKind::Publish).start();
+        Ok(())
+    }
+
+    pub(in super::super) fn finish(mut self, result: Result<OperationOutcome, OperationError>) {
+        if let Some(owner) = self.owner.take() {
+            let outcome = match result {
+                Ok(OperationOutcome::Completed { failed: 0, .. }) => TaskOutcome::Completed,
+                Err(OperationError::Cancelled) => TaskOutcome::Cancelled,
+                _ => TaskOutcome::Failed,
+            };
+            owner.finish(outcome);
+        }
     }
 }
 
-pub(super) fn start_publish(stages: &TaskStages) -> Result<(), OperationError> {
-    if !stages.begin_commit() {
-        return Err(OperationError::Cancelled);
+impl Drop for PendingDownload {
+    fn drop(&mut self) {
+        if (self.command.is_cancelled() || self.shutdown.is_cancelled())
+            && let Some(owner) = self.owner.take()
+        {
+            owner.finish(TaskOutcome::Cancelled);
+        }
     }
-    stages.stage(StageKind::ContentFiles).done();
-    stages.stage(StageKind::Publish).start();
-    Ok(())
 }

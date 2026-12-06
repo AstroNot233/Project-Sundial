@@ -1,0 +1,19 @@
+SPDX-FileCopyrightText: mcmod.cn Contributors
+SPDX-License-Identifier: LicenseRef-MCMod-Data
+
+MCMod.cn Name Data Redistribution License
+
+1. Source and Scope
+
+Editors and contributors to MCMod.cn provide the Chinese names, abbreviations, and corresponding Modrinth and CurseForge project links in this dataset. This license also covers the dataset's non-Chinese names and tags, as well as the platform project identifiers and cross-platform project mappings derived from those links.
+
+2. Permission to Use and Redistribute
+
+Subject to the attribution requirements below, anyone who obtains the dataset may use, copy, organize, modify, convert, compress, and redistribute it and its processed versions. This permission includes making the data available in source code repositories, embedding it in software installers or updates, and extracting and caching it at runtime.
+
+3. Attribution
+
+When redistributing the dataset or a processed copy as standalone data, include the full text of this license and retain the credit and source link below. Software may embed and redistribute the dataset without including this license in its installation package.
+
+mcmod.cn Contributors
+https://www.mcmod.cn/

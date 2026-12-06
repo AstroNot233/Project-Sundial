@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::ProjectRef;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use axlauncher_storage::{AtomicFile, ManagedFile};
 use md5::{Digest, Md5};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{IndexError, IndexSession, ProjectRef};
+use crate::{IndexError, IndexSession};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconFormat {
@@ -196,7 +197,7 @@ pub(super) fn collect(connection: &Connection, root: &Path) -> Result<(), IndexE
     )?;
     let paths = query
         .query_map([], |row| {
-            let project = ProjectRef::stored(row.get(0)?);
+            let project = super::columns::project_ref(row, 0)?;
             let extension: String = row.get(1)?;
             Ok(IconFormat::stored(&extension).map(|format| icon_path(root, &project, format)))
         })?

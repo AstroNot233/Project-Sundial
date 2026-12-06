@@ -2,56 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Platform {
-    Modrinth,
-    CurseForge,
-}
-
-impl Platform {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Modrinth => "modrinth",
-            Self::CurseForge => "curseforge",
-        }
-    }
-}
-
-macro_rules! reference {
-    ($name:ident) => {
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub struct $name(String);
-
-        impl $name {
-            pub fn new(platform: Platform, id: impl std::fmt::Display) -> Self {
-                Self(format!("{}:{id}", platform.as_str()))
-            }
-
-            pub fn as_str(&self) -> &str {
-                &self.0
-            }
-
-            pub fn id(&self) -> &str {
-                self.0.split_once(':').map_or(self.as_str(), |(_, id)| id)
-            }
-
-            pub fn platform(&self) -> Option<Platform> {
-                let (platform, _) = self.0.split_once(':')?;
-                [Platform::Modrinth, Platform::CurseForge]
-                    .into_iter()
-                    .find(|item| item.as_str() == platform)
-            }
-
-            pub(crate) fn stored(value: String) -> Self {
-                Self(value)
-            }
-        }
-    };
-}
-
-reference!(ProjectRef);
-reference!(VersionRef);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Channel {
     Release,
     Beta,

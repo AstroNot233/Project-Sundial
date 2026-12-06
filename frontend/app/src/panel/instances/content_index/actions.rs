@@ -1,22 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::BTreeSet, fmt::Write as _, path::PathBuf};
+use super::feedback::{
+    finish_reveal, notify_error, operation_error, report_backup, report_required, switch_error,
+    warning_text,
+};
+
+use std::{collections::BTreeSet, fmt::Write as _};
 
 use axlauncher_core::desktop::content::{
-    BackupOutcome, ContentInstance, ContentOperation, ContentOperationTerminal, ContentRemoval,
-    ContentSelection, OperationError, RemovalOutcome, RemovalReport, SwitchOutcome, SwitchReport,
-    UpgradeReport, VersionRef,
+    ContentInstance, ContentOperation, ContentOutput, ContentRemoval, ContentSelection,
+    OperationError, RemovalOutcome, RemovalReport, SwitchOutcome, SwitchReport, UpgradeReport,
+    VersionRef,
 };
 use axlauncher_ui::{
     App, AppContext, AsyncWindowContext, Button, ButtonVariants, Context, DialogFooter,
     Notification, ParentElement, WeakEntity, Window, WindowExt,
 };
 
-use crate::{
-    event_subscriptions::subscribe_event,
-    i18n::{interpolate, tr},
-};
+use crate::i18n::{interpolate, tr};
 
 use super::{ContentFeedback, ContentIndexDebug};
 
@@ -184,22 +186,12 @@ impl ContentIndexDebug {
             Ok(operation) => operation,
             Err(error) => return operation_error(error, window, cx),
         };
-        let (registration, mut terminal) = subscribe_event::<ContentOperationTerminal>(
-            &self.events,
-            operation.terminal,
-            "content-index-operation",
-        );
         let instance = self.instance.clone();
         self.working = true;
         cx.notify();
         cx.spawn_in(window, async move |panel, cx| {
-            let _registration = registration;
             let result = operation.result().await;
-            let revision = terminal
-                .try_recv()
-                .ok()
-                .map_or(0, |event| event.payload().revision);
-            Self::finish_operation(panel, cx, instance, result, revision, report);
+            Self::finish_operation(panel, cx, instance, result, report);
         })
         .detach();
     }
@@ -358,12 +350,11 @@ impl ContentIndexDebug {
         panel: WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
         instance: Option<ContentInstance>,
-        result: Result<R, OperationError>,
-        revision: u64,
+        result: Result<ContentOutput<R>, OperationError>,
         report: impl FnOnce(&mut Self, R, &mut Window, &mut Context<'_, Self>),
     ) {
         let _ = cx.update(|window, cx| {
-            let settled = (instance, result, revision);
+            let settled = (instance, result);
             let _ = panel.update(cx, |p, cx| p.apply_operation(settled, report, window, cx));
         });
     }
@@ -394,96 +385,30 @@ impl ContentIndexDebug {
 
     fn apply_operation<R>(
         &mut self,
-        settled: (Option<ContentInstance>, Result<R, OperationError>, u64),
+        settled: (
+            Option<ContentInstance>,
+            Result<ContentOutput<R>, OperationError>,
+        ),
         report: impl FnOnce(&mut Self, R, &mut Window, &mut Context<'_, Self>),
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let (instance, result, revision) = settled;
+        let (instance, result) = settled;
         self.working = false;
         cx.notify();
         if self.instance != instance {
             return;
         }
         self.terminal = None;
-        self.reload(revision, cx);
         match result {
-            Ok(value) => report(self, value, window, cx),
-            Err(error) => operation_error(error, window, cx),
+            Ok(output) => {
+                self.reload(output.revision, cx);
+                report(self, output.report, window, cx);
+            }
+            Err(error) => {
+                self.reload(0, cx);
+                operation_error(error, window, cx);
+            }
         }
     }
-}
-
-fn finish_reveal(
-    result: Result<PathBuf, axlauncher_core::desktop::content::ContentError>,
-    cx: &mut AsyncWindowContext,
-) {
-    let _ = cx.update(|window, cx| match result {
-        Ok(path) => cx.reveal_path(&path),
-        Err(_) => notify_error(tr(cx, "content-index.reveal-failed"), window, cx),
-    });
-}
-
-fn operation_error(error: OperationError, window: &mut Window, cx: &mut App) {
-    let key = match error {
-        OperationError::Busy => "content-index.busy",
-        OperationError::Running => "content-index.running",
-        OperationError::InstanceChanged => "content-index.instance-changed",
-        OperationError::Cancelled => "downloads.cancelled",
-        OperationError::Closed | OperationError::Runtime => "content-index.operation-failed",
-    };
-    notify_error(tr(cx, key), window, cx);
-}
-
-fn switch_error(outcome: &SwitchOutcome, cx: &App) -> String {
-    let key = match outcome {
-        SwitchOutcome::ManualOnly => "content-index.manual-only",
-        SwitchOutcome::Changed => "content-index.file-changed",
-        SwitchOutcome::InUse => "content-index.files-busy",
-        SwitchOutcome::TargetExists => "content-index.target-exists",
-        SwitchOutcome::DownloadFailed(reason) | SwitchOutcome::Failed(reason) => {
-            return interpolate(
-                tr(cx, "content-index.operation-error"),
-                &[("reason", reason)],
-            );
-        }
-        SwitchOutcome::Replaced(_) => return String::new(),
-    };
-    tr(cx, key).into()
-}
-
-fn report_required(
-    projects: &[axlauncher_core::desktop::content::ProjectRef],
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let Some(message) = warning_text(
-        cx,
-        "content-index.missing-required",
-        projects.iter().map(|project| project.as_str()),
-    ) {
-        window.push_notification(Notification::warning(message), cx);
-    }
-}
-
-fn report_backup(outcome: &SwitchOutcome, window: &mut Window, cx: &mut App) {
-    if let SwitchOutcome::Replaced(BackupOutcome::Kept { file_name }) = outcome {
-        let message = interpolate(tr(cx, "content-index.backup-kept"), &[("file", file_name)]);
-        window.push_notification(Notification::warning(message), cx);
-    }
-}
-
-pub(super) fn warning_text<'a>(
-    cx: &App,
-    key: &'static str,
-    entries: impl Iterator<Item = &'a str>,
-) -> Option<String> {
-    let items = entries
-        .collect::<Vec<_>>()
-        .join(tr(cx, "discover.list-separator"));
-    (!items.is_empty()).then(|| interpolate(tr(cx, key), &[("items", &items)]))
-}
-
-fn notify_error(message: impl Into<String>, window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::error(message.into()), cx);
 }

@@ -234,7 +234,8 @@ impl Version {
         self.jar.as_deref().unwrap_or(&self.id)
     }
 
-    pub(crate) fn uses_optifine(&self) -> bool {
+    /// Whether the resolved launch libraries include OptiFine.
+    pub fn uses_optifine(&self) -> bool {
         self.libraries.iter().any(|library| {
             library
                 .name

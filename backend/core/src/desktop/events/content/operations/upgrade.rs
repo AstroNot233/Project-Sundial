@@ -8,66 +8,21 @@ use super::super::{
     transfers::{mod_downloader, stage_in_selection_order},
     versions::fetch_versions,
 };
-use super::download_task::start_publish;
 use crate::desktop::content::{
     ContentEntry, ContentError, ProjectRef, SwitchOutcome, UpdateState, UpgradeItem, UpgradeReport,
-    VersionRef, adapters::on_remote,
+    VersionRef,
 };
-use crate::desktop::downloads::{DownloadTaskKind, StageKind, TaskStages};
+use crate::desktop::downloads::{StageKind, TaskStages};
 use axlauncher_content_index::{Cache, ContentIndex, IndexError, IndexSession};
 use axlauncher_download_spi::{FileDownloader, PackOrigins};
 use axlauncher_instance_content::{enabled_projects, operations::PublishedVersion};
 use axlauncher_storage::DataDir;
 
-use super::super::ContentSelection;
-use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, DesktopContent, OperationError,
-    OperationOutcome, operation_error,
-};
+use super::super::{ContentInstance, ContentSelection};
+use super::{ContentWriter, OperationOutcome};
 
-impl DesktopContent {
-    pub fn upgrade(
-        &self,
-        instance: &ContentInstance,
-        items: Vec<ContentSelection>,
-    ) -> Result<ContentOperation<UpgradeReport>, OperationError> {
-        self.operate_download(
-            instance,
-            ContentOperationKind::Upgrade,
-            DownloadTaskKind::ContentUpgrade,
-            move |content, instance, stages| content.run_upgrade(instance, items, stages),
-        )
-    }
-
-    async fn run_upgrade(
-        self,
-        instance: ContentInstance,
-        items: Vec<ContentSelection>,
-        stages: TaskStages,
-    ) -> Result<(UpgradeReport, OperationOutcome), OperationError> {
-        let cancel = stages.cancellation();
-        let listed = tokio::select! {
-            biased;
-            () = cancel.cancelled() => return Err(OperationError::Cancelled),
-            result = self.list(&instance) => result.map_err(operation_error)?,
-        };
-        let remote = stages.clone();
-        let data = self.data.clone();
-        let remote_instance = instance.clone();
-        let staged = on_remote(move || async move {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => Ok(None),
-                result = prepare(data, remote_instance, items, listed.entries, remote) => result.map(Some),
-            }
-        }).await.map_err(operation_error)?.ok_or(OperationError::Cancelled)?;
-        start_publish(&stages)?;
-        tokio::task::spawn_blocking(move || self.commit_upgrade(&instance, staged))
-            .await
-            .map_err(|_| OperationError::Runtime)
-    }
-
-    fn commit_upgrade(
+impl ContentWriter {
+    pub(in super::super) fn commit_upgrade(
         &self,
         instance: &ContentInstance,
         staged: Vec<StagedItem>,
@@ -114,12 +69,12 @@ struct SelectedItem {
     plan: Result<(Installed, VersionRef), SwitchOutcome>,
 }
 
-struct StagedItem {
+pub(in super::super) struct StagedItem {
     path: String,
     result: Result<StagedReplacement, SwitchOutcome>,
 }
 
-async fn prepare(
+pub(in super::super) async fn prepare(
     data: DataDir,
     instance: ContentInstance,
     items: Vec<ContentSelection>,

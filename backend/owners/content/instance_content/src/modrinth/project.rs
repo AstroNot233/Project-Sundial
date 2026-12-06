@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{ProjectRef, Sha1, UpdateKey};
+use axlauncher_content_index::{Sha1, UpdateKey};
+use axlauncher_domain::content::ProjectRef;
 
 use super::{CatalogError, ModrinthCatalog, UPDATE_BATCH, project_records, updates};
 use crate::ProjectReplacement;

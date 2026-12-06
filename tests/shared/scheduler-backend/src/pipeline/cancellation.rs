@@ -22,7 +22,7 @@ async fn cancellation_and_finalization_have_one_winner() {
     let command = EventEnvelope::new(EventScope::System, EventOrigin::User, Sample(1));
     assert_eq!(
         pipeline.submit_cancellable(command, cancel_first).await,
-        Err(Failure)
+        Err(Failure::Command)
     );
     assert_eq!(Recording::count(&recording.committed), 0);
     assert_eq!(Recording::count(&recording.published), 1);

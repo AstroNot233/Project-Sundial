@@ -3,11 +3,11 @@
 
 //! Selects compatible mods for an instance upgrade and resolves their blockers.
 
+use axlauncher_domain::content::ProjectRef;
 use std::collections::{HashMap, VecDeque};
 
 use axlauncher_content_index::{
-    ContentIndex, DependencyKind, IndexError, ProjectRef, Sha1, Target, UpgradeVersions,
-    VersionRecord,
+    ContentIndex, DependencyKind, IndexError, Sha1, Target, UpgradeVersions, VersionRecord,
 };
 
 use crate::{ContentEntry, targets};
@@ -187,7 +187,7 @@ fn plan_mod(
         (true, _, _, None) if catalog_incomplete => Change::KeepUnverified,
         (true, _, _, None) => Change::Disable(Unidentified),
         (true, _, Some(target), Some(installed)) => {
-            if targets::matches_mod_target(&installed, target, false) {
+            if targets::matches_target(&installed, target, false) {
                 Change::Keep(Some(Box::new(installed)))
             } else if let Some(candidate) = versions
                 .candidate

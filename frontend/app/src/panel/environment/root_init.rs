@@ -3,9 +3,9 @@
 
 //! Values assembled while constructing the root view.
 
-use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot};
 use axlauncher_core::desktop::settings::{SettingsClient, ThemeChoice};
+use axlauncher_core::desktop::{content::ContentClient, events::DesktopEvents};
 use axlauncher_scheduler::FrontendScheduler;
 use axlauncher_ui::{Entity, InputState};
 
@@ -39,4 +39,5 @@ pub(in crate::panel) struct RootInit {
     #[cfg(feature = "dev-tools")]
     pub(in crate::panel) download_debug: Entity<DownloadDebug>,
     pub(in crate::panel) content_index: Entity<ContentIndexDebug>,
+    pub(in crate::panel) content_client: ContentClient,
 }

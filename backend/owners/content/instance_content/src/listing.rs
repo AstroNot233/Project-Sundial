@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Dependency, DependencyKind, Description, IndexError, Platform,
-    ProjectRecord, ProjectRef, Sha1, Target, VersionRecord, VersionRef,
+    Channel, ContentIndex, Dependency, DependencyKind, Description, IndexError, ProjectRecord,
+    Sha1, Target, VersionRecord,
 };
 use axlauncher_domain::ResourceKind;
 
@@ -82,6 +83,7 @@ pub enum UpdateState {
 pub struct ContentEntry {
     kind: ResourceKind,
     pub relative_path: String,
+    identities: Vec<ProjectRef>,
     /// The archive's filename state according to the launcher suffix.
     pub enabled: bool,
     pub size_bytes: u64,
@@ -146,6 +148,7 @@ impl ContentEntry {
         Self {
             kind,
             relative_path: path.to_owned(),
+            identities: Vec::new(),
             enabled,
             size_bytes,
             sha1,
@@ -168,7 +171,12 @@ impl ContentEntry {
         self.kind
     }
 
+    pub fn identities(&self) -> impl Iterator<Item = &ProjectRef> {
+        self.identities.iter()
+    }
+
     fn identify(&mut self, description: Description) {
+        self.identities = description.identities;
         if let Some(platform) = description.platform {
             self.state = ContentState::Identified(platform);
         } else if description.unmatched {

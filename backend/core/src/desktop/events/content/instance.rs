@@ -7,8 +7,12 @@ use std::path::{Path, PathBuf};
 use axlauncher_content_index::{Cache, Target};
 use axlauncher_instance_content::targets::{self, GameTarget};
 use axlauncher_minecraft_instances::ContentLocation;
-use axlauncher_state::profile::{self, ContentFileError, ContentFiles, DiscoveredProfile, Profile};
+use axlauncher_state::profile::{
+    self, ContentFileError, ContentFiles, DiscoveredProfile, Profile, ResourceKind,
+};
 use axlauncher_storage::{DataDir, DataPath, Document, ManagedFile, is_real_directory};
+
+use crate::desktop::content_catalog::SearchTarget;
 
 use super::ContentError;
 
@@ -26,7 +30,8 @@ enum Owner {
     Minecraft {
         root: uuid::Uuid,
         content: Box<ContentLocation>,
-        target: Option<Target>,
+        game: Option<GameTarget>,
+        optifine: bool,
     },
 }
 
@@ -56,6 +61,7 @@ impl ContentInstance {
         root: uuid::Uuid,
         content: ContentLocation,
         game: Option<GameTarget>,
+        optifine: bool,
         modpack: bool,
     ) -> Self {
         Self {
@@ -63,9 +69,22 @@ impl ContentInstance {
             owner: Owner::Minecraft {
                 root,
                 content: Box::new(content),
-                target: game.as_ref().and_then(targets::target),
+                game,
+                optifine,
             },
             modpack,
+        }
+    }
+
+    /// Stable identity for pending content in this launcher session.
+    pub fn key(&self) -> Option<crate::desktop::instance_identity::InstanceKey> {
+        use crate::desktop::instance_identity::InstanceKey;
+        match &self.owner {
+            Owner::Profile(id) => uuid::Uuid::try_parse(id).ok().map(InstanceKey::Profile),
+            Owner::Minecraft { root, .. } => Some(InstanceKey::Minecraft {
+                root: *root,
+                folder: self.directory.file_name()?.to_str()?.to_owned(),
+            }),
         }
     }
 
@@ -103,17 +122,72 @@ impl ContentInstance {
     }
 
     pub(super) fn target(&self) -> Result<Option<Target>, ContentError> {
+        Ok(self.game_target()?.as_ref().and_then(targets::target))
+    }
+
+    pub(super) fn target_for(&self, kind: ResourceKind) -> Result<Option<Target>, ContentError> {
+        let Some(game) = self.game_target()? else {
+            return Ok(None);
+        };
+        let shaders = if kind == ResourceKind::ShaderPack {
+            self.shader_loaders(&game)?
+        } else {
+            Vec::new()
+        };
+        Ok(targets::for_kind(&game, kind, &shaders))
+    }
+
+    pub(super) fn browse_targets(&self) -> Result<Vec<(ResourceKind, SearchTarget)>, ContentError> {
+        let Some(game) = self.game_target()? else {
+            return Ok(Vec::new());
+        };
+        let shaders = self.shader_loaders(&game)?;
+        let destinations = [
+            ResourceKind::Mod,
+            ResourceKind::ResourcePack,
+            ResourceKind::ShaderPack,
+            ResourceKind::DataPack,
+        ];
+        Ok(destinations
+            .into_iter()
+            .filter_map(|kind| {
+                let target = targets::for_kind(&game, kind, &shaders)?;
+                Some((kind, SearchTarget::from_instance(target)))
+            })
+            .collect())
+    }
+
+    pub(super) fn data_pack_worlds(&self) -> Result<Vec<String>, ContentError> {
+        self.game_target()?;
+        Ok(profile::data_pack_worlds(self.game_directory())?)
+    }
+
+    fn game_target(&self) -> Result<Option<GameTarget>, ContentError> {
         match &self.owner {
             Owner::Profile(id) => Ok(profile_target(&self.profile(id)?)),
-            Owner::Minecraft {
-                content, target, ..
-            } => {
+            Owner::Minecraft { content, game, .. } => {
                 content
                     .validate()
                     .map_err(|_| ContentError::InstanceChanged)?;
-                Ok(target.clone())
+                Ok(game.clone())
             }
         }
+    }
+
+    fn shader_loaders(&self, game: &GameTarget) -> Result<Vec<&'static str>, ContentError> {
+        let mods = profile::scan_kind(self.game_directory(), ResourceKind::Mod)?;
+        let optifine = matches!(self.owner, Owner::Minecraft { optifine: true, .. });
+        Ok([targets::IRIS, targets::OPTIFINE]
+            .into_iter()
+            .filter(|loader| {
+                (*loader == targets::OPTIFINE && optifine)
+                    || game
+                        .loader
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(loader))
+                    || mods.iter().any(|file| enabled_shader_mod(file, loader))
+            })
+            .collect())
     }
 
     pub(super) fn workspace_profile(&self) -> Result<Profile, ContentError> {
@@ -221,12 +295,23 @@ fn cache_lock_error(error: axlauncher_storage::LockError) -> ContentError {
     }
 }
 
-fn profile_target(profile: &Profile) -> Option<Target> {
+fn profile_target(profile: &Profile) -> Option<GameTarget> {
     let game = profile.game()?;
-    targets::target(&GameTarget {
+    Some(GameTarget {
         minecraft: game.minecraft.clone(),
         loader: game.loader.as_ref().map(|loader| loader.kind.clone()),
     })
+}
+
+fn enabled_shader_mod(file: &profile::Resource, loader: &str) -> bool {
+    let Some((_, name)) = file.relative_path.rsplit_once('/') else {
+        return false;
+    };
+    file.enabled == Some(true)
+        && name
+            .to_ascii_lowercase()
+            .strip_prefix(loader)
+            .is_some_and(|suffix| suffix.starts_with(['-', '_', '.']))
 }
 
 #[cfg(test)]

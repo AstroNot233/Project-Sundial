@@ -18,8 +18,8 @@ use axlauncher_core::desktop::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, Input,
-    IntoElement, Label, Sizable, WeakEntity, Window, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, IntoElement,
+    Label, Sizable, WeakEntity, Window, h_flex, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -37,6 +37,7 @@ mod actions;
 mod discovery;
 pub(super) use discovery::InstancesState;
 mod changes;
+mod content;
 mod content_index;
 pub(super) use content_index::{
     ContentFeedback, ContentIndexDebug, OpenContentProject, discover_project,
@@ -323,7 +324,11 @@ impl RootView {
         .map_err(|error| error.to_string())?
     }
 
-    pub(super) fn render_instances(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+    pub(super) fn render_instances(
+        &self,
+        open: fn(&mut Self, InstanceId, &mut Window, &mut Context<'_, Self>),
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;
         let has_entries = self.instances.entries().next().is_some();
@@ -362,7 +367,7 @@ impl RootView {
                     .children(
                         self.instances
                             .entries()
-                            .map(|entry| self.render_instance(entry, cx)),
+                            .map(|entry| self.render_instance(entry, open, cx)),
                     ),
             )
             .into_any_element()
@@ -371,6 +376,7 @@ impl RootView {
     fn render_instance(
         &self,
         entry: &Instance,
+        open: fn(&mut Self, InstanceId, &mut Window, &mut Context<'_, Self>),
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         let directory = entry.location().directory();
@@ -397,6 +403,7 @@ impl RootView {
                 h_flex()
                     .gap_2()
                     .flex_wrap()
+                    .children(self.instance_content_button(entry, open, cx))
                     .children(self.instance_memory_button(entry, cx))
                     .children(self.instance_upgrade_button(entry, cx))
                     .children(self.instance_isolation_button(entry, cx))
@@ -433,17 +440,5 @@ impl RootView {
             RowAction::Launch => self.launch(directory, cx),
             RowAction::Install => self.install_profile(directory, cx),
         }
-    }
-
-    fn offline_player(&self, cx: &axlauncher_ui::App) -> impl IntoElement + use<> {
-        h_flex()
-            .gap_3()
-            .child(Label::new(tr(cx, "instances.offline-player")).text_sm())
-            .child(
-                Input::new(&self.player_input)
-                    .id("offline-player-name")
-                    .aria_label(tr(cx, "instances.offline-player"))
-                    .w_48(),
-            )
     }
 }

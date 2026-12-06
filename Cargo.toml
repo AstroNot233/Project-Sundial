@@ -13,6 +13,7 @@ members = [
   "backend/event",
   "backend/owners/content/catalog",
   "backend/owners/content/content_index",
+  "backend/owners/content/content_names",
   "backend/owners/content/instance_content",
   "backend/owners/content/mod_metadata",
   "backend/owners/install",
@@ -134,6 +135,7 @@ keyring = "4.2.0"
 axlauncher_attributes = { path = "shared/attributes" }
 axlauncher_content_catalog = { path = "backend/owners/content/catalog" }
 axlauncher_content_index = { path = "backend/owners/content/content_index" }
+axlauncher_content_names = { path = "backend/owners/content/content_names" }
 axlauncher_content_render = { path = "frontend/content-render" }
 axlauncher_core = { path = "backend/core" }
 axlauncher_domain = { path = "backend/contracts/domain" }

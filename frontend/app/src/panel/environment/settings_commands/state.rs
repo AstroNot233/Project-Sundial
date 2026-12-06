@@ -218,9 +218,10 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.content_page_is_open() {
+        if self.content_surface_is_open() {
             self.sync_content_index(window, cx);
         }
+        self.prune_content_cart(cx);
         self.record_loaded_selection(previous_selection);
         #[cfg(feature = "dev-tools")]
         self.invalidate_inspection();

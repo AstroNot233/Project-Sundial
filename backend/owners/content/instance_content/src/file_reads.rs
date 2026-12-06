@@ -16,8 +16,10 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod archives;
 mod inventory;
 
+pub use archives::{ArchivedFile, read_archives};
 pub use inventory::Inventory;
 
 const HASH_CONCURRENCY: usize = 2;
@@ -32,7 +34,7 @@ pub struct LocalHash {
 }
 
 impl LocalHash {
-    pub fn new(
+    pub(super) fn new(
         sha1: Sha1,
         kind: ResourceKind,
         path: PathBuf,
@@ -149,8 +151,11 @@ async fn read<T: Send + 'static>(
         permit = HASH_READS.acquire() => permit.ok()?,
     };
     let stop = stop.clone();
-    let result = tokio::task::spawn_blocking(move || operation(stop)).await;
-    drop(permit);
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        operation(stop)
+    })
+    .await;
     result.ok().flatten()
 }
 

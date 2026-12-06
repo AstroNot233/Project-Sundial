@@ -4,24 +4,17 @@
 use std::collections::BTreeSet;
 
 use axlauncher_content_index::ContentIndex;
-use axlauncher_instance_content::enabled_projects;
 use axlauncher_storage::DataDir;
 
 use super::super::{
     replacement::{Installed, StagedReplacement, stage_download},
     versions::fetch_versions,
 };
-use super::download_task::start_publish;
-use crate::desktop::content::{
-    ContentError, ProjectRef, SwitchOutcome, SwitchReport, VersionRef, adapters::on_remote,
-};
-use crate::desktop::downloads::{DownloadTaskKind, StageKind, TaskStages};
+use crate::desktop::content::{ContentError, ProjectRef, SwitchOutcome, SwitchReport, VersionRef};
+use crate::desktop::downloads::{StageKind, TaskStages};
 
-use super::super::ContentSelection;
-use super::{
-    ContentInstance, ContentOperation, ContentOperationKind, DesktopContent, OperationError,
-    OperationOutcome, operation_error,
-};
+use super::super::{ContentInstance, ContentSelection};
+use super::{ContentWriter, OperationOutcome};
 
 impl SwitchReport {
     fn failed(outcome: SwitchOutcome) -> Self {
@@ -41,54 +34,13 @@ impl SwitchReport {
     }
 }
 
-impl DesktopContent {
-    pub fn switch(
+impl ContentWriter {
+    pub(in super::super) fn commit_switch(
         &self,
         instance: &ContentInstance,
-        selection: ContentSelection,
-        version: VersionRef,
-    ) -> Result<ContentOperation<SwitchReport>, OperationError> {
-        self.operate_download(
-            instance,
-            ContentOperationKind::Switch,
-            DownloadTaskKind::ContentSwitch,
-            move |content, instance, stages| {
-                content.run_switch(instance, selection, version, stages)
-            },
-        )
-    }
-
-    async fn run_switch(
-        self,
-        instance: ContentInstance,
-        selection: ContentSelection,
-        version: VersionRef,
-        stages: TaskStages,
-    ) -> Result<(SwitchReport, OperationOutcome), OperationError> {
-        let cancel = stages.cancellation();
-        let listed = tokio::select! {
-            biased;
-            () = cancel.cancelled() => return Err(OperationError::Cancelled),
-            result = self.list(&instance) => result.map_err(operation_error)?,
-        };
-        let remote = stages.clone();
-        let enabled = enabled_projects(&listed.entries);
-        let data = self.data.clone();
-        let remote_instance = instance.clone();
-        let stage = on_remote(move || async move {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => Ok(None),
-                result = stage_switch(data, remote_instance, selection, version, enabled, remote) => result.map(Some),
-            }
-        }).await.map_err(operation_error)?.ok_or(OperationError::Cancelled)?;
-        let applied = match stage {
-            Ok(staged) => {
-                start_publish(&stages)?;
-                self.apply_switch(instance, staged).await?
-            }
-            Err(outcome) => Err(outcome),
-        };
+        staged: Result<StagedReplacement, SwitchOutcome>,
+    ) -> (SwitchReport, OperationOutcome) {
+        let applied = staged.and_then(|staged| staged.commit(&self.data, &self.tasks, instance));
         let report = match applied {
             Ok((replaced, missing_required)) => SwitchReport {
                 relative_path: Some(replaced.relative_path),
@@ -98,23 +50,11 @@ impl DesktopContent {
             Err(outcome) => SwitchReport::failed(outcome),
         };
         let terminal = report.terminal();
-        Ok((report, terminal))
-    }
-    async fn apply_switch(
-        self,
-        instance: ContentInstance,
-        staged: StagedReplacement,
-    ) -> Result<
-        Result<(axlauncher_state::profile::ReplacedContent, Vec<ProjectRef>), SwitchOutcome>,
-        OperationError,
-    > {
-        tokio::task::spawn_blocking(move || staged.commit(&self.data, &self.tasks, &instance))
-            .await
-            .map_err(|_| OperationError::Runtime)
+        (report, terminal)
     }
 }
 
-async fn stage_switch(
+pub(in super::super) async fn stage_switch(
     data: DataDir,
     instance: ContentInstance,
     selection: ContentSelection,

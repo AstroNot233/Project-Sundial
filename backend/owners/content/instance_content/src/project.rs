@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{
-    ContentIndex, IndexSession, Platform, ProjectRef, Sha1, Target, UpdateKey,
-};
+use axlauncher_content_index::{ContentIndex, IndexSession, Sha1, Target, UpdateKey};
+use axlauncher_domain::content::{Platform, ProjectRef};
 use tokio_util::sync::CancellationToken;
 
 use crate::{

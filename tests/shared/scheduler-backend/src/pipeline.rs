@@ -26,11 +26,14 @@ impl EventPayload for Sample {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Failure;
+enum Failure {
+    Command,
+    ReservationRejected,
+}
 
 impl From<SchedulerError> for Failure {
     fn from(_: SchedulerError) -> Self {
-        Self
+        Self::Command
     }
 }
 
@@ -77,7 +80,7 @@ impl Handler<Sample> for Failing {
         _: CommandContext<()>,
         _: &'work mut Option<u8>,
     ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, Failure>> {
-        Box::pin(async { Err(Failure) })
+        Box::pin(async { Err(Failure::Command) })
     }
 }
 
@@ -167,7 +170,7 @@ impl Finalizer<Sample> for Arc<Recording> {
     type Slots = axlauncher_event::Reservation;
     type Committed = u8;
 
-    fn reserve(&self, command: &EventEnvelope<Sample>) -> Result<Self::Slots, SchedulerError> {
+    fn reserve(&self, command: &EventEnvelope<Sample>) -> Result<Self::Slots, Failure> {
         *self
             .reserved
             .lock()
@@ -175,8 +178,8 @@ impl Finalizer<Sample> for Arc<Recording> {
         self.bus
             .reserve(command.metadata().scope, Duration::ZERO)
             .map_err(|error| match error {
-                ReserveError::Closed => SchedulerError::Closed,
-                ReserveError::TimedOut => SchedulerError::Busy,
+                ReserveError::Closed => Failure::ReservationRejected,
+                ReserveError::TimedOut => SchedulerError::Busy.into(),
             })
     }
 
@@ -322,7 +325,7 @@ async fn a_handler_error_publishes_one_failure_terminal_without_a_commit() {
         )
         .build();
     let command = EventEnvelope::new(EventScope::System, EventOrigin::User, Sample(3));
-    assert_eq!(pipeline.submit(command).await, Err(Failure));
+    assert_eq!(pipeline.submit(command).await, Err(Failure::Command));
     assert_eq!(Recording::count(&recording.reserved), 1);
     assert_eq!(Recording::count(&recording.committed), 0);
     assert_eq!(Recording::count(&recording.published), 1);
@@ -334,7 +337,7 @@ async fn an_unhandled_chain_still_publishes_one_terminal() {
     let backend = backend();
     let pipeline = Pipeline::builder(&backend, Arc::clone(&recording)).build();
     let command = EventEnvelope::new(EventScope::System, EventOrigin::User, Sample(4));
-    assert_eq!(pipeline.submit(command).await, Err(Failure));
+    assert_eq!(pipeline.submit(command).await, Err(Failure::Command));
     assert_eq!(Recording::count(&recording.committed), 0);
     assert_eq!(Recording::count(&recording.published), 1);
 }
@@ -353,7 +356,7 @@ async fn assert_handler_failure(handler: impl Handler<Sample>) {
         .handler(options, handler)
         .build();
     let command = EventEnvelope::new(EventScope::System, EventOrigin::User, Sample(6));
-    assert_eq!(pipeline.submit(command).await, Err(Failure));
+    assert_eq!(pipeline.submit(command).await, Err(Failure::Command));
     assert_eq!(Recording::count(&recording.committed), 0);
     assert_eq!(Recording::count(&recording.published), 1);
 }
@@ -375,7 +378,16 @@ async fn a_rejected_reservation_runs_no_handler_and_publishes_nothing() {
         )
         .build();
     let command = EventEnvelope::new(EventScope::System, EventOrigin::User, Sample(5));
-    assert_eq!(pipeline.submit(command).await, Err(Failure));
+    assert_eq!(
+        pipeline.submit(command.clone()).await,
+        Err(Failure::ReservationRejected)
+    );
+    assert_eq!(
+        pipeline
+            .submit_cancellable(command, Cancellation::default())
+            .await,
+        Err(Failure::ReservationRejected)
+    );
     assert!(
         seen.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

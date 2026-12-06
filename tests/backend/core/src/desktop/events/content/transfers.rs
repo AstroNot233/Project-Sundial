@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef};
 use std::fs;
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Lookup, Platform, ProjectRef, Sha1, Target, UpdateKey, UpdateRecord,
+    Channel, ContentIndex, Lookup, Sha1, Target, UpdateKey, UpdateRecord,
 };
 use axlauncher_download_spi::{DownloadJob, ExtraDigest};
 use axlauncher_instance_content::{ContentEntry, UpdateState, operations::plan_upgrade_mods};
@@ -51,11 +52,21 @@ fn extra_digest(origins: PackOrigins) -> ExtraDigest {
 }
 
 fn version(platform: Platform, release: u8, minecraft: &str) -> VersionRecord {
-    let name = platform.as_str();
+    let name = platform.to_string();
     let id = format!("{name}-{release}");
+    let (reference, project) = match platform {
+        Platform::Modrinth => (
+            VersionRef::new(platform, &id),
+            ProjectRef::new(platform, "test"),
+        ),
+        Platform::CurseForge => (
+            VersionRef::new(platform, release),
+            ProjectRef::new(platform, 5),
+        ),
+    };
     VersionRecord {
-        reference: VersionRef::new(platform, &id),
-        project: ProjectRef::new(platform, name),
+        reference,
+        project,
         file_name: Some(format!("{id}.jar")),
         label: id,
         channel: Channel::Release,
@@ -73,7 +84,7 @@ fn fixture(
     platform: Platform,
     origin: &str,
 ) -> (ContentEntry, PublishedVersion) {
-    let name = platform.as_str();
+    let name = platform.to_string();
     let old = version(platform, 1, "1.20.1");
     let next = version(platform, 2, target.minecraft());
     let hash: Sha1 = match platform {
@@ -117,6 +128,7 @@ fn fixture(
             size: 3,
             sha1: Some(SHA1.into()),
             digest: Some(extra_digest(origins)),
+            fingerprint: None,
         }),
         file_name,
     };
@@ -147,14 +159,9 @@ fn upgrade_stages_verified_provider_downloads_before_replacing_mods() {
         entries.push(entry);
         versions.insert(version.record.reference.clone(), Ok(version));
     }
-    let plan = plan_upgrade_mods(
-        &index,
-        entries,
-        Some(&target),
-        false,
-        false,
-        profile::is_enabled_mod_filename,
-    )
+    let plan = plan_upgrade_mods(&index, entries, Some(&target), false, false, |name| {
+        profile::ContentDestination::Mods.accepts(name)
+    })
     .unwrap();
     let modern = Transfer {
         origins: PackOrigins::Modrinth,

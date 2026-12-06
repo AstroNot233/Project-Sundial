@@ -190,7 +190,7 @@ fn the_debug_route_and_download_port_require_dev_tools() {
     let page = page.expect("frontend navigation routes");
     let debug = page.variants.iter().find(|route| route.ident == "Debug");
     assert!(debug.is_some_and(|route| dev_only(&route.attrs)));
-    for name in ["Downloads", "Content"] {
+    for name in ["Downloads", "InstanceContent"] {
         let route = page.variants.iter().find(|route| route.ident == name);
         assert!(route.is_some_and(|route| route.attrs.is_empty()), "{name}");
     }

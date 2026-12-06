@@ -46,65 +46,74 @@ fn match_input_is_validated_for_the_selected_provider() {
     let sha1 = "1291977c6adf83781e8580c6bb7315e0322d7064";
     let fingerprint = "4294967295";
     assert!(
-        matches!(query_for(Provider::Modrinth, Mode::Match, sha1, None, SearchSort::Downloads), Ok(Query::Match { value }) if value == sha1)
+        matches!(query_for(Provider::Modrinth, Mode::Match, sha1, None, None), Ok(Query::Match { value }) if value == sha1)
     );
     assert!(
-        matches!(query_for(Provider::CurseForge, Mode::Match, fingerprint, None, SearchSort::Downloads), Ok(Query::Match { value }) if value == fingerprint)
+        matches!(query_for(Provider::CurseForge, Mode::Match, fingerprint, None, None), Ok(Query::Match { value }) if value == fingerprint)
     );
-    assert!(
-        query_for(
-            Provider::Modrinth,
-            Mode::Match,
-            fingerprint,
-            None,
-            SearchSort::Downloads
-        )
-        .is_err()
-    );
-    assert!(
-        query_for(
-            Provider::CurseForge,
-            Mode::Match,
-            sha1,
-            None,
-            SearchSort::Downloads
-        )
-        .is_err()
-    );
+    assert!(query_for(Provider::Modrinth, Mode::Match, fingerprint, None, None).is_err());
+    assert!(query_for(Provider::CurseForge, Mode::Match, sha1, None, None).is_err());
 }
 
 #[test]
 fn search_starts_on_the_first_page_with_the_selected_type_and_sort() {
     let selected_kind = Some(ProjectKind::ResourcePack);
     for provider in PROVIDERS {
-        for (selected, _) in sort_options(provider) {
+        for selected in sort_options(provider).filter_map(|(sort, _)| sort) {
             assert!(matches!(
-                query_for(provider, Mode::Search, "sodium", selected_kind, selected),
-                Ok(Query::Search { term, kind, sort: Some(sort), cursor: None })
+                query_for(provider, Mode::Search, "sodium", selected_kind, Some(selected)),
+                Ok(Query::Search { term, kind, sort: Some(sort), cursor: None, .. })
                     if term == "sodium" && sort == selected && kind == selected_kind
             ));
         }
     }
     assert!(matches!(
-        query_for(Provider::CurseForge, Mode::Project, "fresh-animations", selected_kind, SearchSort::Downloads),
+        query_for(Provider::CurseForge, Mode::Project, "fresh-animations", selected_kind, None),
         Ok(Query::Project { key, kind }) if key == "fresh-animations" && kind == selected_kind
     ));
 }
 
 #[test]
+fn automatic_sort_uses_downloads_for_browsing_and_provider_relevance_for_keywords() {
+    for (provider, keyword_sort) in [
+        (Provider::Modrinth, SearchSort::Relevance),
+        (Provider::CurseForge, SearchSort::Featured),
+    ] {
+        for (input, expected_term, expected_sort) in [
+            ("", "", SearchSort::Downloads),
+            ("  \t", "", SearchSort::Downloads),
+            ("  Create  ", "Create", keyword_sort),
+            ("机械动力", "机械动力", keyword_sort),
+        ] {
+            assert!(matches!(
+                query_for(provider, Mode::Search, input, None, None),
+                Ok(Query::Search { term, sort: Some(sort), .. })
+                    if term == expected_term && sort == expected_sort
+            ));
+        }
+    }
+}
+
+#[test]
 fn provider_sort_labels_match_their_catalog_orderings() {
     let modes = |provider| sort_options(provider).collect::<Vec<_>>();
-    let downloads = (SearchSort::Downloads, "discover.sort.downloads");
+    let automatic = (None, "discover.sort.automatic");
+    let downloads = (Some(SearchSort::Downloads), "discover.sort.downloads");
     assert_eq!(
         modes(Provider::Modrinth),
         [
+            automatic,
             downloads,
-            (SearchSort::Relevance, "discover.sort.relevance")
+            (Some(SearchSort::Relevance), "discover.sort.relevance")
         ]
     );
     assert_eq!(
         modes(Provider::CurseForge),
-        [downloads, (SearchSort::Featured, "discover.sort.featured")]
+        [
+            automatic,
+            downloads,
+            (Some(SearchSort::Featured), "discover.sort.featured")
+        ]
     );
 }
 
@@ -121,7 +130,7 @@ fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
     });
     let mut window = VisualTestContext::from_window(handle, &app);
     window.update(|window, cx| {
-        assert_eq!(discover.read(cx).sort, SearchSort::Downloads);
+        assert_eq!(discover.read(cx).sort, None);
         discover.update(cx, |view, cx| view.select_mode(&0, window, cx));
         discover.update(cx, |view, cx| view.select_provider(&1, window, cx));
         let picker = discover.read(cx).kind_picker.clone();
@@ -130,10 +139,10 @@ fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
         });
         assert_eq!(discover.read(cx).kind(cx), Some(ProjectKind::World));
         window.draw(cx).clear(cx);
-        discover.update(cx, |view, _| view.sort = SearchSort::Featured);
+        discover.update(cx, |view, _| view.sort = Some(SearchSort::Featured));
         discover.update(cx, |view, cx| view.select_provider(&0, window, cx));
         assert_eq!(picker.read(cx).selected_value(), Some(&None));
-        assert_eq!(discover.read(cx).sort, SearchSort::Downloads);
+        assert_eq!(discover.read(cx).sort, None);
         window.draw(cx).clear(cx);
     });
     app.quit();

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
+use crate::{Channel, Sha1, Target};
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Freshen {
@@ -26,6 +27,7 @@ pub struct VersionRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dependency {
     pub project: Option<ProjectRef>,
+    pub version: Option<VersionRef>,
     pub kind: DependencyKind,
 }
 
@@ -116,6 +118,7 @@ pub struct UpdateRecord {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Description {
+    pub identities: Vec<ProjectRef>,
     pub platform: Option<Platform>,
     pub unmatched: bool,
     pub installed: Option<VersionRecord>,

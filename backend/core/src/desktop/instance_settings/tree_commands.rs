@@ -83,13 +83,14 @@ impl<T: Send + 'static> Finalizer<TreeCommand<T>> for InstanceFinalizer {
     fn reserve(
         &self,
         command: &EventEnvelope<TreeCommand<T>>,
-    ) -> Result<Reservation, SchedulerError> {
-        self.0
+    ) -> Result<Reservation, InstanceCommandError> {
+        Ok(self
+            .0
             .try_reserve(command.metadata().scope)
             .map_err(|error| match error {
                 ReserveError::Closed => SchedulerError::Closed,
                 ReserveError::TimedOut => SchedulerError::Busy,
-            })
+            })?)
     }
 
     fn commit(

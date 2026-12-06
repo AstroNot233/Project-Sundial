@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::Platform;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use axlauncher_content_index::{ContentIndex, Lookup, Platform, VersionRecord};
+use axlauncher_content_index::ContentIndex;
 use axlauncher_instance_content::operations::{
-    DownloadSource, PublishedVersion, VersionPage, VersionQuery, VersionSelection, candidates,
-    published_versions,
+    PublishedVersion, VersionPage, VersionQuery, VersionSelection, candidates, published_versions,
 };
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
@@ -118,32 +118,4 @@ pub(super) async fn fetch_versions(
         }
     }
     result
-}
-
-pub(super) fn cache_verified_versions(
-    data: &DataDir,
-    downloads: impl IntoIterator<Item = (VersionRecord, DownloadSource)>,
-) {
-    let mut versions = Vec::new();
-    let mut lookups = Vec::new();
-    for (record, source) in downloads {
-        if let (Some(sha1), Some(platform)) = (source.verified_sha1(), record.reference.platform())
-        {
-            lookups.push(Lookup {
-                sha1,
-                platform,
-                version: Some(record.reference.clone()),
-            });
-        }
-        versions.push(record);
-    }
-    if versions.is_empty() {
-        return;
-    }
-    if let Err(error) = ContentIndex::new(data)
-        .session()
-        .and_then(|session| session.store(&versions, &[], &lookups, &[]))
-    {
-        tracing::debug!(%error, "could not cache verified mod downloads");
-    }
 }

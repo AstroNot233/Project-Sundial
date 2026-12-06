@@ -19,6 +19,7 @@ pub enum Document {
     Preferences,
     Profile,
     RuntimeReceipt,
+    ContentNamesIndex,
 }
 
 impl Document {
@@ -33,7 +34,7 @@ impl Document {
             Self::Archive => Some("archive.json"),
             Self::Identity => Some("identity.json"),
             Self::Preferences => Some("preferences.json"),
-            Self::Profile | Self::RuntimeReceipt => None,
+            Self::Profile | Self::RuntimeReceipt | Self::ContentNamesIndex => None,
         }
     }
 
@@ -48,7 +49,7 @@ impl Document {
             Self::Archive => Some("archive.lock"),
             Self::Identity => Some("identity.lock"),
             Self::Preferences => Some("preferences.lock"),
-            Self::Profile | Self::RuntimeReceipt => None,
+            Self::Profile | Self::RuntimeReceipt | Self::ContentNamesIndex => None,
         }
     }
 
@@ -74,6 +75,7 @@ impl Document {
     /// The document path under its existing app or instance directory.
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
+            Self::ContentNamesIndex => directory.join("content-names.sqlite3"),
             Self::Profile => directory.join(".axlprofile"),
             Self::RuntimeReceipt => directory.join(".axlauncher-complete"),
             Self::Archives => layered(directory, "archives.json"),
@@ -103,6 +105,7 @@ impl Document {
             Self::Identity => (".axolotl/identity.lock", Mode::WaitExclusive),
             Self::Preferences => (".axolotl/preferences.lock", Mode::WaitExclusive),
             Self::RuntimeReceipt => (".axlauncher-install.lock", Mode::TryExclusive),
+            Self::ContentNamesIndex => ("content-names.lock", Mode::WaitExclusive),
         };
         file_lock::with_parents(&directory.join(name), mode)
     }
@@ -123,6 +126,7 @@ pub enum ManagedFile<'name> {
     SettingsQuarantine(usize),
     InstanceContentCache,
     InstanceContentStaging,
+    ContentChangeJournal,
     InstanceRuntime,
     MinecraftPrivate,
     MinecraftInstallLock,
@@ -147,6 +151,14 @@ pub enum ManagedFile<'name> {
     },
     InstanceOptions,
     InstanceMods,
+    InstanceResourcePacks,
+    InstanceShaderPacks,
+    InstanceSaves,
+    WorldDataPacks,
+    WorldMarker,
+    ContentNamesSource,
+    ContentNamesArchive,
+    JobDocument(&'name str),
     AccountCosmetics,
     AccountRoot(&'name str),
     AccountRemoval {
@@ -167,6 +179,7 @@ impl ManagedFile<'_> {
             }
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
+            Self::ContentChangeJournal => directory.join("changes.json"),
             Self::InstanceRuntime => directory.join(".axl-runtime"),
             Self::MinecraftPrivate => directory.join(minecraft::AXOLOTL_DIRECTORY),
             Self::MinecraftInstallLock => minecraft::private_path(directory, "install.lock"),
@@ -194,6 +207,14 @@ impl ManagedFile<'_> {
             }
             Self::InstanceOptions => directory.join("options.txt"),
             Self::InstanceMods => directory.join("mods"),
+            Self::InstanceResourcePacks => directory.join("resourcepacks"),
+            Self::InstanceShaderPacks => directory.join("shaderpacks"),
+            Self::InstanceSaves => directory.join("saves"),
+            Self::WorldDataPacks => directory.join("datapacks"),
+            Self::WorldMarker => directory.join("level.dat"),
+            Self::ContentNamesSource => directory.join("data/names.sqlite3"),
+            Self::ContentNamesArchive => directory.join("content-names.sqlite3.xz"),
+            Self::JobDocument(id) => directory.join(format!("{id}.json")),
             Self::AccountCosmetics => layered(directory, "cosmetics"),
             Self::AccountRoot(account) => directory.join(account),
             Self::AccountRemoval { account, nonce } => {

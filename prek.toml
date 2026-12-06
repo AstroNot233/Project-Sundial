@@ -59,7 +59,7 @@ hooks = [
   # The subject's Conventional Commit shape is not checked here: this hook only
   # reads trailers, and the subject is the message's first line, not a trailer.
   # AGENTS.md states the subject format, and review enforces it.
-  { id = "check-commit-trailers", args = ['''--require=Signed-off-by=^.+ <.+@.+>$'''], stages = ["commit-msg", "pre-push"] },
+  { id = "check-commit-trailers", args = ['''--require=Signed-off-by=^.+ <.+@.+>$'''], stages = ["commit-msg"] },
   # Commit signature verification is temporarily disabled.
   # { id = "check-signed-commit", stages = ["pre-push"] },
 ]
@@ -68,6 +68,7 @@ hooks = [
 repo = "local"
 hooks = [
   { id = "english-commit-message", name = "commit message is English", language = "system", entry = "node scripts/check-commit-message.ts", pass_filenames = true, stages = ["commit-msg"] },
+  { id = "check-push-signoffs", name = "pushed commits satisfy DCO", language = "system", entry = "node scripts/check-push-signoffs.ts", pass_filenames = false, always_run = true, stages = ["pre-push"] },
   # Formatters only. CI runs the same checks, but catching a formatting
   # failure here costs a second instead of a round trip.
   { id = "format-rust", name = "cargo fmt", language = "system", entry = "cargo fmt --all --check", pass_filenames = false, always_run = true },

@@ -80,7 +80,7 @@ fn setup() -> (
 }
 
 #[tokio::test]
-async fn fingerprinting_requires_a_definite_modrinth_miss_and_reuses_the_stored_value() {
+async fn fingerprinting_reuses_the_stored_value_after_an_independent_lookup() {
     let (_root, index, path, stamp) = setup();
     let fake = Fake::default();
     let sha1 = HASH.parse::<Sha1>().unwrap();
@@ -99,12 +99,8 @@ async fn fingerprinting_requires_a_definite_modrinth_miss_and_reuses_the_stored_
         .resolve(&index, vec![local()], None, Freshen::Expired, &stop)
         .await
         .unwrap();
-    assert_eq!(fake.calls.load(Ordering::Relaxed), 0);
+    assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
     miss(&index, &sha1);
-    fallback
-        .resolve(&index, vec![local()], None, Freshen::Expired, &stop)
-        .await
-        .unwrap();
     assert_eq!(
         index.session().unwrap().fingerprint(&sha1).unwrap(),
         Some(FINGERPRINT)

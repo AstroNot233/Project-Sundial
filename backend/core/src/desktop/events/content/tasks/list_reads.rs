@@ -56,6 +56,12 @@ impl ActiveRead {
             .expect("published list result")
             .clone()
     }
+
+    async fn settle_superseded(self) {
+        if let Err(error) = self.result().await {
+            tracing::debug!(%error, "superseded content list read failed");
+        }
+    }
 }
 
 impl ListReads {
@@ -105,7 +111,7 @@ impl ContentTasks {
         let requested = self.revision();
         let mut read = self.start_list(runtime, data, instance, &source);
         while !read.covers(&source, requested) {
-            let _ = read.result().await;
+            read.settle_superseded().await;
             read = self.start_list(runtime, data, instance, &source);
         }
         read.result().await

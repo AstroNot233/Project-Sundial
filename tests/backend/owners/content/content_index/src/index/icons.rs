@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, VersionRef};
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::*;
-use crate::{ContentIndex, Platform, ProjectRecord, VersionRef};
+use crate::{ContentIndex, ProjectRecord};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nmock";
 const URL: &str = "https://example.invalid/a";

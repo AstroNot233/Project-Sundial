@@ -121,6 +121,13 @@ fn racy_hashes_are_queued_then_reused_after_verification_outside_the_window() {
         ("boundary.jar", 1, boundary.mtime_ns.unwrap(), HASH),
     ];
     let initial = cached(5_000_000_000, &entries);
+    assert!(recent.cached_hash(&initial).is_none());
+    assert_eq!(boundary.cached_hash(&initial).unwrap().as_str(), HASH);
+    assert!(
+        file("boundary.jar", 2, 3_000_000_000, None)
+            .cached_hash(&initial)
+            .is_none()
+    );
     let result = plan(&initial, [recent.clone(), future, boundary]);
     assert_eq!(result.needs_hash, std::slice::from_ref(&recent));
     assert_eq!(result.reused.len(), 2);

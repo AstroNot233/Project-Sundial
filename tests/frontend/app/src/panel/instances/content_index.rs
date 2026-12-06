@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::panel::RootView;
 use axlauncher_core::desktop::content::ContentList;
 
 #[test]
@@ -38,6 +39,7 @@ fn the_content_project_event_navigates_to_discover() {
         events: lifecycle.events(),
         settings: None,
         modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&lifecycle.events()),
+        content: axlauncher_core::desktop::bootstrap::content_client(&lifecycle.events()),
     };
     let app = TestAppContext::single();
     let (_, view) = app.update(|cx| {
@@ -281,6 +283,7 @@ fn wheel_scroll_reaches_the_final_row_without_moving_the_content_page() {
         events: lifecycle.events(),
         settings,
         modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&lifecycle.events()),
+        content: axlauncher_core::desktop::bootstrap::content_client(&lifecycle.events()),
     };
     let app = TestAppContext::single();
     let (handle, _) = app.update(|cx| {
@@ -404,7 +407,8 @@ fn content_with_rows(
     cx: &mut Context<'_, RootView>,
 ) -> RootView {
     let mut root = RootView::new(startup, window, cx);
-    root.page = crate::panel::shell::Page::Content;
+    let id = root.instances.entries().next().unwrap().id();
+    root.page = crate::panel::shell::Page::InstanceContent(id);
     root.sync_content_index(window, cx);
     root.content_index.update(cx, |panel, _| {
         panel.list_task = None;
@@ -422,7 +426,8 @@ fn populated(
     use axlauncher_state::profile::{self, Game};
     use axlauncher_storage::{DataDir, DataPath};
 
-    let mut view = ContentIndexDebug::new(events, window, cx);
+    let client = axlauncher_core::desktop::bootstrap::content_client(&events);
+    let mut view = ContentIndexDebug::new(events, client, window, cx);
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let profiles = data.path(DataPath::Profiles);

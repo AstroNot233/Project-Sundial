@@ -14,11 +14,13 @@ use axlauncher_storage::{
 };
 
 use super::{
-    ContentFileError, Game, Profile, StagedProfile,
-    content_files::{ModsDirectory, promote},
+    ContentDestination, ContentFileError, Game, Profile, StagedProfile,
+    content_files::promote,
     folders::{current_directory, restore_after_move_failure},
     installation::set_ready,
-    read, read_marker, save,
+    read, read_marker,
+    resource_directory::ResourceDirectory,
+    save,
 };
 
 /// The source data read into private staging.
@@ -93,15 +95,15 @@ impl StagedProfile {
 
     /// Only a portable archive in the staged mods directory can be edited.
     pub fn upgrade_mod_path(&self, relative_path: &str) -> Result<PathBuf, ContentFileError> {
-        let mods = ModsDirectory::new(self.directory())?;
-        let (name, _) = mods.mod_file(relative_path)?;
+        let mods = ResourceDirectory::existing(self.directory(), ContentDestination::Mods)?;
+        let (name, _) = mods.content_file(relative_path)?;
         Ok(mods.file_path(name))
     }
 
     /// Renames a staged mod to its disabled name, preserving both files on conflict.
     pub fn disable_upgrade_mod(&self, relative_path: &str) -> Result<(), ContentFileError> {
-        let mods = ModsDirectory::new(self.directory())?;
-        let (name, state) = mods.mod_file(relative_path)?;
+        let mods = ResourceDirectory::existing(self.directory(), ContentDestination::Mods)?;
+        let (name, state) = mods.content_file(relative_path)?;
         if !state.enabled {
             return Err(ContentFileError::InvalidPath);
         }
@@ -115,10 +117,10 @@ impl StagedProfile {
         new_name: &str,
         verified: &Path,
     ) -> Result<(), ContentFileError> {
-        let mods = ModsDirectory::new(self.directory())?;
-        let (old, state) = mods.mod_file(previous)?;
+        let mods = ResourceDirectory::existing(self.directory(), ContentDestination::Mods)?;
+        let (old, state) = mods.content_file(previous)?;
         let new_path = mods.replacement_path(new_name, state.enabled)?;
-        let (new, _) = mods.mod_file(&new_path)?;
+        let (new, _) = mods.content_file(&new_path)?;
         mods.check_collision(old, new)?;
         let download_directory = verified.parent().ok_or(ContentFileError::InvalidPath)?;
         let backup = ManagedFile::ReplacedContent { file_name: old }.path(download_directory);

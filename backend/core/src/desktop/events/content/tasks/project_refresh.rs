@@ -3,7 +3,7 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use axlauncher_event::{EventBus, EventScope};
 use axlauncher_storage::DataDir;
 
-use super::{ActiveProject, ContentTasks, State, admission_error};
+use super::{ActiveProject, ContentTasks, RefreshSettlement, State, admission_error, lock_state};
 use crate::desktop::content::{
     ContentFailure, ContentInstance, ContentStage, ProjectRef, RefreshError, RefreshOutcome,
     RefreshTicket, observe::ContentObservation, project, runtime,
@@ -27,7 +27,7 @@ impl ContentTasks {
     ) -> Result<RefreshTicket, RefreshError> {
         let runtime = runtime().ok_or(RefreshError::Runtime)?;
         let scope = self.scope(instance.directory());
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = lock_state(&self.state);
         if state.closed {
             return Err(RefreshError::Closed);
         }
@@ -66,7 +66,7 @@ impl ContentTasks {
             );
         let admission = ProjectAdmission {
             state: Arc::clone(&self.state),
-            idle: Arc::clone(&self.idle),
+            settled: Arc::clone(&self.settled),
             directory: directory.to_owned(),
             project: project_ref.clone(),
             stop,
@@ -122,7 +122,7 @@ impl ActiveProject {
 
 struct ProjectAdmission {
     state: Arc<Mutex<State>>,
-    idle: Arc<Condvar>,
+    settled: Arc<RefreshSettlement>,
     directory: PathBuf,
     project: ProjectRef,
     stop: CancellationToken,
@@ -130,7 +130,7 @@ struct ProjectAdmission {
 
 impl Drop for ProjectAdmission {
     fn drop(&mut self) {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = lock_state(&self.state);
         let projects = state
             .projects
             .get_mut(&self.directory)
@@ -139,7 +139,7 @@ impl Drop for ProjectAdmission {
         if projects.is_empty() {
             state.projects.remove(&self.directory);
         }
-        self.idle.notify_all();
+        self.settled.notify();
     }
 }
 

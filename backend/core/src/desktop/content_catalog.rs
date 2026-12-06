@@ -3,7 +3,8 @@
 
 //! Desktop browsing and file identification across the remote content catalogs.
 
-use std::time::Duration;
+use axlauncher_content_names::NameIndex;
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use url::Url;
 
 use super::data::DataRoot;
@@ -15,6 +16,7 @@ mod download;
 pub mod images;
 mod kind;
 mod modrinth;
+mod search;
 
 pub use download::{CatalogDownloadError, VersionFile};
 pub use kind::ProjectKind;
@@ -31,6 +33,7 @@ pub enum Provider {
 #[derive(Clone)]
 pub enum Query {
     Search {
+        target: Option<SearchTarget>,
         term: String,
         kind: Option<ProjectKind>,
         sort: Option<SearchSort>,
@@ -47,6 +50,74 @@ pub enum Query {
     Match {
         value: String,
     },
+}
+
+/// The game and compatible loaders used to scope a catalog search to an instance.
+#[derive(Clone)]
+pub struct SearchTarget(axlauncher_content_index::Target);
+
+impl SearchTarget {
+    pub(in crate::desktop) fn from_instance(target: axlauncher_content_index::Target) -> Self {
+        Self(target)
+    }
+
+    pub fn minecraft(&self) -> &str {
+        self.0.minecraft()
+    }
+    pub fn loaders(&self) -> &[String] {
+        self.0.loaders()
+    }
+    fn curseforge_loaders(&self) -> Vec<super::curseforge::ModLoaderType> {
+        axlauncher_instance_content::targets::curseforge(&self.0)
+    }
+}
+
+/// One bounded project suggestion from the bundled multilingual index.
+pub struct LocalSuggestion {
+    pub name: String,
+    pub project_id: String,
+}
+
+/// Local name and abbreviation suggestions for one provider.
+pub(super) fn suggestions(
+    paths: Option<&DataRoot>,
+    term: &str,
+    provider: Provider,
+    limit: usize,
+) -> Vec<LocalSuggestion> {
+    if term.trim().is_empty() || term.len() > 512 {
+        return Vec::new();
+    }
+    let Some(names) = cached_names(paths) else {
+        return Vec::new();
+    };
+    let platform = match provider {
+        Provider::Modrinth => axlauncher_domain::content::Platform::Modrinth,
+        Provider::CurseForge => axlauncher_domain::content::Platform::CurseForge,
+    };
+    names
+        .suggest(term, Some(platform), limit)
+        .into_iter()
+        .map(|hit| LocalSuggestion {
+            name: hit
+                .names()
+                .en()
+                .or(hit.names().zh())
+                .unwrap_or(hit.project().id())
+                .to_owned(),
+            project_id: hit.project().id().to_owned(),
+        })
+        .collect()
+}
+
+fn cached_names(paths: Option<&DataRoot>) -> Option<Arc<NameIndex>> {
+    match NameIndex::embedded(&paths?.0) {
+        Ok(names) => Some(names),
+        Err(error) => {
+            tracing::warn!(%error, "could not load catalog names");
+            None
+        }
+    }
 }
 
 /// Explicit ordering for a search. Omit it to sort by downloads.
@@ -93,8 +164,26 @@ impl Query {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct PageCursor(Cursor);
+#[derive(Clone)]
+pub struct PageCursor(Cursor, Option<Arc<BTreeSet<String>>>);
+
+impl PageCursor {
+    fn new(cursor: Cursor) -> Self {
+        Self(cursor, None)
+    }
+
+    fn provider_cursor(&self) -> Cursor {
+        self.0
+    }
+
+    fn local_ids(&self) -> Option<&Arc<BTreeSet<String>>> {
+        self.1.as_ref()
+    }
+
+    fn with_local_ids(self, ids: Option<Arc<BTreeSet<String>>>) -> Self {
+        Self(self.0, ids)
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Cursor {
@@ -103,7 +192,10 @@ enum Cursor {
 }
 
 pub enum Lookup {
-    Search(Page<ProjectSummary>),
+    Search {
+        page: Page<ProjectSummary>,
+        remote_incomplete: bool,
+    },
     Project(Box<ProjectDetails>),
     Versions(Page<VersionSummary>),
     Matches(Vec<VersionSummary>),
@@ -123,6 +215,8 @@ pub struct ProjectSummary {
     pub summary: String,
     pub icon_url: Option<String>,
     pub kinds: Vec<ProjectKind>,
+    pub name_zh: Option<String>,
+    pub name_en: Option<String>,
 }
 
 #[non_exhaustive]
@@ -180,8 +274,13 @@ async fn read_provider(
     provider: Provider,
     query: Query,
 ) -> Result<Lookup, String> {
-    match provider {
-        Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), query).await,
-        Provider::CurseForge => curseforge::query(query).await,
-    }
+    let names = cached_names(paths);
+    let empty = NameIndex::default();
+    let names = names.as_deref().unwrap_or(&empty);
+    let mut result = match provider {
+        Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), names, query).await,
+        Provider::CurseForge => curseforge::query(names, query).await,
+    }?;
+    search::describe(names, provider, &mut result);
+    Ok(result)
 }

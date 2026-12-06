@@ -10,7 +10,9 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::clock::{Clock, SystemClock};
 
+mod columns;
 mod database;
+mod equivalences;
 mod garbage;
 mod icons;
 mod read;

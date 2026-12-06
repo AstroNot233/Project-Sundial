@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_render::{ContentRenderer, ImageFetchError};
+use axlauncher_core::desktop::content::OperationError;
 use axlauncher_core::desktop::content_catalog::images::project_image;
 
 pub(crate) fn renderer() -> ContentRenderer {
@@ -16,4 +17,17 @@ async fn fetch_image(url: String) -> Result<Vec<u8>, ImageFetchError> {
             None => ImageFetchError::permanent(detail),
         }
     })
+}
+
+pub(crate) fn operation_error_key(error: OperationError) -> &'static str {
+    match error {
+        OperationError::Busy => "content-index.busy",
+        OperationError::Running => "content-index.running",
+        OperationError::InstanceChanged => "content-index.instance-changed",
+        OperationError::Cancelled => "downloads.cancelled",
+        OperationError::Stale => "content-cart.stale",
+        OperationError::Unresolved => "content-cart.unresolved",
+        OperationError::TargetExists => "content-index.target-exists",
+        OperationError::Closed | OperationError::Runtime => "content-index.operation-failed",
+    }
 }

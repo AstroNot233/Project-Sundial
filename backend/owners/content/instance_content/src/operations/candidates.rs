@@ -1,20 +1,23 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef};
 use std::collections::BTreeMap;
 
-use axlauncher_content_index::{Channel, Platform, ProjectRef, Target, VersionRecord};
+use axlauncher_content_index::{Channel, Target};
 use axlauncher_spi::{curseforge as cf, modrinth as mr};
 
 use crate::{
-    VersionSummary, curseforge,
+    VersionSummary,
     listing::VersionSelection,
-    modrinth,
     ports::{CurseForgeCatalog, ModrinthCatalog},
     targets,
 };
 
-use super::{DownloadSource, primary_file};
+use super::{
+    DownloadSource, PublishedVersion,
+    published::{curseforge_file, modrinth_file},
+};
 
 const MODRINTH_PAGE_SIZE: u8 = 100;
 
@@ -126,32 +129,30 @@ pub async fn candidates(
     })
 }
 
-struct Published {
-    record: VersionRecord,
-    compatible: bool,
-    name: String,
-    download: Option<DownloadSource>,
+pub(super) struct Published {
+    pub(super) version: PublishedVersion,
+    pub(super) compatible: bool,
 }
 
 impl Published {
     fn describe(self, selection: &VersionSelection) -> VersionCandidate {
-        let version = VersionSummary::from(&self.record);
+        let version = VersionSummary::from(&self.version.record);
         let installed = selection.is_installed(&version.reference);
         let missing_required = selection.missing_required(&version);
         VersionCandidate {
             version,
             compatible: self.compatible,
             installed,
-            file_name: self.name,
-            download: self.download,
+            file_name: self.version.file_name,
+            download: self.version.download,
             missing_required,
         }
     }
 }
 
-type PublishedPage = (Vec<Published>, Option<VersionCursor>);
+pub(super) type PublishedPage = (Vec<Published>, Option<VersionCursor>);
 
-async fn modrinth_versions(
+pub(super) async fn modrinth_versions(
     catalog: &impl ModrinthCatalog,
     project: &ProjectRef,
     target: Option<&Target>,
@@ -212,22 +213,18 @@ fn modrinth_version(
     version: mr::Version,
     target: Option<&Target>,
 ) -> Result<Published, mr::CatalogError> {
-    let file = primary_file(&version);
-    let name = file.map_or_else(String::new, |file| file.filename.clone());
-    let download = file.and_then(DownloadSource::modrinth);
-    let record = modrinth::version(version)?;
+    let version = modrinth_file(version)?;
     let compatible = target.is_some_and(|target| {
-        record.channel <= target.channel() && targets::matches_mod_target(&record, target, false)
+        version.record.channel <= target.channel()
+            && targets::matches_target(&version.record, target, false)
     });
     Ok(Published {
-        record,
+        version,
         compatible,
-        name,
-        download,
     })
 }
 
-async fn curseforge_versions(
+pub(super) async fn curseforge_versions(
     catalog: &impl CurseForgeCatalog,
     project: &ProjectRef,
     target: Option<&Target>,
@@ -251,18 +248,15 @@ async fn curseforge_versions(
         };
         let files = catalog.project_files(id, &filters, page).await?;
         next.extend(files.next_request().map(|page| (loader, page)));
-        unique.extend(
-            files
-                .into_items()
-                .into_iter()
-                .filter(|file| file.mod_id == id)
-                .map(|file| (file.id, (loader, file))),
-        );
+        let matching = files
+            .into_items()
+            .into_iter()
+            .filter(|file| file.mod_id == id);
+        for file in matching {
+            merge_version(&mut unique, curseforge_version(loader, file, target)?);
+        }
     }
-    let versions = unique
-        .into_values()
-        .map(|(loader, file)| curseforge_version(loader, file, target))
-        .collect::<Result<Vec<_>, _>>()?;
+    let versions = unique.into_values().collect();
     let continuation = (!next.is_empty()).then_some(VersionCursor {
         continuation: Continuation::CurseForge(next),
         ..cursor
@@ -287,6 +281,7 @@ fn curseforge_pages(
     }
     let loaders = match query.scope {
         CandidateScope::All => vec![None],
+        CandidateScope::Compatible if target.is_some_and(targets::is_pack) => vec![None],
         CandidateScope::Compatible => target
             .into_iter()
             .flat_map(targets::curseforge)
@@ -310,17 +305,42 @@ fn curseforge_version(
     file: cf::File,
     target: Option<&Target>,
 ) -> Result<Published, cf::CatalogError> {
-    let record = curseforge::version(&file)?;
+    let mut version = curseforge_file(&file)?;
+    version
+        .record
+        .loaders
+        .extend(loader.map(|loader| targets::loader_name(loader).to_owned()));
     let compatible = target.is_some_and(|target| {
-        record.channel <= target.channel()
-            && targets::matches_mod_target(&record, target, loader.is_some())
+        version.record.channel <= target.channel()
+            && targets::matches_target(&version.record, target, loader.is_some())
     });
     Ok(Published {
-        record,
+        version,
         compatible,
-        name: file.file_name.clone(),
-        download: DownloadSource::curseforge(&file),
     })
+}
+
+pub(super) fn merge_version(
+    unique: &mut BTreeMap<axlauncher_domain::content::VersionRef, Published>,
+    candidate: Published,
+) {
+    use std::collections::btree_map::Entry;
+    match unique.entry(candidate.version.record.reference.clone()) {
+        Entry::Vacant(slot) => {
+            slot.insert(candidate);
+        }
+        Entry::Occupied(mut slot) => {
+            let version = slot.get_mut();
+            version.compatible |= candidate.compatible;
+            version
+                .version
+                .record
+                .loaders
+                .extend(candidate.version.record.loaders);
+            version.version.record.loaders.sort_unstable();
+            version.version.record.loaders.dedup();
+        }
+    }
 }
 
 #[cfg(test)]

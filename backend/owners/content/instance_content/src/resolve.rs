@@ -103,18 +103,22 @@ impl<'a, M: ModrinthCatalog, C: CurseForgeCatalog, I: IconSource> ResolveContext
         forge
             .resolve(index, locals, self.target, self.mode, self.stop)
             .await?;
-        let _ = self
-            .progress
-            .send(ResolveProgress::LookupsProcessed(hashes.len()));
+        self.report(ResolveProgress::LookupsProcessed(hashes.len()));
         if let Some(target) = self.target.filter(|_| !mods.is_empty()) {
             modrinth::check_updates(index, self.catalog, mods, target.clone(), self.mode).await?;
-            let _ = self.progress.send(ResolveProgress::UpdatesChecked);
+            self.report(ResolveProgress::UpdatesChecked);
         }
         if self.include_icons {
             icons::refresh_for_hashes(index, self.icons, hashes, self.stop).await;
-            let _ = self.progress.send(ResolveProgress::IconsChecked);
+            self.report(ResolveProgress::IconsChecked);
         }
         Ok(())
+    }
+
+    fn report(&self, progress: ResolveProgress) {
+        if self.progress.send(progress).is_err() {
+            tracing::trace!("content resolution progress receiver closed");
+        }
     }
 }
 

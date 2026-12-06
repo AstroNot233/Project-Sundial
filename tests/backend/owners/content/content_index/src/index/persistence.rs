@@ -21,7 +21,7 @@ fn cache_creates_wal_schema_and_recreates_unknown_versions() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 5);
     let remaining: i64 = connection
         .query_row(
             "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'extra%'",
@@ -33,13 +33,13 @@ fn cache_creates_wal_schema_and_recreates_unknown_versions() {
 }
 
 #[test]
-fn version_one_is_recreated_without_old_rows() {
+fn version_four_is_recreated_without_old_rows() {
     let (root, index, _) = fixture();
     let data = DataDir::isolated(root.path()).unwrap();
     let path = data.path(DataPath::ContentIndex);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let connection = Connection::open(path).unwrap();
-    connection.execute_batch("CREATE TABLE meta(key TEXT, value INTEGER); INSERT INTO meta VALUES ('old', 1); PRAGMA user_version = 1;").unwrap();
+    connection.execute_batch("CREATE TABLE meta(key TEXT, value INTEGER); INSERT INTO meta VALUES ('old', 1); PRAGMA user_version = 4;").unwrap();
     drop(connection);
 
     let connection = index.session().unwrap().connection;
@@ -54,7 +54,7 @@ fn version_one_is_recreated_without_old_rows() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 5);
 }
 
 #[test]
@@ -66,14 +66,17 @@ fn version_dependencies_are_replaced_and_collected_with_their_version() {
     record.dependencies = vec![
         Dependency {
             project: Some(ProjectRef::new(PLATFORM, "required")),
+            version: None,
             kind: DependencyKind::Required,
         },
         Dependency {
             project: None,
+            version: Some(VersionRef::new(PLATFORM, "pinned")),
             kind: DependencyKind::Optional,
         },
         Dependency {
             project: Some(ProjectRef::new(PLATFORM, "embedded")),
+            version: None,
             kind: DependencyKind::Embedded,
         },
     ];

@@ -25,9 +25,16 @@ impl Render for ContentIndexDebug {
         GroupBox::new()
             .id("content-index-debug")
             .title(
-                Label::new(tr(cx, "content-index.title"))
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground),
+                Label::new(tr(
+                    cx,
+                    if self.debug_surface {
+                        "content-index.title"
+                    } else {
+                        "instances.content"
+                    },
+                ))
+                .text_sm()
+                .text_color(cx.theme().muted_foreground),
             )
             .child(
                 v_flex()
@@ -54,15 +61,16 @@ impl ContentIndexDebug {
             .min_w_0()
             .flex_shrink_0()
             .gap_2()
-            .child(Label::new(label).text_sm())
-            .child(
-                Select::new(&self.picker)
-                    .id("content-index-instance")
-                    .accessibility_label(label)
-                    .small()
-                    .w_48()
-                    .min_w_0(),
-            )
+            .when(self.debug_surface, |row| {
+                row.child(Label::new(label).text_sm()).child(
+                    Select::new(&self.picker)
+                        .id("content-index-instance")
+                        .accessibility_label(label)
+                        .small()
+                        .w_48()
+                        .min_w_0(),
+                )
+            })
             .child(
                 Button::new("content-index-refresh")
                     .debug_selector(|| "content-index-refresh-button".into())

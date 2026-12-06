@@ -18,6 +18,7 @@ defines storage layers, startup precedence and the worker snapshot.
 | --- | --- | --- |
 | Active application data | L0 in installed mode or L2 in portable mode | `DataDir::path(DataPath::Root)` |
 | Shared content metadata cache | L0 `.axolotl/data/content.db` | `DataDir::path(DataPath::ContentIndex)` |
+| Bundled content names | `content-names.sqlite3` under the launcher cache directory | `Document::ContentNamesIndex` with `DataDir::path(DataPath::Cache)` |
 | Axolotl instance content | `.axlcache` and `.axl-staging` in the instance | `ManagedFile::InstanceContentCache` and `ManagedFile::InstanceContentStaging` |
 | Minecraft instance content | `.axolotl/content-cache` and `.axolotl/content-staging` under the physical game directory | `minecraft_instances::ContentLocation` using `ManagedFile::MinecraftContentCache` and `ManagedFile::MinecraftContentStaging` |
 | Content replacement backup | `<old name>.axl-old` beside the old mod | `ManagedFile::ReplacedContent` |

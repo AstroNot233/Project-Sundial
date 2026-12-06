@@ -15,6 +15,7 @@ use axlauncher_event::{
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use axlauncher_storage::DataDir;
 
+use super::content::ContentClient;
 pub use super::data::DataRoot;
 use super::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
 use super::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
@@ -35,6 +36,7 @@ pub struct StartupSnapshot {
     pub events: DesktopEvents,
     pub settings: Option<SettingsClient>,
     pub modpacks: ModpackClient,
+    pub content: ContentClient,
 }
 
 /// Reads settings for a selected data root without observing lifecycle stages.
@@ -43,6 +45,9 @@ fn load_startup(paths: DataDir) -> StartupState {
         Ok(loaded) => (Some(loaded), None),
         Err(error) => (None, Some(error.to_string())),
     };
+    if let Err(error) = axlauncher_content_names::NameIndex::embedded(&paths) {
+        tracing::warn!(%error, "could not prepare the content names cache");
+    }
     StartupState {
         paths: Some(paths.into()),
         settings,
@@ -204,6 +209,11 @@ pub fn modpack_client(events: &DesktopEvents) -> ModpackClient {
     ModpackClient::new(events)
 }
 
+/// Provides the desktop content client for the running event context.
+pub fn content_client(events: &DesktopEvents) -> ContentClient {
+    ContentClient::new(events)
+}
+
 pub(crate) fn initialize(
     lifecycle: &mut DesktopLifecycle,
     paths: io::Result<DataDir>,
@@ -255,12 +265,14 @@ pub(crate) fn initialize(
         .clone()
         .map(|paths| SettingsClient::new(paths.0, &events));
     let modpacks = modpack_client(&events);
+    let content = content_client(&events);
     StartupSnapshot {
         state,
         instances,
         events,
         settings,
         modpacks,
+        content,
     }
 }
 
