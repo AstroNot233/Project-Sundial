@@ -74,7 +74,10 @@ pub(super) fn row(
     .on_click(move |_, _, cx| select(RowAction::Select, cx))
     .child(list_art(kind, cx).child(DesignIcon::Box))
     .child(description(instance, action.message, cx))
-    .child(list_loader(DesignIcon::Layers, loader_name(instance), cx))
+    .child({
+        let kind = loader_kind(instance);
+        list_loader(kind, loader_label(kind), cx)
+    })
     .child(list_game_version(base_version(instance, cx), cx))
     .child(
         list_actions(kind)
@@ -83,12 +86,29 @@ pub(super) fn row(
     )
 }
 
-fn loader_name(instance: &Instance) -> String {
-    let Some(game) = instance.game() else {
-        return "Vanilla".to_owned();
-    };
-    game.loader()
-        .map_or_else(|| "Vanilla".to_owned(), |loader| loader.kind().to_string())
+/// The stored loader kind, or `vanilla` for a game without one.
+fn loader_kind(instance: &Instance) -> &str {
+    instance
+        .game()
+        .and_then(|game| game.loader().map(|loader| loader.kind()))
+        .unwrap_or(VANILLA)
+}
+
+const VANILLA: &str = "vanilla";
+
+/// The product name a loader kind is spelled with in the user interface.
+fn loader_label(kind: &str) -> String {
+    match kind {
+        VANILLA => "Vanilla",
+        "fabric" => "Fabric",
+        "legacy-fabric" => "Legacy Fabric",
+        "quilt" => "Quilt",
+        "forge" => "Forge",
+        "neoforge" => "NeoForge",
+        "optifine" => "OptiFine",
+        other => other,
+    }
+    .to_owned()
 }
 
 fn base_version(instance: &Instance, cx: &App) -> String {

@@ -22,6 +22,7 @@ mod feedback;
 mod home;
 mod indicators;
 mod list;
+mod loader;
 mod menu;
 mod overlays;
 mod palette;
@@ -63,6 +64,7 @@ pub use list::{
     list_primary, list_row, list_section_label, list_stat, list_stat_line, list_title,
     list_update_icon, list_version,
 };
+pub use loader::{LoaderMark, loader_mark};
 pub use menu::{
     QuietFilterItem, QuietFilterMenu, QuietMenu, QuietMenuItem, quiet_dropdown,
     quiet_filter_dropdown,

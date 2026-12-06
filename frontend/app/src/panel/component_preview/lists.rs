@@ -189,7 +189,7 @@ impl ComponentPreview {
                     )),
                 ),
             )
-            .child(list_loader(DesignIcon::Layers, instance.loader, cx))
+            .child(list_loader(instance.loader, instance.loader, cx))
             .child(game_version)
             .child(
                 list_actions(kind)

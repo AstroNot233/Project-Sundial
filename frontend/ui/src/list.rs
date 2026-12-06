@@ -10,8 +10,9 @@ mod header;
 use gpui_kit::{component::button::ButtonCustomVariant, prelude::FluentBuilder};
 
 use crate::{
-    ActiveTheme, App, Button, ButtonVariants, Div, ElementId, Icon, InteractiveElement, Palette,
-    ParentElement, SharedString, Sizable, Size, Stateful, Styled, div, h_flex, rgb, rgba,
+    ActiveTheme, App, Button, ButtonVariants, Div, ElementId, Icon, InteractiveElement,
+    IntoElement, Palette, ParentElement, SharedString, Sizable, Size, Stateful, Styled, div,
+    h_flex, rgb, rgba,
     tokens::{self, list},
     v_flex,
 };
@@ -254,27 +255,29 @@ pub fn list_version(
 }
 
 /// Builds the loader column with its mark and name.
-pub fn list_loader(icon: impl Into<Icon>, name: impl Into<SharedString>, cx: &App) -> Div {
+///
+/// `kind` is the stored loader kind; loaders without a drawn mark get a neutral glyph.
+pub fn list_loader(kind: &str, name: impl Into<SharedString>, cx: &App) -> Div {
     let colors = Palette::current(cx).colors();
+    let mark = match crate::LoaderMark::for_kind(kind) {
+        Some(mark) => crate::loader_mark(mark, list::LABEL_ICON, cx).into_any_element(),
+        None => Icon::new(crate::DesignIcon::Layers)
+            .size(list::LABEL_ICON)
+            .text_color(cx.theme().muted_foreground)
+            .into_any_element(),
+    };
     ListColumn::Loader.sized(
         ListRowKind::Instance,
-        h_flex()
-            .gap(list::LABEL_GAP)
-            .child(
-                icon.into()
-                    .size(list::LABEL_ICON)
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(list::VALUE_TEXT)
-                    .line_height(list::VALUE_LINE)
-                    .font_weight(tokens::INPUT_WEIGHT)
-                    .text_color(rgb(colors.icon_button_foreground))
-                    .child(name.into()),
-            ),
+        h_flex().gap(list::LABEL_GAP).child(mark).child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(list::VALUE_TEXT)
+                .line_height(list::VALUE_LINE)
+                .font_weight(tokens::INPUT_WEIGHT)
+                .text_color(rgb(colors.icon_button_foreground))
+                .child(name.into()),
+        ),
     )
 }
 
