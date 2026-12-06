@@ -14,7 +14,7 @@ let
       # frontend/ui embeds the window icon with include_bytes!.
       ../packaging/icons
       ../frontend/content-render/assets
-      ../frontend/app/locales
+      ../shared/i18n/locales
       # The names index build script embeds the schema and seed data.
       ../backend/owners/content/content_names/data
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml") ../.)

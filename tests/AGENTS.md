@@ -7,6 +7,10 @@ Every test lives under this directory. A `src` directory holds production code
 only; the one exception is the `#[path]` declaration that attaches a file from
 here.
 
+The one package-level exception is `shared/i18n`, whose tests live in its
+`src/tests.rs` so the crate still compiles and tests when copied to another
+repository. Do not add a second exception without the same portability reason.
+
 ## Unit tests
 
 A unit test belongs to the source file it exercises, so its path mirrors that

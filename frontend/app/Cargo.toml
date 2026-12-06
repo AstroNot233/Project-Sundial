@@ -16,11 +16,10 @@ dev-tools = ["axlauncher_core/dev-tools"]
 [dependencies]
 axlauncher_content_render = { workspace = true }
 axlauncher_core = { workspace = true }
+axlauncher_i18n = { workspace = true }
 axlauncher_scheduler = { workspace = true }
 axlauncher_ui = { workspace = true }
 futures = { workspace = true }
-rust-embed = { workspace = true }
-serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 tracing = { workspace = true }
 url = { workspace = true }
@@ -31,6 +30,7 @@ axlauncher_launch = { workspace = true }
 axlauncher_state = { workspace = true }
 axlauncher_storage = { workspace = true }
 gpui-pre = { workspace = true, features = ["test-support"] }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

@@ -783,6 +783,7 @@ dependencies = [
  "axlauncher_content_render",
  "axlauncher_core",
  "axlauncher_event",
+ "axlauncher_i18n",
  "axlauncher_launch",
  "axlauncher_scheduler",
  "axlauncher_state",
@@ -790,7 +791,6 @@ dependencies = [
  "axlauncher_ui",
  "futures",
  "gpui-pre",
- "rust-embed",
  "serde_json",
  "tempfile",
  "tokio",
@@ -806,6 +806,14 @@ dependencies = [
  "axlauncher_frontend",
  "axlauncher_worker",
  "tracing",
+]
+
+[[package]]
+name = "axlauncher_i18n"
+version = "0.1.0"
+dependencies = [
+ "rust-embed",
+ "serde_json",
 ]
 
 [[package]]
