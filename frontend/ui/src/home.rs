@@ -31,6 +31,10 @@ const VERSION_LINE: crate::Pixels = px(118.);
 const VERSION_GAP: crate::Pixels = px(10.);
 const VERSION_NAME_TEXT: crate::Pixels = px(15.);
 const VERSION_NAME_LINE: crate::Pixels = px(20.);
+const LOADER_MARK: crate::Pixels = px(20.);
+const LOADER_TEXT: crate::Pixels = px(22.);
+const LOADER_LINE: crate::Pixels = px(28.);
+const LOADER_GAP: crate::Pixels = px(8.);
 
 /// Builds the floating dock; the caller places it and fills its two groups.
 pub fn home_dock(cx: &App) -> Div {
@@ -104,6 +108,20 @@ fn caption_text(text: impl Into<SharedString>, color: crate::Hsla) -> Div {
         .font_weight(tokens::INPUT_WEIGHT)
         .text_color(color)
         .child(text.into())
+}
+
+/// Builds the loader line under the large version; append it to the version block.
+pub fn home_version_loader(kind: &str, name: impl Into<SharedString>, cx: &App) -> Div {
+    let mark =
+        crate::LoaderMark::for_kind(kind).map(|mark| crate::loader_mark(mark, LOADER_MARK, cx));
+    h_flex().gap(LOADER_GAP).children(mark).child(
+        div()
+            .text_size(LOADER_TEXT)
+            .line_height(LOADER_LINE)
+            .font_weight(tokens::ACTION_WEIGHT)
+            .text_color(cx.theme().foreground)
+            .child(name.into()),
+    )
 }
 
 /// Builds the version block: the current instance's header above its large version.

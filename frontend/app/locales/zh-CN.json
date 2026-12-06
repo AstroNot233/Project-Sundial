@@ -536,6 +536,5 @@
   "settings.workspace.default": "使用默认目录",
   "settings.workspace.label": "工作区",
   "home.current-instance": "当前实例",
-  "home.loader": "加载器",
   "home.play": "开始游戏"
 }

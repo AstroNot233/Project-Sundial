@@ -536,6 +536,5 @@
   "settings.workspace.default": "Use Default",
   "settings.workspace.label": "Workspace",
   "home.current-instance": "Current instance",
-  "home.loader": "Loader",
   "home.play": "Play"
 }

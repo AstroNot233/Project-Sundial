@@ -5,13 +5,14 @@
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Context, DesignIcon, Disableable, IntoElement, home_dock, home_stat, home_stats,
-    home_version_block, play_button, v_flex,
+    AnyElement, Context, DesignIcon, Disableable, IntoElement, div, home_dock, home_version_block,
+    home_version_loader, play_button, v_flex,
 };
 
 use crate::i18n::tr;
 
 use super::RootView;
+use super::instances::{loader_kind, loader_label};
 
 impl RootView {
     /// Shows the selected instance and a dock that launches it.
@@ -20,43 +21,37 @@ impl RootView {
             return v_flex().into_any_element();
         };
         let directory = instance.location().directory().to_path_buf();
-        let (version, loader) = game_labels(instance, cx);
-        let stats = home_stats([home_stat(loader, "", tr(cx, "home.loader"), cx)], cx);
+        let version = base_version(instance, cx);
+        let kind = loader_kind(instance);
+        let loader = home_version_loader(kind, loader_label(kind), cx);
         let play = play_button("home-play", self.account_selection_pending(cx), cx)
             .label(tr(cx, "home.play"))
             .disabled(instance.game().and_then(|game| game.version()).is_none())
             .on_click(cx.listener(move |view, _, _, cx| view.launch(&directory, cx)));
         v_flex()
             .gap_6()
-            .child(home_version_block(
-                DesignIcon::Box,
-                instance.name().to_owned(),
-                tr(cx, "home.current-instance"),
-                version,
-                cx,
-            ))
-            .child(home_dock(cx).child(stats).child(play))
+            .child(
+                home_version_block(
+                    DesignIcon::Box,
+                    instance.name().to_owned(),
+                    tr(cx, "home.current-instance"),
+                    version,
+                    cx,
+                )
+                .child(loader),
+            )
+            .child(home_dock(cx).child(div()).child(play))
             .into_any_element()
     }
 }
 
-/// The base game version and loader name shown on Home.
-fn game_labels(
+/// The base game version shown as Home's large version.
+fn base_version(
     instance: &axlauncher_core::desktop::instance_model::Instance,
     cx: &axlauncher_ui::App,
-) -> (String, String) {
-    let Some(game) = instance.game() else {
-        return (
-            tr(cx, "instances.no-version").to_owned(),
-            "Vanilla".to_owned(),
-        );
-    };
-    let version = game
-        .base()
-        .unwrap_or_else(|| tr(cx, "instances.no-version"))
-        .to_owned();
-    let loader = game
-        .loader()
-        .map_or_else(|| "Vanilla".to_owned(), |loader| loader.kind().to_string());
-    (version, loader)
+) -> String {
+    instance
+        .game()
+        .and_then(|game| game.base().map(str::to_owned))
+        .unwrap_or_else(|| tr(cx, "instances.no-version").to_owned())
 }

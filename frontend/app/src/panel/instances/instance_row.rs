@@ -87,7 +87,7 @@ pub(super) fn row(
 }
 
 /// The stored loader kind, or `vanilla` for a game without one.
-fn loader_kind(instance: &Instance) -> &str {
+pub(in crate::panel) fn loader_kind(instance: &Instance) -> &str {
     instance
         .game()
         .and_then(|game| game.loader().map(|loader| loader.kind()))
@@ -97,7 +97,7 @@ fn loader_kind(instance: &Instance) -> &str {
 const VANILLA: &str = "vanilla";
 
 /// The product name a loader kind is spelled with in the user interface.
-fn loader_label(kind: &str) -> String {
+pub(in crate::panel) fn loader_label(kind: &str) -> String {
     match kind {
         VANILLA => "Vanilla",
         "fabric" => "Fabric",

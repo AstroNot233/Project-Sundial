@@ -40,6 +40,7 @@ pub(super) use content_index::{
 };
 mod folders;
 mod instance_row;
+pub(super) use instance_row::{loader_kind, loader_label};
 #[cfg(feature = "dev-tools")]
 pub(super) mod launch;
 mod library;
