@@ -6,6 +6,8 @@ use axlauncher_instance_content::ports::{
 };
 use axlauncher_spi::{curseforge as cf, modrinth as mr};
 
+use axlauncher_state::profile;
+
 use super::*;
 
 pub(in crate::desktop::events::content::operations) async fn fixture(
@@ -148,4 +150,86 @@ impl CurseForgeCatalog for Catalog {
     async fn files(&self, _: &[u32]) -> Result<Vec<cf::File>, cf::CatalogError> {
         unreachable!()
     }
+}
+
+#[tokio::test]
+async fn a_manually_added_archive_is_identified_before_dependency_planning() {
+    use axlauncher_content_index::ContentIndex;
+    use axlauncher_storage::{DataDir, DataPath, ManagedFile};
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles);
+    profile::create(
+        profiles,
+        "Mods",
+        profile::Game::new("1.21.11").with_loader("fabric", None),
+    )
+    .unwrap();
+    let instance = ContentInstance::new(&profile::discover(profiles).instances.remove(0));
+    let directory = instance.game_directory();
+    let mods = ManagedFile::InstanceMods.path(directory);
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("manually-added.jar"), b"abc").unwrap();
+
+    let candidate = fixture(instance.clone(), &["example"]).await;
+    let record = &candidate.downloads()[0].record;
+    let index = ContentIndex::new(&data);
+    let hash = record.primary_sha1.clone().unwrap();
+    let (basis, installed, equivalences) = inventory(
+        &data,
+        directory,
+        &ContentDestination::Mods,
+        |hashes| async move {
+            assert_eq!(hashes.len(), 1);
+            assert!(hashes[0].is_mod());
+            cache_identified_archive(&index, record, hash);
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+
+    let target = candidate.placement().2.clone();
+    let result = plan::plan(
+        Some(&Catalog),
+        &Catalog,
+        PlanRequest {
+            roots: vec![record.project.clone()],
+            accepted_optionals: Vec::new(),
+            channel: channel(&target),
+            target,
+            basis,
+            installed,
+            equivalences,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(result.install().is_empty());
+    assert_eq!(
+        result.satisfied()[0].path.as_str(),
+        "mods/manually-added.jar"
+    );
+}
+
+fn cache_identified_archive(
+    index: &axlauncher_content_index::ContentIndex,
+    record: &axlauncher_content_index::VersionRecord,
+    sha1: axlauncher_content_index::Sha1,
+) {
+    index
+        .session()
+        .unwrap()
+        .store(
+            std::slice::from_ref(record),
+            &[],
+            &[axlauncher_content_index::Lookup {
+                sha1,
+                platform: Platform::Modrinth,
+                version: Some(record.reference.clone()),
+            }],
+            &[],
+        )
+        .unwrap();
 }

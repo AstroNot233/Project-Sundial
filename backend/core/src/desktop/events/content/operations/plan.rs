@@ -9,23 +9,23 @@ use std::{
 };
 
 use axlauncher_content_index::{
-    ContentIndex, ContentPath, FileStamp, Target, hash_file, unix_nanos,
+    ContentIndex, ContentPath, FileStamp, HashedFile, InstalledMatch, Sha1, Target, unix_nanos,
 };
 use axlauncher_event::{
     CallbackOptions, EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope,
     LifecyclePhase,
 };
+use axlauncher_instance_content::file_reads::LocalHash;
 use axlauncher_instance_content::{
     operations::ChannelPolicy,
     plan::{self, InstalledFile, InstalledSet, PlanRequest, PlannedInstall},
 };
 use axlauncher_scheduler_backend::SchedulerError;
 use axlauncher_spi::modrinth::ProjectKey;
-use axlauncher_state::profile::{
-    ContentBasis, ContentDestination, content_basis, scan_destination,
-};
+use axlauncher_state::profile::{ContentBasis, ContentDestination, content_basis};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
+use std::path::Path;
 use uuid::Uuid;
 
 use crate::desktop::curseforge::DesktopCurseForge;
@@ -35,6 +35,7 @@ use super::super::{
     adapters::{ModrinthPort, on_remote},
 };
 
+mod identification;
 pub use axlauncher_instance_content::plan::{
     PlanNote, PlanNoteKind, Suggestion, Unresolved, UnresolvedReason,
 };
@@ -59,22 +60,23 @@ struct Plan {
 mod tests;
 
 #[cfg(test)]
-pub(super) use tests::fixture as plan_fixture;
-#[cfg(test)]
-pub(super) use tests::fixture_for as plan_fixture_for;
+pub(super) use tests::{fixture as plan_fixture, fixture_for as plan_fixture_for};
 
 impl ContentPlan {
-    pub(super) fn instance(&self) -> &ContentInstance {
-        &self.0.instance
-    }
-    pub(super) fn destination(&self) -> &ContentDestination {
-        &self.0.destination
-    }
-    pub(super) fn target(&self) -> &Target {
-        &self.0.target
-    }
-    pub(super) fn basis(&self) -> &ContentBasis {
-        &self.0.resolved.basis
+    pub(super) fn placement(
+        &self,
+    ) -> (
+        &ContentInstance,
+        &ContentDestination,
+        &Target,
+        &ContentBasis,
+    ) {
+        (
+            &self.0.instance,
+            &self.0.destination,
+            &self.0.target,
+            &self.0.resolved.basis,
+        )
     }
     pub(super) fn downloads(&self) -> &[PlannedInstall] {
         &self.0.resolved.install
@@ -186,19 +188,21 @@ async fn review(data: DataDir, request: Review) -> Result<ContentPlan, ContentEr
         .ok_or_else(|| {
             ContentError::Plan("the instance has no compatible content target".into())
         })?;
-    let directory = request.instance.game_directory();
-    let (basis, installed, equivalences) = inventory(&data, directory, &request.destination)?;
-    let modrinth =
-        DesktopModrinth::new(data).map_err(|error| ContentError::Catalog(error.to_string()));
-    let client = match &modrinth {
-        Ok(client) => Some(client),
-        Err(error) => {
-            tracing::debug!(%error, "could not open Modrinth for content planning");
-            None
-        }
-    };
+    let modrinth = DesktopModrinth::new(data.clone())
+        .inspect_err(
+            |error| tracing::debug!(%error, "could not open Modrinth for content planning"),
+        )
+        .ok();
+    let client = modrinth.as_ref();
     let _lease = client.map(DesktopModrinth::hold);
     let modern = client.map(ModrinthPort);
+    let (basis, installed, equivalences) = inventory(
+        &data,
+        request.instance.game_directory(),
+        &request.destination,
+        |hashes| identification::identify(&data, modern.as_ref(), hashes),
+    )
+    .await?;
     let resolved = plan::plan(
         modern.as_ref(),
         &DesktopCurseForge,
@@ -231,73 +235,6 @@ fn channel(target: &Target) -> ChannelPolicy {
         axlauncher_content_index::Channel::Beta => ChannelPolicy::Beta,
         axlauncher_content_index::Channel::Alpha => ChannelPolicy::Alpha,
     }
-}
-
-fn inventory(
-    data: &DataDir,
-    directory: &std::path::Path,
-    destination: &ContentDestination,
-) -> Result<(ContentBasis, InstalledSet, Vec<(ProjectRef, ProjectRef)>), ContentError> {
-    let basis = content_basis(directory, destination).map_err(plan_error)?;
-    let inventory = scan_destination(directory, destination)
-        .map_err(plan_error)?
-        .into_iter()
-        .filter_map(|file| Some((ContentPath::new(file.relative_path).ok()?, file.enabled?)))
-        .map(|(path, enabled)| {
-            let file = hash_file(&directory.join(path.as_str()), || false).map_err(plan_error)?;
-            Ok((path, file, enabled))
-        })
-        .collect::<Result<Vec<_>, ContentError>>()?;
-    let hashes: Vec<_> = inventory
-        .iter()
-        .map(|(_, file, _)| file.sha1.clone())
-        .collect();
-    let index = ContentIndex::new(data);
-    let matches = index
-        .session()
-        .and_then(|session| session.installed_matches(&hashes))
-        .map_err(plan_error)?;
-    let files = inventory
-        .into_iter()
-        .zip(matches)
-        .filter_map(|((path, file, enabled), matched)| {
-            let installed = matched?;
-            let stamp = FileStamp {
-                size: file.size,
-                mtime_ns: unix_nanos(file.modified?)?,
-            };
-            Some(InstalledFile {
-                path,
-                enabled,
-                sha1: file.sha1,
-                stamp,
-                project: installed.project,
-                version: Some(installed.reference),
-            })
-        })
-        .collect();
-    if content_basis(directory, destination).map_err(plan_error)? != basis {
-        return Err(ContentError::Plan(
-            "the content directory changed during review".into(),
-        ));
-    }
-    let mut equivalences = index
-        .session()
-        .and_then(|session| session.learned_equivalences())
-        .map_err(plan_error)?;
-    match axlauncher_content_names::NameIndex::embedded(data) {
-        Ok(names) => equivalences.extend(
-            names
-                .pairs()
-                .map(|(left, right)| (left.clone(), right.clone())),
-        ),
-        Err(error) => tracing::warn!(%error, "could not read curated content pairs"),
-    }
-    Ok((basis, InstalledSet(files), equivalences))
-}
-
-fn plan_error(error: impl std::fmt::Display) -> ContentError {
-    ContentError::Plan(error.to_string())
 }
 
 async fn project_details(
@@ -346,10 +283,8 @@ async fn modern_projects(
         Ok(projects) => projects
             .into_iter()
             .map(|project| {
-                (
-                    ProjectRef::new(Platform::Modrinth, project.id),
-                    project.title,
-                )
+                let reference = ProjectRef::new(Platform::Modrinth, project.id);
+                (reference, project.title)
             })
             .collect(),
         Err(error) => {
@@ -367,10 +302,8 @@ async fn forge_projects(projects: &[u32]) -> Vec<(ProjectRef, String)> {
         Ok(projects) => projects
             .into_iter()
             .map(|project| {
-                (
-                    ProjectRef::new(Platform::CurseForge, project.id),
-                    project.name,
-                )
+                let reference = ProjectRef::new(Platform::CurseForge, project.id);
+                (reference, project.name)
             })
             .collect(),
         Err(error) => {
@@ -378,4 +311,89 @@ async fn forge_projects(projects: &[u32]) -> Vec<(ProjectRef, String)> {
             Vec::new()
         }
     }
+}
+
+async fn inventory<F: Future<Output = Result<(), ContentError>>>(
+    data: &DataDir,
+    directory: &Path,
+    destination: &ContentDestination,
+    identify: impl FnOnce(Vec<LocalHash>) -> F,
+) -> Result<(ContentBasis, InstalledSet, Vec<(ProjectRef, ProjectRef)>), ContentError> {
+    let basis = content_basis(directory, destination).map_err(plan_error)?;
+    let inventory = identification::scan(directory, destination)?;
+    let hashes: Vec<_> = inventory
+        .iter()
+        .map(|(_, file, _)| file.sha1.clone())
+        .collect();
+    let index = ContentIndex::new(data);
+    let mut matches = installed_matches(&index, &hashes)?;
+    let unidentified =
+        identification::unidentified_files(&inventory, &matches, directory, destination);
+    if !unidentified.is_empty() {
+        identify(unidentified).await?;
+        matches = installed_matches(&index, &hashes)?;
+    }
+    if content_basis(directory, destination).map_err(plan_error)? != basis {
+        return Err(plan_error("the content directory changed during review"));
+    }
+    let installed = inventory
+        .into_iter()
+        .zip(matches)
+        .filter_map(|((path, file, enabled), matched)| {
+            installed_file(path, file, enabled, matched?)
+        })
+        .collect();
+    Ok((basis, InstalledSet(installed), equivalences(data, &index)?))
+}
+
+fn installed_matches(
+    index: &ContentIndex,
+    hashes: &[Sha1],
+) -> Result<Vec<Option<InstalledMatch>>, ContentError> {
+    index
+        .session()
+        .and_then(|session| session.installed_matches(hashes))
+        .map_err(plan_error)
+}
+
+fn installed_file(
+    path: ContentPath,
+    file: HashedFile,
+    enabled: bool,
+    matched: InstalledMatch,
+) -> Option<InstalledFile> {
+    Some(InstalledFile {
+        path,
+        enabled,
+        stamp: FileStamp {
+            size: file.size,
+            mtime_ns: unix_nanos(file.modified?)?,
+        },
+        sha1: file.sha1,
+        project: matched.project,
+        version: Some(matched.reference),
+    })
+}
+
+fn equivalences(
+    data: &DataDir,
+    index: &ContentIndex,
+) -> Result<Vec<(ProjectRef, ProjectRef)>, ContentError> {
+    let mut equivalences = index
+        .session()
+        .and_then(|session| session.learned_equivalences())
+        .map_err(plan_error)?;
+    match axlauncher_content_names::NameIndex::embedded(data) {
+        Ok(names) => equivalences.extend(
+            names
+                .pairs()
+                .map(|(left, right)| (left.clone(), right.clone())),
+        ),
+        Err(error) => tracing::warn!(%error, "could not read curated content pairs"),
+    }
+    Ok(equivalences)
+}
+
+fn plan_error(error: impl std::fmt::Display) -> ContentError {
+    ContentError::Plan(error.to_string())
 }

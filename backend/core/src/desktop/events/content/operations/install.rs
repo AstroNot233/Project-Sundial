@@ -169,10 +169,11 @@ impl StagedInstall {
             .enables()
             .map(|(_, path)| path.to_owned())
             .collect();
+        let (_, destination, _, basis) = self.plan.placement();
         files
             .apply(ContentChangeSet {
-                destination: self.plan.destination(),
-                basis: self.plan.basis(),
+                destination,
+                basis,
                 additions: &additions,
                 enables: &enables,
             })
@@ -209,11 +210,10 @@ impl StagedInstall {
 }
 
 fn check_names(plan: &ContentPlan) -> Result<(), OperationError> {
+    let (_, destination, _, _) = plan.placement();
     let mut names = BTreeSet::new();
     for item in plan.downloads() {
-        if !plan.destination().accepts(&item.file_name)
-            || !names.insert(item.file_name.to_lowercase())
-        {
+        if !destination.accepts(&item.file_name) || !names.insert(item.file_name.to_lowercase()) {
             return Err(OperationError::TargetExists);
         }
     }
@@ -221,7 +221,8 @@ fn check_names(plan: &ContentPlan) -> Result<(), OperationError> {
 }
 
 fn validate_target(instance: &ContentInstance, plan: &ContentPlan) -> Result<(), OperationError> {
-    if instance.target_for(plan.destination().kind())?.as_ref() != Some(plan.target()) {
+    let (_, destination, target, _) = plan.placement();
+    if instance.target_for(destination.kind())?.as_ref() != Some(target) {
         return Err(OperationError::Stale);
     }
     Ok(())

@@ -70,7 +70,7 @@ impl DesktopContent {
         ),
         OperationError,
     > {
-        let instance = plan.instance().clone();
+        let instance = plan.placement().0.clone();
         let (started, admission) = oneshot::channel();
         let operation = self.submit(
             &instance,
