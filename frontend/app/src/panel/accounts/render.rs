@@ -6,8 +6,8 @@
 use axlauncher_core::desktop::accounts::{Account, AccountId, AccountKey, LauncherId, Persistence};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, Button, ButtonVariants, ClipboardItem, Context, Disableable,
-    ElementId, GroupBox, Input, IntoElement, Label, Render, Window, h_flex, v_flex,
+    ActiveTheme, AnyElement, Button, ClipboardItem, Context, Disableable, ElementId, GroupBox,
+    Input, IntoElement, Label, Render, Window, h_flex, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -117,7 +117,6 @@ impl AccountsPanel {
             .child(
                 Button::new("sign-in-device")
                     .label(tr(cx, "accounts.microsoft.device"))
-                    .ghost()
                     .disabled(disabled)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.sign_in(launcher, Method::Device, None, cx)
@@ -169,7 +168,6 @@ impl AccountsPanel {
                     )
                     .child(
                         Button::new("cancel-offline-account")
-                            .ghost()
                             .label(tr(cx, "accounts.offline.cancel"))
                             .disabled(self.is_busy())
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -202,7 +200,6 @@ impl AccountsPanel {
             .child(controls)
             .child(
                 Button::new("cancel-sign-in")
-                    .ghost()
                     .label(tr(cx, "accounts.microsoft.cancel"))
                     .disabled(!attempt.cancellation.0.is_pending())
                     .on_click(cx.listener(|view, _, _, cx| view.cancel_sign_in(cx))),
@@ -289,7 +286,6 @@ impl AccountsPanel {
                                 account,
                                 cx,
                             ))
-                            .ghost()
                             .disabled(disabled)
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.change_accounts(AccountAction::Remove(key), cx)
@@ -313,7 +309,6 @@ impl AccountsPanel {
                 tr(cx, "accounts.reauthenticate-name"),
                 &[("name", account.name())],
             ))
-            .ghost()
             .disabled(disabled)
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.reauthenticate(key, server.clone(), window, cx);
@@ -341,7 +336,6 @@ impl AccountsPanel {
     fn temporary_button(launcher: LauncherId, disabled: bool, cx: &Context<'_, Self>) -> Button {
         Button::new("use-temporary-player")
             .label(tr(cx, "accounts.temporary.use"))
-            .ghost()
             .disabled(disabled)
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.change_accounts(AccountAction::Select { launcher, id: None }, cx)
@@ -358,7 +352,6 @@ impl AccountsPanel {
             )))
             .child(
                 Button::new("copy-device-code")
-                    .ghost()
                     .label(tr(cx, "accounts.microsoft.copy-code"))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(code_to_copy.clone()));
@@ -371,7 +364,6 @@ impl AccountsPanel {
     fn open_browser(url: &str, cx: &Context<'_, Self>) -> Button {
         let url = url.to_owned();
         Button::new("open-sign-in-browser")
-            .ghost()
             .label(tr(cx, "accounts.microsoft.open-browser"))
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
     }

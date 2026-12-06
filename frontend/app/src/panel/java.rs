@@ -14,9 +14,8 @@ use axlauncher_core::desktop::java::{JavaCatalog, JavaRuntimeView};
 use axlauncher_ui::EventEmitter;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId,
-    GroupBox, Hsla, IntoElement, Label, Render, Sizable, Window, div, h_flex, quiet_tooltip,
-    v_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, Hsla,
+    IntoElement, Label, Render, Sizable, Window, div, h_flex, quiet_tooltip, v_flex,
 };
 
 use crate::i18n::tr;
@@ -329,7 +328,6 @@ fn java_toolbar(disabled: bool, cx: &mut Context<'_, JavaPanel>) -> impl IntoEle
         .child(
             Button::new("java-discover")
                 .label(tr(cx, "settings.java.detect"))
-                .ghost()
                 .disabled(disabled)
                 .on_click(cx.listener(|view, _, _, cx| view.run(Operation::Discover, cx))),
         )
@@ -414,7 +412,6 @@ fn runtime_actions(
             Button::new(java_id("java-prefer", path))
                 .label(tr(cx, "settings.java.preferred"))
                 .tooltip(format!("Prefer this installation for Java {major}"))
-                .ghost()
                 .small()
                 .disabled(disabled)
                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -431,7 +428,6 @@ fn runtime_actions(
     let remove = Button::new(java_id("java-remove", path))
         .label(tr(cx, "settings.java.remove"))
         .tooltip(tr(cx, "settings.java.remove.description"))
-        .ghost()
         .small()
         .disabled(disabled)
         .on_click(

@@ -10,8 +10,7 @@ use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_core::desktop::instance_settings::{InstanceTarget, submit_rename};
 use axlauncher_ui::{
-    App, AsyncApp, Button, ButtonVariants, Context, Disableable, ElementId, Sizable, Task,
-    WeakEntity, Window,
+    App, AsyncApp, Button, Context, Disableable, ElementId, Sizable, Task, WeakEntity, Window,
 };
 
 mod dialog;
@@ -28,7 +27,6 @@ impl RootView {
         Some(
             Button::new(id)
                 .small()
-                .ghost()
                 .label("Rename…")
                 .accessibility_label(format!("Rename {}", entry.name()))
                 .disabled(self.instance_files_busy(&directory))

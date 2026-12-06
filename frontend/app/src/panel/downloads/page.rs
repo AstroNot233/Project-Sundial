@@ -12,8 +12,8 @@ use axlauncher_core::desktop::downloads::{
 use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, AsyncApp, BackgroundExecutor, Button, ButtonVariants, Context, EventEmitter,
-    Label, Render, Sizable, Task, WeakEntity, Window, h_flex, v_flex,
+    ActiveTheme, App, AsyncApp, BackgroundExecutor, Button, Context, EventEmitter, Label, Render,
+    Sizable, Task, WeakEntity, Window, h_flex, v_flex,
 };
 
 use crate::event_subscriptions::PanelSubscriptions;
@@ -202,7 +202,6 @@ impl DownloadsPanel {
                 row.child(
                     Button::new("clear-finished-downloads")
                         .small()
-                        .ghost()
                         .label(tr(cx, "downloads.clear"))
                         .on_click(cx.listener(Self::clear_finished)),
                 )
@@ -279,7 +278,6 @@ fn manual_button(
 ) -> Button {
     Button::new(id)
         .small()
-        .ghost()
         .label(tr(cx, label))
         .on_click(move |_, _, cx| {
             if let Some(panel) = panel.upgrade() {
@@ -291,7 +289,6 @@ fn manual_button(
 fn cancel_button(id: TaskId, panel: WeakEntity<DownloadsPanel>, cx: &App) -> Button {
     Button::new("cancel")
         .small()
-        .ghost()
         .label(tr(cx, "downloads.cancel"))
         .on_click(move |_, _, cx| {
             if let Some(panel) = panel.upgrade() {

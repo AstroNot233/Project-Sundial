@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use axlauncher_core::desktop::modpacks::ManualFilePrompt;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, AsyncWindowContext, Button, ButtonVariants, Context, Disableable,
-    Entity, IntoElement, Label, Link, Render, SharedString, WeakEntity, Window, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, AsyncWindowContext, Button, Context, Disableable, Entity,
+    IntoElement, Label, Link, Render, SharedString, WeakEntity, Window, h_flex, v_flex,
 };
 
 use crate::i18n::tr;
@@ -79,7 +79,6 @@ impl ManualDownloads {
                             } else {
                                 tr(cx, "modpacks.manual.choose")
                             })
-                            .ghost()
                             .disabled(self.picking)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.choose_local_file(path.clone(), window, cx)

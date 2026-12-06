@@ -8,11 +8,11 @@ use axlauncher_core::desktop::content::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Axis, Button, ButtonVariants, CheckboxState, Context,
-    Disableable, GroupBox, IntoElement, Label, ListColumn, ListRowKind, ListSizingBehavior, Render,
-    ScrollableMask, Scrollbar, ScrollbarMode, Sizable, Window, compact_select,
-    detail_toolbar_surface, div, h_flex, list_cell, list_header, list_header_cell,
-    quiet_row_checkbox, secondary_button, uniform_list, v_flex,
+    ActiveTheme, AnyElement, App, Axis, Button, CheckboxState, Context, Disableable, GroupBox,
+    IntoElement, Label, ListColumn, ListRowKind, ListSizingBehavior, Render, ScrollableMask,
+    Scrollbar, ScrollbarMode, Sizable, Window, compact_select, detail_toolbar_surface, div, h_flex,
+    list_cell, list_header, list_header_cell, quiet_row_checkbox, secondary_button, uniform_list,
+    v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -136,7 +136,6 @@ impl ContentIndexDebug {
                     "content-index-reveal-selected",
                     tr(cx, "content-index.reveal"),
                 )
-                .ghost()
                 .disabled(self.selected.is_empty())
                 .on_click(cx.listener(|panel, _, window, cx| panel.reveal_selection(window, cx))),
             )

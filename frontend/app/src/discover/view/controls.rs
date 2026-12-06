@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    Anchor, AnyElement, App, Button, ButtonVariants, Context, IconName, IntoElement, Label,
-    QuietMenu, QuietMenuItem, RadioGroup, Sizable, Window, div, filter_button, h_flex,
-    primary_button, quiet_dropdown, search_input, toolbar_surface,
+    Anchor, AnyElement, App, Button, Context, IconName, IntoElement, Label, QuietMenu,
+    QuietMenuItem, RadioGroup, Sizable, Window, div, filter_button, h_flex, primary_button,
+    quiet_dropdown, search_input, toolbar_surface,
 };
 
 use super::super::{Discover, MODES, Mode, PROVIDERS, Provider, SearchSort, sort_options, tr};
@@ -59,7 +59,6 @@ impl Discover {
                         row.child(
                             Button::new("catalog-cancel")
                                 .small()
-                                .ghost()
                                 .label(tr(cx, "discover.cancel"))
                                 .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
                         )

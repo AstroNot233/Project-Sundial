@@ -7,9 +7,9 @@
 use axlauncher_ui::GroupBox;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, Button, ButtonVariants, Context, DesignIcon, Disableable, ElementId,
-    Entity, Icon, IconName, IntoElement, Label, Render, ScrollableElement, Sizable, StyledExt,
-    Window, div, h_flex, navigation_rail, navigation_tile, shell_title_bar, v_flex,
+    ActiveTheme, AnyElement, Button, Context, DesignIcon, Disableable, ElementId, Entity, Icon,
+    IconName, IntoElement, Label, Render, ScrollableElement, Sizable, StyledExt, Window, div,
+    h_flex, navigation_rail, navigation_tile, shell_title_bar, v_flex,
 };
 
 use crate::i18n::tr;
@@ -177,7 +177,6 @@ impl RootView {
                     .child(
                         Button::new("reload-all")
                             .label(tr(cx, "navigation.reload"))
-                            .ghost()
                             .disabled(self.paths.is_none())
                             .on_click(cx.listener(|view, _, window, cx| view.reload(window, cx))),
                     ),
@@ -221,7 +220,6 @@ impl RootView {
             .child(
                 Button::new("dismiss-operation-feedback")
                     .small()
-                    .ghost()
                     .label(tr(cx, "navigation.dismiss-feedback"))
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.operation_feedback = None;

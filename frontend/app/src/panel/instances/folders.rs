@@ -14,9 +14,8 @@ use axlauncher_core::desktop::{
     instance_settings::{InstanceTarget, submit_deletion, submit_isolation},
 };
 use axlauncher_ui::{
-    App, AsyncWindowContext, Button, ButtonVariants, ConfirmationKind, Context, Disableable,
-    ElementId, NotificationType, Sizable, WeakEntity, Window, WindowExt, open_quiet_confirmation,
-    quiet_toast,
+    App, AsyncWindowContext, Button, ConfirmationKind, Context, Disableable, ElementId,
+    NotificationType, Sizable, WeakEntity, Window, WindowExt, open_quiet_confirmation, quiet_toast,
 };
 
 use super::{InstanceOperation, RootView};
@@ -123,7 +122,6 @@ impl RootView {
             format!("open-folder:{}", directory.display()).into(),
         ))
         .small()
-        .ghost()
         .label("Open Folder")
         .accessibility_label(format!("Open Folder for {name}"))
         .disabled(self.instance_folder_is_busy(directory))
@@ -136,7 +134,6 @@ impl RootView {
                 format!("delete:{}", directory.display()).into(),
             ))
             .small()
-            .ghost()
             .label(if deleting { "Deleting…" } else { "Delete…" })
             .accessibility_label(format!("Delete {name}"))
             .disabled(self.instance_files_busy(directory))

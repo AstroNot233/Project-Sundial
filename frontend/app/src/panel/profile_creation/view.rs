@@ -152,7 +152,6 @@ impl ProfileCreation {
         Button::new("new-profile-version-mode")
             .self_start()
             .label(label)
-            .ghost()
             .disabled(disabled)
             .on_click(cx.listener(|view, _, window, cx| view.toggle_manual_versions(window, cx)))
     }
@@ -271,6 +270,6 @@ fn retry_row(label_id: &'static str, message: String, button: Button, cx: &App) 
                 .text_sm()
                 .text_color(cx.theme().danger),
         )
-        .child(button.ghost())
+        .child(button)
         .into_any_element()
 }

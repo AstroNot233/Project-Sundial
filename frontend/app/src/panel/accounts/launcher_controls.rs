@@ -6,8 +6,8 @@
 use axlauncher_core::desktop::accounts::{AccountSnapshot, LauncherId};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    Anchor, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, IconName, Input,
-    IntoElement, Label, QuietMenu, QuietMenuItem, WeakEntity, h_flex, quiet_dropdown, v_flex,
+    Anchor, AnyElement, Button, Context, Disableable, ElementId, IconName, Input, IntoElement,
+    Label, QuietMenu, QuietMenuItem, WeakEntity, h_flex, quiet_dropdown, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -39,7 +39,6 @@ impl AccountsPanel {
                     .child(
                         Button::new("add-launcher-account")
                             .label(tr(cx, "accounts.launcher.add"))
-                            .ghost()
                             .disabled(disabled)
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.submit_launcher_form(window, cx);

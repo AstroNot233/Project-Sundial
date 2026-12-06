@@ -7,8 +7,7 @@ use axlauncher_core::desktop::settings::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Button, ButtonVariants, Context, Disableable, IntoElement, Label, Sizable, Window,
-    h_flex, v_flex,
+    AnyElement, Button, Context, Disableable, IntoElement, Label, Sizable, Window, h_flex, v_flex,
 };
 use std::path::{Path, PathBuf};
 
@@ -67,7 +66,6 @@ impl RootView {
             .child(
                 Button::new(format!("remove-minecraft-root-{id}"))
                     .small()
-                    .ghost()
                     .label(tr(cx, "settings.minecraft-roots.remove"))
                     .accessibility_label(remove_name)
                     .disabled(disabled)

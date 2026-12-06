@@ -17,8 +17,8 @@ use axlauncher_core::desktop::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    App, AsyncWindowContext, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
-    Sizable, Task, WeakEntity, Window, WindowExt, rems,
+    App, AsyncWindowContext, Button, Context, Disableable, ElementId, Entity, Sizable, Task,
+    WeakEntity, Window, WindowExt, rems,
 };
 use futures::{StreamExt, channel::mpsc};
 
@@ -46,7 +46,6 @@ impl RootView {
             ))
             .label(tr(cx, "instances.upgrade.open"))
             .small()
-            .ghost()
             .disabled(self.instance_files_busy(directory))
             .on_click(cx.listener(move |view, _, window, cx| {
                 let options = SettingsSnapshot::download_options(view.settings.as_ref());
