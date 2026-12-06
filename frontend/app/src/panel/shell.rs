@@ -112,6 +112,8 @@ impl RootView {
             cx.new(|cx| super::instances::ContentIndexDebug::new(events, client, window, cx));
         cx.subscribe_in(&panel, window, Self::open_content_project)
             .detach();
+        cx.subscribe_in(&panel, window, Self::browse_instance_content)
+            .detach();
         cx.subscribe(
             &panel,
             |view, _, feedback: &super::instances::ContentFeedback, cx| {
@@ -155,26 +157,6 @@ impl RootView {
         .on_click(cx.listener(move |view, _, window, cx| {
             view.navigate(page, window, cx);
         }))
-    }
-
-    /// The Content tile opens the selected instance's content page.
-    fn content_navigation_button(&self, cx: &Context<'_, Self>) -> Button {
-        let selected = self.selected_instance_id();
-        let page = self
-            .content_instance()
-            .or(selected)
-            .map(Page::InstanceContent);
-        match page {
-            Some(page) => self.navigation_button(page, cx),
-            None => navigation_tile(
-                "navigate-instance-content",
-                DesignIcon::Package,
-                tr(cx, "navigation.instance-content"),
-                false,
-                cx,
-            )
-            .disabled(true),
-        }
     }
 
     pub(super) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -224,23 +206,36 @@ impl RootView {
                             .on_click(cx.listener(|view, _, window, cx| view.reload(window, cx))),
                     ),
             )
-            .when_some(
-                self.notice.clone().or_else(|| {
-                    self.settings
-                        .as_ref()
-                        .and_then(|settings| crate::settings_notice(settings.origin(), cx))
+            .children(self.render_notices(cx))
+    }
+
+    /// The settings notice and the latest operation result, when either exists.
+    fn render_notices(&self, cx: &Context<'_, Self>) -> Option<axlauncher_ui::Div> {
+        let notice = self.notice.clone().or_else(|| {
+            self.settings
+                .as_ref()
+                .and_then(|settings| crate::settings_notice(settings.origin(), cx))
+        });
+        if notice.is_none() && self.operation_feedback.is_none() {
+            return None;
+        }
+        Some(
+            v_flex()
+                .gap_2()
+                .children(notice.map(|notice| {
+                    Label::new(notice)
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                }))
+                .when_some(self.operation_feedback.as_ref(), |notices, feedback| {
+                    notices.child(self.render_operation_feedback(feedback, cx))
                 }),
-                |header, notice| {
-                    header.child(
-                        Label::new(notice)
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                },
-            )
-            .when_some(self.operation_feedback.as_ref(), |header, feedback| {
-                header.child(self.render_operation_feedback(feedback, cx))
-            })
+        )
+    }
+
+    /// Pages that draw their own toolbar band edge to edge and manage their scrolling.
+    fn page_is_full_bleed(&self) -> bool {
+        matches!(self.page, Page::Discover | Page::InstanceContent(_))
     }
 
     fn render_operation_feedback(
@@ -340,14 +335,25 @@ impl Render for RootView {
 
 impl RootView {
     fn render_page(&mut self, cx: &mut Context<'_, Self>) -> axlauncher_ui::Div {
-        v_flex()
+        let page = v_flex()
             .h_full()
             .flex_1()
             .min_w_0()
-            .gap_4()
             .bg(cx.theme().background)
             .rounded_tl(PAGE_RADIUS)
-            .overflow_hidden()
+            .overflow_hidden();
+        if self.page_is_full_bleed() {
+            return page
+                .children(self.render_notices(cx).map(|notices| notices.px_6().py_2()))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .children(self.page_sections(cx)),
+                );
+        }
+        page.gap_4()
             .child(div().px_6().pt_6().child(self.render_header(cx)))
             .child(
                 div()

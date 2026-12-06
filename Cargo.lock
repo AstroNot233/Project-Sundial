@@ -790,6 +790,7 @@ dependencies = [
  "axlauncher_ui",
  "futures",
  "gpui-pre",
+ "jiff",
  "rust-embed",
  "serde_json",
  "tempfile",

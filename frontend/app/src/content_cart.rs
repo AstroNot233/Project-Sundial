@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use axlauncher_core::desktop::{
     content::{ContentDestination, ContentError, ContentPlan, ProjectRef, ResourceKind},
@@ -11,6 +11,7 @@ use axlauncher_ui::{App, Task};
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
 
 pub(crate) mod review;
+pub(crate) mod rows;
 
 pub(crate) type CartKey = (InstanceKey, ResourceKind);
 
@@ -20,7 +21,7 @@ pub(crate) enum Analysis {
     Worlds(AnalysisReply<Vec<String>>),
 }
 
-type AnalysisReply<T> = Shared<LocalBoxFuture<'static, Result<T, ContentError>>>;
+pub(crate) type AnalysisReply<T> = Shared<LocalBoxFuture<'static, Result<T, ContentError>>>;
 
 impl Analysis {
     pub(crate) fn plan(
@@ -59,35 +60,127 @@ pub(crate) fn destination(kind: ResourceKind, world: Option<&str>) -> Option<Con
     })
 }
 
+/// What the install list shows for a project before its plan resolves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CartEntry {
+    pub(crate) name: String,
+    pub(crate) icon_url: Option<String>,
+    pub(crate) checked: bool,
+}
+
+impl CartEntry {
+    pub(crate) fn new(name: String, icon_url: Option<String>) -> Self {
+        Self {
+            name,
+            icon_url,
+            checked: true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ContentCart(HashMap<CartKey, CartContents>);
 
 #[derive(Default)]
 struct CartContents {
-    projects: BTreeSet<ProjectRef>,
+    projects: BTreeMap<ProjectRef, CartEntry>,
     analysis: Option<(Analysis, Task<()>)>,
+    /// The resolved plan of the current selection, once its analysis finishes.
+    plan: Option<ContentPlan>,
+    /// Advances on every change, so a late analysis cannot replace a newer one.
+    revision: u64,
+}
+
+impl CartContents {
+    fn changed(&mut self) {
+        self.analysis = None;
+        self.plan = None;
+        self.revision += 1;
+    }
 }
 
 impl ContentCart {
-    pub(crate) fn projects(&self, key: &CartKey) -> impl Iterator<Item = &ProjectRef> {
+    pub(crate) fn entries(&self, key: &CartKey) -> impl Iterator<Item = (&ProjectRef, &CartEntry)> {
         self.0
             .get(key)
             .into_iter()
             .flat_map(|cart| cart.projects.iter())
     }
 
+    /// The checked projects, which are the roots of the install plan.
+    pub(crate) fn selected(&self, key: &CartKey) -> impl Iterator<Item = &ProjectRef> {
+        self.entries(key)
+            .filter(|(_, entry)| entry.checked)
+            .map(|(project, _)| project)
+    }
+
     pub(crate) fn contains(&self, key: &CartKey, project: &ProjectRef) -> bool {
         self.0
             .get(key)
-            .is_some_and(|cart| cart.projects.contains(project))
+            .is_some_and(|cart| cart.projects.contains_key(project))
     }
 
-    pub(crate) fn toggle(&mut self, key: CartKey, project: ProjectRef) {
+    pub(crate) fn toggle(&mut self, key: CartKey, project: ProjectRef, entry: CartEntry) {
         let cart = self.0.entry(key).or_default();
-        if !cart.projects.remove(&project) {
-            cart.projects.insert(project);
+        if cart.projects.remove(&project).is_none() {
+            cart.projects.insert(project, entry);
         }
-        cart.analysis = None;
+        cart.changed();
+    }
+
+    pub(crate) fn remove(&mut self, key: &CartKey, project: &ProjectRef) {
+        self.update(key, |projects| {
+            projects.remove(project);
+        });
+    }
+
+    pub(crate) fn remove_checked(&mut self, key: &CartKey) {
+        self.update(key, |projects| projects.retain(|_, entry| !entry.checked));
+    }
+
+    pub(crate) fn clear(&mut self, key: &CartKey) {
+        self.update(key, BTreeMap::clear);
+    }
+
+    pub(crate) fn set_checked(&mut self, key: &CartKey, project: &ProjectRef, checked: bool) {
+        self.update(key, |projects| {
+            projects
+                .get_mut(project)
+                .into_iter()
+                .for_each(|entry| entry.checked = checked);
+        });
+    }
+
+    pub(crate) fn set_all_checked(&mut self, key: &CartKey, checked: bool) {
+        self.update(key, |projects| {
+            projects
+                .values_mut()
+                .for_each(|entry| entry.checked = checked);
+        });
+    }
+
+    fn update(&mut self, key: &CartKey, change: impl FnOnce(&mut BTreeMap<ProjectRef, CartEntry>)) {
+        if let Some(cart) = self.0.get_mut(key) {
+            change(&mut cart.projects);
+            cart.changed();
+        }
+    }
+
+    pub(crate) fn revision(&self, key: &CartKey) -> u64 {
+        self.0.get(key).map_or(0, |cart| cart.revision)
+    }
+
+    pub(crate) fn plan(&self, key: &CartKey) -> Option<&ContentPlan> {
+        self.0.get(key)?.plan.as_ref()
+    }
+
+    /// Keeps a finished plan only when the list has not changed since it started.
+    pub(crate) fn resolve(&mut self, key: &CartKey, revision: u64, plan: ContentPlan) {
+        if let Some(cart) = self.0.get_mut(key)
+            && cart.revision == revision
+        {
+            cart.plan = Some(plan);
+        }
     }
 
     pub(crate) fn analysis(&self, key: &CartKey) -> Option<&Analysis> {
@@ -107,17 +200,14 @@ impl ContentCart {
 
     pub(crate) fn invalidate_analysis(&mut self, key: &CartKey) {
         if let Some(cart) = self.0.get_mut(key) {
-            cart.analysis = None;
+            cart.changed();
         }
     }
 
     pub(crate) fn settled(&mut self, key: &CartKey, projects: &[ProjectRef]) {
-        if let Some(pending) = self.0.get_mut(key) {
-            pending
-                .projects
-                .retain(|project| !projects.contains(project));
-            pending.analysis = None;
-        }
+        self.update(key, |pending| {
+            pending.retain(|project, _| !projects.contains(project));
+        });
     }
 
     pub(crate) fn prune(&mut self, live: &std::collections::HashSet<InstanceKey>) {

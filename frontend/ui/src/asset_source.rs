@@ -16,7 +16,8 @@ pub use gpui_kit::assets::IconName as DesignIcon;
 icon_assets!(
     DesignIcons,
     [
-        Box, Clock, Compass, Download, FolderPlus, Hourglass, House, Layers, LibraryBig, Package,
+        Box, Clock, Compass, Download, FolderPlus, Funnel, Hourglass, House, Layers, LibraryBig,
+        Package,
     ]
 );
 

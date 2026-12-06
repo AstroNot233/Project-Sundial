@@ -39,7 +39,8 @@ impl Render for SidebarFixture {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let primary = [Page::Home, Page::Instances, Page::Discover, Page::Downloads]
             .into_iter()
-            .map(|page| self.tile(page, cx));
+            .map(|page| self.tile(page, cx))
+            .chain([super::instance_content::idle_content_tile(cx).into_any_element()]);
         let footer = [
             Page::Settings,
             #[cfg(feature = "dev-tools")]

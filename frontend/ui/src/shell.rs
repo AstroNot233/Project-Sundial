@@ -50,7 +50,7 @@ static BRAND_MARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
     ))
 });
 
-/// Adds the title bar options to `options` so the shell draws its own bar.
+/// Window options in which the shell, not the system, draws the title bar.
 ///
 /// `title` stays the window's name for the task bar and window switchers.
 /// Linux asks for client decorations; a compositor that refuses keeps its own

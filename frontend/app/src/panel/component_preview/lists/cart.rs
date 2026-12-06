@@ -4,9 +4,10 @@
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     CheckboxState, Context, DesignIcon, IconName, IntoElement, TagKind, Window, cart_art,
-    cart_caption, cart_instance_selector, cart_list, cart_list_header, cart_panel,
+    cart_caption, cart_header_action, cart_install_button, cart_instance_meta,
+    cart_instance_selector, cart_list, cart_list_header, cart_list_title, cart_panel,
     cart_remove_button, cart_row, cart_row_name, cart_row_text, cart_section, filled_icon_button,
-    h_flex, list_badge, prepend_icon_button, quiet_row_checkbox, search_input, tag,
+    h_flex, list_badge, quiet_row_checkbox, search_input, tag,
 };
 
 use super::super::{ComponentPreview, tr};
@@ -26,23 +27,19 @@ impl ComponentPreview {
                 "preview-cart-instance",
                 DesignIcon::Box,
                 tr(cx, "component-preview.instance-survival"),
-                "Fabric · 1.21.6",
+                cart_instance_meta("fabric", "Fabric", "1.21.6", cx),
                 cx,
             ))
             .child(search_input(&self.compact_input, true, false, cx))
             .child(
                 h_flex()
                     .gap_2()
-                    .child(
-                        prepend_icon_button(
-                            "preview-cart-install",
-                            DesignIcon::Download,
-                            false,
-                            cx,
-                        )
-                        .flex_1()
-                        .label(tr(cx, "component-preview.install")),
-                    )
+                    .child(cart_install_button(
+                        "preview-cart-install",
+                        tr(cx, "component-preview.install"),
+                        false,
+                        cx,
+                    ))
                     .child(filled_icon_button(
                         "preview-cart-delete",
                         IconName::Delete,
@@ -63,11 +60,13 @@ impl ComponentPreview {
                         window,
                         cx,
                     ))
-                    .child(cart_caption(tr(cx, "component-preview.mods"), cx))
+                    .child(cart_list_title(tr(cx, "component-preview.mods"), cx))
                     .child(tag("preview-cart-count", TagKind::Count, "1/2", cx)),
             )
-            .child(cart_caption(
+            .child(cart_header_action(
+                "preview-cart-remove-selected",
                 tr(cx, "component-preview.remove-selected"),
+                false,
                 cx,
             ));
         let mut rows = Vec::with_capacity(ENTRIES.len());

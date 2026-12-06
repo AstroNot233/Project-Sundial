@@ -7,9 +7,9 @@
 use gpui_kit::{base::LogicalStyledExt, component::button::ButtonCustomVariant};
 
 use crate::{
-    ActiveTheme, App, BoxShadow, Button, ButtonVariants, Div, ElementId, Icon, IconName,
-    InteractiveElement, Palette, ParentElement, SharedString, Sizable, Size, Stateful, Styled, div,
-    h_flex, point, px, rgb, rgba,
+    ActiveTheme, App, BoxShadow, Button, ButtonVariants, Disableable, Div, ElementId, Icon,
+    IconName, InteractiveElement, Palette, ParentElement, SharedString, Sizable, Size, Stateful,
+    Styled, div, h_flex, point, px, rgb, rgba,
     tokens::{self, list},
     v_flex,
 };
@@ -37,6 +37,13 @@ const ROW_VERSION_LINE: crate::Pixels = px(14.);
 const REMOVE_SIZE: crate::Pixels = px(24.);
 const REMOVE_RADIUS: crate::Pixels = px(7.);
 const REMOVE_ICON: crate::Pixels = px(14.);
+const META_GAP: crate::Pixels = px(6.);
+const META_MARK: crate::Pixels = px(13.);
+const TITLE_TEXT: crate::Pixels = px(13.);
+const TITLE_LINE: crate::Pixels = px(20.);
+const HEADER_ACTION_HEIGHT: crate::Pixels = px(24.);
+const HEADER_ACTION_GAP: crate::Pixels = px(5.);
+const HEADER_ACTION_INSET: crate::Pixels = px(4.);
 /// Kit draws a button's icon at this fraction of the button's custom size.
 const KIT_ICON_SCALE: f32 = 0.75;
 
@@ -80,12 +87,33 @@ pub fn cart_caption(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Builds the destination trigger with the instance art, name and loader line.
+/// Builds the selector's loader mark, loader name and game version line.
+pub fn cart_instance_meta(
+    kind: &str,
+    loader: impl Into<SharedString>,
+    version: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let mark =
+        crate::LoaderMark::for_kind(kind).map(|mark| crate::loader_mark(mark, META_MARK, cx));
+    h_flex()
+        .min_w_0()
+        .gap(META_GAP)
+        .text_size(list::META_TEXT)
+        .line_height(list::META_LINE)
+        .font_weight(tokens::INPUT_WEIGHT)
+        .text_color(rgb(Palette::current(cx).colors().icon_button_foreground))
+        .children(mark)
+        .child(div().flex_shrink_0().child(loader.into()))
+        .child(div().min_w_0().truncate().child(version.into()))
+}
+
+/// Builds the destination trigger with the instance art, name and meta line.
 pub fn cart_instance_selector(
     id: impl Into<ElementId>,
     art: impl crate::IntoElement,
     name: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
+    meta: impl crate::IntoElement,
     cx: &App,
 ) -> Button {
     let colors = Palette::current(cx).colors();
@@ -104,15 +132,7 @@ pub fn cart_instance_selector(
                 .font_weight(tokens::ACTION_WEIGHT)
                 .child(name.into()),
         )
-        .child(
-            div()
-                .truncate()
-                .text_size(list::META_TEXT)
-                .line_height(list::META_LINE)
-                .font_weight(tokens::INPUT_WEIGHT)
-                .text_color(tone)
-                .child(detail.into()),
-        );
+        .child(meta);
     crate::secondary_button(id, false, cx)
         .w_full()
         .h(SELECTOR_HEIGHT)
@@ -151,6 +171,59 @@ pub fn cart_list_header() -> Div {
         .pl(ROW_START)
         .pr(ROW_END)
         .justify_between()
+}
+
+/// Builds the list header's title beside its selection checkbox.
+pub fn cart_list_title(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_size(TITLE_TEXT)
+        .line_height(TITLE_LINE)
+        .font_weight(tokens::ACTION_WEIGHT)
+        .text_color(cx.theme().foreground)
+        .child(text.into())
+}
+
+/// Builds the header's quiet text action with a leading trash icon.
+pub fn cart_header_action(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    cx: &App,
+) -> Button {
+    let colors = Palette::current(cx).colors();
+    let hover = rgba(colors.icon_button_hover).into();
+    let style = ButtonCustomVariant::new(cx)
+        .foreground(cx.theme().muted_foreground)
+        .hover(hover)
+        .active(hover);
+    Button::new(id)
+        .custom(style)
+        .disabled(disabled)
+        .with_size(Size::Size(REMOVE_ICON * KIT_ICON_SCALE.recip()))
+        .h(HEADER_ACTION_HEIGHT)
+        .gap(HEADER_ACTION_GAP)
+        .ps(HEADER_ACTION_INSET, cx)
+        .pe(HEADER_ACTION_INSET, cx)
+        .rounded(REMOVE_RADIUS)
+        .icon(IconName::Delete)
+        .text_size(list::META_TEXT)
+        .line_height(list::META_LINE)
+        .font_weight(tokens::SELECT_WEIGHT)
+        .label(label.into())
+}
+
+/// Builds the install action that fills the width of the panel's action row.
+pub fn cart_install_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    cx: &App,
+) -> Button {
+    crate::prepend_icon_button(id, crate::DesignIcon::Download, disabled, cx)
+        .flex_1()
+        .h(tokens::COMPACT_BUTTON_HEIGHT)
+        .rounded(tokens::SMALL_BUTTON_RADIUS)
+        .label(label.into())
 }
 
 /// Builds a list row whose fill alternates by `index` like the catalog rows.

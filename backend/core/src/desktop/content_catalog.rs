@@ -217,6 +217,12 @@ pub struct ProjectSummary {
     pub kinds: Vec<ProjectKind>,
     pub name_zh: Option<String>,
     pub name_en: Option<String>,
+    /// Lifetime downloads as reported by the catalog.
+    pub downloads: Option<u64>,
+    /// When the project last changed, as an RFC 3339 timestamp.
+    pub updated: Option<String>,
+    /// Catalog categories: Modrinth slugs or CurseForge display names.
+    pub categories: Vec<String>,
 }
 
 #[non_exhaustive]

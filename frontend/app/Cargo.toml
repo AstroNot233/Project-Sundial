@@ -19,6 +19,7 @@ axlauncher_core = { workspace = true }
 axlauncher_scheduler = { workspace = true }
 axlauncher_ui = { workspace = true }
 futures = { workspace = true }
+jiff = { workspace = true }
 rust-embed = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }

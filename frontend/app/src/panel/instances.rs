@@ -38,7 +38,7 @@ mod content;
 use content::OpenInstanceContent;
 mod content_index;
 pub(super) use content_index::{
-    ContentFeedback, ContentIndexDebug, OpenContentProject, discover_project,
+    BrowseContent, ContentFeedback, ContentIndexDebug, OpenContentProject, discover_project,
 };
 mod folders;
 mod instance_row;

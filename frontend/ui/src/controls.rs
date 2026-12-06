@@ -351,6 +351,26 @@ where
         .font_weight(tokens::SELECT_WEIGHT)
 }
 
+/// Builds a filter action that is applied, drawn as an accent pill.
+pub fn active_filter_button(id: impl Into<ElementId>, icon: impl Into<Icon>, cx: &App) -> Button {
+    let colors = Palette::current(cx).colors();
+    let fill: crate::Hsla = rgb(colors.accent_soft).into();
+    // Kit paints a custom variant's color at a fraction of its strength at rest.
+    Button::new(id)
+        .custom(soft_variant(cx))
+        .small()
+        .bg(fill)
+        .h(tokens::SELECT_HEIGHT)
+        .ps(tokens::SELECT_END, cx)
+        .pe(tokens::SELECT_START, cx)
+        .rounded(tokens::CONTROL_RADIUS)
+        .text_size(tokens::SELECT_TEXT)
+        .line_height(tokens::SELECT_LINE)
+        .font_weight(tokens::SELECT_WEIGHT)
+        .shadow(colors.selected_chip_elevation())
+        .icon(icon.into().text_color(rgb(colors.accent_text)))
+}
+
 /// Builds a compact sort or filter action with a leading icon.
 pub fn filter_button(id: impl Into<ElementId>, icon: impl Into<Icon>, cx: &App) -> Button {
     let colors = Palette::current(cx).colors();

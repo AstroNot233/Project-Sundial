@@ -19,6 +19,7 @@ use crate::i18n::{interpolate, tr};
 
 use super::{ContentIndexDebug, OpenContentProject, PanelError};
 
+mod page;
 mod rows;
 use rows::{RowAction, RowContext, RowHandler, rows};
 
@@ -27,6 +28,9 @@ const VISIBLE_ROWS: usize = 8;
 
 impl Render for ContentIndexDebug {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if !self.debug_surface {
+            return self.render_page(window, cx).into_any_element();
+        }
         GroupBox::new()
             .id("content-index-debug")
             .title(
@@ -58,6 +62,7 @@ impl Render for ContentIndexDebug {
                     )
                     .children(self.table(window, cx)),
             )
+            .into_any_element()
     }
 }
 
@@ -80,6 +85,7 @@ impl ContentIndexDebug {
                         .min_w_0(),
                 )
             })
+            .children(self.browse_button(cx))
             .child(
                 secondary_button("content-index-refresh", refresh_disabled, cx)
                     .debug_selector(|| "content-index-refresh-button".into())

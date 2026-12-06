@@ -1,55 +1,91 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_render::ContentImages;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId,
-    IntoElement, Label, ListRowKind, QuietTabs, Render, Sizable, Window, h_flex, list_description,
-    list_meta, list_meta_line, list_primary, list_row, list_title, toolbar_surface, v_flex,
+    IntoElement, Label, QuietTabs, Render, ScrollableElement, Sizable, Window, div, h_flex,
+    toolbar_surface, v_flex,
 };
 
-use super::kind_picker::kind_names;
-use super::project_icon::project_icon;
-use super::{Discover, Mode, Output, PageCursor, ProjectOutput, ProjectSummary, ProjectTab, tr};
+use axlauncher_content_render::ContentImages;
+use axlauncher_core::desktop::content_catalog::{Page, ProjectSummary};
 
+use super::{Discover, Output, PageCursor, ProjectOutput, ProjectTab, tr};
+
+#[path = "view/cart_panel.rs"]
+mod cart_panel;
 #[path = "view/controls.rs"]
 mod controls;
+#[path = "view/facts.rs"]
+mod facts;
 #[path = "view/project.rs"]
 mod project;
+#[path = "view/results.rs"]
+mod results;
 #[path = "view/versions.rs"]
 mod versions;
-use project::{primary_name, project_heading};
+pub(in crate::discover) use project::primary_name;
+use project::project_heading;
 #[cfg(test)]
 use versions::file_id;
 
 impl Render for Discover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        v_flex()
+        h_flex()
             .id("discover")
-            .flex_shrink_0()
-            .gap_4()
-            .children(self.cart_summary(cx))
-            .children(self.render_destinations(cx))
-            .when(self.mode == Mode::Search, |view| {
-                view.children(self.render_instance_filters(cx))
-            })
-            .child(self.render_controls(cx))
+            .size_full()
+            .min_h_0()
+            .items_start()
+            .child(self.render_catalog(window, cx))
+            .child(self.render_cart_panel(window, cx))
+    }
+}
+
+impl Discover {
+    /// The toolbar above the scrolling results column.
+    fn render_catalog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let notices = v_flex()
+            .px_6()
+            .gap_2()
+            .when(self.has_notices(), |notices| notices.py_3())
             .children(self.suggestion_list(cx))
             .children(self.download.label(cx))
             .children(self.error.as_ref().map(|error| error_label(error, cx)))
             .when(self.request.is_some(), |view| {
                 view.child(muted(tr(cx, "discover.loading"), cx))
-            })
-            .children(
-                self.output
-                    .as_ref()
-                    .map(|result| self.render_output(result, window, cx)),
+            });
+        v_flex()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .child(self.render_controls(cx))
+            .child(
+                div()
+                    .id("discover-results")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(notices)
+                    .children(
+                        self.output
+                            .as_ref()
+                            .map(|result| self.render_output(result, window, cx)),
+                    ),
             )
     }
-}
 
-impl Discover {
+    fn has_notices(&self) -> bool {
+        !self.suggestions.is_empty()
+            || self.download.is_busy()
+            || self.error.is_some()
+            || self.request.is_some()
+    }
+
     fn suggestion_list(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
         if self.suggestions.is_empty() {
             return None;
@@ -86,87 +122,55 @@ impl Discover {
                 images,
                 paged,
                 ..
-            } => v_flex()
-                .gap_2()
-                .when(*remote_incomplete, |list| {
-                    list.child(muted(tr(cx, "discover.search-incomplete"), cx))
-                })
-                .when(page.items.is_empty(), |list| {
-                    list.child(muted(tr(cx, "discover.no-projects"), cx))
-                })
-                .child(v_flex().w_full().overflow_hidden().rounded_lg().children(
-                    page.items.iter().enumerate().map(|(index, project)| {
-                        self.render_search_result(index, project, images, window, cx)
-                    }),
-                ))
-                .children(self.render_pagination(*paged, page.next.clone(), cx))
+            } => self.render_search_output(page, *remote_incomplete, images, *paged, window, cx),
+            Output::Project(project) => div()
+                .px_6()
+                .py_4()
+                .child(self.render_project(project, cx))
                 .into_any_element(),
-            Output::Project(project) => self.render_project(project, cx),
-            Output::Matches(matches) => self.render_versions(matches, true, cx).into_any_element(),
+            Output::Matches(matches) => div()
+                .px_6()
+                .py_4()
+                .child(self.render_versions(matches, true, cx))
+                .into_any_element(),
         }
     }
 
-    fn render_search_result(
+    fn render_search_output(
         &self,
-        index: usize,
-        project: &ProjectSummary,
+        page: &Page<ProjectSummary>,
+        remote_incomplete: bool,
         images: &ContentImages,
+        paged: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement + use<> {
-        let kind = ListRowKind::Resource;
-        let heading = h_flex()
+    ) -> AnyElement {
+        let incomplete = remote_incomplete.then(|| muted(tr(cx, "discover.search-incomplete"), cx));
+        let empty = page
+            .items
+            .is_empty()
+            .then(|| muted(tr(cx, "discover.no-projects"), cx));
+        let notes = v_flex()
+            .px_6()
+            .when(remote_incomplete || page.items.is_empty(), |notes| {
+                notes.py_3()
+            })
+            .children(incomplete)
+            .children(empty);
+        let mut rows = Vec::with_capacity(page.items.len());
+        for (index, project) in page.items.iter().enumerate() {
+            let row = self.render_search_result(index, project, images, window, cx);
+            rows.push(row.into_any_element());
+        }
+        let pagination = self
+            .render_pagination(paged, page.next.clone(), cx)
+            .map(|pages| div().px_6().py_4().child(pages));
+        v_flex()
             .w_full()
-            .min_w_0()
-            .justify_between()
-            .gap_3()
-            .child(list_title(
-                kind,
-                primary_name(project, cx).to_owned(),
-                false,
-                cx,
-            ))
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .gap_2()
-                    .children(self.cart_button(project, cx))
-                    .child(self.project_button(
-                        "catalog-search-project",
-                        &project.id,
-                        &project.id,
-                        cx,
-                    )),
-            );
-        let identity = project.slug.as_ref().map_or_else(
-            || project.id.clone(),
-            |slug| format!("{} · {slug}", project.id),
-        );
-        let kinds = kind_names(&project.kinds, cx);
-        list_row(
-            ElementId::from((ElementId::from("catalog-project-row"), project.id.clone())),
-            kind,
-            index,
-            false,
-            cx,
-        )
-        .child(project_icon(
-            project.icon_url.as_deref(),
-            images,
-            window,
-            cx,
-        ))
-        .child(
-            list_primary(kind, heading)
-                .when(!project.summary.is_empty(), |primary| {
-                    primary.child(list_description(project.summary.clone(), cx))
-                })
-                .child(
-                    list_meta_line()
-                        .child(list_meta(None, identity, cx))
-                        .children(kinds.map(|kinds| list_meta(None, kinds, cx))),
-                ),
-        )
+            .child(notes)
+            .children(rows)
+            .children(pagination)
+            .into_any_element()
     }
 
     fn render_project(&self, project: &ProjectOutput, cx: &Context<'_, Self>) -> AnyElement {

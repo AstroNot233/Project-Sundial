@@ -1,19 +1,37 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The content page of one instance and its route into Discover.
+//! The content page of one instance: its detail header, then the content tools
+//! and list, with a route into Discover bound to the instance.
 
 use axlauncher_core::desktop::instance_model::{Instance, InstanceId};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Button, Context, IntoElement, Label, Window, h_flex, secondary_button, v_flex,
+    AnyElement, Button, Context, DesignIcon, Disableable, Div, Entity, IconName, IntoElement,
+    Label, ListRowKind, QuietTabs, ScrollableElement, Window, detail_header_surface,
+    detail_header_title, div, filled_icon_button, h_flex, list_art, list_meta, navigation_tile,
+    play_button, v_flex,
 };
 
 use crate::{discover::InstanceSearch, i18n::tr};
 
+use super::super::instances::{BrowseContent, ContentIndexDebug, loader_label};
 use super::{Page, RootView};
 
 impl RootView {
+    /// The Content tile opens the selected instance's content page.
+    pub(super) fn content_navigation_button(&self, cx: &Context<'_, Self>) -> Button {
+        let selected = self.selected_instance_id();
+        let page = self
+            .content_instance()
+            .or(selected)
+            .map(Page::InstanceContent);
+        match page {
+            Some(page) => self.navigation_button(page, cx),
+            None => idle_content_tile(cx),
+        }
+    }
+
     pub(in crate::panel) fn show_instance_content(
         &mut self,
         id: InstanceId,
@@ -24,55 +42,108 @@ impl RootView {
     }
 
     pub(super) fn render_instance_content(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let back = secondary_button("instance-content-back", false, cx)
-            .label(tr(cx, "instances.content-back"))
-            .on_click(
-                cx.listener(|view, _, window, cx| view.navigate(Page::Instances, window, cx)),
-            );
         let instance = self
             .content_instance()
             .and_then(|id| self.content_instance_entry(id));
-        let header = h_flex().gap_3().child(back);
-        match instance {
-            Some(instance) => v_flex()
-                .gap_4()
+        let Some(instance) = instance else {
+            return v_flex()
+                .size_full()
+                .child(detail_header_surface(cx).pb_4().child(self.back_button(cx)))
                 .child(
-                    header
-                        .child(Label::new(instance.name().to_owned()))
-                        .children(self.add_instance_content(instance, cx)),
+                    div()
+                        .px_6()
+                        .py_4()
+                        .child(Label::new(tr(cx, "content-index.no-instance"))),
                 )
-                .child(self.content_index.clone())
-                .into_any_element(),
-            None => v_flex()
-                .gap_4()
-                .child(header)
-                .child(Label::new(tr(cx, "content-index.no-instance")))
-                .into_any_element(),
-        }
+                .into_any_element();
+        };
+        v_flex()
+            .size_full()
+            .child(self.render_detail_header(instance, cx))
+            .child(
+                div()
+                    .id("instance-content-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(self.content_index.clone()),
+            )
+            .into_any_element()
     }
 
-    fn add_instance_content(&self, entry: &Instance, cx: &Context<'_, Self>) -> Option<Button> {
-        let instance = entry.content_instance()?;
-        entry.game()?.base()?;
-        let service = self.content_client.bind(self.paths.clone()?);
-        let name = entry.name().to_owned();
-        Some(
-            secondary_button("instance-add-content", false, cx)
-                .label(tr(cx, "content-cart.add-content"))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    let source =
-                        InstanceSearch::new(instance.clone(), name.clone(), service.clone());
-                    view.discover_instance(source, window, cx);
-                })),
+    fn render_detail_header(&self, entry: &Instance, cx: &mut Context<'_, Self>) -> Div {
+        let count = self.content_index.read(cx).entry_count().to_string();
+        let tabs = QuietTabs::folder("instance-content-tabs")
+            .counted_tab(
+                Some(DesignIcon::Package.into()),
+                tr(cx, "instances.content"),
+                count,
+            )
+            .selected_index(0);
+        detail_header_surface(cx)
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap_3()
+                            .child(self.back_button(cx))
+                            .child(list_art(ListRowKind::Resource, cx).child(DesignIcon::Box))
+                            .child(detail_header_title(
+                                entry.name().to_owned(),
+                                detail_meta(entry, cx),
+                                cx,
+                            )),
+                    )
+                    .child(self.detail_play(entry, cx)),
+            )
+            .child(tabs)
+    }
+
+    fn back_button(&self, cx: &mut Context<'_, Self>) -> axlauncher_ui::Button {
+        filled_icon_button(
+            "instance-content-back",
+            IconName::ChevronLeft,
+            tr(cx, "instances.content-back"),
+            true,
+            cx,
         )
+        .on_click(cx.listener(|view, _, window, cx| view.navigate(Page::Instances, window, cx)))
     }
 
-    fn discover_instance(
+    fn detail_play(&self, entry: &Instance, cx: &mut Context<'_, Self>) -> axlauncher_ui::Button {
+        let directory = entry.location().directory().to_path_buf();
+        let launchable = entry.game().and_then(|game| game.version()).is_some();
+        play_button("instance-content-play", !launchable, cx)
+            .label(tr(cx, "home.play"))
+            .on_click(cx.listener(move |view, _, _, cx| view.launch(&directory, cx)))
+    }
+
+    /// Opens Discover bound to the page's instance when the content tools ask for it.
+    pub(in crate::panel) fn browse_instance_content(
         &mut self,
-        source: Option<InstanceSearch>,
+        _: &Entity<ContentIndexDebug>,
+        _: &BrowseContent,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        let Some(entry) = self
+            .content_instance()
+            .and_then(|id| self.content_instance_entry(id))
+        else {
+            return;
+        };
+        let (Some(instance), Some(paths)) = (entry.content_instance(), self.paths.clone()) else {
+            return;
+        };
+        let source = InstanceSearch::new(
+            instance,
+            entry.name().to_owned(),
+            self.content_client.bind(paths),
+        );
         let Some(source) = source else {
             return;
         };
@@ -80,4 +151,34 @@ impl RootView {
         self.discover
             .update(cx, |view, cx| view.open_instance(source, window, cx));
     }
+}
+
+/// The loader with its build, then the game version.
+fn detail_meta(entry: &Instance, cx: &Context<'_, RootView>) -> Vec<Div> {
+    let Some(game) = entry.game() else {
+        return Vec::new();
+    };
+    let loader = game.loader().map(|loader| {
+        let name = loader_label(loader.kind());
+        let text = loader
+            .build()
+            .map_or_else(|| name.clone(), |build| format!("{name} {build}"));
+        list_meta(Some(DesignIcon::Layers.into()), text, cx)
+    });
+    let version = game
+        .base()
+        .map(|version| list_meta(Some(DesignIcon::Box.into()), version.to_owned(), cx));
+    loader.into_iter().chain(version).collect()
+}
+
+/// The Content tile while no instance is selected: shown, but not reachable.
+pub(super) fn idle_content_tile(cx: &axlauncher_ui::App) -> axlauncher_ui::Button {
+    navigation_tile(
+        "navigate-instance-content",
+        DesignIcon::Package,
+        tr(cx, "navigation.instance-content"),
+        false,
+        cx,
+    )
+    .disabled(true)
 }

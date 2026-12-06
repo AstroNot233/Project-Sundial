@@ -42,7 +42,7 @@ fn bilingual_name(project: &ProjectSummary, cx: &App) -> Option<Label> {
 }
 
 /// The project name in the launcher language, when the index knows one.
-pub(super) fn primary_name<'a>(project: &'a ProjectSummary, cx: &App) -> &'a str {
+pub(in crate::discover) fn primary_name<'a>(project: &'a ProjectSummary, cx: &App) -> &'a str {
     match language(cx) {
         LauncherLanguage::English => project.name_en.as_deref(),
         LauncherLanguage::SimplifiedChinese => project.name_zh.as_deref(),

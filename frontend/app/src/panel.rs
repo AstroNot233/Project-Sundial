@@ -226,7 +226,7 @@ impl RootView {
         #[cfg(feature = "dev-tools")]
         self.invalidate_inspection();
         self.defer_content_index(cx);
-        self.prune_content_cart(cx);
+        self.sync_content_destinations(cx);
         cx.notify();
     }
     fn record_loaded_selection(
