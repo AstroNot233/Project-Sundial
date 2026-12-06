@@ -28,6 +28,19 @@ impl Drop for TempDir {
     }
 }
 
+/// The install directory the tests populate: a bundle root on macOS, a plain
+/// directory elsewhere, matching the rule the launcher applies.
+fn install_root(parent: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        parent.join("AXLauncher.app")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        parent.to_path_buf()
+    }
+}
+
 fn executable_for(install: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     {
@@ -42,7 +55,7 @@ fn executable_for(install: &Path) -> PathBuf {
 #[test]
 fn install_marker_round_trips_at_the_fixed_location() {
     let install = TempDir::new();
-    let directory = install.0.join("AXLauncher.app");
+    let directory = install_root(&install.0);
     let executable = executable_for(&directory);
     assert_eq!(InstallMarker::read_for_exe(&executable).unwrap(), None);
     let marker = InstallMarker::new("stable".into(), "installer".into(), 1_786_000_000).unwrap();
@@ -79,8 +92,9 @@ fn wire_bytes_keep_the_declaration_order_and_compact_json() {
 #[test]
 fn the_read_cap_accepts_exactly_the_limit_and_rejects_one_more_byte() {
     let install = TempDir::new();
-    let path = marker_path(&install.0);
-    let executable = executable_for(&install.0);
+    let directory = install_root(&install.0);
+    let path = marker_path(&directory);
+    let executable = executable_for(&directory);
     let marker = InstallMarker::new("stable".into(), "installer".into(), 1).unwrap();
     let mut bytes = marker.to_bytes().unwrap();
     bytes.resize(MAX_BYTES as usize, b' ');
@@ -102,9 +116,10 @@ fn the_read_cap_accepts_exactly_the_limit_and_rejects_one_more_byte() {
 #[test]
 fn a_missing_marker_is_absent_and_a_directory_is_invalid() {
     let install = TempDir::new();
-    let executable = executable_for(&install.0);
+    let directory = install_root(&install.0);
+    let executable = executable_for(&directory);
     assert_eq!(InstallMarker::read_for_exe(&executable).unwrap(), None);
-    fs::create_dir_all(marker_path(&install.0)).unwrap();
+    fs::create_dir_all(marker_path(&directory)).unwrap();
     assert_eq!(
         InstallMarker::read_for_exe(&executable).unwrap_err().kind(),
         io::ErrorKind::InvalidData
