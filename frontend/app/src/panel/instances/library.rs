@@ -7,8 +7,9 @@ use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, Context, DesignIcon, ElementId, IconName, IntoElement, ListRowKind, card_art,
-    card_body, card_footer, card_loader, h_flex, instance_card, launch_button, list_meta,
-    list_meta_line, list_title, segmented_control, segmented_tab, v_flex,
+    card_body, card_footer, card_loader, gallery_badge, gallery_body, gallery_cover, h_flex,
+    instance_card, launch_button, list_meta, list_meta_line, list_title, segmented_control,
+    segmented_tab, v_flex,
 };
 
 use crate::i18n::tr;
@@ -16,32 +17,63 @@ use crate::i18n::tr;
 use super::{RootView, instance_row};
 use crate::panel::java::InstancePicker;
 
+/// How the instance library lays out its instances.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::panel) enum LibraryView {
+    #[default]
+    Details,
+    Grid,
+    Gallery,
+}
+
+const VIEWS: [(LibraryView, IconName, &str); 3] = [
+    (
+        LibraryView::Details,
+        IconName::FileText,
+        "instances.view-list",
+    ),
+    (
+        LibraryView::Grid,
+        IconName::LayoutDashboard,
+        "instances.view-grid",
+    ),
+    (
+        LibraryView::Gallery,
+        IconName::GalleryVerticalEnd,
+        "instances.view-gallery",
+    ),
+];
+
 impl RootView {
     /// Chooses between the detailed list and the grid of instance cards.
     pub(super) fn render_view_switch(
         &self,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
-        let choices = [
-            (IconName::FileText, "instances.view-list"),
-            (IconName::LayoutDashboard, "instances.view-grid"),
-        ];
-        let selected = usize::from(self.library_grid);
+        let selected = VIEWS
+            .iter()
+            .position(|(view, _, _)| *view == self.library_view)
+            .unwrap_or_default();
         segmented_control("library-view", cx)
             .self_end()
-            .children(choices.into_iter().enumerate().map(|(index, (icon, key))| {
-                segmented_tab(icon, tr(cx, key), index == selected, cx)
-            }))
+            .children(
+                VIEWS
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (_, icon, key))| {
+                        segmented_tab(icon, tr(cx, key), index == selected, cx)
+                    }),
+            )
             .selected_index(selected)
             .on_click(cx.listener(|view, index: &usize, _, cx| {
-                view.library_grid = *index == 1;
+                view.library_view = VIEWS.get(*index).map_or(view.library_view, |entry| entry.0);
                 cx.notify();
             }))
     }
 
     /// Lays out every instance as rows or cards, with the selected one's tools below.
     pub(super) fn render_library(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        if !self.library_grid {
+        if self.library_view == LibraryView::Details {
             let rows: Vec<_> = self
                 .instances
                 .entries()
@@ -58,7 +90,7 @@ impl RootView {
         let cards: Vec<_> = self
             .instances
             .entries()
-            .map(|entry| self.render_instance_card(entry, cx).into_any_element())
+            .map(|entry| self.render_card(entry, cx))
             .collect();
         let tools = self
             .instances
@@ -71,60 +103,81 @@ impl RootView {
             .into_any_element()
     }
 
+    fn render_card(&self, entry: &Instance, cx: &mut Context<'_, Self>) -> AnyElement {
+        match self.library_view {
+            LibraryView::Gallery => self.render_gallery_card(entry, cx).into_any_element(),
+            LibraryView::Details | LibraryView::Grid => {
+                self.render_instance_card(entry, cx).into_any_element()
+            }
+        }
+    }
+
     fn render_instance_card(
         &self,
         entry: &Instance,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
+        let directory = entry.location().directory();
+        let selected = self.instances.is_selected(directory);
+        self.library_card(entry, cx)
+            .child(
+                card_body()
+                    .child(card_art(cx).child(DesignIcon::Box))
+                    .child(card_heading(entry, cx)),
+            )
+            .child(card_footer(cx).child(self.card_launch(entry, selected, cx)))
+    }
+
+    fn render_gallery_card(
+        &self,
+        entry: &Instance,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let selected = self.instances.is_selected(entry.location().directory());
+        let cover = gallery_cover(cx).child(gallery_badge(cx).child(DesignIcon::Box));
+        self.library_card(entry, cx).child(cover).child(
+            gallery_body().child(card_heading(entry, cx)).child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(self.card_launch(entry, selected, cx)),
+            ),
+        )
+    }
+
+    /// The card shell that selects its instance when clicked.
+    fn library_card(
+        &self,
+        entry: &Instance,
+        cx: &mut Context<'_, Self>,
+    ) -> axlauncher_ui::Stateful<axlauncher_ui::Div> {
         let directory = entry.location().directory().to_path_buf();
         let selected = self.instances.is_selected(&directory);
-        let kind = super::loader_kind(entry);
-        let select = directory.clone();
-        let launch = directory.clone();
-        let launchable = entry.game().and_then(|game| game.version()).is_some();
         instance_card(
             ElementId::Name(format!("instance-card:{}", directory.display()).into()),
             selected,
             cx,
         )
-        .on_click(cx.listener(move |view, _, _, cx| view.select_instance(select.clone(), cx)))
-        .child(
-            card_body()
-                .child(card_art(cx).child(DesignIcon::Box))
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child(list_title(
-                            ListRowKind::Instance,
-                            entry.name().to_owned(),
-                            false,
-                            cx,
-                        ))
-                        .child(
-                            list_meta_line()
-                                .child(card_loader(kind, super::loader_label(kind), cx))
-                                .children(
-                                    entry
-                                        .game()
-                                        .and_then(|game| game.base().map(str::to_owned))
-                                        .map(|version| list_meta(None, version, cx)),
-                                ),
-                        ),
-                ),
+        .on_click(cx.listener(move |view, _, _, cx| view.select_instance(directory.clone(), cx)))
+    }
+
+    fn card_launch(
+        &self,
+        entry: &Instance,
+        selected: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> axlauncher_ui::Button {
+        let directory = entry.location().directory().to_path_buf();
+        let launchable = entry.game().and_then(|game| game.version()).is_some();
+        launch_button(
+            ElementId::Name(format!("card-launch:{}", directory.display()).into()),
+            selected,
+            true,
+            !launchable,
+            cx,
         )
-        .child(
-            card_footer(cx).child(
-                launch_button(
-                    ElementId::Name(format!("card-launch:{}", directory.display()).into()),
-                    selected,
-                    true,
-                    !launchable,
-                    cx,
-                )
-                .label(tr(cx, "instances.launch"))
-                .on_click(cx.listener(move |view, _, _, cx| view.launch(&launch, cx))),
-            ),
-        )
+        .label(tr(cx, "instances.launch"))
+        .on_click(cx.listener(move |view, _, _, cx| view.launch(&directory, cx)))
     }
 
     pub(super) fn render_instance(
@@ -177,4 +230,27 @@ impl RootView {
                     .children(self.instance_folder_buttons(entry, cx)),
             )
     }
+}
+
+/// The card title above its loader and game version.
+fn card_heading(entry: &Instance, cx: &axlauncher_ui::App) -> axlauncher_ui::Div {
+    let kind = super::loader_kind(entry);
+    v_flex()
+        .gap_1()
+        .child(list_title(
+            ListRowKind::Instance,
+            entry.name().to_owned(),
+            false,
+            cx,
+        ))
+        .child(
+            list_meta_line()
+                .child(card_loader(kind, super::loader_label(kind), cx))
+                .children(
+                    entry
+                        .game()
+                        .and_then(|game| game.base().map(str::to_owned))
+                        .map(|version| list_meta(None, version, cx)),
+                ),
+        )
 }

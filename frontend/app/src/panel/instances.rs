@@ -44,6 +44,7 @@ pub(super) use instance_row::{loader_kind, loader_label};
 #[cfg(feature = "dev-tools")]
 pub(super) mod launch;
 mod library;
+pub(super) use library::LibraryView;
 mod rename;
 mod upgrade;
 

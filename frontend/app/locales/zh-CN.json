@@ -414,6 +414,7 @@
   "instances.create.minecraft.type.pre-release": "预发布版",
   "instances.create.minecraft.type.release-candidate": "发布候选版",
   "instances.create.minecraft.type.other": "其他",
+  "instances.view-gallery": "画廊",
   "instances.view-grid": "网格",
   "instances.view-list": "详细列表",
   "launch.diagnostics.inspect": "检查版本",
