@@ -22,6 +22,11 @@ SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]
+path = "backend/owners/content/content_names/data/names.sqlite3"
+SPDX-FileCopyrightText = "mcmod.cn Contributors"
+SPDX-License-Identifier = "LicenseRef-MCMod-Data"
+
+[[annotations]]
 path = "flake.lock"
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
