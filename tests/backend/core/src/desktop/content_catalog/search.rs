@@ -80,7 +80,11 @@ async fn assert_create_search(
     )
     .await
     .unwrap();
-    let Lookup::Search(page) = result else {
+    let Lookup::Search {
+        page,
+        remote_incomplete: false,
+    } = result
+    else {
         panic!("expected project search")
     };
     assert_eq!(ids(&page), [create, minimap]);
@@ -110,7 +114,11 @@ async fn bilingual_matches_precede_remote_results_and_are_deduplicated_on_later_
     )
     .await
     .unwrap();
-    let Lookup::Search(first) = first else {
+    let Lookup::Search {
+        page: first,
+        remote_incomplete: false,
+    } = first
+    else {
         panic!("expected project search")
     };
     assert_eq!(ids(&first), ["Example", "Sample", "Tool", "Remote"]);
@@ -131,8 +139,38 @@ async fn bilingual_matches_precede_remote_results_and_are_deduplicated_on_later_
     )
     .await
     .unwrap();
-    let Lookup::Search(second) = second else {
+    let Lookup::Search {
+        page: second,
+        remote_incomplete: false,
+    } = second
+    else {
         panic!("expected project search")
     };
     assert_eq!(ids(&second), ["Other"]);
+}
+
+#[tokio::test]
+async fn local_search_results_expose_a_remote_search_failure() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/backend/owners/content/content_names/names.sqlite3");
+    let names = NameIndex::open(&fixture).unwrap();
+    let result = merge(
+        &names,
+        Provider::Modrinth,
+        "示例".into(),
+        None,
+        None,
+        |_, _| async { Err("unavailable") },
+        local_projects,
+    )
+    .await
+    .unwrap();
+    let Lookup::Search {
+        page,
+        remote_incomplete: true,
+    } = result
+    else {
+        panic!("expected partial results")
+    };
+    assert!(ids(&page).contains(&"Example"));
 }

@@ -167,11 +167,15 @@ impl Discover {
         match result {
             Output::Search {
                 page,
+                remote_incomplete,
                 images,
                 paged,
                 ..
             } => v_flex()
                 .gap_2()
+                .when(*remote_incomplete, |list| {
+                    list.child(muted(tr(cx, "discover.search-incomplete"), cx))
+                })
                 .when(page.items.is_empty(), |list| {
                     list.child(muted(tr(cx, "discover.no-projects"), cx))
                 })

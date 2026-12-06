@@ -192,7 +192,10 @@ enum Cursor {
 }
 
 pub enum Lookup {
-    Search(Page<ProjectSummary>),
+    Search {
+        page: Page<ProjectSummary>,
+        remote_incomplete: bool,
+    },
     Project(Box<ProjectDetails>),
     Versions(Page<VersionSummary>),
     Matches(Vec<VersionSummary>),

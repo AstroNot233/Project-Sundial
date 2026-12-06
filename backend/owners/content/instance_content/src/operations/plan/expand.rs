@@ -148,15 +148,16 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
         }
         let pinned = lookup_versions(self.modrinth, self.curseforge, &ids).await;
         let mut pending = Vec::new();
+        let mut enables = Vec::new();
         for need in level {
-            pending.extend(self.prepare(state, need, &pinned)?);
+            pending.extend(self.prepare(state, need, &pinned, &mut enables)?);
         }
         let choices = stream::iter(pending.into_iter().map(|(choice, selected)| async move {
             (self.select(choice, selected).await, selected)
         }))
         .buffered(MAX_CONCURRENT);
         futures::pin_mut!(choices);
-        let mut next = Vec::new();
+        let mut next = self.enable_dependencies(state, enables).await;
         while let Some((choice, selected)) = choices.next().await {
             next.extend(state.record(choice, selected));
         }
@@ -168,6 +169,7 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
         state: &mut Traversal<B>,
         need: Need,
         pins: &VersionLookup,
+        enables: &mut Vec<InstalledFile>,
     ) -> Result<Option<(Lookup, bool)>, PlanTooLarge> {
         let pin = need
             .version
@@ -188,12 +190,33 @@ impl<M: ModrinthCatalog, C: CurseForgeCatalog> Resolver<'_, M, C> {
         if !state.admit(&project, |other| self.matches(&project, other))? {
             return Ok(None);
         }
-        if let Some(file) = self.installed(&project) {
+        let installed = self.installed(&project);
+        if let Some(file) = installed.filter(|file| file.enabled) {
             state.plan.add_installed(file.clone());
+            return Ok(None);
+        }
+        if let Some(file) = installed {
+            enables.push(file.clone());
             return Ok(None);
         }
         let choice = self.pinned_or_project(state, project, need.version, pin);
         Ok(Some((choice, need.selected)))
+    }
+
+    async fn enable_dependencies<B>(
+        &self,
+        state: &mut Traversal<B>,
+        enables: Vec<InstalledFile>,
+    ) -> Vec<Need> {
+        let ids = enables
+            .iter()
+            .filter_map(|file| file.version.clone())
+            .collect();
+        let versions = lookup_versions(self.modrinth, self.curseforge, &ids).await;
+        enables
+            .into_iter()
+            .flat_map(|file| state.record_enable(file, &versions))
+            .collect()
     }
 
     fn record_suggestion<B>(

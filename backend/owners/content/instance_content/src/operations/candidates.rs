@@ -150,7 +150,7 @@ impl Published {
     }
 }
 
-type PublishedPage = (Vec<Published>, Option<VersionCursor>);
+pub(super) type PublishedPage = (Vec<Published>, Option<VersionCursor>);
 
 pub(super) async fn modrinth_versions(
     catalog: &impl ModrinthCatalog,

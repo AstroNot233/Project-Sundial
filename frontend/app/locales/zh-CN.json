@@ -81,6 +81,7 @@
   "discover.next-page": "下一页",
   "discover.no-description": "暂无项目描述",
   "discover.no-match": "没有匹配的文件",
+  "discover.search-incomplete": "暂时无法搜索在线目录，部分结果可能缺失。可再次搜索重试。",
   "discover.no-projects": "没有匹配的项目",
   "discover.no-versions": "暂无已发布的版本",
   "discover.project": "项目",

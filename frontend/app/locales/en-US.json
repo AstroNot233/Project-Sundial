@@ -81,6 +81,7 @@
   "discover.next-page": "Next page",
   "discover.no-description": "No project description",
   "discover.no-match": "No file matches this value",
+  "discover.search-incomplete": "The online catalog could not be searched. Some results may be missing. Search again to retry.",
   "discover.no-projects": "No matching projects",
   "discover.no-versions": "No published versions",
   "discover.project": "Project",

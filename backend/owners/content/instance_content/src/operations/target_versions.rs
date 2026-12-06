@@ -5,14 +5,11 @@ use axlauncher_domain::content::{Platform, ProjectRef};
 use std::collections::BTreeMap;
 
 use axlauncher_content_index::{Channel, Target};
-use axlauncher_spi::curseforge as cf;
 
 use crate::ports::{CurseForgeCatalog, ModrinthCatalog};
 
-use super::candidates::{curseforge_versions, merge_version, modrinth_versions};
+use super::candidates::{PublishedPage, curseforge_versions, merge_version, modrinth_versions};
 use super::{CandidateError, CandidateScope, PublishedVersion, VersionQuery};
-
-const FORGE_PLAN_PAGES: usize = 4;
 
 /// Exact-game mod versions that can be considered for an installation plan.
 pub async fn compatible_versions(
@@ -29,32 +26,33 @@ pub async fn compatible_versions(
     let target = target.for_installed(Channel::Alpha);
     match project.platform().ok_or(CandidateError::UnknownProject)? {
         Platform::Modrinth => {
-            let (items, _) = modrinth_versions(
-                modrinth.ok_or(CandidateError::UnknownProject)?,
-                project,
-                Some(&target),
+            let catalog = modrinth.ok_or(CandidateError::UnknownProject)?;
+            collect_versions(
+                |query| modrinth_versions(catalog, project, Some(&target), query),
                 query,
             )
-            .await?;
-            Ok(items
-                .into_iter()
-                .filter(|item| item.compatible)
-                .map(|item| item.version)
-                .collect())
+            .await
+            .map_err(Into::into)
         }
-        Platform::CurseForge => Ok(forge_plan_versions(curseforge, project, &target, query).await?),
+        Platform::CurseForge => collect_versions(
+            |query| curseforge_versions(curseforge, project, Some(&target), query),
+            query,
+        )
+        .await
+        .map_err(Into::into),
     }
 }
 
-async fn forge_plan_versions(
-    catalog: &impl CurseForgeCatalog,
-    project: &ProjectRef,
-    target: &Target,
+async fn collect_versions<E, F>(
+    fetch: impl Fn(VersionQuery) -> F,
     mut query: VersionQuery,
-) -> Result<Vec<PublishedVersion>, cf::CatalogError> {
+) -> Result<Vec<PublishedVersion>, E>
+where
+    F: Future<Output = Result<PublishedPage, E>>,
+{
     let mut unique = BTreeMap::new();
-    for _ in 0..FORGE_PLAN_PAGES {
-        let (items, next) = curseforge_versions(catalog, project, Some(target), query).await?;
+    loop {
+        let (items, next) = fetch(query).await?;
         for item in items.into_iter().filter(|item| item.compatible) {
             merge_version(&mut unique, item);
         }

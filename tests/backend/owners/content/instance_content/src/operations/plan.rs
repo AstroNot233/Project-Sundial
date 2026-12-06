@@ -28,7 +28,7 @@ impl ModrinthCatalog for Catalog {
     async fn project_versions(
         &self,
         project: &mr::ProjectKey,
-        _: &mr::VersionFilters,
+        filters: &mr::VersionFilters,
     ) -> Result<Vec<mr::Version>, mr::CatalogError> {
         if self.deleted.contains(project.as_str()) {
             return Err(mr::CatalogError::NotFound);
@@ -38,6 +38,8 @@ impl ModrinthCatalog for Catalog {
             .get(project.as_str())
             .into_iter()
             .flatten()
+            .skip(filters.offset.unwrap_or_default() as usize)
+            .take(filters.limit.map_or(usize::MAX, usize::from))
             .cloned()
             .map(|value| serde_json::from_value(value).unwrap())
             .collect())
@@ -232,6 +234,18 @@ async fn resolves_disabled_quilt_substitutes_and_replans_accepted_optionals() {
             vec![version("extra", "extraver", Vec::new())],
         ),
     ]);
+    catalog.versions.insert(
+        "qvIfYCYJ".into(),
+        vec![version(
+            "qvIfYCYJ",
+            "installed-quilt",
+            vec![edge(Some("leaf"), None, "required")],
+        )],
+    );
+    catalog.versions.insert(
+        "leaf".into(),
+        vec![version("leaf", "leaf-version", Vec::new())],
+    );
     let input = || {
         let mut request = request(&["root"]);
         request.target = Target::new(
@@ -241,7 +255,7 @@ async fn resolves_disabled_quilt_substitutes_and_replans_accepted_optionals() {
         );
         request.installed.0.push(InstalledFile {
             project: reference("qvIfYCYJ"),
-            version: None,
+            version: Some(VersionRef::new(Platform::Modrinth, "installed-quilt")),
             sha1: HASH.parse().unwrap(),
             path: ContentPath::new("mods/quilt.jar.disabled".into()).unwrap(),
             stamp: FileStamp {
@@ -253,13 +267,14 @@ async fn resolves_disabled_quilt_substitutes_and_replans_accepted_optionals() {
         request
     };
     let result = plan(Some(&catalog), &catalog, input()).await.unwrap();
-    assert_eq!(projects(&result), ["root"]);
+    assert_eq!(projects(&result), ["leaf", "root"]);
+    assert!(result.unresolved().is_empty());
     assert_eq!(result.enable()[0].project, reference("qvIfYCYJ"));
     assert_eq!(result.optional()[0].project, reference("extra"));
     let mut accepted = input();
     accepted.accepted_optionals.push(reference("extra"));
     let result = plan(Some(&catalog), &catalog, accepted).await.unwrap();
-    assert_eq!(projects(&result), ["extra", "root"]);
+    assert_eq!(projects(&result), ["extra", "leaf", "root"]);
     assert_eq!(result.optional()[0].project, reference("extra"));
 }
 
@@ -317,3 +332,32 @@ async fn reports_deleted_projects_and_widens_selected_projects_to_beta() {
 
 #[path = "plan/equivalences.rs"]
 mod equivalences;
+
+#[tokio::test]
+async fn dependency_planning_finds_a_release_after_a_page_of_prereleases() {
+    let mut catalog = Catalog::default();
+    catalog.versions.insert(
+        "root".into(),
+        vec![version(
+            "root",
+            "root-version",
+            vec![edge(Some("dep"), None, "required")],
+        )],
+    );
+    let mut versions: Vec<_> = (0..100)
+        .map(|index| {
+            let mut item = version("dep", &format!("beta-{index}"), Vec::new());
+            item["version_type"] = json!("beta");
+            item
+        })
+        .collect();
+    versions.push(version("dep", "stable", Vec::new()));
+    catalog.versions.insert("dep".into(), versions);
+
+    let result = plan(Some(&catalog), &catalog, request(&["root"]))
+        .await
+        .unwrap();
+    assert!(result.unresolved().is_empty());
+    assert_eq!(projects(&result), ["dep", "root"]);
+    assert_eq!(result.install()[0].record.reference.id(), "stable");
+}

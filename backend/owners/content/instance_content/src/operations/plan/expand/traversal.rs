@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::Channel;
+use axlauncher_content_index::{Channel, DependencyKind};
 use axlauncher_domain::content::{ProjectRef, VersionRef};
 
-use crate::operations::{PublishedVersion, VersionLookupError};
+use crate::operations::{PublishedVersion, VersionLookup, VersionLookupError};
 
 use super::super::{
-    PlanNote, PlanNoteKind, PlanTooLarge, PlannedInstall, Unresolved, UnresolvedReason,
+    InstalledFile, PlanNote, PlanNoteKind, PlanTooLarge, PlannedInstall, Unresolved,
+    UnresolvedReason,
 };
 use super::{MAX_PLAN_PROJECTS, Need, Traversal};
 
@@ -57,6 +58,46 @@ impl<B> Traversal<B> {
             reason,
         });
         Ok(())
+    }
+
+    pub(super) fn record_enable(
+        &mut self,
+        file: InstalledFile,
+        versions: &VersionLookup,
+    ) -> Vec<Need> {
+        let lookup = file
+            .version
+            .as_ref()
+            .and_then(|version| versions.get(version));
+        if let Some(Ok(version)) = lookup.filter(|result| {
+            result
+                .as_ref()
+                .is_ok_and(|version| version.belongs_to(&file.project))
+        }) {
+            let next = version
+                .record
+                .dependencies
+                .iter()
+                .filter(|edge| edge.kind == DependencyKind::Required)
+                .cloned()
+                .filter_map(Need::dependency)
+                .collect();
+            self.plan.add_installed(file);
+            return next;
+        }
+        let reason = match lookup {
+            Some(Err(VersionLookupError::Catalog(error))) => {
+                tracing::debug!(%error, "could not look up the version of a disabled dependency");
+                UnresolvedReason::Catalog
+            }
+            _ => UnresolvedReason::ProjectUnavailable,
+        };
+        self.plan.add_unresolved(Unresolved {
+            project: Some(file.project),
+            version: file.version,
+            reason,
+        });
+        Vec::new()
     }
 
     pub(super) fn record(

@@ -56,7 +56,8 @@ where
             local(ids).await
         }
     };
-    let (mut local, mut remote) = fetch_pages(local, remote(rewritten, cursor)).await?;
+    let (mut local, mut remote, remote_incomplete) =
+        fetch_pages(local, remote(rewritten, cursor)).await?;
     for project in &mut local {
         describe_project(names, platform, &mut project.summary);
         excluded.insert(project.summary.id.clone());
@@ -76,16 +77,19 @@ where
     if let Some(cursor) = remote.next.take() {
         remote.next = Some(cursor.with_local_ids(Some(Arc::new(excluded))));
     }
-    Ok(Lookup::Search(Page {
-        items,
-        next: remote.next,
-    }))
+    Ok(Lookup::Search {
+        page: Page {
+            items,
+            next: remote.next,
+        },
+        remote_incomplete,
+    })
 }
 
 async fn fetch_pages<LF, RF, E>(
     local: LF,
     remote: RF,
-) -> Result<(Vec<LocalProject>, Page<ProjectSummary>), String>
+) -> Result<(Vec<LocalProject>, Page<ProjectSummary>, bool), String>
 where
     LF: Future<Output = Result<Vec<LocalProject>, E>>,
     RF: Future<Output = Result<Page<ProjectSummary>, E>>,
@@ -97,7 +101,7 @@ where
         Vec::new()
     });
     match remote {
-        Ok(page) => Ok((local, page)),
+        Ok(page) => Ok((local, page, false)),
         Err(error) if local.is_empty() => Err(error.to_string()),
         Err(error) => {
             tracing::debug!(%error, "could not search the remote catalog");
@@ -107,6 +111,7 @@ where
                     items: Vec::new(),
                     next: None,
                 },
+                true,
             ))
         }
     }
@@ -132,7 +137,7 @@ pub(super) fn describe(names: &NameIndex, provider: Provider, result: &mut Looku
     let platform = platform(provider);
     match result {
         Lookup::Project(details) => describe_project(names, platform, &mut details.project),
-        Lookup::Search(_) | Lookup::Versions(_) | Lookup::Matches(_) => {}
+        Lookup::Search { .. } | Lookup::Versions(_) | Lookup::Matches(_) => {}
     }
 }
 

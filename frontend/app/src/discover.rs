@@ -71,6 +71,7 @@ enum Output {
         kind: Option<ProjectKind>,
         sort: Option<SearchSort>,
         page: Page<ProjectSummary>,
+        remote_incomplete: bool,
         images: ContentImages,
         paged: bool,
     },
@@ -317,13 +318,17 @@ impl Discover {
                     cursor,
                     ..
                 },
-                Lookup::Search(page),
+                Lookup::Search {
+                    page,
+                    remote_incomplete,
+                },
             ) => {
                 self.output = Some(Output::Search {
                     term,
                     kind,
                     sort,
                     page,
+                    remote_incomplete,
                     images: self.renderer.images(cx),
                     paged: cursor.is_some(),
                 });

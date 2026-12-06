@@ -16,9 +16,11 @@ impl RootView {
         let window = self.content_index.read(cx).window;
         let panel = self.content_index.clone();
         let (data, choices, debug) = self.content_surface();
-        let _ = cx.update_window(window, |_, window, cx| {
+        if let Err(error) = cx.update_window(window, |_, window, cx| {
             update_inventory(&panel, data, choices, debug, window, cx);
-        });
+        }) {
+            tracing::debug!(%error, "Could not refresh the content inventory window");
+        }
     }
 
     pub(in crate::panel) fn sync_content_index(

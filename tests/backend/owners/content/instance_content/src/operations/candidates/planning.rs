@@ -17,7 +17,7 @@ async fn modrinth_queries_once_without_a_channel_filter_for_planning() {
             .iter()
             .map(|version| version.record.reference.id())
             .collect::<Vec<_>>(),
-        ["old", "new", "beta"]
+        ["beta", "new", "old"]
     );
     let requests = catalog.modrinth.into_inner().unwrap();
     assert_eq!(requests.len(), 1);
