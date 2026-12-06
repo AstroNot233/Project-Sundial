@@ -180,7 +180,7 @@ fn invalid_paths_and_wrong_major_preferences_leave_the_catalog_untouched() {
             ..
         }
     ));
-    let saved = javas::load(data.path(DataPath::Root)).unwrap();
+    let saved = javas::load(data.layers().device_user()).unwrap();
     assert_eq!(saved.paths().count(), 0);
     assert_eq!(saved.preferred().count(), 0);
 }
@@ -409,7 +409,7 @@ fn an_unavailable_worker_never_falls_back_to_scanning_on_startup() {
     ));
     assert!(
         !axlauncher_storage::Document::JavaCatalog
-            .path(data.path(DataPath::Root))
+            .path(data.layers().device_user())
             .exists()
     );
 }
@@ -420,7 +420,7 @@ fn a_failed_or_cancelled_scan_never_changes_the_catalog() {
     let data = DataDir::isolated(root.path()).unwrap();
     let path = add(&data, &test_runtime(&root.path().join("saved"), 21)).unwrap();
     set_profile_preference(&data, &lifecycle().events(), "profile", Some(path.path())).unwrap();
-    let document = axlauncher_storage::Document::JavaCatalog.path(data.path(DataPath::Root));
+    let document = axlauncher_storage::Document::JavaCatalog.path(data.layers().device_user());
     let before = std::fs::read(&document).unwrap();
 
     for error in ["The worker exited.", "Java discovery cancelled."] {

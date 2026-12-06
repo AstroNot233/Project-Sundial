@@ -93,6 +93,13 @@ fn startup_prioritizes_portable_then_marker_then_registration_then_override() {
         current.join(".axolotl/profiles")
     );
     assert_eq!(portable.game().root(), current.join(".axolotl/share"));
+    let archive = Document::Archive.path(&current);
+    fs::create_dir_all(archive.parent().unwrap()).unwrap();
+    fs::write(&archive, br#"{"schema_version":1}"#).unwrap();
+    assert_eq!(
+        run(|| panic!("A published archive remains portable")).path(DataPath::Root),
+        current
+    );
     assert!(select_installed_data_dir(&current).is_err());
     assert!(!current.join(".axolotl/device-users").exists());
 }
@@ -170,6 +177,35 @@ fn unreadable_portable_contents_do_not_block_registration_or_override() {
 }
 
 #[test]
+fn managed_residue_keeps_a_portable_archive_reopenable() {
+    let temp = tempfile::tempdir().unwrap();
+    let current = temp.path().join("current");
+    let private = current.join(".axolotl");
+    fs::create_dir_all(private.join("profiles")).unwrap();
+    fs::create_dir(private.join("share")).unwrap();
+    for name in [
+        ".removed-aaaaaaaaaaaaaaaaaaaaaaaaaa-00000000-0000-0000-0000-000000000000",
+        "settings.json.invalid",
+        "settings.json.invalid.0",
+    ] {
+        fs::write(private.join(name), "{}").unwrap();
+    }
+    let global = temp.path().join("system");
+
+    let resolved = select(
+        Ok((current.clone(), PortableStatus::Ready)),
+        None,
+        || Ok(global),
+        || Ok(false),
+        || false,
+        |_| false,
+    )
+    .unwrap();
+
+    assert_eq!(resolved.layers().archive(), current);
+}
+
+#[test]
 fn an_unreadable_install_marker_does_not_block_the_cascade() {
     let temp = tempfile::tempdir().unwrap();
     let current = temp.path().join("current");
@@ -222,6 +258,48 @@ fn an_unmarked_custom_installation_does_not_initialize_an_unrelated_directory() 
     assert_eq!(data.run_mode(), RunMode::Installed);
     assert_eq!(data.path(DataPath::Root), root);
     assert!(!current.join(AXOLOTL_DIRECTORY).exists());
+}
+
+#[test]
+fn a_prepared_portable_archive_reopens_after_writing_its_managed_documents() {
+    let temp = tempfile::tempdir().unwrap();
+    let current = temp.path().join("current");
+    let private = current.join(AXOLOTL_DIRECTORY);
+    fs::create_dir_all(private.join("profiles")).unwrap();
+    fs::create_dir_all(private.join("share")).unwrap();
+    let archive = Document::Archive.path(&current);
+    fs::write(&archive, br#"{"schema_version":1}"#).unwrap();
+    {
+        let _lock = Document::Archive.lock(&current).unwrap();
+        assert!(matches!(
+            portable_status(&current).unwrap(),
+            PortableStatus::Ready
+        ));
+    }
+    let global = temp.path().join("global");
+    fs::create_dir(&global).unwrap();
+    let first = select(
+        Ok((current.clone(), PortableStatus::Ready)),
+        None,
+        || Ok(global.clone()),
+        || Ok(false),
+        || false,
+        |_| false,
+    )
+    .unwrap();
+    let second = select(
+        Ok((current.clone(), portable_status(&current).unwrap())),
+        None,
+        || Ok(global),
+        || Ok(false),
+        || false,
+        |_| false,
+    )
+    .unwrap();
+
+    assert_eq!(first.run_mode(), RunMode::Portable);
+    assert_eq!(first.layers().archive(), current);
+    assert_eq!(second.layers().archive(), current);
 }
 
 #[cfg(target_os = "linux")]

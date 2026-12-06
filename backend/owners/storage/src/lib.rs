@@ -19,6 +19,7 @@ pub mod directory_id;
 pub mod install_marker;
 pub use install_marker::InstallMarker;
 mod paths;
+pub use install_marker::launcher_executable;
 pub use paths::{DataDir, DataPath, Layers, RunMode, ScratchSpace, WorkerLibrary};
 mod startup_paths;
 pub use startup_paths::{select_installed_data_dir, startup_data_dir};

@@ -8,12 +8,13 @@
 //! format belongs to a separate tool (see AGENTS.md), and a newer build's data
 //! must not be damaged by an older one.
 
+pub mod archives;
 mod document;
 pub mod javas;
-pub mod jobs;
 #[path = "settings/minecraft_root.rs"]
 mod minecraft_root;
 pub mod profile;
+pub mod rollout;
 mod settings;
 mod settings_data;
 #[cfg(test)]

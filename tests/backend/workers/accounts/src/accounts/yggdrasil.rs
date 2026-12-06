@@ -12,7 +12,7 @@ use super::*;
 use crate::accounts::{AccountError, AccountService, LaunchIdentity, yggdrasil};
 use crate::test_support::TempRoot;
 use axlauncher_spi::credentials::CredentialStore;
-use axlauncher_storage::{DataDir, DataPath, Document};
+use axlauncher_storage::{DataDir, Document};
 use axlauncher_worker::accounts::Persistence;
 
 const ROOT: &str = "https://accounts.example.test/api/yggdrasil";
@@ -171,12 +171,6 @@ async fn verified(provider: &Provider) -> yggdrasil::VerifiedAccount {
 async fn binds_a_profile_persists_only_tokens_and_refreshes_after_restart() {
     let temp = TempRoot::new();
     let data = DataDir::isolated(temp.path()).unwrap();
-    let path = Document::Accounts.path(data.path(DataPath::Root));
-    std::fs::write(
-        &path,
-        br#"{"schema_version":1,"accounts":[],"selected":null}"#,
-    )
-    .unwrap();
     let keyring = CredentialMemory::default();
     let service = AccountService::new(data.clone(), &keyring).unwrap();
     let launcher = service.snapshot().await.unwrap().launcher();
@@ -190,6 +184,7 @@ async fn binds_a_profile_persists_only_tokens_and_refreshes_after_restart() {
     let account = snapshot.selected().unwrap();
     assert_eq!(account.server().unwrap().url(), ROOT);
     assert_eq!(account.id().uuid().simple().to_string(), PROFILE);
+    let path = Document::Identity.path(&data.layers().archive().join(account.id().directory_id()));
     let document = std::fs::read_to_string(path).unwrap();
     assert!(!document.contains(ACCESS) && !document.contains(&sign_in.password));
     let reopened = AccountService::new(data, &keyring).unwrap();

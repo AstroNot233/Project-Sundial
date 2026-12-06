@@ -195,7 +195,7 @@ impl ContentInstance {
 }
 
 fn registered(data: &DataDir, id: uuid::Uuid, root: &Path) -> bool {
-    axlauncher_state::load_settings(data.path(DataPath::Root)).is_ok_and(|saved| {
+    axlauncher_state::load_settings(data.layers().archive()).is_ok_and(|saved| {
         saved
             .data
             .minecraft_roots()

@@ -111,7 +111,7 @@ impl<S: CredentialStore> AccountService<S> {
             root.summaries(),
             launcher.id(),
             accounts,
-            launcher.selection(),
+            root.active_selection(),
         ))
     }
 
@@ -146,12 +146,11 @@ impl<S: CredentialStore> AccountService<S> {
         launcher: LauncherId,
     ) -> Result<Option<SelectionChange>, AccountError> {
         self.file.update(|root| {
-            Ok(root
-                .select_launcher(launcher)?
-                .then(|| SelectionChange::Launcher {
-                    launcher,
-                    minecraft: root.active().selection(),
-                }))
+            let changed = root.select_launcher(launcher)?;
+            Ok(changed.then(|| SelectionChange::Launcher {
+                launcher,
+                minecraft: root.active_selection(),
+            }))
         })
     }
 
@@ -163,7 +162,7 @@ impl<S: CredentialStore> AccountService<S> {
     ) -> Result<AccountKey, AccountError> {
         let account = McAccount::offline(name, uuid)?;
         self.file
-            .update(|root| root.launcher_mut(launcher)?.add_offline(account))
+            .update(|root| root.add_offline(launcher, account))
             .map(|id| AccountKey::new(launcher, id))
     }
 
@@ -172,8 +171,7 @@ impl<S: CredentialStore> AccountService<S> {
         launcher: LauncherId,
         id: Option<AccountId>,
     ) -> Result<bool, AccountError> {
-        self.file
-            .update(|root| root.launcher_mut(launcher)?.select(id))
+        self.file.update(|root| root.select(launcher, id))
     }
 
     /// Removes an account and reports credential cleanup and any deselection.
@@ -386,7 +384,7 @@ impl<S: CredentialStore> AccountService<S> {
         let key = cached.credential.ok_or(YggdrasilError::SignInAgain)?;
         let secret = self
             .store
-            .read(&self.file.credential_key(key))
+            .read(&self.file.credential_key(key)?)
             .map_err(|_| AccountError::CredentialStore)?;
         secret
             .and_then(|value| serde_json::from_str(&value).ok())
@@ -433,7 +431,7 @@ impl<S: CredentialStore> AccountService<S> {
         let token = match cached.credential {
             Some(key) => self
                 .store
-                .read(&self.file.credential_key(key))
+                .read(&self.file.credential_key(key)?)
                 .map_err(|_| AccountError::CredentialStore)?,
             None => None,
         };

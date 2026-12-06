@@ -15,7 +15,8 @@ pub type DataDirectory = DataDir;
 
 /// Selects the launcher data directory and run mode.
 pub fn resolve_data_directory() -> io::Result<DataDirectory> {
-    axlauncher_storage::startup_data_dir()
+    let data = axlauncher_storage::startup_data_dir()?;
+    bootstrap::prepare_data_directory(data)
 }
 
 /// Starts main-process file logging under the resolved data snapshot.

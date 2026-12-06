@@ -7,7 +7,7 @@ use axlauncher_network::auth::AuthHttp;
 use axlauncher_network_spi::ServiceHost;
 use axlauncher_network_spi::auth::AuthNetwork;
 use axlauncher_spi::credentials::CredentialStore;
-use axlauncher_storage::{DataDir, DataPath, SystemCredentials};
+use axlauncher_storage::{DataDir, SystemCredentials};
 use axlauncher_worker::accounts::{
     AccountCommit, AccountKey, Action, Change, Command, CommittedChange, Identity, Reply,
     SelectionChange,
@@ -45,7 +45,7 @@ fn run() -> i32 {
 type WorkerSlot = RefCell<Option<(PathBuf, Rc<Accounts<SystemCredentials>>)>>;
 
 fn for_root(slot: &WorkerSlot, data: DataDir) -> Result<Rc<Accounts<SystemCredentials>>, String> {
-    let root = data.path(DataPath::Root).to_path_buf();
+    let root = data.layers().archive().to_path_buf();
     let mut slot = slot.borrow_mut();
     if let Some((existing, worker)) = &*slot {
         if *existing != root {

@@ -166,8 +166,8 @@ fn mismatched_worker_image_is_refused_and_removed() {
     assert!(error.contains("restart the launcher"));
     assert!(!fixture.has_extracted_libraries());
     assert!(
-        !Document::Accounts
-            .path(fixture.data.path(DataPath::Root))
+        !Document::Launchers
+            .path(fixture.data.layers().device_user())
             .exists()
     );
 }
@@ -178,7 +178,7 @@ fn cancelling_browser_sign_in_releases_the_callback_and_account_worker() {
     let fixture = Fixture::new();
     let worker = fixture.accounts();
     let launcher = account_snapshot(&fixture, &worker).launcher();
-    let document = Document::Accounts.path(fixture.data.path(DataPath::Root));
+    let document = Document::Launchers.path(fixture.data.layers().device_user());
     let before = fs::read(&document).unwrap();
     let action = || Action::Microsoft {
         launcher,
