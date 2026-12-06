@@ -130,9 +130,15 @@ const IDENTITIES: readonly CompiledIdentity[] = IDENTITY_DATA.map((entry) => ({
   namePatterns: (entry.names ?? []).map((pattern) => new RegExp(pattern, "iu")),
 }));
 
-interface ParsedIdentity { readonly name?: string; readonly email?: string }
+interface ParsedIdentity {
+  readonly name?: string;
+  readonly email?: string;
+}
 
-interface IdentityMatch { readonly kind: "agent" | "bot"; readonly label: string }
+interface IdentityMatch {
+  readonly kind: "agent" | "bot";
+  readonly label: string;
+}
 
 interface Trailer {
   readonly key: string;
@@ -145,7 +151,11 @@ interface Offender {
   readonly match: IdentityMatch;
 }
 
-type CommitRecord = Readonly<{ sha: string; subject: string; message: string }>;
+interface CommitRecord {
+  readonly sha: string;
+  readonly subject: string;
+  readonly message: string;
+}
 
 function unquote(value: string): string {
   const trimmed = value.trim();
@@ -357,31 +367,22 @@ function checkMessageFile(messagePath: string): number {
 
 function unsignedCommit(record: string): string | undefined {
   const [sha = "", ...parents] = record.split(" ");
-  if (isRoutineMerge(sha, parents)) return undefined;
-  const [shortSha, subject, message] = git([
-    "show", "-s", "--no-show-signature", "--format=%h%x00%s%x00%B",
-    sha, "--",
-  ]).split("\0", COMMIT_FIELDS);
+  if (parents.length === TWO_PARENTS && isRoutineMerge(sha, parents)) return undefined;
+  const [shortSha, subject, message] = git(["show", "-s", "--no-show-signature",
+    "--format=%h%x00%s%x00%B", sha, "--"]).split("\0", COMMIT_FIELDS);
   const trailers = git(["interpret-trailers", "--parse", "--no-divider"], message ?? "");
   return SIGN_OFF.test(trailers) ? undefined : `${shortSha ?? sha} ${subject ?? ""}`;
 }
 
-/// A merge is routine only when `git merge-tree` reproduces its tree without
-/// conflicts. A conflict resolved by hand, including one resolved to a parent's
-/// own version, is not routine and needs the trailer.
+/// Routine only when `git merge-tree` reproduces the tree without conflicts; a
+/// hand-resolved conflict, including one kept to a parent's version, needs the trailer.
 function isRoutineMerge(sha: string, parents: readonly string[]): boolean {
-  if (parents.length !== TWO_PARENTS) return false;
-  const result = spawnSync("git", ["merge-tree", "--write-tree", "--no-messages", ...parents], {
-    encoding: "utf8",
-    maxBuffer: MAX_OUTPUT,
-  });
-  return result.status === 0 &&
-    result.stdout.split("\n")[0]?.trim() === git(["rev-parse", `${sha}^{tree}`]).trim();
+  const result = spawnSync("git", ["merge-tree", "--write-tree", "--no-messages", ...parents], { encoding: "utf8" });
+  return result.status === 0 && result.stdout === git(["rev-parse", `${sha}^{tree}`]);
 }
 
 function checkCommitRange(base: string, head: string): number {
-  const commits = git(["rev-list", "--parents", "--reverse", `${base}..${head}`, "--"])
-    .trim().split("\n").filter(Boolean);
+  const commits = git(["rev-list", "--parents", "--reverse", `${base}..${head}`, "--"]).trim().split("\n").filter(Boolean);
   const unsigned = commits.map(unsignedCommit)
     .filter((commit) => commit !== undefined);
 
