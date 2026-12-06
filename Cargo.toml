@@ -166,7 +166,7 @@ sysinfo = { version = "0.40.4", default-features = false }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde-well-known"] }
 windows-registry = "0.101.0"
-windows-sys = "0.101.0"
+windows-sys = "0.61.2"
 
 # Deliberately absent, with the reason, so a later reader does not add them by
 # reflex: the reference launcher's Tauri stack (tauri, its plugins, wry), its
