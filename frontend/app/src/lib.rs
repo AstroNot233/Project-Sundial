@@ -98,7 +98,7 @@ pub fn run(
     let window_flush = Rc::clone(&flush_logs);
 
     kit::application()
-        .with_assets(kit::assets::Assets)
+        .with_assets(axlauncher_ui::LauncherAssets)
         .run(move |cx| {
             let stopping = Rc::clone(&running);
             let quit_flush = Rc::clone(&flush_logs);

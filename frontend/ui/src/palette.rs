@@ -64,6 +64,13 @@ impl Palette {
         }
     }
 
+    pub(super) fn list_colors(self) -> &'static tokens::list::ListColors {
+        match self {
+            Self::Dark => &tokens::list::DARK,
+            Self::Light => &tokens::list::LIGHT,
+        }
+    }
+
     fn configure(self, base: &ThemeConfig) -> ThemeConfig {
         let mut config = base.clone();
         config.name = match self {

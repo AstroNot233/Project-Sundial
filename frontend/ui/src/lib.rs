@@ -12,22 +12,26 @@
 //!
 //! Swapping the component system later means rewriting this crate alone.
 
+mod asset_source;
 mod button;
 mod controls;
 mod feedback;
 mod indicators;
+mod list;
 mod menu;
 mod overlays;
 mod palette;
 mod select;
 mod toggle;
 mod tokens;
+mod toolbar;
 mod tooltip;
 
 // Enable the styled components' support for Base's observed elements in tests.
 #[cfg(feature = "test-support")]
 use gpui_component as _;
 
+pub use asset_source::{DesignIcon, LauncherAssets};
 pub use button::Button;
 pub use controls::{
     active_select, add_button, compact_secondary_button, compact_select, filled_icon_button,
@@ -37,6 +41,13 @@ pub use controls::{
 };
 pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast};
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_rail, navigation_tile, tag};
+pub use list::{
+    ListColumn, ListRowKind, ListSort, list_actions, list_art, list_badge, list_cell,
+    list_description, list_game_version, list_group_header, list_group_toggle, list_header,
+    list_header_cell, list_icon_button, list_loader, list_meta, list_meta_line, list_primary,
+    list_row, list_section_label, list_stat, list_stat_line, list_title, list_update_icon,
+    list_version,
+};
 pub use menu::{
     QuietFilterItem, QuietFilterMenu, QuietMenu, QuietMenuItem, quiet_dropdown,
     quiet_filter_dropdown,
@@ -46,7 +57,8 @@ pub use overlays::{
 };
 pub use palette::Palette;
 pub use select::{Select, SelectEvent, SelectState};
-pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox};
+pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox, quiet_row_checkbox};
+pub use toolbar::{detail_toolbar_surface, toolbar_divider, toolbar_surface};
 
 #[cfg(feature = "test-support")]
 pub use gpui_kit::base::test_support::snapshots as accessibility_snapshots;

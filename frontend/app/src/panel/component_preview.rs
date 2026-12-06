@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod interaction;
+mod lists;
 mod menus;
 mod selection;
 
@@ -45,6 +46,7 @@ pub(super) struct ComponentPreview {
     selected_instance: usize,
     sort_field: usize,
     descending_sort: bool,
+    lists: lists::ListPreview,
 }
 
 impl ComponentPreview {
@@ -78,6 +80,7 @@ impl ComponentPreview {
             selected_instance: 0,
             sort_field: 0,
             descending_sort: true,
+            lists: lists::ListPreview::default(),
         }
     }
 }
@@ -114,6 +117,7 @@ impl Render for ComponentPreview {
                         .child(self.render_tabs(cx)),
                 ),
             )
+            .child(self.render_lists(window, cx))
             .child(self.render_interactions(cx))
     }
 }

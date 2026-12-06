@@ -28,6 +28,7 @@ pub struct QuietSwitch {
     label: SharedString,
     checked: bool,
     disabled: bool,
+    label_visible: bool,
     on_change: Option<ChangeHandler>,
 }
 
@@ -39,8 +40,15 @@ impl QuietSwitch {
             label: label.into(),
             checked,
             disabled: false,
+            label_visible: true,
             on_change: None,
         }
+    }
+
+    /// Keeps the label for assistive technology only, for switches inside dense rows.
+    pub fn hide_label(mut self) -> Self {
+        self.label_visible = false;
+        self
     }
 
     /// Registers a callback for a requested change to the owner's value.
@@ -64,6 +72,9 @@ impl RenderOnce for QuietSwitch {
             .read(cx)
             .clone();
         let track = self.track(!self.disabled && focus.is_focused(window), window, cx);
+        let caption = self
+            .label_visible
+            .then(|| caption(self.label.clone(), self.disabled, cx));
         Switch::new(self.id)
             .checked(self.checked)
             .disabled(self.disabled)
@@ -78,9 +89,7 @@ impl RenderOnce for QuietSwitch {
             .self_start()
             .gap_2()
             .child(track)
-            .child(Label::new(self.label).when(self.disabled, |label| {
-                label.text_color(cx.theme().muted_foreground)
-            }))
+            .children(caption)
     }
 }
 
@@ -138,6 +147,12 @@ impl QuietSwitch {
     }
 }
 
+fn caption(label: SharedString, disabled: bool, cx: &App) -> Label {
+    Label::new(label).when(disabled, |label| {
+        label.text_color(cx.theme().muted_foreground)
+    })
+}
+
 fn disabled_color(color: Hsla, disabled: bool) -> Hsla {
     if disabled { color.opacity(0.5) } else { color }
 }
@@ -151,8 +166,33 @@ pub fn quiet_checkbox(
     window: &mut Window,
     cx: &mut App,
 ) -> Checkbox {
-    let id = id.into();
     let label = label.into();
+    let caption = Label::new(label.clone()).when(disabled, |caption| {
+        caption.text_color(cx.theme().muted_foreground)
+    });
+    checkbox_control(id.into(), label, state, disabled, window, cx).child(caption)
+}
+
+/// Builds a Quiet checkbox whose label is announced but not drawn, for list rows.
+pub fn quiet_row_checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    state: CheckboxState,
+    disabled: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Checkbox {
+    checkbox_control(id.into(), label.into(), state, disabled, window, cx)
+}
+
+fn checkbox_control(
+    id: ElementId,
+    label: SharedString,
+    state: CheckboxState,
+    disabled: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Checkbox {
     let focus = window
         .use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
         .read(cx)
@@ -193,7 +233,7 @@ pub fn quiet_checkbox(
             indicator.child(div().w_2().h_0p5().rounded_full().bg(mark))
         });
     Checkbox::new(id)
-        .accessibility_label(label.clone())
+        .accessibility_label(label)
         .state(state)
         .disabled(disabled)
         .track_focus(&focus)
@@ -202,5 +242,4 @@ pub fn quiet_checkbox(
         .items_center()
         .gap_2()
         .child(indicator)
-        .child(Label::new(label).when(disabled, |label| label.text_color(theme.muted_foreground)))
 }
