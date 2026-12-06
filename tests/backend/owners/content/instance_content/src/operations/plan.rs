@@ -238,7 +238,7 @@ async fn resolves_disabled_quilt_substitutes_and_replans_accepted_optionals() {
         "qvIfYCYJ".into(),
         vec![version(
             "qvIfYCYJ",
-            "installed-quilt",
+            "quilt123",
             vec![edge(Some("leaf"), None, "required")],
         )],
     );
@@ -255,7 +255,7 @@ async fn resolves_disabled_quilt_substitutes_and_replans_accepted_optionals() {
         );
         request.installed.0.push(InstalledFile {
             project: reference("qvIfYCYJ"),
-            version: Some(VersionRef::new(Platform::Modrinth, "installed-quilt")),
+            version: Some(VersionRef::new(Platform::Modrinth, "quilt123")),
             sha1: HASH.parse().unwrap(),
             path: ContentPath::new("mods/quilt.jar.disabled".into()).unwrap(),
             stamp: FileStamp {
