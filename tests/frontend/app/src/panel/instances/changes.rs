@@ -39,6 +39,7 @@ fn desktop_window(
         events: events.clone(),
         settings,
         modpacks: axlauncher_core::desktop::bootstrap::modpack_client(&events),
+        content: axlauncher_core::desktop::bootstrap::content_client(&events),
     };
     cx.update(|cx| {
         Palette::Dark.install(cx);

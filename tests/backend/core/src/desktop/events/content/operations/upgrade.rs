@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef};
 use std::{
     cell::Cell,
     fs,
@@ -8,8 +9,7 @@ use std::{
 };
 
 use axlauncher_content_index::{
-    CacheRow, Channel, ContentPath, FileStamp, Lookup, Platform, ProjectRef, Sha1, VersionRecord,
-    unix_nanos,
+    CacheRow, Channel, ContentPath, FileStamp, Lookup, Sha1, VersionRecord, unix_nanos,
 };
 use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest, PackOrigins};
 use axlauncher_instance_content::operations::DownloadSource;
@@ -81,6 +81,7 @@ fn published(id: &str, name: &str, direct: bool) -> PublishedVersion {
         size: 3,
         sha1: Some(NEW_SHA1.into()),
         digest: None,
+        fingerprint: None,
     });
     PublishedVersion {
         record: record(id, name),
@@ -157,7 +158,7 @@ fn upgrades_download_concurrently_and_replace_in_selection_order() {
     let data = DataDir::isolated(root.path()).unwrap();
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
-    let content = DesktopContent::new(data.clone(), &lifecycle.events());
+    let content = crate::desktop::bootstrap::content_client(&lifecycle.events()).bind(data.clone());
     let [good, bad, manual] = [
         published("good", "same.jar", true),
         published("bad", "fail.jar", true),
@@ -188,7 +189,11 @@ fn upgrades_download_concurrently_and_replace_in_selection_order() {
     assert_eq!(downloads.peak.get(), 5);
     assert_eq!(downloads.started.get(), 5);
     let _operation = content.tasks.admit_operation(instance.directory()).unwrap();
-    let (result, terminal) = content.commit_upgrade(&instance, staged);
+    let writer = ContentWriter {
+        data,
+        tasks: content.tasks,
+    };
+    let (result, terminal) = writer.commit_upgrade(&instance, staged);
     assert_eq!(
         terminal,
         OperationOutcome::Completed {

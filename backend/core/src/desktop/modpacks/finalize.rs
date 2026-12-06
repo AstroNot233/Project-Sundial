@@ -28,13 +28,17 @@ impl Finalizer<ModpackCommand> for ModpackFinalizer {
     type Slots = Reservation;
     type Committed = ModpackInstallResult;
 
-    fn reserve(&self, _: &EventEnvelope<ModpackCommand>) -> Result<Reservation, SchedulerError> {
-        self.events
+    fn reserve(
+        &self,
+        _: &EventEnvelope<ModpackCommand>,
+    ) -> Result<Reservation, ModpackInstallError> {
+        Ok(self
+            .events
             .try_reserve(EventScope::System)
             .map_err(|error| match error {
                 ReserveError::Closed => SchedulerError::Closed,
                 ReserveError::TimedOut => SchedulerError::Busy,
-            })
+            })?)
     }
 
     fn progress(&self, command: &EventMetadata, sample: ModpackProgressEvent) {

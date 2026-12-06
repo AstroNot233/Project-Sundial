@@ -3,11 +3,12 @@
 
 //! Domain types shared by every system.
 
+pub mod content;
 pub mod maven;
 pub mod memory;
 
 /// The kind of local Minecraft resource represented by an inventory entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ResourceKind {
     Mod,
     ResourcePack,

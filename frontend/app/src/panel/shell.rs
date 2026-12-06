@@ -3,6 +3,9 @@
 
 //! The navigation sidebar and scrollable page layout.
 
+use axlauncher_core::desktop::{
+    content::ContentClient, events::DesktopEvents, instance_model::InstanceId,
+};
 #[cfg(feature = "dev-tools")]
 use axlauncher_ui::GroupBox;
 use axlauncher_ui::prelude::*;
@@ -16,6 +19,8 @@ use crate::i18n::tr;
 
 use super::RootView;
 
+mod instance_content;
+
 /// Corner where the page surface meets the title bar and navigation rail.
 const PAGE_RADIUS: axlauncher_ui::Pixels = axlauncher_ui::px(10.);
 
@@ -23,7 +28,7 @@ const PAGE_RADIUS: axlauncher_ui::Pixels = axlauncher_ui::px(10.);
 pub(super) enum Page {
     Home,
     Instances,
-    Content,
+    InstanceContent(InstanceId),
     Discover,
     Downloads,
     Settings,
@@ -38,7 +43,7 @@ impl Page {
         match self {
             Self::Home => tr(cx, "navigation.home"),
             Self::Instances => tr(cx, "navigation.instances"),
-            Self::Content => tr(cx, "navigation.instance-content"),
+            Self::InstanceContent(_) => tr(cx, "navigation.instance-content"),
             Self::Discover => tr(cx, "navigation.discover"),
             Self::Downloads => tr(cx, "navigation.downloads"),
             Self::Settings => tr(cx, "navigation.settings"),
@@ -49,11 +54,26 @@ impl Page {
         }
     }
 
+    fn navigation_id(self) -> &'static str {
+        match self {
+            Self::Home => "navigate-home",
+            Self::Instances => "navigate-instances",
+            Self::InstanceContent(_) => "navigate-instance-content",
+            Self::Discover => "navigate-discover",
+            Self::Downloads => "navigate-downloads",
+            Self::Settings => "navigate-settings",
+            #[cfg(feature = "dev-tools")]
+            Self::Debug => "navigate-debug",
+            #[cfg(feature = "dev-tools")]
+            Self::ComponentPreview => "navigate-component-preview",
+        }
+    }
+
     fn icon(self) -> Icon {
         match self {
             Self::Home => DesignIcon::House.into(),
             Self::Instances => DesignIcon::LibraryBig.into(),
-            Self::Content => DesignIcon::Package.into(),
+            Self::InstanceContent(_) => DesignIcon::Package.into(),
             Self::Discover => DesignIcon::Compass.into(),
             Self::Downloads => DesignIcon::Download.into(),
             Self::Settings => IconName::Settings.into(),
@@ -83,11 +103,13 @@ impl RootView {
     }
 
     pub(super) fn new_content_index(
-        events: axlauncher_core::desktop::events::DesktopEvents,
+        events: DesktopEvents,
+        client: ContentClient,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<super::instances::ContentIndexDebug> {
-        let panel = cx.new(|cx| super::instances::ContentIndexDebug::new(events, window, cx));
+        let panel =
+            cx.new(|cx| super::instances::ContentIndexDebug::new(events, client, window, cx));
         cx.subscribe_in(&panel, window, Self::open_content_project)
             .detach();
         cx.subscribe(
@@ -103,30 +125,28 @@ impl RootView {
 
     fn render_sidebar(&self, cx: &Context<'_, Self>) -> AnyElement {
         let primary = [
-            Page::Home,
-            Page::Discover,
-            Page::Instances,
-            Page::Content,
-            Page::Downloads,
+            self.navigation_button(Page::Home, cx),
+            self.navigation_button(Page::Discover, cx),
+            self.navigation_button(Page::Instances, cx),
+            self.content_navigation_button(cx),
+            self.navigation_button(Page::Downloads, cx),
         ]
         .into_iter()
+        .map(IntoElement::into_any_element);
+        let footer = [
+            Page::Settings,
+            #[cfg(feature = "dev-tools")]
+            Page::Debug,
+            #[cfg(feature = "dev-tools")]
+            Page::ComponentPreview,
+        ]
         .map(|page| self.navigation_button(page, cx).into_any_element());
-        let mut footer = vec![
-            self.navigation_button(Page::Settings, cx)
-                .into_any_element(),
-        ];
-        #[cfg(feature = "dev-tools")]
-        footer.extend([
-            self.navigation_button(Page::Debug, cx).into_any_element(),
-            self.navigation_button(Page::ComponentPreview, cx)
-                .into_any_element(),
-        ]);
         navigation_rail("main-sidebar", primary, footer)
     }
 
     fn navigation_button(&self, page: Page, cx: &Context<'_, Self>) -> Button {
         navigation_tile(
-            ElementId::named_usize("navigate", page as usize),
+            ElementId::Name(page.navigation_id().into()),
             page.icon(),
             page.label(cx),
             self.page == page,
@@ -135,6 +155,26 @@ impl RootView {
         .on_click(cx.listener(move |view, _, window, cx| {
             view.navigate(page, window, cx);
         }))
+    }
+
+    /// The Content tile opens the selected instance's content page.
+    fn content_navigation_button(&self, cx: &Context<'_, Self>) -> Button {
+        let selected = self.selected_instance_id();
+        let page = self
+            .content_instance()
+            .or(selected)
+            .map(Page::InstanceContent);
+        match page {
+            Some(page) => self.navigation_button(page, cx),
+            None => navigation_tile(
+                "navigate-instance-content",
+                DesignIcon::Package,
+                tr(cx, "navigation.instance-content"),
+                false,
+                cx,
+            )
+            .disabled(true),
+        }
     }
 
     pub(super) fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -146,7 +186,10 @@ impl RootView {
                 .update(cx, |view, cx| view.set_visible(page == Page::Downloads, cx));
         }
         self.page = page;
-        if page == Page::Content {
+        if page == Page::Discover {
+            self.discover.update(cx, |view, cx| view.open_catalog(cx));
+        }
+        if self.content_surface_is_open() {
             self.sync_content_index(window, cx);
         }
         cx.notify();
@@ -234,8 +277,8 @@ impl RootView {
                 self.render_home(cx),
                 self.accounts.clone().into_any_element(),
             ],
-            Page::Instances => vec![self.render_instances(cx)],
-            Page::Content => vec![self.content_index.clone().into_any_element()],
+            Page::Instances => vec![self.render_instances(Self::show_instance_content, cx)],
+            Page::InstanceContent(_) => vec![self.render_instance_content(cx)],
             Page::Discover => vec![self.discover.clone().into_any_element()],
             Page::Downloads => vec![self.downloads.clone().into_any_element()],
             Page::Settings => vec![
@@ -315,7 +358,9 @@ impl RootView {
                     .pb_6()
                     .gap_5()
                     .overflow_y_scrollbar()
-                    .id(ElementId::named_usize("page-scroll", self.page as usize))
+                    .id(ElementId::Name(
+                        format!("page-scroll-{}", self.page.navigation_id()).into(),
+                    ))
                     .children(self.page_sections(cx)),
             )
     }

@@ -43,25 +43,26 @@ pnpm dev
 `pnpm build` runs [`scripts/desktop.ts`](scripts/desktop.ts) to build the
 current OS's release launcher. The script builds the host worker libraries
 for embedding, then Cargo builds the desktop shell and its dependencies in
-one invocation. The root `dev`, `test`, and `lint` scripts use
-[`scripts/turbo.ts`](scripts/turbo.ts) to limit Turbo to the backend Core and
-content catalog packages, `frontend/*`, and the
-current OS's platform shell. To start a specific development shell, use a
-command such as `pnpm dev:windows`. To invoke Cargo
-directly for a desktop package, run it through `node scripts/desktop.ts exec`
-so the artifacts are available. The standalone converter does not need this step.
+one invocation. `pnpm dev` uses [`scripts/turbo.ts`](scripts/turbo.ts) to select
+the current OS's platform shell. To start a specific development shell on its
+matching OS, use a command such as `pnpm dev:windows`. The three platform
+packages expose Turbo `build` and `dev` tasks. Cargo owns the Rust package
+dependencies, including the frontend, backend, workers, and tools.
+To invoke Cargo directly for a desktop package, run it through
+`node scripts/desktop.ts exec` so the artifacts are available. The standalone
+converter does not need this step.
 The Debug page and its diagnostic commands are not included by default. Use
 `node scripts/desktop.ts dev --features dev-tools` to opt in on your platform.
 Downloads and Instance Content are available in either build.
 The workspace enables incremental Cargo builds in
 [`.cargo/config.toml`](.cargo/config.toml).
 
-The launcher stores settings and instances in `AXLauncher` under the system
-data directory, and rebuildable files in `AXLauncher` under the system cache
-directory. Set `AXLAUNCHER_DATA_DIR` to keep data, instances, cache, and scratch
-files under one directory for development. The
-[filesystem path policy](.agents/docs/filesystem-paths.md) documents directory
-selection and session overrides.
+Installed launches keep data, instances, cache and scratch files under
+`AXLauncher` in the system user data directory. Set `AXLAUNCHER_DATA_DIR` to
+select an isolated development root when launching an uninstalled build from a
+directory without a portable archive. The
+[startup cascade](docs/architecture/data-directory-layout.md#startup-cascade)
+defines how the launcher selects its paths.
 
 ### Nix
 
@@ -243,8 +244,9 @@ reuse lint
 pnpm architecture
 ```
 
-`pnpm check` runs the host-filtered Turbo checks, formatters, script checks,
-and hooks. The Cargo commands above check the full workspace. CI runs the
+`pnpm check` runs the locked workspace Clippy and Nextest commands through
+`pnpm lint` and `pnpm test`, then runs formatters, script checks, and hooks.
+`pnpm nextest` is the workspace test command used by `pnpm test`. CI runs the
 [repository checks](.github/workflows/repo-check.yml) on Ubuntu, then runs
 Clippy and Nextest on Ubuntu, Windows, and macOS, and the
 [architecture check](.github/workflows/ci.yml) on Ubuntu. The
@@ -370,12 +372,17 @@ Install prek from the release installer or with `cargo install prek --locked`.
 Use an English [Conventional Commit](https://www.conventionalcommits.org/)
 subject and create each commit with `git commit -s` to add the Developer
 Certificate of Origin (DCO) trailer `Signed-off-by: Name <email>`. Include
-`Assisted-by` when an agent contributed to the commit.
+`Assisted-by` when an agent contributed to the commit. A merge commit needs the
+trailer only when the merge itself introduced content: a routine merge whose
+tree matches a fresh automatic merge of its parents is exempt, while a merge
+that resolved a conflict, kept one side of it, built a tree of its own or
+combined more than two parents certifies that content like an authored commit.
 
-The `DCO sign-off` CI job checks every non-merge commit introduced by a pull
-request targeting `main` or pushed to `main`. It exempts pull requests with a
-GitHub bot as the author or event sender, and pushes with a GitHub bot as the
-event sender. Its failure log lists the commits that need a valid sign-off.
+The `DCO sign-off` CI job checks every commit introduced by a pull request
+targeting `main` or pushed to `main` that needs a sign-off, meaning authored
+commits and merges that carry content of their own. It exempts pull requests
+with a GitHub bot as the author or event sender, and pushes with a GitHub bot as
+the event sender. Its failure log lists the commits that need a valid sign-off.
 
 `Co-authored-by` is reserved for people. AI agents and AI reviewers belong in
 an `Assisted-by: <tool>` trailer; automation accounts such as Dependabot and

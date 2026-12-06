@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{ProjectRef, Target};
+use axlauncher_content_index::Target;
+use axlauncher_domain::content::ProjectRef;
 use axlauncher_spi::curseforge::{Mod, ModLoaderType};
 use std::collections::{BTreeMap, BTreeSet};
 

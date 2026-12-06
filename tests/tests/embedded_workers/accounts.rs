@@ -79,7 +79,7 @@ fn desktop_account_events_report_only_committed_changes_in_their_root() {
         .configure_for_executable(fixture.source_executable.clone());
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let scope = root_scope(fixture.data.path(DataPath::Root), &events);
+    let scope = root_scope(fixture.data.layers().archive(), &events);
     let service = for_root(fixture.data.clone(), &events);
     let (_observer, received) = observe(&events, scope);
 
@@ -87,7 +87,7 @@ fn desktop_account_events_report_only_committed_changes_in_their_root() {
     assert!(notice.is_none());
     let second_path = fixture.root.path().join("other user data");
     let second = DataDir::isolated(second_path).unwrap();
-    let second_scope = root_scope(second.path(DataPath::Root), &events);
+    let second_scope = root_scope(second.layers().archive(), &events);
     let (_other_observer, other_events) = observe(&events, second_scope);
     let other = for_root(second, &events);
     let (other_root, _) = run(other.change(Change::Read)).unwrap();

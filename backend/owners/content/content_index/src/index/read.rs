@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 
-use crate::{Channel, Platform, ProjectRef, Sha1, Target, VersionRef};
+use crate::{Channel, Sha1, Target};
 
 use super::{
     Dependency, DependencyKind, Description, Freshen, IndexError, IndexSession, InstalledMatch,
@@ -13,6 +14,7 @@ use super::{
 };
 
 mod upgrade;
+use super::columns::{project_ref, reference, version_ref};
 
 impl IndexSession<'_> {
     /// The preferred cached version for each input hash, in input order.
@@ -201,7 +203,7 @@ fn installed_matches(
                     Ok(InstalledMatch {
                         platform,
                         reference: reference.clone(),
-                        project: ProjectRef::stored(row.get(0)?),
+                        project: project_ref(row, 0)?,
                         channel: Channel::stored(&channel).ok_or(rusqlite::Error::InvalidQuery)?,
                         file_name: row.get(2)?,
                     })
@@ -242,7 +244,10 @@ fn describe(
     now: i64,
 ) -> Result<Description, IndexError> {
     let lookups = provider_lookups(connection, sha1)?;
-    let mut description = Description::default();
+    let mut description = Description {
+        identities: super::equivalences::identities(connection, sha1)?,
+        ..Description::default()
+    };
     let Some((platform, reference)) = lookups.preferred() else {
         description.unmatched = lookups.unmatched(now);
         return Ok(description);
@@ -322,11 +327,7 @@ impl ProviderLookups {
 
 fn provider_lookups(connection: &Connection, hash: &Sha1) -> rusqlite::Result<ProviderLookups> {
     let modrinth = lookup(connection, hash, Platform::Modrinth)?;
-    let curseforge = if matches!(&modrinth, Some((Some(_), _))) {
-        None
-    } else {
-        lookup(connection, hash, Platform::CurseForge)?
-    };
+    let curseforge = lookup(connection, hash, Platform::CurseForge)?;
     Ok(ProviderLookups {
         modrinth,
         curseforge,
@@ -352,16 +353,10 @@ fn lookup(
         .prepare_cached(
             "SELECT version_ref, expires_at FROM file_lookup WHERE sha1 = ?1 AND platform = ?2",
         )?
-        .query_row(params![sha1.as_str(), platform.as_str()], |row| {
+        .query_row(params![sha1.as_str(), platform.to_string()], |row| {
             Ok((version_ref(row, 0)?, row.get(1)?))
         })
         .optional()
-}
-
-fn version_ref(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<VersionRef>> {
-    Ok(row
-        .get::<_, Option<String>>(column)?
-        .map(VersionRef::stored))
 }
 
 fn update(
@@ -416,13 +411,18 @@ fn dependencies(
     version: &VersionRef,
 ) -> rusqlite::Result<Vec<Dependency>> {
     let mut query = connection.prepare_cached(
-        "SELECT project_ref, kind FROM version_dependency WHERE version_ref = ?1 ORDER BY rowid",
+        "SELECT project_ref, dependency_version_ref, kind FROM version_dependency WHERE version_ref = ?1 ORDER BY rowid",
     )?;
     query
         .query_map([version.as_str()], |row| {
-            let project = row.get::<_, Option<String>>(0)?.map(ProjectRef::stored);
-            let kind = DependencyKind::stored(row.get(1)?).ok_or(rusqlite::Error::InvalidQuery)?;
-            Ok(Dependency { project, kind })
+            let project = reference(row, 0, ProjectRef::parse)?;
+            let version = version_ref(row, 1)?;
+            let kind = DependencyKind::stored(row.get(2)?).ok_or(rusqlite::Error::InvalidQuery)?;
+            Ok(Dependency {
+                project,
+                version,
+                kind,
+            })
         })?
         .collect()
 }
@@ -439,7 +439,7 @@ fn read_version(row: &Row<'_>, reference: &VersionRef) -> rusqlite::Result<Versi
         })?;
     Ok(VersionRecord {
         reference: reference.clone(),
-        project: ProjectRef::stored(row.get(0)?),
+        project: project_ref(row, 0)?,
         label: row.get(1)?,
         channel,
         published_at: row.get(3)?,

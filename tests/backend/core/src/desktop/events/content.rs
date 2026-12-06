@@ -14,6 +14,7 @@ use axlauncher_storage::ManagedFile;
 use tokio::sync::Semaphore;
 
 use super::*;
+use crate::desktop::events::DesktopEvents;
 use crate::desktop::events::DesktopLifecycle;
 use axlauncher_storage::DataPath;
 use std::path::Path;
@@ -143,7 +144,7 @@ fn running_inventory_and_coalesced_refreshes_share_one_terminal() {
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data, &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data);
     let (_terminal, terminal) = terminals(&events);
     let (_progress, progress, finish) = pause_finishing(&events, content.scope(&instance));
     let ticket = content.refresh(&instance, RefreshMode::Normal).unwrap();
@@ -189,7 +190,7 @@ fn an_instance_with_a_different_uuid_cannot_write_the_cache() {
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data, &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data);
     let (_terminal, terminal) = terminals(&events);
     profile::save(
         instance.directory(),
@@ -231,7 +232,7 @@ fn folder_release_pauses_admission_until_the_folder_operation_ends() {
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data, &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data);
     let (_terminal, terminal) = terminals(&events);
     let (_progress, progress, finish) = pause_finishing(&events, content.scope(&instance));
     content.refresh(&instance, RefreshMode::Normal).unwrap();
@@ -267,7 +268,7 @@ fn shutdown_reaps_admitted_refreshes_including_work_waiting_for_a_permit() {
     let data = DataDir::isolated(root.path()).unwrap();
     let mut lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data.clone(), &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data.clone());
     let (_terminal, terminal) = terminals(&events);
     let (first, second) = (fixture(&data), fixture(&data));
     let (_first_hook, first_progress, first_finish) =
@@ -310,7 +311,7 @@ fn local_refresh_reuses_a_disabled_rename_and_rehashes_only_edited_bytes() {
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data, &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data);
     let (_terminal, terminal) = terminals(&events);
     let (_progress, progress, finish) = pause_finishing(&events, content.scope(&instance));
     finish.add_permits(3);
@@ -360,7 +361,7 @@ fn desktop_toggle_round_trips_an_already_disabled_mod_and_reuses_its_digest() {
     let instance = fixture(&data);
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
-    let content = DesktopContent::new(data, &events);
+    let content = crate::desktop::bootstrap::content_client(&events).bind(data);
     let mods = ManagedFile::InstanceMods.path(instance.directory());
     let original = mods.join("example.jar");
     let disabled = mods.join("example.jar.disabled");
@@ -385,17 +386,6 @@ fn desktop_toggle_round_trips_an_already_disabled_mod_and_reuses_its_digest() {
     let initial = read();
     assert!(!initial.enabled);
 
-    let running = events
-        .content_tasks()
-        .hold_running(instance.directory())
-        .unwrap();
-    let selection = ContentSelection::from(&initial);
-    assert!(matches!(
-        content.set_enabled(&instance, selection, true),
-        Err(OperationError::Running)
-    ));
-    drop(running);
-
     let mut entry = initial.clone();
     for (enabled, path) in [
         (true, "mods/example.jar"),
@@ -404,10 +394,8 @@ fn desktop_toggle_round_trips_an_already_disabled_mod_and_reuses_its_digest() {
         let operation = content
             .set_enabled(&instance, ContentSelection::from(&entry), enabled)
             .unwrap();
-        assert_eq!(
-            runtime().unwrap().block_on(operation.result()).unwrap(),
-            SetEnabledOutcome::Applied
-        );
+        let output = runtime().unwrap().block_on(operation.result()).unwrap();
+        assert_eq!(output.report, SetEnabledOutcome::Applied);
         assert_eq!(wait_finishing(&progress).hashed, 0);
         assert!(matches!(
             terminal.recv_timeout(DEADLINE).unwrap().outcome,

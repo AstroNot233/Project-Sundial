@@ -16,6 +16,8 @@ let
       ../frontend/ui/assets
       ../frontend/content-render/assets
       ../frontend/app/locales
+      # The names index build script embeds the schema and seed data.
+      ../backend/owners/content/content_names/data
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml") ../.)
       (lib.fileset.fileFilter (file: file.hasExt "rs") ../.)
     ];

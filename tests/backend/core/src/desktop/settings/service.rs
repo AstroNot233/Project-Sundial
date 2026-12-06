@@ -261,7 +261,7 @@ fn unavailable_heap_worker_settles_without_a_fallback_write() {
     assert_unversioned_terminal(&fixture, SettingsOutcome::Failed);
     assert!(
         !Document::Settings
-            .path(fixture.data.path(DataPath::Root))
+            .path(fixture.data.layers().archive())
             .exists()
     );
 }
@@ -269,7 +269,7 @@ fn unavailable_heap_worker_settles_without_a_fallback_write() {
 #[test]
 fn cancelling_a_queued_heap_edit_settles_once_without_a_write() {
     let fixture = fixture();
-    let root = fixture.data.path(DataPath::Root);
+    let root = fixture.data.layers().archive();
     let lock = Document::Settings.lock(root).unwrap();
     let before = fixture
         .service
@@ -367,7 +367,7 @@ fn a_closed_bus_rejects_before_the_write() {
 fn submitting_a_settings_write_does_not_wait_for_the_document_lock() {
     let fixture = fixture();
     let lock = Document::Settings
-        .lock(fixture.data.path(DataPath::Root))
+        .lock(fixture.data.layers().archive())
         .unwrap();
     let started = Instant::now();
     let pending = fixture
@@ -385,7 +385,7 @@ fn submitting_a_settings_write_does_not_wait_for_the_document_lock() {
 fn shutdown_drains_queued_settings_while_the_terminal_bus_is_open() {
     let mut fixture = fixture();
     let lock = Document::Settings
-        .lock(fixture.data.path(DataPath::Root))
+        .lock(fixture.data.layers().archive())
         .unwrap();
     let first = fixture
         .service
@@ -421,7 +421,7 @@ fn the_data_directory_summary_matches_the_bound_directory() {
     assert_eq!(summary.root(), fixture.data.path(DataPath::Root));
     assert_eq!(
         summary.settings_file(),
-        Document::Settings.path(fixture.data.path(DataPath::Root))
+        Document::Settings.path(fixture.data.layers().archive())
     );
 }
 
@@ -429,11 +429,9 @@ fn the_data_directory_summary_matches_the_bound_directory() {
 fn a_quarantined_document_is_reported_as_a_view_origin() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
-    std::fs::write(
-        Document::Settings.path(data.path(DataPath::Root)),
-        b"{ not settings",
-    )
-    .unwrap();
+    let settings = Document::Settings.path(data.layers().archive());
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(settings, b"{ not settings").unwrap();
 
     let loaded = SettingsClient::load(&data).unwrap();
     assert!(matches!(

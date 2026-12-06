@@ -367,6 +367,7 @@ fn assets_start_with_the_largest_objects() {
         path: PathBuf::from(name),
         sha1: None,
         sha1_alternatives: Vec::new(),
+        digest: None,
         size,
     };
     let mut assets = vec![

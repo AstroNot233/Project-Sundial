@@ -10,6 +10,17 @@ pub(super) const SOURCE_ROOTS: [&str; 7] = [
     "tools",
 ];
 
+/// Crates that define managed or contract-fixed locations rather than consume them.
+const PATH_OWNERS: [&str; 3] = [
+    "backend/contracts/install_marker/src/",
+    "backend/owners/storage/src/",
+    "backend/owners/storage/layout/src/",
+];
+
+pub(super) fn path_owner(path: &str) -> bool {
+    PATH_OWNERS.iter().any(|prefix| path.starts_with(prefix))
+}
+
 const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
     (
         "backend/workers/installation/src/runtime.rs",
@@ -45,11 +56,6 @@ const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
         "backend/owners/launch/src/platform.rs",
         "bundle_home",
         &["Contents", "Home"],
-    ),
-    (
-        "backend/owners/state/src/profile/resources.rs",
-        "scan_saves",
-        &["saves", "level.dat"],
     ),
     (
         "backend/owners/state/src/profile/resources.rs",

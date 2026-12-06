@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Freshen, IndexError, IndexSession, Lookup, Platform, ProjectRecord,
-    ProjectRef, Sha1, VersionRecord, VersionRef,
+    Channel, ContentIndex, Freshen, IndexError, IndexSession, Lookup, ProjectRecord, Sha1,
+    VersionRecord,
 };
 use axlauncher_spi::modrinth::{
     CatalogError, Member, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionType,

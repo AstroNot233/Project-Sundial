@@ -6,6 +6,8 @@ mod downloads;
 mod instance_upgrade;
 mod naming;
 mod published;
+mod selection;
+mod target_versions;
 
 pub use crate::listing::{VersionSelection, VersionSelectionError};
 pub use crate::modrinth::primary_file;
@@ -20,3 +22,6 @@ pub use instance_upgrade::{
 };
 pub use naming::replacement_name;
 pub use published::{PublishedVersion, published_versions};
+pub(crate) use published::{VersionLookup, VersionLookupError, lookup_versions};
+pub use selection::{ChannelPolicy, pick_version};
+pub use target_versions::compatible_versions;

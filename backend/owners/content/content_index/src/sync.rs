@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Cache, CacheRow, ContentPath, FileStamp};
+use crate::{Cache, CacheRow, ContentPath, FileStamp, Sha1};
 
 /// The stat and optional toggle counterpart reported by the inventory owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,15 @@ impl ScanFile {
     /// The instance-relative path reported by the scan.
     pub fn path(&self) -> &ContentPath {
         &self.path
+    }
+
+    /// The reusable hash for this exact path and stamp in the last inventory.
+    pub fn cached_hash(&self, cache: &Cache) -> Option<Sha1> {
+        let row = cache.get(&self.path)?;
+        if !reusable(cache, self, row) {
+            return None;
+        }
+        row.sha1.clone()
     }
 
     fn size(&self) -> u64 {

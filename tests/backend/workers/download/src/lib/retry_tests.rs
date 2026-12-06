@@ -434,6 +434,7 @@ fn a_batch_reports_one_completion_after_each_file_resolves() {
             ),
             sha1: None,
             sha1_alternatives: Vec::new(),
+            digest: None,
             size: Some(2),
         });
         let mut processed = Vec::new();

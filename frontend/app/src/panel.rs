@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use axlauncher_core::desktop::accounts::PreviewSession;
 use axlauncher_core::desktop::accounts::SignInProxy;
 use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::content::ContentClient;
 use axlauncher_core::desktop::events::{DesktopEvents, EventOrigin, EventScope};
 use axlauncher_core::desktop::settings::{
     SettingsClient, SettingsCommandError, SettingsReply, SettingsSnapshot, ThemeChoice,
@@ -68,7 +69,6 @@ pub(crate) struct RootView {
     last_settings_commit: Option<(EventScope, NonZeroU64)>,
     theme: ThemeChoice,
     root_input: Entity<InputState>,
-    workspace_input: Entity<InputState>,
     root_editing: bool,
     player_input: Entity<InputState>,
     accounts: Entity<accounts::AccountsPanel>,
@@ -86,6 +86,7 @@ pub(crate) struct RootView {
     #[cfg(feature = "dev-tools")]
     component_preview: Entity<component_preview::ComponentPreview>,
     content_index: Entity<instances::ContentIndexDebug>,
+    content_client: ContentClient,
     discover: Entity<Discover>,
     download_limits: download_limits::DownloadLimits,
     download_sources: service_sources::DownloadSources,
@@ -118,8 +119,16 @@ impl RootView {
         self.page == shell::Page::Instances
     }
 
-    fn content_page_is_open(&self) -> bool {
-        self.page == shell::Page::Content
+    fn content_instance(&self) -> Option<axlauncher_core::desktop::instance_model::InstanceId> {
+        match self.page {
+            shell::Page::InstanceContent(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "dev-tools")]
+    fn debug_page_is_open(&self) -> bool {
+        self.page == shell::Page::Debug
     }
 
     #[cfg(feature = "dev-tools")]
@@ -217,6 +226,7 @@ impl RootView {
         #[cfg(feature = "dev-tools")]
         self.invalidate_inspection();
         self.defer_content_index(cx);
+        self.prune_content_cart(cx);
         cx.notify();
     }
     fn record_loaded_selection(

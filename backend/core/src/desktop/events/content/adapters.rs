@@ -165,9 +165,12 @@ pub(super) fn spawn_remote<R: Send + 'static, F: Future<Output = R>>(
 ) -> oneshot::Receiver<R> {
     let (finish, outcome) = oneshot::channel();
     // Worker adapter futures borrow the worker pipe and are confined to this thread.
-    let _ = std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name("axlauncher-content-remote".into())
-        .spawn(move || run_remote(finish, unavailable, work));
+        .spawn(move || run_remote(finish, unavailable, work))
+    {
+        tracing::warn!(%error, "could not start content remote thread");
+    }
     outcome
 }
 
@@ -180,9 +183,15 @@ fn run_remote<R, F: Future<Output = R>>(
         .enable_all()
         .max_blocking_threads(1)
         .build();
-    let Ok(runtime) = runtime else {
-        let _ = finish.send(unavailable);
-        return;
+    let runtime = match runtime {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::warn!(%error, "could not start content remote runtime");
+            if finish.send(unavailable).is_err() {
+                tracing::trace!("content remote receiver closed");
+            }
+            return;
+        }
     };
     let result = runtime.block_on(async {
         tokio::select! {
@@ -191,8 +200,10 @@ fn run_remote<R, F: Future<Output = R>>(
             result = work() => Some(result),
         }
     });
-    if let Some(result) = result {
-        let _ = finish.send(result);
+    if let Some(result) = result
+        && finish.send(result).is_err()
+    {
+        tracing::trace!("content remote receiver closed");
     }
 }
 
@@ -225,4 +236,44 @@ async fn resolve_desktop(
         include_icons: !preview,
     };
     resolve(index, hashes, context).await
+}
+
+pub(super) async fn identify_archives(
+    data: &DataDir,
+    modern: Option<&ModrinthPort<'_>>,
+    hashes: Vec<LocalHash>,
+) -> Result<(), ContentError> {
+    let catalog = modern.ok_or_else(|| {
+        ContentError::Plan("could not identify installed content through Modrinth".into())
+    })?;
+    let (send, receive) = mpsc::unbounded_channel();
+    for hash in hashes {
+        send.send(hash).map_err(|_| ContentError::Runtime)?;
+    }
+    drop(send);
+    let (progress, _updates) = mpsc::unbounded_channel();
+    let forge = DesktopCurseForge
+        .is_configured()
+        .then_some(&DesktopCurseForge);
+    let coverage = resolve(
+        ContentIndex::new(data),
+        receive,
+        ResolveContext {
+            catalog,
+            forge,
+            icons: &ProjectImages,
+            progress: &progress,
+            mode: Freshen::Expired,
+            target: None,
+            stop: &CancellationToken::new(),
+            include_icons: false,
+        },
+    )
+    .await;
+    match coverage {
+        RemoteCoverage::Complete | RemoteCoverage::Modrinth => Ok(()),
+        other => Err(ContentError::Plan(format!(
+            "could not identify installed content: {other:?}"
+        ))),
+    }
 }

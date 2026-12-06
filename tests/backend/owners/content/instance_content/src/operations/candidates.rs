@@ -1,18 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::VersionRef;
 use std::sync::Mutex;
 
 use axlauncher_content_index::{
-    Channel, ContentIndex, Dependency, DependencyKind, Lookup, Sha1, VersionRef,
+    Channel, ContentIndex, Dependency, DependencyKind, Lookup, Sha1, VersionRecord,
 };
 use axlauncher_storage::DataDir;
 use serde_json::json;
 
 use super::*;
-use crate::ports::{ByHash, FingerprintMatches};
+use crate::{
+    modrinth,
+    operations::primary_file,
+    ports::{ByHash, FingerprintMatches},
+};
 
 const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+
+#[path = "candidates/planning.rs"]
+mod planning;
 
 #[derive(Default)]
 struct Catalog {
@@ -179,6 +187,7 @@ fn candidate_checks_use_cached_installed_identity_and_only_enabled_projects() {
     let required =
         [selected.project.clone(), dependency.project.clone()].map(|project| Dependency {
             project: Some(project),
+            version: None,
             kind: DependencyKind::Required,
         });
     index
@@ -197,13 +206,15 @@ fn candidate_checks_use_cached_installed_identity_and_only_enabled_projects() {
     .unwrap();
     let expected = selected.project.clone();
     let candidate = Published {
-        record: VersionRecord {
-            dependencies: required.into(),
-            ..selected
+        version: PublishedVersion {
+            record: VersionRecord {
+                dependencies: required.into(),
+                ..selected
+            },
+            file_name: "mod.jar".into(),
+            download: None,
         },
         compatible: true,
-        name: "mod.jar".into(),
-        download: None,
     }
     .describe(&selection);
     assert!(candidate.installed);
@@ -331,7 +342,7 @@ async fn modrinth_requests_one_page_and_rejects_a_cursor_from_another_scope() {
         .await
         .unwrap();
     assert_eq!(second_page.len(), 13);
-    assert_eq!(second_page[0].record.reference.id(), "version100");
+    assert_eq!(second_page[0].version.record.reference.id(), "version100");
     assert!(next.is_none());
     let requests = catalog.modrinth.lock().unwrap();
     assert_eq!(
@@ -403,7 +414,7 @@ async fn curseforge_fetches_one_filtered_page_per_request() {
     let (second, next) = curseforge_versions(&catalog, &project, Some(&target), query(next))
         .await
         .unwrap();
-    assert!(second.iter().any(|file| file.name == "50.jar"));
+    assert!(second.iter().any(|file| file.version.file_name == "50.jar"));
     assert!(next.is_some());
     assert_eq!(*catalog.offsets.lock().unwrap(), [0, 50]);
     assert!(

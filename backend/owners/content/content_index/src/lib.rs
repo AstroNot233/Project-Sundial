@@ -23,4 +23,4 @@ pub use index::{
 };
 pub use refs::{ContentPath, InvalidContentPath, InvalidSha1, Sha1};
 pub use sync::{ScanFile, SyncPlan, plan};
-pub use target::{Channel, Platform, ProjectRef, Target, VersionRef};
+pub use target::{Channel, Target};

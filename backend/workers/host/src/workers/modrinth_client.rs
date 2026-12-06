@@ -179,7 +179,6 @@ public_lookups! {
     get_collection(id: CollectionId) -> Collection = Operation::Collection(id) => Collection;
     get_collections(ids: Batch<CollectionId>) -> Vec<Collection> = Operation::Collections(ids) => Collections;
     user_collections(key: UserKey) -> Vec<Collection> = Operation::UserCollections(key) => Collections;
-    resolve_content(query: ContentRequest) -> ContentPlan = Operation::ResolveContent(query) => Content;
     project_disclosures(key: ProjectKey) -> Disclosures = Operation::Disclosures(key) => Disclosures;
     categories() -> Vec<Category> = Operation::Tags(Tags::Categories) => Categories;
     loaders() -> Vec<Loader> = Operation::Tags(Tags::Loaders) => Loaders;

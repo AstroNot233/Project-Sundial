@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_content_names::NameIndex;
 use url::Url;
 
 use super::super::curseforge::{
@@ -9,19 +10,38 @@ use super::super::curseforge::{
 };
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectKind, ProjectSummary, Query, SearchSort, VersionFile, VersionSummary,
+    ProjectKind, ProjectSummary, Query, SearchSort, SearchTarget, VersionFile, VersionSummary,
 };
 
-pub(super) async fn query(query: Query) -> Result<Lookup, String> {
+pub(super) async fn query(names: &NameIndex, query: Query) -> Result<Lookup, String> {
     match query {
         Query::Search {
             term,
+            target,
             kind,
             sort,
             cursor,
-        } => search(term, kind, sort, page_request(cursor)?)
-            .await
-            .map(Lookup::Search),
+        } => {
+            return super::search::merge(
+                names,
+                super::Provider::CurseForge,
+                term,
+                sort,
+                cursor,
+                |term, cursor| async {
+                    search(
+                        term,
+                        kind,
+                        sort,
+                        target.as_ref(),
+                        page_request(cursor).map_err(|_| CatalogError::InvalidRequest)?,
+                    )
+                    .await
+                },
+                |ids| local_projects(ids, kind, target.as_ref()),
+            )
+            .await;
+        }
         Query::Project { key, kind } => project(&key, kind)
             .await
             .map(|item| Lookup::Project(Box::new(item))),
@@ -38,9 +58,9 @@ pub(super) async fn query(query: Query) -> Result<Lookup, String> {
 }
 
 fn page_request(cursor: Option<PageCursor>) -> Result<PageRequest, String> {
-    match cursor {
+    match cursor.as_ref().map(PageCursor::provider_cursor) {
         None => PageRequest::new(0, PAGE_SIZE).map_err(|error| error.to_string()),
-        Some(PageCursor(Cursor::CurseForge(page))) => Ok(page),
+        Some(Cursor::CurseForge(page)) => Ok(page),
         Some(_) => Err("The page belongs to a different catalog.".into()),
     }
 }
@@ -49,11 +69,18 @@ async fn search(
     term: String,
     kind: Option<ProjectKind>,
     sort: Option<SearchSort>,
+    target: Option<&SearchTarget>,
     page: PageRequest,
 ) -> Result<Page<ProjectSummary>, CatalogError> {
     let request = Search::new(term, page)?;
     let request = match kind {
         Some(kind) => request.with_class(kind.curseforge_class())?,
+        None => request,
+    };
+    let request = match target {
+        Some(target) => request
+            .with_game_version(target.minecraft())?
+            .with_loaders(target.curseforge_loaders())?,
         None => request,
     };
     let request = match sort {
@@ -70,7 +97,7 @@ async fn search(
     Ok(Page {
         next: page
             .next_request()
-            .map(|page| PageCursor(Cursor::CurseForge(page))),
+            .map(|page| PageCursor::new(Cursor::CurseForge(page))),
         items: page.into_items().into_iter().map(project_summary).collect(),
     })
 }
@@ -114,7 +141,7 @@ async fn versions(
     Ok(Page {
         next: page
             .next_request()
-            .map(|page| PageCursor(Cursor::CurseForge(page))),
+            .map(|page| PageCursor::new(Cursor::CurseForge(page))),
         items: page.into_items().into_iter().map(version_summary).collect(),
     })
 }
@@ -146,6 +173,8 @@ fn project_summary(project: Mod) -> ProjectSummary {
         slug: Some(project.slug),
         name: project.name,
         summary: project.summary,
+        name_zh: None,
+        name_en: None,
         icon_url: project.logo.and_then(|logo| {
             logo.thumbnail_url
                 .filter(|url| !url.trim().is_empty())
@@ -159,15 +188,59 @@ fn project_summary(project: Mod) -> ProjectSummary {
     }
 }
 
+async fn local_projects(
+    ids: Vec<String>,
+    kind: Option<ProjectKind>,
+    target: Option<&SearchTarget>,
+) -> Result<Vec<super::search::LocalProject>, CatalogError> {
+    let ids = ids
+        .into_iter()
+        .filter_map(|id| id.parse().ok())
+        .collect::<Vec<_>>();
+    let projects = DesktopCurseForge.get_mods(&ids).await?;
+    Ok(projects
+        .into_iter()
+        .filter(|project| {
+            kind.is_none_or(|kind| project.class_id == Some(kind.curseforge_class()))
+                && target.is_none_or(|target| matches_target(project, target))
+        })
+        .map(|project| super::search::LocalProject {
+            downloads: project.download_count.unwrap_or_default(),
+            featured: project.is_featured.unwrap_or(false),
+            summary: project_summary(project),
+        })
+        .collect())
+}
+
+fn matches_target(project: &Mod, target: &SearchTarget) -> bool {
+    let loaders = target.curseforge_loaders();
+    project.latest_files_indexes.iter().any(|file| {
+        file.game_version == target.minecraft()
+            && (loaders.is_empty()
+                || loaders
+                    .iter()
+                    .any(|loader| file.mod_loader == Some(*loader as u8)))
+    }) || project.latest_files.iter().any(|file| {
+        file.game_versions
+            .iter()
+            .any(|version| version == target.minecraft())
+            && (loaders.is_empty()
+                || axlauncher_instance_content::targets::loader_tags(&file.game_versions)
+                    .iter()
+                    .any(|loader| target.loaders().contains(loader)))
+    })
+}
+
 fn version_summary(file: File) -> VersionSummary {
     let download = VersionFile::curseforge(&file);
+    let loaders = axlauncher_instance_content::targets::loader_tags(&file.game_versions);
     VersionSummary {
         id: file.id.to_string(),
         project_id: file.mod_id.to_string(),
         number: file.display_name,
         date: file.file_date,
         game_versions: file.game_versions,
-        loaders: Vec::new(),
+        loaders,
         files: vec![download],
     }
 }

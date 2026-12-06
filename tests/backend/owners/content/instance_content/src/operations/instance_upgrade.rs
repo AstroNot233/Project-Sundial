@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_index::{Channel, Dependency, Platform, VersionRecord, VersionRef};
+use axlauncher_content_index::{Channel, Dependency, VersionRecord};
+use axlauncher_domain::content::{Platform, VersionRef};
 
 use super::*;
 
@@ -32,6 +33,7 @@ fn installed(name: &str, dependencies: Vec<Dependency>) -> InstanceUpgradeMod {
 fn requires(name: &str) -> Vec<Dependency> {
     vec![Dependency {
         project: Some(ProjectRef::new(Platform::Modrinth, name)),
+        version: None,
         kind: DependencyKind::Required,
     }]
 }
@@ -119,6 +121,7 @@ fn mutually_incompatible_mods_leave_one_enabled() {
     let incompatible = |name| {
         vec![Dependency {
             project: Some(ProjectRef::new(Platform::Modrinth, name)),
+            version: None,
             kind: DependencyKind::Incompatible,
         }]
     };
@@ -204,6 +207,7 @@ fn an_unavailable_mod_cannot_block_an_incompatible_mod() {
             "consumer",
             vec![Dependency {
                 project: Some(ProjectRef::new(Platform::Modrinth, "incompatible")),
+                version: None,
                 kind: DependencyKind::Incompatible,
             }],
         ),

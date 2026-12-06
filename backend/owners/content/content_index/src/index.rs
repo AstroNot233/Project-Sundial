@@ -10,7 +10,9 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::clock::{Clock, SystemClock};
 
+mod columns;
 mod database;
+mod equivalences;
 mod garbage;
 mod icons;
 mod read;
@@ -55,10 +57,7 @@ impl ContentIndex {
     pub fn with_clock(data: &DataDir, clock: Arc<dyn Clock>, random: fastrand::Rng) -> Self {
         Self {
             database: database::Database::new(data.path(DataPath::ContentIndex)),
-            icons: icons::index_root(
-                data.path(DataPath::ContentIcons),
-                data.path(DataPath::ContentIndex),
-            ),
+            icons: data.path(DataPath::ContentIcons).to_path_buf(),
             clock,
             random: Arc::new(Mutex::new(random)),
         }

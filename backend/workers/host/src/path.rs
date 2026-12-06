@@ -1,41 +1,85 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, Layers, RunMode};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+const ROOTS_VERSION: u16 = 2;
 
 /// The resolved roots captured for one worker request.
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct DataRoots {
+    version: u16,
+    mode: WireRunMode,
     #[serde(with = "crate::path")]
-    data: PathBuf,
+    global: PathBuf,
     #[serde(with = "crate::path")]
-    cache: PathBuf,
+    device_user: PathBuf,
     #[serde(with = "crate::path")]
-    workspace: PathBuf,
-    #[serde(with = "crate::path")]
-    temp: PathBuf,
+    archive: PathBuf,
+    account: Option<WirePath>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct WirePath(#[serde(with = "crate::path")] PathBuf);
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WireRunMode {
+    Installed,
+    Portable,
+}
+
+impl From<WireRunMode> for RunMode {
+    fn from(mode: WireRunMode) -> Self {
+        match mode {
+            WireRunMode::Installed => Self::Installed,
+            WireRunMode::Portable => Self::Portable,
+        }
+    }
 }
 
 impl DataRoots {
     pub(crate) fn capture(data: &DataDir) -> Self {
+        let layers = data.layers();
         Self {
-            data: data.path(DataPath::Root).to_path_buf(),
-            cache: data.path(DataPath::Cache).to_path_buf(),
-            workspace: data.path(DataPath::Workspace).to_path_buf(),
-            temp: data.path(DataPath::Temp).to_path_buf(),
+            version: ROOTS_VERSION,
+            mode: match data.run_mode() {
+                RunMode::Installed => WireRunMode::Installed,
+                RunMode::Portable => WireRunMode::Portable,
+            },
+            global: layers.global().to_path_buf(),
+            device_user: layers.device_user().to_path_buf(),
+            archive: layers.archive().to_path_buf(),
+            account: layers.account().map(|path| WirePath(path.to_path_buf())),
         }
     }
 
     pub(crate) fn rebuild(self) -> io::Result<DataDir> {
-        DataDir::from_resolved_roots(self.data, self.cache, self.workspace, self.temp)
+        if self.version != ROOTS_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unsupported worker data roots version.",
+            ));
+        }
+        let layers = Layers::new(
+            self.global,
+            self.device_user,
+            self.archive,
+            self.account.map(|path| path.0),
+        );
+        DataDir::from_resolved_roots(layers, self.mode.into())
     }
 
     pub(crate) fn matches(&self, data: &DataDir) -> bool {
-        self.data == data.path(DataPath::Root)
-            && self.cache == data.path(DataPath::Cache)
-            && self.workspace == data.path(DataPath::Workspace)
-            && self.temp == data.path(DataPath::Temp)
+        let layers = data.layers();
+        self.version == ROOTS_VERSION
+            && RunMode::from(self.mode) == data.run_mode()
+            && self.global == layers.global()
+            && self.device_user == layers.device_user()
+            && self.archive == layers.archive()
+            && self.account.as_ref().map(|path| path.0.as_path()) == layers.account()
     }
 }
 

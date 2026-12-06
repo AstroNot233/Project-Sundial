@@ -6,12 +6,14 @@ resolver = "3"
 members = [
   "backend/contracts/domain",
   "backend/contracts/download_spi",
+  "backend/contracts/install_marker",
   "backend/contracts/network_spi",
   "backend/contracts/spi",
   "backend/core",
   "backend/event",
   "backend/owners/content/catalog",
   "backend/owners/content/content_index",
+  "backend/owners/content/content_names",
   "backend/owners/content/instance_content",
   "backend/owners/content/mod_metadata",
   "backend/owners/install",
@@ -126,7 +128,7 @@ roxmltree = "0.21.2"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache", "libsqlite3-sys"] }
 rustix = "1.1.6"
 url = "2.5.9"
-uuid = { version = "1.29.3", features = ["serde", "v4"] }
+uuid = { version = "1.29.3", features = ["serde", "v4", "v5"] }
 
 # Credentials in the platform store, for accounts.
 keyring = "4.2.0"
@@ -134,6 +136,7 @@ keyring = "4.2.0"
 axlauncher_attributes = { path = "shared/attributes" }
 axlauncher_content_catalog = { path = "backend/owners/content/catalog" }
 axlauncher_content_index = { path = "backend/owners/content/content_index" }
+axlauncher_content_names = { path = "backend/owners/content/content_names" }
 axlauncher_content_render = { path = "frontend/content-render" }
 axlauncher_core = { path = "backend/core" }
 axlauncher_domain = { path = "backend/contracts/domain" }
@@ -143,6 +146,7 @@ axlauncher_event = { path = "backend/event" }
 axlauncher_frontend = { path = "frontend/app" }
 axlauncher_host = { path = "host/entry" }
 axlauncher_install = { path = "backend/owners/install" }
+axlauncher_install_marker = { path = "backend/contracts/install_marker" }
 axlauncher_install_runtime = { path = "backend/workers/installation" }
 axlauncher_instance_content = { path = "backend/owners/content/instance_content" }
 axlauncher_launch = { path = "backend/owners/launch" }
@@ -162,11 +166,11 @@ axlauncher_storage = { path = "backend/owners/storage" }
 axlauncher_storage_layout = { path = "backend/owners/storage/layout" }
 axlauncher_ui = { path = "frontend/ui" }
 axlauncher_worker = { path = "backend/workers/host" }
-jiff = { version = "=1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "=1.1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 sysinfo = { version = "0.40.4", default-features = false }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde-well-known"] }
-windows-registry = "0.100.0"
+windows-registry = "0.101.0"
 windows-sys = "0.61.2"
 
 # Deliberately absent, with the reason, so a later reader does not add them by

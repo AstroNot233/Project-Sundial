@@ -103,6 +103,10 @@ fn scheduler_edge(owner: &str, dependency: &str) -> bool {
     }
 }
 
+#[path = "event_paths/content_boundaries.rs"]
+mod content;
+use content::instance_content_edge;
+
 fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
     if let Some(required) = platform_dependency(owner) {
         return dependency == required;
@@ -111,21 +115,15 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_attributes"
         | "axlauncher_domain"
         | "axlauncher_event"
+        | "axlauncher_install_marker"
         | "axlauncher_ui"
         | "axlauncher_policy_tests"
         | "axlauncher_storage_layout"
         | "axlauncher_network_spi" => false,
         "axlauncher_download_spi" => dependency == "axlauncher_network_spi",
-        "axlauncher_content_index" => {
-            matches!(dependency, "axlauncher_storage" | "axlauncher_mod_metadata")
+        "axlauncher_content_index" | "axlauncher_content_names" | "axlauncher_instance_content" => {
+            instance_content_edge(owner, dependency)
         }
-        "axlauncher_instance_content" => matches!(
-            dependency,
-            "axlauncher_content_index"
-                | "axlauncher_download_spi"
-                | "axlauncher_spi"
-                | "axlauncher_domain"
-        ),
         "axlauncher_spi" => matches!(dependency, "axlauncher_domain" | "axlauncher_network_spi"),
         "axlauncher_java_discovery" => matches!(
             dependency,
@@ -141,9 +139,10 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
                 "axlauncher_content_catalog" | "axlauncher_worker"
             )
         }
-        "axlauncher_storage" => {
-            matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
-        }
+        "axlauncher_storage" => matches!(
+            dependency,
+            "axlauncher_install_marker" | "axlauncher_spi" | "axlauncher_storage_layout"
+        ),
         "axlauncher_core" => core_system(target_dir),
         "axlauncher_content_render" => dependency == "axlauncher_ui",
         "axlauncher_frontend" => matches!(
@@ -219,14 +218,14 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
     }
 }
 
-fn resource_owner(dependency: &str) -> Option<&'static str> {
+fn resource_owners(dependency: &str) -> Option<&'static [&'static str]> {
     match dependency {
         "axlauncher_event" => None,
-        "reqwest" => Some("axlauncher_network"),
-        "libloading" => Some("axlauncher_worker"),
-        "keyring" | "sysinfo" | "windows-registry" => Some("axlauncher_storage"),
-        "gpui-kit" => Some("axlauncher_ui"),
-        "rusqlite" => Some("axlauncher_content_index"),
+        "reqwest" => Some(&["axlauncher_network"]),
+        "libloading" => Some(&["axlauncher_worker"]),
+        "keyring" | "sysinfo" | "windows-registry" => Some(&["axlauncher_storage"]),
+        "gpui-kit" => Some(&["axlauncher_ui"]),
+        "rusqlite" => Some(&["axlauncher_content_index", "axlauncher_content_names"]),
         _ => None,
     }
 }
@@ -250,8 +249,8 @@ fn dependency_allowed(owner: &str, name: &str, directory: Option<&Path>) -> bool
     ) {
         return matches!(owner, "axlauncher_storage" | "axlauncher_storage_layout");
     }
-    if let Some(resource_owner) = resource_owner(name) {
-        return owner == resource_owner;
+    if let Some(owners) = resource_owners(name) {
+        return owners.contains(&owner);
     }
     directory.is_none_or(|directory| permitted_edge(owner, name, directory))
 }

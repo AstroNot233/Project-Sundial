@@ -41,6 +41,7 @@ pub struct MissingFile {
     pub path: PathBuf,
     pub sha1: Option<String>,
     pub sha1_alternatives: Vec<String>,
+    pub digest: Option<ExtraDigest>,
     pub size: Option<u64>,
 }
 
@@ -72,7 +73,7 @@ impl Default for TransferStats {
 }
 
 /// A whole-file digest the owning manifest requires in addition to any SHA-1.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExtraDigest {
     Sha512([u8; 32], [u8; 32]),
     Md5([u8; 16]),
@@ -270,7 +271,7 @@ pub fn batch<'a>(
                         size: file.size,
                         mode: file.mode,
                     },
-                    None,
+                    file.digest,
                 )
                 .await
                 .map_err(|error| error.to_string());

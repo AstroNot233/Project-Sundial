@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content::{
-    ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal, DesktopContent,
-    Platform, ProjectRef, RefreshError, RefreshMode, RefreshOutcome, RefreshTicket,
+    ContentClient, ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal,
+    DesktopContent, Platform, ProjectRef, RefreshError, RefreshMode, RefreshOutcome, RefreshTicket,
 };
 use axlauncher_core::desktop::content_catalog::Provider;
 use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
@@ -19,9 +19,9 @@ use axlauncher_ui::{
 
 use crate::event_subscriptions::{PanelSubscriptions, subscribe_event};
 
-use super::RootView;
-
 mod actions;
+mod binding;
+mod feedback;
 mod reload;
 mod selection;
 mod toggle;
@@ -86,6 +86,8 @@ impl SelectItem for Choice {
 
 pub(in crate::panel) struct ContentIndexDebug {
     events: DesktopEvents,
+    client: ContentClient,
+    debug_surface: bool,
     window: AnyWindowHandle,
     service: Option<DesktopContent>,
     choices: Vec<Choice>,
@@ -108,64 +110,10 @@ pub(in crate::panel) struct ContentIndexDebug {
     revision: Revision,
 }
 
-impl RootView {
-    pub(in crate::panel) fn defer_content_index(&self, cx: &mut Context<'_, Self>) {
-        if !self.content_page_is_open() {
-            return;
-        }
-        let window = self.content_index.read(cx).window;
-        let panel = self.content_index.clone();
-        let choices = self.content_index_choices();
-        let data = self.paths.clone();
-        let _ = cx.update_window(window, |_, window, cx| {
-            update_inventory(&panel, data, choices, window, cx);
-        });
-    }
-
-    pub(in crate::panel) fn sync_content_index(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let choices = self.content_index_choices();
-        let data = self.paths.clone();
-        update_inventory(&self.content_index, data, choices, window, cx);
-    }
-
-    fn content_index_choices(&self) -> Vec<Choice> {
-        self.instances
-            .entries()
-            .filter_map(|entry| {
-                Choice::from_entry(
-                    entry,
-                    self.instance_files_busy(entry.location().directory()),
-                )
-            })
-            .collect()
-    }
-
-    pub(in crate::panel) fn sync_content_busy(&self, cx: &mut Context<'_, Self>) {
-        let choices = self.content_index_choices();
-        self.content_index
-            .update(cx, |panel, cx| panel.update_busy(choices, cx));
-    }
-}
-
-fn update_inventory(
-    panel: &Entity<ContentIndexDebug>,
-    data: Option<DataRoot>,
-    choices: Vec<Choice>,
-    window: &mut Window,
-    cx: &mut axlauncher_ui::App,
-) {
-    panel.update(cx, |panel, cx| {
-        panel.set_inventory(data, choices, window, cx)
-    });
-}
-
 impl ContentIndexDebug {
     pub(in crate::panel) fn new(
         events: DesktopEvents,
+        client: ContentClient,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -173,6 +121,8 @@ impl ContentIndexDebug {
         cx.subscribe_in(&picker, window, Self::selected).detach();
         Self {
             events,
+            client,
+            debug_surface: true,
             window: window.window_handle(),
             service: None,
             choices: Vec::new(),
@@ -196,6 +146,18 @@ impl ContentIndexDebug {
         }
     }
 
+    fn set_surface(
+        &mut self,
+        data: Option<DataRoot>,
+        choices: Vec<Choice>,
+        debug: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.debug_surface = debug;
+        self.set_inventory(data, choices, window, cx);
+    }
+
     fn set_inventory(
         &mut self,
         data: Option<DataRoot>,
@@ -209,7 +171,7 @@ impl ContentIndexDebug {
             .find(|choice| Some(choice.directory.as_path()) == previous)
             .or_else(|| choices.first())
             .cloned();
-        self.service = data.map(|data| DesktopContent::new(data, &self.events));
+        self.service = data.map(|data| self.client.bind(data));
         self.picker.update(cx, |picker, cx| {
             sync_picker(picker, choices.clone(), selected.as_ref(), window, cx)
         });

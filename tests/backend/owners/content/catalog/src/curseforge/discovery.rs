@@ -26,7 +26,7 @@ fn searches_across_multiple_categories_and_minecraft_versions() {
     let endpoint = concat!(
         "/mods/search?gameId=432&categoryIds=%5B8%2C9%5D",
         "&gameVersions=%5B%221.21.1%22%2C%221.21.4%22%5D",
-        "&modLoaderType=4&gameVersionTypeId=10&sortField=6&sortOrder=desc&index=0&pageSize=5"
+        "&modLoaderTypes=%5B4%2C5%5D&gameVersionTypeId=10&sortField=6&sortOrder=desc&index=0&pageSize=5"
     );
     let client = catalog([page(endpoint, vec![project()], 0, 5, 1)]);
     let pagination = PageRequest::new(0, 5).unwrap();
@@ -38,7 +38,8 @@ fn searches_across_multiple_categories_and_minecraft_versions() {
         .unwrap()
         .with_game_version_type(10)
         .unwrap()
-        .with_loader(ModLoaderType::Fabric);
+        .with_loaders(vec![ModLoaderType::Fabric, ModLoaderType::Quilt])
+        .unwrap();
     assert_eq!(block_on(client.search(search)).unwrap().items[0].id, 24);
     assert!(client.network.exchanges.borrow().is_empty());
     assert!(
@@ -51,6 +52,12 @@ fn searches_across_multiple_categories_and_minecraft_versions() {
         Search::new("", pagination)
             .unwrap()
             .with_game_versions(vec!["1.21.1".into(); 5])
+            .is_err()
+    );
+    assert!(
+        Search::new("", pagination)
+            .unwrap()
+            .with_loaders(vec![ModLoaderType::Fabric; 6])
             .is_err()
     );
 }

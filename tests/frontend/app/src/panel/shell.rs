@@ -21,7 +21,7 @@ struct SidebarFixture {
 impl SidebarFixture {
     fn tile(&self, page: Page, cx: &Context<'_, Self>) -> axlauncher_ui::AnyElement {
         navigation_tile(
-            ElementId::named_usize("navigate", page as usize),
+            ElementId::Name(page.navigation_id().into()),
             page.icon(),
             page.label(cx),
             self.active == page,
@@ -37,21 +37,17 @@ impl SidebarFixture {
 
 impl Render for SidebarFixture {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let primary = [
-            Page::Home,
-            Page::Instances,
-            Page::Content,
-            Page::Discover,
-            Page::Downloads,
+        let primary = [Page::Home, Page::Instances, Page::Discover, Page::Downloads]
+            .into_iter()
+            .map(|page| self.tile(page, cx));
+        let footer = [
+            Page::Settings,
+            #[cfg(feature = "dev-tools")]
+            Page::Debug,
+            #[cfg(feature = "dev-tools")]
+            Page::ComponentPreview,
         ]
-        .into_iter()
         .map(|page| self.tile(page, cx));
-        let mut footer = vec![self.tile(Page::Settings, cx)];
-        #[cfg(feature = "dev-tools")]
-        footer.extend([
-            self.tile(Page::Debug, cx),
-            self.tile(Page::ComponentPreview, cx),
-        ]);
         h_flex()
             .size_full()
             .child(navigation_rail("main-sidebar", primary, footer))
@@ -126,7 +122,7 @@ fn tile_bounds(
     snapshots: &[kit::base::test_support::ElementSnapshot],
     page: Page,
 ) -> Bounds<Pixels> {
-    let id = ElementId::named_usize("navigate", page as usize);
+    let id = ElementId::Name(page.navigation_id().into());
     snapshots
         .iter()
         .find(|s| s.path().last() == Some(&id))
@@ -135,7 +131,7 @@ fn tile_bounds(
 }
 
 fn tile_checked(window: &Window, page: Page) -> Option<bool> {
-    let id = ElementId::named_usize("navigate", page as usize);
+    let id = ElementId::Name(page.navigation_id().into());
     accessibility_snapshots(window)
         .into_iter()
         .find(|s| s.path().last() == Some(&id))

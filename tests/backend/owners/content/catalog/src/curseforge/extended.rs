@@ -86,7 +86,7 @@ fn filtered_queries_return_remote_authors_icons_and_compatible_file_fields() {
     file["dependencies"] = json!([{"modId": 7, "relationType": 3}]);
     let client = catalog([
         page(
-            "/mods/search?gameId=432&classId=6&categoryId=8&slug=example&gameVersion=1.21.1&modLoaderType=4&sortField=3&sortOrder=desc&index=0&pageSize=5",
+            "/mods/search?gameId=432&classId=6&categoryId=8&slug=example&gameVersion=1.21.1&modLoaderTypes=%5B4%5D&sortField=3&sortOrder=desc&index=0&pageSize=5",
             vec![project],
             0,
             5,
@@ -111,7 +111,8 @@ fn filtered_queries_return_remote_authors_icons_and_compatible_file_fields() {
         .unwrap()
         .with_game_version("1.21.1")
         .unwrap()
-        .with_loader(ModLoaderType::Fabric)
+        .with_loaders(vec![ModLoaderType::Fabric])
+        .unwrap()
         .with_sort(SearchSort::LastUpdated, SortOrder::Descending);
     let projects = block_on(client.search(search)).unwrap();
     assert_eq!(projects.items[0].authors[0].name, "Example author");

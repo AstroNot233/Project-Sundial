@@ -90,29 +90,6 @@ async fn project_routes(project: &ProjectKey, projects: &Batch<ProjectKey>) {
         Disclosures,
         r#"{"disclosures":[{"type":"telemetry","updated_at":"2026-11-28T00:00:00Z","consent":"opt_in","data_collected":["app version"]}]}"#
     );
-    content_resolution(project).await;
-}
-
-async fn content_resolution(project: &ProjectKey) {
-    let query = ContentRequest {
-        project_id: project.clone(),
-        version_id: None,
-        content_type: ContentType::Mod,
-        selected: ResolutionPreferences::default(),
-        target: ResolutionPreferences {
-            game_versions: vec!["1.21.1".into()],
-            loaders: vec!["fabric".into()],
-        },
-        existing_project_ids: Vec::new(),
-        update_channel: Some(VersionType::Release),
-    };
-    let request = covered!(
-        "POST /v3/content/resolve",
-        Operation::ResolveContent(query),
-        Content,
-        r#"{"primary":{"project_id":"AABBCCDD","version_id":"IIJJKKLL"},"dependencies":[],"skipped":[]}"#
-    );
-    assert_eq!(post_body(&request)["target"]["loaders"][0], "fabric");
 }
 
 async fn version_routes(project: ProjectKey, projects: Batch<ProjectKey>, version: VersionId) {

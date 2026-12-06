@@ -4,6 +4,7 @@
 //! Content types supported by the desktop catalog.
 
 use super::Provider;
+use axlauncher_domain::ResourceKind;
 
 /// A kind of downloadable Minecraft project in a content catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,16 @@ const KINDS: [ProjectKind; 9] = [
 ];
 
 impl ProjectKind {
+    pub fn for_resource(kind: ResourceKind) -> Option<Self> {
+        Some(match kind {
+            ResourceKind::Mod => Self::Mod,
+            ResourceKind::ResourcePack => Self::ResourcePack,
+            ResourceKind::ShaderPack => Self::Shader,
+            ResourceKind::DataPack => Self::DataPack,
+            _ => return None,
+        })
+    }
+
     /// The content types that the selected provider can search.
     pub fn for_provider(provider: Provider) -> impl Iterator<Item = Self> {
         KINDS.into_iter().filter(move |kind| match provider {

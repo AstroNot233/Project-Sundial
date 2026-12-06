@@ -12,6 +12,8 @@ mod icons;
 mod listing;
 mod modrinth;
 pub mod operations;
+#[path = "operations/plan.rs"]
+pub mod plan;
 pub mod ports;
 mod project;
 mod resolve;

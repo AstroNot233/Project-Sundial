@@ -16,10 +16,10 @@ impl RootView {
             events,
             settings,
             modpacks,
+            content,
         } = startup;
         let ui = ui_scheduler(cx);
         let root_input = Self::new_root_input(loaded.paths.as_ref(), window, cx);
-        let workspace_input = Self::new_workspace_input(loaded.settings.as_ref(), window, cx);
         let player_input = cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PLAYER));
         let profile_creation = Self::new_profile_creation(&loaded, events.clone(), window, cx);
         let (theme, language) = environment::settings_appearance(loaded.settings.as_ref());
@@ -31,7 +31,7 @@ impl RootView {
         let java = Self::new_java_panel(loaded.paths.clone(), events.clone(), cx);
         #[cfg(feature = "dev-tools")]
         let download_debug = Self::new_download_debug(&loaded, &events, window, cx);
-        let content_index = Self::new_content_index(events.clone(), window, cx);
+        let content_index = Self::new_content_index(events.clone(), content.clone(), window, cx);
         let mut view = Self::assemble(
             RootInit {
                 loaded,
@@ -40,7 +40,6 @@ impl RootView {
                 ui,
                 settings_client: settings,
                 root_input,
-                workspace_input,
                 player_input,
                 profile_creation,
                 theme,
@@ -52,6 +51,7 @@ impl RootView {
                 #[cfg(feature = "dev-tools")]
                 download_debug,
                 content_index,
+                content_client: content,
             },
             window,
             cx,
@@ -76,6 +76,7 @@ impl RootView {
             #[cfg(feature = "dev-tools")]
             component_preview,
             content_index: init.content_index,
+            content_client: init.content_client,
             events: init.events,
             ui: init.ui,
             game_language: init.game_language,
@@ -89,7 +90,6 @@ impl RootView {
             last_settings_commit: None,
             theme: init.theme,
             root_input: init.root_input,
-            workspace_input: init.workspace_input,
             root_editing: false,
             player_input: init.player_input,
             accounts: init.accounts,

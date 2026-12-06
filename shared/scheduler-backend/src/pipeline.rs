@@ -46,7 +46,7 @@ pub trait Finalizer<C: Command>: Send + Sync + 'static {
     type Slots: Send + 'static;
     type Committed: Send + 'static;
 
-    fn reserve(&self, command: &EventEnvelope<C>) -> Result<Self::Slots, SchedulerError>;
+    fn reserve(&self, command: &EventEnvelope<C>) -> Result<Self::Slots, C::Error>;
 
     fn progress(&self, _command: &EventMetadata, _progress: C::Progress) {}
 
@@ -109,11 +109,9 @@ impl<C: Command, F: Finalizer<C>> Pipeline<C, F> {
         }
     }
 
-    pub fn submit(
-        &self,
-        command: EventEnvelope<C>,
-    ) -> axlauncher_scheduler::Reply<C::Output, C::Error> {
+    pub fn submit(&self, command: EventEnvelope<C>) -> Reply<C::Output, C::Error> {
         self.enqueue(command, Cancellation::default(), None)
+            .unwrap_or_else(|error| Reply::ready(Err(error)))
     }
 
     /// Admits a cancellable command only if its reliable slots are available.
@@ -122,10 +120,18 @@ impl<C: Command, F: Finalizer<C>> Pipeline<C, F> {
         command: EventEnvelope<C>,
         cancellation: Cancellation,
     ) -> Reply<C::Output, C::Error> {
-        match reserve_slot(&*self.finalizer, &command) {
-            Ok(slots) => self.enqueue(command, cancellation, Some(slots)),
-            Err(error) => Reply::ready(Err(error)),
-        }
+        self.try_submit_cancellable(command, cancellation)
+            .unwrap_or_else(|error| Reply::ready(Err(error)))
+    }
+
+    /// Reports admission failures before a command enters the queue.
+    pub fn try_submit_cancellable(
+        &self,
+        command: EventEnvelope<C>,
+        cancellation: Cancellation,
+    ) -> Result<Reply<C::Output, C::Error>, C::Error> {
+        let slots = reserve_slot(&*self.finalizer, &command)?;
+        self.enqueue(command, cancellation, Some(slots))
     }
 
     fn enqueue(
@@ -133,7 +139,7 @@ impl<C: Command, F: Finalizer<C>> Pipeline<C, F> {
         command: EventEnvelope<C>,
         cancellation: Cancellation,
         slots: Option<F::Slots>,
-    ) -> Reply<C::Output, C::Error> {
+    ) -> Result<Reply<C::Output, C::Error>, C::Error> {
         let scope = command.metadata().scope;
         let id = command.metadata().id;
         let (sender, receiver) = futures::channel::oneshot::channel();
@@ -141,13 +147,10 @@ impl<C: Command, F: Finalizer<C>> Pipeline<C, F> {
             links: Arc::clone(&self.links),
             finalizer: Arc::clone(&self.finalizer),
         });
-        let admitted = self.backend.enqueue(scope, id, async move {
+        self.backend.enqueue(scope, id, async move {
             chain.run(command, cancellation, slots, sender).await;
-        });
-        match admitted {
-            Ok(()) => Reply::waiting(receiver),
-            Err(error) => Reply::ready(Err(error.into())),
-        }
+        })?;
+        Ok(Reply::waiting(receiver))
     }
 }
 
@@ -288,13 +291,12 @@ fn report_progress<C: Command, F: Finalizer<C>>(
     }
 }
 
-fn reserve_slot<C, F>(finalizer: &F, command: &EventEnvelope<C>) -> Result<F::Slots, C::Error>
-where
-    C: Command,
-    F: Finalizer<C>,
-{
+fn reserve_slot<C: Command, F: Finalizer<C>>(
+    finalizer: &F,
+    command: &EventEnvelope<C>,
+) -> Result<F::Slots, C::Error> {
     match std::panic::catch_unwind(AssertUnwindSafe(|| finalizer.reserve(command))) {
-        Ok(result) => result.map_err(Into::into),
+        Ok(result) => result,
         Err(_) => finalizer.diverged(command.metadata(), "reservation panicked"),
     }
 }

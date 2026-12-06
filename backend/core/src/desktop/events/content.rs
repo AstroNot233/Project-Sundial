@@ -12,9 +12,8 @@ use axlauncher_state::profile::DiscoveryError;
 use axlauncher_storage::DataDir;
 use tokio::runtime::{Builder, Runtime};
 
-use super::DesktopEvents;
-
 mod adapters;
+mod equivalences;
 mod instance;
 pub(in crate::desktop) mod instance_upgrade;
 mod listing;
@@ -24,13 +23,16 @@ mod project;
 #[path = "content/operations/replacement.rs"]
 mod replacement;
 mod round;
+#[path = "content/operations/seed.rs"]
+mod seed;
 mod selection;
 mod tasks;
 pub(in crate::desktop) mod transfers;
 mod versions;
 
-pub use axlauncher_content_index::{Channel, Platform, ProjectRef, Sha1, VersionRef};
+pub use axlauncher_content_index::{Channel, Sha1};
 pub use axlauncher_domain::ResourceKind;
+pub use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 pub use axlauncher_instance_content::operations::{
     CandidateScope, DownloadSource, InstanceUpgradeMod, InstanceUpgradeModAction,
     InstanceUpgradeModReason, VersionCandidate, VersionCursor, VersionPage, VersionQuery,
@@ -39,6 +41,7 @@ pub use axlauncher_instance_content::{
     CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
     VersionSummary,
 };
+pub use axlauncher_state::profile::ContentDestination;
 pub use instance::ContentInstance;
 pub use listing::ContentList;
 pub use observe::{
@@ -46,8 +49,9 @@ pub use observe::{
     ContentStage, OperationOutcome, RefreshKind, RefreshOutcome,
 };
 pub use operations::{
-    BackupOutcome, ContentOperation, ContentRemoval, RemovalItem, RemovalOutcome, RemovalReport,
-    RemovedContent,
+    BackupOutcome, ContentClient, ContentInstallReport, ContentOperation, ContentOutput,
+    ContentPlan, ContentRemoval, PlanNote, PlanNoteKind, RemovalItem, RemovalOutcome,
+    RemovalReport, RemovedContent, Suggestion, Unresolved, UnresolvedReason,
 };
 pub use selection::ContentSelection;
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
@@ -84,6 +88,8 @@ pub enum ContentError {
     Runtime,
     #[error("content version lookup failed: {0}")]
     Catalog(String),
+    #[error("content review failed: {0}")]
+    Plan(String),
     #[error(transparent)]
     Profile(Arc<DiscoveryError>),
     #[error(transparent)]
@@ -104,6 +110,7 @@ impl From<io::Error> for ContentError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentFailure {
+    Stale,
     InstanceChanged,
     InventoryUnavailable,
     EndedWithoutOutcome,
@@ -116,6 +123,7 @@ impl From<ContentError> for ContentFailure {
             ContentError::InstanceChanged => Self::InstanceChanged,
             ContentError::Runtime
             | ContentError::Catalog(_)
+            | ContentError::Plan(_)
             | ContentError::Profile(_)
             | ContentError::Io(_) => Self::InventoryUnavailable,
         }
@@ -136,6 +144,12 @@ pub enum OperationError {
     InstanceChanged,
     #[error("the content operation could not finish")]
     Runtime,
+    #[error("the reviewed content plan is stale")]
+    Stale,
+    #[error("the plan contains unresolved content")]
+    Unresolved,
+    #[error("a content destination is already occupied")]
+    TargetExists,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -183,20 +197,11 @@ pub struct DesktopContent {
     data: DataDir,
     bus: EventBus,
     tasks: Arc<ContentTasks>,
-    downloads: crate::desktop::downloads::DownloadCenter,
+    pipeline: operations::ContentPipeline,
+    plan_events: super::DesktopEvents,
 }
 
 impl DesktopContent {
-    pub fn new(data: impl Into<crate::desktop::data::DataRoot>, events: &DesktopEvents) -> Self {
-        let (bus, tasks, downloads) = events.content_context();
-        Self {
-            data: data.into().0,
-            bus,
-            tasks,
-            downloads,
-        }
-    }
-
     pub fn scope(&self, instance: &ContentInstance) -> EventScope {
         self.tasks.scope(instance.directory())
     }

@@ -104,7 +104,7 @@ void test("crate directories follow the source and test trees", () => {
     "backend/owners/content/content_index",
   );
   assert.equal(
-    crateDirectory("tests/backend/owners/storage/layout/src/paths.rs"),
+    crateDirectory("tests/backend/owners/storage/layout/src/game_dir.rs"),
     "tests/backend/owners/storage/layout",
   );
   assert.equal(crateDirectory("tests/backend/core/src/desktop/java.rs"), "tests/backend/core");

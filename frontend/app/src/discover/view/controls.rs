@@ -32,7 +32,7 @@ impl Discover {
                     .child(modes),
             )
             .when(
-                self.mode == Mode::Search
+                self.mode == Mode::Search && self.instance_search().is_none()
                     || (self.mode == Mode::Project && self.provider == Provider::CurseForge),
                 |controls| controls.child(self.render_kind_picker(cx)),
             )
@@ -51,9 +51,9 @@ impl Discover {
                         ),
                     )
                     .child(
-                        primary_button("catalog-run", loading, cx)
+                        primary_button("catalog-run", self.submit_disabled(), cx)
                             .label(tr(cx, self.mode.action()))
-                            .on_click(cx.listener(|view, _, _, cx| view.submit(cx))),
+                            .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
                     )
                     .when(loading, |row| {
                         row.child(
@@ -83,7 +83,7 @@ impl Discover {
     fn render_sort(&self, cx: &Context<'_, Self>) -> AnyElement {
         let current = sort_options(self.provider)
             .find(|(sort, _)| *sort == self.sort)
-            .map_or("discover.sort.relevance", |(_, key)| key);
+            .map_or("discover.sort.automatic", |(_, key)| key);
         let sort = tr(cx, "discover.sort.label");
         let label = format!("{sort} · {}", tr(cx, current));
         let (provider, selected) = (self.provider, self.sort);
@@ -94,6 +94,11 @@ impl Discover {
             false,
             move |menu, _, cx| sort_menu(menu, provider, selected, &select, cx),
         )
+    }
+
+    /// Instance search needs a resolved compatibility target before it can run.
+    fn submit_disabled(&self) -> bool {
+        self.request.is_some() || (self.instance_search().is_some() && self.target().is_none())
     }
 
     fn input_label(&self) -> &'static str {
@@ -133,7 +138,7 @@ fn provider_menu(
 fn sort_menu(
     mut menu: QuietMenu,
     provider: Provider,
-    selected: SearchSort,
+    selected: Option<SearchSort>,
     select: &Rc<IndexSelection>,
     cx: &App,
 ) -> QuietMenu {

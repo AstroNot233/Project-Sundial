@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use axlauncher_download_spi::{
-    DownloadFailure, DownloadJob, ExtraDigest, FileDownloader, PackOrigins,
+    DownloadFailure, DownloadJob, DownloadMode, ExtraDigest, FileDownloader, MissingFile,
+    PackOrigins,
 };
 use axlauncher_spi::{curseforge, modrinth};
 use url::Url;
@@ -16,6 +17,7 @@ pub struct DownloadSource {
     pub size: u64,
     pub sha1: Option<String>,
     pub digest: Option<ExtraDigest>,
+    pub fingerprint: Option<u32>,
 }
 
 impl DownloadSource {
@@ -42,6 +44,7 @@ impl DownloadSource {
             size: file.size,
             sha1,
             digest,
+            fingerprint: None,
         })
     }
 
@@ -78,11 +81,20 @@ impl DownloadSource {
             size: file.file_length,
             sha1,
             digest,
+            fingerprint: file.file_fingerprint,
         })
     }
 
     pub fn verified_sha1(&self) -> Option<axlauncher_content_index::Sha1> {
         self.sha1.as_deref()?.parse().ok()
+    }
+
+    /// A fingerprint tied to the same verified bytes as the SHA-1 lookup.
+    pub fn verified_fingerprint(&self) -> Option<(axlauncher_content_index::Sha1, u32)> {
+        let fingerprint = self
+            .fingerprint
+            .filter(|_| self.origins == PackOrigins::CurseForge)?;
+        Some((self.verified_sha1()?, fingerprint))
     }
 
     pub fn job<'a>(&'a self, destination: &'a Path, urls: &'a [&'a str]) -> DownloadJob<'a> {
@@ -93,6 +105,19 @@ impl DownloadSource {
             sha1_alternatives: &[],
             size: Some(self.size),
             mode: axlauncher_download_spi::DownloadMode::Standalone,
+        }
+    }
+
+    /// Carries the catalog's integrity checks into an engine batch.
+    pub fn batch_file(&self, path: PathBuf) -> MissingFile {
+        MissingFile {
+            mode: DownloadMode::Batch,
+            url: self.url.to_string(),
+            path,
+            sha1: self.sha1.clone(),
+            sha1_alternatives: Vec::new(),
+            digest: self.digest,
+            size: Some(self.size),
         }
     }
 

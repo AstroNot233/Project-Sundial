@@ -67,7 +67,7 @@ impl Discover {
         &mut self,
         _: &KindPicker,
         event: &SelectEvent<Vec<KindOption>>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         let SelectEvent::Confirm(Some(_)) = event else {
@@ -75,7 +75,7 @@ impl Discover {
         };
         self.clear_results(cx);
         if self.mode == Mode::Search {
-            self.submit(cx);
+            self.submit(window, cx);
         }
     }
 
@@ -110,7 +110,7 @@ pub(super) fn kind_names(kinds: &[ProjectKind], cx: &App) -> Option<String> {
     })
 }
 
-fn kind_label(kind: ProjectKind, cx: &App) -> &'static str {
+pub(super) fn kind_label(kind: ProjectKind, cx: &App) -> &'static str {
     let key = match kind {
         ProjectKind::Mod => "discover.kind.mod",
         ProjectKind::Modpack => "discover.kind.modpack",

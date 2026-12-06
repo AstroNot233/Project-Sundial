@@ -3,13 +3,27 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use axlauncher_event::ReserveError;
+use tokio::sync::Notify;
 
-use super::{ContentTasks, State};
+use super::{ContentTasks, State, lock_state};
 use crate::desktop::content::{FOLDER_RELEASE_TIMEOUT, OperationError};
+
+#[derive(Default)]
+pub(super) struct RefreshSettlement {
+    idle: Condvar,
+    changed: Notify,
+}
+
+impl RefreshSettlement {
+    pub(super) fn notify(&self) {
+        self.idle.notify_all();
+        self.changed.notify_waiters();
+    }
+}
 
 #[derive(Default)]
 pub(super) struct DirectoryAccess {
@@ -97,7 +111,7 @@ impl ContentTasks {
         &self,
         directory: &Path,
     ) -> Result<DirectoryHold, ReserveError> {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = lock_state(&self.state);
         if !state
             .directories
             .get(directory)
@@ -113,7 +127,7 @@ impl ContentTasks {
         directory: &Path,
         timeout: Duration,
     ) -> io::Result<DirectoryHold> {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = lock_state(&self.state);
         if state
             .directories
             .get(directory)
@@ -130,7 +144,7 @@ impl ContentTasks {
         &self,
         directory: &Path,
     ) -> Result<DirectoryHold, OperationError> {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = lock_state(&self.state);
         if state.closed {
             return Err(OperationError::Closed);
         }
@@ -151,16 +165,34 @@ impl ContentTasks {
         &self,
         directory: &Path,
     ) -> Result<(), OperationError> {
-        let state = self.state.lock().expect("content tasks");
+        let state = lock_state(&self.state);
         self.wait_for_refreshes(state, directory, FOLDER_RELEASE_TIMEOUT)
             .map_err(|_| OperationError::Busy)
+    }
+
+    pub(in crate::desktop::events::content) async fn quiesce(
+        &self,
+        directory: &Path,
+    ) -> Result<(), OperationError> {
+        lock_state(&self.state).cancel_refreshes(directory);
+        tokio::time::timeout(FOLDER_RELEASE_TIMEOUT, self.wait_until_settled(directory))
+            .await
+            .map_err(|_| OperationError::Busy)
+    }
+
+    async fn wait_until_settled(&self, directory: &Path) {
+        let mut settled = self.settled.changed.notified();
+        while lock_state(&self.state).refreshing(directory) {
+            settled.await;
+            settled = self.settled.changed.notified();
+        }
     }
 
     pub(in crate::desktop::events::content) fn hold_mutation(
         &self,
         directory: &Path,
     ) -> Result<DirectoryHold, OperationError> {
-        let mut state = self.state.lock().expect("content tasks");
+        let mut state = lock_state(&self.state);
         if state.closed {
             return Err(OperationError::Closed);
         }
@@ -198,6 +230,7 @@ impl ContentTasks {
     ) -> io::Result<()> {
         state.cancel_refreshes(directory);
         let (state, _) = self
+            .settled
             .idle
             .wait_timeout_while(state, timeout, |state| state.refreshing(directory))
             .expect("wait for content tasks");

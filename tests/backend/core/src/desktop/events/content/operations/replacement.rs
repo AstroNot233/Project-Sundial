@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::Platform;
 use std::{fs, path::Path, time::SystemTime};
 
 use axlauncher_content_index::{
     CacheRow, Channel, ContentIndex, ContentPath, Dependency, DependencyKind, FileStamp, Lookup,
-    Platform, Sha1, unix_nanos,
+    Sha1, unix_nanos,
 };
 use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest};
 use axlauncher_spi::curseforge::{File, FileHash, FileReleaseType};
@@ -20,6 +21,7 @@ use crate::desktop::{
 const OLD: &str = "mods/example.jar.disabled";
 const NEW: &str = "mods/next.jar.disabled";
 const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+const FINGERPRINT: u32 = 17;
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -35,7 +37,7 @@ impl Fixture {
         let data = DataDir::isolated(root.path()).unwrap();
         let instance = fixture(&data);
         let lifecycle = DesktopLifecycle::start().unwrap();
-        let content = DesktopContent::new(data, &lifecycle.events());
+        let content = crate::desktop::bootstrap::content_client(&lifecycle.events()).bind(data);
         let path = instance.directory().join(OLD);
         fs::rename(instance.directory().join("mods/example.jar"), &path).unwrap();
         let metadata = path.metadata().unwrap();
@@ -119,7 +121,7 @@ fn published(direct: bool) -> PublishedVersion {
         is_available: direct,
         game_versions: vec![],
         file_date: None,
-        file_fingerprint: None,
+        file_fingerprint: Some(FINGERPRINT),
         release_type: Some(FileReleaseType::Release),
         download_count: None,
         is_server_pack: None,
@@ -134,6 +136,7 @@ fn published(direct: bool) -> PublishedVersion {
     let mut record = record(file.id, &file.file_name);
     record.dependencies.push(Dependency {
         project: Some(ProjectRef::new(Platform::CurseForge, 33)),
+        version: None,
         kind: DependencyKind::Required,
     });
     PublishedVersion {
@@ -203,9 +206,10 @@ fn switch_preserves_disabled_state_and_seeds_the_downloaded_version() {
     );
     assert_eq!(fs::read(instance.directory().join(NEW)).unwrap(), b"def");
     assert!(!instance.directory().join(OLD).exists());
-    let record = ContentIndex::new(&content.data)
-        .session()
-        .unwrap()
+    let index = ContentIndex::new(&content.data);
+    let session = index.session().unwrap();
+    assert_eq!(session.fingerprint(&digest).unwrap(), Some(FINGERPRINT));
+    let record = session
         .describe(&[digest], None)
         .unwrap()
         .remove(0)

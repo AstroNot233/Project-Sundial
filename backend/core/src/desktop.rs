@@ -31,6 +31,8 @@ pub mod downloads;
 pub mod events;
 #[path = "desktop/installation/service.rs"]
 pub mod installation;
+#[path = "desktop/instance_model/identity.rs"]
+mod instance_identity;
 #[path = "desktop/instance_model/model.rs"]
 pub mod instance_model;
 #[path = "desktop/instance_settings/tree_commands.rs"]

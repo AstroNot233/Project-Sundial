@@ -269,6 +269,7 @@ impl AccountsPanel {
                 &mut self.snapshot,
                 &mut self.root_session,
                 service.root(),
+                service.device_root(),
                 self.root_loaded && error.is_none(),
                 slot,
             );

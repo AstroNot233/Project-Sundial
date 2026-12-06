@@ -294,7 +294,7 @@ fn scan_files(directory: &Path) -> io::Result<Vec<(ScanFile, ResourceKind, bool)
     Ok(files)
 }
 
-fn scan_file(resource: Resource) -> Option<(ScanFile, ResourceKind, bool)> {
+pub(super) fn scan_file(resource: Resource) -> Option<(ScanFile, ResourceKind, bool)> {
     let toggle = profile::toggle_state(resource.kind, &resource.relative_path)?;
     let counterpart = ContentPath::new(toggle.counterpart).ok();
     let scan = ScanFile::new(

@@ -17,7 +17,7 @@ use axlauncher_ui::{
 use crate::i18n::{interpolate, tr};
 
 use super::ContentIndexDebug;
-use super::actions::warning_text;
+use super::feedback::warning_text;
 
 type Choose = dyn Fn(VersionRef, &mut Window, &mut App);
 

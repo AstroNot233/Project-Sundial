@@ -9,6 +9,7 @@ fn data_pack_filter_survives_pagination_as_a_project_type_facet() {
         "terralith".into(),
         Some(ProjectKind::DataPack),
         Some(SearchSort::Downloads),
+        None,
         16,
     )
     .unwrap();
@@ -20,6 +21,84 @@ fn data_pack_filter_survives_pagination_as_a_project_type_facet() {
         "project_type:datapack"
     );
     assert_eq!(request.sort().as_str(), "downloads");
+}
+
+#[test]
+fn instance_search_requires_the_exact_version_and_any_supported_loader() {
+    use axlauncher_content_index::{Channel, Target};
+
+    let target = SearchTarget::from_instance(Target::new(
+        vec!["quilt".into(), "fabric".into()],
+        "1.21.1".into(),
+        Channel::Release,
+    ));
+    let request = search_request(
+        "example".into(),
+        Some(ProjectKind::Mod),
+        None,
+        Some(&target),
+        0,
+    )
+    .unwrap();
+    let facets: Vec<Vec<_>> = request
+        .facets
+        .iter()
+        .map(|group| {
+            group
+                .iter()
+                .map(|facet| facet.expression(request.method))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        facets,
+        [
+            vec!["project_type:mod"],
+            vec!["versions:1.21.1"],
+            vec!["categories:quilt", "categories:fabric"]
+        ]
+    );
+}
+
+#[test]
+fn local_alias_requires_game_and_loader_on_the_same_release() {
+    use axlauncher_content_index::{Channel, Target};
+
+    let target = SearchTarget::from_instance(Target::new(
+        vec!["fabric".into()],
+        "1.21.1".into(),
+        Channel::Release,
+    ));
+    let version = |game: &str, loader: &str| Version {
+        id: "lPghydfa".into(),
+        project_id: "LNytGWDc".into(),
+        name: "Example".into(),
+        version_number: "1".into(),
+        version_type: axlauncher_spi::modrinth::VersionType::Release,
+        date_published: "2026-02-01T00:00:00Z".into(),
+        game_versions: vec![game.into()],
+        loaders: vec![loader.into()],
+        files: Vec::new(),
+        changelog: None,
+        changelog_url: None,
+        author_id: None,
+        status: None,
+        featured: None,
+        downloads: None,
+        dependencies: Vec::new(),
+    };
+    assert!(!version_matches_target(
+        &version("1.21.1", "neoforge"),
+        &target
+    ));
+    assert!(!version_matches_target(
+        &version("1.20.1", "fabric"),
+        &target
+    ));
+    assert!(version_matches_target(
+        &version("1.21.1", "fabric"),
+        &target
+    ));
 }
 
 #[test]

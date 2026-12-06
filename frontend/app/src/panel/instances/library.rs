@@ -13,7 +13,7 @@ use axlauncher_ui::{
 
 use crate::i18n::tr;
 
-use super::{RootView, instance_row};
+use super::{OpenInstanceContent, RootView, instance_row};
 use crate::panel::java::InstancePicker;
 
 /// How the instance library lays out its instances.
@@ -65,34 +65,47 @@ impl RootView {
     }
 
     /// Lays out every instance as rows or cards, with the selected one's tools below.
-    pub(super) fn render_library(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+    pub(super) fn render_library(
+        &self,
+        open: OpenInstanceContent,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         if self.library_view == LibraryView::Details {
-            let rows: Vec<_> = self
-                .instances
-                .entries()
-                .enumerate()
-                .map(|(index, entry)| self.render_instance(index, entry, cx).into_any_element())
-                .collect();
-            return v_flex()
-                .w_full()
-                .overflow_hidden()
-                .rounded_lg()
-                .children(rows)
-                .into_any_element();
+            return self.render_library_rows(open, cx);
         }
         let cards: Vec<_> = self
             .instances
             .entries()
             .map(|entry| self.render_card(entry, cx))
             .collect();
-        let tools = self
-            .instances
-            .selected()
-            .map(|entry| self.render_instance_tools(entry, cx).into_any_element());
+        let tools = self.instances.selected().map(|entry| {
+            self.render_instance_tools(entry, open, cx)
+                .into_any_element()
+        });
         v_flex()
             .gap_3()
             .child(h_flex().flex_wrap().gap_3().children(cards))
             .children(tools)
+            .into_any_element()
+    }
+
+    fn render_library_rows(
+        &self,
+        open: OpenInstanceContent,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let rows: Vec<_> = self
+            .instances
+            .entries()
+            .enumerate()
+            .map(|(index, entry)| self.render_instance(index, entry, open, cx))
+            .map(IntoElement::into_any_element)
+            .collect();
+        v_flex()
+            .w_full()
+            .overflow_hidden()
+            .rounded_lg()
+            .children(rows)
             .into_any_element()
     }
 
@@ -177,6 +190,7 @@ impl RootView {
         &self,
         index: usize,
         entry: &Instance,
+        open: OpenInstanceContent,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         let directory = entry.location().directory();
@@ -198,13 +212,14 @@ impl RootView {
             Self::row_listener(entry.location().directory().to_path_buf(), cx),
         );
         v_flex().child(row).when(selected, |instance| {
-            instance.child(self.render_instance_tools(entry, cx))
+            instance.child(self.render_instance_tools(entry, open, cx))
         })
     }
 
     pub(super) fn render_instance_tools(
         &self,
         entry: &Instance,
+        open: OpenInstanceContent,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         v_flex()
@@ -216,6 +231,7 @@ impl RootView {
                 h_flex()
                     .gap_2()
                     .flex_wrap()
+                    .children(self.instance_content_button(entry, open, cx))
                     .children(self.instance_memory_button(entry, cx))
                     .children(self.instance_upgrade_button(entry, cx))
                     .children(self.instance_isolation_button(entry, cx))

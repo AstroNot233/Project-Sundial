@@ -4,25 +4,14 @@
 use super::*;
 
 #[test]
-fn root_commands_validate_against_the_latest_committed_workspace() {
+fn root_commands_reject_the_managed_workspace_and_preserve_external_roots() {
     let fixture = fixture();
-    let workspace = fixture.data.path(DataPath::Root).join("new workspace");
-    let candidate = workspace.join("minecraft");
-    std::fs::create_dir_all(&candidate).unwrap();
-    let set_workspace = fixture
-        .service
-        .submit(SettingsRequest::Workspace(Some(workspace.clone())));
+    let conflicting = fixture.data.path(DataPath::Workspace).join("minecraft");
+    std::fs::create_dir_all(&conflicting).unwrap();
     let add_conflicting_root = fixture
         .service
-        .submit(SettingsRequest::AddMinecraftRoot(candidate.clone()));
-    let commit = reply(set_workspace).unwrap().unwrap();
-    assert_eq!(commit.payload().paths().workspace(), workspace);
+        .submit(SettingsRequest::AddMinecraftRoot(conflicting));
     assert!(reply(add_conflicting_root).is_err());
-    let terminal = fixture.settled.recv_timeout(DEADLINE).unwrap();
-    assert_eq!(
-        terminal.metadata().state_version,
-        commit.metadata().state_version
-    );
     let failure = fixture.settled.recv_timeout(DEADLINE).unwrap();
     assert_eq!(failure.payload().outcome(), SettingsOutcome::Failed);
     assert_eq!(failure.metadata().state_version, None);
@@ -34,7 +23,8 @@ fn root_commands_validate_against_the_latest_committed_workspace() {
         0
     );
 
-    reply(fixture.service.submit(SettingsRequest::Workspace(None))).unwrap();
+    let candidate = fixture.data.path(DataPath::Root).join("external-minecraft");
+    std::fs::create_dir_all(&candidate).unwrap();
     let added = reply(
         fixture
             .service

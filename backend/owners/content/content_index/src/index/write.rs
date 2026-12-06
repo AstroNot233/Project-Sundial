@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_domain::content::{ProjectRef, VersionRef};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::PreparedIcon;
-use crate::{ProjectRef, Sha1, VersionRef, clock::DAY};
+use crate::{Sha1, clock::DAY};
 
 use super::{IndexError, IndexSession, Lookup, ProjectRecord, UpdateRecord, VersionRecord, icons};
 
@@ -91,6 +92,7 @@ impl IndexSession<'_> {
         for lookup in records.lookups {
             let expires = lookup.version.is_none().then(|| self.ttl(now, CHECK_TTL));
             store_lookup(transaction, lookup, now, expires)?;
+            self.learn_equivalences(transaction, &lookup.sha1, now)?;
         }
         for update in records.updates {
             store_update(transaction, update, now, self.ttl(now, CHECK_TTL))?;
@@ -157,11 +159,12 @@ fn store_version(
         .prepare_cached("DELETE FROM version_dependency WHERE version_ref = ?1")?
         .execute([version.reference.as_str()])?;
     let mut insert =
-        connection.prepare_cached("INSERT INTO version_dependency VALUES (?1, ?2, ?3)")?;
+        connection.prepare_cached("INSERT INTO version_dependency VALUES (?1, ?2, ?3, ?4)")?;
     for dependency in &version.dependencies {
         insert.execute(params![
             version.reference.as_str(),
             dependency.project.as_ref().map(ProjectRef::as_str),
+            dependency.version.as_ref().map(VersionRef::as_str),
             dependency.kind as u8,
         ])?;
     }
@@ -208,7 +211,7 @@ fn store_lookup(
         )?
         .execute(params![
             lookup.sha1.as_str(),
-            lookup.platform.as_str(),
+            lookup.platform.to_string(),
             version,
             now,
             expires

@@ -17,6 +17,7 @@ dev-tools = []
 axlauncher_attributes = { workspace = true }
 axlauncher_content_catalog = { workspace = true }
 axlauncher_content_index = { workspace = true }
+axlauncher_content_names = { workspace = true }
 axlauncher_domain = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_event = { workspace = true }
