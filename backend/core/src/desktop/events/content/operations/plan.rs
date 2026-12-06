@@ -8,34 +8,33 @@ use std::{
     time::Duration,
 };
 
-use axlauncher_content_index::{
-    ContentIndex, ContentPath, FileStamp, HashedFile, InstalledMatch, Sha1, Target, unix_nanos,
-};
+use axlauncher_content_index::{ContentIndex, InstalledMatch, Sha1, Target};
 use axlauncher_event::{
     CallbackOptions, EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope,
     LifecyclePhase,
 };
-use axlauncher_instance_content::file_reads::LocalHash;
 use axlauncher_instance_content::{
+    file_reads::{ArchivedFile, LocalHash, read_archives},
     operations::ChannelPolicy,
     plan::{self, InstalledFile, InstalledSet, PlanRequest, PlannedInstall},
 };
 use axlauncher_scheduler_backend::SchedulerError;
 use axlauncher_spi::modrinth::ProjectKey;
-use axlauncher_state::profile::{ContentBasis, ContentDestination, content_basis};
+use axlauncher_state::profile::{
+    ContentBasis, ContentDestination, content_basis, scan_destination,
+};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
-use std::path::Path;
 use uuid::Uuid;
 
 use crate::desktop::curseforge::DesktopCurseForge;
 
 use super::super::{
     ContentError, ContentInstance, DesktopContent, Platform, ProjectRef,
-    adapters::{ModrinthPort, on_remote},
+    adapters::{ModrinthPort, identify_archives, on_remote},
+    round::scan_file,
 };
 
-mod identification;
 pub use axlauncher_instance_content::plan::{
     PlanNote, PlanNoteKind, Suggestion, Unresolved, UnresolvedReason,
 };
@@ -196,13 +195,11 @@ async fn review(data: DataDir, request: Review) -> Result<ContentPlan, ContentEr
     let client = modrinth.as_ref();
     let _lease = client.map(DesktopModrinth::hold);
     let modern = client.map(ModrinthPort);
-    let (basis, installed, equivalences) = inventory(
-        &data,
-        request.instance.game_directory(),
-        &request.destination,
-        |hashes| identification::identify(&data, modern.as_ref(), hashes),
-    )
-    .await?;
+    let (basis, installed, equivalences) =
+        inventory(&data, &request.instance, &request.destination, |hashes| {
+            identify_archives(&data, modern.as_ref(), hashes)
+        })
+        .await?;
     let resolved = plan::plan(
         modern.as_ref(),
         &DesktopCurseForge,
@@ -315,20 +312,22 @@ async fn forge_projects(projects: &[u32]) -> Vec<(ProjectRef, String)> {
 
 async fn inventory<F: Future<Output = Result<(), ContentError>>>(
     data: &DataDir,
-    directory: &Path,
+    instance: &ContentInstance,
     destination: &ContentDestination,
     identify: impl FnOnce(Vec<LocalHash>) -> F,
 ) -> Result<(ContentBasis, InstalledSet, Vec<(ProjectRef, ProjectRef)>), ContentError> {
+    let directory = instance.game_directory();
     let basis = content_basis(directory, destination).map_err(plan_error)?;
-    let inventory = identification::scan(directory, destination)?;
-    let hashes: Vec<_> = inventory
-        .iter()
-        .map(|(_, file, _)| file.sha1.clone())
-        .collect();
+    let inventory = scan_installed(instance, destination).await?;
+    let hashes: Vec<_> = inventory.iter().map(|file| file.sha1().clone()).collect();
     let index = ContentIndex::new(data);
     let mut matches = installed_matches(&index, &hashes)?;
-    let unidentified =
-        identification::unidentified_files(&inventory, &matches, directory, destination);
+    let unidentified: Vec<_> = inventory
+        .iter()
+        .zip(&matches)
+        .filter(|(_, matched)| matched.is_none())
+        .map(|(file, _)| file.local_hash(directory))
+        .collect();
     if !unidentified.is_empty() {
         identify(unidentified).await?;
         matches = installed_matches(&index, &hashes)?;
@@ -339,11 +338,34 @@ async fn inventory<F: Future<Output = Result<(), ContentError>>>(
     let installed = inventory
         .into_iter()
         .zip(matches)
-        .filter_map(|((path, file, enabled), matched)| {
-            installed_file(path, file, enabled, matched?)
-        })
+        .filter_map(|(file, matched)| Some(installed_file(file, matched?)))
         .collect();
-    Ok((basis, InstalledSet(installed), equivalences(data, &index)?))
+    let pairs = super::super::equivalences::project_pairs(data).map_err(plan_error)?;
+    Ok((basis, InstalledSet(installed), pairs))
+}
+
+async fn scan_installed(
+    instance: &ContentInstance,
+    destination: &ContentDestination,
+) -> Result<Vec<ArchivedFile>, ContentError> {
+    let directory = instance.game_directory();
+    let cache = instance.read_cache()?;
+    let files = scan_destination(directory, destination).map_err(plan_error)?;
+    read_archives(directory, &cache, files.into_iter().filter_map(scan_file))
+        .await
+        .map_err(plan_error)
+}
+
+fn installed_file(file: ArchivedFile, matched: InstalledMatch) -> InstalledFile {
+    let (path, stamp, sha1, enabled) = file.into_parts();
+    InstalledFile {
+        path,
+        stamp,
+        sha1,
+        enabled,
+        project: matched.project,
+        version: Some(matched.reference),
+    }
 }
 
 fn installed_matches(
@@ -354,44 +376,6 @@ fn installed_matches(
         .session()
         .and_then(|session| session.installed_matches(hashes))
         .map_err(plan_error)
-}
-
-fn installed_file(
-    path: ContentPath,
-    file: HashedFile,
-    enabled: bool,
-    matched: InstalledMatch,
-) -> Option<InstalledFile> {
-    Some(InstalledFile {
-        path,
-        enabled,
-        stamp: FileStamp {
-            size: file.size,
-            mtime_ns: unix_nanos(file.modified?)?,
-        },
-        sha1: file.sha1,
-        project: matched.project,
-        version: Some(matched.reference),
-    })
-}
-
-fn equivalences(
-    data: &DataDir,
-    index: &ContentIndex,
-) -> Result<Vec<(ProjectRef, ProjectRef)>, ContentError> {
-    let mut equivalences = index
-        .session()
-        .and_then(|session| session.learned_equivalences())
-        .map_err(plan_error)?;
-    match axlauncher_content_names::NameIndex::embedded(data) {
-        Ok(names) => equivalences.extend(
-            names
-                .pairs()
-                .map(|(left, right)| (left.clone(), right.clone())),
-        ),
-        Err(error) => tracing::warn!(%error, "could not read curated content pairs"),
-    }
-    Ok(equivalences)
 }
 
 fn plan_error(error: impl std::fmt::Display) -> ContentError {

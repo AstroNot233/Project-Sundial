@@ -251,10 +251,6 @@ impl ContentIndexDebug {
         }
     }
 
-    pub(in crate::panel) fn content_service(&self, data: DataRoot) -> DesktopContent {
-        self.client.bind(data)
-    }
-
     fn selection(&self) -> Option<(&DesktopContent, &ContentInstance)> {
         self.service.as_ref().zip(self.instance.as_ref())
     }

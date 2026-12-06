@@ -13,6 +13,7 @@ use axlauncher_storage::DataDir;
 use tokio::runtime::{Builder, Runtime};
 
 mod adapters;
+mod equivalences;
 mod instance;
 pub(in crate::desktop) mod instance_upgrade;
 mod listing;

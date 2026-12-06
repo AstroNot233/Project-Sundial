@@ -178,7 +178,7 @@ async fn a_manually_added_archive_is_identified_before_dependency_planning() {
     let hash = record.primary_sha1.clone().unwrap();
     let (basis, installed, equivalences) = inventory(
         &data,
-        directory,
+        &instance,
         &ContentDestination::Mods,
         |hashes| async move {
             assert_eq!(hashes.len(), 1);

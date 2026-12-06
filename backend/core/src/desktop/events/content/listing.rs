@@ -113,15 +113,19 @@ fn installed_projects(data: &DataDir, list: ContentList) -> BTreeSet<ProjectRef>
         .filter(|entry| entry.enabled)
         .flat_map(|entry| entry.identities().cloned())
         .collect();
-    match axlauncher_content_names::NameIndex::embedded(data) {
-        Ok(names) => {
-            let counterparts: Vec<_> = installed
-                .iter()
-                .flat_map(|project| names.counterparts(project).cloned())
-                .collect();
-            installed.extend(counterparts);
+    let pairs = match super::equivalences::project_pairs(data) {
+        Ok(pairs) => pairs,
+        Err(error) => {
+            tracing::warn!(%error, "could not load installed content counterparts");
+            return installed;
         }
-        Err(error) => tracing::warn!(%error, "could not load installed content counterparts"),
+    };
+    for (left, right) in pairs {
+        if installed.contains(&left) {
+            installed.insert(right);
+        } else if installed.contains(&right) {
+            installed.insert(left);
+        }
     }
     installed
 }

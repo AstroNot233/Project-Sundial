@@ -85,7 +85,7 @@ impl Row {
 #[derive(Default)]
 pub struct NameIndex {
     rows: BTreeMap<ProjectRef, Vec<Row>>,
-    counterparts: BTreeMap<ProjectRef, BTreeSet<ProjectRef>>,
+    pairs: Vec<(ProjectRef, ProjectRef)>,
     terms: BTreeSet<String>,
 }
 
@@ -121,11 +121,7 @@ impl NameIndex {
         {
             return Err(NameIndexError::InvalidData);
         }
-        self.counterparts
-            .entry(modern.clone())
-            .or_default()
-            .insert(forge.clone());
-        self.counterparts.entry(forge).or_default().insert(modern);
+        self.pairs.push((modern, forge));
         Ok(())
     }
 
@@ -134,17 +130,9 @@ impl NameIndex {
         self.rows.get(project)?.first().map(Row::names)
     }
 
-    /// Curated equivalents verified or paired by the input data.
-    pub fn counterparts(&self, project: &ProjectRef) -> impl Iterator<Item = &ProjectRef> {
-        self.counterparts.get(project).into_iter().flatten()
-    }
-
-    /// Each curated Modrinth and CurseForge pair appears once.
+    /// Each Modrinth and CurseForge pair from the names database appears once.
     pub fn pairs(&self) -> impl Iterator<Item = (&ProjectRef, &ProjectRef)> {
-        self.counterparts
-            .iter()
-            .filter(|(project, _)| project.platform() == Some(Platform::Modrinth))
-            .flat_map(|(modern, forge)| forge.iter().map(move |forge| (modern, forge)))
+        self.pairs.iter().map(|(modern, forge)| (modern, forge))
     }
 
     /// Best matching project per reference, with a bounded ambiguous abbreviation tier.

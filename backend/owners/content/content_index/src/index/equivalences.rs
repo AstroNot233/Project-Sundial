@@ -9,17 +9,6 @@ use crate::Sha1;
 use super::{IndexError, IndexSession, columns::project_ref};
 
 impl IndexSession<'_> {
-    /// Provider projects associated with each installed file's SHA-1.
-    pub fn project_identities(&self, hashes: &[Sha1]) -> Result<Vec<Vec<ProjectRef>>, IndexError> {
-        let snapshot = self.connection.unchecked_transaction()?;
-        let result = hashes
-            .iter()
-            .map(|hash| identities(&snapshot, hash))
-            .collect::<Result<_, _>>()?;
-        snapshot.commit()?;
-        Ok(result)
-    }
-
     /// Project pairs learned from provider matches for identical file bytes.
     pub fn learned_equivalences(&self) -> Result<Vec<(ProjectRef, ProjectRef)>, IndexError> {
         let mut query = self.connection.prepare_cached(

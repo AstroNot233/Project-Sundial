@@ -116,10 +116,7 @@ impl RootView {
     ) -> Option<Button> {
         let instance = entry.content_instance()?;
         entry.game()?.base()?;
-        let service = self
-            .content_index
-            .read(cx)
-            .content_service(self.paths.clone()?);
+        let service = self.content_client.bind(self.paths.clone()?);
         let name = entry.name().to_owned();
         Some(
             Button::new("instance-add-content")

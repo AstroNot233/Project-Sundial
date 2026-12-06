@@ -50,7 +50,10 @@ function insertEntries(database: DatabaseSync, entries: Iterable<Entry>, resolut
   const name = database.prepare("INSERT INTO name(zh, en, abbreviations) VALUES (?, ?, ?)");
   const project = database.prepare("INSERT INTO project VALUES (?, ?)");
   const tag = database.prepare("INSERT INTO tag VALUES (?, ?)");
-  const pair = database.prepare("INSERT OR IGNORE INTO project_pair VALUES (?, ?, 0)");
+  database.exec(`CREATE TEMP TABLE candidate_pair (
+    modern TEXT NOT NULL, forge TEXT NOT NULL, PRIMARY KEY (modern, forge)
+  ) WITHOUT ROWID`);
+  const pair = database.prepare("INSERT OR IGNORE INTO candidate_pair VALUES (?, ?)");
   const seen = new Set<string>();
   for (const entry of entries) {
     const references = [...new Set(entry.links.flatMap((link) => {
@@ -71,6 +74,14 @@ function insertEntries(database: DatabaseSync, entries: Iterable<Entry>, resolut
       pair.run(`modrinth:${item.modern}`, `curseforge:${item.forge}`);
     }
   }
+  // Separate source entries can disagree even when each entry has one match.
+  database.exec(`INSERT INTO project_pair
+    SELECT modern, forge FROM (
+      SELECT modern, forge,
+        count(*) OVER (PARTITION BY modern) AS modern_count,
+        count(*) OVER (PARTITION BY forge) AS forge_count
+      FROM candidate_pair
+    ) WHERE modern_count = 1 AND forge_count = 1`);
 }
 
 function clean(value: string | null): string {

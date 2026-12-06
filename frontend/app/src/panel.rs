@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use axlauncher_core::desktop::accounts::PreviewSession;
 use axlauncher_core::desktop::accounts::SignInProxy;
 use axlauncher_core::desktop::bootstrap::DataRoot;
+use axlauncher_core::desktop::content::ContentClient;
 use axlauncher_core::desktop::events::{DesktopEvents, EventOrigin, EventScope};
 use axlauncher_core::desktop::settings::{
     SettingsClient, SettingsCommandError, SettingsReply, SettingsSnapshot, ThemeChoice,
@@ -80,6 +81,7 @@ pub(crate) struct RootView {
     #[cfg(feature = "dev-tools")]
     content_debug: Entity<content_debug::ContentDebug>,
     content_index: Entity<instances::ContentIndexDebug>,
+    content_client: ContentClient,
     discover: Entity<Discover>,
     download_limits: download_limits::DownloadLimits,
     download_sources: service_sources::DownloadSources,

@@ -14,7 +14,6 @@ pub(super) fn instance_content_edge(owner: &str, dependency: &str) -> bool {
     matches!(
         dependency,
         "axlauncher_content_index"
-            | "axlauncher_content_names"
             | "axlauncher_download_spi"
             | "axlauncher_spi"
             | "axlauncher_domain"

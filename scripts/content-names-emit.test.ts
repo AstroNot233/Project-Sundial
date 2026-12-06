@@ -32,3 +32,24 @@ void test("emits only names, allowed tags, references, and pairs", (context) => 
   assert.equal(chineseTag("MCreator"), false);
   assert.equal(chineseTag("Lib"), false);
 });
+
+void test("conflicting pairs across entries keep their names but do not become identities", (context) => {
+  const directory = mkdtempSync(join(tmpdir(), "content-names-"));
+  context.after(() => { rmSync(directory, { recursive: true, force: true }); });
+  const path = join(directory, "names.sqlite3");
+  const entry = (modern: string, forge: string): Entry => ({
+    zh: null, en: forge, abbreviations: null, tags: [], links: [
+      { provider: "modrinth", kind: "mod", key: modern, suffix: "" },
+      { provider: "curseforge", kind: "mod", key: forge, suffix: "" },
+    ],
+  });
+  const refs = new Map([
+    ["modrinth:mod:modern", "abcd1234"], ["modrinth:mod:other", "abcd1235"],
+    ["curseforge:mod:first", "100"], ["curseforge:mod:second", "101"],
+    ["curseforge:mod:independent", "102"],
+  ]);
+  writeNames(path, [entry("modern", "first"), entry("modern", "second"), entry("other", "independent")], refs);
+  using database = new DatabaseSync(path, { readOnly: true });
+  assert.deepEqual(database.prepare("SELECT curseforge_ref FROM project_pair").all().map(row => row.curseforge_ref), ["curseforge:102"]);
+  assert.equal(database.prepare("SELECT COUNT(DISTINCT reference) AS total FROM project").get()?.total, refs.size);
+});

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pairLinks, verifyPair } from "./content-names-pair.ts";
+import { pairLinks } from "./content-names-pair.ts";
 import { lookupKey } from "./content-names-urls.ts";
 import type { Link } from "./content-names-urls.ts";
 
@@ -19,8 +19,8 @@ void test("pairs variant labels without trailing game versions and accounts for 
     ["curseforge:mod:create", "328085"], ["curseforge:mod:create-fabric", "624165"],
   ]);
   assert.deepEqual(pairLinks(links, resolutions), [
-    { modern: "LNytGWDc", forge: "328085", confidence: "curated" },
-    { modern: "Xbc0uyRg", forge: "624165", confidence: "curated" },
+    { modern: "LNytGWDc", forge: "328085" },
+    { modern: "Xbc0uyRg", forge: "624165" },
   ]);
   resolutions.delete("curseforge:mod:create");
   resolutions.delete("modrinth:mod:create-fabric");
@@ -35,12 +35,5 @@ void test("pairs only unambiguous suffixes within the same kind", () => {
     { provider: "curseforge", kind: "shader", key: "shader", suffix: "forge" },
   ];
   const resolutions = new Map(links.map((link) => [lookupKey(link), link.key]));
-  assert.deepEqual(pairLinks(links, resolutions), [{ modern: "modern", forge: "forge", confidence: "curated" }]);
-});
-
-void test("verification requires a matching SHA-1", () => {
-  const pair = { modern: "modern", forge: "10", confidence: "curated" } as const;
-  const hash = "abababababababababababababababababababab";
-  assert.equal(verifyPair(pair, new Set([hash]), [hash.toUpperCase()]).confidence, "verified");
-  assert.equal(verifyPair(pair, new Set([hash]), ["not-a-hash"]).confidence, "curated");
+  assert.deepEqual(pairLinks(links, resolutions), [{ modern: "modern", forge: "forge" }]);
 });

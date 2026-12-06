@@ -31,7 +31,7 @@ impl RootView {
         let java = Self::new_java_panel(loaded.paths.clone(), events.clone(), cx);
         #[cfg(feature = "dev-tools")]
         let download_debug = Self::new_download_debug(&loaded, &events, window, cx);
-        let content_index = Self::new_content_index(events.clone(), content, window, cx);
+        let content_index = Self::new_content_index(events.clone(), content.clone(), window, cx);
         let mut view = Self::assemble(
             RootInit {
                 loaded,
@@ -51,6 +51,7 @@ impl RootView {
                 #[cfg(feature = "dev-tools")]
                 download_debug,
                 content_index,
+                content_client: content,
             },
             window,
             cx,
@@ -72,6 +73,7 @@ impl RootView {
             #[cfg(feature = "dev-tools")]
             content_debug: cx.new(|cx| content_debug::ContentDebug::new(window, cx)),
             content_index: init.content_index,
+            content_client: init.content_client,
             events: init.events,
             ui: init.ui,
             game_language: init.game_language,

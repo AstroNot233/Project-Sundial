@@ -40,7 +40,7 @@ impl NameIndex {
 
     fn from_connection(connection: &Connection) -> Result<Self, NameIndexError> {
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version != 1 {
+        if version != 2 {
             return Err(NameIndexError::Schema(version));
         }
         let mut index = Self::default();
@@ -64,10 +64,11 @@ impl NameIndex {
             let project = ProjectRef::parse(&reference).ok_or(NameIndexError::InvalidData)?;
             index.add_row(project, Row::new(zh, en, &aliases, &tags));
         }
-        let mut pairs = connection.prepare(
-            "SELECT modrinth_ref, curseforge_ref, confidence FROM project_pair ORDER BY 1, 2",
-        )?;
-        let rows = pairs.query_map([], read_pair)?;
+        let mut pairs = connection
+            .prepare("SELECT modrinth_ref, curseforge_ref FROM project_pair ORDER BY 1")?;
+        let rows = pairs.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         for row in rows {
             let (modern, forge) = row?;
             let modern = ProjectRef::parse(&modern).ok_or(NameIndexError::InvalidData)?;
@@ -76,14 +77,6 @@ impl NameIndex {
         }
         Ok(index)
     }
-}
-
-fn read_pair(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String)> {
-    let confidence: i64 = row.get(2)?;
-    if !matches!(confidence, 0 | 1) {
-        return Err(rusqlite::Error::IntegralValueOutOfRange(2, confidence));
-    }
-    Ok((row.get(0)?, row.get(1)?))
 }
 
 pub(super) fn prepare_database(path: &Path) -> Result<(), NameIndexError> {

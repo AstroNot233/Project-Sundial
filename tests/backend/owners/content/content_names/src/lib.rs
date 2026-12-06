@@ -32,7 +32,6 @@ fn paired_projects_share_names_and_keep_their_provider_ids() {
     let index = fixture();
     let modern = ProjectRef::new(Platform::Modrinth, "Create");
     let forge = ProjectRef::new(Platform::CurseForge, 100);
-    assert_eq!(index.counterparts(&modern).collect::<Vec<_>>(), [&forge]);
     assert_eq!(index.names(&modern), index.names(&forge));
     assert_eq!(index.pairs().collect::<Vec<_>>(), [(&modern, &forge)]);
 }

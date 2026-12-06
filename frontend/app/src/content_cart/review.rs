@@ -13,6 +13,7 @@ use axlauncher_ui::{App, AsyncApp, Context, Window, WindowExt};
 
 use crate::{
     i18n::{interpolate, tr},
+    project_content::operation_error_key,
     ui_scheduler::{submit_latest_window_reply, submit_window_reply},
 };
 
@@ -179,7 +180,7 @@ impl Review {
         let (operation, admission) = match self.request.service.install(plan) {
             Ok(operation) => operation,
             Err(error) => {
-                self.state = State::Failed(install_error(error));
+                self.state = State::Failed(operation_error_key(error));
                 cx.notify();
                 return;
             }
@@ -224,7 +225,7 @@ impl Review {
         _: &mut Context<'_, Self>,
     ) {
         if let Err(error) = result {
-            self.state = State::Failed(install_error(error));
+            self.state = State::Failed(operation_error_key(error));
         }
     }
 
@@ -250,17 +251,4 @@ async fn install_with_receipt(
         )
     });
     result
-}
-
-fn install_error(error: OperationError) -> &'static str {
-    match error {
-        OperationError::Stale => "content-cart.stale",
-        OperationError::Unresolved => "content-cart.unresolved",
-        OperationError::Running => "content-index.running",
-        OperationError::Busy => "content-index.busy",
-        OperationError::TargetExists => "content-index.target-exists",
-        OperationError::InstanceChanged => "content-index.instance-changed",
-        OperationError::Cancelled => "downloads.cancelled",
-        OperationError::Closed | OperationError::Runtime => "content-index.operation-failed",
-    }
 }

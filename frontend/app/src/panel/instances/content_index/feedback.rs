@@ -9,6 +9,7 @@ use axlauncher_core::desktop::content::{
 use axlauncher_ui::{App, AsyncWindowContext, Notification, Window, WindowExt};
 
 use crate::i18n::{interpolate, tr};
+use crate::project_content::operation_error_key;
 
 pub(in crate::panel::instances::content_index) fn warning_text<'a>(
     cx: &App,
@@ -29,17 +30,7 @@ pub(super) fn finish_reveal(result: Result<PathBuf, ContentError>, cx: &mut Asyn
 }
 
 pub(super) fn operation_error(error: OperationError, window: &mut Window, cx: &mut App) {
-    let key = match error {
-        OperationError::Busy => "content-index.busy",
-        OperationError::Running => "content-index.running",
-        OperationError::InstanceChanged => "content-index.instance-changed",
-        OperationError::Cancelled => "downloads.cancelled",
-        OperationError::Stale => "content-cart.stale",
-        OperationError::Unresolved => "content-cart.unresolved",
-        OperationError::TargetExists => "content-index.target-exists",
-        OperationError::Closed | OperationError::Runtime => "content-index.operation-failed",
-    };
-    notify_error(tr(cx, key), window, cx);
+    notify_error(tr(cx, operation_error_key(error)), window, cx);
 }
 
 pub(super) fn switch_error(outcome: &SwitchOutcome, cx: &App) -> String {

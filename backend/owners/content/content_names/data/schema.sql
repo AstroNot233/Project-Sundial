@@ -1,7 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 Axolotl Team
 -- SPDX-License-Identifier: GPL-3.0-only
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 
 CREATE TABLE name (
     id INTEGER PRIMARY KEY,
@@ -23,8 +23,6 @@ CREATE TABLE tag (
 ) WITHOUT ROWID, STRICT;
 
 CREATE TABLE project_pair (
-    modrinth_ref TEXT NOT NULL,
-    curseforge_ref TEXT NOT NULL,
-    confidence INTEGER NOT NULL CHECK (confidence IN (0, 1)),
-    PRIMARY KEY (modrinth_ref, curseforge_ref)
+    modrinth_ref TEXT PRIMARY KEY,
+    curseforge_ref TEXT NOT NULL UNIQUE
 ) WITHOUT ROWID, STRICT;

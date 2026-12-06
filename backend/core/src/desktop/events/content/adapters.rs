@@ -237,3 +237,43 @@ async fn resolve_desktop(
     };
     resolve(index, hashes, context).await
 }
+
+pub(super) async fn identify_archives(
+    data: &DataDir,
+    modern: Option<&ModrinthPort<'_>>,
+    hashes: Vec<LocalHash>,
+) -> Result<(), ContentError> {
+    let catalog = modern.ok_or_else(|| {
+        ContentError::Plan("could not identify installed content through Modrinth".into())
+    })?;
+    let (send, receive) = mpsc::unbounded_channel();
+    for hash in hashes {
+        send.send(hash).map_err(|_| ContentError::Runtime)?;
+    }
+    drop(send);
+    let (progress, _updates) = mpsc::unbounded_channel();
+    let forge = DesktopCurseForge
+        .is_configured()
+        .then_some(&DesktopCurseForge);
+    let coverage = resolve(
+        ContentIndex::new(data),
+        receive,
+        ResolveContext {
+            catalog,
+            forge,
+            icons: &ProjectImages,
+            progress: &progress,
+            mode: Freshen::Expired,
+            target: None,
+            stop: &CancellationToken::new(),
+            include_icons: false,
+        },
+    )
+    .await;
+    match coverage {
+        RemoteCoverage::Complete | RemoteCoverage::Modrinth => Ok(()),
+        other => Err(ContentError::Plan(format!(
+            "could not identify installed content: {other:?}"
+        ))),
+    }
+}

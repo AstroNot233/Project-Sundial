@@ -9,12 +9,15 @@ use axlauncher_spi::modrinth::{
 };
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
+use futures::{StreamExt, stream};
 use url::Url;
 
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
     ProjectKind, ProjectSummary, Query, SearchSort, SearchTarget, VersionFile, VersionSummary,
 };
+
+const ALIAS_CHECK_CONCURRENCY: usize = 8;
 
 pub(super) async fn query(
     paths: Option<&DataDir>,
@@ -165,12 +168,28 @@ async fn local_projects(
         .map(ProjectKey::new)
         .collect::<Result<Vec<_>, _>>()?;
     let projects = service.get_projects_batched(&keys).await?;
-    Ok(projects
-        .into_iter()
-        .filter(|project| {
-            kind.is_none_or(|kind| kind.modrinth_type() == Some(project.project_type.as_str()))
-                && target.is_none_or(|target| matches_target(project, target))
+    let candidates = projects.into_iter().filter(|project| {
+        kind.is_none_or(|kind| kind.modrinth_type() == Some(project.project_type.as_str()))
+            && target.is_none_or(|target| might_match_target(project, target))
+    });
+    let matched: Vec<_> = stream::iter(candidates)
+        .map(|project| async move {
+            let Some(target) = target else { return Some(project) };
+            match has_matching_version(service, &project.id, target).await {
+                Ok(true) => Some(project),
+                Ok(false) => None,
+                Err(error) => {
+                    tracing::debug!(%error, project = %project.id, "could not verify local catalog match");
+                    None
+                }
+            }
         })
+        .buffered(ALIAS_CHECK_CONCURRENCY)
+        .collect()
+        .await;
+    Ok(matched
+        .into_iter()
+        .flatten()
         .map(|project| super::search::LocalProject {
             downloads: project.downloads,
             featured: false,
@@ -179,12 +198,44 @@ async fn local_projects(
         .collect())
 }
 
-fn matches_target(project: &Project, target: &SearchTarget) -> bool {
+fn might_match_target(project: &Project, target: &SearchTarget) -> bool {
     project
         .game_versions
         .iter()
         .any(|version| version == target.minecraft())
         && project
+            .loaders
+            .iter()
+            .any(|loader| target.loaders().contains(loader))
+}
+
+async fn has_matching_version(
+    service: &DesktopModrinth,
+    id: &str,
+    target: &SearchTarget,
+) -> Result<bool, CatalogError> {
+    let versions = service
+        .list_versions(ProjectVersions {
+            project: ProjectKey::new(id)?,
+            filters: VersionFilters {
+                game_versions: vec![target.minecraft().to_owned()],
+                loaders: target.loaders().to_vec(),
+                limit: Some(1),
+                ..VersionFilters::default()
+            },
+        })
+        .await?;
+    Ok(versions
+        .iter()
+        .any(|version| version.project_id == id && version_matches_target(version, target)))
+}
+
+fn version_matches_target(version: &Version, target: &SearchTarget) -> bool {
+    version
+        .game_versions
+        .iter()
+        .any(|game| game == target.minecraft())
+        && version
             .loaders
             .iter()
             .any(|loader| target.loaders().contains(loader))

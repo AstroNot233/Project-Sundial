@@ -8,7 +8,6 @@ export type Resolution = ReadonlyMap<string, string | null>;
 export interface Pair {
   modern: string;
   forge: string;
-  confidence: "curated" | "verified";
 }
 
 interface ResolvedLink {
@@ -35,7 +34,7 @@ function pairKind(links: readonly Link[], resolutions: Resolution, kind: Kind): 
 }
 
 function pair(modern: string, forge: string): Pair {
-  return { modern, forge, confidence: "curated" };
+  return { modern, forge };
 }
 
 function resolvedLinks(links: readonly Link[], resolutions: Resolution, provider: Link["provider"], kind: Kind): ResolvedLink[] {
@@ -49,9 +48,4 @@ function resolvedLinks(links: readonly Link[], resolutions: Resolution, provider
     if (!existing?.suffix) resolved.set(key, { id, suffix });
   }
   return [...resolved.values()];
-}
-
-export function verifyPair(pair: Pair, modern: ReadonlySet<string>, forge: Iterable<string>): Pair {
-  const verified = [...forge].some((hash) => /^[\da-f]{40}$/iu.test(hash) && modern.has(hash.toLowerCase()));
-  return verified ? { ...pair, confidence: "verified" } : pair;
 }
