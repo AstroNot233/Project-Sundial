@@ -31,7 +31,6 @@ import { pathToFileURL } from "node:url";
 const TRAILER_LINE = /^[A-Za-z][A-Za-z-]*: \S/u;
 const SIGN_OFF = /^Signed-off-by: .+ <.+@.+>$/mu;
 const COMMIT_FIELDS = 3;
-const TWO_PARENTS = 2;
 const NON_ASCII = /[^ -~]/u;
 const CO_AUTHOR_KEY = /^co-authored-by$/u;
 const TRAILER_OUTPUT = /^([A-Za-z][A-Za-z0-9-]{0,63}):[ \t]*(.*)$/u;
@@ -366,18 +365,18 @@ function checkMessageFile(messagePath: string): number {
 }
 
 function unsignedCommit(record: string): string | undefined {
-  const [sha = "", ...parents] = record.split(" ");
-  if (parents.length === TWO_PARENTS && isRoutineMerge(sha, parents)) return undefined;
+  const [sha = "", first, second, ...extra] = record.split(" ");
+  if (first !== undefined && second !== undefined && extra.length === 0 && isRoutineMerge(sha, first, second)) return undefined;
   const [shortSha, subject, message] = git(["show", "-s", "--no-show-signature",
     "--format=%h%x00%s%x00%B", sha, "--"]).split("\0", COMMIT_FIELDS);
   const trailers = git(["interpret-trailers", "--parse", "--no-divider"], message ?? "");
   return SIGN_OFF.test(trailers) ? undefined : `${shortSha ?? sha} ${subject ?? ""}`;
 }
 
-/// Routine only when `git merge-tree` reproduces the tree without conflicts; a
-/// hand-resolved conflict, including one kept to a parent's version, needs the trailer.
-function isRoutineMerge(sha: string, parents: readonly string[]): boolean {
-  const result = spawnSync("git", ["merge-tree", "--write-tree", "--no-messages", ...parents], { encoding: "utf8" });
+/// Routine only when `git merge-tree` reproduces the tree without conflicts; a hand-resolved conflict, including one kept to a parent's version, needs the trailer.
+/// `git --attr-source` needs git 2.41+, below the ubuntu-24.04 runner's 2.56.1, so the replay reads the first parent's attributes, not the checkout's: a merge that also rewrites them is not routine.
+function isRoutineMerge(sha: string, first: string, second: string): boolean {
+  const result = spawnSync("git", ["--attr-source", first, "merge-tree", "--write-tree", "--no-messages", first, second], { encoding: "utf8" });
   return result.status === 0 && result.stdout === git(["rev-parse", `${sha}^{tree}`]);
 }
 
