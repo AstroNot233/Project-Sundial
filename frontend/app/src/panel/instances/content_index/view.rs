@@ -10,9 +10,9 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Axis, Button, ButtonVariants, CheckboxState, Context,
     Disableable, GroupBox, IntoElement, Label, ListColumn, ListRowKind, ListSizingBehavior, Render,
-    ScrollableMask, Scrollbar, ScrollbarMode, Sizable, Window, compact_select, div, h_flex,
-    list_cell, list_header, list_header_cell, quiet_row_checkbox, secondary_button, uniform_list,
-    v_flex,
+    ScrollableMask, Scrollbar, ScrollbarMode, Sizable, Window, compact_select,
+    detail_toolbar_surface, div, h_flex, list_cell, list_header, list_header_cell,
+    quiet_row_checkbox, secondary_button, uniform_list, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -37,8 +37,12 @@ impl Render for ContentIndexDebug {
             .child(
                 v_flex()
                     .gap_3()
-                    .child(self.toolbar(cx))
-                    .child(self.management_toolbar(cx))
+                    .child(
+                        detail_toolbar_surface(cx)
+                            .rounded_lg()
+                            .child(self.toolbar(cx))
+                            .child(self.management_toolbar(cx)),
+                    )
                     .child(
                         div()
                             .debug_selector(|| "content-index-status".into())

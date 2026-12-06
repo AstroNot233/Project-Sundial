@@ -9,7 +9,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     Anchor, AnyElement, App, Button, ButtonVariants, Context, IconName, IntoElement, Label,
     QuietMenu, QuietMenuItem, RadioGroup, Sizable, Window, div, filter_button, h_flex,
-    primary_button, quiet_dropdown, search_input, v_flex,
+    primary_button, quiet_dropdown, search_input, toolbar_surface,
 };
 
 use super::super::{Discover, MODES, Mode, PROVIDERS, Provider, SearchSort, sort_options, tr};
@@ -22,8 +22,8 @@ impl Discover {
             .on_change(cx.listener(Self::select_mode));
         let input_label = tr(cx, self.input_label());
         let loading = self.request.is_some();
-        v_flex()
-            .gap_2()
+        toolbar_surface(cx)
+            .rounded_lg()
             .child(
                 h_flex()
                     .gap_3()
