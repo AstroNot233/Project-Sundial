@@ -24,7 +24,7 @@ env:
   # support --co-author-range; an unsupported pin fails the job instead of
   # skipping enforcement.
   #   git hash-object scripts/check-commit-message.ts
-  CHECKER_BLOB: 59a548c2d43b14d075090e2ba6e478170c84cf99
+  CHECKER_BLOB: 0318c0a2d78332b2e89c581f9c08c0bb72a29857
 
 jobs:
   repository:
