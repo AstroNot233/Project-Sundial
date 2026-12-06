@@ -87,7 +87,7 @@ where
             .icon
             .clone()
             .unwrap_or_else(|| Icon::new(IconName::ChevronDown))
-            .size(tokens::SEGMENT_ICON_SIZE)
+            .size(tokens::SELECT_CHEVRON_SIZE)
             .text_color(if self.active && !self.disabled {
                 fg
             } else {
@@ -104,7 +104,7 @@ where
             .rounded(tokens::CONTROL_RADIUS)
             .items_center()
             .justify_between()
-            .gap_1()
+            .gap(tokens::SELECT_GAP)
             .text_size(tokens::SELECT_TEXT)
             .line_height(tokens::SELECT_LINE)
             .font_weight(tokens::SELECT_WEIGHT)
