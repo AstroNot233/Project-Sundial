@@ -7,9 +7,9 @@
 use axlauncher_ui::GroupBox;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
-    IconName, IntoElement, Label, Render, ScrollableElement, Sizable, StyledExt, Window, div,
-    h_flex, navigation_rail, navigation_tile, shell_title_bar, v_flex,
+    ActiveTheme, AnyElement, Button, ButtonVariants, Context, DesignIcon, Disableable, ElementId,
+    Entity, Icon, IconName, IntoElement, Label, Render, ScrollableElement, Sizable, StyledExt,
+    Window, div, h_flex, navigation_rail, navigation_tile, shell_title_bar, v_flex,
 };
 
 use crate::i18n::tr;
@@ -49,18 +49,18 @@ impl Page {
         }
     }
 
-    fn icon(self) -> IconName {
+    fn icon(self) -> Icon {
         match self {
-            Self::Home => IconName::LayoutDashboard,
-            Self::Instances => IconName::Folder,
-            Self::Content => IconName::File,
-            Self::Discover => IconName::Globe,
-            Self::Downloads => IconName::ArrowDown,
-            Self::Settings => IconName::Settings,
+            Self::Home => DesignIcon::House.into(),
+            Self::Instances => DesignIcon::LibraryBig.into(),
+            Self::Content => DesignIcon::Package.into(),
+            Self::Discover => DesignIcon::Compass.into(),
+            Self::Downloads => DesignIcon::Download.into(),
+            Self::Settings => IconName::Settings.into(),
             #[cfg(feature = "dev-tools")]
-            Self::Debug => IconName::SquareTerminal,
+            Self::Debug => IconName::SquareTerminal.into(),
             #[cfg(feature = "dev-tools")]
-            Self::ComponentPreview => IconName::Palette,
+            Self::ComponentPreview => IconName::Palette.into(),
         }
     }
 }
@@ -104,9 +104,9 @@ impl RootView {
     fn render_sidebar(&self, cx: &Context<'_, Self>) -> AnyElement {
         let primary = [
             Page::Home,
+            Page::Discover,
             Page::Instances,
             Page::Content,
-            Page::Discover,
             Page::Downloads,
         ]
         .into_iter()
