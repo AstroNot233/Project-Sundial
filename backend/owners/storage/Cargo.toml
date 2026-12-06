@@ -11,6 +11,7 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+axlauncher_install_marker = { workspace = true }
 axlauncher_spi = { workspace = true }
 axlauncher_storage_layout = { workspace = true }
 cap-fs-ext = { workspace = true }
@@ -19,8 +20,6 @@ dirs = { workspace = true }
 dunce = { workspace = true }
 keyring = { workspace = true }
 open = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
 sha2 = { workspace = true }
 sysinfo = { workspace = true, features = ["system"] }
 tempfile = { workspace = true }

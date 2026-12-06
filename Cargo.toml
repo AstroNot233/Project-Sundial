@@ -6,6 +6,7 @@ resolver = "3"
 members = [
   "backend/contracts/domain",
   "backend/contracts/download_spi",
+  "backend/contracts/install_marker",
   "backend/contracts/network_spi",
   "backend/contracts/spi",
   "backend/core",
@@ -144,6 +145,7 @@ axlauncher_event = { path = "backend/event" }
 axlauncher_frontend = { path = "frontend/app" }
 axlauncher_host = { path = "host/entry" }
 axlauncher_install = { path = "backend/owners/install" }
+axlauncher_install_marker = { path = "backend/contracts/install_marker" }
 axlauncher_install_runtime = { path = "backend/workers/installation" }
 axlauncher_instance_content = { path = "backend/owners/content/instance_content" }
 axlauncher_launch = { path = "backend/owners/launch" }

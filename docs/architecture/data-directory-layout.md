@@ -189,17 +189,19 @@ a copied archive does not share credentials with its source.
 
 ## Install marker
 
-`InstallMarker` reads and atomically writes `.axolotl-install.json` beside the
-executable on Windows and Linux, or under `Contents/Resources` in the macOS
+The `.axolotl-install.json` contract belongs to `axlauncher_install_marker`,
+which the installer depends on as well. `InstallMarker` reads the marker beside
+the executable on Windows and Linux, or under `Contents/Resources` in the macOS
 application bundle. Schema 1 requires `channel` and `installer_kind` tokens and
 a positive Unix timestamp in seconds in `installed_at`. Invalid metadata does
 not satisfy P1. Read errors produce a startup diagnostic and allow the
-remaining checks to run. The Nix installed binary ships the marker next to
-the real executable, including when invoked through a profile symlink.
-Reproducible Nix builds use their source epoch as the packaging timestamp.
-Portable artifacts omit the marker. Installer authors using arbitrary
-prefixes should publish it so a launch from the installation directory
-is also recognized as installed.
+remaining checks to run. `axlauncher_storage::write_install_marker` publishes
+the marker atomically, because atomic publication stays in storage. The Nix
+installed binary ships the marker next to the real executable, including when
+invoked through a profile symlink. Reproducible Nix builds use their source
+epoch as the packaging timestamp. Portable artifacts omit the marker. Installer
+authors using arbitrary prefixes should publish it so a launch from the
+installation directory is also recognized as installed.
 
 ## Breaking changes
 

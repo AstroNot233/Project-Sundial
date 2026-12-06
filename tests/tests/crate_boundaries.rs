@@ -115,6 +115,7 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
         "axlauncher_attributes"
         | "axlauncher_domain"
         | "axlauncher_event"
+        | "axlauncher_install_marker"
         | "axlauncher_ui"
         | "axlauncher_policy_tests"
         | "axlauncher_storage_layout"
@@ -138,9 +139,10 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
                 "axlauncher_content_catalog" | "axlauncher_worker"
             )
         }
-        "axlauncher_storage" => {
-            matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
-        }
+        "axlauncher_storage" => matches!(
+            dependency,
+            "axlauncher_install_marker" | "axlauncher_spi" | "axlauncher_storage_layout"
+        ),
         "axlauncher_core" => core_system(target_dir),
         "axlauncher_content_render" => dependency == "axlauncher_ui",
         "axlauncher_frontend" => matches!(
