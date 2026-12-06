@@ -12,7 +12,7 @@ fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {
     let lifecycle = DesktopLifecycle::start().unwrap();
     let (root, game) = register_minecraft(&data, temp.path(), &lifecycle);
     write_version(&game, "Original", r#"{"id":"Original"}"#);
-    let saved_root = data.path(DataPath::Root);
+    let saved_root = data.layers().device_user();
     let java_path = temp.path().join("java");
     state::javas::update(saved_root, |saved| {
         saved.set_minecraft_preference(root.id(), "Original", Some(java_path.clone()))
@@ -66,7 +66,7 @@ fn minecraft_deletion_clears_only_the_removed_folders_java_choice() {
         write_version(&game, name, json);
     }
     let java_path = temp.path().join("java");
-    let data_root = data.path(DataPath::Root);
+    let data_root = data.layers().device_user();
     state::javas::update(data_root, |saved| {
         for folder in ["base", "dependent"] {
             saved.set_minecraft_preference(root.id(), folder, Some(java_path.clone()));

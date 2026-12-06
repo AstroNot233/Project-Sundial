@@ -56,8 +56,7 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
         .unwrap()
     });
     let mut window = VisualTestContext::from_window(handle, &app);
-    let workspace = root.path().join("workspace");
-    let (older, newer) = settings_commits(&client, workspace.clone());
+    let (older, newer) = settings_commits(&client);
     let foreign = foreign_settings_commit(root.path(), &events);
     for commit in [
         Some(newer.clone()),
@@ -69,7 +68,6 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
         project_settings_reply(&mut window, &view, commit);
         app.run_until_parked();
         assert_eq!(app.read(|cx| view.read(cx).theme), ThemeChoice::Light);
-        assert!(app.read(|cx| { view.read(cx).paths.as_ref().unwrap().workspace() == workspace }));
         assert!(app.read(|cx| {
             view.read(cx)
                 .settings
@@ -118,11 +116,8 @@ fn project_settings_reply(
 
 fn settings_commits(
     client: &SettingsClient,
-    workspace: std::path::PathBuf,
 ) -> (EventView<SettingsCommitted>, EventView<SettingsCommitted>) {
-    let theme = client.submit(SettingsRequest::Theme(ThemeChoice::Light));
-    let first = client.submit(SettingsRequest::Workspace(Some(workspace)));
-    reply(theme).unwrap();
+    let first = client.submit(SettingsRequest::Theme(ThemeChoice::Light));
     let second = client.submit(SettingsRequest::FallenProxy(true));
     (
         reply(first).unwrap().unwrap(),

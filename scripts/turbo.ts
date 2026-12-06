@@ -1,32 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Runs a turbo task, scoped to the platform shell of the current OS.
-//
-// turbo has no notion of the host OS, so `turbo run build` would otherwise
-// build every platform shell — compiling the same Rust code once per shell
-// for a binary only one of them can use.
-
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-type PlatformPackages = {
-  readonly [platform: string]: readonly string[];
-};
-
-const PLATFORM_PACKAGES: PlatformPackages = {
-  win32: ["@axlauncher/platform-windows"],
-  linux: ["@axlauncher/platform-linux"],
-  darwin: ["@axlauncher/platform-macos"],
+const PLATFORM_PACKAGES: Partial<Record<NodeJS.Platform, string>> = {
+  win32: "@axlauncher/platform-windows",
+  linux: "@axlauncher/platform-linux",
+  darwin: "@axlauncher/platform-macos",
 };
 
 /// `node <script>` puts the interpreter and the script path ahead of the
 /// arguments meant for this program.
 const NODE_ARGUMENT_OFFSET = 2;
-
-function platformFilters(platform: NodeJS.Platform): string[] {
-  const packages = PLATFORM_PACKAGES[platform] ?? [];
-  return packages.map((name) => `--filter=${name}`);
-}
 
 function main(argv: readonly string[]): number {
   const [task, ...rest] = argv;
@@ -35,15 +21,16 @@ function main(argv: readonly string[]): number {
     return 1;
   }
 
-  const filters = [
-    "--filter=./backend/core",
-    "--filter=./backend/owners/content/catalog",
-    "--filter=./frontend/*",
-    ...platformFilters(process.platform),
-  ];
-  const result = spawnSync("turbo", ["run", task, ...filters, ...rest], {
+  const platformPackage = PLATFORM_PACKAGES[process.platform];
+  if (!platformPackage) {
+    console.error(`Unsupported desktop host: ${process.platform}`);
+    return 1;
+  }
+
+  const filter = task === "build" || task === "dev" ? platformPackage : "//";
+  const turbo = fileURLToPath(import.meta.resolve("turbo/bin/turbo"));
+  const result = spawnSync(process.execPath, [turbo, "run", task, `--filter=${filter}`, ...rest], {
     stdio: "inherit",
-    shell: process.platform === "win32",
   });
 
   return result.status ?? 1;

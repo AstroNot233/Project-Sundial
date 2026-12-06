@@ -340,9 +340,14 @@ versioned result without rediscovering the tree on the UI thread.
 
 ## Preserved invariants
 
-- `CURSEFORGE_API_KEY` and every other secret stay inside `core::secrets`; they
-  never enter workers, frontend code, event payloads, logs or installation
-  plans.
+- Public Modrinth lookups run in an embedded Worker. Authenticated CurseForge
+  lookups run in the desktop process. `core::secrets` resolves
+  `CURSEFORGE_API_KEY` and Core supplies it to the authenticated catalog
+  transport. The native Worker launcher strips the key from child environments.
+  Keep launcher application secrets out of workers, frontend code, event
+  payloads, logs and installation plans. The
+  [secret boundary tests](../../tests/tests/curseforge_secret_boundary.rs)
+  enforce where the key may be loaded and used.
 - `axlauncher_event` has zero workspace dependencies.
 - Only the host bootstraps the desktop process, and only the controlled event
   boundary owns and publishes through the production event bus.

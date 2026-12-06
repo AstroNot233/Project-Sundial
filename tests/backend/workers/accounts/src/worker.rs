@@ -146,7 +146,7 @@ async fn committed_sign_in_relays_only_ids_from_a_credential_bearing_session() {
 
 #[tokio::test]
 async fn committed_mutation_is_relayed_even_if_reading_the_snapshot_fails() {
-    use axlauncher_storage::{DataPath, Document};
+    use axlauncher_storage::Document;
 
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
@@ -160,7 +160,7 @@ async fn committed_mutation_is_relayed_even_if_reading_the_snapshot_fails() {
     let committed = committed.unwrap();
     assert!(notice.is_none());
     std::fs::write(
-        Document::Accounts.path(data.path(DataPath::Root)),
+        Document::Launchers.path(data.layers().device_user()),
         b"broken",
     )
     .unwrap();

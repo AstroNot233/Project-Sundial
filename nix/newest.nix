@@ -72,6 +72,10 @@ in
       installPhase = common.installPhase;
       postFixup = ''
         patchelf --add-rpath '${storeRpath}' "$out/bin/axlauncher"
+        marker_epoch="''${SOURCE_DATE_EPOCH:-1}"
+        if [ "$marker_epoch" -lt 1 ]; then marker_epoch=1; fi
+        printf '{"schema_version":1,"channel":"nix","installer_kind":"nix","installed_at":%s}\n' \
+          "$marker_epoch" > "$out/bin/.axolotl-install.json"
         install -Dm644 libinstall.so "$installImage/libinstall.so"
         # Install the probe after fixup so it keeps the exact bytes embedded
         # in the platform binary.

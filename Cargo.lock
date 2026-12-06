@@ -606,7 +606,6 @@ dependencies = [
 name = "axlauncher_accounts"
 version = "0.1.0"
 dependencies = [
- "axlauncher_attributes",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_spi",
@@ -1168,12 +1167,13 @@ dependencies = [
  "cap-std",
  "dirs 7.0.0",
  "dunce",
- "hex",
  "keyring",
  "libc",
  "objc2-foundation 0.3.2",
  "open",
  "rustix 1.1.6",
+ "serde",
+ "serde_json",
  "sha2 0.11.3",
  "sysinfo 0.40.4",
  "tempfile",
@@ -1189,7 +1189,6 @@ name = "axlauncher_storage_layout"
 version = "0.1.0"
 dependencies = [
  "axlauncher_attributes",
- "dirs 7.0.0",
  "hex",
  "sha2 0.11.3",
  "tempfile",

@@ -11,7 +11,7 @@ use axlauncher_scheduler_backend::{
 };
 use futures::future::BoxFuture;
 
-use super::{DataDir, DataPath, DesktopEvents, Instance, JavaCatalog, JavaCatalogError};
+use super::{DataDir, DesktopEvents, Instance, JavaCatalog, JavaCatalogError};
 use crate::desktop::data::DataRoot;
 use crate::desktop::events::{fatal_delivery, publish_reserved};
 
@@ -80,7 +80,7 @@ pub fn submit(
 ) -> Reply<JavaCatalog, JavaOperationError> {
     let data = data.into().0;
     let scope = events
-        .root_events(data.path(DataPath::Root))
+        .root_events(data.layers().device_user())
         .scope()
         .event_scope();
     let envelope = EventEnvelope::new(scope, EventOrigin::User, operation);

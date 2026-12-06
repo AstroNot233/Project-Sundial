@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axlauncher_event::{Delivery, EventEnvelope, EventMetadata, Reservation, ReserveError};
 use axlauncher_scheduler_backend::{DispatchObservation, Finalizer, SchedulerError};
 use axlauncher_state::{self as state, SettingsOrigin};
-use axlauncher_storage::{DataDir, DataPath, Directory};
+use axlauncher_storage::DataDir;
 
 use super::super::events::{
     DesktopEvents, EventView, RootEvents, fatal_delivery, publish_reserved,
@@ -151,18 +151,13 @@ fn commit_settings(
     prepared: PreparedSettings,
 ) -> Result<Option<SettingsCommit>, SettingsCommandError> {
     let PreparedSettings { view, mutation } = prepared;
-    let mut resolved = None;
-    let result = state::try_update_settings(paths.path(DataPath::Root), |data| {
-        resolved = apply_mutation(&paths, data, mutation)?;
-        Ok(())
+    let result = state::try_update_settings(paths.layers().archive(), |data| {
+        apply_mutation(&paths, data, mutation)
     })?;
-    Ok(result.changed.then(|| {
-        let paths = resolved.unwrap_or_else(|| resolve_workspace(paths, result.data.workspace()));
-        SettingsCommit {
-            snapshot: SettingsSnapshot::from_state(result.data, SettingsOrigin::Stored),
-            view,
-            paths,
-        }
+    Ok(result.changed.then(|| SettingsCommit {
+        snapshot: SettingsSnapshot::from_state(result.data, SettingsOrigin::Stored),
+        view,
+        paths,
     }))
 }
 
@@ -170,25 +165,18 @@ fn apply_mutation(
     paths: &DataDir,
     data: &mut state::SettingsData,
     mutation: SettingsMutation,
-) -> Result<Option<DataDir>, state::SettingsError> {
+) -> Result<(), state::SettingsError> {
     match mutation {
         SettingsMutation::Roots(roots) => roots.apply(paths, data),
         SettingsMutation::Changes(changes) => {
             for change in changes {
                 data.apply_change(change);
             }
-            Ok(None)
+            Ok(())
         }
         SettingsMutation::Heap { expected, memory } => data
             .replace_memory_if_current(expected, memory)
-            .then_some(None)
+            .then_some(())
             .ok_or(state::SettingsError::ChangedMemory),
     }
-}
-
-fn resolve_workspace(mut paths: DataDir, workspace: Option<&std::path::Path>) -> DataDir {
-    if let Err(error) = paths.set_directory(Directory::Workspace, workspace) {
-        tracing::warn!(%error, "Could not resolve the saved workspace");
-    }
-    paths
 }

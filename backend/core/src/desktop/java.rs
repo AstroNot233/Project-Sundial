@@ -33,11 +33,11 @@ pub use runtime_view::JavaRuntimeView;
 /// A recorded runtime outranks the newest discovered runtime for its major.
 #[cfg(test)]
 fn managed(data: &DataDir) -> SystemJava {
-    provider(data, &preferences(data.path(DataPath::Root)))
+    provider(data, &preferences(data.layers().device_user()))
 }
 
 pub(super) fn install_snapshot(data: &DataDir) -> JavaPaths {
-    snapshot(&preferences(data.path(DataPath::Root)))
+    snapshot(&preferences(data.layers().device_user()))
 }
 
 fn snapshot(javas: &Javas) -> JavaPaths {
@@ -61,7 +61,7 @@ pub(super) fn register_provisioned(
             "The installer returned a Java path outside the managed runtime directory.".into(),
         );
     }
-    javas::update(data.path(DataPath::Root), |saved| {
+    javas::update(data.layers().device_user(), |saved| {
         register(&inspector(data), saved, &[runtime]);
         snapshot(saved)
     })
@@ -206,7 +206,7 @@ impl From<JavasError> for JavaCatalogError {
 
 /// Reads the saved list and checks its executable paths.
 pub fn list(data: &DataDir) -> Result<JavaCatalog, JavaCatalogError> {
-    Ok(catalog(data, javas::load(data.path(DataPath::Root))?))
+    Ok(catalog(data, javas::load(data.layers().device_user())?))
 }
 
 fn catalog(data: &DataDir, saved: Javas) -> JavaCatalog {
@@ -244,7 +244,7 @@ fn discover_with(
     scan: impl FnOnce() -> Result<Vec<PathBuf>, String>,
     inspect: impl FnOnce() -> SystemJava,
 ) -> Result<JavaCatalog, JavaCatalogError> {
-    let saved = javas::load(data.path(DataPath::Root))?;
+    let saved = javas::load(data.layers().device_user())?;
     if only_if_empty && !saved.is_empty() {
         return Ok(catalog(data, saved));
     }
@@ -272,7 +272,7 @@ fn discover_with(
         .with_runtime_roots(vec![data.path(DataPath::JavaVersions).to_owned()])
         .discover_with_candidates(candidates);
     let inspector = inspector(data);
-    let saved = javas::update(data.path(DataPath::Root), |saved| {
+    let saved = javas::update(data.layers().device_user(), |saved| {
         if !only_if_empty || saved.is_empty() {
             register(&inspector, saved, &found);
         }
@@ -310,7 +310,7 @@ fn decide_preferred(saved: &mut Javas, major: u32, candidates: &[JavaRuntime]) {
 /// Registers a Java executable after checking its installation.
 pub fn add(data: &DataDir, path: &Path) -> Result<JavaRuntime, JavaCatalogError> {
     let runtime = validate(data, path, None)?;
-    javas::update(data.path(DataPath::Root), |javas| {
+    javas::update(data.layers().device_user(), |javas| {
         register(&inspector(data), javas, std::slice::from_ref(&runtime));
     })?;
     Ok(runtime)
@@ -326,7 +326,7 @@ pub fn remove(
     let commits = instances
         .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let removed = javas::update(data.path(DataPath::Root), |saved| {
+    let removed = javas::update(data.layers().device_user(), |saved| {
         let affected = saved
             .preferred()
             .find_map(|(major, selected)| (selected == path).then_some(major));
@@ -349,7 +349,7 @@ pub fn remove(
 /// Pins a listed runtime for a Java major.
 pub fn set_preferred(data: &DataDir, major: u32, path: &Path) -> Result<(), JavaCatalogError> {
     let path = validate(data, path, Some(major))?.path().to_owned();
-    javas::update(data.path(DataPath::Root), |saved| {
+    javas::update(data.layers().device_user(), |saved| {
         require_registered(saved, Some(&path))?;
         saved.set_preferred(major, Some(path));
         Ok(())
@@ -369,7 +369,7 @@ pub fn set_profile_preference(
     let commits = instances
         .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let changed = javas::update(data.path(DataPath::Root), |saved| {
+    let changed = javas::update(data.layers().device_user(), |saved| {
         require_registered(saved, path.as_deref())?;
         let changed = path.as_deref() != saved.profile_preference(profile_id);
         saved.set_profile_preference(profile_id, path);
@@ -409,7 +409,7 @@ pub fn set_minecraft_preference(
     let commits = instances
         .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let saved = axlauncher_state::load_settings(data.path(DataPath::Root))
+    let saved = axlauncher_state::load_settings(data.layers().archive())
         .map_err(|error| JavaCatalogError::Discovery(error.to_string()))?;
     let _version = tree
         .lock(GameAccess::EditVersion(folder))
@@ -425,7 +425,7 @@ pub fn set_minecraft_preference(
     {
         return Err(JavaCatalogError::InstanceChanged);
     }
-    let changed = javas::update(data.path(DataPath::Root), |saved| {
+    let changed = javas::update(data.layers().device_user(), |saved| {
         require_registered(saved, path.as_deref())?;
         let changed = path.as_deref() != saved.minecraft_preference(root, folder);
         saved.set_minecraft_preference(root, folder, path);

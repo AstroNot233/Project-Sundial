@@ -4,12 +4,7 @@
   "private": true,
   "scripts": {
     "build": "node ../../scripts/desktop.ts build",
-    "dev": "node ../../scripts/desktop.ts dev",
-    "lint": "node ../../scripts/desktop.ts lint",
-    "test": "node ../../scripts/desktop.ts test"
-  },
-  "dependencies": {
-    "@axlauncher/frontend": "workspace:*"
+    "dev": "node ../../scripts/desktop.ts dev"
   },
   "os": [
     "linux"

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use axlauncher_network_spi::auth::AuthNetwork;
 use axlauncher_spi::credentials::CredentialStore;
-use axlauncher_storage::{DataDir, DeviceUserId};
+use axlauncher_storage::{DataDir, directory_id};
 use axlauncher_worker::accounts::{Account as ViewAccount, AccountSnapshot, SelectionChange};
 use serde_json::Map;
 use tokio::sync::Mutex;
@@ -61,8 +61,15 @@ pub struct AccountService<S> {
 
 impl<S: CredentialStore> AccountService<S> {
     pub fn new(data: DataDir, store: S) -> Result<Self, AccountError> {
-        let owner = DeviceUserId::current().map_err(|_| AccountError::DeviceUser)?;
-        Ok(Self::for_principal(data, store, owner.as_str().to_owned()))
+        let owner = data
+            .layers()
+            .device_user()
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .filter(|id| directory_id::decode(id).is_some())
+            .ok_or(AccountError::DeviceUser)?
+            .to_owned();
+        Ok(Self::for_principal(data, store, owner))
     }
 
     fn for_principal(data: DataDir, store: S, principal: String) -> Self {
@@ -104,7 +111,7 @@ impl<S: CredentialStore> AccountService<S> {
             root.summaries(),
             launcher.id(),
             accounts,
-            launcher.selection(),
+            root.active_selection(),
         ))
     }
 
@@ -139,12 +146,11 @@ impl<S: CredentialStore> AccountService<S> {
         launcher: LauncherId,
     ) -> Result<Option<SelectionChange>, AccountError> {
         self.file.update(|root| {
-            Ok(root
-                .select_launcher(launcher)?
-                .then(|| SelectionChange::Launcher {
-                    launcher,
-                    minecraft: root.active().selection(),
-                }))
+            let changed = root.select_launcher(launcher)?;
+            Ok(changed.then(|| SelectionChange::Launcher {
+                launcher,
+                minecraft: root.active_selection(),
+            }))
         })
     }
 
@@ -156,7 +162,7 @@ impl<S: CredentialStore> AccountService<S> {
     ) -> Result<AccountKey, AccountError> {
         let account = McAccount::offline(name, uuid)?;
         self.file
-            .update(|root| root.launcher_mut(launcher)?.add_offline(account))
+            .update(|root| root.add_offline(launcher, account))
             .map(|id| AccountKey::new(launcher, id))
     }
 
@@ -165,8 +171,7 @@ impl<S: CredentialStore> AccountService<S> {
         launcher: LauncherId,
         id: Option<AccountId>,
     ) -> Result<bool, AccountError> {
-        self.file
-            .update(|root| root.launcher_mut(launcher)?.select(id))
+        self.file.update(|root| root.select(launcher, id))
     }
 
     /// Removes an account and reports credential cleanup and any deselection.
@@ -379,7 +384,7 @@ impl<S: CredentialStore> AccountService<S> {
         let key = cached.credential.ok_or(YggdrasilError::SignInAgain)?;
         let secret = self
             .store
-            .read(&self.file.credential_key(key))
+            .read(&self.file.credential_key(key)?)
             .map_err(|_| AccountError::CredentialStore)?;
         secret
             .and_then(|value| serde_json::from_str(&value).ok())
@@ -426,7 +431,7 @@ impl<S: CredentialStore> AccountService<S> {
         let token = match cached.credential {
             Some(key) => self
                 .store
-                .read(&self.file.credential_key(key))
+                .read(&self.file.credential_key(key)?)
                 .map_err(|_| AccountError::CredentialStore)?,
             None => None,
         };

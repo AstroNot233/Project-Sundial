@@ -7,7 +7,7 @@ use std::io::Write;
 use axlauncher_storage::{ManagedFile, VersionPath};
 
 use super::*;
-use crate::{LoaderKind, validate_root, validate_workspace};
+use crate::{LoaderKind, validate_root};
 
 fn put(path: &Path, data: impl AsRef<[u8]>) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -182,12 +182,9 @@ fn registrations_may_be_empty_and_must_be_disjoint() {
 fn an_unresolved_parent_component_cannot_hide_workspace_overlap() {
     let temp = tempfile::tempdir().unwrap();
     let root = tree(&temp, "registered");
-    let canonical = axlauncher_storage::canonical_game_path(root.root()).unwrap();
     let workspace = temp.path().join("missing/../registered/workspace");
 
-    let workspace_error = validate_workspace(&workspace, [canonical.as_path()]).unwrap_err();
     let root_error = validate_root(root.root(), &workspace, []).unwrap_err();
-    assert_eq!(workspace_error.kind(), io::ErrorKind::InvalidInput);
     assert_eq!(root_error.kind(), io::ErrorKind::InvalidInput);
 }
 

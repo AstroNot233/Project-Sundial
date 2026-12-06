@@ -20,14 +20,6 @@ pub fn validate_root<'root>(
     Ok(candidate)
 }
 
-/// A workspace may be created later, and it must stay outside each Minecraft tree.
-pub fn validate_workspace<'root>(
-    workspace: &Path,
-    registered: impl IntoIterator<Item = &'root Path>,
-) -> io::Result<()> {
-    require_separate_roots(&resolve_ancestors(workspace)?, registered)
-}
-
 fn require_separate_roots<'root>(
     candidate: &Path,
     registered: impl IntoIterator<Item = &'root Path>,

@@ -8,7 +8,7 @@ const NATIVE: &str = "backend/workers/host/src/native.rs";
 const EXPORTS: &[(&str, &str)] = &[
     (
         "backend/workers/accounts/src/worker.rs",
-        "axlauncher_accounts_v1",
+        "axlauncher_accounts_v2",
     ),
     (
         "backend/workers/download/src/worker.rs",
@@ -24,7 +24,7 @@ const EXPORTS: &[(&str, &str)] = &[
     ),
     (
         "backend/workers/installation/src/worker.rs",
-        "axlauncher_install_v1",
+        "axlauncher_install_v2",
     ),
     (
         "backend/workers/modrinth/src/worker.rs",
