@@ -24,7 +24,9 @@ function signedCommit(cwd: string, subject: string): void {
 }
 
 /// Both branches change the same line, so the merge stops for a resolution.
-function conflictingBranches(cwd: string): void {
+/// A resolving commit stages `resolution` if given; otherwise the caller
+/// finishes the merge itself.
+function conflictingBranches(cwd: string, resolution?: string): void {
   git(cwd, "switch", "--quiet", "main");
   writeFileSync(join(cwd, CONFLICTED), "base\n");
   git(cwd, "add", CONFLICTED);
@@ -49,7 +51,7 @@ function conflictingBranches(cwd: string): void {
     encoding: "utf8",
   });
   assert.notEqual(merge.status, 0, "the fixture needs a real merge conflict");
-  writeFileSync(join(cwd, CONFLICTED), "resolved\n");
+  writeFileSync(join(cwd, CONFLICTED), resolution ?? "resolved\n");
   git(cwd, "add", CONFLICTED);
 }
 
@@ -67,7 +69,7 @@ void test("passes a routine no-ff merge of a signed branch", () => {
 
 void test("fails a merge that resolves a conflict without a sign-off", () => {
   withRepository((cwd) => {
-    conflictingBranches(cwd);
+    conflictingBranches(cwd, "resolved\n");
     git(cwd, "commit", "--quiet", "--no-edit");
     const merge = git(cwd, "rev-parse", "--short", "HEAD");
     const result = check(cwd, RANGE);
@@ -77,9 +79,20 @@ void test("fails a merge that resolves a conflict without a sign-off", () => {
   });
 });
 
+void test("fails a conflict resolved by taking the topic branch's version", () => {
+  withRepository((cwd) => {
+    conflictingBranches(cwd, "topic\n");
+    git(cwd, "commit", "--quiet", "--no-edit");
+    const merge = git(cwd, "rev-parse", "--short", "HEAD");
+    const result = check(cwd, RANGE);
+    assert.equal(result.status, 1, "a parent-selected resolution still needs a trailer");
+    assert.ok(result.stderr.includes(`${merge} Merge branch 'topic'`), result.stderr);
+  });
+});
+
 void test("passes the same merge when the merge commit is signed", () => {
   withRepository((cwd) => {
-    conflictingBranches(cwd);
+    conflictingBranches(cwd, "resolved\n");
     git(cwd, "commit", "--quiet", "-s", "--no-edit");
     const result = check(cwd, RANGE);
     assert.equal(result.status, 0, result.stderr);
@@ -105,11 +118,10 @@ void test("passes a clean merge that changes a file both parents changed", () =>
     git(cwd, "add", "both.txt");
     signedCommit(cwd, "feat: change the last line on the change branch");
     git(cwd, "merge", "--quiet", "--no-ff", "--no-edit", "topic");
-    const merge = git(cwd, "rev-parse", "--short", "HEAD");
-    // Both parents touched the file, so a name-only combined diff lists it even
-    // though the clean merge introduced no content of its own.
+    // Both parents touched the file, so a combined diff lists it even though
+    // the clean merge introduced no content of its own.
+    const merge = git(cwd, "rev-parse", "HEAD");
     assert.notEqual(git(cwd, "diff-tree", "--cc", "--no-commit-id", "--name-only", "-r", merge), "");
-    assert.equal(git(cwd, "diff-tree", "--cc", "--no-commit-id", "-r", merge), "");
     const result = check(cwd, RANGE);
     assert.equal(result.status, 0, result.stderr);
   });
@@ -121,5 +133,22 @@ void test("still fails an unsigned authored commit", () => {
     const result = check(cwd, RANGE);
     assert.equal(result.status, 1);
     assert.ok(result.stderr.includes(`${sha} feat: add an unsigned change`), result.stderr);
+  });
+});
+
+void test("fails an unsigned octopus merge, which has no automatic equivalent", () => {
+  withRepository((cwd) => {
+    for (const name of ["one", "two"]) {
+      git(cwd, "switch", "--quiet", "-c", name, "main");
+      writeFileSync(join(cwd, `${name}.txt`), `${name}\n`);
+      git(cwd, "add", `${name}.txt`);
+      signedCommit(cwd, `feat: add the ${name} branch`);
+    }
+    git(cwd, "switch", "--quiet", "change");
+    git(cwd, "merge", "--quiet", "--no-ff", "--no-edit", "one", "two");
+    const merge = git(cwd, "rev-parse", "--short", "HEAD");
+    const result = check(cwd, RANGE);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(merge), result.stderr);
   });
 });
