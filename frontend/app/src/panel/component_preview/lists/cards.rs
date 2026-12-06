@@ -4,8 +4,9 @@
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     Context, DesignIcon, IconName, IntoElement, ListRowKind, card_art, card_body, card_footer,
-    filled_icon_button, h_flex, instance_card, launch_button, list_icon_button, list_meta,
-    list_meta_line, list_title, new_instance_card, tag, v_flex,
+    filled_icon_button, gallery_badge, gallery_body, gallery_cover, gallery_favorite, h_flex,
+    instance_card, launch_button, list_icon_button, list_meta, list_meta_line, list_title,
+    new_instance_card, tag, v_flex,
 };
 
 use super::super::{ComponentPreview, tr};
@@ -26,11 +27,49 @@ impl ComponentPreview {
                     .enumerate()
                     .map(|(index, instance)| self.instance_grid_card(index, instance, cx)),
             )
+            .child(self.gallery_card(cx))
             .child(new_instance_card(
                 "preview-card-new",
                 tr(cx, "component-preview.new-instance"),
                 cx,
             ))
+    }
+
+    fn gallery_card(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let instance = &INSTANCES[2];
+        let cover = gallery_cover(cx)
+            .child(gallery_badge(cx).child(DesignIcon::Box))
+            .child(gallery_favorite(
+                "preview-gallery-favorite",
+                tr(cx, "component-preview.favorites"),
+                cx,
+            ));
+        instance_card("preview-gallery-card", false, cx)
+            .child(cover)
+            .child(
+                gallery_body()
+                    .child(list_title(
+                        ListRowKind::Instance,
+                        tr(cx, instance.name),
+                        false,
+                        cx,
+                    ))
+                    .child(
+                        list_meta_line()
+                            .child(list_meta(
+                                Some(DesignIcon::Layers.into()),
+                                instance.loader,
+                                cx,
+                            ))
+                            .child(list_meta(None, instance.version, cx)),
+                    )
+                    .child(
+                        h_flex().w_full().justify_end().gap_2p5().child(
+                            launch_button("preview-gallery-launch", false, true, false, cx)
+                                .label(tr(cx, "instances.launch")),
+                        ),
+                    ),
+            )
     }
 
     fn instance_grid_card(

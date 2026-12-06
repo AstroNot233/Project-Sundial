@@ -5,9 +5,12 @@
 //! the card that starts a new instance. The caller fills the slots and owns
 //! every interaction.
 
+use gpui_kit::component::button::ButtonCustomVariant;
+
 use crate::{
-    ActiveTheme, App, BoxShadow, Div, ElementId, Icon, IconName, InteractiveElement, Palette,
-    ParentElement, SharedString, Stateful, Styled, div, h_flex, point, px, rgb, rgba,
+    ActiveTheme, App, BoxShadow, Button, ButtonVariants, Div, ElementId, Icon, IconName,
+    InteractiveElement, Palette, ParentElement, SharedString, Sizable, Size, Stateful, Styled, div,
+    h_flex, point, px, rgb, rgba,
     tokens::{self, list},
     v_flex,
 };
@@ -23,20 +26,36 @@ const ART_SIZE: crate::Pixels = px(44.);
 const ART_RADIUS: crate::Pixels = px(12.);
 const NEW_ICON: crate::Pixels = px(18.);
 const NEW_MIN_HEIGHT: crate::Pixels = px(178.);
+const COVER_HEIGHT: crate::Pixels = px(172.);
+const COVER_INSET: crate::Pixels = px(12.);
+const GALLERY_TOP: crate::Pixels = px(12.);
+const GALLERY_BOTTOM: crate::Pixels = px(14.);
+const GALLERY_GAP: crate::Pixels = px(8.);
+const FAVORITE_SIZE: crate::Pixels = px(30.);
+const FAVORITE_RADIUS: crate::Pixels = px(9.);
+const FAVORITE_ICON: crate::Pixels = px(15.);
+/// Kit draws a button's icon at this fraction of the button's custom size.
+const KIT_ICON_SCALE: f32 = 0.75;
 
 struct CardColors {
     footer: u32,
     resting_shadow: Option<u32>,
+    badge: u32,
+    favorite: u32,
 }
 
 const DARK: CardColors = CardColors {
     footer: 0x00000024,
     resting_shadow: None,
+    badge: 0x14121E73,
+    favorite: 0x14121E8C,
 };
 
 const LIGHT: CardColors = CardColors {
     footer: 0x00000006,
     resting_shadow: Some(0x0000000A),
+    badge: 0xFFFFFF8C,
+    favorite: 0xFFFFFFBF,
 };
 
 fn card_colors(palette: Palette) -> &'static CardColors {
@@ -120,6 +139,67 @@ pub fn card_footer(cx: &App) -> Div {
             spread_radius: px(0.),
             inset: true,
         }])
+}
+
+/// Builds a gallery card's cover; the caller adds the image and the overlays.
+pub fn gallery_cover(cx: &App) -> Div {
+    div()
+        .relative()
+        .w_full()
+        .h(COVER_HEIGHT)
+        .flex_shrink_0()
+        .overflow_hidden()
+        .bg(rgb(Palette::current(cx).colors().menu_picker_well))
+}
+
+/// Builds the translucent instance badge at the cover's bottom start corner.
+pub fn gallery_badge(cx: &App) -> Div {
+    h_flex()
+        .absolute()
+        .left(COVER_INSET)
+        .bottom(COVER_INSET)
+        .size(ART_SIZE)
+        .items_center()
+        .justify_center()
+        .rounded(ART_RADIUS)
+        .bg(rgba(card_colors(Palette::current(cx)).badge))
+}
+
+/// Builds the translucent favorite action at the cover's top end corner.
+pub fn gallery_favorite(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let fill: crate::Hsla = rgba(card_colors(Palette::current(cx)).favorite).into();
+    let style = ButtonCustomVariant::new(cx)
+        .color(fill)
+        .foreground(cx.theme().foreground)
+        .hover(fill)
+        .active(fill);
+    let label = label.into();
+    Button::new(id)
+        .custom(style)
+        .absolute()
+        .top(COVER_INSET)
+        .right(COVER_INSET)
+        .bg(fill)
+        .with_size(Size::Size(FAVORITE_ICON * KIT_ICON_SCALE.recip()))
+        .size(FAVORITE_SIZE)
+        .rounded(FAVORITE_RADIUS)
+        .icon(IconName::Star)
+        .accessibility_label(label.clone())
+        .tooltip(label)
+}
+
+/// Builds a gallery card's body under the cover.
+pub fn gallery_body() -> Div {
+    v_flex()
+        .w_full()
+        .gap(GALLERY_GAP)
+        .pt(GALLERY_TOP)
+        .px(BODY_INSET)
+        .pb(GALLERY_BOTTOM)
 }
 
 /// Builds the card that starts a new instance; the caller attaches the action.

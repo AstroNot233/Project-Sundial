@@ -37,7 +37,10 @@ use gpui_component as _;
 
 pub use asset_source::{DesignIcon, LauncherAssets};
 pub use button::Button;
-pub use card::{card_art, card_body, card_footer, instance_card, new_instance_card};
+pub use card::{
+    card_art, card_body, card_footer, gallery_badge, gallery_body, gallery_cover, gallery_favorite,
+    instance_card, new_instance_card,
+};
 pub use cart::{
     cart_art, cart_caption, cart_instance_selector, cart_list, cart_list_header, cart_panel,
     cart_remove_button, cart_row, cart_row_name, cart_row_text, cart_section,
