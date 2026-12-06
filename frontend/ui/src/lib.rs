@@ -17,6 +17,7 @@ mod button;
 mod card;
 mod controls;
 mod feedback;
+mod home;
 mod indicators;
 mod list;
 mod menu;
@@ -43,6 +44,7 @@ pub use controls::{
     segmented_control, segmented_tab, square_icon_button, text_input, tonal_button,
 };
 pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast};
+pub use home::{home_dock, home_stat, home_stats, home_version_block};
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_rail, navigation_tile, tag};
 pub use list::{
     ListColumn, ListRowKind, ListSort, list_action_spacer, list_actions, list_art, list_badge,

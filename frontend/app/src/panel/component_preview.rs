@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod home;
 mod interaction;
 mod lists;
 mod menus;
@@ -118,6 +119,7 @@ impl Render for ComponentPreview {
                 ),
             )
             .child(self.render_lists(window, cx))
+            .child(home::render_home(cx))
             .child(self.render_interactions(cx))
     }
 }
