@@ -409,13 +409,12 @@ pub fn set_minecraft_preference(
     let commits = instances
         .begin_change(CommitSelection::Preserve)
         .map_err(JavaCatalogError::Admission)?;
-    let saved = axlauncher_state::load_settings(data)
+    let saved = axlauncher_state::locations::load_locations(data)
         .map_err(|error| JavaCatalogError::Discovery(error.to_string()))?;
     let _version = tree
         .lock(GameAccess::EditVersion(folder))
         .map_err(JavaCatalogError::InstanceLock)?;
     if !saved
-        .data
         .minecraft_roots()
         .any(|entry| entry.id() == root && entry.path() == tree.root())
         || !location

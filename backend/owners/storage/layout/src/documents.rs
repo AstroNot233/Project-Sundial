@@ -11,6 +11,7 @@ use crate::minecraft;
 pub enum Document {
     Accounts,
     Settings,
+    Locations,
     JavaCatalog,
     ContentNamesIndex,
 }
@@ -23,7 +24,7 @@ pub(crate) enum Scope {
 impl Document {
     pub(crate) fn scope(self) -> Scope {
         match self {
-            Self::Accounts | Self::Settings | Self::JavaCatalog => Scope::Config,
+            Self::Accounts | Self::Settings | Self::Locations | Self::JavaCatalog => Scope::Config,
             Self::ContentNamesIndex => Scope::Machine,
         }
     }
@@ -32,6 +33,7 @@ impl Document {
         directory.join(match self {
             Self::Accounts => "accounts.json",
             Self::Settings => "settings.json",
+            Self::Locations => "locations.json",
             Self::JavaCatalog => "javas.json",
             Self::ContentNamesIndex => "content-names.sqlite3",
         })
@@ -41,6 +43,7 @@ impl Document {
         let name = match self {
             Self::Accounts => "accounts.lock",
             Self::Settings => "settings.lock",
+            Self::Locations => "locations.lock",
             Self::JavaCatalog => "javas.lock",
             Self::ContentNamesIndex => "content-names.lock",
         };

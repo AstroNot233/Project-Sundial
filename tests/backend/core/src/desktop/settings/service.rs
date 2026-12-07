@@ -80,7 +80,15 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let root = tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(root.path()).unwrap();
+    let config = root.path().join("config");
+    let data = DataDir::from_resolved_roots(
+        axlauncher_storage::RunMode::Installed,
+        config.clone(),
+        config.join(".axolotl"),
+        config.join("cache"),
+        root.path().join("tmp"),
+    )
+    .unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let service = SettingsClient::new(data.clone(), &lifecycle.events());
     let (sent, commits) = mpsc::channel();

@@ -229,6 +229,23 @@ impl DataDir {
         Ok(())
     }
 
+    /// Opens a selected workspace or creates the default workspace when absent.
+    pub fn prepare_workspace(&mut self, selected: Option<&Path>) -> io::Result<()> {
+        if let Some(path) = selected {
+            if !fs::metadata(path)?.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "Expected a workspace directory",
+                ));
+            }
+        }
+        self.set_directory(Directory::Workspace, selected)?;
+        if selected.is_none() {
+            fs::create_dir_all(self.path(DataPath::Workspace))?;
+        }
+        Ok(())
+    }
+
     pub fn path(&self, location: DataPath) -> &Path {
         let paths = &self.config;
         match location {

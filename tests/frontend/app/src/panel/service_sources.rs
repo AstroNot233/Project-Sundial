@@ -31,7 +31,15 @@ fn reply(reply: SettingsReply) -> Result<Option<EventView<SettingsCommitted>>, S
 #[test]
 fn settings_replies_project_only_new_commits_from_the_active_scope() {
     let root = test_tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(root.path()).unwrap();
+    let config = root.path().join("config");
+    let data = DataDir::from_resolved_roots(
+        axlauncher_storage::RunMode::Installed,
+        config.clone(),
+        config.join(".axolotl"),
+        config.join("cache"),
+        root.path().join("tmp"),
+    )
+    .unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let (loaded, settings) =
@@ -57,6 +65,7 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
     });
     let mut window = VisualTestContext::from_window(handle, &app);
     let workspace = root.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
     let (older, newer) = settings_commits(&client, workspace.clone());
     let foreign = foreign_settings_commit(root.path(), &events);
     for commit in [

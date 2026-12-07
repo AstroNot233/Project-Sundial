@@ -134,7 +134,7 @@ impl RootView {
                 v_flex()
                     .gap_3()
                     .child(language_picker)
-                    .child(self.workspace_controls(read_only, cx))
+                    .children(self.workspace_controls(cx))
                     .child(self.minecraft_root_controls(read_only, cx))
                     .children(paths)
                     .child(self.settings_controls(cx, read_only, save_disabled))
@@ -197,7 +197,11 @@ impl RootView {
     }
 
     pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(paths) = self.paths.clone() else {
+        let Some(paths) = self
+            .paths
+            .clone()
+            .or_else(|| self.settings_client.as_ref().map(SettingsClient::data_root))
+        else {
             return;
         };
         self.request_data_root(DataRootRequest::Reload(paths), window, cx);

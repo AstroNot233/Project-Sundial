@@ -7,10 +7,11 @@ const ROOTS: &str = include_str!("../../../frontend/app/src/panel/environment/mi
 const WORKSPACE: &str = include_str!("../../../frontend/app/src/panel/environment/workspace.rs");
 
 #[test]
-fn root_preferences_share_the_settings_pipeline_and_locked_update() {
+fn root_preferences_use_a_locations_transaction_in_the_settings_pipeline() {
     assert!(SETTINGS_FINALIZER.contains("try_reserve_pair"));
     assert!(SETTINGS_FINALIZER.contains("state::try_update_settings"));
-    assert!(SETTINGS_FINALIZER.contains("roots.apply(paths, data)"));
+    assert!(SETTINGS_FINALIZER.contains("update_locations(&paths, |locations|"));
+    assert!(SETTINGS_FINALIZER.contains("roots.apply(paths.clone(), locations)"));
     for source in [ROOTS, WORKSPACE] {
         assert!(source.contains("submit_settings("));
         assert!(!source.contains("update_settings"));

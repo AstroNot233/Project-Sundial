@@ -12,7 +12,7 @@ use axlauncher_event::{
     LifecyclePhase,
 };
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
-use axlauncher_storage::{DataDir, Directory};
+use axlauncher_storage::DataDir;
 
 use super::content::ContentClient;
 pub use super::data::DataRoot;
@@ -40,28 +40,49 @@ pub struct StartupSnapshot {
 
 /// Reads settings for a selected data root without observing lifecycle stages.
 fn load_startup(mut paths: DataDir) -> StartupState {
-    let (settings, mut notice) = match SettingsClient::load(&paths) {
-        Ok(loaded) => (Some(loaded), None),
-        Err(error) => (None, Some(error.to_string())),
+    let settings = match SettingsClient::load(&paths) {
+        Ok(settings) => settings,
+        Err(error) => {
+            return StartupState {
+                paths: None,
+                settings: None,
+                notice: Some(error.to_string()),
+            };
+        }
     };
-    let workspace = settings.as_ref().and_then(SettingsSnapshot::workspace);
-    if let Err(error) = paths.set_directory(Directory::Workspace, workspace) {
-        notice = Some(match paths.set_directory(Directory::Workspace, None) {
-            Ok(()) => {
-                let name = workspace.map_or_else(String::new, |path| path.display().to_string());
-                format!("Cannot use workspace {name}: {error}")
-            }
-            Err(reset) => reset.to_string(),
-        });
+    let workspace = settings.workspace();
+    if let Err(error) = resolve_workspace(&mut paths, &settings) {
+        let workspace = workspace.map_or_else(
+            || "the default workspace".into(),
+            |path| path.display().to_string(),
+        );
+        return StartupState {
+            paths: None,
+            settings: Some(settings),
+            notice: Some(format!("Cannot open workspace {workspace}: {error}")),
+        };
     }
     if let Err(error) = axlauncher_content_names::NameIndex::embedded(&paths) {
         tracing::warn!(%error, "could not prepare the content names cache");
     }
     StartupState {
         paths: Some(paths.into()),
-        settings,
-        notice,
+        settings: Some(settings),
+        notice: None,
     }
+}
+
+fn resolve_workspace(paths: &mut DataDir, settings: &SettingsSnapshot) -> io::Result<()> {
+    let selected = settings.workspace();
+    paths.set_directory(axlauncher_storage::Directory::Workspace, selected)?;
+    axlauncher_minecraft_instances::validate_workspace(
+        paths,
+        selected.is_some(),
+        settings
+            .minecraft_roots()
+            .map(axlauncher_state::MinecraftRoot::path),
+    )?;
+    paths.prepare_workspace(selected)
 }
 
 /// Loads one data root and binds its settings command client to the desktop
@@ -71,12 +92,9 @@ pub fn load_startup_with_events(
     paths: DataDir,
     events: &DesktopEvents,
 ) -> (StartupState, Option<SettingsClient>) {
-    let state = load_startup(paths);
-    let client = state
-        .paths
-        .clone()
-        .map(|paths| SettingsClient::new(paths.0, events));
-    (state, client)
+    let state = load_startup(paths.clone());
+    let data = state.paths.as_ref().map_or(paths, |root| root.0.clone());
+    (state, Some(SettingsClient::new(data, events)))
 }
 
 /// Reads the settings and instance trees for one requested data root.
@@ -160,6 +178,13 @@ fn read_data_root(
     let data = data.0;
     let version = events.root_events(data.identity()).state_version();
     let (state, settings) = load_startup_with_events(data, events);
+    if state.paths.is_none() {
+        return Err(DataRootError::Settings(
+            state
+                .notice
+                .unwrap_or_else(|| "Storage could not be opened".into()),
+        ));
+    }
     let snapshot = state.settings.as_ref().ok_or_else(|| {
         DataRootError::Settings(
             state
@@ -194,28 +219,22 @@ pub(crate) fn initialize(
     lifecycle: &mut DesktopLifecycle,
     paths: io::Result<DataDir>,
 ) -> StartupSnapshot {
-    let state = match paths {
-        Ok(paths) => {
-            let state = load_startup(paths);
-            observe_config(
-                lifecycle,
-                settings_status(
-                    state.settings.as_ref().map(SettingsSnapshot::origin),
-                    state.notice.is_some(),
-                ),
-            );
-            state
-        }
-        Err(error) => {
-            observe_config(lifecycle, StageStatus::Failed);
+    let events = lifecycle.events();
+    let (state, settings) = match paths {
+        Ok(paths) => load_startup_with_events(paths, &events),
+        Err(error) => (
             StartupState {
                 paths: None,
                 settings: None,
                 notice: Some(error.to_string()),
-            }
-        }
+            },
+            None,
+        ),
     };
-    let events = lifecycle.events();
+    observe_config(
+        lifecycle,
+        settings_status(state.settings.as_ref().map(SettingsSnapshot::origin)),
+    );
     activate_network_settings(&events, &state, None);
     let instances = discover_roots(
         state.paths.as_ref().map(|data| &data.0),
@@ -236,10 +255,6 @@ pub(crate) fn initialize(
     lifecycle.observe(Stage::Identity, account);
     lifecycle.observe(Stage::Accounts, account);
     lifecycle.observe(Stage::ContentProviders, StageStatus::Deferred);
-    let settings = state
-        .paths
-        .clone()
-        .map(|paths| SettingsClient::new(paths.0, &events));
     let modpacks = modpack_client(&events);
     let content = content_client(&events);
     StartupSnapshot {
@@ -272,13 +287,12 @@ fn observe_config(lifecycle: &mut DesktopLifecycle, status: StageStatus) {
     lifecycle.observe(Stage::Secrets, StageStatus::Deferred);
 }
 
-fn settings_status(origin: Option<&SettingsOriginView>, has_notice: bool) -> StageStatus {
+fn settings_status(origin: Option<&SettingsOriginView>) -> StageStatus {
     match origin {
         None => StageStatus::Failed,
         Some(
             SettingsOriginView::Quarantined { .. } | SettingsOriginView::ReadOnlyOtherSchema { .. },
         ) => StageStatus::Partial,
-        Some(_) if has_notice => StageStatus::Partial,
         Some(SettingsOriginView::Created | SettingsOriginView::Stored) => StageStatus::Ready,
     }
 }

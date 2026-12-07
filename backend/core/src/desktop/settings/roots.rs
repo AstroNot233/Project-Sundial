@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_minecraft_instances::{validate_root, validate_workspace};
-use axlauncher_state::{SettingsChange, SettingsData, SettingsError};
-use axlauncher_storage::{DataDir, DataPath, Directory};
+use axlauncher_state::locations::{Locations, LocationsError};
+use axlauncher_storage::{DataDir, DataPath, Directory, Document, RunMode};
 use uuid::Uuid;
 
 use super::MinecraftRoot;
@@ -18,59 +18,42 @@ pub(super) enum RootChange {
 }
 
 impl RootChange {
-    /// Validates the paths against the same settings snapshot that will be written.
+    /// Validates root changes against the locations protected by the writer lock.
     pub(super) fn apply(
         self,
-        paths: &DataDir,
-        settings: &mut SettingsData,
-    ) -> Result<Option<DataDir>, SettingsError> {
-        match self {
+        mut paths: DataDir,
+        locations: &mut Locations,
+    ) -> Result<DataDir, LocationsError> {
+        let selected = match &self {
             Self::Workspace(selected) => {
-                set_workspace(paths.clone(), settings, selected.as_deref()).map(Some)
+                if paths.mode() != RunMode::Installed {
+                    return Err(LocationsError::FixedWorkspace {
+                        path: paths.document(Document::Locations),
+                    });
+                }
+                selected.clone()
+            }
+            _ => locations.workspace().map(Path::to_owned),
+        };
+        paths.set_directory(Directory::Workspace, selected.as_deref())?;
+        let workspace = paths.path(DataPath::Workspace);
+        match self {
+            Self::Workspace(_) => {
+                validate_workspace(
+                    &paths,
+                    selected.is_some(),
+                    locations.minecraft_roots().map(MinecraftRoot::path),
+                )?;
+                locations.set_workspace(selected.as_ref().map(|_| workspace.to_owned()));
             }
             Self::Add(candidate) => {
-                add_root(paths.clone(), settings, &candidate)?;
-                Ok(None)
+                let registered = locations.minecraft_roots().map(MinecraftRoot::path);
+                let path = validate_root(&candidate, &paths, registered)?;
+                locations.add_minecraft_root(MinecraftRoot::new(path));
             }
-            Self::Remove(id) => {
-                settings.apply_change(SettingsChange::RemoveMinecraftRoot(id));
-                Ok(None)
-            }
+            Self::Remove(id) => locations.remove_minecraft_root(id),
         }
+        paths.prepare_workspace(selected.as_ref().map(|_| workspace.to_owned()).as_deref())?;
+        Ok(paths)
     }
-}
-
-fn add_root(
-    mut paths: DataDir,
-    settings: &mut SettingsData,
-    candidate: &Path,
-) -> Result<(), SettingsError> {
-    paths
-        .set_directory(Directory::Workspace, settings.workspace())
-        .map_err(SettingsError::InvalidPreference)?;
-    let registered = settings.minecraft_roots().map(MinecraftRoot::path);
-    let path = validate_root(candidate, paths.path(DataPath::Workspace), registered)
-        .map_err(SettingsError::InvalidPreference)?;
-    settings.apply_change(SettingsChange::AddMinecraftRoot(MinecraftRoot::new(path)));
-    Ok(())
-}
-
-fn set_workspace(
-    mut paths: DataDir,
-    settings: &mut SettingsData,
-    selected: Option<&Path>,
-) -> Result<DataDir, SettingsError> {
-    paths
-        .set_directory(Directory::Workspace, selected)
-        .map_err(SettingsError::InvalidPreference)?;
-    let workspace = paths.path(DataPath::Workspace);
-    validate_workspace(
-        workspace,
-        settings.minecraft_roots().map(MinecraftRoot::path),
-    )
-    .map_err(SettingsError::InvalidPreference)?;
-    settings.apply_change(SettingsChange::Workspace(
-        selected.map(|_| workspace.to_path_buf()),
-    ));
-    Ok(paths)
 }

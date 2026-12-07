@@ -10,6 +10,7 @@
 
 mod document;
 pub mod javas;
+pub mod locations;
 #[path = "settings/minecraft_root.rs"]
 mod minecraft_root;
 pub mod profile;

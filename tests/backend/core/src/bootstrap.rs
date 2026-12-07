@@ -51,35 +51,61 @@ fn startup_reports_path_failure_and_partial_discovery_without_changing_loaded_st
 }
 
 #[test]
-fn startup_applies_the_saved_workspace_and_reports_an_invalid_path() {
-    use axlauncher_state::{SettingsChange, update_settings};
+fn startup_requires_the_saved_workspace_and_settings_quarantine_preserves_locations() {
+    use axlauncher_state::locations::update_locations;
+    use axlauncher_storage::{Document, RunMode};
 
     let temporary = tempfile::tempdir().unwrap();
-    let paths = DataDir::isolated(temporary.path()).unwrap();
-    let workspace = temporary.path().join("workspace");
-    let persist = |workspace| {
-        update_settings(&DataDir::isolated(temporary.path()).unwrap(), |data| {
-            data.apply_change(SettingsChange::Workspace(workspace));
-        })
-        .unwrap();
-    };
-    persist(Some(workspace.clone()));
+    let config = temporary.path().join("config");
+    let workspace = temporary.path().join("custom workspace");
+    let paths = DataDir::from_resolved_roots(
+        RunMode::Installed,
+        config.clone(),
+        config.join(".axolotl"),
+        config.join("cache"),
+        temporary.path().join("temp"),
+    )
+    .unwrap();
+    update_locations(&paths, |locations| {
+        locations.set_workspace(Some(workspace.clone()));
+        Ok(())
+    })
+    .unwrap();
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::write(paths.document(Document::Settings), b"damaged settings").unwrap();
     let loaded = load_startup(paths.clone());
     assert_eq!(loaded.paths.unwrap().workspace(), workspace);
+    assert!(matches!(
+        loaded.settings.unwrap().origin(),
+        SettingsOriginView::Quarantined { .. }
+    ));
 
-    let file = tempfile::NamedTempFile::new_in(temporary.path()).unwrap();
-    persist(Some(file.path().to_path_buf()));
-    let loaded = load_startup(paths);
+    std::fs::remove_dir(&workspace).unwrap();
+    let (failed, events) = observe_startup(Ok(paths.clone()));
+    assert!(failed.state.paths.is_none());
     assert!(
-        loaded
+        failed
+            .state
             .notice
             .unwrap()
-            .contains(&*file.path().to_string_lossy())
+            .contains(&*workspace.to_string_lossy())
     );
-    assert_eq!(
-        loaded.paths.unwrap().workspace(),
-        temporary.path().join(".axolotl")
-    );
+    assert_eq!(events[2].status, StageStatus::Failed);
+    assert!(!workspace.exists());
+    assert!(!paths.path(DataPath::Workspace).exists());
+}
+
+#[test]
+fn a_damaged_locations_document_fails_storage_and_preserves_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = DataDir::isolated(root.path()).unwrap();
+    let document = paths.document(axlauncher_storage::Document::Locations);
+    std::fs::write(&document, b"damaged locations").unwrap();
+    let (failed, events) = observe_startup(Ok(paths));
+    assert!(failed.state.paths.is_none());
+    assert!(failed.instances.is_empty());
+    assert_eq!(events[2].status, StageStatus::Failed);
+    assert_eq!(std::fs::read(document).unwrap(), b"damaged locations");
 }
 
 #[test]

@@ -21,7 +21,7 @@ use super::{
     events::DesktopEvents,
     instance_model::{Instance, InstanceId},
     java, on_worker,
-    settings::{DownloadOptions, SettingsClient},
+    settings::DownloadOptions,
 };
 
 pub use super::downloads::InstallPurpose;
@@ -381,7 +381,8 @@ fn repair_command(
         .registered_root()
         .ok_or("A Minecraft instance is required.")?;
     let tree = location.tree();
-    let current = SettingsClient::load(&request.data).map_err(|error| error.to_string())?;
+    let current = axlauncher_state::locations::load_locations(&request.data)
+        .map_err(|error| error.to_string())?;
     if !current.minecraft_roots().any(|entry| entry == root) {
         return Err("This Minecraft root is no longer registered.".into());
     }

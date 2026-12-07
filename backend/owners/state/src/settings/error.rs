@@ -14,6 +14,7 @@ pub enum SettingsError {
     RefusedUnreadable { path: PathBuf },
     InvalidPreference(io::Error),
     ChangedMemory,
+    Locations(crate::locations::LocationsError),
 }
 
 impl fmt::Display for SettingsError {
@@ -45,6 +46,7 @@ impl fmt::Display for SettingsError {
                 "The global memory setting changed. Reopen the editor to continue."
             ),
             Self::InvalidPreference(error) => error.fmt(formatter),
+            Self::Locations(error) => error.fmt(formatter),
         }
     }
 }
@@ -56,6 +58,7 @@ impl std::error::Error for SettingsError {
             | Self::Write { source, .. }
             | Self::Quarantine { source, .. }
             | Self::InvalidPreference(source) => Some(source),
+            Self::Locations(error) => Some(error),
             _ => None,
         }
     }

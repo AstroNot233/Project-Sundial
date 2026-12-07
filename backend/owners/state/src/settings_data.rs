@@ -5,15 +5,12 @@
 
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
-use std::path::{Path, PathBuf};
 
 use axlauncher_domain::memory::MemoryAllocation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::document;
-use crate::minecraft_root::MinecraftRoot;
 
 /// Which palette the user prefers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,9 +49,6 @@ pub enum SettingsChange {
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
-    Workspace(Option<PathBuf>),
-    AddMinecraftRoot(MinecraftRoot),
-    RemoveMinecraftRoot(Uuid),
     DownloadSource(DownloadSource, SourcePreference),
     FallenProxy(bool),
     Doh(bool),
@@ -74,10 +68,6 @@ pub struct SettingsData {
     /// The initial Minecraft language, with an empty value following the launcher.
     #[serde(default)]
     default_game_language: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    workspace: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    minecraft_roots: Vec<MinecraftRoot>,
     /// Maximum active connections across the shared engine.
     #[serde(
         default = "default_download_connections",
@@ -169,14 +159,6 @@ impl SettingsData {
         &self.default_game_language
     }
 
-    pub fn workspace(&self) -> Option<&Path> {
-        self.workspace.as_deref()
-    }
-
-    pub fn minecraft_roots(&self) -> impl ExactSizeIterator<Item = &MinecraftRoot> {
-        self.minecraft_roots.iter()
-    }
-
     pub const fn download_limits(&self) -> (NonZeroU32, Option<NonZeroU64>) {
         (self.download_connections, self.download_speed_limit)
     }
@@ -205,11 +187,6 @@ impl SettingsData {
                 self.launcher_language = LauncherLanguagePreference::Known(language);
             }
             SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
-            SettingsChange::Workspace(workspace) => self.workspace = workspace,
-            SettingsChange::AddMinecraftRoot(root) => self.minecraft_roots.push(root),
-            SettingsChange::RemoveMinecraftRoot(id) => {
-                self.minecraft_roots.retain(|root| root.id() != id)
-            }
             SettingsChange::DownloadSource(source, preference) => {
                 self.set_download_source(source, preference);
             }
@@ -251,8 +228,6 @@ impl Default for SettingsData {
             theme: ThemeChoice::default(),
             launcher_language: LauncherLanguagePreference::default(),
             default_game_language: String::new(),
-            workspace: None,
-            minecraft_roots: Vec::new(),
             download_connections: default_download_connections(),
             download_speed_limit: None,
             default_page: "home".into(),

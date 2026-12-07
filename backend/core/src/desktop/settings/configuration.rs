@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_domain::memory::MemoryAllocation;
+use axlauncher_state::locations::{Locations, load_locations};
 use axlauncher_state::{
     self as state, DownloadSource, LauncherLanguage, MinecraftRoot, SettingsData, SettingsError,
     SettingsOrigin, SourcePreference, ThemeChoice,
@@ -117,6 +118,7 @@ impl DataDirectorySummary {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettingsSnapshot {
     data: SettingsData,
+    locations: Locations,
     origin: SettingsOriginView,
     physical_memory_mib: u32,
 }
@@ -144,7 +146,7 @@ impl SettingsSnapshot {
     }
 
     pub fn workspace(&self) -> Option<&Path> {
-        self.data.workspace()
+        self.locations.workspace()
     }
 
     pub fn instance_roots(
@@ -157,7 +159,7 @@ impl SettingsSnapshot {
     }
 
     pub fn minecraft_roots(&self) -> impl ExactSizeIterator<Item = &MinecraftRoot> {
-        self.data.minecraft_roots()
+        self.locations.minecraft_roots()
     }
 
     pub fn memory(&self) -> MemoryAllocation {
@@ -213,11 +215,16 @@ impl SettingsSnapshot {
         self.origin.is_read_only()
     }
 
-    pub(crate) fn from_state(data: SettingsData, origin: SettingsOrigin) -> Self {
+    pub(crate) fn from_state(
+        data: SettingsData,
+        origin: SettingsOrigin,
+        locations: Locations,
+    ) -> Self {
         const BYTES_PER_MIB: u64 = 1024 * 1024;
         let physical_memory = axlauncher_storage::PhysicalMemory::read();
         Self {
             data,
+            locations,
             origin: origin.into(),
             physical_memory_mib: u32::try_from(physical_memory.total_bytes() / BYTES_PER_MIB)
                 .unwrap_or(u32::MAX),
@@ -233,7 +240,12 @@ impl SettingsSnapshot {
 /// Reads the settings document for a data directory.
 pub fn load(data: &DataDir) -> Result<SettingsSnapshot, SettingsError> {
     let loaded = state::load_settings(data)?;
-    Ok(SettingsSnapshot::from_state(loaded.data, loaded.origin))
+    let locations = load_locations(data).map_err(SettingsError::Locations)?;
+    Ok(SettingsSnapshot::from_state(
+        loaded.data,
+        loaded.origin,
+        locations,
+    ))
 }
 
 /// Resolves the paths the settings environment panel displays.

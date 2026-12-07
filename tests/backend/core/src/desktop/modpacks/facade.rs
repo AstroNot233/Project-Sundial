@@ -47,7 +47,7 @@ struct Fixture {
 impl Fixture {
     fn new(game: PrepareGame) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let data = DataDir::isolated(root.path()).unwrap();
+        let data = DataDir::isolated(root.path().join("launcher")).unwrap();
         let lifecycle = DesktopLifecycle::start().unwrap();
         let events = lifecycle.events();
         let suspended = Suspended::default();

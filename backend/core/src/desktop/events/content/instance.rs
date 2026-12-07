@@ -269,9 +269,8 @@ impl ContentInstance {
 }
 
 fn registered(data: &DataDir, id: uuid::Uuid, root: &Path) -> bool {
-    axlauncher_state::load_settings(data).is_ok_and(|saved| {
+    axlauncher_state::locations::load_locations(data).is_ok_and(|saved| {
         saved
-            .data
             .minecraft_roots()
             .any(|entry| entry.id() == id && entry.path() == root)
     })

@@ -263,7 +263,8 @@ impl InstallRequest {
 }
 
 fn require_registration(data: &DataDir, root: &MinecraftRoot) -> Result<(), String> {
-    let current = SettingsClient::load(data).map_err(|error| error.to_string())?;
+    let current =
+        axlauncher_state::locations::load_locations(data).map_err(|error| error.to_string())?;
     if current
         .minecraft_roots()
         .any(|registered| registered == root)

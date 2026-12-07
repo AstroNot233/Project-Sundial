@@ -57,8 +57,10 @@ impl Target {
     }
 
     pub(super) fn check_scope(&self, data: &DataDir) -> Result<(), EditError> {
-        let saved = state::load_settings(data).map_err(EditError::Settings)?;
-        if saved.data.minecraft_roots().any(|root| root == &self.root) {
+        let saved = state::locations::load_locations(data)
+            .map_err(state::SettingsError::Locations)
+            .map_err(EditError::Settings)?;
+        if saved.minecraft_roots().any(|root| root == &self.root) {
             return Ok(());
         }
         Err(EditError::ChangedScope)

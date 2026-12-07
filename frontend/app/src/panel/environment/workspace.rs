@@ -38,50 +38,60 @@ impl RootView {
             .update(cx, |state, cx| state.set_value(text, window, cx));
     }
 
-    pub(super) fn workspace_controls(
-        &self,
-        read_only: bool,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
+    pub(super) fn workspace_controls(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+        if !self
+            .settings_client
+            .as_ref()
+            .is_some_and(|client| client.can_select_workspace())
+        {
+            return None;
+        }
+        let read_only = self
+            .settings
+            .as_ref()
+            .is_none_or(SettingsSnapshot::is_read_only);
         let label = tr(cx, "settings.workspace.label");
         let using_default = self
             .settings
             .as_ref()
             .and_then(SettingsSnapshot::workspace)
             .is_none();
-        v_flex()
-            .gap_1()
-            .child(Label::new(label).text_sm())
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(
-                        Input::new(&self.workspace_input)
-                            .id("workspace-input")
-                            .aria_label(label)
-                            .disabled(read_only)
-                            .min_w_0()
-                            .flex_1(),
-                    )
-                    .child(
-                        Button::new("workspace-apply")
-                            .label(tr(cx, "settings.workspace.apply"))
-                            .disabled(read_only)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let text = this.workspace_input.read(cx).value().trim().to_owned();
-                                this.save_workspace(Some(Path::new(&text)), window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("workspace-reset")
-                            .label(tr(cx, "settings.workspace.default"))
-                            .disabled(read_only || using_default)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.save_workspace(None, window, cx);
-                            })),
-                    ),
-            )
-            .into_any_element()
+        Some(
+            v_flex()
+                .gap_1()
+                .child(Label::new(label).text_sm())
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            Input::new(&self.workspace_input)
+                                .id("workspace-input")
+                                .aria_label(label)
+                                .disabled(read_only)
+                                .min_w_0()
+                                .flex_1(),
+                        )
+                        .child(
+                            Button::new("workspace-apply")
+                                .label(tr(cx, "settings.workspace.apply"))
+                                .disabled(read_only)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let text =
+                                        this.workspace_input.read(cx).value().trim().to_owned();
+                                    this.save_workspace(Some(Path::new(&text)), window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("workspace-reset")
+                                .label(tr(cx, "settings.workspace.default"))
+                                .disabled(read_only || using_default)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.save_workspace(None, window, cx);
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     fn save_workspace(
@@ -90,11 +100,13 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(client) = self
-            .settings_client
-            .as_ref()
-            .filter(|_| !self.settings_readonly())
-        else {
+        let Some(client) = self.settings_client.as_ref().filter(|client| {
+            client.can_select_workspace()
+                && self
+                    .settings
+                    .as_ref()
+                    .is_some_and(|settings| !settings.is_read_only())
+        }) else {
             return;
         };
         let reply = client.submit(SettingsRequest::Workspace(selected.map(Path::to_path_buf)));
