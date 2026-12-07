@@ -19,7 +19,8 @@ pub use super::data::DataRoot;
 use super::events::{DesktopEvents, DesktopLifecycle, Stage, StageStatus};
 use super::instance_model::{InstanceDiscovery, InstanceRoot, discover_roots};
 use super::modpacks::ModpackClient;
-use super::settings::{SettingsClient, SettingsOriginView, SettingsSnapshot};
+use super::settings::{SettingsClient, SettingsOriginView, SettingsSnapshot, WorkspaceAction};
+use super::workspace_relocation::WorkspaceRelocationClient;
 
 /// Settings, paths and the event context resolved before the window opens.
 pub struct StartupState {
@@ -36,20 +37,18 @@ pub struct StartupSnapshot {
     pub settings: Option<SettingsClient>,
     pub modpacks: ModpackClient,
     pub content: ContentClient,
+    pub relocation: Option<WorkspaceRelocationClient>,
 }
 
 /// Reads settings for a selected data root without observing lifecycle stages.
-fn load_startup(mut paths: DataDir) -> StartupState {
-    let settings = match load_startup_settings(&paths) {
-        Ok(settings) => settings,
-        Err(error) => {
-            return StartupState {
-                paths: None,
-                settings: None,
-                notice: Some(error.to_string()),
-            };
-        }
-    };
+fn load_startup(paths: DataDir) -> StartupState {
+    match load_startup_settings(&paths) {
+        Ok(settings) => load_workspace(paths, settings),
+        Err(error) => failed_startup(error),
+    }
+}
+
+fn load_workspace(mut paths: DataDir, settings: SettingsSnapshot) -> StartupState {
     let workspace = settings.workspace();
     if let Err(error) = resolve_workspace(&mut paths, &settings) {
         let workspace = workspace.map_or_else(
@@ -100,7 +99,7 @@ fn resolve_workspace(paths: &mut DataDir, settings: &SettingsSnapshot) -> io::Re
     paths.set_directory(axlauncher_storage::Directory::Workspace, selected)?;
     axlauncher_minecraft_instances::validate_workspace(
         paths,
-        selected.is_some(),
+        selected.is_some_and(|path| path != paths.default_workspace()),
         settings
             .minecraft_roots()
             .map(axlauncher_state::MinecraftRoot::path),
@@ -243,21 +242,86 @@ pub(crate) fn initialize(
     paths: io::Result<DataDir>,
 ) -> StartupSnapshot {
     let events = lifecycle.events();
-    let (state, settings) = match paths {
-        Ok(paths) => load_startup_with_events(paths, &events),
-        Err(error) => (
-            StartupState {
-                paths: None,
-                settings: None,
-                notice: Some(error.to_string()),
-            },
-            None,
-        ),
+    let paths = match paths {
+        Ok(paths) => paths,
+        Err(error) => return finish_startup(lifecycle, failed_startup(error), None),
     };
+    let settings = match load_startup_settings(&paths) {
+        Ok(settings) => settings,
+        Err(error) => return finish_startup(lifecycle, failed_startup(error), Some(paths)),
+    };
+    let pending = settings.pending_workspace().cloned();
+    let state = match pending {
+        Some(pending) if pending.action() == WorkspaceAction::Switch => {
+            match super::workspace_relocation::apply_switch(&paths, &pending) {
+                Ok(()) => load_startup(paths.clone()),
+                Err(error) => {
+                    let mut state = load_workspace(paths.clone(), settings);
+                    state.notice = Some(error.to_string());
+                    state
+                }
+            }
+        }
+        Some(pending) => {
+            observe_config(lifecycle, settings_status(Some(settings.origin())));
+            lifecycle.observe(Stage::Storage, StageStatus::Deferred);
+            let state = StartupState {
+                paths: None,
+                settings: Some(settings),
+                notice: None,
+            };
+            let relocation = WorkspaceRelocationClient::new(paths, pending, events.clone());
+            return StartupSnapshot {
+                state,
+                instances: Vec::new(),
+                settings: None,
+                modpacks: modpack_client(&events),
+                content: content_client(&events),
+                events,
+                relocation: Some(relocation),
+            };
+        }
+        None => load_workspace(paths.clone(), settings),
+    };
+    finish_startup(lifecycle, state, Some(paths))
+}
+
+fn failed_startup(error: impl std::fmt::Display) -> StartupState {
+    StartupState {
+        paths: None,
+        settings: None,
+        notice: Some(error.to_string()),
+    }
+}
+
+pub(super) fn finish_relocation(
+    lifecycle: &mut DesktopLifecycle,
+    paths: DataDir,
+    notice: Option<String>,
+) -> StartupSnapshot {
+    let mut state = load_startup(paths.clone());
+    if state.notice.is_none() {
+        state.notice = notice;
+    }
+    finish_startup(lifecycle, state, Some(paths))
+}
+
+fn finish_startup(
+    lifecycle: &mut DesktopLifecycle,
+    state: StartupState,
+    paths: Option<DataDir>,
+) -> StartupSnapshot {
+    let events = lifecycle.events();
     observe_config(
         lifecycle,
         settings_status(state.settings.as_ref().map(SettingsSnapshot::origin)),
     );
+    let settings = state
+        .paths
+        .as_ref()
+        .map(|root| root.0.clone())
+        .or(paths)
+        .map(|paths| SettingsClient::new(paths, &events));
     activate_network_settings(&events, &state, None);
     let instances = discover_roots(
         state.paths.as_ref().map(|data| &data.0),
@@ -287,6 +351,7 @@ pub(crate) fn initialize(
         settings,
         modpacks,
         content,
+        relocation: None,
     }
 }
 

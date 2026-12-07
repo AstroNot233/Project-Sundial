@@ -29,8 +29,8 @@ pub use instance_folders::{
 };
 pub use relocation::{
     RelocationOutcome, RelocationPhase, RelocationProgress, WorkspaceDestination,
-    check_workspace_destination_writable, relocate_tree, remove_relocated_tree,
-    workspace_destination,
+    check_workspace_destination_writable, finish_relocation_receipt, relocate_tree,
+    remove_relocated_tree, workspace_destination, workspace_move_published,
 };
 
 /// Opens an existing file for sequential verification.

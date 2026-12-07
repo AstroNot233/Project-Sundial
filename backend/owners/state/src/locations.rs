@@ -130,21 +130,29 @@ pub fn prepare_portable(
             let mut paths = data.clone();
             paths.set_last_portable_root(Some(previous));
             refresh_java(&paths)?;
-            let mut roots = locations.minecraft_roots.clone();
-            for root in &mut locations.minecraft_roots {
-                let relocated = paths
-                    .relocate_portable(root.path())
-                    .and_then(|path| validate_root(&paths, &path, root.id(), &roots));
-                if let Some(path) = relocated {
-                    *root = root.with_path(path);
-                    roots.push(root.clone());
-                }
-            }
+            relocate_roots(&paths, &mut locations.minecraft_roots, validate_root);
         }
         locations.set_last_root(Some(current.to_owned()));
         Ok(())
     })?;
     Ok(result.locations)
+}
+
+fn relocate_roots(
+    paths: &DataDir,
+    roots: &mut [MinecraftRoot],
+    validate_root: impl Fn(&DataDir, &Path, Uuid, &[MinecraftRoot]) -> Option<PathBuf>,
+) {
+    let mut registered = roots.to_vec();
+    for root in roots {
+        let relocated = paths
+            .relocate_portable(root.path())
+            .and_then(|path| validate_root(paths, &path, root.id(), &registered));
+        if let Some(path) = relocated {
+            *root = root.with_path(path);
+            registered.push(root.clone());
+        }
+    }
 }
 
 pub struct LocationsWrite<T> {

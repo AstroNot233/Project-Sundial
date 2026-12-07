@@ -39,20 +39,20 @@ impl Javas {
         &mut self,
         mut relocate: impl FnMut(&Path, Option<u32>) -> Option<PathBuf>,
     ) {
-        let mut rebased = BTreeMap::new();
         let mut replacements = BTreeMap::new();
-        for (path, major) in std::mem::take(&mut self.installations) {
+        let installations = std::mem::take(&mut self.installations);
+        for (path, major) in installations {
             let selected = relocate(&path, major).unwrap_or_else(|| path.clone());
-            if selected != path {
-                replacements.insert(path, selected.clone());
-            }
-            rebased.insert(selected, major);
+            replacements.insert(path, selected.clone());
+            self.installations.insert(selected, major);
         }
-        self.installations = rebased;
         for preferred in &mut self.preferred {
-            if let Some(path) = replacements.get(&preferred.path) {
-                preferred.path = path.clone();
-            }
+            rebase_preference(
+                &mut preferred.path,
+                Some(preferred.major_version),
+                &replacements,
+                &mut relocate,
+            );
         }
         rebase_preferences(&mut self.profiles, &replacements, &mut relocate);
         for folders in self.minecraft.values_mut() {
@@ -155,11 +155,22 @@ fn rebase_preferences(
     relocate: &mut impl FnMut(&Path, Option<u32>) -> Option<PathBuf>,
 ) {
     for path in preferences.values_mut() {
-        if let Some(rebased) = replacements.get(path) {
-            *path = rebased.clone();
-        } else if let Some(rebased) = relocate(path, None) {
-            *path = rebased;
-        }
+        rebase_preference(path, None, replacements, relocate);
+    }
+}
+
+fn rebase_preference(
+    path: &mut PathBuf,
+    major: Option<u32>,
+    replacements: &BTreeMap<PathBuf, PathBuf>,
+    relocate: &mut impl FnMut(&Path, Option<u32>) -> Option<PathBuf>,
+) {
+    if let Some(rebased) = replacements
+        .get(path)
+        .cloned()
+        .or_else(|| relocate(path, major))
+    {
+        *path = rebased;
     }
 }
 

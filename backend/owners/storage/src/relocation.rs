@@ -86,8 +86,13 @@ pub fn relocate_tree(
     checkpoint.record_source()?;
     match rename_to_empty_destination(from, to).map_err(classify_file_removal) {
         Ok(()) => return Ok(RelocationOutcome::Renamed),
-        Err(error) if is_cross_volume(&error) => {}
-        Err(error) => return Err(error),
+        Err(error) if is_cross_volume(&error) => fs::remove_file(checkpoint.marker(from))?,
+        Err(error) => {
+            if let Err(cleanup) = fs::remove_file(checkpoint.marker(from)) {
+                tracing::warn!(%cleanup, "could not remove the unused workspace move receipt");
+            }
+            return Err(error);
+        }
     }
     relocate_across_volumes(from, to, &mut progress, cancel)
 }
@@ -104,7 +109,7 @@ fn relocate_across_volumes(
     ensure_free_space(to, snapshot.bytes())?;
     check_cancelled(cancel)?;
     let staging = tempfile::Builder::new()
-        .prefix(checkpoint.staging_prefix())
+        .prefix(&checkpoint.staging_prefix())
         .tempdir_in(to.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     copy::copy(from, staging.path(), &snapshot, progress, cancel)?;
     verify(from, staging.path(), &snapshot, progress, cancel)?;
@@ -237,6 +242,22 @@ fn check_cancelled(cancel: &AtomicBool) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Removes a publication receipt once the destination is recorded in locations.
+pub fn finish_relocation_receipt(from: &Path, to: &Path) -> io::Result<()> {
+    let receipt = checkpoint::MoveCheckpoint::new(from, to).marker(to);
+    match fs::remove_file(receipt) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+/// A recovered relocation can only use a destination carrying its receipt.
+pub fn workspace_move_published(from: &Path, to: &Path) -> io::Result<bool> {
+    checkpoint::MoveCheckpoint::new(from, to)
+        .published()
+        .map(|outcome| outcome.is_some())
 }
 
 /// Permanently removes the source after a successful workspace publication.

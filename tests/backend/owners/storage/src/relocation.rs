@@ -148,8 +148,10 @@ fn retry_removes_identifiable_staging_left_by_an_interrupted_process() {
     let root = tempfile::tempdir().unwrap();
     let parent = root.path().join("target");
     fs::create_dir(&parent).unwrap();
-    fs::create_dir(parent.join(".axolotl-move-leftover")).unwrap();
     let source = root.path().join("source/workspace");
+    let target = parent.join("workspace");
+    let prefix = checkpoint::MoveCheckpoint::new(&source, &target).staging_prefix();
+    fs::create_dir(parent.join(format!("{prefix}leftover"))).unwrap();
     fs::create_dir_all(&source).unwrap();
     fs::write(source.join("file"), b"data").unwrap();
     relocate_across_volumes(
