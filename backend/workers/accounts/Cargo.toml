@@ -8,6 +8,7 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+axlauncher_attributes = { workspace = true }
 axlauncher_network = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 axlauncher_spi = { workspace = true }

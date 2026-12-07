@@ -72,7 +72,6 @@ fn register_fixture(root: &Path, index: u32) {
 fn another_schema_is_never_replaced() {
     let root = TempRoot::new();
     let path = Document::JavaCatalog.path(root.path());
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
     let document = br#"{"schema_version": 9}"#;
     fs::write(&path, document).unwrap();
 
@@ -84,30 +83,26 @@ fn another_schema_is_never_replaced() {
 #[test]
 fn old_automatic_choices_do_not_become_preferred_runtimes() {
     let root = TempRoot::new();
-    let path = Document::JavaCatalog.path(root.path());
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(
-        path,
+        Document::JavaCatalog.path(root.path()),
         br#"{"schema_version":1,"chosen":[{"major_version":21,"full_version":"21.0.7","architecture":"amd64","path":"managed/bin/java"}],"discovered":{}}"#,
     )
     .unwrap();
 
-    assert!(load(root.path()).is_err());
+    assert_eq!(load(root.path()).unwrap().preferred().count(), 0);
 }
 
 #[test]
-fn another_java_schema_is_refused() {
+fn existing_manual_registrations_load_into_the_java_list() {
     let root = TempRoot::new();
-    let path = Document::JavaCatalog.path(root.path());
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(
-        path,
+        Document::JavaCatalog.path(root.path()),
         br#"{"schema_version":1,"manual":["external/bin/java"]}"#,
     )
     .unwrap();
 
-    assert!(matches!(
-        load(root.path()),
-        Err(JavasError::RefusedSchema { found: 1, .. })
-    ));
+    assert_eq!(
+        load(root.path()).unwrap().paths().collect::<Vec<_>>(),
+        [Path::new("external/bin/java")]
+    );
 }

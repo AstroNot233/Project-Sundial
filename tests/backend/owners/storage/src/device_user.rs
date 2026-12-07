@@ -40,7 +40,8 @@ fn current_user_has_a_stable_digest() {
     };
     let first = current();
     assert_eq!(first.as_str(), current().as_str());
-    assert!(directory_id::decode(first.as_str()).is_some());
+    assert_eq!(first.as_str().len(), 64);
+    assert!(first.as_str().bytes().all(|byte| byte.is_ascii_hexdigit()));
 }
 
 #[test]
@@ -75,17 +76,14 @@ fn a_saved_native_namespace_survives_a_failed_machine_probe() {
     let config = tempfile::tempdir().unwrap();
     let principal = "test-principal";
     let machine = "00112233445566778899aabbccddeeff";
-    let expected = Sha256::digest(format!(
-        "axlauncher:device-user:v2\0{}\0{machine}\0{principal}",
+    let expected = hex::encode(Sha256::digest(format!(
+        "axlauncher:device-user:v1\0{}\0{machine}\0{principal}",
         std::env::consts::OS
-    ));
+    )));
     let known = DeviceUserId::resolve(Some(principal), Some(machine), Some(config.path())).unwrap();
     let missing = DeviceUserId::resolve(Some(principal), None, Some(config.path())).unwrap();
-    assert_eq!(
-        directory_id::decode(known.as_str()).unwrap(),
-        expected[..16]
-    );
-    assert_eq!(known.as_str(), missing.as_str());
+    assert_eq!(known.as_str(), expected);
+    assert_eq!(missing.as_str(), expected);
 }
 
 #[test]

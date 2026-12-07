@@ -606,6 +606,7 @@ dependencies = [
 name = "axlauncher_accounts"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_spi",
@@ -1177,13 +1178,13 @@ version = "0.1.0"
 dependencies = [
  "atomicwrites",
  "axlauncher_attributes",
- "axlauncher_install_marker",
  "axlauncher_spi",
  "axlauncher_storage_layout",
  "cap-fs-ext",
  "cap-std",
  "dirs 7.0.0",
  "dunce",
+ "hex",
  "keyring",
  "libc",
  "objc2-foundation 0.3.2",
@@ -1204,6 +1205,7 @@ name = "axlauncher_storage_layout"
 version = "0.1.0"
 dependencies = [
  "axlauncher_attributes",
+ "dirs 7.0.0",
  "hex",
  "sha2 0.11.3",
  "tempfile",
@@ -7531,9 +7533,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash",
  "indexmap",

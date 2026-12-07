@@ -21,15 +21,15 @@ share the launch and installation logic that is independent of the layout.
 | Instance document | `profiles/<directory>/.axlprofile` | `versions/<f>/<f>.json` |
 | Identity | UUID in the profile | Root ID and folder name |
 | Game selection | `game` in the profile | The version document |
-| `R` | Active `.axolotl/share`, or the profile's `.axl-runtime` | The registered root |
+| `R` | Workspace `meta/`, or the profile's `.axl-runtime` | The registered root |
 | `G` | The profile directory | `versions/<f>` when isolated, otherwise `R` |
 | Loader version document | Flattened, with installer processors, data, and tool libraries folded in | Self-contained merged document without installer data |
-| Logging configuration | `R/log_configs/<id>` | `assets/log_configs/<file.id>` |
-| Historical native archive | `R/natives/archive/<sha1>.jar` in the shared tree when the SHA-1 is usable, otherwise the Maven path | Maven path under `libraries/` |
-| Native extraction | `R/natives/extracted/<id>` in the shared tree or `R/natives/<id>` in `.axl-runtime` | `versions/<f>/<f>-natives` |
+| Logging configuration | `meta/log_configs/<id>` | `assets/log_configs/<file.id>` |
+| Historical native archive | For `meta/`, the workspace SHA-1 cache when a usable SHA-1 exists; otherwise, and for `.axl-runtime`, the Maven path | Maven path under `libraries/` |
+| Native extraction | `meta/natives/<id>` | `versions/<f>/<f>-natives` |
 | `map_to_resources` | `R/resources` | `G/resources` |
-| Install lock | `R/.install.lock` | `R/.axolotl/install.lock` |
-| Unfinished processor marker | `R/versions/<id>/.processors-incomplete` | `versions/<f>/.axolotl/processors-incomplete` |
+| Install lock | `meta/.install.lock` | `R/.axolotl/install.lock` |
+| Unfinished processor marker | `meta/versions/<id>/.processors-incomplete` | `versions/<f>/.axolotl/processors-incomplete` |
 | Per-instance settings | In `.axlprofile` | `versions/<f>/.axolotl/instance.json` |
 | Content cache and staging | `.axlcache` and `.axl-staging` in the profile | `G/.axolotl/content-cache` and `G/.axolotl/content-staging` |
 | Unknown schema | `DiscoveryError::UnsupportedSchema` | A discovery issue for that instance; Axolotl leaves the sidecar unwritten |
@@ -39,24 +39,26 @@ Minecraft layout do not alter it.
 
 ## Axolotl workspace
 
-The workspace is the active archive's `.axolotl` directory. The
-[data directory layout](../../docs/architecture/data-directory-layout.md)
-defines how startup selects it.
+The workspace holds Axolotl's managed instances and their shared game tree.
+There is exactly one workspace. Its path is persisted in the launcher
+settings. Without a setting, it is `.axolotl` under the application data
+root, `DataDir::path(DataPath::Root)`. With `AXLAUNCHER_DATA_DIR=<root>`, it is
+`<root>/.axolotl`. Changing the setting selects another directory and does not
+move files.
 
 | Use | Location |
 | --- | --- |
 | Managed instances | `<workspace>/profiles` |
-| Shared game tree | `.axolotl/share` under L0 in installed mode or L2 in portable mode |
-| Historical native archive cache | `natives/archive` in the shared game tree |
-| Settings, accounts and Java catalog | `DataPath::Root` |
-| Managed Java runtimes | `DataPath::JavaVersions` |
-| Shared content database | `DataPath::ContentIndex` |
+| Shared game tree | `<workspace>/meta` |
+| Historical native archive cache | `<workspace>/cache/minecraft-natives` |
+| Settings, accounts, Java catalog and managed runtimes, shared content database | Application data root |
 | Content icons, worker libraries, download diagnostics | Launcher cache, `DataPath::Cache` |
-| Third-party authentication agent | `DataPath::AuthAgent` |
-| Task scratch | L0 `.axolotl/tmp` |
+| Third-party authentication agent | `DataPath::Cache/authlib-injector/` |
+| Task scratch | Platform temporary directory |
 
-Worker libraries need executable mappings, so their scratch space lives
-under L0 `.axolotl/cache`.
+The launcher cache is the platform cache directory in ordinary startup and
+`<root>/caches` under `AXLAUNCHER_DATA_DIR`. Worker libraries need executable
+mappings, so they stay in the launcher cache.
 [Path resolution][axolotl-paths] · [Filesystem path policy](filesystem-paths.md) ·
 [Game tree paths][axolotl-game-dir] · [Authentication agent][axolotl-auth-agent]
 
@@ -67,7 +69,7 @@ settings store each registration with a stable ID and an absolute path. A
 root can start empty; installation creates `versions/`, `libraries/`, and
 `assets/` in it.
 
-- Roots must be disjoint from each other, the workspace and the shared game tree.
+- Roots must not contain each other, the workspace, or its `meta/`.
 - The workspace must not be inside a registered root.
 - A root that is unavailable, such as a disconnected drive, keeps its
   registration and is reported separately. Its instances are absent until it
@@ -250,6 +252,6 @@ independent tool. `DiscoveryError::UnsupportedSchema` applies to an unknown
 [pcl-natives]: https://github.com/PCL-Community/PCL-CE/blob/d530811c8e464d631e8d159e76c8f78d238812a9/PCL.Launcher.Core/Launch/Natives.cs#L99-L117
 [repo-policy]: ../../AGENTS.md
 [axolotl-auth-agent]: ../../backend/owners/install/src/auth_agent.rs
-[axolotl-paths]: ../../backend/owners/storage/src/paths.rs
+[axolotl-paths]: ../../backend/owners/storage/layout/src/paths.rs
 [axolotl-game-dir]: ../../backend/owners/storage/layout/src/game_dir.rs
 [axolotl-staging]: ../../backend/owners/state/src/profile/staged.rs

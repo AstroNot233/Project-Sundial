@@ -120,13 +120,6 @@ jobs:
         if: ${{ inputs.isLegacy }}
         run: nix build .#checks.${{ inputs.system }}.legacy-elf
 
-      - name: Check the installed launcher marker
-        if: ${{ !inputs.isLegacy }}
-        run: >-
-          jq -e '.schema_version == 1 and .channel == "nix" and
-          .installer_kind == "nix" and (.installed_at | type == "number" and . > 0)'
-          binary/bin/.axolotl-install.json
-
       - name: Exercise worker dispatch
         # The binary embeds the worker libraries and re-executes itself; an
         # invalid worker name must reach that path and fail cleanly.

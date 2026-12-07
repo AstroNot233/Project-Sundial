@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
+use std::path::{Path, PathBuf};
 
 use axlauncher_domain::memory::MemoryAllocation;
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,7 @@ pub enum SettingsChange {
     Theme(ThemeChoice),
     LauncherLanguage(LauncherLanguage),
     DefaultGameLanguage(String),
+    Workspace(Option<PathBuf>),
     AddMinecraftRoot(MinecraftRoot),
     RemoveMinecraftRoot(Uuid),
     DownloadSource(DownloadSource, SourcePreference),
@@ -72,6 +74,8 @@ pub struct SettingsData {
     /// The initial Minecraft language, with an empty value following the launcher.
     #[serde(default)]
     default_game_language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     minecraft_roots: Vec<MinecraftRoot>,
     /// Maximum active connections across the shared engine.
@@ -165,6 +169,10 @@ impl SettingsData {
         &self.default_game_language
     }
 
+    pub fn workspace(&self) -> Option<&Path> {
+        self.workspace.as_deref()
+    }
+
     pub fn minecraft_roots(&self) -> impl ExactSizeIterator<Item = &MinecraftRoot> {
         self.minecraft_roots.iter()
     }
@@ -197,6 +205,7 @@ impl SettingsData {
                 self.launcher_language = LauncherLanguagePreference::Known(language);
             }
             SettingsChange::DefaultGameLanguage(language) => self.default_game_language = language,
+            SettingsChange::Workspace(workspace) => self.workspace = workspace,
             SettingsChange::AddMinecraftRoot(root) => self.minecraft_roots.push(root),
             SettingsChange::RemoveMinecraftRoot(id) => {
                 self.minecraft_roots.retain(|root| root.id() != id)
@@ -242,6 +251,7 @@ impl Default for SettingsData {
             theme: ThemeChoice::default(),
             launcher_language: LauncherLanguagePreference::default(),
             default_game_language: String::new(),
+            workspace: None,
             minecraft_roots: Vec::new(),
             download_connections: default_download_connections(),
             download_speed_limit: None,

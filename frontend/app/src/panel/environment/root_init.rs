@@ -28,6 +28,7 @@ pub(in crate::panel) struct RootInit {
     pub(in crate::panel) ui: FrontendScheduler,
     pub(in crate::panel) settings_client: Option<SettingsClient>,
     pub(in crate::panel) root_input: Entity<InputState>,
+    pub(in crate::panel) workspace_input: Entity<InputState>,
     pub(in crate::panel) player_input: Entity<InputState>,
     pub(in crate::panel) profile_creation: Entity<ProfileCreation>,
     pub(in crate::panel) theme: ThemeChoice,

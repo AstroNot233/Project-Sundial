@@ -9,45 +9,65 @@ validate, and write their own documents. In particular, use
 `core::desktop::accounts` for account operations, and the Java-selection APIs
 in `state` for Java preferences.
 
-## Resolved paths
-
-The [data directory layout](../../docs/architecture/data-directory-layout.md)
-defines storage layers, startup precedence and the worker snapshot.
+## Roots and overrides
 
 | Location | Default | API |
 | --- | --- | --- |
-| Active application data | L0 in installed mode or L2 in portable mode | `DataDir::path(DataPath::Root)` |
-| Shared content metadata cache | L0 `.axolotl/data/content.db` | `DataDir::path(DataPath::ContentIndex)` |
+| Launcher application data | `AXLauncher` under the system user data directory | `DataDir::path(DataPath::Root)` |
+| Shared content metadata cache | `data/content.db` under the application data directory | `DataDir::path(DataPath::ContentIndex)` |
 | Bundled content names | `content-names.sqlite3` under the launcher cache directory | `Document::ContentNamesIndex` with `DataDir::path(DataPath::Cache)` |
 | Axolotl instance content | `.axlcache` and `.axl-staging` in the instance | `ManagedFile::InstanceContentCache` and `ManagedFile::InstanceContentStaging` |
 | Minecraft instance content | `.axolotl/content-cache` and `.axolotl/content-staging` under the physical game directory | `minecraft_instances::ContentLocation` using `ManagedFile::MinecraftContentCache` and `ManagedFile::MinecraftContentStaging` |
 | Content replacement backup | `<old name>.axl-old` beside the old mod | `ManagedFile::ReplacedContent` |
-| Content project icons | `content-icon` in the launcher cache | `DataDir::path(DataPath::ContentIcons)` and `ManagedFile::ContentIcon` |
-| Launcher cache | L0 `.axolotl/cache` | `DataDir::path(DataPath::Cache)` |
-| Launcher logs | L1 `.axolotl/logs` | `DataDir::path(DataPath::Logs)` |
-| Axolotl workspace | L2 `.axolotl` | `DataDir::path(DataPath::Workspace)` |
+| Content project icons | An index-specific directory under `content-icon` in the launcher cache | `DataDir::path(DataPath::ContentIcons)`, `ManagedFile::ContentIconIndex` and `ManagedFile::ContentIcon` |
+| Launcher cache | `AXLauncher` under the system cache directory | `DataDir::path(DataPath::Cache)` |
+| Launcher logs | `logs` under the application data directory | `DataDir::path(DataPath::Logs)` |
+| Axolotl workspace | `.axolotl` under the application data directory | `DataDir::path(DataPath::Workspace)` |
 | Axolotl instances | `profiles` under the workspace | `DataDir::path(DataPath::Profiles)` |
-| Archive registry | L1 `.axolotl/archives.json` and `.axolotl/archives.lock` | `Document::Archives` |
-| Rollout state | L1 `.axolotl/rollout.json` and `.axolotl/rollout.lock` | `Document::Rollout` |
-| Launcher accounts | L1 `.axolotl/launchers.json` and `.axolotl/launchers.lock` | `Document::Launchers` |
-| Java catalog | L1 `.axolotl/javas.json` and `.axolotl/javas.lock` | `Document::JavaCatalog` |
-| Archive identity | L2 `.axolotl/archive.json` and `.axolotl/archive.lock` | `Document::Archive` |
-| Launcher settings | L2 `.axolotl/settings.json` and `.axolotl/settings.lock` | `Document::Settings` |
-| Minecraft identity | L3 `.axolotl/identity.json` | `Document::Identity` |
-| Minecraft account preferences | L3 `.axolotl/preferences.json` | `Document::Preferences` |
-| Minecraft account cosmetics | L3 `.axolotl/cosmetics` | `ManagedFile::AccountCosmetics` |
-| Shared game tree | `.axolotl/share` under L0 when installed or L2 when portable | `DataDir::game()` |
-| Shared native archive cache | `natives/archive` under the game tree | `GameDir::native_classifier_archive()` |
-| Third-party authentication agent | `authlib-injector/authlib-injector-1.2.8.jar` under the game tree | `DataDir::path(DataPath::AuthAgent)` |
-| Launcher temporary directory | A private `AXLauncher-*` directory per operation under L0 `.axolotl/tmp` | `DataDir::scratch(ScratchSpace::Task)` (`DataPath::Temp` selects its parent) |
+| Shared game tree | `meta` under the workspace | `DataDir::game()` |
+| Historical native archive cache | `cache/minecraft-natives` under the workspace | `GameDir::native_classifier_archive()` |
+| Third-party authentication agent | `authlib-injector/authlib-injector-1.2.8.jar` under the launcher cache | `DataDir::path(DataPath::AuthAgent)` |
+| Launcher temporary directory | A private `AXLauncher-*` directory per operation in the system temporary directory | `DataDir::scratch(ScratchSpace::Task)` (`DataPath::Temp` selects its parent) |
 | Worker library temporary directory | A private `AXLauncher-*` directory per worker under the launcher cache's `workers` directory | `DataDir::scratch(ScratchSpace::Worker)` |
 
-`startup_data_dir()` resolves the desktop snapshot before logging. Tests
-and standalone tools use `DataDir::isolated()` for an explicit installed root.
-Each operation keeps its immutable snapshot. Workers reconstruct snapshots
-from host-supplied roots without probing the environment again. Workers use
-the host-selected device-user ID to scope L1 documents and the archive root to
-scope L2 and L3 documents.
+`DataDir::from_environment()` resolves startup defaults once. A nonempty
+`AXLAUNCHER_DATA_DIR` takes precedence over the platform defaults and keeps
+the application data, cache, instances, and scratch files under one root.
+`DataDir::isolated()` applies the same layout to an explicit root, without
+consulting the environment. Tests and standalone tools can use this form.
+When a required system location is unavailable, report the failure and let
+the caller select an explicit root; do not guess a working-directory fallback.
+
+`DataDir::set_directory(kind, Some(path))` applies an override for that
+snapshot. `None` resets that directory to its default. Relative inputs are
+resolved at the time of selection; empty inputs and existing non-directories
+are rejected. An override does not change system settings, create or move
+data, or persist across restarts. Work that has already started keeps the
+snapshot it received. Callers must not rebuild one from the app data path:
+that would discard other overrides.
+Workers reconstruct the host's resolved roots without probing them again.
+An unavailable directory is reported when an operation accesses it. For
+example, a disconnected task scratch directory does not prevent the use of
+worker scratch under the cache.
+
+Changing app data also changes the default workspace. The desktop app reads
+the workspace preference from settings at startup and whenever it changes the
+app data root. Changing the workspace selects another location for instances
+and the shared game tree. Cache and scratch defaults follow app data only in
+isolated mode. Otherwise they keep their platform defaults.
+
+The account document uses the active app data root, including in portable
+packaging. The account worker scopes records to the current device and OS
+principal; moving a data directory does not move that principal's saved
+accounts or system credentials to another machine or user.
+
+The worker keeps a device-user binding in `AXLauncher/device-users` under
+the platform's local user configuration directory, independent of
+`AXLAUNCHER_DATA_DIR`. It prefers the OS-derived device-user digest. When
+the machine ID is unavailable, it reuses the existing binding or creates
+a random installation namespace. An installation namespace stays stable
+when the native ID becomes available, then binds to that ID. A different
+native ID cannot claim an already-bound installation namespace.
 
 ## Layout and filesystem operations
 

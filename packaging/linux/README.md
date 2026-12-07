@@ -9,10 +9,6 @@ under `share/applications/` and `../icons/axolotl-launcher.png` under
 `/usr` or `~/.local`. The desktop entry filename matches the Wayland app ID so
 the compositor can find the icon. The X11 window also carries an embedded icon.
 
-For a custom installation prefix, publish the [installation marker](../../docs/architecture/data-directory-layout.md#install-marker)
-beside the executable. The Nix installed binary includes this file, and the
-portable AppImage omits it.
-
 ## Binaries the flake produces
 
 nix builds the same source twice, and the difference is the glibc the link sees.

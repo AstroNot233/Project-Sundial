@@ -186,6 +186,11 @@ fn prune_project(
     Ok(())
 }
 
+pub(super) fn index_root(cache: &Path, index: &Path) -> PathBuf {
+    let digest = hex::encode(Md5::digest(index.as_os_str().as_encoded_bytes()));
+    ManagedFile::ContentIconIndex { digest: &digest }.path(cache)
+}
+
 pub(super) fn collect(connection: &Connection, root: &Path) -> Result<(), IndexError> {
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,

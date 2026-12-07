@@ -41,7 +41,6 @@ impl<S: CredentialStore> AccountService<S> {
         if !commit.is_pending() {
             return Err(AccountError::Cancelled);
         }
-        transaction.ensure_can_remember(launcher, account.id)?;
         let old = match transaction.credential(AccountKey::new(launcher, account.id)) {
             Ok(credential) => credential,
             Err(AccountError::Missing) => None,
@@ -50,7 +49,7 @@ impl<S: CredentialStore> AccountService<S> {
         if let Some(expected) = expected {
             transaction.credential(AccountKey::new(launcher, expected))?;
         }
-        let key = CredentialRef {
+        let key = CredentialRef::Scoped {
             key: Uuid::new_v4(),
         };
         // Reserve before touching the keyring so a failed or interrupted save is recoverable.
@@ -60,11 +59,15 @@ impl<S: CredentialStore> AccountService<S> {
         })?;
         let persisted = self
             .store
-            .write(&self.file.credential_key(key)?, secret)
+            .write(&self.file.credential_key(key), secret)
             .is_ok();
         commit.begin()?;
         let fresh = persisted.then_some(key);
-        let (credential, changed) = transaction.remember(launcher, account, old, fresh)?;
+        let (credential, changed) = transaction.update(|root| {
+            let changed = root.launcher(launcher)?.selection() != Some(account.id);
+            let credential = root.remember(launcher, account, old, fresh)?;
+            Ok((credential, changed))
+        })?;
         Ok((credential, persisted, changed))
     }
 
@@ -73,9 +76,7 @@ impl<S: CredentialStore> AccountService<S> {
         target: Option<CredentialRef>,
     ) -> Result<bool, AccountError> {
         self.file.lock()?.cleanup_retired(target, |key| {
-            self.file
-                .credential_key(key)
-                .is_ok_and(|key| self.store.remove(&key).is_ok())
+            self.store.remove(&self.file.credential_key(key)).is_ok()
         })
     }
 
@@ -91,7 +92,7 @@ impl<S: CredentialStore> AccountService<S> {
         }
         Ok(self
             .store
-            .write(&self.file.credential_key(credential)?, secret)
+            .write(&self.file.credential_key(credential), secret)
             .is_ok())
     }
 
@@ -108,10 +109,7 @@ impl<S: CredentialStore> AccountService<S> {
         let Some(key) = account.credential else {
             return Persistence::SignInRequired;
         };
-        let Ok(key) = self.file.credential_key(key) else {
-            return Persistence::SignInRequired;
-        };
-        match self.store.read(&key) {
+        match self.store.read(&self.file.credential_key(key)) {
             Ok(Some(secret)) if usable_credential(account.id, &secret) => Persistence::Saved,
             Ok(_) => Persistence::SignInRequired,
             Err(_) => Persistence::StoreUnavailable,

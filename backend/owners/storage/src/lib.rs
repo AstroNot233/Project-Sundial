@@ -8,7 +8,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use axlauncher_install_marker::{InstallMarker, launcher_executable};
 use axlauncher_spi::{Storage, StorageError};
 
 mod atomic_file;
@@ -16,13 +15,7 @@ pub use atomic_file::AtomicFile;
 mod credentials;
 pub use credentials::{CURSEFORGE_API_KEY, SystemCredentials, sanitize_child_environment};
 mod device_user;
-pub mod directory_id;
-mod install_marker_file;
-pub use install_marker_file::write_install_marker;
-mod paths;
-pub use paths::{DataDir, DataPath, Layers, RunMode, ScratchSpace, WorkerLibrary};
-mod startup_paths;
-pub use startup_paths::{select_installed_data_dir, startup_data_dir};
+pub use device_user::DeviceUserId;
 mod folders;
 pub use folders::{
     FolderRemoval, is_real_directory, move_file, open_folder, recycle_file,
@@ -57,8 +50,8 @@ mod console_log;
 pub use console_log::open_instance_console_log;
 
 pub use axlauncher_storage_layout::{
-    AssetPath, ContentWriterLock, Document, GameAccess, GameDir, GameLayout, LockError,
-    ManagedFile, VersionPath, stage_instance,
+    AssetPath, ContentWriterLock, DataDir, DataPath, Directory, Document, GameAccess, GameDir,
+    GameLayout, LockError, ManagedFile, ScratchSpace, VersionPath, WorkerLibrary, stage_instance,
 };
 mod java_paths;
 #[cfg(windows)]
