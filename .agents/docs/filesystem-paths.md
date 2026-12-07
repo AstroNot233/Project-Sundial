@@ -52,14 +52,18 @@ the former workspace. A missing or empty destination receives a move. The
 user can cancel a requested change from settings before restarting. Portable
 and isolated modes have a fixed workspace.
 
-Core applies a pending change before instance discovery. Storage renames the
-workspace on the same volume. Across volumes it copies and verifies the tree
-in a `.axolotl-move-<key>-<random>` directory beside the destination, then
-publishes it with a rename. A retry clears staging left by the same move.
+Core applies a pending change before instance discovery. Game launches hold a
+shared lock in configuration until the game exits. Relocation takes the
+exclusive lock and checks recorded process identities for games that outlive
+their launcher. Storage renames the workspace on the same volume. Across
+volumes it flushes the copied files and compares their contents in a
+`.axolotl-move-<key>-<random>` directory beside the destination, then publishes
+it with a rename. A retry clears staging left by the same move.
 After publication, State records the destination as active and changes the
 pending stage to `Cleanup`. Core rebases stored Java paths and asks Storage to
-remove the old workspace. Cleanup failures leave the destination active, show
-a notice and retry on the next start. Startup reports an unavailable active
+remove the old workspace after verifying that the destination contains its
+remaining data. Cleanup failures leave the destination active, show a notice
+and retry on the next start. Startup reports an unavailable active
 custom workspace as a storage failure. Workers reconstruct the resolved roots
 received from the host.
 

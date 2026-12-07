@@ -5,9 +5,10 @@
 
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use axlauncher_storage::{DataDir, DataPath, Document, RunMode, write_atomic};
+use axlauncher_storage::{AtomicFile, DataDir, DataPath, Document, RunMode};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -28,6 +29,8 @@ pub struct Locations {
     minecraft_roots: Vec<MinecraftRoot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    previous_roots: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending: Option<PendingWorkspace>,
 }
@@ -61,6 +64,7 @@ impl Locations {
         self.workspace()
             .into_iter()
             .chain(self.last_root.as_deref())
+            .chain(self.previous_roots.iter().map(PathBuf::as_path))
             .chain(self.minecraft_roots().map(MinecraftRoot::path))
             .all(Path::is_absolute)
     }
@@ -106,7 +110,7 @@ pub fn load_locations(data: &DataDir) -> Result<Locations, LocationsError> {
 /// Rebases paths carried by a moved portable launcher and records its current location.
 pub fn prepare_portable(
     data: &DataDir,
-    refresh_java: impl FnOnce(&DataDir, &Path) -> Result<(), crate::javas::JavasError>,
+    refresh_java: impl FnOnce(&DataDir, &[PathBuf]) -> Result<(), crate::javas::JavasError>,
     validate_root: impl Fn(&DataDir, &Path, Uuid, &[MinecraftRoot]) -> Option<PathBuf>,
 ) -> Result<Locations, LocationsError> {
     if data.mode() != RunMode::Portable {
@@ -119,15 +123,16 @@ pub fn prepare_portable(
         )
     })?;
     let result = update_locations(data, |locations| {
-        if let Some(previous) = locations
-            .last_root
-            .as_deref()
-            .filter(|path| *path != current)
-        {
-            refresh_java(data, previous)?;
+        locations.previous_roots.retain(|path| path != current);
+        if let Some(previous) = locations.last_root.as_ref().filter(|path| *path != current) {
+            locations.previous_roots.retain(|path| path != previous);
+            locations.previous_roots.push(previous.clone());
+        }
+        if !locations.previous_roots.is_empty() {
+            refresh_java(data, &locations.previous_roots)?;
             relocate_roots(
                 data,
-                previous,
+                &locations.previous_roots,
                 &mut locations.minecraft_roots,
                 validate_root,
             );
@@ -140,15 +145,17 @@ pub fn prepare_portable(
 
 fn relocate_roots(
     paths: &DataDir,
-    previous: &Path,
+    previous: &[PathBuf],
     roots: &mut [MinecraftRoot],
     validate_root: impl Fn(&DataDir, &Path, Uuid, &[MinecraftRoot]) -> Option<PathBuf>,
 ) {
     let mut registered = roots.to_vec();
     for root in roots {
-        let relocated = paths
-            .relocate_portable(root.path(), previous)
-            .and_then(|path| validate_root(paths, &path, root.id(), &registered));
+        let relocated = previous.iter().rev().find_map(|origin| {
+            paths
+                .relocate_portable(root.path(), origin)
+                .and_then(|path| validate_root(paths, &path, root.id(), &registered))
+        });
         if let Some(path) = relocated {
             *root = root.with_path(path);
             registered.push(root.clone());
@@ -187,7 +194,9 @@ pub fn update_locations<T>(
         };
         let bytes = serde_json::to_vec_pretty(&document)
             .map_err(|error| write_error(io::Error::other(error)))?;
-        write_atomic(&path, &bytes).map_err(write_error)?;
+        let mut staged = AtomicFile::new(&path).map_err(&write_error)?;
+        staged.file().write_all(&bytes).map_err(&write_error)?;
+        staged.commit_durable(&path).map_err(write_error)?;
     }
     Ok(LocationsWrite {
         locations,

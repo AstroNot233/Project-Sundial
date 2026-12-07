@@ -1,0 +1,83 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::path::Path;
+
+use axlauncher_state::locations::{
+    LocationsError, PendingWorkspace, WorkspaceChange, update_locations,
+};
+use axlauncher_storage::{DataDir, DataPath, Directory, Document};
+
+pub(super) fn validate_move_paths(
+    data: &DataDir,
+    pending: &PendingWorkspace,
+    locations: &axlauncher_state::locations::Locations,
+) -> Result<(), LocationsError> {
+    let mut source = data.clone();
+    source.set_directory(Directory::Workspace, Some(pending.from()))?;
+    let registered = locations
+        .minecraft_roots()
+        .map(axlauncher_state::MinecraftRoot::path);
+    axlauncher_minecraft_instances::validate_workspace(
+        &source,
+        pending.from() != data.path(DataPath::DefaultWorkspace),
+        registered.chain([pending.to()]),
+    )?;
+    Ok(())
+}
+
+pub(super) fn rebase_java_paths(
+    data: &DataDir,
+    from: &Path,
+    to: &Path,
+) -> Result<(), axlauncher_state::javas::JavasError> {
+    axlauncher_state::javas::update(data, |catalog| {
+        catalog.relocate_paths(|path, _| axlauncher_storage::rebase(path, from, to));
+    })
+}
+
+pub(in crate::desktop) fn apply_switch(
+    data: &DataDir,
+    pending: &PendingWorkspace,
+) -> Result<(), LocationsError> {
+    if !matches!(
+        axlauncher_storage::workspace_destination(pending.to())?,
+        axlauncher_storage::WorkspaceDestination::Switch
+    ) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "The selected workspace is unavailable.",
+        )
+        .into());
+    }
+    update_locations(data, |locations| {
+        validate_pending_destination(data, pending, locations)?;
+        if locations.pending_workspace() == Some(pending)
+            && locations.change_workspace(WorkspaceChange::ApplySwitch)
+        {
+            Ok(())
+        } else {
+            Err(LocationsError::InvalidPending {
+                path: data.document(Document::Locations),
+            })
+        }
+    })?;
+    Ok(())
+}
+
+pub(super) fn validate_pending_destination(
+    data: &DataDir,
+    pending: &PendingWorkspace,
+    locations: &axlauncher_state::locations::Locations,
+) -> Result<(), LocationsError> {
+    let mut target = data.clone();
+    target.set_directory(Directory::Workspace, Some(pending.to()))?;
+    axlauncher_minecraft_instances::validate_workspace(
+        &target,
+        target.path(DataPath::Workspace) != data.path(DataPath::DefaultWorkspace),
+        locations
+            .minecraft_roots()
+            .map(axlauncher_state::MinecraftRoot::path),
+    )?;
+    Ok(())
+}

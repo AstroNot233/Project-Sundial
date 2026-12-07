@@ -207,8 +207,8 @@ fn cancelling_browser_sign_in_releases_the_callback_and_account_worker() {
 fn downloads_share_a_worker_and_cancel_without_publishing() {
     let fixture = Fixture::new();
     let worker = fixture.downloads();
-    let root = fixture.data.identity();
-    fs::create_dir_all(root).unwrap();
+    let output = tempfile::tempdir_in(fixture.data.identity()).unwrap();
+    let root = output.path();
     let destination = root.join("complete.bin");
     let cancelled = root.join("cancelled.bin");
     fs::write(&cancelled, b"previous").unwrap();
@@ -227,14 +227,13 @@ fn downloads_share_a_worker_and_cancel_without_publishing() {
     pending.cancel();
     assert!(run(finish(&mut pending)).unwrap_err().contains("cancel"));
     run(finish(&mut first)).unwrap();
-    assert_eq!(fs::read(destination).unwrap(), b"abc");
-    assert_eq!(fs::read(cancelled).unwrap(), b"previous");
-    let data_entries = fs::read_dir(root)
+    assert_eq!(fs::read(&destination).unwrap(), b"abc");
+    assert_eq!(fs::read(&cancelled).unwrap(), b"previous");
+    let data_entries: std::collections::BTreeSet<_> = fs::read_dir(root)
         .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name() != std::ffi::OsStr::new("logs"))
-        .count();
-    assert_eq!(data_entries, 3);
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(data_entries, [destination, cancelled].into());
     drop(hold);
     drop((server, stalled));
     fixture.wait_for_cleanup();

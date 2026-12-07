@@ -48,19 +48,20 @@ fn a_successful_command_finishes() {
     let directory = TempDir::new();
     let (sender, started) = std::sync::mpsc::channel();
     assert_eq!(
-        block_on(run(exit_command(0, directory.path()), None, move || sender
-            .send(())
-            .unwrap())),
+        block_on(run(exit_command(0, directory.path()), None, move |id| {
+            sender.send(id).unwrap();
+            Ok(())
+        })),
         Ok(())
     );
-    assert_eq!(started.try_recv(), Ok(()));
+    assert_ne!(started.try_recv().unwrap(), 0);
 }
 
 #[test]
 fn a_non_zero_exit_reports_its_code() {
     let directory = TempDir::new();
     assert!(matches!(
-        block_on(run(exit_command(7, directory.path()), None, || {})),
+        block_on(run(exit_command(7, directory.path()), None, |_| Ok(()))),
         Err(LaunchError::ExitedWithLog { code: Some(7), .. })
     ));
 }
@@ -79,7 +80,7 @@ fn a_missing_program_is_not_found() {
     };
 
     assert!(matches!(
-        block_on(run(command, None, || panic!(
+        block_on(run(command, None, |_| panic!(
             "missing program did not start"
         ))),
         Err(LaunchError::NotFound(_))
@@ -106,8 +107,8 @@ fn launch_captures_both_process_streams_without_changing_game_logs() {
     #[cfg(not(windows))]
     let script = "echo game-stdout:test-secret; echo jvm-stderr:test-secret >&2; exit 7";
     command.args[1] = script.to_owned();
-    let first = run(command.clone(), Some("test-secret".to_owned()), || {});
-    let second = run(command, Some("test-secret".to_owned()), || {});
+    let first = run(command.clone(), Some("test-secret".to_owned()), |_| Ok(()));
+    let second = run(command, Some("test-secret".to_owned()), |_| Ok(()));
     let first = check_capture(block_on(first));
     let second = check_capture(block_on(second));
     assert_ne!(first, second);

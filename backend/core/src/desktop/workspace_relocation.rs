@@ -13,17 +13,21 @@ use axlauncher_state::locations::{
     LocationsError, PendingWorkspace, WorkspaceAction, WorkspaceChange, WorkspaceStage,
     load_locations, update_locations,
 };
-use axlauncher_storage::{DataDir, DataPath, Directory, Document};
+use axlauncher_storage::{DataDir, Directory, Document};
 
 use super::events::DesktopEvents;
 
 #[path = "workspace_relocation/events.rs"]
 mod events;
+#[path = "workspace_relocation/paths.rs"]
+mod paths;
 use events::{ProgressReporter, terminal};
 pub use events::{
     WorkspaceRelocationPhase, WorkspaceRelocationProgress, WorkspaceRelocationSettled,
     WorkspaceRelocationTerminal,
 };
+pub(super) use paths::apply_switch;
+use paths::{rebase_java_paths, validate_move_paths, validate_pending_destination};
 
 #[derive(Clone)]
 pub struct WorkspaceRelocationClient {
@@ -110,6 +114,10 @@ impl WorkspaceRelocationClient {
         &self,
         cancel: &AtomicBool,
     ) -> Result<WorkspaceRelocationResult, WorkspaceRelocationError> {
+        let _workspace = axlauncher_storage::lock_workspace(
+            &self.data,
+            axlauncher_storage::WorkspaceAccess::Relocate,
+        )?;
         let locations = load_locations(&self.data)?;
         let Some(pending) = locations.pending_workspace() else {
             return Ok(WorkspaceRelocationResult::Completed {
@@ -155,7 +163,10 @@ impl WorkspaceRelocationClient {
         if !cancel.load(std::sync::atomic::Ordering::Acquire) {
             probe_game_lock(&self.data, pending.from())?;
         }
+        let published = axlauncher_storage::workspace_move_published(pending.from(), pending.to())?;
         let mut report = ProgressReporter::new(&self.events);
+        let ignore_cancel = AtomicBool::default();
+        let cancel = if published { &ignore_cancel } else { cancel };
         match axlauncher_storage::relocate_tree(
             pending.from(),
             pending.to(),
@@ -211,7 +222,13 @@ impl WorkspaceRelocationClient {
     }
 
     fn abandon(&self) -> Result<WorkspaceRelocationResult, WorkspaceRelocationError> {
-        update_locations(&self.data, |locations| self.clear_pending(locations))?;
+        let result = update_locations(&self.data, |locations| self.clear_pending(locations))?;
+        if result.locations.pending_workspace().is_some() {
+            return Ok(WorkspaceRelocationResult::Completed {
+                data: self.data.clone(),
+                notice: Some("Workspace cleanup will retry on the next start.".into()),
+            });
+        }
         Ok(WorkspaceRelocationResult::Cancelled {
             data: self.data.clone(),
         })
@@ -224,9 +241,11 @@ impl WorkspaceRelocationClient {
         let Some(pending) = locations.pending_workspace() else {
             return Ok(());
         };
-        if pending.stage() != WorkspaceStage::Requested
+        if pending.stage() == WorkspaceStage::Cleanup {
+            return Ok(());
+        }
+        if axlauncher_storage::workspace_move_published(pending.from(), pending.to())?
             || !pending.from().is_dir()
-            || axlauncher_storage::workspace_move_published(pending.from(), pending.to())?
         {
             return Err(self.invalid_pending());
         }
@@ -284,7 +303,7 @@ fn cleanup(data: &DataDir, pending: &PendingWorkspace) -> Result<(), LocationsEr
     }
     probe_game_lock(data, from)?;
     rebase_java_paths(data, from, to)?;
-    axlauncher_storage::remove_relocated_tree(from)?;
+    axlauncher_storage::cleanup_relocated_tree(data, from, to)?;
     axlauncher_storage::finish_relocation_receipt(from, to)?;
     Ok(())
 }
@@ -313,77 +332,3 @@ fn probe_game_lock(data: &DataDir, from: &Path) -> Result<(), LocationsError> {
 #[cfg(test)]
 #[path = "../../../../tests/backend/core/src/desktop/workspace_relocation.rs"]
 mod tests;
-
-fn validate_move_paths(
-    data: &DataDir,
-    pending: &PendingWorkspace,
-    locations: &axlauncher_state::locations::Locations,
-) -> Result<(), LocationsError> {
-    let mut source = data.clone();
-    source.set_directory(Directory::Workspace, Some(pending.from()))?;
-    let registered = locations
-        .minecraft_roots()
-        .map(axlauncher_state::MinecraftRoot::path);
-    axlauncher_minecraft_instances::validate_workspace(
-        &source,
-        pending.from() != data.path(DataPath::DefaultWorkspace),
-        registered.chain([pending.to()]),
-    )?;
-    Ok(())
-}
-
-fn rebase_java_paths(
-    data: &DataDir,
-    from: &Path,
-    to: &Path,
-) -> Result<(), axlauncher_state::javas::JavasError> {
-    axlauncher_state::javas::update(data, |catalog| {
-        catalog.relocate_paths(|path, _| axlauncher_storage::rebase(path, from, to));
-    })
-}
-
-pub(super) fn apply_switch(
-    data: &DataDir,
-    pending: &PendingWorkspace,
-) -> Result<(), LocationsError> {
-    if !matches!(
-        axlauncher_storage::workspace_destination(pending.to())?,
-        axlauncher_storage::WorkspaceDestination::Switch
-    ) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "The selected workspace is unavailable.",
-        )
-        .into());
-    }
-    update_locations(data, |locations| {
-        validate_pending_destination(data, pending, locations)?;
-        if locations.pending_workspace() == Some(pending)
-            && locations.change_workspace(WorkspaceChange::ApplySwitch)
-        {
-            Ok(())
-        } else {
-            Err(LocationsError::InvalidPending {
-                path: data.document(Document::Locations),
-            })
-        }
-    })?;
-    Ok(())
-}
-
-fn validate_pending_destination(
-    data: &DataDir,
-    pending: &PendingWorkspace,
-    locations: &axlauncher_state::locations::Locations,
-) -> Result<(), LocationsError> {
-    let mut target = data.clone();
-    target.set_directory(Directory::Workspace, Some(pending.to()))?;
-    axlauncher_minecraft_instances::validate_workspace(
-        &target,
-        target.path(DataPath::Workspace) != data.path(DataPath::DefaultWorkspace),
-        locations
-            .minecraft_roots()
-            .map(axlauncher_state::MinecraftRoot::path),
-    )?;
-    Ok(())
-}

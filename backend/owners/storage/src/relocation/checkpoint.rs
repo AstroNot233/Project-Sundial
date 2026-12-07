@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -69,11 +70,18 @@ impl<'a> MoveCheckpoint<'a> {
     }
 
     pub(super) fn record_source(&self) -> io::Result<()> {
-        crate::write_atomic(&self.marker(self.from), b"renamed")
+        self.record(self.from, b"renamed")
     }
 
     pub(super) fn record_copy(&self, staging: &Path) -> io::Result<()> {
-        crate::write_atomic(&self.marker(staging), b"copied")
+        self.record(staging, b"copied")
+    }
+
+    fn record(&self, root: &Path, contents: &[u8]) -> io::Result<()> {
+        let receipt = self.marker(root);
+        let mut staged = crate::AtomicFile::new(&receipt)?;
+        staged.file().write_all(contents)?;
+        staged.commit_durable(&receipt)
     }
 
     pub(super) fn marker(&self, root: &Path) -> PathBuf {

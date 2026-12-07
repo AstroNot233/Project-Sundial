@@ -38,12 +38,12 @@ impl RootView {
         let workspace_changed = self
             .paths
             .as_ref()
-            .is_none_or(|paths| paths.workspace() != payload.paths().workspace());
+            .is_some_and(|paths| paths.workspace() != payload.paths().workspace());
         let roots_changed = self.settings.as_ref().is_none_or(|previous| {
             previous.minecraft_roots().ne(saved.minecraft_roots())
                 || previous.workspace() != saved.workspace()
         });
-        if workspace_changed || roots_changed {
+        if self.paths.is_some() && (workspace_changed || roots_changed) {
             self.last_settings_commit = Some((scope, version));
             self.memory_edits.invalidate();
             self.apply_paths(

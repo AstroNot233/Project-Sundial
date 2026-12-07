@@ -5,7 +5,7 @@
 
 use std::path::Path;
 use std::sync::{
-    Arc, Mutex, OnceLock,
+    Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Instant;
@@ -14,14 +14,13 @@ use axlauncher_domain::normalize_game_language;
 use axlauncher_event::{EventId, EventScope, ReserveError};
 use axlauncher_install::{loader, vanilla};
 use axlauncher_launch::{
-    FlowError, GameLanguage, HeapPolicy, LaunchCommand, LaunchRequest, ProcessLauncher, SystemJava,
-    Target,
+    FlowError, GameLanguage, HeapPolicy, LaunchCommand, LaunchRequest, SystemJava, Target,
     flow::{self, VersionInspection},
     plan::Session,
 };
 use axlauncher_observability::operation_span;
 use axlauncher_state::{javas, profile::count_enabled_mods};
-use axlauncher_storage::{DataDir, GameAccess};
+use axlauncher_storage::{DataDir, DataPath, GameAccess, RunMode, WorkspaceAccess, lock_workspace};
 
 use super::{
     accounts::{AccountKey, DesktopAccounts, SignInProxy},
@@ -35,6 +34,7 @@ use super::{
 mod observe;
 mod player;
 mod preflight;
+mod process;
 mod processor_check;
 use player::resolve_session;
 use preflight::heap_policy;
@@ -173,6 +173,25 @@ impl LaunchJob {
             lock(GameAccess::PlayVersion(self.version_id()))?,
             lock(GameAccess::PlayContent(self.instance_directory()))?,
         ]))
+    }
+
+    fn lock_workspace(&self) -> Result<Option<std::fs::File>, LaunchFailure> {
+        if self.data.mode() != RunMode::Installed {
+            return Ok(None);
+        }
+        let guard = lock_workspace(&self.data, WorkspaceAccess::Play)
+            .map_err(|error| LaunchFailure::Failed(format!("Workspace is in use: {error}")))?;
+        let locations = axlauncher_state::locations::load_locations(&self.data)
+            .map_err(|error| LaunchFailure::Failed(error.to_string()))?;
+        let active = locations
+            .workspace()
+            .unwrap_or(self.data.path(DataPath::DefaultWorkspace));
+        if active != self.data.path(DataPath::Workspace) {
+            return Err(LaunchFailure::Failed(
+                "The workspace has changed. Restart the launcher before playing.".into(),
+            ));
+        }
+        Ok(Some(guard))
     }
 
     fn record_playtime(&self, started: &OnceLock<Instant>) {
@@ -333,64 +352,11 @@ impl LaunchAttempt {
                 .await;
             return Err(LaunchFailure::Canceled);
         }
-        self.start_game(&session).await
-    }
-
-    async fn start_game(&mut self, session: &Session) -> Result<(), LaunchFailure> {
-        let lock = match self.job.request.game_root.lock(GameAccess::Launch) {
-            Ok(lock) => lock,
-            Err(error) => {
-                return self
-                    .fail(LaunchFailure::Failed(format!(
-                        "Cannot lock shared game files for launch: {error}"
-                    )))
-                    .await;
-            }
-        };
-        let _version = match self.job.lock_version() {
-            Ok(version) => version,
+        let workspace = match self.job.lock_workspace() {
+            Ok(guard) => guard,
             Err(failure) => return self.fail(failure).await,
         };
-        if let Err(failure) = self.job.check_files() {
-            return self.fail(failure).await;
-        }
-        let (java, request) = match self.job.configured_launch() {
-            Ok(configured) => configured,
-            Err(error) => return self.fail(launch_error(error)).await,
-        };
-        self.advance(observe::LaunchState::Prepared);
-        if self.cancellation.is_cancelled() {
-            self.finish_after_dispatch(observe::LaunchOutcome::Canceled, None)
-                .await;
-            return Err(LaunchFailure::Canceled);
-        }
-        self.advance(observe::LaunchState::Starting);
-
-        // Keep installers out until the child has opened the prepared files,
-        // but do not hold the launch lock for the whole play session.
-        let running = self
-            .observation
-            .as_ref()
-            .expect("live launch attempt")
-            .running_notice();
-        let lock = Mutex::new(Some(lock));
-        let started = Arc::new(OnceLock::new());
-        let process_started = Arc::clone(&started);
-        let launcher = ProcessLauncher::reporting(move || {
-            drop(lock.lock().expect("launch guard").take());
-            process_started.get_or_init(Instant::now);
-            running();
-        });
-        let result = flow::launch_with_session(&java, &launcher, request, session).await;
-        self.job.record_playtime(&started);
-        match result {
-            Ok(_) => {
-                self.finish_after_dispatch(observe::LaunchOutcome::Exited, None)
-                    .await;
-                Ok(())
-            }
-            Err(error) => self.fail(launch_error(error)).await,
-        }
+        self.start_game(&session, workspace).await
     }
 
     fn advance(&mut self, state: observe::LaunchState) {

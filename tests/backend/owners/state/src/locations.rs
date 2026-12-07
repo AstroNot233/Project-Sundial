@@ -58,8 +58,10 @@ fn portable_registration_relocations_preserve_ids_and_write_the_new_root() {
     let current = root.path().join("new launcher");
     let portable = current.join(".axolotl");
     let game = current.join("minecraft");
+    let old_game = previous.join("minecraft");
     fs::create_dir_all(&game).unwrap();
-    let registration = MinecraftRoot::new(previous.join("minecraft"));
+    fs::create_dir_all(&old_game).unwrap();
+    let registration = MinecraftRoot::new(old_game.clone());
     let id = registration.id();
     let data = DataDir::from_resolved_roots(
         RunMode::Portable,
@@ -78,6 +80,10 @@ fn portable_registration_relocations_preserve_ids_and_write_the_new_root() {
     let refreshed =
         prepare_portable(&data, |_, _| Ok(()), |_, path, _, _| Some(path.to_owned())).unwrap();
     assert_eq!(refreshed.last_root.as_deref(), Some(current.as_path()));
+    assert_eq!(refreshed.minecraft_roots().next().unwrap().path(), old_game);
+    fs::remove_dir(old_game).unwrap();
+    let refreshed =
+        prepare_portable(&data, |_, _| Ok(()), |_, path, _, _| Some(path.to_owned())).unwrap();
     assert_eq!(refreshed.minecraft_roots().next().unwrap().id(), id);
     assert_eq!(refreshed.minecraft_roots().next().unwrap().path(), game);
 }

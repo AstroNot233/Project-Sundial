@@ -93,16 +93,14 @@ impl Snapshot {
         self.entries == other.entries
     }
 
-    pub(super) fn same_copy(&self, other: &Self) -> bool {
-        self.entries.len() == other.entries.len()
-            && self
-                .entries
-                .iter()
-                .all(|(path, entry)| match (entry, other.entries.get(path)) {
-                    (Entry::File(source), Some(Entry::File(copied))) => source.size == copied.size,
-                    (source, Some(copied)) => source == copied,
-                    (_, None) => false,
-                })
+    pub(super) fn covered_by(&self, other: &Self) -> bool {
+        self.entries
+            .iter()
+            .all(|(path, entry)| match (entry, other.entries.get(path)) {
+                (Entry::File(source), Some(Entry::File(copied))) => source.size == copied.size,
+                (source, Some(copied)) => source == copied,
+                (_, None) => false,
+            })
     }
 }
 
@@ -119,12 +117,12 @@ fn scan_directory(
         check_cancelled(cancel)?;
         let entry = entry?;
         let name = entry.file_name();
-        if skipped(&name) {
-            continue;
-        }
         let path = relative.join(&name);
         let metadata = directory.symlink_metadata(&name)?;
         let kind = metadata.file_type();
+        if skipped(&relative, &name, &kind) {
+            continue;
+        }
         if kind.is_dir() {
             let child = directory.open_dir_nofollow(&name)?;
             folders.push((path.clone(), child));
@@ -159,15 +157,24 @@ fn scan_directory(
     Ok(())
 }
 
-fn skipped(name: &std::ffi::OsStr) -> bool {
+fn skipped(parent: &Path, name: &std::ffi::OsStr, kind: &cap_std::fs::FileType) -> bool {
     let Some(name) = name.to_str() else {
         return false;
     };
-    name.starts_with(".profile-lock-")
-        || name.starts_with(".staging-")
-        || name.starts_with(".axolotl-move-")
-        || name.ends_with(".lock")
-        || name.ends_with(".move-lock")
+    if parent == Path::new("profiles") {
+        return kind.is_file()
+            && (profile_lock_name(name)
+                || (name.starts_with(".staging-") && name.ends_with(".move-lock")))
+            || kind.is_dir() && name.starts_with(".staging-");
+    }
+    kind.is_file() && parent == Path::new("meta") && name == ".install.lock"
+}
+
+fn profile_lock_name(name: &str) -> bool {
+    name.strip_prefix(axlauncher_storage_layout::PROFILE_LOCK_PREFIX)
+        .is_some_and(|digest| {
+            digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
 }
 
 fn validate_link_target(parent: &Path, target: &Path) -> io::Result<()> {

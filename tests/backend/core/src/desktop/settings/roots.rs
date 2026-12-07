@@ -122,3 +122,34 @@ fn a_nonempty_folder_without_workspace_markers_is_rejected() {
     .unwrap_err();
     assert!(error.to_string().contains("workspace"));
 }
+
+#[test]
+fn an_unavailable_workspace_allows_preferences_and_switching_to_an_existing_workspace() {
+    let fixture = fixture();
+    let offline = fixture._root.path().join("offline");
+    let replacement = fixture._root.path().join("replacement");
+    std::fs::create_dir_all(replacement.join("profiles")).unwrap();
+    axlauncher_state::locations::update_locations(&fixture.data, |locations| {
+        locations.set_workspace(Some(offline.clone()));
+        Ok(())
+    })
+    .unwrap();
+    reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
+    )
+    .unwrap();
+    let committed = reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Workspace(Some(replacement.clone()))),
+    )
+    .unwrap()
+    .unwrap();
+    let pending = committed.payload().snapshot().pending_workspace().unwrap();
+    assert_eq!(pending.from(), offline);
+    assert_eq!(pending.to(), canonical_game_path(&replacement).unwrap());
+    assert_eq!(pending.action(), WorkspaceAction::Switch);
+    assert!(!offline.exists());
+}

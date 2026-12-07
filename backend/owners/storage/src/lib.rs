@@ -23,15 +23,17 @@ pub use folders::{
 };
 mod instance_folders;
 mod relocation;
+mod workspace_use;
 pub use instance_folders::{
     InstanceFolderSnapshot, MinecraftStaging, copy_instance_folder, instance_move_is_active,
     is_reserved_instance_directory, move_instance_folder, reserve_instance_move, stage_instance,
 };
 pub use relocation::{
     RelocationOutcome, RelocationPhase, RelocationProgress, WorkspaceDestination,
-    check_workspace_destination_writable, finish_relocation_receipt, prepare_workspace,
-    relocate_tree, remove_relocated_tree, workspace_destination, workspace_move_published,
+    check_workspace_destination_writable, cleanup_relocated_tree, finish_relocation_receipt,
+    prepare_workspace, relocate_tree, workspace_destination, workspace_move_published,
 };
+pub use workspace_use::{WorkspaceAccess, lock_workspace, record_workspace_game};
 
 /// Opens an existing file for sequential verification.
 pub fn open_for_read(path: &Path) -> io::Result<fs::File> {

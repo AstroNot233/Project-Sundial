@@ -8,8 +8,9 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::atomic_file::sync_parent;
 use crate::folders::classify_file_removal;
-use crate::{DataDir, DataPath, Directory};
+use crate::{DataDir, DataPath, Directory, Document};
 
 mod checkpoint;
 mod copy;
@@ -95,6 +96,9 @@ pub fn relocate_tree(
 ) -> io::Result<RelocationOutcome> {
     let checkpoint = checkpoint::MoveCheckpoint::new(from, to);
     if let Some(outcome) = checkpoint.published()? {
+        if outcome == RelocationOutcome::Copied {
+            verify_published_copy(from, to, cancel)?;
+        }
         return Ok(outcome);
     }
     validate_paths(from, to)?;
@@ -103,7 +107,11 @@ pub fn relocate_tree(
     check_cancelled(cancel)?;
     checkpoint.record_source()?;
     match rename_to_empty_destination(from, to).map_err(classify_file_removal) {
-        Ok(()) => return Ok(RelocationOutcome::Renamed),
+        Ok(()) => {
+            sync_parent(to)?;
+            sync_parent(from)?;
+            return Ok(RelocationOutcome::Renamed);
+        }
         Err(error) if is_cross_volume(&error) => fs::remove_file(checkpoint.marker(from))?,
         Err(error) => {
             if let Err(cleanup) = fs::remove_file(checkpoint.marker(from)) {
@@ -133,7 +141,9 @@ fn relocate_across_volumes(
     verify(from, staging.path(), &snapshot, progress, cancel)?;
     check_cancelled(cancel)?;
     checkpoint.record_copy(staging.path())?;
+    sync_stage(staging.path(), &snapshot)?;
     publish(staging.path(), to, progress, &snapshot, cancel)?;
+    sync_parent(to)?;
     Ok(RelocationOutcome::Copied)
 }
 
@@ -218,21 +228,52 @@ fn verify(
     cancel: &AtomicBool,
 ) -> io::Result<()> {
     progress(snapshot.progress(RelocationPhase::Verifying, 0, 0));
-    let current = scan::Snapshot::read(from, &mut |_| {}, cancel)?;
-    if !snapshot.same_source(&current) {
-        return Err(io::Error::other(
-            "The workspace changed while it was being copied.",
-        ));
-    }
     let copied = scan::Snapshot::read(staging, &mut |_| {}, cancel)?;
-    if !snapshot.same_copy(&copied) {
+    if copied.entries.len() != snapshot.entries.len() || !snapshot.covered_by(&copied) {
         return Err(io::Error::other("The workspace copy did not verify."));
     }
+    copy::verify_files(from, staging, snapshot, cancel)?;
+    verify_source(from, snapshot, cancel)?;
     progress(snapshot.progress(
         RelocationPhase::Verifying,
         snapshot.files(),
         snapshot.bytes(),
     ));
+    Ok(())
+}
+
+fn verify_source(from: &Path, snapshot: &scan::Snapshot, cancel: &AtomicBool) -> io::Result<()> {
+    let current = scan::Snapshot::read(from, &mut |_| {}, cancel)?;
+    if !snapshot.same_source(&current) {
+        return Err(io::Error::other("The workspace changed during relocation."));
+    }
+    Ok(())
+}
+
+fn verify_published_copy(from: &Path, to: &Path, cancel: &AtomicBool) -> io::Result<()> {
+    let source = scan::Snapshot::read(from, &mut |_| {}, cancel)?;
+    let destination = scan::Snapshot::read(to, &mut |_| {}, cancel)?;
+    if !source.covered_by(&destination) {
+        return Err(io::Error::other(
+            "The old workspace contains data that is missing from the new workspace.",
+        ));
+    }
+    copy::verify_files(from, to, &source, cancel)?;
+    verify_source(from, &source, cancel)
+}
+
+fn sync_stage(staging: &Path, snapshot: &scan::Snapshot) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        for (path, entry) in snapshot.entries.iter().rev() {
+            if matches!(entry, scan::Entry::Directory) {
+                fs::File::open(staging.join(path))?.sync_all()?;
+            }
+        }
+        fs::File::open(staging)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _unused = (staging, snapshot);
     Ok(())
 }
 
@@ -278,8 +319,27 @@ pub fn workspace_move_published(from: &Path, to: &Path) -> io::Result<bool> {
         .map(|outcome| outcome.is_some())
 }
 
-/// Permanently removes the source after a successful workspace publication.
-pub fn remove_relocated_tree(from: &Path) -> io::Result<()> {
+/// Removes the source once the saved destination covers all of its remaining data.
+pub fn cleanup_relocated_tree(data: &DataDir, from: &Path, to: &Path) -> io::Result<()> {
+    if !from.try_exists()? {
+        return Ok(());
+    }
+    let checkpoint = checkpoint::MoveCheckpoint::new(from, to);
+    if checkpoint.published()? != Some(RelocationOutcome::Copied) {
+        return Err(io::Error::other("The workspace copy receipt is missing."));
+    }
+    let locations = data.document(Document::Locations);
+    fs::File::options()
+        .write(true)
+        .open(&locations)?
+        .sync_all()?;
+    sync_parent(&locations)?;
+    sync_parent(to)?;
+    verify_published_copy(from, to, &AtomicBool::default())?;
+    remove_relocated_tree(from)
+}
+
+fn remove_relocated_tree(from: &Path) -> io::Result<()> {
     let metadata = match fs::symlink_metadata(from) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),

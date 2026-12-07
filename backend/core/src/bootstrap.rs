@@ -264,7 +264,6 @@ pub(crate) fn initialize(
         }
         Some(pending) => {
             observe_config(lifecycle, settings_status(Some(settings.origin())));
-            lifecycle.observe(Stage::Storage, StageStatus::Deferred);
             let state = StartupState {
                 paths: None,
                 settings: Some(settings),

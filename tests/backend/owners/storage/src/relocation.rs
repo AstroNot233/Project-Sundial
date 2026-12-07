@@ -27,19 +27,30 @@ fn staged_copy_skips_locks_and_verifies_the_published_tree() {
     let target_parent = root.path().join("target volume");
     let source = source_parent.join("workspace");
     let target = target_parent.join("workspace");
-    fs::create_dir_all(&source).unwrap();
+    let profile = source.join("profiles/Survival.lock");
+    let profile_lock = source
+        .join("profiles")
+        .join(format!(".profile-lock-{}", "a".repeat(64)));
+    fs::create_dir_all(profile.join(".staging-mod")).unwrap();
+    fs::create_dir(source.join("meta")).unwrap();
     fs::create_dir_all(&target_parent).unwrap();
     fs::write(source.join("profile.json"), b"profile").unwrap();
-    fs::write(source.join("runtime.lock"), b"lock").unwrap();
-    fs::write(source.join(".profile-lock-one"), b"lock").unwrap();
-    fs::create_dir(source.join(".staging-instance")).unwrap();
+    fs::write(&profile_lock, b"lock").unwrap();
+    fs::write(source.join("meta/.install.lock"), b"lock").unwrap();
+    fs::write(profile.join(".staging-mod/save.lock"), b"save").unwrap();
+    fs::create_dir(source.join("profiles/.staging-instance")).unwrap();
     let result =
         relocate_across_volumes(&source, &target, &mut |_| {}, &AtomicBool::new(false)).unwrap();
     assert_eq!(result, RelocationOutcome::Copied);
     assert_eq!(fs::read(target.join("profile.json")).unwrap(), b"profile");
-    assert!(!target.join("runtime.lock").exists());
-    assert!(!target.join(".profile-lock-one").exists());
-    assert!(!target.join(".staging-instance").exists());
+    let lock = profile_lock.strip_prefix(&source).unwrap();
+    assert!(!target.join(lock).exists());
+    assert!(!target.join("meta/.install.lock").exists());
+    assert!(!target.join("profiles/.staging-instance").exists());
+    assert_eq!(
+        fs::read(target.join("profiles/Survival.lock/.staging-mod/save.lock")).unwrap(),
+        b"save"
+    );
 }
 
 #[cfg(unix)]
@@ -71,6 +82,25 @@ fn removal_is_safe_to_retry_after_the_workspace_was_already_deleted() {
     remove_relocated_tree(&workspace).unwrap();
     remove_relocated_tree(&workspace).unwrap();
     assert!(!workspace.exists());
+}
+
+#[test]
+fn cleanup_keeps_source_files_that_changed_after_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path().join("data")).unwrap();
+    let source = root.path().join("source");
+    let target = root.path().join("target");
+    fs::create_dir(&source).unwrap();
+    let save = source.join("save.dat");
+    fs::write(&save, b"before").unwrap();
+    let locations = data.document(crate::Document::Locations);
+    crate::write_atomic(&locations, b"{}").unwrap();
+    relocate_across_volumes(&source, &target, &mut |_| {}, &AtomicBool::default()).unwrap();
+    fs::write(&save, b"newest").unwrap();
+    assert!(cleanup_relocated_tree(&data, &source, &target).is_err());
+    assert_eq!(fs::read(&save).unwrap(), b"newest");
+    assert_eq!(fs::read(target.join("save.dat")).unwrap(), b"before");
+    assert!(relocate_tree(&source, &target, |_| {}, &AtomicBool::default()).is_err());
 }
 
 #[test]
@@ -183,7 +213,9 @@ fn a_destination_on_another_volume_uses_copy_and_retains_the_source_until_cleanu
         fs::read(target.join("file")).unwrap(),
         b"copy across volumes"
     );
-    remove_relocated_tree(&source).unwrap();
+    let data = DataDir::isolated(source_root.path().join("data")).unwrap();
+    crate::write_atomic(&data.document(crate::Document::Locations), b"{}").unwrap();
+    cleanup_relocated_tree(&data, &source, &target).unwrap();
     finish_relocation_receipt(&source, &target).unwrap();
     assert!(!source.exists());
 }

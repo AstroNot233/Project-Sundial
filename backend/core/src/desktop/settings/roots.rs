@@ -60,7 +60,10 @@ fn request_workspace(
             "Restart to finish cleaning up the previous workspace before choosing another location.",
         ));
     }
-    let from = paths.path(DataPath::Workspace).to_owned();
+    let from = locations
+        .workspace()
+        .unwrap_or(paths.path(DataPath::DefaultWorkspace))
+        .to_owned();
     let to = workspace_target(paths, selected.as_deref())?;
     if from == to {
         locations.change_workspace(WorkspaceChange::Cancel);

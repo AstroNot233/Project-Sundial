@@ -92,8 +92,67 @@ fn copy_file(
         )));
     }
     output.set_permissions(portable_file_permissions(metadata.permissions()))?;
+    output.sync_all()
+}
+
+pub(super) fn verify_files(
+    source: &Path,
+    destination: &Path,
+    snapshot: &Snapshot,
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    let source = open_root(source)?;
+    let destination = open_root(destination)?;
+    for (path, entry) in &snapshot.entries {
+        check_cancelled(cancel)?;
+        let Entry::File(stamp) = entry else {
+            continue;
+        };
+        let mut input = open_file(&source, path)?;
+        let mut output = open_file(&destination, path)?;
+        if !same_bytes(&mut input, &mut output, stamp.size, cancel)? {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("The workspace copy differs at {}.", path.display()),
+            ));
+        }
+    }
     Ok(())
 }
+
+fn open_file(root: &Dir, path: &Path) -> io::Result<cap_std::fs::File> {
+    let (parent, name) = directory_and_name(root, path)?;
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let file = parent.open_with(name, &options)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
+}
+
+fn same_bytes(
+    source: &mut impl Read,
+    destination: &mut impl Read,
+    mut remaining: u64,
+    cancel: &AtomicBool,
+) -> io::Result<bool> {
+    let mut left = [0; COPY_CHUNK_BYTES];
+    let mut right = [0; COPY_CHUNK_BYTES];
+    while remaining > 0 {
+        check_cancelled(cancel)?;
+        let count = remaining.min(COPY_CHUNK_BYTES as u64) as usize;
+        source.read_exact(&mut left[..count])?;
+        destination.read_exact(&mut right[..count])?;
+        if left[..count] != right[..count] {
+            return Ok(false);
+        }
+        remaining -= count as u64;
+    }
+    Ok(source.read(&mut left[..1])? == 0 && destination.read(&mut right[..1])? == 0)
+}
+
+const COPY_CHUNK_BYTES: usize = 64 * 1024;
 
 fn copy_chunks(
     input: &mut impl Read,
@@ -102,7 +161,6 @@ fn copy_chunks(
     cancel: &AtomicBool,
 ) -> io::Result<u64> {
     let mut bytes = 0;
-    const COPY_CHUNK_BYTES: usize = 64 * 1024;
     let mut buffer = [0; COPY_CHUNK_BYTES];
     loop {
         check_cancelled(cancel)?;

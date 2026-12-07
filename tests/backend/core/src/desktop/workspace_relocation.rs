@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::desktop::{bootstrap, events::DesktopLifecycle, java::test_runtime};
+use axlauncher_storage::DataPath;
 use std::fs;
 use std::path::PathBuf;
 
@@ -99,11 +100,13 @@ fn startup_defers_discovery_until_the_move_rebases_managed_java() {
 #[test]
 fn a_busy_game_keeps_the_pending_move_and_the_original_workspace() {
     let fixture = Fixture::new(WorkspaceAction::Move);
-    let _game = fixture
-        .data
-        .game()
-        .lock(axlauncher_storage::GameAccess::Launch)
-        .unwrap();
+    let game = axlauncher_storage::lock_workspace(
+        &fixture.data,
+        axlauncher_storage::WorkspaceAccess::Play,
+    )
+    .unwrap();
+    axlauncher_storage::record_workspace_game(&fixture.data, std::process::id()).unwrap();
+    drop(game);
     let mut lifecycle = DesktopLifecycle::start().unwrap();
     let startup = bootstrap::initialize(&mut lifecycle, Ok(fixture.data.clone()));
     let result = futures::executor::block_on(startup.relocation.unwrap().start(Arc::default()));

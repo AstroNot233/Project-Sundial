@@ -183,13 +183,11 @@ fn commit_settings(
 }
 
 fn commit_preferences(
-    mut paths: DataDir,
+    paths: DataDir,
     view: SettingsChangeView,
     edit: impl FnOnce(&mut state::SettingsData) -> Result<(), state::SettingsError>,
 ) -> Result<Option<SettingsCommit>, SettingsCommandError> {
     let locations = load_locations(&paths).map_err(state::SettingsError::Locations)?;
-    axlauncher_storage::prepare_workspace(&mut paths, locations.workspace())
-        .map_err(state::SettingsError::InvalidPreference)?;
     let result = state::try_update_settings(&paths, edit)?;
     Ok(result.changed.then(|| SettingsCommit {
         snapshot: SettingsSnapshot::from_state(result.data, SettingsOrigin::Stored, locations),

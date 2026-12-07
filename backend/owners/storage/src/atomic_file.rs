@@ -54,12 +54,32 @@ impl AtomicFile {
         result
     }
 
+    /// Persists the file and its directory entry before the caller removes old data.
+    pub fn commit_durable(self, destination: &Path) -> io::Result<()> {
+        self.0.as_file().sync_all()?;
+        #[cfg(windows)]
+        return atomicwrites::replace_atomic(&self.0.into_temp_path(), destination);
+        #[cfg(not(windows))]
+        {
+            self.commit(destination)?;
+            sync_parent(destination)
+        }
+    }
+
     pub(super) fn commit_new(self, destination: &Path) -> io::Result<()> {
         self.0
             .persist_noclobber(destination)
             .map(|_| ())
             .map_err(|error| error.error)
     }
+}
+
+pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _path = path;
+    Ok(())
 }
 
 #[cfg(test)]
