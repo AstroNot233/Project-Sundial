@@ -265,10 +265,12 @@ fn verify_published_copy(from: &Path, to: &Path, cancel: &AtomicBool) -> io::Res
 fn sync_stage(staging: &Path, snapshot: &scan::Snapshot) -> io::Result<()> {
     #[cfg(unix)]
     {
-        for (path, entry) in snapshot.entries.iter().rev() {
-            if matches!(entry, scan::Entry::Directory) {
-                fs::File::open(staging.join(path))?.sync_all()?;
-            }
+        let directories =
+            snapshot.entries.iter().rev().filter_map(|(path, entry)| {
+                matches!(entry, scan::Entry::Directory).then_some(path)
+            });
+        for path in directories {
+            fs::File::open(staging.join(path))?.sync_all()?;
         }
         fs::File::open(staging)?.sync_all()?;
     }

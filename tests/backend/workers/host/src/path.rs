@@ -70,7 +70,7 @@ fn a_registered_tree_is_serialized_without_exporting_the_host_lock() {
     );
     let guard = Arc::from([game.lock(GameAccess::Install).unwrap()]);
     let stage = MinecraftStaging::new(game.root(), "name").unwrap();
-    let command = installation::Command::new(
+    let mut command = installation::Command::new(
         &data,
         Target::new("1.20.1".into(), None),
         MirrorSettings::default(),
@@ -85,10 +85,44 @@ fn a_registered_tree_is_serialized_without_exporting_the_host_lock() {
     assert!(command.accepts("name"));
     assert!(!command.accepts("1.20.1"));
     let bytes = serde_json::to_vec(&command).unwrap();
-    let worker: installation::Command = serde_json::from_slice(&bytes).unwrap();
+    let mut worker: installation::Command = serde_json::from_slice(&bytes).unwrap();
     assert!(worker.lock(&data).is_err());
     let (rebuilt, _, _, _, _, native) = worker.into_install().unwrap();
     let native = native.unwrap();
     assert_eq!(native.tree(&rebuilt), game);
     assert_eq!(native.staging(), Some(stage.path()));
+}
+
+#[test]
+fn the_worker_lock_preserves_workspace_access_after_the_caller_drops_it() {
+    use axlauncher_storage::{WorkspaceAccess, lock_workspace};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let data = DataDir::from_resolved_roots(
+        RunMode::Installed,
+        root.to_owned(),
+        root.join(".axolotl"),
+        root.join("cache"),
+        root.join("scratch"),
+    )
+    .unwrap();
+    let mut command = installation::Command::new(
+        &data,
+        Target::new("1.21.11".into(), None),
+        MirrorSettings::default(),
+        1,
+        JavaPaths::new(Vec::new(), Vec::new()),
+    );
+    assert!(command.lock(&data).is_err());
+    let workspace = lock_workspace(&data, WorkspaceAccess::Shared).unwrap();
+    let reaper = command
+        .with_workspace_lock(Some(&workspace))
+        .unwrap()
+        .lock(&data)
+        .unwrap();
+    drop(workspace);
+    assert!(lock_workspace(&data, WorkspaceAccess::Relocate).is_err());
+    drop(reaper);
+    assert!(lock_workspace(&data, WorkspaceAccess::Relocate).is_ok());
 }

@@ -1,12 +1,32 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::path::Path;
+use std::{fs::File, path::Path};
 
 use axlauncher_state::locations::{
     LocationsError, PendingWorkspace, WorkspaceChange, update_locations,
 };
-use axlauncher_storage::{DataDir, DataPath, Directory, Document};
+use axlauncher_storage::{DataDir, DataPath, Directory, Document, RunMode, WorkspaceAccess};
+
+/// Holds shared workspace access while an operation uses the saved location.
+pub(in crate::desktop) fn lock_active_workspace(data: &DataDir) -> Result<Option<File>, String> {
+    if data.mode() != RunMode::Installed {
+        return Ok(None);
+    }
+    let guard = axlauncher_storage::lock_workspace(data, WorkspaceAccess::Shared)
+        .map_err(|error| format!("Workspace is in use: {error}"))?;
+    let locations =
+        axlauncher_state::locations::load_locations(data).map_err(|error| error.to_string())?;
+    let active = locations
+        .workspace()
+        .unwrap_or(data.path(DataPath::DefaultWorkspace));
+    if active != data.path(DataPath::Workspace) {
+        return Err(
+            "The workspace has changed. Restart the launcher to use the new location.".into(),
+        );
+    }
+    Ok(Some(guard))
+}
 
 pub(super) fn validate_move_paths(
     data: &DataDir,

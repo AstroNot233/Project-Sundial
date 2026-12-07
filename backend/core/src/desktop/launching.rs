@@ -20,7 +20,7 @@ use axlauncher_launch::{
 };
 use axlauncher_observability::operation_span;
 use axlauncher_state::{javas, profile::count_enabled_mods};
-use axlauncher_storage::{DataDir, DataPath, GameAccess, RunMode, WorkspaceAccess, lock_workspace};
+use axlauncher_storage::{DataDir, GameAccess};
 
 use super::{
     accounts::{AccountKey, DesktopAccounts, SignInProxy},
@@ -173,25 +173,6 @@ impl LaunchJob {
             lock(GameAccess::PlayVersion(self.version_id()))?,
             lock(GameAccess::PlayContent(self.instance_directory()))?,
         ]))
-    }
-
-    fn lock_workspace(&self) -> Result<Option<std::fs::File>, LaunchFailure> {
-        if self.data.mode() != RunMode::Installed {
-            return Ok(None);
-        }
-        let guard = lock_workspace(&self.data, WorkspaceAccess::Play)
-            .map_err(|error| LaunchFailure::Failed(format!("Workspace is in use: {error}")))?;
-        let locations = axlauncher_state::locations::load_locations(&self.data)
-            .map_err(|error| LaunchFailure::Failed(error.to_string()))?;
-        let active = locations
-            .workspace()
-            .unwrap_or(self.data.path(DataPath::DefaultWorkspace));
-        if active != self.data.path(DataPath::Workspace) {
-            return Err(LaunchFailure::Failed(
-                "The workspace has changed. Restart the launcher before playing.".into(),
-            ));
-        }
-        Ok(Some(guard))
     }
 
     fn record_playtime(&self, started: &OnceLock<Instant>) {
@@ -352,9 +333,9 @@ impl LaunchAttempt {
                 .await;
             return Err(LaunchFailure::Canceled);
         }
-        let workspace = match self.job.lock_workspace() {
+        let workspace = match super::workspace_relocation::lock_active_workspace(&self.job.data) {
             Ok(guard) => guard,
-            Err(failure) => return self.fail(failure).await,
+            Err(error) => return self.fail(LaunchFailure::Failed(error)).await,
         };
         self.start_game(&session, workspace).await
     }

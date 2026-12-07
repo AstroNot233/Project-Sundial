@@ -26,7 +26,7 @@ pub use events::{
     WorkspaceRelocationPhase, WorkspaceRelocationProgress, WorkspaceRelocationSettled,
     WorkspaceRelocationTerminal,
 };
-pub(super) use paths::apply_switch;
+pub(super) use paths::{apply_switch, lock_active_workspace};
 use paths::{rebase_java_paths, validate_move_paths, validate_pending_destination};
 
 #[derive(Clone)]

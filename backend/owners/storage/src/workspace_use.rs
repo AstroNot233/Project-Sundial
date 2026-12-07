@@ -9,9 +9,9 @@ use sysinfo::{Pid, ProcessesToUpdate, System};
 
 use crate::{DataDir, Document};
 
-/// Games hold shared access while relocation requires exclusive access.
+/// Games and installations use shared access while relocation requires exclusivity.
 pub enum WorkspaceAccess {
-    Play,
+    Shared,
     Relocate,
 }
 
@@ -26,7 +26,7 @@ pub fn lock_workspace(data: &DataDir, access: WorkspaceAccess) -> io::Result<Fil
         .truncate(false)
         .open(directory.join("workspace.lock"))?;
     match access {
-        WorkspaceAccess::Play => lock.try_lock_shared()?,
+        WorkspaceAccess::Shared => lock.try_lock_shared()?,
         WorkspaceAccess::Relocate => {
             lock.try_lock()?;
             if has_running_games(data)? {

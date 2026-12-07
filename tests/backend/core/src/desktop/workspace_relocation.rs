@@ -102,7 +102,7 @@ fn a_busy_game_keeps_the_pending_move_and_the_original_workspace() {
     let fixture = Fixture::new(WorkspaceAction::Move);
     let game = axlauncher_storage::lock_workspace(
         &fixture.data,
-        axlauncher_storage::WorkspaceAccess::Play,
+        axlauncher_storage::WorkspaceAccess::Shared,
     )
     .unwrap();
     axlauncher_storage::record_workspace_game(&fixture.data, std::process::id()).unwrap();

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::desktop::settings::SettingsSnapshot;
+use axlauncher_storage::{RunMode, WorkspaceAccess, lock_workspace};
 
 #[test]
 fn installation_keys_follow_the_profile_not_its_resolved_version() {
@@ -27,6 +28,71 @@ fn installation_keys_follow_the_profile_not_its_resolved_version() {
     );
     assert!(install_key(&game.clone().with_loader("optifine", None)).is_none());
     assert!(install_key(&game.with_loader("unknown", None)).is_none());
+}
+
+fn installed_data(root: &Path) -> DataDir {
+    DataDir::from_resolved_roots(
+        RunMode::Installed,
+        root.to_owned(),
+        root.join(".axolotl"),
+        root.join("cache"),
+        root.join("tmp"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn stale_installation_cannot_open_the_old_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    let data = installed_data(root.path());
+    axlauncher_state::locations::update_locations(&data, |locations| {
+        locations.set_workspace(Some(root.path().join("new workspace")));
+        Ok(())
+    })
+    .unwrap();
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
+    let request = InstallRequest::new(
+        &data,
+        InstallTarget::for_game(&Game::new("1.21.11")).unwrap(),
+        SettingsSnapshot::download_options(None),
+        &lifecycle.events(),
+    )
+    .unwrap();
+    let result = request.install(data.path(DataPath::Profiles));
+    assert!(result.unwrap_err().contains("The workspace has changed"));
+    assert!(!data.path(DataPath::Workspace).exists());
+}
+
+#[test]
+fn an_installation_excludes_relocation_through_finalization() {
+    let root = tempfile::tempdir().unwrap();
+    let data = installed_data(root.path());
+    let lifecycle = crate::desktop::events::DesktopLifecycle::start().unwrap();
+    let request = InstallRequest::new(
+        &data,
+        InstallTarget::for_game(&Game::new("1.21.11")).unwrap(),
+        SettingsSnapshot::download_options(None),
+        &lifecycle.events(),
+    )
+    .unwrap();
+    let relocate = || lock_workspace(&data, WorkspaceAccess::Relocate);
+    let result = request.run(
+        InstallPurpose::Profile,
+        |_| {},
+        |_| {
+            assert!(relocate().is_err());
+            Err("fixture stops before spawning a worker".into())
+        },
+        |installed, _| {
+            assert!(relocate().is_err());
+            installed
+        },
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        "fixture stops before spawning a worker"
+    );
+    assert!(relocate().is_ok());
 }
 
 #[test]

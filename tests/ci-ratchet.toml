@@ -5,7 +5,7 @@
 # Never edit a number by hand without the matching code change.
 schema_version = 1
 counter_version = 15
-measured_at = "a8eae93222dd185c170e452ce894b493a3b72e5f"
+measured_at = "62c5c52d20bdffaf06fe7a37331dc35655faefca"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
@@ -33,7 +33,7 @@ panic_family_total = 219
 prod_unreachable = 4
 ignored_tests = 24
 todo_markers = 0
-files_at_or_above_400 = 56
+files_at_or_above_400 = 55
 files_at_or_above_450 = 24
 files_at_or_above_480 = 10
 files_over_500 = 0
@@ -45,7 +45,7 @@ ts_ignore = 0
 ts_any = 0
 
 # --- floor: must stay >= baseline ---
-rust_test_count = 1408
+rust_test_count = 1411
 node_test_count = 203
 policy_test_count = 92
 frontend_test_count = 82

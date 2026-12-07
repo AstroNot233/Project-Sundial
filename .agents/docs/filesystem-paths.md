@@ -52,10 +52,12 @@ the former workspace. A missing or empty destination receives a move. The
 user can cancel a requested change from settings before restarting. Portable
 and isolated modes have a fixed workspace.
 
-Core applies a pending change before instance discovery. Game launches hold a
-shared lock in configuration until the game exits. Relocation takes the
-exclusive lock and checks recorded process identities for games that outlive
-their launcher. Storage renames the workspace on the same volume. Across
+Core applies a pending change before instance discovery. Game launches and
+installations verify the saved workspace under a shared lock in configuration.
+They retain the lock through process exit and completion of installation
+writes. Relocation takes the exclusive lock and checks recorded process
+identities for games that outlive their launcher. Storage renames the
+workspace on the same volume. Across
 volumes it flushes the copied files and compares their contents in a
 `.axolotl-move-<key>-<random>` directory beside the destination, then publishes
 it with a rename. A retry clears staging left by the same move.
