@@ -134,22 +134,58 @@ fn an_unavailable_workspace_allows_preferences_and_switching_to_an_existing_work
         Ok(())
     })
     .unwrap();
-    reply(
-        fixture
-            .service
-            .submit(SettingsRequest::Theme(ThemeChoice::Light)),
-    )
-    .unwrap();
-    let committed = reply(
-        fixture
-            .service
-            .submit(SettingsRequest::Workspace(Some(replacement.clone()))),
-    )
-    .unwrap()
-    .unwrap();
+    let (client, _lifecycle) = startup_without_workspace(&fixture.data);
+    reply(client.submit(SettingsRequest::Theme(ThemeChoice::Light))).unwrap();
+    let committed = reply(client.submit(SettingsRequest::Workspace(Some(replacement.clone()))))
+        .unwrap()
+        .unwrap();
     let pending = committed.payload().snapshot().pending_workspace().unwrap();
+    let replacement = canonical_game_path(&replacement).unwrap();
     assert_eq!(pending.from(), offline);
-    assert_eq!(pending.to(), canonical_game_path(&replacement).unwrap());
+    assert_eq!(pending.to(), replacement);
     assert_eq!(pending.action(), WorkspaceAction::Switch);
+    let mut lifecycle = DesktopLifecycle::start().unwrap();
+    let restarted = crate::desktop::bootstrap::initialize(&mut lifecycle, Ok(fixture.data.clone()));
+    assert_eq!(restarted.state.paths.unwrap().workspace(), replacement);
     assert!(!offline.exists());
+}
+
+#[test]
+fn startup_recovers_to_a_missing_default_workspace_after_an_explicit_reset() {
+    let fixture = fixture();
+    let default = fixture.data.path(DataPath::DefaultWorkspace);
+    let offline = fixture._root.path().join("offline");
+    axlauncher_state::locations::update_locations(&fixture.data, |locations| {
+        locations.set_workspace(Some(offline.clone()));
+        Ok(())
+    })
+    .unwrap();
+    assert!(!default.exists());
+    let (client, _lifecycle) = startup_without_workspace(&fixture.data);
+    let committed = reply(client.submit(SettingsRequest::Workspace(None)))
+        .unwrap()
+        .unwrap();
+    let pending = committed.payload().snapshot().pending_workspace().unwrap();
+    assert_eq!(pending.action(), WorkspaceAction::Switch);
+    assert_eq!(pending.from(), offline);
+    assert_eq!(pending.to(), default);
+    assert!(!default.exists());
+    let mut lifecycle = DesktopLifecycle::start().unwrap();
+    let restarted = crate::desktop::bootstrap::initialize(&mut lifecycle, Ok(fixture.data.clone()));
+    assert_eq!(restarted.state.paths.unwrap().workspace(), default);
+    let saved = SettingsClient::load(&fixture.data).unwrap();
+    assert!(saved.workspace().is_none());
+    assert!(saved.pending_workspace().is_none());
+    assert!(default.is_dir());
+    assert!(!offline.exists());
+}
+
+fn startup_without_workspace(
+    data: &axlauncher_storage::DataDir,
+) -> (SettingsClient, DesktopLifecycle) {
+    let mut lifecycle = DesktopLifecycle::start().unwrap();
+    let startup = crate::desktop::bootstrap::initialize(&mut lifecycle, Ok(data.clone()));
+    assert!(startup.state.paths.is_none());
+    assert!(startup.state.notice.is_some());
+    (startup.settings.unwrap(), lifecycle)
 }

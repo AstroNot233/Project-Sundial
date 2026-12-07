@@ -40,27 +40,29 @@ pub(in crate::desktop) fn apply_switch(
     data: &DataDir,
     pending: &PendingWorkspace,
 ) -> Result<(), LocationsError> {
-    if !matches!(
-        axlauncher_storage::workspace_destination(pending.to())?,
-        axlauncher_storage::WorkspaceDestination::Switch
-    ) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "The selected workspace is unavailable.",
-        )
-        .into());
-    }
+    let use_default = pending.to() == data.path(DataPath::DefaultWorkspace);
     update_locations(data, |locations| {
-        validate_pending_destination(data, pending, locations)?;
-        if locations.pending_workspace() == Some(pending)
-            && locations.change_workspace(WorkspaceChange::ApplySwitch)
-        {
-            Ok(())
-        } else {
-            Err(LocationsError::InvalidPending {
+        if locations.pending_workspace() != Some(pending) {
+            return Err(LocationsError::InvalidPending {
                 path: data.document(Document::Locations),
-            })
+            });
         }
+        validate_pending_destination(data, pending, locations)?;
+        let destination = axlauncher_storage::workspace_destination(pending.to())?;
+        if use_default {
+            axlauncher_storage::prepare_workspace(&mut data.clone(), None)?;
+        } else if matches!(destination, axlauncher_storage::WorkspaceDestination::Move) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "The selected workspace is unavailable.",
+            )
+            .into());
+        }
+        locations.change_workspace(WorkspaceChange::ApplySwitch);
+        if use_default {
+            locations.set_workspace(None);
+        }
+        Ok(())
     })?;
     Ok(())
 }

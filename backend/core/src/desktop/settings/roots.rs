@@ -64,30 +64,40 @@ fn request_workspace(
         .workspace()
         .unwrap_or(paths.path(DataPath::DefaultWorkspace))
         .to_owned();
-    let to = workspace_target(paths, selected.as_deref())?;
+    let default = paths.path(DataPath::DefaultWorkspace);
+    let use_default = selected.is_none();
+    let to = match selected.as_deref() {
+        Some(selected) => workspace_target(paths, selected)?,
+        None => default.to_owned(),
+    };
     if from == to {
         locations.change_workspace(WorkspaceChange::Cancel);
+        if use_default {
+            locations.set_workspace(None);
+        }
         return Ok(());
     }
     if from.starts_with(&to) || to.starts_with(&from) {
         return Err(invalid_location("Workspace paths must be separate."));
     }
     validate_target(paths, locations, &to)?;
-    let action = axlauncher_storage::workspace_destination(&to)?;
-    let action = match action {
-        axlauncher_storage::WorkspaceDestination::Move => {
-            axlauncher_storage::check_workspace_destination_writable(&to)?;
+    let destination = axlauncher_storage::workspace_destination(&to)?;
+    if matches!(destination, axlauncher_storage::WorkspaceDestination::Move) {
+        axlauncher_storage::check_workspace_destination_writable(&to)?;
+    }
+    let action = match destination {
+        axlauncher_storage::WorkspaceDestination::Move if !use_default || from.is_dir() => {
             WorkspaceAction::Move
         }
-        axlauncher_storage::WorkspaceDestination::Switch => WorkspaceAction::Switch,
+        _ => WorkspaceAction::Switch,
     };
     locations.change_workspace(WorkspaceChange::Request { from, to, action });
     Ok(())
 }
 
-fn workspace_target(paths: &DataDir, selected: Option<&Path>) -> Result<PathBuf, LocationsError> {
+fn workspace_target(paths: &DataDir, selected: &Path) -> Result<PathBuf, LocationsError> {
     let mut candidate = paths.clone();
-    candidate.set_directory(Directory::Workspace, selected)?;
+    candidate.set_directory(Directory::Workspace, Some(selected))?;
     let target = candidate.path(DataPath::Workspace).to_owned();
     Ok(if target.exists() {
         axlauncher_storage::canonical_game_path(&target)?
