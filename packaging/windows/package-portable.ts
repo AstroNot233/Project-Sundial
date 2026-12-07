@@ -6,6 +6,8 @@ import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 
+const NODE_ARGUMENT_OFFSET = 2;
+
 function packagePortable(executable: string, outputDirectory: string): void {
   const source = resolve(executable);
   const output = resolve(outputDirectory);
@@ -27,7 +29,7 @@ function packagePortable(executable: string, outputDirectory: string): void {
   }
 }
 
-const [executable, outputDirectory] = process.argv.slice(2);
+const [executable, outputDirectory] = process.argv.slice(NODE_ARGUMENT_OFFSET);
 if (!executable || !outputDirectory) {
   throw new Error("Usage: node packaging/windows/package-portable.ts <axlauncher.exe> <output-directory>");
 }
