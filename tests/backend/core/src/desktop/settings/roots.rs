@@ -145,7 +145,7 @@ fn an_unavailable_workspace_allows_preferences_and_switching_to_an_existing_work
     assert_eq!(pending.to(), replacement);
     assert_eq!(pending.action(), WorkspaceAction::Switch);
     let mut lifecycle = DesktopLifecycle::start().unwrap();
-    let restarted = crate::desktop::bootstrap::initialize(&mut lifecycle, Ok(fixture.data.clone()));
+    let restarted = crate::desktop::bootstrap::initialize(&mut lifecycle, Ok(fixture.data));
     assert_eq!(restarted.state.paths.unwrap().workspace(), replacement);
     assert!(!offline.exists());
 }
