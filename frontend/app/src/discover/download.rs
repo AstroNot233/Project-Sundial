@@ -69,7 +69,7 @@ impl Discover {
         if self.download.is_busy() || !file.download_available() {
             return;
         }
-        let selection = cx.prompt_for_new_path(paths.root(), file.suggested_name());
+        let selection = cx.prompt_for_new_path(paths.identity(), file.suggested_name());
         self.set_download_status(Status::Choosing, cx);
         cx.spawn(async move |view, cx| {
             let selection = selection

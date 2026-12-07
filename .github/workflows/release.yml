@@ -37,12 +37,16 @@ jobs:
       runner: ubuntu-24.04-arm
       system: aarch64-linux
 
+  windows-x86_64:
+    name: Windows x86_64
+    uses: ./.github/workflows/windows-release.yml
+
   # windows and macos each get a workflow of their own here, and this job list
   # grows by one line per platform.
 
   publish:
     name: Publish
-    needs: [linux-x86_64, linux-aarch64]
+    needs: [linux-x86_64, linux-aarch64, windows-x86_64]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -3,13 +3,12 @@
 
 //! Machine-local Java registrations and preferences.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_attributes::{compat, compat_scope};
-use axlauncher_storage::{Document, write_atomic};
+use axlauncher_storage::{DataDir, Document, write_atomic};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -24,17 +23,10 @@ struct PreferredJava {
 }
 
 /// The local catalog entries and selections that persist across scans.
-#[compat_scope]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Javas {
-    // Older catalogs used `chosen` for entries recorded automatically at install time.
     preferred: Vec<PreferredJava>,
-    #[compat(
-        reason = "Accept retired manual field name in schema 1 javas.json",
-        remove_when = "javas.json SCHEMA_VERSION is bumped to 2"
-    )]
-    #[serde(alias = "manual", deserialize_with = "read_installations")]
     installations: BTreeMap<PathBuf, Option<u32>>,
     profiles: BTreeMap<String, PathBuf>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -42,6 +34,32 @@ pub struct Javas {
 }
 
 impl Javas {
+    /// Rebases registrations and every preference that points to them.
+    pub fn relocate_paths(
+        &mut self,
+        mut relocate: impl FnMut(&Path, Option<u32>) -> Option<PathBuf>,
+    ) {
+        let mut replacements = BTreeMap::new();
+        let installations = std::mem::take(&mut self.installations);
+        for (path, major) in installations {
+            let selected = relocate(&path, major).unwrap_or_else(|| path.clone());
+            replacements.insert(path, selected.clone());
+            self.installations.insert(selected, major);
+        }
+        for preferred in &mut self.preferred {
+            rebase_preference(
+                &mut preferred.path,
+                Some(preferred.major_version),
+                &replacements,
+                &mut relocate,
+            );
+        }
+        rebase_preferences(&mut self.profiles, &replacements, &mut relocate);
+        for folders in self.minecraft.values_mut() {
+            rebase_preferences(folders, &replacements, &mut relocate);
+        }
+    }
+
     pub fn preferred(&self) -> impl Iterator<Item = (u32, &Path)> {
         self.preferred
             .iter()
@@ -131,25 +149,29 @@ impl Javas {
     }
 }
 
-#[compat(
-    reason = "Read path-list installations format from early schema 1 javas.json",
-    remove_when = "javas.json SCHEMA_VERSION is bumped to 2"
-)]
-fn read_installations<'de, D>(deserializer: D) -> Result<BTreeMap<PathBuf, Option<u32>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Entries {
-        Installations(BTreeMap<PathBuf, Option<u32>>),
-        Paths(BTreeSet<PathBuf>),
+fn rebase_preferences(
+    preferences: &mut BTreeMap<String, PathBuf>,
+    replacements: &BTreeMap<PathBuf, PathBuf>,
+    relocate: &mut impl FnMut(&Path, Option<u32>) -> Option<PathBuf>,
+) {
+    for path in preferences.values_mut() {
+        rebase_preference(path, None, replacements, relocate);
     }
+}
 
-    Ok(match Entries::deserialize(deserializer)? {
-        Entries::Installations(installations) => installations,
-        Entries::Paths(paths) => paths.into_iter().map(|path| (path, None)).collect(),
-    })
+fn rebase_preference(
+    path: &mut PathBuf,
+    major: Option<u32>,
+    replacements: &BTreeMap<PathBuf, PathBuf>,
+    relocate: &mut impl FnMut(&Path, Option<u32>) -> Option<PathBuf>,
+) {
+    if let Some(rebased) = replacements
+        .get(path)
+        .cloned()
+        .or_else(|| relocate(path, major))
+    {
+        *path = rebased;
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -175,8 +197,8 @@ pub enum JavasError {
 }
 
 /// Reads the machine-local preferences for the current data directory.
-pub fn load(root: &Path) -> Result<Javas, JavasError> {
-    let path = Document::JavaCatalog.path(root);
+pub fn load(data: &DataDir) -> Result<Javas, JavasError> {
+    let path = data.document(Document::JavaCatalog);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Javas::default()),
@@ -197,16 +219,16 @@ pub fn load(root: &Path) -> Result<Javas, JavasError> {
 }
 
 /// Concurrent writers edit the latest catalog under a lock before atomic publication.
-pub fn update<T>(root: &Path, edit: impl FnOnce(&mut Javas) -> T) -> Result<T, JavasError> {
-    let path = Document::JavaCatalog.path(root);
+pub fn update<T>(data: &DataDir, edit: impl FnOnce(&mut Javas) -> T) -> Result<T, JavasError> {
+    let path = data.document(Document::JavaCatalog);
     let failure = |source| JavasError::Write {
         path: path.clone(),
         source,
     };
-    let _lock = Document::JavaCatalog
-        .lock(root)
+    let _lock = data
+        .lock_document(Document::JavaCatalog)
         .map_err(|error| failure(error.into()))?;
-    let mut javas = load(root)?;
+    let mut javas = load(data)?;
     let result = edit(&mut javas);
     let document = JavasDocument {
         schema_version: SCHEMA_VERSION,

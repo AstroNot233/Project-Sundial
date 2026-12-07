@@ -17,7 +17,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_storage::{Document, ManagedFile, write_atomic};
+use axlauncher_storage::{DataDir, Document, write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -63,16 +63,16 @@ pub struct LoadedSettings {
     pub origin: SettingsOrigin,
 }
 
-/// Reads the settings under `root`, creating the file with defaults when none
+/// Reads the settings for the active data directory, creating the file with defaults when none
 /// exists.
 ///
 /// A document that does not parse is moved to `settings.json.invalid`, with
 /// a numbered suffix if a backup already exists. Defaults are written in its
 /// place. A document from another schema is read as defaults and left as it is
 /// so that the build that wrote it can still read it.
-pub fn load_settings(root: &Path) -> Result<LoadedSettings, SettingsError> {
-    let _guard = lock_settings(root)?;
-    let path = Document::Settings.path(root);
+pub fn load_settings(paths: &DataDir) -> Result<LoadedSettings, SettingsError> {
+    let _guard = lock_settings(paths)?;
+    let path = paths.document(Document::Settings);
 
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -89,7 +89,7 @@ pub fn load_settings(root: &Path) -> Result<LoadedSettings, SettingsError> {
 
     let schema = match serde_json::from_slice::<Schema>(&bytes) {
         Ok(schema) => schema,
-        Err(_) => return quarantine(path, root),
+        Err(_) => return quarantine(path, paths),
     };
     if schema.schema_version != SETTINGS_SCHEMA_VERSION {
         return Ok(LoadedSettings {
@@ -103,7 +103,7 @@ pub fn load_settings(root: &Path) -> Result<LoadedSettings, SettingsError> {
         .and_then(|mut document| read_settings_data(&mut document.data))
     {
         Ok(document) => document,
-        Err(_) => return quarantine(path, root),
+        Err(_) => return quarantine(path, paths),
     };
     Ok(LoadedSettings {
         data: document,
@@ -134,9 +134,9 @@ fn migrate_download_connections(raw: &mut Map<String, Value>) {
     }
 }
 
-fn quarantine(path: PathBuf, root: &Path) -> Result<LoadedSettings, SettingsError> {
+fn quarantine(path: PathBuf, paths: &DataDir) -> Result<LoadedSettings, SettingsError> {
     let invalid = (0..)
-        .map(|index| ManagedFile::SettingsQuarantine(index).path(root))
+        .map(|index| paths.settings_quarantine(index))
         .find(|candidate| !candidate.exists())
         .ok_or_else(|| SettingsError::Quarantine {
             path: path.clone(),
@@ -171,8 +171,8 @@ fn write_document(path: &Path, document: &impl Serialize) -> Result<(), Settings
     })
 }
 
-fn lock_settings(root: &Path) -> Result<fs::File, SettingsError> {
-    Document::Settings.lock(root).map_err(|error| {
+fn lock_settings(paths: &DataDir) -> Result<fs::File, SettingsError> {
+    paths.lock_document(Document::Settings).map_err(|error| {
         let (path, source) = error.into_parts();
         SettingsError::Write { path, source }
     })

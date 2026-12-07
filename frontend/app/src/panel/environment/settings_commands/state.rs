@@ -7,11 +7,10 @@ use axlauncher_core::desktop::bootstrap::{DataRoot, LoadedDataRoot};
 use axlauncher_core::desktop::events::EventView;
 use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot};
 use axlauncher_core::desktop::settings::{SettingsClient, SettingsCommitted, SettingsSnapshot};
-use axlauncher_ui::{AppContext, Context, Entity, InputState, Window};
+use axlauncher_ui::{Context, Window};
 
 use super::super::super::RootView;
 use crate::Loaded;
-use crate::i18n::tr;
 use crate::palette_for;
 
 impl RootView {
@@ -39,12 +38,12 @@ impl RootView {
         let workspace_changed = self
             .paths
             .as_ref()
-            .is_none_or(|paths| paths.workspace() != payload.paths().workspace());
+            .is_some_and(|paths| paths.workspace() != payload.paths().workspace());
         let roots_changed = self.settings.as_ref().is_none_or(|previous| {
             previous.minecraft_roots().ne(saved.minecraft_roots())
                 || previous.workspace() != saved.workspace()
         });
-        if workspace_changed || roots_changed {
+        if self.paths.is_some() && (workspace_changed || roots_changed) {
             self.last_settings_commit = Some((scope, version));
             self.memory_edits.invalidate();
             self.apply_paths(
@@ -95,23 +94,6 @@ impl RootView {
         self.reload_sources(window, cx);
     }
 
-    pub(in crate::panel) fn new_root_input(
-        paths: Option<&DataRoot>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<InputState> {
-        let root_text = Self::data_root_text(paths);
-        cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr(cx, "settings.data-directory.label"))
-                .default_value(root_text)
-        })
-    }
-
-    pub(in crate::panel) fn data_root_text(paths: Option<&DataRoot>) -> String {
-        paths.map_or_else(String::new, |paths| paths.root().display().to_string())
-    }
-
     pub(in crate::panel) fn apply_loaded(
         &mut self,
         loaded: LoadedDataRoot,
@@ -159,7 +141,7 @@ impl RootView {
     ) {
         let previous = self.paths.as_ref();
         let current = loaded.paths.as_ref();
-        let same_data = previous.map(DataRoot::root) == current.map(DataRoot::root);
+        let same_data = previous.map(DataRoot::identity) == current.map(DataRoot::identity);
         let same_instances = previous.map(DataRoot::profiles) == current.map(DataRoot::profiles);
         let previous_selection = (same_instances || same_data)
             .then(|| self.selected_instance_id())
@@ -230,9 +212,6 @@ impl RootView {
         #[cfg(feature = "dev-tools")]
         self.invalidate_inspection();
 
-        let root_text = Self::data_root_text(self.paths.as_ref());
-        self.root_input
-            .update(cx, |state, cx| state.set_value(root_text, window, cx));
         self.refresh_workspace_input(window, cx);
         self.download_limits
             .sync(self.settings.as_ref(), window, cx);

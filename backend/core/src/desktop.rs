@@ -45,6 +45,8 @@ pub mod java;
 pub mod launching;
 #[path = "desktop/modpacks/service.rs"]
 pub mod modpacks;
+#[path = "desktop/workspace_relocation.rs"]
+pub mod workspace_relocation;
 pub use content_catalog::images as project_images;
 pub mod settings;
 

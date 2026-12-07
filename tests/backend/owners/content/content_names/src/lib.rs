@@ -51,7 +51,7 @@ fn cache_is_extracted_reused_and_replaced_when_the_bundled_hash_changes() {
 
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
-    let path = Document::ContentNamesIndex.path(data.path(DataPath::Cache));
+    let path = data.document(Document::ContentNamesIndex);
     assert!(!path.exists());
     let first = NameIndex::embedded(&data).unwrap();
     let original = fs::read(&path).unwrap();
@@ -61,7 +61,7 @@ fn cache_is_extracted_reused_and_replaced_when_the_bundled_hash_changes() {
 
     let other_root = tempfile::tempdir().unwrap();
     let other = DataDir::isolated(other_root.path()).unwrap();
-    let other_path = Document::ContentNamesIndex.path(other.path(DataPath::Cache));
+    let other_path = other.document(Document::ContentNamesIndex);
     fs::create_dir_all(other.path(DataPath::Cache)).unwrap();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../tests/backend/owners/content/content_names/names.sqlite3");

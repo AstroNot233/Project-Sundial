@@ -108,15 +108,17 @@ fn verify_icon_replacement(
 }
 
 #[test]
-fn collecting_one_index_keeps_icons_owned_by_another_index_in_the_same_cache() {
-    use axlauncher_storage::Directory;
-
+fn configuration_roots_sharing_a_machine_cache_see_the_same_index() {
     let root = tempfile::tempdir().unwrap();
     let first = DataDir::isolated(root.path().join("first")).unwrap();
-    let mut second = DataDir::isolated(root.path().join("second")).unwrap();
-    second
-        .set_directory(Directory::AppCache, Some(first.path(DataPath::Cache)))
-        .unwrap();
+    let second = DataDir::from_resolved_roots(
+        first.mode(),
+        root.path().join("second"),
+        root.path().join("second/.axolotl"),
+        first.path(DataPath::Cache).to_owned(),
+        first.path(DataPath::Temp).to_owned(),
+    )
+    .unwrap();
     let first_index = ContentIndex::new(&first);
     let second_index = ContentIndex::new(&second);
     let first = first_index.session().unwrap();
@@ -126,15 +128,9 @@ fn collecting_one_index_keeps_icons_owned_by_another_index_in_the_same_cache() {
     first
         .store_icon(&project, URL, PreparedIcon::from_bytes(PNG.to_vec()))
         .unwrap();
-    second
-        .store_icon(&project, URL, PreparedIcon::from_bytes(PNG.to_vec()))
-        .unwrap();
     let first_icons = first.project_icons(projects).unwrap();
-    let second_icons = second.project_icons(projects).unwrap();
-    assert_ne!(first_icons[&project], second_icons[&project]);
-    assert!(first.collect().unwrap());
-    assert!(!first_icons[&project].exists());
-    assert!(second_icons[&project].is_file());
+    assert_eq!(first_icons, second.project_icons(projects).unwrap());
+    assert!(first_icons[&project].is_file());
 }
 
 #[test]

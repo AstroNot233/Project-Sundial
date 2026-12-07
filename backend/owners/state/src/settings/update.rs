@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use axlauncher_storage::Document;
+use axlauncher_storage::{DataDir, Document};
 use serde_json::{Map, Value};
 
 use super::{
@@ -24,16 +24,16 @@ pub struct SettingsWrite {
 }
 
 /// Writes `data`, refusing to replace a document this build does not own.
-pub fn save_settings(root: &Path, data: &SettingsData) -> Result<(), SettingsError> {
-    update_settings(root, |current| current.clone_from(data)).map(|_| ())
+pub fn save_settings(paths: &DataDir, data: &SettingsData) -> Result<(), SettingsError> {
+    update_settings(paths, |current| current.clone_from(data)).map(|_| ())
 }
 
 /// A settings update sees the latest document while holding the writer lock.
 pub fn update_settings(
-    root: &Path,
+    paths: &DataDir,
     update: impl FnOnce(&mut SettingsData),
 ) -> Result<SettingsWrite, SettingsError> {
-    try_update_settings(root, |data| {
+    try_update_settings(paths, |data| {
         update(data);
         Ok(())
     })
@@ -41,11 +41,11 @@ pub fn update_settings(
 
 /// Validates and updates the latest settings under the same writer lock.
 pub fn try_update_settings(
-    root: &Path,
+    paths: &DataDir,
     update: impl FnOnce(&mut SettingsData) -> Result<(), SettingsError>,
 ) -> Result<SettingsWrite, SettingsError> {
-    let _guard = lock_settings(root)?;
-    let path = Document::Settings.path(root);
+    let _guard = lock_settings(paths)?;
+    let path = paths.document(Document::Settings);
     let Some((mut data, mut document)) = editable_settings(&path)? else {
         let mut data = SettingsData::default();
         update(&mut data)?;

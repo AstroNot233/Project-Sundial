@@ -46,7 +46,7 @@ pub async fn install(
 pub async fn install_traced(
     trace: Option<TraceContext>,
     data: &DataDir,
-    command: Command,
+    mut command: Command,
     route: impl FnMut(&crate::downloads::File) -> Result<Downloads, String>,
     cancel: Cancellation,
     register: impl FnMut(PathBuf, u32) -> Result<JavaPaths, String>,

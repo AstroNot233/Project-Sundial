@@ -8,7 +8,7 @@ use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
     Registration,
 };
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::DataDir;
 
 use super::*;
 
@@ -69,12 +69,9 @@ fn account_root_observes_successful_snapshots_only_for_this_session() {
     let fixture = tempfile::tempdir().unwrap();
     let left = DataDir::isolated(fixture.path().join("left")).unwrap();
     let right = DataDir::isolated(fixture.path().join("right")).unwrap();
-    let left_root = root_scope(left.path(DataPath::Root), &events);
-    let right_root = root_scope(right.path(DataPath::Root), &events);
-    assert_eq!(
-        left_root,
-        root_scope(left.path(DataPath::Root), &lifecycle.events())
-    );
+    let left_root = root_scope(left.identity(), &events);
+    let right_root = root_scope(right.identity(), &events);
+    assert_eq!(left_root, root_scope(left.identity(), &lifecycle.events()));
     let deadline = Duration::from_secs(5);
     let (sender, observed) = mpsc::channel();
     let _observer = events
@@ -105,6 +102,6 @@ fn account_root_observes_successful_snapshots_only_for_this_session() {
         assert_eq!(observed.recv_timeout(deadline).unwrap(), root);
     }
     assert!(observed.try_recv().is_err());
-    assert!(!left.path(DataPath::Root).exists());
-    assert!(!right.path(DataPath::Root).exists());
+    assert!(!left.identity().exists());
+    assert!(!right.identity().exists());
 }

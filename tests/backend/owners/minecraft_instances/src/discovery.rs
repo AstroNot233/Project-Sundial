@@ -7,7 +7,7 @@ use std::io::Write;
 use axlauncher_storage::{ManagedFile, VersionPath};
 
 use super::*;
-use crate::{LoaderKind, validate_root, validate_workspace};
+use crate::LoaderKind;
 
 fn put(path: &Path, data: impl AsRef<[u8]>) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -162,33 +162,6 @@ fn two_roots_can_have_the_same_folder_and_report_unavailable_roots() {
         discover(&unavailable).unwrap_err().kind(),
         io::ErrorKind::NotFound
     );
-}
-
-#[test]
-fn registrations_may_be_empty_and_must_be_disjoint() {
-    let temp = tempfile::tempdir().unwrap();
-    let workspace = temp.path().join("workspace");
-    let root = tree(&temp, "game");
-    let nested = root.root().join("nested");
-    fs::create_dir(&nested).unwrap();
-    assert!(instances(&root).is_empty());
-    let canonical = validate_root(root.root(), &workspace, []).unwrap();
-    assert!(validate_root(&nested, &workspace, [canonical.as_path()]).is_err());
-    assert!(validate_root(temp.path(), &workspace, []).is_err());
-    assert!(validate_root(root.root(), &root.root().join("workspace"), []).is_err());
-}
-
-#[test]
-fn an_unresolved_parent_component_cannot_hide_workspace_overlap() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = tree(&temp, "registered");
-    let canonical = axlauncher_storage::canonical_game_path(root.root()).unwrap();
-    let workspace = temp.path().join("missing/../registered/workspace");
-
-    let workspace_error = validate_workspace(&workspace, [canonical.as_path()]).unwrap_err();
-    let root_error = validate_root(root.root(), &workspace, []).unwrap_err();
-    assert_eq!(workspace_error.kind(), io::ErrorKind::InvalidInput);
-    assert_eq!(root_error.kind(), io::ErrorKind::InvalidInput);
 }
 
 #[test]

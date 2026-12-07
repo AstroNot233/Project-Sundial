@@ -1,7 +1,8 @@
 use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
+use axlauncher_domain::normalize_game_language;
 use axlauncher_launch::HeapPolicy;
 
-use super::{LaunchJob, LoaderKind};
+use super::{DEFAULT_GAME_LANGUAGE, LaunchJob, LoaderKind};
 use crate::desktop::{
     data::DataRoot,
     instance_model::{Instance, LoaderDescriptor},
@@ -155,6 +156,13 @@ mod diagnostics {
         );
         lines
     }
+}
+
+pub(super) fn preferred_game_language(settings: Option<&SettingsSnapshot>) -> String {
+    settings
+        .and_then(|settings| normalize_game_language(settings.default_game_language()))
+        .filter(|language| !language.is_empty())
+        .unwrap_or_else(|| DEFAULT_GAME_LANGUAGE.to_owned())
 }
 
 pub(super) fn heap_policy(

@@ -1,31 +1,40 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_storage::canonical_game_path;
+use axlauncher_storage::{DataDir, DataPath, canonical_game_path};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
 /// The physical registration path when it is separate from every other root.
 pub fn validate_root<'root>(
     candidate: &Path,
-    workspace: &'root Path,
+    data: &DataDir,
     registered: impl IntoIterator<Item = &'root Path>,
 ) -> io::Result<PathBuf> {
     let candidate = canonical_game_path(candidate)?;
     if !candidate.is_dir() {
         return Err(root_error(&candidate, "Expected a directory"));
     }
-    require_disjoint(&candidate, &resolve_ancestors(workspace)?)?;
+    require_separate_roots(&candidate, [data.identity(), data.path(DataPath::Cache)])?;
+    require_disjoint(
+        &candidate,
+        &resolve_ancestors(data.path(DataPath::Workspace))?,
+    )?;
     require_separate_roots(&candidate, registered)?;
     Ok(candidate)
 }
 
 /// A workspace may be created later, and it must stay outside each Minecraft tree.
 pub fn validate_workspace<'root>(
-    workspace: &Path,
+    data: &DataDir,
+    custom: bool,
     registered: impl IntoIterator<Item = &'root Path>,
 ) -> io::Result<()> {
-    require_separate_roots(&resolve_ancestors(workspace)?, registered)
+    let workspace = resolve_ancestors(data.path(DataPath::Workspace))?;
+    if custom {
+        require_separate_roots(&workspace, [data.identity(), data.path(DataPath::Cache)])?;
+    }
+    require_separate_roots(&workspace, registered)
 }
 
 fn require_separate_roots<'root>(
@@ -84,3 +93,7 @@ fn root_error(path: &Path, reason: &str) -> io::Error {
         format!("{reason}: {}", path.display()),
     )
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/backend/owners/minecraft_instances/src/root.rs"]
+mod tests;

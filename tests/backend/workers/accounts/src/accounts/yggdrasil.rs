@@ -12,7 +12,7 @@ use super::*;
 use crate::accounts::{AccountError, AccountService, LaunchIdentity, yggdrasil};
 use crate::test_support::TempRoot;
 use axlauncher_spi::credentials::CredentialStore;
-use axlauncher_storage::{DataDir, DataPath, Document};
+use axlauncher_storage::{DataDir, Document};
 use axlauncher_worker::accounts::Persistence;
 
 const ROOT: &str = "https://accounts.example.test/api/yggdrasil";
@@ -171,7 +171,8 @@ async fn verified(provider: &Provider) -> yggdrasil::VerifiedAccount {
 async fn binds_a_profile_persists_only_tokens_and_refreshes_after_restart() {
     let temp = TempRoot::new();
     let data = DataDir::isolated(temp.path()).unwrap();
-    let path = Document::Accounts.path(data.path(DataPath::Root));
+    let path = data.document(Document::Accounts);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         &path,
         br#"{"schema_version":1,"accounts":[],"selected":null}"#,

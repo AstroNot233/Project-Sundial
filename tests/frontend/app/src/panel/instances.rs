@@ -9,17 +9,11 @@ use axlauncher_storage::{DataDir, DataPath, Directory};
 use super::*;
 
 #[test]
-fn completion_refreshes_the_list_after_reselecting_the_default_root() {
+fn completion_refreshes_the_list_after_reloading_the_default_root() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().join("original");
     let worker = DataDir::isolated(&root).unwrap();
-    let mut current = worker.clone();
-    current
-        .set_directory(Directory::AppData, Some(&fixture.path().join("other")))
-        .unwrap();
-    current
-        .set_directory(Directory::AppData, Some(&root))
-        .unwrap();
+    let current = DataDir::isolated(&root).unwrap();
     let installed = profile::create(
         worker.path(DataPath::Profiles),
         "Installed",

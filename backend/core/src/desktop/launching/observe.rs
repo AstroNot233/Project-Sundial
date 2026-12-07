@@ -12,7 +12,7 @@ use axlauncher_event::{
 };
 use axlauncher_observability::{TraceContext, metric};
 
-use super::DesktopEvents;
+use super::{DesktopEvents, LaunchFailure};
 use crate::desktop::events::publish_reserved;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,28 @@ pub enum LaunchOutcome {
     Exited,
     Failed(LaunchFailureKind),
     Canceled,
+}
+
+pub(super) fn failure_details(failure: &LaunchFailure) -> (LaunchOutcome, Option<String>) {
+    match failure {
+        LaunchFailure::NeedsInstall(reason) => (
+            LaunchOutcome::Failed(LaunchFailureKind::NeedsInstall),
+            Some(reason.clone()),
+        ),
+        LaunchFailure::JavaRequired(required) => (
+            LaunchOutcome::Failed(LaunchFailureKind::JavaRequired(*required)),
+            None,
+        ),
+        LaunchFailure::Admission(error) => (
+            LaunchOutcome::Failed(LaunchFailureKind::Admission),
+            Some(error.to_string()),
+        ),
+        LaunchFailure::Failed(reason) => (
+            LaunchOutcome::Failed(LaunchFailureKind::Other),
+            Some(reason.clone()),
+        ),
+        LaunchFailure::Canceled => (LaunchOutcome::Canceled, None),
+    }
 }
 
 /// One step of a launch attempt, tied to the attempt by its scope.

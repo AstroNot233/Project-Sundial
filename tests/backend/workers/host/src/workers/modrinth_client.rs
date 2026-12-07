@@ -14,10 +14,14 @@ fn slots_share_only_a_matching_snapshot_and_never_start_during_registration() {
     assert!(first.running_id().is_none());
 
     let other = DataDir::isolated(root.path().join("secondary")).unwrap();
-    let mut different_cache = data.clone();
-    different_cache
-        .set_directory(Directory::AppCache, Some(&root.path().join("new-cache")))
-        .unwrap();
+    let different_cache = DataDir::from_resolved_roots(
+        data.mode(),
+        data.identity().to_owned(),
+        data.path(DataPath::Workspace).to_owned(),
+        root.path().join("new-cache"),
+        data.path(DataPath::Temp).to_owned(),
+    )
+    .unwrap();
     let mut different_profiles = data.clone();
     different_profiles
         .set_directory(

@@ -63,11 +63,6 @@ const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
         &["{folder}/{name}"],
     ),
     ("backend/core/src/secrets.rs", "load_curseforge", &["."]),
-    (
-        "backend/workers/host/src/bootstrap.rs",
-        "worker_executable",
-        &["/proc/self/exe"],
-    ),
     ("tools/mmc-convert/src/jars.rs", "add", &["layer-{}.jar"]),
     (
         "tools/mmc-convert/src/jars.rs",

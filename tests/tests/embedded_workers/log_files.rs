@@ -14,7 +14,7 @@ fn packaged_main_writes_module_split_flat_files_and_flushes() {
     let fixture = Fixture::new();
     let output = Command::new(&fixture.executable)
         .env("AXLAUNCHER_LOG_SMOKE", "1")
-        .env("AXLAUNCHER_DATA_DIR", fixture.data.path(DataPath::Root))
+        .env("AXLAUNCHER_DATA_DIR", fixture.data.identity())
         .env("AXLAUNCHER_LOG", "info")
         .env("AXLAUNCHER_LOG_FILE", "on")
         .env("AXLAUNCHER_LOG_FILE_LEVEL", "info")
@@ -63,7 +63,7 @@ fn packaged_logging_smoke_requires_an_active_file_sink() {
     let fixture = Fixture::new();
     let output = Command::new(&fixture.executable)
         .env("AXLAUNCHER_LOG_SMOKE", "1")
-        .env("AXLAUNCHER_DATA_DIR", fixture.data.path(DataPath::Root))
+        .env("AXLAUNCHER_DATA_DIR", fixture.data.identity())
         .env("AXLAUNCHER_LOG_FILE", "off")
         .output()
         .unwrap();

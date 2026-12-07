@@ -15,7 +15,7 @@ pub(crate) fn validate(path: &str) -> Result<(), PackError> {
             ".axl-runtime",
             ".axlcache",
             ".axl-staging",
-            ".axolotl",
+            "AXLauncher",
         ]
         .iter()
         .any(|name| first.eq_ignore_ascii_case(name))

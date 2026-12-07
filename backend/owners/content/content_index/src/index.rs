@@ -40,7 +40,7 @@ pub enum IndexError {
     Incomplete,
 }
 
-/// Shared metadata indexed across instances under one data root.
+/// Shared content metadata in the machine cache.
 #[derive(Clone)]
 pub struct ContentIndex {
     database: database::Database,

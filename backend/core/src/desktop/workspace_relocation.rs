@@ -1,0 +1,334 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Startup relocation orchestration across Storage and State.
+
+use std::io;
+use std::path::Path;
+use std::sync::{Arc, atomic::AtomicBool};
+
+use axlauncher_event::EventOrigin;
+use axlauncher_scheduler_backend::{Reply, SchedulerError};
+use axlauncher_state::locations::{
+    LocationsError, PendingWorkspace, WorkspaceAction, WorkspaceChange, WorkspaceStage,
+    load_locations, update_locations,
+};
+use axlauncher_storage::{DataDir, Directory, Document};
+
+use super::events::DesktopEvents;
+
+#[path = "workspace_relocation/events.rs"]
+mod events;
+#[path = "workspace_relocation/paths.rs"]
+mod paths;
+use events::{ProgressReporter, terminal};
+pub use events::{
+    WorkspaceRelocationPhase, WorkspaceRelocationProgress, WorkspaceRelocationSettled,
+    WorkspaceRelocationTerminal,
+};
+pub(super) use paths::{apply_switch, lock_active_workspace};
+use paths::{rebase_java_paths, validate_move_paths, validate_pending_destination};
+
+#[derive(Clone)]
+pub struct WorkspaceRelocationClient {
+    data: DataDir,
+    pending: PendingWorkspace,
+    events: DesktopEvents,
+}
+
+pub enum WorkspaceRelocationResult {
+    Completed {
+        data: DataDir,
+        notice: Option<String>,
+    },
+    Cancelled {
+        data: DataDir,
+    },
+}
+
+impl WorkspaceRelocationClient {
+    pub(super) fn new(data: DataDir, pending: PendingWorkspace, events: DesktopEvents) -> Self {
+        Self {
+            data,
+            pending,
+            events,
+        }
+    }
+
+    pub fn destination(&self) -> &Path {
+        self.pending.to()
+    }
+
+    pub fn is_cleanup(&self) -> bool {
+        self.pending.stage() == WorkspaceStage::Cleanup
+    }
+
+    pub fn start(
+        &self,
+        cancel: Arc<AtomicBool>,
+    ) -> Reply<WorkspaceRelocationResult, WorkspaceRelocationError> {
+        self.submit(false, cancel)
+    }
+
+    pub fn keep_current(&self) -> Reply<WorkspaceRelocationResult, WorkspaceRelocationError> {
+        self.submit(true, Arc::default())
+    }
+
+    fn submit(
+        &self,
+        keep_current: bool,
+        cancel: Arc<AtomicBool>,
+    ) -> Reply<WorkspaceRelocationResult, WorkspaceRelocationError> {
+        let reservation = match self
+            .events
+            .try_reserve(axlauncher_event::EventScope::System)
+        {
+            Ok(reservation) => reservation,
+            Err(error) => return Reply::ready(Err(WorkspaceRelocationError::Event(error))),
+        };
+        let (send, receive) = futures::channel::oneshot::channel();
+        let client = self.clone();
+        self.events.spawn_cleanup(async move {
+            let result = tokio::task::spawn_blocking(move || client.perform(keep_current, &cancel))
+                .await
+                .unwrap_or(Err(SchedulerError::Interrupted.into()));
+            publish_terminal(reservation, &result).await;
+            drop(send.send(result));
+        });
+        Reply::waiting(receive)
+    }
+
+    fn perform(
+        &self,
+        keep_current: bool,
+        cancel: &AtomicBool,
+    ) -> Result<WorkspaceRelocationResult, WorkspaceRelocationError> {
+        if keep_current {
+            self.abandon()
+        } else {
+            self.execute(cancel)
+        }
+    }
+
+    fn execute(
+        &self,
+        cancel: &AtomicBool,
+    ) -> Result<WorkspaceRelocationResult, WorkspaceRelocationError> {
+        let _workspace = axlauncher_storage::lock_workspace(
+            &self.data,
+            axlauncher_storage::WorkspaceAccess::Relocate,
+        )?;
+        let locations = load_locations(&self.data)?;
+        let Some(pending) = locations.pending_workspace() else {
+            return Ok(WorkspaceRelocationResult::Completed {
+                data: self.data.clone(),
+                notice: None,
+            });
+        };
+        if pending.stage() == WorkspaceStage::Requested {
+            return self.execute_requested(pending, cancel);
+        }
+        self.finish_copy(pending)
+    }
+
+    fn execute_requested(
+        &self,
+        pending: &PendingWorkspace,
+        cancel: &AtomicBool,
+    ) -> Result<WorkspaceRelocationResult, WorkspaceRelocationError> {
+        let result = update_locations(&self.data, |locations| {
+            self.publish_move(pending, cancel, locations)
+        })?;
+        match result.locations.pending_workspace() {
+            Some(pending) => self.finish_copy(pending),
+            None => Ok(WorkspaceRelocationResult::Cancelled {
+                data: self.data.clone(),
+            }),
+        }
+    }
+
+    fn publish_move(
+        &self,
+        pending: &PendingWorkspace,
+        cancel: &AtomicBool,
+        locations: &mut axlauncher_state::locations::Locations,
+    ) -> Result<(), LocationsError> {
+        if locations.pending_workspace() != Some(pending)
+            || pending.action() != WorkspaceAction::Move
+        {
+            return Err(self.invalid_pending());
+        }
+        validate_pending_destination(&self.data, pending, locations)?;
+        validate_move_paths(&self.data, pending, locations)?;
+        if !cancel.load(std::sync::atomic::Ordering::Acquire) {
+            probe_game_lock(&self.data, pending.from())?;
+        }
+        let published = axlauncher_storage::workspace_move_published(pending.from(), pending.to())?;
+        let mut report = ProgressReporter::new(&self.events);
+        let ignore_cancel = AtomicBool::default();
+        let cancel = if published { &ignore_cancel } else { cancel };
+        match axlauncher_storage::relocate_tree(
+            pending.from(),
+            pending.to(),
+            |sample| report.report(sample),
+            cancel,
+        ) {
+            Ok(_) => {
+                locations.change_workspace(WorkspaceChange::Published);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                locations.change_workspace(WorkspaceChange::Cancel);
+            }
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    }
+
+    fn finish_copy(
+        &self,
+        pending: &PendingWorkspace,
+    ) -> Result<WorkspaceRelocationResult, WorkspaceRelocationError> {
+        let mut paths = self.data.clone();
+        axlauncher_storage::prepare_workspace(&mut paths, Some(pending.to()))?;
+        let result = update_locations(&paths, |locations| {
+            self.cleanup_pending(&paths, pending, locations)
+        })?;
+        Ok(WorkspaceRelocationResult::Completed {
+            data: paths,
+            notice: result.output,
+        })
+    }
+
+    fn cleanup_pending(
+        &self,
+        paths: &DataDir,
+        pending: &PendingWorkspace,
+        locations: &mut axlauncher_state::locations::Locations,
+    ) -> Result<Option<String>, LocationsError> {
+        if locations.pending_workspace().is_none() {
+            return Ok(None);
+        }
+        if locations.pending_workspace() != Some(pending) {
+            return Err(self.invalid_pending());
+        }
+        validate_move_paths(&self.data, pending, locations)?;
+        if let Err(error) = cleanup(paths, pending) {
+            return Ok(Some(format!(
+                "The new workspace is active. Cleanup will retry on the next start: {error}"
+            )));
+        }
+        locations.change_workspace(WorkspaceChange::CleanupFinished);
+        Ok(None)
+    }
+
+    fn abandon(&self) -> Result<WorkspaceRelocationResult, WorkspaceRelocationError> {
+        let result = update_locations(&self.data, |locations| self.clear_pending(locations))?;
+        if result.locations.pending_workspace().is_some() {
+            return Ok(WorkspaceRelocationResult::Completed {
+                data: self.data.clone(),
+                notice: Some("Workspace cleanup will retry on the next start.".into()),
+            });
+        }
+        Ok(WorkspaceRelocationResult::Cancelled {
+            data: self.data.clone(),
+        })
+    }
+
+    fn clear_pending(
+        &self,
+        locations: &mut axlauncher_state::locations::Locations,
+    ) -> Result<(), LocationsError> {
+        let Some(pending) = locations.pending_workspace() else {
+            return Ok(());
+        };
+        if pending.stage() == WorkspaceStage::Cleanup {
+            return Ok(());
+        }
+        if axlauncher_storage::workspace_move_published(pending.from(), pending.to())?
+            || !pending.from().is_dir()
+        {
+            return Err(self.invalid_pending());
+        }
+        locations.change_workspace(WorkspaceChange::Cancel);
+        Ok(())
+    }
+
+    fn invalid_pending(&self) -> LocationsError {
+        LocationsError::InvalidPending {
+            path: self.data.document(Document::Locations),
+        }
+    }
+}
+
+async fn publish_terminal(
+    reservation: axlauncher_event::Reservation,
+    result: &Result<WorkspaceRelocationResult, WorkspaceRelocationError>,
+) {
+    let event = reservation.envelope(EventOrigin::System, terminal(result), None);
+    let delivery = super::events::publish_reserved(reservation, event);
+    if let Err(error) = delivery.wait().await {
+        tracing::warn!(%error, "workspace relocation terminal was interrupted");
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkspaceRelocationError {
+    #[error(transparent)]
+    Scheduler(#[from] SchedulerError),
+    #[error(transparent)]
+    Event(#[from] axlauncher_event::ReserveError),
+    #[error(transparent)]
+    Locations(#[from] LocationsError),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl WorkspaceRelocationError {
+    pub fn is_busy(&self) -> bool {
+        let source = match self {
+            Self::Io(source) | Self::Locations(LocationsError::InvalidLocation(source)) => source,
+            _ => return false,
+        };
+        matches!(
+            source.kind(),
+            io::ErrorKind::ResourceBusy | io::ErrorKind::WouldBlock
+        )
+    }
+}
+
+fn cleanup(data: &DataDir, pending: &PendingWorkspace) -> Result<(), LocationsError> {
+    let (from, to) = (pending.from(), pending.to());
+    if from.try_exists()? && !axlauncher_storage::workspace_move_published(from, to)? {
+        return Err(io::Error::other("The workspace publication receipt is missing.").into());
+    }
+    probe_game_lock(data, from)?;
+    rebase_java_paths(data, from, to)?;
+    axlauncher_storage::cleanup_relocated_tree(data, from, to)?;
+    axlauncher_storage::finish_relocation_receipt(from, to)?;
+    Ok(())
+}
+
+fn probe_game_lock(data: &DataDir, from: &Path) -> Result<(), LocationsError> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    if !axlauncher_storage::is_real_directory(&std::fs::symlink_metadata(from)?) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The current workspace is not a real directory.",
+        )
+        .into());
+    }
+    let mut source = data.clone();
+    source.set_directory(Directory::Workspace, Some(from))?;
+    let guard = source
+        .game()
+        .lock(axlauncher_storage::GameAccess::Install)
+        .map_err(io::Error::from)?;
+    drop(guard);
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/backend/core/src/desktop/workspace_relocation.rs"]
+mod tests;

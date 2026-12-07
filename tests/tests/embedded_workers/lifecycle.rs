@@ -15,7 +15,7 @@ fn worker_lifecycle_distinguishes_idle_reap_from_crash() {
     let fixture = Fixture::new();
     let idle = capture_lifecycle();
     let worker = fixture.downloads();
-    let destination = fixture.data.path(DataPath::Root).join("lifecycle.bin");
+    let destination = fixture.data.identity().join("lifecycle.bin");
     let (url, _server) = local_file(false);
     let mut request = worker
         .request(&fixture.data, transfer(&url, &destination))
@@ -36,7 +36,7 @@ fn worker_lifecycle_distinguishes_idle_reap_from_crash() {
 
     let crashed = capture_lifecycle();
     let worker = fixture.downloads();
-    let destination = fixture.data.path(DataPath::Root).join("crash.bin");
+    let destination = fixture.data.identity().join("crash.bin");
     let (url, stalled) = local_file(true);
     let mut request = worker
         .request(&fixture.data, transfer(&url, &destination))

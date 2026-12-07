@@ -5,7 +5,8 @@ use sha2::{Digest, Sha256};
 
 use crate::instance_paths::STAGED_INSTANCE;
 
-pub(crate) const AXOLOTL_DIRECTORY: &str = ".axolotl";
+pub(crate) const WORKSPACE_DIRECTORY: &str = ".axolotl";
+pub(crate) const MINECRAFT_PRIVATE_DIRECTORY: &str = "AXLauncher";
 pub(crate) const NATIVE_ARCHIVE_CACHE: &str = "minecraft-natives";
 
 pub(super) fn staging(root: &Path) -> PathBuf {
@@ -21,7 +22,7 @@ pub(super) fn inputs(staging: &Path) -> PathBuf {
 }
 
 pub(super) fn private_path(directory: &Path, name: &str) -> PathBuf {
-    directory.join(AXOLOTL_DIRECTORY).join(name)
+    directory.join(MINECRAFT_PRIVATE_DIRECTORY).join(name)
 }
 
 pub(super) fn locks(directory: &Path) -> PathBuf {

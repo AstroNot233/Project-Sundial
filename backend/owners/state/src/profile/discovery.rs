@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_storage::{Document, instance_move_is_active};
+use axlauncher_storage::{DirectoryDocument, instance_move_is_active};
 
 use super::{Profile, SCHEMA_VERSION, invalid, is_link, read};
 
@@ -145,7 +145,7 @@ fn report_duplicate_ids(instances: &[DiscoveredProfile], issues: &mut Vec<Discov
             .or_insert(&entry.directory);
         if *first != &entry.directory {
             issues.push(invalid(
-                &Document::Profile.path(&entry.directory),
+                &DirectoryDocument::Profile.path(&entry.directory),
                 format!("profile ID also used by {}", first.display()),
             ));
         }

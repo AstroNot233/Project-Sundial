@@ -1,13 +1,14 @@
 //! The installation worker receives only the paths and public preferences it
 //! needs, and answers through correlated host callbacks.
 
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use axlauncher_install::prepare::Progress;
 use axlauncher_network::{DnsResolution, MirrorSettings};
 use axlauncher_spi::LoaderKind;
-use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir, GameLayout};
+use axlauncher_storage::{DataDir, DataPath, GameAccess, GameDir, GameLayout, RunMode};
 use serde::{Deserialize, Serialize};
 
 use crate::downloads::File;
@@ -96,7 +97,9 @@ pub struct Command {
     java: JavaPaths,
     minecraft: Option<MinecraftInstall>,
     #[serde(skip)]
-    host_lock: Option<Arc<[std::fs::File]>>,
+    host_lock: Option<Arc<[fs::File]>>,
+    #[serde(skip)]
+    workspace_lock: Option<fs::File>,
 }
 
 /// The version folder and same-filesystem staging chosen by the host.
@@ -175,13 +178,23 @@ impl Command {
             java,
             minecraft: None,
             host_lock: None,
+            workspace_lock: None,
         }
     }
 
-    pub fn with_minecraft(mut self, install: MinecraftInstall, lock: Arc<[std::fs::File]>) -> Self {
+    pub fn with_minecraft(mut self, install: MinecraftInstall, lock: Arc<[fs::File]>) -> Self {
         self.minecraft = Some(install);
         self.host_lock = Some(lock);
         self
+    }
+
+    /// Shares the workspace lock with the worker reaper and relayed writers.
+    pub fn with_workspace_lock(mut self, lock: Option<&fs::File>) -> Result<Self, String> {
+        self.workspace_lock = lock
+            .map(fs::File::try_clone)
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        Ok(self)
     }
 
     pub fn into_install(
@@ -205,7 +218,25 @@ impl Command {
         ))
     }
 
-    pub(crate) fn lock(&self, data: &DataDir) -> Result<Arc<[std::fs::File]>, String> {
+    pub(crate) fn lock(&mut self, data: &DataDir) -> Result<Arc<[fs::File]>, String> {
+        let workspace = self.workspace_lock.take();
+        if workspace.is_none() && data.mode() == RunMode::Installed {
+            return Err("The host did not lock the current workspace.".into());
+        }
+        let game = self.lock_game(data)?;
+        let Some(workspace) = workspace else {
+            return Ok(game);
+        };
+        let mut locks = game
+            .iter()
+            .map(fs::File::try_clone)
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(|error| error.to_string())?;
+        locks.push(workspace);
+        Ok(locks.into())
+    }
+
+    fn lock_game(&self, data: &DataDir) -> Result<Arc<[fs::File]>, String> {
         if let Some(lock) = &self.host_lock {
             return Ok(Arc::clone(lock));
         }

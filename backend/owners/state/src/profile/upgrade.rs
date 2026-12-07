@@ -9,7 +9,7 @@ use std::{
 };
 
 use axlauncher_storage::{
-    DataDir, Document, InstanceFolderSnapshot, ManagedFile, copy_instance_folder,
+    DataDir, DirectoryDocument, InstanceFolderSnapshot, ManagedFile, copy_instance_folder,
     move_instance_folder, reserve_instance_move, write_atomic,
 };
 
@@ -41,7 +41,9 @@ impl StagedProfile {
         game: Game,
     ) -> io::Result<(Profile, InstanceUpgradeSnapshot)> {
         let source = current_directory(data, directory, expected.id())?;
-        let _lock = Document::Profile.lock(&source).map_err(io::Error::from)?;
+        let _lock = DirectoryDocument::Profile
+            .lock(&source)
+            .map_err(io::Error::from)?;
         check_source(&source, expected)?;
         let tree = copy_instance_folder(&source, self.directory(), &exclusions(&source))?;
         let marker = original_marker(&source, expected)?;
@@ -69,7 +71,9 @@ impl StagedProfile {
         backup_name: String,
     ) -> io::Result<PathBuf> {
         let source = &snapshot.directory;
-        let _lock = Document::Profile.lock(source).map_err(io::Error::from)?;
+        let _lock = DirectoryDocument::Profile
+            .lock(source)
+            .map_err(io::Error::from)?;
         let bytes = original_marker(source, &snapshot.profile)?;
         prepare_upgraded_profile(
             self.directory(),
@@ -168,7 +172,7 @@ fn prepare_upgraded_profile(
 
 fn seed_profile_marker(directory: &Path, marker: &[u8]) -> io::Result<()> {
     // The normal profile save merges fields written by a newer build.
-    write_atomic(&Document::Profile.path(directory), marker)
+    write_atomic(&DirectoryDocument::Profile.path(directory), marker)
 }
 
 fn backup_profile(original: &Profile, name: String) -> io::Result<Profile> {
@@ -191,7 +195,7 @@ fn restore_backup<T>(
             backup.display(),
         )));
     }
-    if let Err(restore) = write_atomic(&Document::Profile.path(source), bytes) {
+    if let Err(restore) = write_atomic(&DirectoryDocument::Profile.path(source), bytes) {
         return Err(io::Error::other(format!(
             "Upgrade failed ({error}). The original files are at {} but the profile marker could not be restored ({restore}).",
             source.display(),
@@ -202,7 +206,7 @@ fn restore_backup<T>(
 
 fn exclusions(root: &Path) -> [PathBuf; 3] {
     [
-        Document::Profile.path(root),
+        DirectoryDocument::Profile.path(root),
         ManagedFile::InstanceContentCache.path(root),
         ManagedFile::InstanceContentStaging.path(root),
     ]
@@ -213,7 +217,7 @@ fn original_marker(source: &Path, expected: &Profile) -> io::Result<Vec<u8>> {
     if !metadata.is_dir() || super::is_link(&metadata) {
         return Err(changed_source());
     }
-    read_marker(&Document::Profile.path(source))
+    read_marker(&DirectoryDocument::Profile.path(source))
         .map_err(io::Error::other)?
         .filter(|(_, current)| current == expected)
         .map(|(bytes, _)| bytes)

@@ -8,15 +8,19 @@ use sha2::{Digest, Sha256};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind, get_current_pid};
 use uuid::Uuid;
 
-use crate::AtomicFile;
+use crate::{AtomicFile, DataDir, RunMode};
 
 /// The account namespace for the current OS user on this installation.
 pub struct DeviceUserId(String);
 
 impl DeviceUserId {
-    pub fn current() -> io::Result<Self> {
-        let config =
-            dirs::config_local_dir().map(|path| path.join("AXLauncher").join("device-users"));
+    pub fn current(data: &DataDir) -> io::Result<Self> {
+        let config = if data.mode() == RunMode::Portable {
+            dirs::data_local_dir().map(|path| path.join("AXLauncher"))
+        } else {
+            Some(data.identity().to_owned())
+        }
+        .map(|path| path.join("device-users"));
         Self::resolve(
             process_principal().as_deref(),
             machine_id().as_deref(),

@@ -11,7 +11,7 @@ use axlauncher_core::desktop::settings::{
     SourcePreference, ThemeChoice,
 };
 use axlauncher_scheduler::Reply;
-use axlauncher_storage::DataDir;
+use axlauncher_storage::{DataDir, canonical_game_path};
 use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -31,7 +31,7 @@ fn reply(reply: SettingsReply) -> Result<Option<EventView<SettingsCommitted>>, S
 #[test]
 fn settings_replies_project_only_new_commits_from_the_active_scope() {
     let root = test_tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(root.path()).unwrap();
+    let data = installed_data(root.path());
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let (loaded, settings) =
@@ -57,7 +57,9 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
     });
     let mut window = VisualTestContext::from_window(handle, &app);
     let workspace = root.path().join("workspace");
-    let (older, newer) = settings_commits(&client, workspace.clone());
+    std::fs::create_dir(&workspace).unwrap();
+    let expected_workspace = canonical_game_path(&workspace).unwrap();
+    let (older, newer) = settings_commits(&client, workspace);
     let foreign = foreign_settings_commit(root.path(), &events);
     for commit in [
         Some(newer.clone()),
@@ -68,18 +70,30 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
     ] {
         project_settings_reply(&mut window, &view, commit);
         app.run_until_parked();
-        assert_eq!(app.read(|cx| view.read(cx).theme), ThemeChoice::Light);
-        assert!(app.read(|cx| { view.read(cx).paths.as_ref().unwrap().workspace() == workspace }));
-        assert!(app.read(|cx| {
-            view.read(cx)
-                .settings
-                .as_ref()
-                .unwrap()
-                .service_sources()
-                .fallen_proxy()
-        }));
+        app.read(|cx| {
+            let view = view.read(cx);
+            let settings = view.settings.as_ref().unwrap();
+            assert_eq!(view.theme, ThemeChoice::Light);
+            assert_eq!(
+                settings.pending_workspace().unwrap().to(),
+                expected_workspace
+            );
+            assert!(settings.service_sources().fallen_proxy());
+        });
     }
     app.quit();
+}
+
+fn installed_data(root: &std::path::Path) -> DataDir {
+    let config = root.join("config");
+    DataDir::from_resolved_roots(
+        axlauncher_storage::RunMode::Installed,
+        config.clone(),
+        config.join(".axolotl"),
+        config.join("cache"),
+        root.join("tmp"),
+    )
+    .unwrap()
 }
 
 fn foreign_settings_commit(

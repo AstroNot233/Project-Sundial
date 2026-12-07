@@ -280,7 +280,7 @@ impl RootView {
                         Button::new("reload-all")
                             .label(tr(cx, "navigation.reload"))
                             .ghost()
-                            .disabled(self.paths.is_none())
+                            .disabled(self.settings_client.is_none())
                             .on_click(cx.listener(|view, _, window, cx| view.reload(window, cx))),
                     ),
             )

@@ -3,6 +3,8 @@
 
 use super::*;
 use axlauncher_launch::{Java, JavaMode};
+use axlauncher_storage::DirectoryDocument;
+use axlauncher_storage::Document;
 
 fn lifecycle() -> crate::desktop::events::DesktopLifecycle {
     crate::desktop::events::DesktopLifecycle::start().unwrap()
@@ -10,7 +12,6 @@ fn lifecycle() -> crate::desktop::events::DesktopLifecycle {
 
 #[test]
 fn provisioned_java_requires_a_managed_receipt_and_returns_refreshed_preferences() {
-    use axlauncher_storage::Document;
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let outside = test_runtime(&root.path().join("external"), 21);
@@ -18,7 +19,7 @@ fn provisioned_java_requires_a_managed_receipt_and_returns_refreshed_preferences
     let component = data.path(DataPath::JavaVersions).join("test-runtime");
     let runtime = test_runtime(&component, 21);
     assert!(register_provisioned(&data, &runtime, 21).is_err());
-    std::fs::write(Document::RuntimeReceipt.path(&component), "{}").unwrap();
+    std::fs::write(DirectoryDocument::RuntimeReceipt.path(&component), "{}").unwrap();
     assert!(register_provisioned(&data, &runtime, 17).is_err());
     let (paths, chosen) = register_provisioned(&data, &runtime, 21)
         .unwrap()
@@ -180,7 +181,7 @@ fn invalid_paths_and_wrong_major_preferences_leave_the_catalog_untouched() {
             ..
         }
     ));
-    let saved = javas::load(data.path(DataPath::Root)).unwrap();
+    let saved = javas::load(&data).unwrap();
     assert_eq!(saved.paths().count(), 0);
     assert_eq!(saved.preferred().count(), 0);
 }
@@ -268,7 +269,7 @@ fn a_removed_runtime_stays_out_of_launch_selection_until_rediscovered() {
     };
     let path = test_runtime(&home, 42);
     std::fs::write(
-        axlauncher_storage::Document::RuntimeReceipt.path(&component),
+        axlauncher_storage::DirectoryDocument::RuntimeReceipt.path(&component),
         b"{}",
     )
     .unwrap();
@@ -371,7 +372,7 @@ fn a_successful_explicit_scan_merges_system_environment_and_completed_managed_pa
     let completed = managed_root.join("complete");
     let managed_path = test_runtime(&completed, 25);
     std::fs::write(
-        axlauncher_storage::Document::RuntimeReceipt.path(&completed),
+        axlauncher_storage::DirectoryDocument::RuntimeReceipt.path(&completed),
         b"{}",
     )
     .unwrap();
@@ -407,11 +408,7 @@ fn an_unavailable_worker_never_falls_back_to_scanning_on_startup() {
         startup(&data),
         Err(JavaCatalogError::Discovery(error)) if error.contains("unavailable")
     ));
-    assert!(
-        !axlauncher_storage::Document::JavaCatalog
-            .path(data.path(DataPath::Root))
-            .exists()
-    );
+    assert!(!data.document(Document::JavaCatalog).exists());
 }
 
 #[test]
@@ -420,7 +417,8 @@ fn a_failed_or_cancelled_scan_never_changes_the_catalog() {
     let data = DataDir::isolated(root.path()).unwrap();
     let path = add(&data, &test_runtime(&root.path().join("saved"), 21)).unwrap();
     set_profile_preference(&data, &lifecycle().events(), "profile", Some(path.path())).unwrap();
-    let document = axlauncher_storage::Document::JavaCatalog.path(data.path(DataPath::Root));
+    let document = data.document(Document::JavaCatalog);
+    std::fs::create_dir_all(document.parent().unwrap()).unwrap();
     let before = std::fs::read(&document).unwrap();
 
     for error in ["The worker exited.", "Java discovery cancelled."] {

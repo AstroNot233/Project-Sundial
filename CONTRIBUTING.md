@@ -57,10 +57,14 @@ Downloads and Instance Content are available in either build.
 The workspace enables incremental Cargo builds in
 [`.cargo/config.toml`](.cargo/config.toml).
 
-The launcher stores settings and instances in `AXLauncher` under the system
-data directory, and rebuildable files in `AXLauncher` under the system cache
-directory. Set `AXLAUNCHER_DATA_DIR` to keep data, instances, cache, and scratch
-files under one directory for development. The
+Installed mode stores configuration in `%LOCALAPPDATA%\AXLauncher\settings`,
+the default workspace in `%LOCALAPPDATA%\AXLauncher\.axolotl`, and rebuildable
+files in the platform cache. On Windows, cache files use
+`%LOCALAPPDATA%\AXLauncher\cache`. A real `.axolotl` directory beside the
+executable selects Portable mode. Its configuration and workspace share that
+directory while rebuildable files stay in the machine cache. Set
+`AXLAUNCHER_DATA_DIR` for an isolated development root that contains configuration,
+instances, cache and scratch. The
 [filesystem path policy](.agents/docs/filesystem-paths.md) documents directory
 selection and session overrides.
 

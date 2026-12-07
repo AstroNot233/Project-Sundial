@@ -15,7 +15,7 @@ pub type DataDirectory = DataDir;
 
 /// The launcher data directory selected by the environment.
 pub fn data_dir_from_environment() -> io::Result<DataDirectory> {
-    DataDir::from_environment()
+    DataDir::startup()
 }
 
 /// Starts main-process file logging under the resolved data snapshot.

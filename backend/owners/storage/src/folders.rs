@@ -6,6 +6,9 @@
 use std::path::Path;
 use std::{fs, io};
 
+pub use axlauncher_storage_layout::portable::is_real_directory;
+use axlauncher_storage_layout::portable::is_reparse_point;
+
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -42,23 +45,6 @@ fn recycle_regular_file(
     recycle(path)
 }
 
-#[cfg(windows)]
-fn is_reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_: &fs::Metadata) -> bool {
-    false
-}
-
-/// Whether a directory entry can be traversed without following a link.
-pub fn is_real_directory(metadata: &fs::Metadata) -> bool {
-    metadata.is_dir() && !is_reparse_point(metadata)
-}
-
 /// Permanently unlinks a single file.
 pub fn remove_file_permanently(path: &Path) -> io::Result<()> {
     fs::remove_file(path).map_err(classify_file_removal)
@@ -69,7 +55,7 @@ pub fn move_file(source: &Path, destination: &Path) -> io::Result<()> {
     super::instance_folders::rename_noreplace(source, destination).map_err(classify_file_removal)
 }
 
-fn classify_file_removal(error: io::Error) -> io::Error {
+pub(crate) fn classify_file_removal(error: io::Error) -> io::Error {
     if cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)) {
         return io::Error::new(io::ErrorKind::ResourceBusy, error);
     }

@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, fs, io, path::PathBuf};
 
 use axlauncher_attributes::{compat, compat_scope};
-use axlauncher_storage::{DataDir, DataPath, Document, write_atomic};
+use axlauncher_storage::{DataDir, Document, write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -23,7 +23,7 @@ impl AccountFile {
     }
 
     fn path(&self) -> PathBuf {
-        Document::Accounts.path(self.data.path(DataPath::Root))
+        self.data.document(Document::Accounts)
     }
 
     #[compat_scope]
@@ -50,8 +50,9 @@ impl AccountFile {
     }
 
     pub(super) fn lock(&self) -> Result<Transaction<'_>, AccountError> {
-        let lock = Document::Accounts
-            .lock(self.data.path(DataPath::Root))
+        let lock = self
+            .data
+            .lock_document(Document::Accounts)
             .map_err(|error| AccountError::Write(error.into()))?;
         let (mut file, migrated) = match fs::read(self.path()) {
             Ok(bytes) => FileData::decode(&bytes, &self.principal)?,

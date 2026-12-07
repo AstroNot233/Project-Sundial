@@ -1,12 +1,31 @@
-use std::time::Instant;
+use std::{fs::File, time::Instant};
 
 use axlauncher_event::EventMetadata;
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 
 use super::{
-    DataDir, DownloadOptions, InstallCancellation, InstallStages, InstallTarget, Progress,
-    StagedMinecraftPack, TaskStages, java, on_worker, worker,
+    DataDir, DownloadOptions, InstallCancellation, InstallPurpose, InstallRequest, InstallStages,
+    InstallTarget, Progress, StagedMinecraftPack, TaskOwner, TaskStages, java,
+    lock_active_workspace, on_worker, worker,
 };
+
+impl InstallRequest {
+    pub(super) fn admit(
+        &self,
+        task: Option<TaskStages>,
+        purpose: InstallPurpose,
+    ) -> Result<(Option<File>, TaskStages, Option<TaskOwner>), String> {
+        let workspace = lock_active_workspace(&self.data)?;
+        let (stages, owner) = match task {
+            Some(stages) => (stages, None),
+            None => {
+                let owner = self.begin_task(purpose)?;
+                (owner.stages(), Some(owner))
+            }
+        };
+        Ok((workspace, stages, owner))
+    }
+}
 
 impl InstallTarget {
     /// Shared installations exclude isolated runtimes and unsupported loaders.
@@ -59,6 +78,7 @@ pub(in crate::desktop) fn prepare_shared(
         stage,
         task,
     } = preparation;
+    let workspace = super::lock_active_workspace(data)?;
     let tracking = InstallStages::new(task.clone());
     let trace = TraceContext::from_parts(
         cause.trace.trace_id,
@@ -75,7 +95,8 @@ pub(in crate::desktop) fn prepare_shared(
         options.mirrors(),
         axlauncher_download_spi::DEFAULT_CONCURRENCY,
         java::install_snapshot(data),
-    );
+    )
+    .with_workspace_lock(workspace.as_ref())?;
     let command = match stage {
         Some(stage) => stage.configure(data, command),
         None => Ok(command),

@@ -2,6 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::DataDir;
+
+#[test]
+fn scoped_documents_lock_beside_their_files() {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    for (document, file_name, lock_name) in [
+        (Document::Accounts, "accounts.json", "accounts.lock"),
+        (Document::JavaCatalog, "javas.json", "javas.lock"),
+    ] {
+        let _guard = data.lock_document(document).unwrap();
+        assert_eq!(
+            data.document(document),
+            root.path().join("settings").join(file_name)
+        );
+        assert!(root.path().join("settings").join(lock_name).is_file());
+    }
+}
 
 #[test]
 fn replacement_uses_an_instance_staging_folder_and_a_backup_beside_the_mod() {

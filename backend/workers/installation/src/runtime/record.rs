@@ -16,7 +16,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use axlauncher_storage::{Document, write_atomic};
+use axlauncher_storage::{DirectoryDocument, write_atomic};
 
 use super::{RuntimeError, RuntimeFile, safe_join};
 
@@ -28,13 +28,13 @@ pub(super) type Record = BTreeMap<String, String>;
 /// An unreadable or unparsable marker is no record at all: treating it as one
 /// would mean trusting a file whose contents could not be checked.
 pub(super) fn read(directory: &Path) -> Option<Record> {
-    let bytes = fs::read(Document::RuntimeReceipt.path(directory)).ok()?;
+    let bytes = fs::read(DirectoryDocument::RuntimeReceipt.path(directory)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
 /// A runtime being repaired stays unpublished until its files verify again.
 pub(super) fn invalidate(directory: &Path) -> Result<(), RuntimeError> {
-    let path = Document::RuntimeReceipt.path(directory);
+    let path = DirectoryDocument::RuntimeReceipt.path(directory);
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
@@ -47,7 +47,7 @@ pub(super) fn publish(directory: &Path, record: &Record) -> Result<(), RuntimeEr
     let bytes = serde_json::to_vec(record).map_err(|error| RuntimeError::Malformed {
         reason: error.to_string(),
     })?;
-    let path = Document::RuntimeReceipt.path(directory);
+    let path = DirectoryDocument::RuntimeReceipt.path(directory);
     write_atomic(&path, &bytes).map_err(|source| RuntimeError::Write { path, source })
 }
 

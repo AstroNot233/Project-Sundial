@@ -162,6 +162,7 @@ impl DesktopInstanceUpgrade {
         stages: &TaskStages,
         mut progress: impl FnMut(InstanceUpgradeProgress),
     ) -> Result<PathBuf, String> {
+        let _workspace = super::lock_active_workspace(&self.data)?;
         progress(InstanceUpgradeProgress::Copying);
         let (staged, profile, snapshot) = self.stage_upgrade(plan, name)?;
         progress(InstanceUpgradeProgress::PreparingMods);
