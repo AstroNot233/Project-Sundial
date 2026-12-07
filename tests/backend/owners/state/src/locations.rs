@@ -81,3 +81,38 @@ fn portable_registration_relocations_preserve_ids_and_write_the_new_root() {
     assert_eq!(refreshed.minecraft_roots().next().unwrap().id(), id);
     assert_eq!(refreshed.minecraft_roots().next().unwrap().path(), game);
 }
+
+#[test]
+fn pending_workspace_transitions_keep_the_active_path_until_publication() {
+    let from = PathBuf::from("C:/workspace");
+    let to = PathBuf::from("C:/workspace-next");
+    let mut locations = Locations::default();
+    locations.request_workspace(from.clone(), to.clone(), WorkspaceAction::Move);
+    assert_eq!(
+        locations.pending_workspace().unwrap().stage(),
+        WorkspaceStage::Requested
+    );
+    assert_eq!(locations.workspace(), None);
+    assert!(locations.mark_workspace_published());
+    assert_eq!(locations.workspace(), Some(to.as_path()));
+    assert_eq!(
+        locations.pending_workspace().unwrap().stage(),
+        WorkspaceStage::Cleanup
+    );
+    assert!(locations.finish_workspace_cleanup());
+    assert!(locations.pending_workspace().is_none());
+}
+
+#[test]
+fn pending_switches_activate_without_a_cleanup_stage_and_can_be_cancelled() {
+    let from = PathBuf::from("C:/workspace");
+    let to = PathBuf::from("C:/existing-workspace");
+    let mut locations = Locations::default();
+    locations.request_workspace(from, to.clone(), WorkspaceAction::Switch);
+    assert!(locations.apply_workspace_switch());
+    assert_eq!(locations.workspace(), Some(to.as_path()));
+    assert!(locations.pending_workspace().is_none());
+    locations.request_workspace(to.clone(), PathBuf::from("C:/other"), WorkspaceAction::Move);
+    locations.cancel_workspace_change();
+    assert!(locations.pending_workspace().is_none());
+}

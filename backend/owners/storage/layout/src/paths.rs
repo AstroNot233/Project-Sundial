@@ -221,7 +221,7 @@ impl DataDir {
         Ok(())
     }
 
-    fn default_workspace(&self) -> PathBuf {
+    pub fn default_workspace(&self) -> PathBuf {
         if self.mode() == RunMode::Portable {
             self.identity().to_owned()
         } else {

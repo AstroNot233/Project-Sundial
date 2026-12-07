@@ -1,14 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_storage::DataPath;
+
 use super::*;
+use crate::desktop::settings::WorkspaceAction;
 
 #[test]
 fn root_commands_validate_against_the_latest_committed_workspace() {
     let fixture = fixture();
     let workspace = fixture._root.path().join("new workspace");
     let candidate = workspace.join("minecraft");
-    std::fs::create_dir_all(&candidate).unwrap();
+    std::fs::create_dir_all(workspace.join("profiles")).unwrap();
     let set_workspace = fixture
         .service
         .submit(SettingsRequest::Workspace(Some(workspace.clone())));
@@ -16,7 +19,15 @@ fn root_commands_validate_against_the_latest_committed_workspace() {
         .service
         .submit(SettingsRequest::AddMinecraftRoot(candidate.clone()));
     let commit = reply(set_workspace).unwrap().unwrap();
-    assert_eq!(commit.payload().paths().workspace(), workspace);
+    assert_eq!(
+        commit.payload().paths().workspace(),
+        fixture.data.path(DataPath::Workspace)
+    );
+    let pending = commit.payload().snapshot().pending_workspace().unwrap();
+    assert_eq!(pending.from(), fixture.data.path(DataPath::Workspace));
+    assert_eq!(pending.to(), workspace);
+    assert_eq!(pending.action(), WorkspaceAction::Switch);
+    std::fs::create_dir(&candidate).unwrap();
     assert!(reply(add_conflicting_root).is_err());
     let terminal = fixture.settled.recv_timeout(DEADLINE).unwrap();
     assert_eq!(
@@ -34,7 +45,12 @@ fn root_commands_validate_against_the_latest_committed_workspace() {
         0
     );
 
-    reply(fixture.service.submit(SettingsRequest::Workspace(None))).unwrap();
+    reply(
+        fixture
+            .service
+            .submit(SettingsRequest::CancelWorkspaceChange),
+    )
+    .unwrap();
     let added = reply(
         fixture
             .service
@@ -52,4 +68,56 @@ fn root_commands_validate_against_the_latest_committed_workspace() {
     .unwrap();
     assert_eq!(removed.payload().snapshot().minecraft_roots().len(), 0);
     assert!(candidate.is_dir());
+}
+
+#[test]
+fn a_workspace_with_profiles_is_recorded_as_a_switch_and_can_be_overwritten() {
+    let fixture = fixture();
+    let first = fixture._root.path().join("first workspace");
+    let second = fixture._root.path().join("second workspace");
+    std::fs::create_dir_all(first.join("profiles")).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let switched = reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Workspace(Some(first.clone()))),
+    )
+    .unwrap()
+    .unwrap();
+    let pending = switched.payload().snapshot().pending_workspace().unwrap();
+    assert_eq!(pending.action(), WorkspaceAction::Switch);
+    assert_eq!(pending.to(), first);
+    assert_eq!(switched.payload().snapshot().workspace(), None);
+
+    let overwritten = reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Workspace(Some(second.clone()))),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        overwritten
+            .payload()
+            .snapshot()
+            .pending_workspace()
+            .unwrap()
+            .to(),
+        second
+    );
+}
+
+#[test]
+fn a_nonempty_folder_without_workspace_markers_is_rejected() {
+    let fixture = fixture();
+    let target = fixture._root.path().join("unrelated");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("notes.txt"), b"keep").unwrap();
+    let error = reply(
+        fixture
+            .service
+            .submit(SettingsRequest::Workspace(Some(target))),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("workspace"));
 }

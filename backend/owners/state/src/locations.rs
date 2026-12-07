@@ -16,6 +16,10 @@ use crate::MinecraftRoot;
 
 const SCHEMA_VERSION: u32 = 1;
 
+#[path = "locations/workspace.rs"]
+mod workspace;
+pub use workspace::{PendingWorkspace, WorkspaceAction, WorkspaceStage};
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Locations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -24,6 +28,8 @@ pub struct Locations {
     minecraft_roots: Vec<MinecraftRoot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<PendingWorkspace>,
 }
 
 impl Locations {
@@ -88,6 +94,8 @@ pub enum LocationsError {
     FixedWorkspace { path: PathBuf },
     #[error("{path} contains a relative path")]
     RelativePath { path: PathBuf },
+    #[error("{path} contains an invalid pending workspace change")]
+    InvalidPending { path: PathBuf },
     #[error(transparent)]
     InvalidLocation(#[from] io::Error),
     #[error(transparent)]
@@ -158,15 +166,10 @@ pub fn update_locations<T>(
     let _lock = data
         .lock_document(Document::Locations)
         .map_err(|error| write_error(error.into()))?;
-    let previous = read(data.mode(), &path)?;
+    let previous = read(data, &path)?;
     let mut locations = previous.clone().unwrap_or_default();
     let output = edit(&mut locations)?;
-    validate(
-        data.mode(),
-        &path,
-        locations.workspace.is_some(),
-        &locations,
-    )?;
+    validate(data, &path, locations.workspace.is_some(), &locations)?;
     let changed = previous.as_ref() != Some(&locations);
     if changed {
         let document = LocationsDocument {
@@ -184,7 +187,7 @@ pub fn update_locations<T>(
     })
 }
 
-fn read(mode: RunMode, path: &Path) -> Result<Option<Locations>, LocationsError> {
+fn read(data: &DataDir, path: &Path) -> Result<Option<Locations>, LocationsError> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -210,23 +213,30 @@ fn read(mode: RunMode, path: &Path) -> Result<Option<Locations>, LocationsError>
     }
     let has_workspace = raw.get("workspace").is_some();
     let document: LocationsDocument = serde_json::from_value(raw).map_err(parse_error)?;
-    validate(mode, path, has_workspace, &document.locations)?;
+    validate(data, path, has_workspace, &document.locations)?;
     Ok(Some(document.locations))
 }
 
 fn validate(
-    mode: RunMode,
+    data: &DataDir,
     path: &Path,
     has_workspace: bool,
     locations: &Locations,
 ) -> Result<(), LocationsError> {
-    if has_workspace && mode != RunMode::Installed {
+    if (has_workspace || locations.pending.is_some()) && data.mode() != RunMode::Installed {
         return Err(LocationsError::FixedWorkspace {
             path: path.to_owned(),
         });
     }
     if !locations.absolute_paths() {
         return Err(LocationsError::RelativePath {
+            path: path.to_owned(),
+        });
+    }
+    if let Some(pending) = locations.pending_workspace()
+        && !pending.is_valid(locations.workspace(), &data.default_workspace())
+    {
+        return Err(LocationsError::InvalidPending {
             path: path.to_owned(),
         });
     }

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_minecraft_instances::{validate_root, validate_workspace};
-use axlauncher_state::locations::{Locations, LocationsError};
+use axlauncher_state::locations::{Locations, LocationsError, WorkspaceAction};
 use axlauncher_storage::{DataDir, DataPath, Directory, Document, RunMode};
 use uuid::Uuid;
 
@@ -15,45 +15,108 @@ pub(super) enum RootChange {
     Workspace(Option<PathBuf>),
     Add(PathBuf),
     Remove(Uuid),
+    CancelWorkspace,
 }
 
 impl RootChange {
     /// Validates root changes against the locations protected by the writer lock.
     pub(super) fn apply(
         self,
-        mut paths: DataDir,
+        paths: DataDir,
         locations: &mut Locations,
-    ) -> Result<DataDir, LocationsError> {
-        let selected = match &self {
-            Self::Workspace(selected) => {
-                if paths.mode() != RunMode::Installed {
-                    return Err(LocationsError::FixedWorkspace {
-                        path: paths.document(Document::Locations),
-                    });
-                }
-                selected.clone()
-            }
-            _ => locations.workspace().map(Path::to_owned),
-        };
-        paths.set_directory(Directory::Workspace, selected.as_deref())?;
-        let workspace = paths.path(DataPath::Workspace);
+    ) -> Result<(), LocationsError> {
         match self {
-            Self::Workspace(_) => {
-                validate_workspace(
-                    &paths,
-                    selected.is_some(),
-                    locations.minecraft_roots().map(MinecraftRoot::path),
-                )?;
-                locations.set_workspace(selected.as_ref().map(|_| workspace.to_owned()));
-            }
+            Self::Workspace(selected) => request_workspace(&paths, locations, selected)?,
             Self::Add(candidate) => {
-                let registered = locations.minecraft_roots().map(MinecraftRoot::path);
-                let path = validate_root(&candidate, &paths, registered)?;
+                let path = add_root(paths, locations, &candidate)?;
                 locations.add_minecraft_root(MinecraftRoot::new(path));
             }
             Self::Remove(id) => locations.remove_minecraft_root(id),
+            Self::CancelWorkspace => locations.cancel_workspace_change(),
         }
-        paths.prepare_workspace(selected.as_ref().map(|_| workspace.to_owned()).as_deref())?;
-        Ok(paths)
+        Ok(())
     }
+}
+
+fn request_workspace(
+    paths: &DataDir,
+    locations: &mut Locations,
+    selected: Option<PathBuf>,
+) -> Result<(), LocationsError> {
+    if paths.mode() != RunMode::Installed {
+        return Err(LocationsError::FixedWorkspace {
+            path: paths.document(Document::Locations),
+        });
+    }
+    let from = paths.path(DataPath::Workspace).to_owned();
+    let to = workspace_target(paths, selected.as_deref())?;
+    if from == to {
+        locations.cancel_workspace_change();
+        return Ok(());
+    }
+    if from.starts_with(&to) || to.starts_with(&from) {
+        return Err(invalid_location("Workspace paths must be separate."));
+    }
+    validate_target(paths, locations, &to)?;
+    let action = axlauncher_storage::workspace_destination(&to)?;
+    let action = match action {
+        axlauncher_storage::WorkspaceDestination::Move => {
+            axlauncher_storage::check_workspace_destination_writable(&to)?;
+            WorkspaceAction::Move
+        }
+        axlauncher_storage::WorkspaceDestination::Switch => WorkspaceAction::Switch,
+    };
+    locations.request_workspace(from, to, action);
+    Ok(())
+}
+
+fn workspace_target(paths: &DataDir, selected: Option<&Path>) -> Result<PathBuf, LocationsError> {
+    let mut candidate = paths.clone();
+    candidate.set_directory(Directory::Workspace, selected)?;
+    let target = candidate.path(DataPath::Workspace).to_owned();
+    Ok(if target.exists() {
+        axlauncher_storage::canonical_game_path(&target)?
+    } else {
+        target
+    })
+}
+
+fn validate_target(
+    paths: &DataDir,
+    locations: &Locations,
+    target: &Path,
+) -> Result<(), LocationsError> {
+    let mut candidate = paths.clone();
+    candidate.set_directory(Directory::Workspace, Some(target))?;
+    validate_workspace(
+        &candidate,
+        target != paths.default_workspace(),
+        locations.minecraft_roots().map(MinecraftRoot::path),
+    )?;
+    Ok(())
+}
+
+fn add_root(
+    paths: DataDir,
+    locations: &Locations,
+    candidate: &Path,
+) -> Result<PathBuf, LocationsError> {
+    let registered = locations
+        .minecraft_roots()
+        .map(MinecraftRoot::path)
+        .collect::<Vec<_>>();
+    let path = validate_root(candidate, &paths, registered.iter().copied())?;
+    if let Some(pending) = locations.pending_workspace() {
+        let mut destination = paths;
+        destination.set_directory(Directory::Workspace, Some(pending.to()))?;
+        validate_root(&path, &destination, registered.iter().copied())?;
+    }
+    Ok(path)
+}
+
+fn invalid_location(message: &str) -> LocationsError {
+    LocationsError::InvalidLocation(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        message,
+    ))
 }

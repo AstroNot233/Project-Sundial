@@ -22,6 +22,52 @@ pub enum RelocationOutcome {
     Copied,
 }
 
+/// A selected workspace target can receive a move or be used as it stands.
+pub enum WorkspaceDestination {
+    Move,
+    Switch,
+}
+
+pub fn workspace_destination(path: &Path) -> io::Result<WorkspaceDestination> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if crate::is_real_directory(&metadata) => classify_directory(path),
+        Ok(_) => Err(io::ErrorKind::NotADirectory.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(WorkspaceDestination::Move),
+        Err(error) => Err(error),
+    }
+}
+
+fn classify_directory(path: &Path) -> io::Result<WorkspaceDestination> {
+    if ["profiles", "meta"]
+        .iter()
+        .any(|directory| path.join(directory).is_dir())
+    {
+        return Ok(WorkspaceDestination::Switch);
+    }
+    if fs::read_dir(path)?.next().transpose()?.is_none() {
+        return Ok(WorkspaceDestination::Move);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "Choose an empty directory or an existing Axolotl workspace.",
+    ))
+}
+
+/// Refuses a destination whose parent cannot host the temporary move stage.
+pub fn check_workspace_destination_writable(path: &Path) -> io::Result<()> {
+    for ancestor in path.ancestors() {
+        match fs::metadata(ancestor) {
+            Ok(metadata) if metadata.is_dir() => {
+                return tempfile::NamedTempFile::new_in(ancestor)?.close();
+            }
+            Ok(_) => return Err(io::ErrorKind::NotADirectory.into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
 /// Moves a workspace and reports scanning, copying, verification and publication.
 pub fn relocate_tree(
     from: &Path,

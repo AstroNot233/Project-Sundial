@@ -165,7 +165,7 @@ fn commit_settings(
                     written.locations,
                 ),
                 view,
-                paths: written.output,
+                paths,
             }))
         }
         SettingsMutation::Changes(changes) => commit_preferences(paths, view, |data| {

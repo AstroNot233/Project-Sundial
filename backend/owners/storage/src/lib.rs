@@ -28,7 +28,9 @@ pub use instance_folders::{
     is_reserved_instance_directory, move_instance_folder, reserve_instance_move,
 };
 pub use relocation::{
-    RelocationOutcome, RelocationPhase, RelocationProgress, relocate_tree, remove_relocated_tree,
+    RelocationOutcome, RelocationPhase, RelocationProgress, WorkspaceDestination,
+    check_workspace_destination_writable, relocate_tree, remove_relocated_tree,
+    workspace_destination,
 };
 
 /// Opens an existing file for sequential verification.

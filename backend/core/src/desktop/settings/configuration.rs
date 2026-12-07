@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_domain::memory::MemoryAllocation;
-use axlauncher_state::locations::{Locations, load_locations};
+use axlauncher_state::locations::{Locations, PendingWorkspace, load_locations};
 use axlauncher_state::{
     self as state, DownloadSource, LauncherLanguage, MinecraftRoot, SettingsData, SettingsError,
     SettingsOrigin, SourcePreference, ThemeChoice,
@@ -147,6 +147,10 @@ impl SettingsSnapshot {
 
     pub fn workspace(&self) -> Option<&Path> {
         self.locations.workspace()
+    }
+
+    pub fn pending_workspace(&self) -> Option<&PendingWorkspace> {
+        self.locations.pending_workspace()
     }
 
     pub fn instance_roots(

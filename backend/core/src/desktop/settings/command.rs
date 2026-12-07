@@ -141,6 +141,7 @@ pub enum SettingsChangeView {
 #[derive(Debug, Clone)]
 pub enum SettingsRequest {
     Workspace(Option<PathBuf>),
+    CancelWorkspaceChange,
     AddMinecraftRoot(PathBuf),
     RemoveMinecraftRoot(Uuid),
     Theme(ThemeChoice),
@@ -273,6 +274,10 @@ fn prepare(request: &SettingsRequest) -> Result<PreparedSettings, SettingsComman
         SettingsRequest::Workspace(path) => Ok(root(
             SettingsChangeView::Workspace,
             RootChange::Workspace(path.clone()),
+        )),
+        SettingsRequest::CancelWorkspaceChange => Ok(root(
+            SettingsChangeView::Workspace,
+            RootChange::CancelWorkspace,
         )),
         SettingsRequest::AddMinecraftRoot(path) => Ok(root(
             SettingsChangeView::MinecraftRoots,
