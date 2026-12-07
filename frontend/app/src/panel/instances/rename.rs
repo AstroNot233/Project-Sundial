@@ -82,7 +82,7 @@ impl RootView {
     ) -> Result<Task<Result<(), String>>, String> {
         let directory = target.directory();
         let same_paths = self.paths.as_ref().is_some_and(|current| {
-            current.root() == paths.root() && current.profiles() == paths.profiles()
+            current.identity() == paths.identity() && current.profiles() == paths.profiles()
         });
         if !same_paths
             || self

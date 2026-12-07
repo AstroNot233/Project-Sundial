@@ -10,7 +10,7 @@ use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
     ScopedRegistration,
 };
-use axlauncher_storage::{DataPath, Document};
+use axlauncher_storage::Document;
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
@@ -259,18 +259,13 @@ fn unavailable_heap_worker_settles_without_a_fallback_write() {
         Err(SettingsCommandError::HeapEdit(EditError::Worker(_)))
     ));
     assert_unversioned_terminal(&fixture, SettingsOutcome::Failed);
-    assert!(
-        !Document::Settings
-            .path(fixture.data.path(DataPath::Root))
-            .exists()
-    );
+    assert!(!fixture.data.document(Document::Settings).exists());
 }
 
 #[test]
 fn cancelling_a_queued_heap_edit_settles_once_without_a_write() {
     let fixture = fixture();
-    let root = fixture.data.path(DataPath::Root);
-    let lock = Document::Settings.lock(root).unwrap();
+    let lock = fixture.data.lock_document(Document::Settings).unwrap();
     let before = fixture
         .service
         .submit(SettingsRequest::Theme(ThemeChoice::Light));
@@ -366,9 +361,7 @@ fn a_closed_bus_rejects_before_the_write() {
 #[test]
 fn submitting_a_settings_write_does_not_wait_for_the_document_lock() {
     let fixture = fixture();
-    let lock = Document::Settings
-        .lock(fixture.data.path(DataPath::Root))
-        .unwrap();
+    let lock = fixture.data.lock_document(Document::Settings).unwrap();
     let started = Instant::now();
     let pending = fixture
         .service
@@ -384,9 +377,7 @@ fn submitting_a_settings_write_does_not_wait_for_the_document_lock() {
 #[test]
 fn shutdown_drains_queued_settings_while_the_terminal_bus_is_open() {
     let mut fixture = fixture();
-    let lock = Document::Settings
-        .lock(fixture.data.path(DataPath::Root))
-        .unwrap();
+    let lock = fixture.data.lock_document(Document::Settings).unwrap();
     let first = fixture
         .service
         .submit(SettingsRequest::Theme(ThemeChoice::Light));
@@ -418,10 +409,10 @@ mod roots;
 fn the_data_directory_summary_matches_the_bound_directory() {
     let fixture = fixture();
     let summary = SettingsClient::data_directory_summary(&fixture.data.clone().into());
-    assert_eq!(summary.root(), fixture.data.path(DataPath::Root));
+    assert_eq!(summary.root(), fixture.data.identity());
     assert_eq!(
         summary.settings_file(),
-        Document::Settings.path(fixture.data.path(DataPath::Root))
+        fixture.data.document(Document::Settings)
     );
 }
 
@@ -429,11 +420,7 @@ fn the_data_directory_summary_matches_the_bound_directory() {
 fn a_quarantined_document_is_reported_as_a_view_origin() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
-    std::fs::write(
-        Document::Settings.path(data.path(DataPath::Root)),
-        b"{ not settings",
-    )
-    .unwrap();
+    std::fs::write(data.document(Document::Settings), b"{ not settings").unwrap();
 
     let loaded = SettingsClient::load(&data).unwrap();
     assert!(matches!(

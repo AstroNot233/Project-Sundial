@@ -64,7 +64,7 @@ fn embedded_install_relays_files_and_drains_only_its_own_writes() {
     let mut fixture = Fixture::new();
     let cache = fixture
         .data
-        .path(DataPath::Root)
+        .path(DataPath::Config)
         .with_file_name("alternate cache");
     fixture
         .data

@@ -30,7 +30,7 @@ impl Workers {
         let root = |path| Path::to_owned(data.path(path));
         let worker = slots
             .entry((
-                root(DataPath::Root),
+                data.identity().to_owned(),
                 root(DataPath::Workspace),
                 root(DataPath::Cache),
             ))

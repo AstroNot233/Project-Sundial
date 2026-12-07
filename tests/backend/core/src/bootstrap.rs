@@ -12,6 +12,7 @@ use axlauncher_event::{
 use crate::desktop::events::LifecycleEvent;
 
 use super::*;
+use axlauncher_storage::DataPath;
 
 struct Stages(mpsc::Sender<LifecycleEvent>);
 
@@ -57,7 +58,7 @@ fn startup_applies_the_saved_workspace_and_reports_an_invalid_path() {
     let paths = DataDir::isolated(temporary.path()).unwrap();
     let workspace = temporary.path().join("workspace");
     let persist = |workspace| {
-        update_settings(temporary.path(), |data| {
+        update_settings(&DataDir::isolated(temporary.path()).unwrap(), |data| {
             data.apply_change(SettingsChange::Workspace(workspace));
         })
         .unwrap();
@@ -103,7 +104,7 @@ fn data_root_query_reads_the_selected_scope_and_rejects_files() {
     let scope = snapshot.scope();
     assert_eq!(snapshot.state_version(), None);
     let (state, settings, instances) = snapshot.into_parts();
-    assert_eq!(state.paths.unwrap().root(), selected);
+    assert_eq!(state.paths.unwrap().identity(), selected);
     assert_eq!(instances.len(), 1);
     let commit = futures::executor::block_on(settings.submit(SettingsRequest::Environment {
         theme: Some(ThemeChoice::Light),
@@ -131,7 +132,9 @@ fn data_root_query_reads_the_selected_scope_and_rejects_files() {
 #[test]
 fn data_root_query_does_not_accept_a_failed_settings_read() {
     let temporary = tempfile::tempdir().unwrap();
-    let settings = axlauncher_storage::Document::Settings.path(temporary.path());
+    let settings = DataDir::isolated(temporary.path())
+        .unwrap()
+        .document(axlauncher_storage::Document::Settings);
     std::fs::create_dir(&settings).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let result = futures::executor::block_on(load_data_root(

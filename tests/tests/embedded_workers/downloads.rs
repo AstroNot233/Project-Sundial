@@ -9,7 +9,7 @@ use axlauncher_worker::downloads::Reply;
 fn the_download_worker_reports_a_confirmed_404_before_its_terminal_reply() {
     let fixture = Fixture::new();
     let worker = fixture.downloads();
-    let root = fixture.data.path(DataPath::Root);
+    let root = fixture.data.identity();
     let destination = root.join("missing.bin");
     let (url, _server) = serve_file(
         false,

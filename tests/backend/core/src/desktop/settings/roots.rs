@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn root_commands_validate_against_the_latest_committed_workspace() {
     let fixture = fixture();
-    let workspace = fixture.data.path(DataPath::Root).join("new workspace");
+    let workspace = fixture.data.identity().join("new workspace");
     let candidate = workspace.join("minecraft");
     std::fs::create_dir_all(&candidate).unwrap();
     let set_workspace = fixture

@@ -10,6 +10,7 @@ use axlauncher_core::desktop::{
 use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
 use axlauncher_launch::plan::Session;
 use axlauncher_state::{self as state, profile};
+use axlauncher_storage::DirectoryDocument;
 use axlauncher_storage::VersionPath;
 use axlauncher_worker::instance_settings::{
     Edit, GlobalHeap, InstanceHeap, InvalidEdit, Reply, ValidatedEdit,
@@ -98,9 +99,8 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
     events: &DesktopEvents,
     client: &SettingsClient,
 ) {
-    let marker = Document::Profile.path(instance.directory());
+    let marker = DirectoryDocument::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
-    let root = fixture.data.path(DataPath::Root);
     assert!(!fixture.has_extracted_libraries());
     for (baseline, choice, expected) in [
         (
@@ -120,7 +120,7 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
         assert_eq!(fs::read(&marker).unwrap(), original);
     }
     assert_eq!(
-        state::load_settings(root).unwrap().data.memory(),
+        state::load_settings(&fixture.data).unwrap().data.memory(),
         allocation(2048)
     );
     instance_settings::set_instance_heap(
@@ -151,7 +151,7 @@ fn reset_and_rename(fixture: &Fixture, directory: &Path, events: &DesktopEvents)
     assert!(instance_memory(&fixture.data).is_none());
     assert!(
         serde_json::from_slice::<serde_json::Value>(
-            &fs::read(Document::Profile.path(directory)).unwrap()
+            &fs::read(DirectoryDocument::Profile.path(directory)).unwrap()
         )
         .unwrap()
         .get("memory")
@@ -191,7 +191,7 @@ fn settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
     )
     .unwrap();
     let instance = target(&other);
-    let marker = Document::Profile.path(instance.directory());
+    let marker = DirectoryDocument::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
     let blocker = cache.join("workers");
     fs::create_dir_all(&cache).unwrap();
@@ -339,11 +339,7 @@ fn mismatched_settings_image_is_refused_without_a_write() {
         .err()
         .unwrap();
     assert!(error.contains("worker library does not match the embedded image"));
-    assert!(
-        !Document::Settings
-            .path(fixture.data.path(DataPath::Root))
-            .exists()
-    );
+    assert!(!fixture.data.document(Document::Settings).exists());
     fixture.wait_for_cleanup();
 }
 

@@ -20,7 +20,7 @@ pub(crate) struct DataRoots {
 impl DataRoots {
     pub(crate) fn capture(data: &DataDir) -> Self {
         Self {
-            data: data.path(DataPath::Root).to_path_buf(),
+            data: data.identity().to_path_buf(),
             cache: data.path(DataPath::Cache).to_path_buf(),
             workspace: data.path(DataPath::Workspace).to_path_buf(),
             temp: data.path(DataPath::Temp).to_path_buf(),
@@ -32,7 +32,7 @@ impl DataRoots {
     }
 
     pub(crate) fn matches(&self, data: &DataDir) -> bool {
-        self.data == data.path(DataPath::Root)
+        self.data == data.identity()
             && self.cache == data.path(DataPath::Cache)
             && self.workspace == data.path(DataPath::Workspace)
             && self.temp == data.path(DataPath::Temp)

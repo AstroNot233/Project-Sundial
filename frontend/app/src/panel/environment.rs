@@ -239,7 +239,7 @@ impl RootView {
         match &self.paths {
             Some(paths) => self
                 .activity
-                .info(format!("Data root: {}", paths.root().display())),
+                .info(format!("Data root: {}", paths.identity().display())),
             None => self.activity.error("Data root unknown"),
         }
     }

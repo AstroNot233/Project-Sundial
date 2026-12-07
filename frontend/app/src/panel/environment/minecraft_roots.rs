@@ -133,7 +133,7 @@ impl RootView {
     fn current_data_root(&self, expected: &Path) -> bool {
         self.paths
             .as_ref()
-            .is_some_and(|active| active.root() == expected)
+            .is_some_and(|active| active.identity() == expected)
     }
 
     fn apply_root_choice(
@@ -143,7 +143,7 @@ impl RootView {
         outcome: Result<Option<PathBuf>, String>,
     ) {
         if let Err(error) = view.update_in(cx, |view, window, cx| {
-            view.finish_root_choice(paths.root(), outcome, window, cx)
+            view.finish_root_choice(paths.identity(), outcome, window, cx)
         }) {
             tracing::debug!(%error, "Could not apply the Minecraft root picker result");
         }

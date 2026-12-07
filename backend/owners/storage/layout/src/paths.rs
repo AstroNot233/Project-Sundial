@@ -4,6 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::documents::{Document, ManagedFile, Scope};
+use crate::file_lock::LockError;
 use crate::game_dir::GameDir;
 use crate::minecraft::{AXOLOTL_DIRECTORY, NATIVE_ARCHIVE_CACHE};
 
@@ -62,7 +64,7 @@ pub enum Directory {
 /// A fixed location resolved against the active data-directory snapshot.
 #[derive(Clone, Copy)]
 pub enum DataPath {
-    Root,
+    Config,
     ContentIndex,
     ContentIcons,
     Cache,
@@ -265,7 +267,7 @@ impl DataDir {
     pub fn path(&self, location: DataPath) -> &Path {
         let paths = &self.config.paths;
         match location {
-            DataPath::Root => &paths.data,
+            DataPath::Config => &paths.data,
             DataPath::ContentIndex => &paths.content_index,
             DataPath::ContentIcons => &paths.content_icons,
             DataPath::Cache => &paths.caches,
@@ -276,6 +278,32 @@ impl DataDir {
             DataPath::JavaVersions => &paths.java_versions,
             DataPath::DownloadProbe => &paths.download_debug_file,
             DataPath::AuthAgent => &paths.auth_agent,
+        }
+    }
+
+    /// Stable configuration root used to identify a launcher session.
+    pub fn identity(&self) -> &Path {
+        self.path(DataPath::Config)
+    }
+
+    /// Resolves a launcher-owned document in its scope.
+    pub fn document(&self, document: Document) -> PathBuf {
+        document.path(self.document_directory(document.scope()))
+    }
+
+    /// Serializes document writers in the same directory as the document.
+    pub fn lock_document(&self, document: Document) -> Result<fs::File, LockError> {
+        document.lock(self.document_directory(document.scope()))
+    }
+
+    pub fn settings_quarantine(&self, index: usize) -> PathBuf {
+        ManagedFile::SettingsQuarantine(index).path(self.document_directory(Scope::Config))
+    }
+
+    fn document_directory(&self, scope: Scope) -> &Path {
+        match scope {
+            Scope::Config => self.path(DataPath::Config),
+            Scope::Machine => self.path(DataPath::Cache),
         }
     }
 

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axlauncher_event::{Delivery, EventEnvelope, EventMetadata, Reservation, ReserveError};
 use axlauncher_scheduler_backend::{DispatchObservation, Finalizer, SchedulerError};
 use axlauncher_state::{self as state, SettingsOrigin};
-use axlauncher_storage::{DataDir, DataPath, Directory};
+use axlauncher_storage::{DataDir, Directory};
 
 use super::super::events::{
     DesktopEvents, EventView, RootEvents, fatal_delivery, publish_reserved,
@@ -152,7 +152,7 @@ fn commit_settings(
 ) -> Result<Option<SettingsCommit>, SettingsCommandError> {
     let PreparedSettings { view, mutation } = prepared;
     let mut resolved = None;
-    let result = state::try_update_settings(paths.path(DataPath::Root), |data| {
+    let result = state::try_update_settings(&paths, |data| {
         resolved = apply_mutation(&paths, data, mutation)?;
         Ok(())
     })?;

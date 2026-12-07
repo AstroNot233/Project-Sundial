@@ -159,11 +159,7 @@ async fn committed_mutation_is_relayed_even_if_reading_the_snapshot_fails() {
         .unwrap();
     let committed = committed.unwrap();
     assert!(notice.is_none());
-    std::fs::write(
-        Document::Accounts.path(data.path(DataPath::Root)),
-        b"broken",
-    )
-    .unwrap();
+    std::fs::write(data.document(Document::Accounts), b"broken").unwrap();
     let mut replies = Vec::new();
     let result = accounts
         .snapshot(

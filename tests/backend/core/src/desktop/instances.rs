@@ -122,7 +122,7 @@ async fn profile_publication_and_session_selection_are_isolated_by_root() {
     );
     let (first, original) = create_profiles(&instances);
     let profile = profile::read(&first).unwrap().unwrap();
-    let marker = axlauncher_storage::Document::Profile.path(&first);
+    let marker = axlauncher_storage::DirectoryDocument::Profile.path(&first);
     let bytes = std::fs::read(&marker).unwrap();
     apply_selections(
         &data,

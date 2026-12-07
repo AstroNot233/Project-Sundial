@@ -11,7 +11,7 @@ use axlauncher_scheduler_backend::{
 };
 use futures::future::BoxFuture;
 
-use super::{DataDir, DataPath, DesktopEvents, Instance, JavaCatalog, JavaCatalogError};
+use super::{DataDir, DesktopEvents, Instance, JavaCatalog, JavaCatalogError};
 use crate::desktop::data::DataRoot;
 use crate::desktop::events::{fatal_delivery, publish_reserved};
 
@@ -79,10 +79,7 @@ pub fn submit(
     operation: JavaOperation,
 ) -> Reply<JavaCatalog, JavaOperationError> {
     let data = data.into().0;
-    let scope = events
-        .root_events(data.path(DataPath::Root))
-        .scope()
-        .event_scope();
+    let scope = events.root_events(data.identity()).scope().event_scope();
     let envelope = EventEnvelope::new(scope, EventOrigin::User, operation);
     if matches!(envelope.payload(), JavaOperation::Refresh) {
         return events.query(envelope, JAVA_HANDLER, move |_| async move {

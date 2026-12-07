@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::test_support::TempRoot;
+use axlauncher_storage::DirectoryDocument;
 
 const ID: &str = "b09d9f2d-6351-4602-8f53-74a4dc645837";
 const MINIMAL: &[u8] = br#"{
@@ -70,13 +71,13 @@ fn a_memory_override_roundtrips_and_following_global_removes_it() {
     let saved = read(&directory).unwrap().unwrap();
     assert_eq!(saved.memory(), Some(heap));
     assert_eq!(saved.install.status, InstallStatus::Ready);
-    let raw = fs::read(Document::Profile.path(&directory)).unwrap();
+    let raw = fs::read(DirectoryDocument::Profile.path(&directory)).unwrap();
     let document: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     assert_eq!(document["memory"], serde_json::json!({"maximum_mib": 6144}));
     assert!(set_memory_if_current(&directory, "other-id", Some(heap), None, || true).is_err());
     assert_eq!(read(&directory).unwrap().unwrap().memory(), Some(heap));
     set_memory_if_current(&directory, profile.id(), Some(heap), None, || true).unwrap();
-    let raw = fs::read(Document::Profile.path(&directory)).unwrap();
+    let raw = fs::read(DirectoryDocument::Profile.path(&directory)).unwrap();
     let document: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     assert!(document.get("memory").is_none());
     assert_eq!(read(&directory).unwrap().unwrap().memory(), None);
@@ -97,7 +98,7 @@ fn an_invalid_heap_override_does_not_hide_the_instance() {
     assert_eq!(instance.profile.id(), ID);
     assert_eq!(instance.profile.memory(), None);
     assert_eq!(
-        fs::read(Document::Profile.path(&instance.directory)).unwrap(),
+        fs::read(DirectoryDocument::Profile.path(&instance.directory)).unwrap(),
         bytes
     );
 }
@@ -231,7 +232,7 @@ fn saving_a_profile_drops_obsolete_content_and_keeps_pack_origin() {
 
     save(temp.path(), &profile).unwrap();
 
-    let raw = fs::read(Document::Profile.path(temp.path())).unwrap();
+    let raw = fs::read(DirectoryDocument::Profile.path(temp.path())).unwrap();
     let written: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     assert!(written.get("content").is_none());
     assert_eq!(written["source"], body["source"]);
@@ -300,7 +301,7 @@ fn a_new_profile_round_trips_through_save_and_read() {
 
     assert_eq!(loaded, profile);
     assert!(loaded.id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
-    let raw = fs::read(Document::Profile.path(&directory)).unwrap();
+    let raw = fs::read(DirectoryDocument::Profile.path(&directory)).unwrap();
     let written: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     assert!(written.get("content").is_none());
 }

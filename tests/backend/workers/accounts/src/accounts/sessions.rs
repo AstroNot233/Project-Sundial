@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use axlauncher_network_spi::auth::{Body, Request, Response, TransportError};
 use axlauncher_spi::credentials::CredentialError;
-use axlauncher_storage::{DataPath, Document};
+use axlauncher_storage::Document;
 use axlauncher_worker::accounts::Persistence;
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ use crate::test_support::TempRoot;
 mod hierarchy;
 
 fn path(data: &DataDir) -> std::path::PathBuf {
-    Document::Accounts.path(data.path(DataPath::Root))
+    data.document(Document::Accounts)
 }
 
 #[derive(Default)]

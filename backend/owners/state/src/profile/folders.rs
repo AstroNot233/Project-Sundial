@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_domain::{is_portable_directory_name, is_visible_instance_name};
 use axlauncher_storage::{
-    self as storage, DataDir, DataPath, Document, FolderRemoval, is_reserved_instance_directory,
+    self as storage, DataDir, DataPath, DirectoryDocument, FolderRemoval,
+    is_reserved_instance_directory,
 };
 
 use super::{is_link, read};
@@ -66,7 +67,7 @@ pub fn open_folder(paths: &DataDir, directory: &Path, id: &str) -> io::Result<()
 /// Removes the directory only if it still belongs to the confirmed profile.
 pub fn delete_folder(paths: &DataDir, directory: &Path, id: &str) -> io::Result<FolderRemoval> {
     let directory = current_directory(paths, directory, id)?;
-    let _lock = Document::Profile
+    let _lock = DirectoryDocument::Profile
         .lock(&directory)
         .map_err(io::Error::from)?;
     check_identity(&directory, id)?;

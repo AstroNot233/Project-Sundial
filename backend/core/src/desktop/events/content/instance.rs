@@ -10,7 +10,7 @@ use axlauncher_minecraft_instances::ContentLocation;
 use axlauncher_state::profile::{
     self, ContentFileError, ContentFiles, DiscoveredProfile, Profile, ResourceKind,
 };
-use axlauncher_storage::{DataDir, DataPath, Document, ManagedFile, is_real_directory};
+use axlauncher_storage::{DataDir, DataPath, DirectoryDocument, ManagedFile, is_real_directory};
 
 use crate::desktop::content_catalog::SearchTarget;
 
@@ -235,8 +235,8 @@ impl ContentInstance {
     ) -> Result<(), ContentError> {
         match &self.owner {
             Owner::Profile(id) => {
-                let _writer =
-                    Document::try_lock_profile(&self.directory).map_err(cache_lock_error)?;
+                let _writer = DirectoryDocument::try_lock_profile(&self.directory)
+                    .map_err(cache_lock_error)?;
                 self.profile(id)?;
                 write(&self.cache_path())?;
             }
@@ -269,7 +269,7 @@ impl ContentInstance {
 }
 
 fn registered(data: &DataDir, id: uuid::Uuid, root: &Path) -> bool {
-    axlauncher_state::load_settings(data.path(DataPath::Root)).is_ok_and(|saved| {
+    axlauncher_state::load_settings(data).is_ok_and(|saved| {
         saved
             .data
             .minecraft_roots()

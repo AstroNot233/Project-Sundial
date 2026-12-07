@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axlauncher_storage::Document;
+use axlauncher_storage::DirectoryDocument;
 use tokio::task::JoinSet;
 
 use crate::Request;
@@ -119,7 +119,7 @@ fn one_child(root: &Path, directory: &Path) -> bool {
 /// Waits asynchronously for exclusive ownership of managed runtime provisioning.
 pub async fn lock_runtime(directory: &Path) -> io::Result<File> {
     loop {
-        match Document::RuntimeReceipt
+        match DirectoryDocument::RuntimeReceipt
             .lock(directory)
             .map_err(io::Error::from)
         {

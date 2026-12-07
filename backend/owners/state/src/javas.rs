@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use axlauncher_attributes::{compat, compat_scope};
-use axlauncher_storage::{Document, write_atomic};
+use axlauncher_storage::{DataDir, Document, write_atomic};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -175,8 +175,8 @@ pub enum JavasError {
 }
 
 /// Reads the machine-local preferences for the current data directory.
-pub fn load(root: &Path) -> Result<Javas, JavasError> {
-    let path = Document::JavaCatalog.path(root);
+pub fn load(data: &DataDir) -> Result<Javas, JavasError> {
+    let path = data.document(Document::JavaCatalog);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Javas::default()),
@@ -197,16 +197,16 @@ pub fn load(root: &Path) -> Result<Javas, JavasError> {
 }
 
 /// Concurrent writers edit the latest catalog under a lock before atomic publication.
-pub fn update<T>(root: &Path, edit: impl FnOnce(&mut Javas) -> T) -> Result<T, JavasError> {
-    let path = Document::JavaCatalog.path(root);
+pub fn update<T>(data: &DataDir, edit: impl FnOnce(&mut Javas) -> T) -> Result<T, JavasError> {
+    let path = data.document(Document::JavaCatalog);
     let failure = |source| JavasError::Write {
         path: path.clone(),
         source,
     };
-    let _lock = Document::JavaCatalog
-        .lock(root)
+    let _lock = data
+        .lock_document(Document::JavaCatalog)
         .map_err(|error| failure(error.into()))?;
-    let mut javas = load(root)?;
+    let mut javas = load(data)?;
     let result = edit(&mut javas);
     let document = JavasDocument {
         schema_version: SCHEMA_VERSION,

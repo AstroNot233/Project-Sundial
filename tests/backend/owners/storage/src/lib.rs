@@ -163,7 +163,7 @@ fn simultaneous_launches_share_the_game_lock_and_exclude_installation() {
 fn locking_a_missing_profile_does_not_recreate_its_directory() {
     let root = TempDir::new();
     let instance = root.0.join("missing");
-    let error = Document::Profile.lock(&instance).unwrap_err();
+    let error = DirectoryDocument::Profile.lock(&instance).unwrap_err();
     assert_eq!(io::Error::from(error).kind(), io::ErrorKind::NotFound);
     assert!(!instance.exists());
 }
@@ -175,7 +175,7 @@ fn profile_locks_serialize_one_instance_without_blocking_its_neighbors() {
     let second = root.0.join("second");
     fs::create_dir(&first).unwrap();
     fs::create_dir(&second).unwrap();
-    let held = Document::Profile.lock(&first).unwrap();
+    let held = DirectoryDocument::Profile.lock(&first).unwrap();
     let lock = fs::read_dir(&root.0)
         .unwrap()
         .map(Result::unwrap)
@@ -188,7 +188,7 @@ fn profile_locks_serialize_one_instance_without_blocking_its_neighbors() {
     ));
 
     let (send, receive) = std::sync::mpsc::channel();
-    let writer = std::thread::spawn(move || send.send(Document::Profile.lock(&second)));
+    let writer = std::thread::spawn(move || send.send(DirectoryDocument::Profile.lock(&second)));
     let locked = receive.recv_timeout(std::time::Duration::from_secs(5));
     drop(held);
     writer.join().unwrap().unwrap();

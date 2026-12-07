@@ -1,3 +1,4 @@
+use axlauncher_storage::{DataDir, DirectoryDocument, Document};
 use std::fs;
 
 use serde_json::json;
@@ -9,7 +10,7 @@ use crate::{
 };
 
 fn manifest(directory: &Path) -> Value {
-    serde_json::from_slice(&fs::read(Document::Profile.path(directory)).unwrap()).unwrap()
+    serde_json::from_slice(&fs::read(DirectoryDocument::Profile.path(directory)).unwrap()).unwrap()
 }
 
 fn fixture(root: &Path) -> (PathBuf, String) {
@@ -22,7 +23,7 @@ fn fixture(root: &Path) -> (PathBuf, String) {
 fn rename_preserves_other_profile_fields_and_the_local_java_binding() {
     let root = tempfile::tempdir().unwrap();
     let (directory, id) = fixture(root.path());
-    let path = Document::Profile.path(&directory);
+    let path = DirectoryDocument::Profile.path(&directory);
     let mut before = manifest(&directory);
     before["id"] = id.to_uppercase().into();
     before["memory"] = json!({"maximum_mib": 15});
@@ -32,11 +33,12 @@ fn rename_preserves_other_profile_fields_and_the_local_java_binding() {
     let mut original = before.clone();
     original["content"] = json!({"files": {}});
     fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
-    javas::update(root.path(), |catalog| {
+    let data = DataDir::isolated(root.path()).unwrap();
+    javas::update(&data, |catalog| {
         catalog.set_profile_preference(&id, Some(root.path().join("java")));
     })
     .unwrap();
-    let store = Document::JavaCatalog.path(root.path());
+    let store = data.document(Document::JavaCatalog);
     let catalog = fs::read(&store).unwrap();
 
     let renamed =
@@ -58,7 +60,7 @@ fn renaming_a_folder_moves_the_instance_and_keeps_its_uuid_and_files() {
     let mut before = manifest(&directory);
     before["instance"]["extra"] = json!(true);
     fs::write(
-        Document::Profile.path(&directory),
+        DirectoryDocument::Profile.path(&directory),
         serde_json::to_vec(&before).unwrap(),
     )
     .unwrap();
@@ -115,7 +117,7 @@ fn a_late_folder_collision_restores_the_original_marker() {
     let paths = DataDir::isolated(root.path()).unwrap();
     let instances = paths.path(DataPath::Profiles);
     let (directory, id) = fixture(instances);
-    let marker = Document::Profile.path(&directory);
+    let marker = DirectoryDocument::Profile.path(&directory);
     let original = fs::read(&marker).unwrap();
     let destination = instances.join("Taken");
     let folder = ProfileFolderName::new("Taken").unwrap();
@@ -237,7 +239,7 @@ fn a_heap_write_observes_the_latest_other_fields_and_rejects_stale_overrides() {
 fn invalid_cancelled_replaced_and_unowned_profiles_are_not_written() {
     let root = tempfile::tempdir().unwrap();
     let (directory, id) = fixture(root.path());
-    let path = Document::Profile.path(&directory);
+    let path = DirectoryDocument::Profile.path(&directory);
     let before = fs::read(&path).unwrap();
     assert!(rename_if_current(&directory, &id, "Original", "x\ny", || true).is_err());
     assert!(matches!(
@@ -277,7 +279,7 @@ fn invalid_cancelled_replaced_and_unowned_profiles_are_not_written() {
 fn an_atomic_write_error_keeps_the_original_marker() {
     let root = tempfile::tempdir().unwrap();
     let (directory, id) = fixture(root.path());
-    let path = Document::Profile.path(&directory);
+    let path = DirectoryDocument::Profile.path(&directory);
     let old = fs::read(&path).unwrap();
     let mut blocked = path.as_os_str().to_owned();
     blocked.push(".tmp");

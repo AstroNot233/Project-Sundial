@@ -7,9 +7,10 @@ use crate::test_support::TempRoot;
 #[test]
 fn registrations_and_preferences_round_trip_separately() {
     let root = TempRoot::new();
+    let data = DataDir::isolated(root.path()).unwrap();
     let manual = root.path().join("jdk21/bin/java");
     let other = root.path().join("other-jdk21/bin/java");
-    update(root.path(), |javas| {
+    update(&data, |javas| {
         javas.add(manual.clone(), 21);
         javas.set_preferred(21, Some(manual.clone()));
         javas.set_preferred(21, Some(other.clone()));
@@ -17,7 +18,7 @@ fn registrations_and_preferences_round_trip_separately() {
     })
     .unwrap();
 
-    let loaded = load(root.path()).unwrap();
+    let loaded = load(&data).unwrap();
     assert_eq!(loaded.paths().collect::<Vec<_>>(), [manual.as_path()]);
     assert_eq!(
         loaded.preferred().collect::<Vec<_>>(),
@@ -29,9 +30,10 @@ fn registrations_and_preferences_round_trip_separately() {
 #[test]
 fn removing_a_manual_entry_clears_preferences_for_that_path() {
     let root = TempRoot::new();
+    let data = DataDir::isolated(root.path()).unwrap();
     let manual = root.path().join("jdk21/bin/java");
     let other = root.path().join("jdk8/bin/java");
-    update(root.path(), |javas| {
+    update(&data, |javas| {
         javas.add(manual.clone(), 21);
         javas.set_preferred(21, Some(manual.clone()));
         javas.set_preferred(8, Some(other.clone()));
@@ -40,7 +42,7 @@ fn removing_a_manual_entry_clears_preferences_for_that_path() {
     })
     .unwrap();
 
-    let loaded = load(root.path()).unwrap();
+    let loaded = load(&data).unwrap();
     assert_eq!(loaded.paths().count(), 0);
     assert_eq!(
         loaded.preferred().collect::<Vec<_>>(),
@@ -52,30 +54,35 @@ fn removing_a_manual_entry_clears_preferences_for_that_path() {
 #[test]
 fn concurrent_catalog_edits_preserve_each_registration() {
     let root = TempRoot::new();
+    let data = DataDir::isolated(root.path()).unwrap();
     let edits: Vec<_> = (0..8)
         .map(|index| {
-            let root = root.path().to_owned();
-            std::thread::spawn(move || register_fixture(&root, index))
+            let data = data.clone();
+            std::thread::spawn(move || register_fixture(&data, index))
         })
         .collect();
     for edit in edits {
         edit.join().unwrap();
     }
-    assert_eq!(load(root.path()).unwrap().paths().count(), 8);
+    assert_eq!(load(&data).unwrap().paths().count(), 8);
 }
 
-fn register_fixture(root: &Path, index: u32) {
-    update(root, |javas| javas.add(root.join(index.to_string()), 21)).unwrap();
+fn register_fixture(data: &DataDir, index: u32) {
+    update(data, |javas| {
+        javas.add(data.identity().join(index.to_string()), 21)
+    })
+    .unwrap();
 }
 
 #[test]
 fn another_schema_is_never_replaced() {
     let root = TempRoot::new();
-    let path = Document::JavaCatalog.path(root.path());
+    let data = DataDir::isolated(root.path()).unwrap();
+    let path = data.document(Document::JavaCatalog);
     let document = br#"{"schema_version": 9}"#;
     fs::write(&path, document).unwrap();
 
-    let error = update(root.path(), |_| ()).unwrap_err();
+    let error = update(&data, |_| ()).unwrap_err();
     assert!(matches!(error, JavasError::RefusedSchema { found: 9, .. }));
     assert_eq!(fs::read(path).unwrap(), document);
 }
@@ -83,26 +90,28 @@ fn another_schema_is_never_replaced() {
 #[test]
 fn old_automatic_choices_do_not_become_preferred_runtimes() {
     let root = TempRoot::new();
+    let data = DataDir::isolated(root.path()).unwrap();
     fs::write(
-        Document::JavaCatalog.path(root.path()),
+        data.document(Document::JavaCatalog),
         br#"{"schema_version":1,"chosen":[{"major_version":21,"full_version":"21.0.7","architecture":"amd64","path":"managed/bin/java"}],"discovered":{}}"#,
     )
     .unwrap();
 
-    assert_eq!(load(root.path()).unwrap().preferred().count(), 0);
+    assert_eq!(load(&data).unwrap().preferred().count(), 0);
 }
 
 #[test]
 fn existing_manual_registrations_load_into_the_java_list() {
     let root = TempRoot::new();
+    let data = DataDir::isolated(root.path()).unwrap();
     fs::write(
-        Document::JavaCatalog.path(root.path()),
+        data.document(Document::JavaCatalog),
         br#"{"schema_version":1,"manual":["external/bin/java"]}"#,
     )
     .unwrap();
 
     assert_eq!(
-        load(root.path()).unwrap().paths().collect::<Vec<_>>(),
+        load(&data).unwrap().paths().collect::<Vec<_>>(),
         [Path::new("external/bin/java")]
     );
 }

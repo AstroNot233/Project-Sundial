@@ -14,7 +14,7 @@ fn platform_defaults_keep_data_cache_and_temporary_roots_separate() {
     )
     .unwrap();
 
-    assert_eq!(paths.path(DataPath::Root), data.join("AXLauncher"));
+    assert_eq!(paths.identity(), data.join("AXLauncher"));
     assert_eq!(paths.path(DataPath::Logs), data.join("AXLauncher/logs"));
     assert_eq!(
         paths.path(DataPath::Workspace),
@@ -30,6 +30,14 @@ fn platform_defaults_keep_data_cache_and_temporary_roots_separate() {
         cache.join("AXLauncher/authlib-injector/authlib-injector-1.2.8.jar")
     );
     assert_eq!(paths.path(DataPath::Temp), temp);
+    assert_eq!(
+        paths.document(Document::Settings),
+        data.join("AXLauncher/settings.json")
+    );
+    assert_eq!(
+        paths.document(Document::ContentNamesIndex),
+        cache.join("AXLauncher/content-names.sqlite3")
+    );
 }
 
 #[test]
@@ -44,7 +52,7 @@ fn an_environment_override_isolates_all_roots_without_using_platform_defaults() 
     )
     .unwrap();
 
-    assert_eq!(paths.path(DataPath::Root), path);
+    assert_eq!(paths.identity(), path);
     assert_eq!(paths.path(DataPath::Cache), path.join("caches"));
     assert_eq!(paths.path(DataPath::Logs), path.join("logs"));
     assert_eq!(
@@ -70,7 +78,7 @@ fn session_overrides_do_not_change_snapshots_already_held_by_workers() {
     ] {
         paths.set_directory(kind, Some(&other.join(name))).unwrap();
     }
-    assert_eq!(paths.path(DataPath::Root), other);
+    assert_eq!(paths.identity(), other);
     assert_eq!(
         paths.path(DataPath::Profiles),
         other.join("custom-workspace/profiles")
@@ -102,7 +110,7 @@ fn session_overrides_do_not_change_snapshots_already_held_by_workers() {
         paths.set_directory(kind, None).unwrap();
     }
     for location in [
-        DataPath::Root,
+        DataPath::Config,
         DataPath::Cache,
         DataPath::Logs,
         DataPath::Workspace,
@@ -130,7 +138,7 @@ fn invalid_override_does_not_replace_the_current_directory() {
             .set_directory(Directory::AppData, Some(Path::new("")))
             .is_err()
     );
-    assert_eq!(paths.path(DataPath::Root), root.path());
+    assert_eq!(paths.identity(), root.path());
 }
 
 #[test]

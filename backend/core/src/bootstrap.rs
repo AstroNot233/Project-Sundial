@@ -13,7 +13,7 @@ use axlauncher_event::{
     LifecyclePhase,
 };
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
-use axlauncher_storage::{DataDir, DataPath, Directory};
+use axlauncher_storage::{DataDir, Directory};
 
 use super::content::ContentClient;
 pub use super::data::DataRoot;
@@ -144,7 +144,7 @@ pub fn load_data_root(
     request: DataRootRequest,
 ) -> Reply<LoadedDataRoot, DataRootError> {
     let path = match &request {
-        DataRootRequest::Reload(data) => Ok(data.root().to_owned()),
+        DataRootRequest::Reload(data) => Ok(data.identity().to_owned()),
         DataRootRequest::Select { root, .. } if root.as_os_str().is_empty() => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Enter a directory.",
@@ -185,9 +185,7 @@ fn read_data_root(
             root,
         } => DataDir::isolated(root)?,
     };
-    let version = events
-        .root_events(data.path(DataPath::Root))
-        .state_version();
+    let version = events.root_events(data.identity()).state_version();
     let (state, settings) = load_startup_with_events(data, events);
     let snapshot = state.settings.as_ref().ok_or_else(|| {
         DataRootError::Settings(
@@ -290,7 +288,7 @@ fn activate_network_settings(
         SettingsSnapshot::apply_network_settings(None);
         return true;
     };
-    let root = events.root_events(paths.root());
+    let root = events.root_events(paths.identity());
     events.activate_network_settings(&root, version, || {
         SettingsSnapshot::apply_network_settings(state.settings.as_ref());
     })

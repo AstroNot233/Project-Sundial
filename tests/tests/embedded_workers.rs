@@ -167,11 +167,7 @@ fn mismatched_worker_image_is_refused_and_removed() {
     assert!(error.contains("worker library does not match the embedded image"));
     assert!(error.contains("restart the launcher"));
     assert!(!fixture.has_extracted_libraries());
-    assert!(
-        !Document::Accounts
-            .path(fixture.data.path(DataPath::Root))
-            .exists()
-    );
+    assert!(!fixture.data.document(Document::Accounts).exists());
 }
 
 #[test]
@@ -180,7 +176,7 @@ fn cancelling_browser_sign_in_releases_the_callback_and_account_worker() {
     let fixture = Fixture::new();
     let worker = fixture.accounts();
     let launcher = account_snapshot(&fixture, &worker).launcher();
-    let document = Document::Accounts.path(fixture.data.path(DataPath::Root));
+    let document = fixture.data.document(Document::Accounts);
     let before = fs::read(&document).unwrap();
     let action = || Action::Microsoft {
         launcher,
@@ -212,7 +208,7 @@ fn cancelling_browser_sign_in_releases_the_callback_and_account_worker() {
 fn downloads_share_a_worker_and_cancel_without_publishing() {
     let fixture = Fixture::new();
     let worker = fixture.downloads();
-    let root = fixture.data.path(DataPath::Root);
+    let root = fixture.data.identity();
     fs::create_dir_all(root).unwrap();
     let destination = root.join("complete.bin");
     let cancelled = root.join("cancelled.bin");
@@ -250,7 +246,7 @@ fn downloads_share_a_worker_and_cancel_without_publishing() {
 fn crashed_worker_fails_the_request_and_the_next_request_starts_a_new_worker() {
     let fixture = Fixture::new();
     let worker = fixture.downloads();
-    let destination = fixture.data.path(DataPath::Root).join("recovered.bin");
+    let destination = fixture.data.identity().join("recovered.bin");
     let (url, stalled) = local_file(true);
     let mut first = worker
         .request(&fixture.data, transfer(&url, &destination))
@@ -280,7 +276,7 @@ fn crashed_worker_fails_the_request_and_the_next_request_starts_a_new_worker() {
 fn worker_shutdown_reaps_a_live_download_before_removing_its_library() {
     let fixture = Fixture::new();
     let worker = fixture.downloads();
-    let destination = fixture.data.path(DataPath::Root).join("interrupted.bin");
+    let destination = fixture.data.identity().join("interrupted.bin");
     let (url, stalled) = local_file(true);
     let mut request = worker
         .request(&fixture.data, transfer(&url, &destination))

@@ -44,14 +44,14 @@ fn returning_to_a_data_root_does_not_reuse_its_in_flight_result() {
     panel.change_paths(Some(right.clone().into()));
     assert!(!panel.write_pending("profile"));
     panel.begin(Activity::Loading).unwrap();
-    assert!(panel.take_completed(right.path(DataPath::Root)).is_some());
+    assert!(panel.take_completed(right.identity()).is_some());
 
     panel.change_paths(Some(left.clone().into()));
     assert!(panel.busy());
     assert!(panel.active().is_none());
     assert!(panel.write_pending("profile"));
     assert!(!panel.write_pending("another-profile"));
-    assert!(panel.take_completed(left.path(DataPath::Root)).is_none());
+    assert!(panel.take_completed(left.identity()).is_none());
     assert!(!panel.busy());
 }
 

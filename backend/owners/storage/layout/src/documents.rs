@@ -12,43 +12,72 @@ pub enum Document {
     Accounts,
     Settings,
     JavaCatalog,
-    Profile,
-    RuntimeReceipt,
     ContentNamesIndex,
 }
 
+pub(crate) enum Scope {
+    Config,
+    Machine,
+}
+
 impl Document {
-    /// The document path under its existing app or instance directory.
-    pub fn path(self, directory: &Path) -> PathBuf {
+    pub(crate) fn scope(self) -> Scope {
+        match self {
+            Self::Accounts | Self::Settings | Self::JavaCatalog => Scope::Config,
+            Self::ContentNamesIndex => Scope::Machine,
+        }
+    }
+
+    pub(crate) fn path(self, directory: &Path) -> PathBuf {
         directory.join(match self {
             Self::Accounts => "accounts.json",
             Self::Settings => "settings.json",
             Self::JavaCatalog => "javas.json",
+            Self::ContentNamesIndex => "content-names.sqlite3",
+        })
+    }
+
+    pub(crate) fn lock(self, directory: &Path) -> Result<File, LockError> {
+        let name = match self {
+            Self::Accounts => "accounts.lock",
+            Self::Settings => "settings.lock",
+            Self::JavaCatalog => "javas.lock",
+            Self::ContentNamesIndex => "content-names.lock",
+        };
+        file_lock::with_parents(&directory.join(name), Mode::WaitExclusive)
+    }
+}
+
+/// A document that belongs to a particular instance or runtime directory.
+#[derive(Clone, Copy)]
+pub enum DirectoryDocument {
+    Profile,
+    RuntimeReceipt,
+}
+
+impl DirectoryDocument {
+    /// A profile cache writer can leave a busy instance without waiting for its lock.
+    pub fn try_lock_profile(directory: &Path) -> Result<File, LockError> {
+        file_lock::profile(directory, Mode::TryExclusive)
+    }
+
+    pub fn path(self, directory: &Path) -> PathBuf {
+        directory.join(match self {
             Self::Profile => ".axlprofile",
             Self::RuntimeReceipt => ".axlauncher-complete",
-            Self::ContentNamesIndex => "content-names.sqlite3",
         })
     }
 
     /// Serializes writers. Runtime installers use a nonblocking lock.
     pub fn lock(self, directory: &Path) -> Result<File, LockError> {
-        let (name, mode) = match self {
-            Self::Profile => {
-                // Windows cannot move a directory while its lock file is open inside it.
-                return file_lock::profile(directory, Mode::WaitExclusive);
-            }
-            Self::Accounts => ("accounts.lock", Mode::WaitExclusive),
-            Self::Settings => ("settings.lock", Mode::WaitExclusive),
-            Self::JavaCatalog => ("javas.lock", Mode::WaitExclusive),
-            Self::RuntimeReceipt => (".axlauncher-install.lock", Mode::TryExclusive),
-            Self::ContentNamesIndex => ("content-names.lock", Mode::WaitExclusive),
-        };
-        file_lock::with_parents(&directory.join(name), mode)
-    }
-
-    /// A profile cache writer can leave a busy instance without waiting for its lock.
-    pub fn try_lock_profile(directory: &Path) -> Result<File, LockError> {
-        file_lock::profile(directory, Mode::TryExclusive)
+        match self {
+            // Windows cannot move a directory while its lock file is open inside it.
+            Self::Profile => file_lock::profile(directory, Mode::WaitExclusive),
+            Self::RuntimeReceipt => file_lock::with_parents(
+                &directory.join(".axlauncher-install.lock"),
+                Mode::TryExclusive,
+            ),
+        }
     }
 }
 

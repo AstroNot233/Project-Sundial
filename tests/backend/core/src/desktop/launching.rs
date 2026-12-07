@@ -6,7 +6,7 @@ use axlauncher_state::profile::{
     self, DiscoveredProfile, Game, InstallStatus, Profile, StagedProfile,
 };
 use axlauncher_storage::GameLayout;
-use axlauncher_storage::{Directory, Document, GameDir, ManagedFile, VersionPath};
+use axlauncher_storage::{DataPath, Directory, Document, GameDir, ManagedFile, VersionPath};
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
@@ -317,7 +317,7 @@ fn an_unreadable_java_catalog_is_reported_and_preserved() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let job = java_profile_job(&data);
-    let catalog = Document::JavaCatalog.path(data.path(DataPath::Root));
+    let catalog = data.document(Document::JavaCatalog);
     let contents = b"{broken";
     std::fs::write(&catalog, contents).unwrap();
 

@@ -40,8 +40,8 @@ impl From<axlauncher_state::profile::Game> for GameSelection {
 pub struct DataRoot(pub(super) DataDir);
 
 impl DataRoot {
-    pub fn root(&self) -> &Path {
-        self.0.path(DataPath::Root)
+    pub fn identity(&self) -> &Path {
+        self.0.identity()
     }
 
     pub fn workspace(&self) -> &Path {
@@ -57,7 +57,7 @@ impl DataRoot {
     }
 
     pub fn same_content_scope(&self, other: &Self) -> bool {
-        self.root() == other.root()
+        self.identity() == other.identity()
             && self.profiles() == other.profiles()
             && self.0.path(DataPath::Cache) == other.0.path(DataPath::Cache)
     }

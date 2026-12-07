@@ -109,7 +109,7 @@ impl RootView {
     }
 
     pub(in crate::panel) fn data_root_text(paths: Option<&DataRoot>) -> String {
-        paths.map_or_else(String::new, |paths| paths.root().display().to_string())
+        paths.map_or_else(String::new, |paths| paths.identity().display().to_string())
     }
 
     pub(in crate::panel) fn apply_loaded(
@@ -159,7 +159,7 @@ impl RootView {
     ) {
         let previous = self.paths.as_ref();
         let current = loaded.paths.as_ref();
-        let same_data = previous.map(DataRoot::root) == current.map(DataRoot::root);
+        let same_data = previous.map(DataRoot::identity) == current.map(DataRoot::identity);
         let same_instances = previous.map(DataRoot::profiles) == current.map(DataRoot::profiles);
         let previous_selection = (same_instances || same_data)
             .then(|| self.selected_instance_id())

@@ -3,6 +3,7 @@
 
 use super::super::{Game, Profile, create, save};
 use super::*;
+use axlauncher_storage::DirectoryDocument;
 
 #[test]
 fn deleting_a_replaced_profile_preserves_the_new_folder() {
@@ -41,7 +42,7 @@ fn deleting_an_instance_outside_the_active_profiles_root_is_rejected() {
 fn locking_profile_writers_still_allows_the_folder_to_move() {
     let root = tempfile::tempdir().unwrap();
     let directory = create(root.path(), "Instance", Game::new("1.21.11")).unwrap();
-    let _lock = Document::Profile.lock(&directory).unwrap();
+    let _lock = DirectoryDocument::Profile.lock(&directory).unwrap();
     let moved = root.path().join("moved");
 
     fs::rename(directory, &moved).unwrap();
@@ -55,7 +56,7 @@ fn discovery_ignores_the_lock_for_an_instance_named_like_its_marker() {
     let directory = create(root.path(), "Instance", Game::new("1.21.11")).unwrap();
     let renamed = root.path().join(".axlprofile");
     fs::rename(directory, &renamed).unwrap();
-    let _lock = Document::Profile.lock(&renamed).unwrap();
+    let _lock = DirectoryDocument::Profile.lock(&renamed).unwrap();
 
     let profiles = super::super::discover(root.path());
 
@@ -75,7 +76,7 @@ fn the_previous_lock_namespace_can_be_an_instance_directory() {
         super::super::rename_if_current(&named, profile.id(), "Instance", "Renamed", || true)
             .unwrap();
     assert_eq!(updated.instance.name, "Renamed");
-    let held = Document::Profile.lock(&named).unwrap();
+    let held = DirectoryDocument::Profile.lock(&named).unwrap();
     let (holding, _holding_lock) = storage::reserve_instance_move(&named).unwrap();
     storage::move_instance_folder(&named, &holding).unwrap();
     assert!(check_identity(&holding, profile.id()).is_ok());

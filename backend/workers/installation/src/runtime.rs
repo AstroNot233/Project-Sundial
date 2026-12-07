@@ -19,7 +19,7 @@ use axlauncher_download_spi::FileDownloader;
 use axlauncher_network::verify;
 use axlauncher_network_spi::{FetchError, FetchKind, Network};
 #[cfg(test)]
-use axlauncher_storage::Document;
+use axlauncher_storage::DirectoryDocument;
 
 use serde::Deserialize;
 

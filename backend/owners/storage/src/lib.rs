@@ -50,8 +50,9 @@ mod console_log;
 pub use console_log::open_instance_console_log;
 
 pub use axlauncher_storage_layout::{
-    AssetPath, ContentWriterLock, DataDir, DataPath, Directory, Document, GameAccess, GameDir,
-    GameLayout, LockError, ManagedFile, ScratchSpace, VersionPath, WorkerLibrary, stage_instance,
+    AssetPath, ContentWriterLock, DataDir, DataPath, Directory, DirectoryDocument, Document,
+    GameAccess, GameDir, GameLayout, LockError, ManagedFile, ScratchSpace, VersionPath,
+    WorkerLibrary, stage_instance,
 };
 mod java_paths;
 #[cfg(windows)]

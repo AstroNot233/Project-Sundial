@@ -12,7 +12,7 @@ use std::{
 };
 
 use axlauncher_domain::content::{Platform, ProjectRef};
-use axlauncher_storage::{DataDir, DataPath, Document};
+use axlauncher_storage::{DataDir, Document};
 use unicode_normalization::UnicodeNormalization;
 
 mod database;
@@ -95,13 +95,12 @@ static INDEXES: LazyLock<Mutex<HashMap<PathBuf, Arc<NameIndex>>>> =
 impl NameIndex {
     /// Extracts and opens the versioned read-only database in the launcher cache.
     pub fn embedded(data: &DataDir) -> Result<Arc<Self>, NameIndexError> {
-        let cache = data.path(DataPath::Cache);
-        let path = Document::ContentNamesIndex.path(cache);
+        let path = data.document(Document::ContentNamesIndex);
         let mut indexes = INDEXES.lock().map_err(|_| NameIndexError::Lock)?;
         if let Some(index) = indexes.get(&path) {
             return Ok(Arc::clone(index));
         }
-        let _guard = Document::ContentNamesIndex.lock(cache)?;
+        let _guard = data.lock_document(Document::ContentNamesIndex)?;
         database::prepare_database(&path)?;
         let index = Arc::new(Self::open(&path)?);
         indexes.insert(path, Arc::clone(&index));

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::{Event, Image, Service, WorkerKind};
 use axlauncher_network_spi::ServiceHost;
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::DataDir;
 
 use crate::accounts::{
     AccountCommit, AccountKey, AccountSnapshot, Action, Change, ChoiceId, Command, Identity, Reply,
@@ -54,7 +54,7 @@ impl DesktopAccounts {
 
     pub fn update_paths(&self, data: &DataDir) {
         let mut previous = self.data.lock().expect("account paths");
-        assert_eq!(previous.path(DataPath::Root), data.path(DataPath::Root));
+        assert_eq!(previous.identity(), data.identity());
         *previous = data.clone();
     }
 

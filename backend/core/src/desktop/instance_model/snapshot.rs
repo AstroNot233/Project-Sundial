@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use std::{fs, io};
 
 use axlauncher_launch::version::{self, VersionError};
-use axlauncher_storage::{Document, GameDir, ManagedFile, VersionPath, is_real_directory};
+use axlauncher_storage::{DirectoryDocument, GameDir, ManagedFile, VersionPath, is_real_directory};
 
 /// The directory and instance file metadata captured before one root scan.
 #[derive(Clone, Debug, Default)]
@@ -82,7 +82,9 @@ impl DirectoryStamp {
                 version: version_stamp(tree, name.to_str())?,
                 settings: settings_stamp(&path)?,
             },
-            None => InstanceFiles::Profile(FileStamp::read(&Document::Profile.path(&path))?),
+            None => {
+                InstanceFiles::Profile(FileStamp::read(&DirectoryDocument::Profile.path(&path))?)
+            }
         };
         let stamp = InstanceStamp {
             modified: metadata.modified()?,
