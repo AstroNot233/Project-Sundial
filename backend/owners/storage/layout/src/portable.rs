@@ -3,9 +3,16 @@
 
 use std::path::{Path, PathBuf};
 
+/// Moves an absolute path from one workspace prefix to another.
+pub fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    path.strip_prefix(from)
+        .ok()
+        .map(|relative| to.join(relative))
+}
+
 pub(crate) fn relocate(path: &Path, previous: &Path, current: &Path) -> Option<PathBuf> {
-    if let Ok(relative) = path.strip_prefix(previous) {
-        return Some(current.join(relative));
+    if let Some(path) = rebase(path, previous, current) {
+        return Some(path);
     }
     #[cfg(windows)]
     return replace_drive(path, previous, current);

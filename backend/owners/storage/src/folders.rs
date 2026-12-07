@@ -55,7 +55,7 @@ pub fn move_file(source: &Path, destination: &Path) -> io::Result<()> {
     super::instance_folders::rename_noreplace(source, destination).map_err(classify_file_removal)
 }
 
-fn classify_file_removal(error: io::Error) -> io::Error {
+pub(crate) fn classify_file_removal(error: io::Error) -> io::Error {
     if cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)) {
         return io::Error::new(io::ErrorKind::ResourceBusy, error);
     }

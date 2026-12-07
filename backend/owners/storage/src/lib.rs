@@ -22,9 +22,13 @@ pub use folders::{
     remove_file_permanently, remove_folder,
 };
 mod instance_folders;
+mod relocation;
 pub use instance_folders::{
     InstanceFolderSnapshot, MinecraftStaging, copy_instance_folder, instance_move_is_active,
     is_reserved_instance_directory, move_instance_folder, reserve_instance_move,
+};
+pub use relocation::{
+    RelocationOutcome, RelocationPhase, RelocationProgress, relocate_tree, remove_relocated_tree,
 };
 
 /// Opens an existing file for sequential verification.
@@ -52,7 +56,7 @@ pub use console_log::open_instance_console_log;
 pub use axlauncher_storage_layout::{
     AssetPath, ContentWriterLock, DataDir, DataPath, Directory, DirectoryDocument, Document,
     GameAccess, GameDir, GameLayout, LockError, ManagedFile, RunMode, ScratchSpace, VersionPath,
-    WorkerLibrary, stage_instance,
+    WorkerLibrary, rebase, stage_instance,
 };
 mod java_paths;
 #[cfg(windows)]

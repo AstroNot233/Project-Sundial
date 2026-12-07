@@ -207,13 +207,7 @@ impl DataDir {
                 let workspace = path
                     .map(absolute_directory)
                     .transpose()?
-                    .unwrap_or_else(|| {
-                        if self.mode() == RunMode::Portable {
-                            self.identity().to_owned()
-                        } else {
-                            self.identity().join(WORKSPACE_DIRECTORY)
-                        }
-                    });
+                    .unwrap_or_else(|| self.default_workspace());
                 let paths = &self.config;
                 self.config = Arc::new(DirectoryConfig::new(
                     paths.mode,
@@ -227,15 +221,23 @@ impl DataDir {
         Ok(())
     }
 
+    fn default_workspace(&self) -> PathBuf {
+        if self.mode() == RunMode::Portable {
+            self.identity().to_owned()
+        } else {
+            self.identity().join(WORKSPACE_DIRECTORY)
+        }
+    }
+
     /// Opens a selected workspace or creates the default workspace when absent.
     pub fn prepare_workspace(&mut self, selected: Option<&Path>) -> io::Result<()> {
-        if let Some(path) = selected {
-            if !fs::metadata(path)?.is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotADirectory,
-                    "Expected a workspace directory",
-                ));
-            }
+        if let Some(path) = selected
+            && !fs::metadata(path)?.is_dir()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "Expected a workspace directory",
+            ));
         }
         self.set_directory(Directory::Workspace, selected)?;
         if selected.is_none() {

@@ -91,9 +91,9 @@ pub fn move_instance_folder(directory: &Path, destination: &Path) -> io::Result<
 /// The directory entries and file stamps read during a profile copy.
 pub struct InstanceFolderSnapshot(BTreeMap<PathBuf, Option<FileStamp>>);
 
-#[derive(PartialEq, Eq)]
-struct FileStamp {
-    size: u64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    pub(crate) size: u64,
     modified: SystemTime,
 }
 
@@ -247,7 +247,9 @@ fn read_instance_file(
     Ok(after)
 }
 
-fn portable_file_permissions(permissions: cap_std::fs::Permissions) -> cap_std::fs::Permissions {
+pub(crate) fn portable_file_permissions(
+    permissions: cap_std::fs::Permissions,
+) -> cap_std::fs::Permissions {
     #[cfg(unix)]
     {
         use cap_std::fs::PermissionsExt;
@@ -258,7 +260,7 @@ fn portable_file_permissions(permissions: cap_std::fs::Permissions) -> cap_std::
     permissions
 }
 
-fn file_stamp(metadata: &cap_std::fs::Metadata) -> io::Result<FileStamp> {
+pub(crate) fn file_stamp(metadata: &cap_std::fs::Metadata) -> io::Result<FileStamp> {
     Ok(FileStamp {
         size: metadata.len(),
         modified: metadata.modified()?.into_std(),

@@ -1,0 +1,166 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use std::sync::atomic::AtomicBool;
+
+#[test]
+fn same_volume_relocation_renames_the_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let destination = root.path().join("destination");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("settings.json"), b"settings").unwrap();
+    let result = relocate_tree(&source, &destination, |_| {}, &AtomicBool::new(false)).unwrap();
+    assert_eq!(result, RelocationOutcome::Renamed);
+    assert!(!source.exists());
+    assert_eq!(
+        fs::read(destination.join("settings.json")).unwrap(),
+        b"settings"
+    );
+}
+
+#[test]
+fn staged_copy_skips_locks_and_verifies_the_published_tree() {
+    let root = tempfile::tempdir().unwrap();
+    let source_parent = root.path().join("source volume");
+    let target_parent = root.path().join("target volume");
+    let source = source_parent.join("workspace");
+    let target = target_parent.join("workspace");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&target_parent).unwrap();
+    fs::write(source.join("profile.json"), b"profile").unwrap();
+    fs::write(source.join("runtime.lock"), b"lock").unwrap();
+    fs::write(source.join(".profile-lock-one"), b"lock").unwrap();
+    fs::create_dir(source.join(".staging-instance")).unwrap();
+    let result =
+        relocate_across_volumes(&source, &target, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+    assert_eq!(result, RelocationOutcome::Copied);
+    assert_eq!(fs::read(target.join("profile.json")).unwrap(), b"profile");
+    assert!(!target.join("runtime.lock").exists());
+    assert!(!target.join(".profile-lock-one").exists());
+    assert!(!target.join(".staging-instance").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_copy_keeps_a_relative_symlink_that_stays_inside_the_workspace() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let source_parent = root.path().join("source");
+    let target_parent = root.path().join("target");
+    let source = source_parent.join("workspace");
+    fs::create_dir_all(source.join("runtime/bin")).unwrap();
+    fs::create_dir_all(&target_parent).unwrap();
+    fs::write(source.join("runtime/bin/java"), b"java").unwrap();
+    symlink("bin/java", source.join("runtime/java")).unwrap();
+    let target = target_parent.join("workspace");
+    relocate_across_volumes(&source, &target, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+    assert_eq!(
+        fs::read_link(target.join("runtime/java")).unwrap(),
+        Path::new("bin/java")
+    );
+}
+
+#[test]
+fn removal_is_safe_to_retry_after_the_workspace_was_already_deleted() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    remove_relocated_tree(&workspace).unwrap();
+    remove_relocated_tree(&workspace).unwrap();
+    assert!(!workspace.exists());
+}
+
+#[test]
+fn an_escaping_symlink_is_rejected_before_copying() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        fs::create_dir(&source).unwrap();
+        symlink("../../outside", source.join("escape")).unwrap();
+        let error =
+            scan::Snapshot::read(&source, &mut |_| {}, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+}
+
+#[test]
+fn cancellation_removes_the_private_staging_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let source_parent = root.path().join("source");
+    let target_parent = root.path().join("target");
+    let source = source_parent.join("workspace");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&target_parent).unwrap();
+    fs::write(source.join("large.bin"), vec![1; 200_000]).unwrap();
+    let cancel = AtomicBool::new(false);
+    let error = relocate_across_volumes(
+        &source,
+        &target_parent.join("workspace"),
+        &mut |sample| {
+            if sample.phase == RelocationPhase::Copying && sample.bytes_done > 0 {
+                cancel.store(true, Ordering::Release);
+            }
+        },
+        &cancel,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(fs::read_dir(&target_parent).unwrap().count(), 0);
+    assert!(source.is_dir());
+}
+
+#[test]
+fn failed_verification_keeps_the_source_and_cleans_staging() {
+    let root = tempfile::tempdir().unwrap();
+    let source_parent = root.path().join("source");
+    let target_parent = root.path().join("target");
+    let source = source_parent.join("workspace");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&target_parent).unwrap();
+    fs::write(source.join("first"), vec![1; 200_000]).unwrap();
+    fs::write(source.join("second"), b"before").unwrap();
+    let error = relocate_across_volumes(
+        &source,
+        &target_parent.join("workspace"),
+        &mut |sample| {
+            if sample.phase == RelocationPhase::Copying
+                && sample.files_done == 0
+                && sample.bytes_done > 0
+            {
+                fs::write(source.join("second"), b"changed after scan").unwrap();
+            }
+        },
+        &AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert!(source.is_dir());
+    assert_eq!(fs::read_dir(target_parent).unwrap().count(), 0);
+}
+
+#[test]
+fn retry_removes_identifiable_staging_left_by_an_interrupted_process() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("target");
+    fs::create_dir(&parent).unwrap();
+    fs::create_dir(parent.join(".axolotl-move-leftover")).unwrap();
+    let source = root.path().join("source/workspace");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("file"), b"data").unwrap();
+    relocate_across_volumes(
+        &source,
+        &parent.join("workspace"),
+        &mut |_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
+}
+
+use std::io;
+use std::sync::atomic::Ordering;

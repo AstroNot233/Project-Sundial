@@ -1,0 +1,211 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Whole-workspace relocation with a same-volume rename fast path.
+
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::folders::classify_file_removal;
+
+mod checkpoint;
+mod copy;
+mod scan;
+
+pub use scan::{RelocationPhase, RelocationProgress};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelocationOutcome {
+    Renamed,
+    Copied,
+}
+
+/// Moves a workspace and reports scanning, copying, verification and publication.
+pub fn relocate_tree(
+    from: &Path,
+    to: &Path,
+    mut progress: impl FnMut(RelocationProgress),
+    cancel: &AtomicBool,
+) -> io::Result<RelocationOutcome> {
+    let checkpoint = checkpoint::MoveCheckpoint::new(from, to);
+    if let Some(outcome) = checkpoint.published()? {
+        return Ok(outcome);
+    }
+    validate_paths(from, to)?;
+    ensure_destination_parent(to)?;
+    validate_destination(to)?;
+    check_cancelled(cancel)?;
+    checkpoint.record_source()?;
+    match rename_to_empty_destination(from, to).map_err(classify_file_removal) {
+        Ok(()) => return Ok(RelocationOutcome::Renamed),
+        Err(error) if is_cross_volume(&error) => {}
+        Err(error) => return Err(error),
+    }
+    relocate_across_volumes(from, to, &mut progress, cancel)
+}
+
+fn relocate_across_volumes(
+    from: &Path,
+    to: &Path,
+    progress: &mut impl FnMut(RelocationProgress),
+    cancel: &AtomicBool,
+) -> io::Result<RelocationOutcome> {
+    let checkpoint = checkpoint::MoveCheckpoint::new(from, to);
+    checkpoint.remove_stale_staging()?;
+    let snapshot = scan::Snapshot::read(from, progress, cancel)?;
+    ensure_free_space(to, snapshot.bytes())?;
+    check_cancelled(cancel)?;
+    let staging = tempfile::Builder::new()
+        .prefix(checkpoint.staging_prefix())
+        .tempdir_in(to.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    copy::copy(from, staging.path(), &snapshot, progress, cancel)?;
+    verify(from, staging.path(), &snapshot, progress, cancel)?;
+    check_cancelled(cancel)?;
+    checkpoint.record_copy(staging.path())?;
+    publish(staging.path(), to, progress, &snapshot, cancel)?;
+    Ok(RelocationOutcome::Copied)
+}
+
+fn validate_paths(from: &Path, to: &Path) -> io::Result<()> {
+    let source = fs::symlink_metadata(from)?;
+    if !crate::is_real_directory(&source) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The current workspace is not a real directory.",
+        ));
+    }
+    let source = dunce::canonicalize(from)?;
+    let target = std::path::absolute(to)?;
+    if source == target || source.starts_with(&target) || target.starts_with(&source) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The workspace destination overlaps the current workspace.",
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_destination_parent(to: &Path) -> io::Result<()> {
+    let parent = to.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(parent)
+}
+
+fn validate_destination(to: &Path) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(to) {
+        Ok(metadata) if crate::is_real_directory(&metadata) => metadata,
+        Ok(_) => return Err(io::ErrorKind::InvalidInput.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.is_dir() && fs::read_dir(to)?.next().is_none() {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "The workspace destination is not empty.",
+    ))
+}
+
+fn rename_to_empty_destination(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(to) {
+        Ok(_) => fs::remove_dir(to)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    super::instance_folders::rename_noreplace(from, to)
+}
+
+fn is_cross_volume(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::CrossesDevices
+        || (cfg!(windows) && error.raw_os_error() == Some(17))
+}
+
+fn ensure_free_space(to: &Path, required: u64) -> io::Result<()> {
+    let destination = dunce::canonicalize(to.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let disks = sysinfo::Disks::new_with_refreshed_list().map_err(io::Error::other)?;
+    let available = disks
+        .iter()
+        .filter(|disk| destination.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().components().count())
+        .map(|disk| disk.available_space())
+        .ok_or_else(|| {
+            io::Error::other("Could not determine free space for the workspace destination.")
+        })?;
+    if available < required {
+        return Err(io::Error::other(
+            "There is not enough free space for the workspace copy.",
+        ));
+    }
+    Ok(())
+}
+
+fn verify(
+    from: &Path,
+    staging: &Path,
+    snapshot: &scan::Snapshot,
+    progress: &mut impl FnMut(RelocationProgress),
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    progress(snapshot.progress(RelocationPhase::Verifying, 0, 0));
+    let current = scan::Snapshot::read(from, &mut |_| {}, cancel)?;
+    if !snapshot.same_source(&current) {
+        return Err(io::Error::other(
+            "The workspace changed while it was being copied.",
+        ));
+    }
+    let copied = scan::Snapshot::read(staging, &mut |_| {}, cancel)?;
+    if !snapshot.same_copy(&copied) {
+        return Err(io::Error::other("The workspace copy did not verify."));
+    }
+    progress(snapshot.progress(
+        RelocationPhase::Verifying,
+        snapshot.files(),
+        snapshot.bytes(),
+    ));
+    Ok(())
+}
+
+fn publish(
+    staging: &Path,
+    to: &Path,
+    progress: &mut impl FnMut(RelocationProgress),
+    snapshot: &scan::Snapshot,
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    progress(snapshot.progress(
+        RelocationPhase::Publishing,
+        snapshot.files(),
+        snapshot.bytes(),
+    ));
+    check_cancelled(cancel)?;
+    super::instance_folders::rename_noreplace(staging, to).map_err(classify_file_removal)
+}
+
+fn check_cancelled(cancel: &AtomicBool) -> io::Result<()> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Workspace relocation was cancelled.",
+        ));
+    }
+    Ok(())
+}
+
+/// Permanently removes the source after a successful workspace publication.
+pub fn remove_relocated_tree(from: &Path) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(from) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(classify_file_removal(error)),
+    };
+    if !crate::is_real_directory(&metadata) {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    fs::remove_dir_all(from).map_err(classify_file_removal)
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/backend/owners/storage/src/relocation.rs"]
+mod tests;
