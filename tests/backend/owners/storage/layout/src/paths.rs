@@ -6,7 +6,18 @@ fn platform_defaults_keep_data_cache_and_temporary_roots_separate() {
     let data = root.path().join("data");
     let cache = root.path().join("cache");
     let temp = root.path().join("temp");
-    let paths = crate::startup::installed_launcher(&data, &cache, &temp).unwrap();
+    let paths = crate::startup::installed_roots(&data, &cache, &temp)
+        .map(|roots| {
+            DataDir::from_resolved_roots(
+                RunMode::Installed,
+                roots.config,
+                roots.workspace,
+                roots.cache,
+                roots.temp,
+            )
+            .unwrap()
+        })
+        .unwrap();
     assert_eq!(paths.mode(), RunMode::Installed);
 
     assert_eq!(paths.identity(), data.join("AXLauncher"));
@@ -152,12 +163,9 @@ fn worker_scratch_uses_the_cache_scope() {
 fn installed_cache_has_a_subdirectory_when_platform_roots_coincide() {
     let root = tempfile::tempdir().unwrap();
     let paths =
-        crate::startup::installed_launcher(root.path(), root.path(), &root.path().join("temp"))
+        crate::startup::installed_roots(root.path(), root.path(), &root.path().join("temp"))
             .unwrap();
-    assert_eq!(
-        paths.path(DataPath::Cache),
-        root.path().join("AXLauncher/cache")
-    );
+    assert_eq!(paths.cache, root.path().join("AXLauncher/cache"));
 }
 
 #[test]
@@ -189,19 +197,21 @@ fn portable_paths_relocate_only_when_the_replacement_exists() {
     let data_path = current.join(".axolotl");
     let moved = data_path.join("profiles").join("Example");
     std::fs::create_dir_all(&moved).unwrap();
-    let mut data = DataDir::from_resolved_roots(
+    let data = DataDir::from_resolved_roots(
         RunMode::Portable,
         data_path.clone(),
-        data_path.clone(),
+        data_path,
         root.path().join("cache"),
         root.path().join("temp"),
     )
     .unwrap();
-    data.set_last_portable_root(Some(&previous));
     let saved = previous.join(".axolotl/profiles/Example");
-    assert_eq!(data.relocate_portable(&saved), Some(moved));
-    assert_eq!(data.relocate_portable(&root.path().join("unrelated")), None);
-    assert_eq!(data.relocate_portable(data.identity()), None);
+    assert_eq!(data.relocate_portable(&saved, &previous), Some(moved));
+    assert_eq!(
+        data.relocate_portable(&root.path().join("unrelated"), &previous),
+        None
+    );
+    assert_eq!(data.relocate_portable(data.identity(), &previous), None);
 }
 
 #[cfg(windows)]

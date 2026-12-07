@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_storage::{DataDir, Document, RunMode, write_atomic};
+use axlauncher_storage::{DataDir, DataPath, Document, RunMode, write_atomic};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -18,7 +18,7 @@ const SCHEMA_VERSION: u32 = 1;
 
 #[path = "locations/workspace.rs"]
 mod workspace;
-pub use workspace::{PendingWorkspace, WorkspaceAction, WorkspaceStage};
+pub use workspace::{PendingWorkspace, WorkspaceAction, WorkspaceChange, WorkspaceStage};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Locations {
@@ -53,11 +53,7 @@ impl Locations {
         self.minecraft_roots.retain(|root| root.id() != id);
     }
 
-    pub fn last_root(&self) -> Option<&Path> {
-        self.last_root.as_deref()
-    }
-
-    pub(crate) fn set_last_root(&mut self, root: Option<PathBuf>) {
+    fn set_last_root(&mut self, root: Option<PathBuf>) {
         self.last_root = root;
     }
 
@@ -110,7 +106,7 @@ pub fn load_locations(data: &DataDir) -> Result<Locations, LocationsError> {
 /// Rebases paths carried by a moved portable launcher and records its current location.
 pub fn prepare_portable(
     data: &DataDir,
-    refresh_java: impl FnOnce(&DataDir) -> Result<(), crate::javas::JavasError>,
+    refresh_java: impl FnOnce(&DataDir, &Path) -> Result<(), crate::javas::JavasError>,
     validate_root: impl Fn(&DataDir, &Path, Uuid, &[MinecraftRoot]) -> Option<PathBuf>,
 ) -> Result<Locations, LocationsError> {
     if data.mode() != RunMode::Portable {
@@ -124,13 +120,17 @@ pub fn prepare_portable(
     })?;
     let result = update_locations(data, |locations| {
         if let Some(previous) = locations
-            .last_root()
-            .filter(|previous| *previous != current)
+            .last_root
+            .as_deref()
+            .filter(|path| *path != current)
         {
-            let mut paths = data.clone();
-            paths.set_last_portable_root(Some(previous));
-            refresh_java(&paths)?;
-            relocate_roots(&paths, &mut locations.minecraft_roots, validate_root);
+            refresh_java(data, previous)?;
+            relocate_roots(
+                data,
+                previous,
+                &mut locations.minecraft_roots,
+                validate_root,
+            );
         }
         locations.set_last_root(Some(current.to_owned()));
         Ok(())
@@ -140,13 +140,14 @@ pub fn prepare_portable(
 
 fn relocate_roots(
     paths: &DataDir,
+    previous: &Path,
     roots: &mut [MinecraftRoot],
     validate_root: impl Fn(&DataDir, &Path, Uuid, &[MinecraftRoot]) -> Option<PathBuf>,
 ) {
     let mut registered = roots.to_vec();
     for root in roots {
         let relocated = paths
-            .relocate_portable(root.path())
+            .relocate_portable(root.path(), previous)
             .and_then(|path| validate_root(paths, &path, root.id(), &registered));
         if let Some(path) = relocated {
             *root = root.with_path(path);
@@ -242,7 +243,7 @@ fn validate(
         });
     }
     if let Some(pending) = locations.pending_workspace()
-        && !pending.is_valid(locations.workspace(), &data.default_workspace())
+        && !pending.is_valid(locations.workspace(), data.path(DataPath::DefaultWorkspace))
     {
         return Err(LocationsError::InvalidPending {
             path: path.to_owned(),

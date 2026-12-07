@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_minecraft_instances::{validate_root, validate_workspace};
-use axlauncher_state::locations::{Locations, LocationsError, WorkspaceAction};
+use axlauncher_state::locations::{
+    Locations, LocationsError, WorkspaceAction, WorkspaceChange, WorkspaceStage,
+};
 use axlauncher_storage::{DataDir, DataPath, Directory, Document, RunMode};
 use uuid::Uuid;
 
@@ -32,7 +34,9 @@ impl RootChange {
                 locations.add_minecraft_root(MinecraftRoot::new(path));
             }
             Self::Remove(id) => locations.remove_minecraft_root(id),
-            Self::CancelWorkspace => locations.cancel_workspace_change(),
+            Self::CancelWorkspace => {
+                locations.change_workspace(WorkspaceChange::Cancel);
+            }
         }
         Ok(())
     }
@@ -48,10 +52,18 @@ fn request_workspace(
             path: paths.document(Document::Locations),
         });
     }
+    if locations
+        .pending_workspace()
+        .is_some_and(|pending| pending.stage() == WorkspaceStage::Cleanup)
+    {
+        return Err(invalid_location(
+            "Restart to finish cleaning up the previous workspace before choosing another location.",
+        ));
+    }
     let from = paths.path(DataPath::Workspace).to_owned();
     let to = workspace_target(paths, selected.as_deref())?;
     if from == to {
-        locations.cancel_workspace_change();
+        locations.change_workspace(WorkspaceChange::Cancel);
         return Ok(());
     }
     if from.starts_with(&to) || to.starts_with(&from) {
@@ -66,7 +78,7 @@ fn request_workspace(
         }
         axlauncher_storage::WorkspaceDestination::Switch => WorkspaceAction::Switch,
     };
-    locations.request_workspace(from, to, action);
+    locations.change_workspace(WorkspaceChange::Request { from, to, action });
     Ok(())
 }
 
@@ -90,7 +102,7 @@ fn validate_target(
     candidate.set_directory(Directory::Workspace, Some(target))?;
     validate_workspace(
         &candidate,
-        target != paths.default_workspace(),
+        target != paths.path(DataPath::DefaultWorkspace),
         locations.minecraft_roots().map(MinecraftRoot::path),
     )?;
     Ok(())
@@ -108,7 +120,11 @@ fn add_root(
     let path = validate_root(candidate, &paths, registered.iter().copied())?;
     if let Some(pending) = locations.pending_workspace() {
         let mut destination = paths;
-        destination.set_directory(Directory::Workspace, Some(pending.to()))?;
+        let reserved = match pending.stage() {
+            WorkspaceStage::Requested => pending.to(),
+            WorkspaceStage::Cleanup => pending.from(),
+        };
+        destination.set_directory(Directory::Workspace, Some(reserved))?;
         validate_root(&path, &destination, registered.iter().copied())?;
     }
     Ok(path)

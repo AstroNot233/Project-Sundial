@@ -57,71 +57,51 @@ impl PendingWorkspace {
     }
 }
 
+pub enum WorkspaceChange {
+    Request {
+        from: PathBuf,
+        to: PathBuf,
+        action: WorkspaceAction,
+    },
+    Cancel,
+    ApplySwitch,
+    Published,
+    CleanupFinished,
+}
+
 impl Locations {
     pub fn pending_workspace(&self) -> Option<&PendingWorkspace> {
         self.pending.as_ref()
     }
 
-    pub fn request_workspace(&mut self, from: PathBuf, to: PathBuf, action: WorkspaceAction) {
-        self.pending = Some(PendingWorkspace {
-            from,
-            to,
-            action,
-            stage: WorkspaceStage::Requested,
-        });
-    }
-
-    pub fn cancel_workspace_change(&mut self) {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.stage == WorkspaceStage::Requested)
-        {
-            self.pending = None;
-        }
-    }
-
-    pub fn apply_workspace_switch(&mut self) -> bool {
-        let Some(pending) = self.pending.as_ref() else {
-            return false;
-        };
-        if pending.action != WorkspaceAction::Switch || pending.stage != WorkspaceStage::Requested {
-            return false;
-        }
-        self.workspace = Some(pending.to.clone());
-        self.pending = None;
-        true
-    }
-
-    pub fn mark_workspace_published(&mut self) -> bool {
-        let Some(pending) = self.pending.as_mut() else {
-            return false;
-        };
-        if pending.action != WorkspaceAction::Move || pending.stage != WorkspaceStage::Requested {
-            return false;
-        }
-        self.workspace = Some(pending.to.clone());
-        pending.stage = WorkspaceStage::Cleanup;
-        true
-    }
-
-    pub fn finish_workspace_cleanup(&mut self) -> bool {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.stage == WorkspaceStage::Cleanup)
-        {
-            self.pending = None;
+    pub fn change_workspace(&mut self, change: WorkspaceChange) -> bool {
+        if let WorkspaceChange::Request { from, to, action } = change {
+            self.pending = Some(PendingWorkspace {
+                from,
+                to,
+                action,
+                stage: WorkspaceStage::Requested,
+            });
             return true;
         }
-        false
-    }
-
-    pub fn keep_current_workspace(&mut self) -> bool {
-        if self.pending.is_some() {
-            self.pending = None;
-            return true;
+        let Some(pending) = &mut self.pending else {
+            return false;
+        };
+        match (change, pending.action, pending.stage) {
+            (WorkspaceChange::Cancel, _, WorkspaceStage::Requested)
+            | (WorkspaceChange::CleanupFinished, WorkspaceAction::Move, WorkspaceStage::Cleanup) => {
+                self.pending = None
+            }
+            (WorkspaceChange::ApplySwitch, WorkspaceAction::Switch, WorkspaceStage::Requested) => {
+                self.workspace = Some(pending.to.clone());
+                self.pending = None;
+            }
+            (WorkspaceChange::Published, WorkspaceAction::Move, WorkspaceStage::Requested) => {
+                self.workspace = Some(pending.to.clone());
+                pending.stage = WorkspaceStage::Cleanup;
+            }
+            _ => return false,
         }
-        false
+        true
     }
 }

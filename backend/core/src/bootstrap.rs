@@ -12,7 +12,7 @@ use axlauncher_event::{
     LifecyclePhase,
 };
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
-use axlauncher_storage::DataDir;
+use axlauncher_storage::{DataDir, DataPath};
 
 use super::content::ContentClient;
 pub use super::data::DataRoot;
@@ -99,7 +99,7 @@ fn resolve_workspace(paths: &mut DataDir, settings: &SettingsSnapshot) -> io::Re
     paths.set_directory(axlauncher_storage::Directory::Workspace, selected)?;
     axlauncher_minecraft_instances::validate_workspace(
         paths,
-        selected.is_some_and(|path| path != paths.default_workspace()),
+        selected.is_some_and(|path| path != paths.path(DataPath::DefaultWorkspace)),
         settings
             .minecraft_roots()
             .map(axlauncher_state::MinecraftRoot::path),
@@ -294,7 +294,8 @@ fn failed_startup(error: impl std::fmt::Display) -> StartupState {
     }
 }
 
-pub(super) fn finish_relocation(
+/// Continues desktop startup after the pending move or cleanup has settled.
+pub fn finish_relocation(
     lifecycle: &mut DesktopLifecycle,
     paths: DataDir,
     notice: Option<String>,

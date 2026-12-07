@@ -7,6 +7,9 @@ use crate::documents::{Document, ManagedFile, Scope};
 use crate::file_lock::LockError;
 use crate::game_dir::GameDir;
 use crate::minecraft::{NATIVE_ARCHIVE_CACHE, WORKSPACE_DIRECTORY};
+use crate::startup::absolute_directory;
+
+const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
 
 #[derive(Clone, Copy)]
 pub enum WorkerLibrary {
@@ -71,6 +74,7 @@ pub enum DataPath {
     Cache,
     Logs,
     Workspace,
+    DefaultWorkspace,
     Profiles,
     Temp,
     JavaVersions,
@@ -89,7 +93,6 @@ pub enum ScratchSpace {
 #[derive(Debug, Clone)]
 pub struct DataDir {
     config: Arc<DirectoryConfig>,
-    last_portable_root: Option<Arc<Path>>,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +105,7 @@ struct DirectoryConfig {
     caches: PathBuf,
     logs: PathBuf,
     workspace: PathBuf,
+    default_workspace: PathBuf,
     instances: PathBuf,
     temp: PathBuf,
     game: GameDir,
@@ -131,6 +135,11 @@ impl DirectoryConfig {
             auth_agent: caches
                 .join("authlib-injector")
                 .join("authlib-injector-1.2.8.jar"),
+            default_workspace: if mode == RunMode::Portable {
+                data.clone()
+            } else {
+                data.join(WORKSPACE_DIRECTORY)
+            },
             data,
             caches,
             instances: workspace.join("profiles"),
@@ -142,6 +151,25 @@ impl DirectoryConfig {
 }
 
 impl DataDir {
+    /// Resolves launcher roots from the environment and platform locations.
+    pub fn startup() -> io::Result<Self> {
+        if let Some(root) = std::env::var_os(DATA_DIR_ENV).filter(|root| !root.is_empty()) {
+            return Self::isolated(root);
+        }
+        let roots = crate::startup::resolve()?;
+        Self::from_resolved_roots(
+            if roots.portable {
+                RunMode::Portable
+            } else {
+                RunMode::Installed
+            },
+            roots.config,
+            roots.workspace,
+            roots.cache,
+            roots.temp,
+        )
+    }
+
     /// Explicit roots keep data, cache, instances, and scratch files together.
     pub fn isolated(root: impl AsRef<Path>) -> io::Result<Self> {
         let data = absolute_directory(root.as_ref())?;
@@ -170,7 +198,6 @@ impl DataDir {
         }
         Ok(Self {
             config: Arc::new(DirectoryConfig::new(mode, data, workspace, cache, temp)),
-            last_portable_root: None,
         })
     }
 
@@ -185,14 +212,9 @@ impl DataDir {
             .flatten()
     }
 
-    pub fn set_last_portable_root(&mut self, previous: Option<&Path>) {
-        self.last_portable_root = previous.map(Arc::from);
-    }
-
     /// Rewrites a missing path if it can be found relative to the new portable root.
-    pub fn relocate_portable(&self, path: &Path) -> Option<PathBuf> {
+    pub fn relocate_portable(&self, path: &Path, previous: &Path) -> Option<PathBuf> {
         let current = self.portable_root()?;
-        let previous = self.last_portable_root.as_deref()?;
         if previous == current || path.try_exists().ok()? {
             return None;
         }
@@ -207,7 +229,7 @@ impl DataDir {
                 let workspace = path
                     .map(absolute_directory)
                     .transpose()?
-                    .unwrap_or_else(|| self.default_workspace());
+                    .unwrap_or_else(|| self.path(DataPath::DefaultWorkspace).to_owned());
                 let paths = &self.config;
                 self.config = Arc::new(DirectoryConfig::new(
                     paths.mode,
@@ -219,14 +241,6 @@ impl DataDir {
             }
         }
         Ok(())
-    }
-
-    pub fn default_workspace(&self) -> PathBuf {
-        if self.mode() == RunMode::Portable {
-            self.identity().to_owned()
-        } else {
-            self.identity().join(WORKSPACE_DIRECTORY)
-        }
     }
 
     /// Opens a selected workspace or creates the default workspace when absent.
@@ -255,6 +269,7 @@ impl DataDir {
             DataPath::Cache => &paths.caches,
             DataPath::Logs => &paths.logs,
             DataPath::Workspace => &paths.workspace,
+            DataPath::DefaultWorkspace => &paths.default_workspace,
             DataPath::Profiles => &paths.instances,
             DataPath::Temp => &paths.temp,
             DataPath::JavaVersions => &paths.java_versions,
@@ -330,25 +345,6 @@ fn private_scratch(root: &Path) -> io::Result<tempfile::TempDir> {
         scratch.permissions(fs::Permissions::from_mode(0o700));
     }
     scratch.tempdir_in(root)
-}
-
-pub(crate) fn absolute_directory(path: &Path) -> io::Result<PathBuf> {
-    if path.as_os_str().is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Enter a directory.",
-        ));
-    }
-    let path = std::path::absolute(path)?;
-    match fs::metadata(&path) {
-        Ok(metadata) if !metadata.is_dir() => Err(io::Error::new(
-            io::ErrorKind::NotADirectory,
-            format!("{} is not a directory.", path.display()),
-        )),
-        Ok(_) => Ok(path),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path),
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(test)]

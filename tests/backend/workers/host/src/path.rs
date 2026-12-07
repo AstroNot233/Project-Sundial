@@ -47,7 +47,7 @@ fn a_disconnected_scratch_directory_does_not_invalidate_a_worker_snapshot() {
     let data = DataDir::isolated(temp.path()).unwrap();
     let scratch = data.path(DataPath::Temp);
     let snapshot = DataRoots::capture(&data);
-    std::fs::write(&scratch, b"path is no longer a directory").unwrap();
+    std::fs::write(scratch, b"path is no longer a directory").unwrap();
 
     let rebuilt = snapshot.rebuild().unwrap();
     assert_eq!(rebuilt.path(DataPath::Temp), scratch);

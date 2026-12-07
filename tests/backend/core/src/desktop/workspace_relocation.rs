@@ -29,7 +29,11 @@ impl Fixture {
         .unwrap();
         fs::create_dir_all(from.join("profiles")).unwrap();
         update_locations(&data, |locations| {
-            locations.request_workspace(from.clone(), to.clone(), action);
+            locations.change_workspace(WorkspaceChange::Request {
+                from: from.clone(),
+                to: to.clone(),
+                action,
+            });
             Ok(())
         })
         .unwrap();
@@ -82,7 +86,7 @@ fn startup_defers_discovery_until_the_move_rebases_managed_java() {
     let WorkspaceRelocationResult::Completed { data, notice: None } = result else {
         panic!("workspace should complete without a notice");
     };
-    let startup = client.finish_startup(&mut lifecycle, data, None);
+    let startup = bootstrap::finish_relocation(&mut lifecycle, data, None);
     assert_eq!(startup.state.paths.unwrap().workspace(), fixture.to);
     assert!(!fixture.from.exists());
     let catalog = axlauncher_state::javas::load(&fixture.data).unwrap();
@@ -125,7 +129,7 @@ fn cancelling_before_publication_clears_pending_and_opens_the_original_workspace
     let WorkspaceRelocationResult::Cancelled { data } = result else {
         panic!("move should cancel");
     };
-    let startup = client.finish_startup(&mut lifecycle, data, None);
+    let startup = bootstrap::finish_relocation(&mut lifecycle, data, None);
     assert_eq!(startup.state.paths.unwrap().workspace(), fixture.from);
     assert!(
         load_locations(&fixture.data)
@@ -152,4 +156,30 @@ fn startup_recovers_a_published_move_before_its_locations_commit() {
     assert_eq!(locations.workspace(), Some(fixture.to.as_path()));
     assert!(locations.pending_workspace().is_none());
     assert!(!fixture.from.exists());
+}
+
+#[test]
+fn startup_retries_cleanup_after_the_destination_becomes_active() {
+    let fixture = Fixture::new(WorkspaceAction::Move);
+    axlauncher_storage::relocate_tree(&fixture.from, &fixture.to, |_| {}, &AtomicBool::new(false))
+        .unwrap();
+    update_locations(&fixture.data, |locations| {
+        assert!(locations.change_workspace(WorkspaceChange::Published));
+        Ok(())
+    })
+    .unwrap();
+
+    let mut lifecycle = DesktopLifecycle::start().unwrap();
+    let startup = bootstrap::initialize(&mut lifecycle, Ok(fixture.data.clone()));
+    let client = startup.relocation.unwrap();
+    assert!(client.is_cleanup());
+    let result = futures::executor::block_on(client.start(Arc::default())).unwrap();
+    let WorkspaceRelocationResult::Completed { data, notice: None } = result else {
+        panic!("cleanup should complete without a notice");
+    };
+    assert_eq!(data.path(DataPath::Workspace), fixture.to);
+    let locations = load_locations(&data).unwrap();
+    assert_eq!(locations.workspace(), Some(fixture.to.as_path()));
+    assert!(locations.pending_workspace().is_none());
+    assert!(!axlauncher_storage::workspace_move_published(&fixture.from, &fixture.to).unwrap());
 }

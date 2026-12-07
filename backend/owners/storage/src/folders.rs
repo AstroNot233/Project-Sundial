@@ -4,10 +4,10 @@
 //! Desktop file manager and recycle bin integration.
 
 use std::path::Path;
-
-pub use axlauncher_storage_layout::is_real_directory;
-use axlauncher_storage_layout::is_reparse_point;
 use std::{fs, io};
+
+pub use axlauncher_storage_layout::portable::is_real_directory;
+use axlauncher_storage_layout::portable::is_reparse_point;
 
 #[cfg(target_os = "macos")]
 mod macos;

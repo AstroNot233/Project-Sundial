@@ -164,5 +164,29 @@ fn retry_removes_identifiable_staging_left_by_an_interrupted_process() {
     assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_destination_on_another_volume_uses_copy_and_retains_the_source_until_cleanup() {
+    let Some(volume) = std::env::var_os("AXLAUNCHER_TEST_RELOCATION_VOLUME") else {
+        return;
+    };
+    let source_root = tempfile::tempdir().unwrap();
+    let target_root = tempfile::tempdir_in(volume).unwrap();
+    let source = source_root.path().join("workspace");
+    let target = target_root.path().join("workspace");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("file"), b"copy across volumes").unwrap();
+    let relocated = relocate_tree(&source, &target, |_| {}, &AtomicBool::new(false)).unwrap();
+    assert_eq!(relocated, RelocationOutcome::Copied);
+    assert!(source.is_dir());
+    assert_eq!(
+        fs::read(target.join("file")).unwrap(),
+        b"copy across volumes"
+    );
+    remove_relocated_tree(&source).unwrap();
+    finish_relocation_receipt(&source, &target).unwrap();
+    assert!(!source.exists());
+}
+
 use std::io;
 use std::sync::atomic::Ordering;

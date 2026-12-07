@@ -58,7 +58,7 @@ pub use console_log::open_instance_console_log;
 pub use axlauncher_storage_layout::{
     AssetPath, ContentWriterLock, DataDir, DataPath, Directory, DirectoryDocument, Document,
     GameAccess, GameDir, GameLayout, LockError, ManagedFile, RunMode, ScratchSpace, VersionPath,
-    WorkerLibrary, rebase, stage_instance,
+    WorkerLibrary, stage_instance,
 };
 mod java_paths;
 #[cfg(windows)]
@@ -73,7 +73,7 @@ pub fn canonical_game_path(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)
 }
 
-pub use axlauncher_storage_layout::launcher_executable;
+pub use axlauncher_storage_layout::{portable::rebase, startup::launcher_executable};
 
 /// Replaces `path` with `bytes` by writing a sibling temporary file and renaming
 /// it over the target.

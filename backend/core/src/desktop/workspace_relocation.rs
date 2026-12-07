@@ -10,8 +10,8 @@ use std::sync::{Arc, atomic::AtomicBool};
 use axlauncher_event::EventOrigin;
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use axlauncher_state::locations::{
-    LocationsError, PendingWorkspace, WorkspaceAction, WorkspaceStage, load_locations,
-    update_locations,
+    LocationsError, PendingWorkspace, WorkspaceAction, WorkspaceChange, WorkspaceStage,
+    load_locations, update_locations,
 };
 use axlauncher_storage::{DataDir, DataPath, Directory, Document};
 
@@ -106,15 +106,6 @@ impl WorkspaceRelocationClient {
         }
     }
 
-    pub fn finish_startup(
-        &self,
-        lifecycle: &mut super::events::DesktopLifecycle,
-        data: DataDir,
-        notice: Option<String>,
-    ) -> super::bootstrap::StartupSnapshot {
-        super::bootstrap::finish_relocation(lifecycle, data, notice)
-    }
-
     fn execute(
         &self,
         cancel: &AtomicBool,
@@ -172,10 +163,10 @@ impl WorkspaceRelocationClient {
             cancel,
         ) {
             Ok(_) => {
-                locations.mark_workspace_published();
+                locations.change_workspace(WorkspaceChange::Published);
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                locations.cancel_workspace_change()
+                locations.change_workspace(WorkspaceChange::Cancel);
             }
             Err(error) => return Err(error.into()),
         }
@@ -215,7 +206,7 @@ impl WorkspaceRelocationClient {
                 "The new workspace is active. Cleanup will retry on the next start: {error}"
             )));
         }
-        locations.finish_workspace_cleanup();
+        locations.change_workspace(WorkspaceChange::CleanupFinished);
         Ok(None)
     }
 
@@ -239,7 +230,7 @@ impl WorkspaceRelocationClient {
         {
             return Err(self.invalid_pending());
         }
-        locations.cancel_workspace_change();
+        locations.change_workspace(WorkspaceChange::Cancel);
         Ok(())
     }
 
@@ -335,7 +326,7 @@ fn validate_move_paths(
         .map(axlauncher_state::MinecraftRoot::path);
     axlauncher_minecraft_instances::validate_workspace(
         &source,
-        pending.from() != data.default_workspace(),
+        pending.from() != data.path(DataPath::DefaultWorkspace),
         registered.chain([pending.to()]),
     )?;
     Ok(())
@@ -367,7 +358,9 @@ pub(super) fn apply_switch(
     }
     update_locations(data, |locations| {
         validate_pending_destination(data, pending, locations)?;
-        if locations.pending_workspace() == Some(pending) && locations.apply_workspace_switch() {
+        if locations.pending_workspace() == Some(pending)
+            && locations.change_workspace(WorkspaceChange::ApplySwitch)
+        {
             Ok(())
         } else {
             Err(LocationsError::InvalidPending {
@@ -387,7 +380,7 @@ fn validate_pending_destination(
     target.set_directory(Directory::Workspace, Some(pending.to()))?;
     axlauncher_minecraft_instances::validate_workspace(
         &target,
-        target.path(DataPath::Workspace) != data.default_workspace(),
+        target.path(DataPath::Workspace) != data.path(DataPath::DefaultWorkspace),
         locations
             .minecraft_roots()
             .map(axlauncher_state::MinecraftRoot::path),
