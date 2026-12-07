@@ -55,7 +55,7 @@ fn packaged_settings_edits_preserve_scope_and_do_not_affect_launch() {
     startup_inspection_preview_and_offline_launch_do_not_start_settings(
         &fixture, &instance, &events,
     );
-    settings_worker_failure_does_not_write_and_retry_respects_the_selected_root(
+    settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
         &fixture, &instance, &events,
     );
     let (_, client) = load_startup_with_events(fixture.data.clone(), &events);
@@ -100,7 +100,7 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
 ) {
     let marker = Document::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
-    let root = fixture.data.layers().archive();
+    let root = fixture.data.path(DataPath::Root);
     assert!(!fixture.has_extracted_libraries());
     for (baseline, choice, expected) in [
         (
@@ -170,13 +170,20 @@ fn reset_and_rename(fixture: &Fixture, directory: &Path, events: &DesktopEvents)
     assert_eq!(target(&fixture.data).directory(), directory);
 }
 
-fn settings_worker_failure_does_not_write_and_retry_respects_the_selected_root(
+fn settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
     fixture: &Fixture,
     baseline: &InstanceTarget,
     events: &DesktopEvents,
 ) {
-    let other = DataDir::isolated(fixture.root.path().join("second root")).unwrap();
-    let cache = other.path(DataPath::Cache);
+    let mut other = DataDir::isolated(fixture.root.path().join("second root")).unwrap();
+    let workspace = fixture.root.path().join("custom workspace");
+    let cache = fixture.root.path().join("custom cache");
+    other
+        .set_directory(Directory::Workspace, Some(&workspace))
+        .unwrap();
+    other
+        .set_directory(Directory::AppCache, Some(&cache))
+        .unwrap();
     profile::create(
         other.path(DataPath::Profiles),
         "Other",
@@ -187,7 +194,7 @@ fn settings_worker_failure_does_not_write_and_retry_respects_the_selected_root(
     let marker = Document::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
     let blocker = cache.join("workers");
-    fs::create_dir_all(cache).unwrap();
+    fs::create_dir_all(&cache).unwrap();
     fs::write(&blocker, "no scratch here").unwrap();
     let result = instance_settings::rename(
         &other,
@@ -215,7 +222,7 @@ fn settings_worker_failure_does_not_write_and_retry_respects_the_selected_root(
     while fs::read_dir(&blocker).unwrap().count() != 0 {
         assert!(
             Instant::now() < deadline,
-            "second root's worker cache was not cleaned up"
+            "overridden cache was not cleaned up"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -334,7 +341,7 @@ fn mismatched_settings_image_is_refused_without_a_write() {
     assert!(error.contains("worker library does not match the embedded image"));
     assert!(
         !Document::Settings
-            .path(fixture.data.layers().archive())
+            .path(fixture.data.path(DataPath::Root))
             .exists()
     );
     fixture.wait_for_cleanup();

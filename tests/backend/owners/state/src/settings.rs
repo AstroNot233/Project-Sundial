@@ -203,7 +203,7 @@ fn heap_edits_preserve_old_v1_envelopes_and_non_memory_values() {
 fn an_unreadable_document_is_quarantined_and_defaults_apply() {
     let temp = TempRoot::new();
     seed(temp.path(), "{ not a document }");
-    let existing = temp.path().join("settings.json.invalid");
+    let existing = ManagedFile::SettingsQuarantine(0).path(temp.path());
     fs::write(&existing, "existing backup").unwrap();
     let loaded = load_settings(temp.path()).expect("load");
 
@@ -215,7 +215,7 @@ fn an_unreadable_document_is_quarantined_and_defaults_apply() {
         fs::read_to_string(path).expect("kept bytes"),
         "{ not a document }"
     );
-    assert_eq!(path, &ManagedFile::SettingsQuarantine(0).path(temp.path()));
+    assert_eq!(path, &ManagedFile::SettingsQuarantine(1).path(temp.path()));
     assert_eq!(path.parent(), Document::Settings.path(temp.path()).parent());
     assert_eq!(fs::read_to_string(existing).unwrap(), "existing backup");
     assert!(Document::Settings.path(temp.path()).is_file());

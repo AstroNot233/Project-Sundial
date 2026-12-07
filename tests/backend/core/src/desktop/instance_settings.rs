@@ -37,11 +37,17 @@ fn a_successful_reply_must_validate_the_exact_requested_edit() {
 }
 
 #[test]
-fn a_stale_scope_cannot_edit_an_instance_from_another_root() {
+fn a_stale_scope_cannot_edit_an_instance_in_the_same_shared_profile_root() {
     let root = tempfile::tempdir().unwrap();
     let first = DataDir::isolated(root.path().join("first")).unwrap();
+    let mut other = DataDir::isolated(root.path().join("other")).unwrap();
     let profiles = first.path(DataPath::Profiles);
-    let other = DataDir::isolated(root.path().join("other")).unwrap();
+    other
+        .set_directory(
+            axlauncher_storage::Directory::Workspace,
+            Some(first.path(DataPath::Workspace)),
+        )
+        .unwrap();
     profile::create(profiles, "First", profile::Game::new("1.21.11")).unwrap();
     let discovered = profile::discover(profiles);
     let instance = InstanceTarget::new(&discovered.instances[0], &first);

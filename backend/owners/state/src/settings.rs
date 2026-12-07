@@ -66,10 +66,10 @@ pub struct LoadedSettings {
 /// Reads the settings under `root`, creating the file with defaults when none
 /// exists.
 ///
-/// A document that does not parse is moved to `settings.json.invalid`, so the
-/// damaged bytes stay inspectable, and defaults are written in its place. A
-/// document from another schema is read as defaults and left as it is: it
-/// belongs to another build, and rewriting it would destroy that build's data.
+/// A document that does not parse is moved to `settings.json.invalid`, with
+/// a numbered suffix if a backup already exists. Defaults are written in its
+/// place. A document from another schema is read as defaults and left as it is
+/// so that the build that wrote it can still read it.
 pub fn load_settings(root: &Path) -> Result<LoadedSettings, SettingsError> {
     let _guard = lock_settings(root)?;
     let path = Document::Settings.path(root);

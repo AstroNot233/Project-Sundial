@@ -126,10 +126,14 @@ fn missing_libraries_reports_an_absent_artifact() {
 
 #[test]
 fn a_maven_copy_does_not_satisfy_a_shared_classifier_download() {
-    use axlauncher_storage::DataDir;
+    use axlauncher_storage::{DataDir, Directory};
 
     let data = tempfile::tempdir().unwrap();
-    let paths = DataDir::isolated(data.path()).unwrap();
+    let mut paths = DataDir::isolated(data.path()).unwrap();
+    let workspace = data.path().join("custom-workspace");
+    paths
+        .set_directory(Directory::Workspace, Some(&workspace))
+        .unwrap();
     let game_root = paths.game();
     let mut library = library(artifact("org/example/example-1.0.jar"), None);
     library.natives = Some(BTreeMap::from([(
@@ -146,9 +150,8 @@ fn a_maven_copy_does_not_satisfy_a_shared_classifier_download() {
     assert_eq!(files.len(), 1);
     assert_eq!(
         files[0].path,
-        game_root
-            .root()
-            .join("natives/archive")
+        workspace
+            .join("cache/minecraft-natives")
             .join(format!("{ABC_SHA1}.jar"))
     );
 }

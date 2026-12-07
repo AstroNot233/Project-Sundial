@@ -606,6 +606,7 @@ dependencies = [
 name = "axlauncher_accounts"
 version = "0.1.0"
 dependencies = [
+ "axlauncher_attributes",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_spi",
@@ -1177,13 +1178,13 @@ version = "0.1.0"
 dependencies = [
  "atomicwrites",
  "axlauncher_attributes",
- "axlauncher_install_marker",
  "axlauncher_spi",
  "axlauncher_storage_layout",
  "cap-fs-ext",
  "cap-std",
  "dirs 7.0.0",
  "dunce",
+ "hex",
  "keyring",
  "libc",
  "objc2-foundation 0.3.2",
@@ -1204,6 +1205,7 @@ name = "axlauncher_storage_layout"
 version = "0.1.0"
 dependencies = [
  "axlauncher_attributes",
+ "dirs 7.0.0",
  "hex",
  "sha2 0.11.3",
  "tempfile",

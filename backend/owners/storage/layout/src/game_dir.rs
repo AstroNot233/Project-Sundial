@@ -62,11 +62,20 @@ pub struct GameDir {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameLayout {
     Axolotl,
-    AxolotlShared,
+    AxolotlShared { archive_cache: PathBuf },
     Minecraft { launcher_cache: PathBuf },
 }
 
 impl GameDir {
+    pub(super) fn shared(root: PathBuf, native_cache: PathBuf) -> Self {
+        Self::new(
+            root,
+            GameLayout::AxolotlShared {
+                archive_cache: native_cache,
+            },
+        )
+    }
+
     /// A caller-supplied game root with an explicit filesystem layout.
     pub fn new(root: impl Into<PathBuf>, layout: GameLayout) -> Self {
         let root = root.into();
@@ -105,9 +114,6 @@ impl GameDir {
             VersionPath::ClientJar => self.version_folder(id).join(format!("{id}.jar")),
             VersionPath::LocalNatives if self.is_minecraft() => {
                 self.version_folder(id).join(format!("{id}-natives"))
-            }
-            VersionPath::LocalNatives if self.layout == GameLayout::AxolotlShared => {
-                self.root.join("natives/extracted").join(id)
             }
             VersionPath::LocalNatives => self.root.join("natives").join(id),
             VersionPath::LogConfig if self.is_minecraft() => {
@@ -209,8 +215,8 @@ impl GameDir {
 
     pub fn natives(&self, id: &str) -> io::Result<PathBuf> {
         match &self.layout {
-            GameLayout::Axolotl | GameLayout::AxolotlShared => {
-                Ok(self.version_path(id, VersionPath::LocalNatives))
+            GameLayout::Axolotl | GameLayout::AxolotlShared { .. } => {
+                Ok(self.root.join("natives").join(id))
             }
             GameLayout::Minecraft { launcher_cache } => minecraft::native_directory(
                 &self.version_folder(id),
@@ -225,13 +231,15 @@ impl GameDir {
     /// A shared tree caches it by SHA-1 when the hash is usable. Other trees
     /// and classifiers without a usable hash use the manifest's Maven layout.
     pub fn native_classifier_archive(&self, maven_relative: &Path, sha1: Option<&str>) -> PathBuf {
-        if self.layout == GameLayout::AxolotlShared
-            && let Some(sha1) = sha1.filter(|hash| is_sha1(hash))
+        if let (
+            GameLayout::AxolotlShared {
+                archive_cache: cache,
+            },
+            Some(sha1),
+        ) = (&self.layout, sha1)
+            && is_sha1(sha1)
         {
-            return self
-                .root
-                .join("natives/archive")
-                .join(format!("{sha1}.jar"));
+            return cache.join(format!("{sha1}.jar"));
         }
         self.libraries().join(maven_relative)
     }

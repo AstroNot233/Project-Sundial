@@ -40,26 +40,6 @@ impl AccountId {
         }
     }
 
-    /// Derives a namespaced L3 directory component from the account kind and identity.
-    pub fn directory_id(self) -> String {
-        let (namespace, name) = match self {
-            Self::Offline(uuid) => (*uuid.as_bytes(), [0u8; 32]),
-            Self::Microsoft(uuid) => (*uuid.as_bytes(), [1u8; 32]),
-            Self::Yggdrasil { profile, server } => {
-                let mut name = [0u8; 32];
-                name[..16].copy_from_slice(profile.as_bytes());
-                name[16..].copy_from_slice(server.as_bytes());
-                (*Uuid::new_v5(&Uuid::NAMESPACE_OID, &name).as_bytes(), name)
-            }
-        };
-        let mut input = [0u8; 48];
-        input[..16].copy_from_slice(&namespace);
-        input[16..].copy_from_slice(&name);
-        axlauncher_storage::directory_id::encode(
-            *Uuid::new_v5(&Uuid::NAMESPACE_OID, &input).as_bytes(),
-        )
-    }
-
     pub fn is_online(self) -> bool {
         !matches!(self, Self::Offline(_))
     }

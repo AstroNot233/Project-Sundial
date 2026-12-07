@@ -57,7 +57,10 @@ impl ContentIndex {
     pub fn with_clock(data: &DataDir, clock: Arc<dyn Clock>, random: fastrand::Rng) -> Self {
         Self {
             database: database::Database::new(data.path(DataPath::ContentIndex)),
-            icons: data.path(DataPath::ContentIcons).to_path_buf(),
+            icons: icons::index_root(
+                data.path(DataPath::ContentIcons),
+                data.path(DataPath::ContentIndex),
+            ),
             clock,
             random: Arc::new(Mutex::new(random)),
         }

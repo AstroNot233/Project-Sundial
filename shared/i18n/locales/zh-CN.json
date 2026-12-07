@@ -480,5 +480,6 @@
   "settings.sources.title": "服务来源",
   "settings.theme.light": "浅色主题",
   "settings.title": "环境与设置",
+  "settings.workspace.default": "使用默认目录",
   "settings.workspace.label": "工作区"
 }

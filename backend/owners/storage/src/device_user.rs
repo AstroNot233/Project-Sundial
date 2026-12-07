@@ -8,17 +8,19 @@ use sha2::{Digest, Sha256};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind, get_current_pid};
 use uuid::Uuid;
 
-use crate::{AtomicFile, directory_id};
+use crate::AtomicFile;
 
 /// The account namespace for the current OS user on this installation.
-pub(super) struct DeviceUserId(String);
+pub struct DeviceUserId(String);
 
 impl DeviceUserId {
-    pub(crate) fn current(bindings: &Path) -> io::Result<Self> {
+    pub fn current() -> io::Result<Self> {
+        let config =
+            dirs::config_local_dir().map(|path| path.join("AXLauncher").join("device-users"));
         Self::resolve(
             process_principal().as_deref(),
             machine_id().as_deref(),
-            Some(bindings),
+            config.as_deref(),
         )
     }
 
@@ -50,11 +52,8 @@ fn unavailable() -> io::Error {
 }
 
 fn digest(kind: &str, value: &str) -> String {
-    let input = format!("axlauncher:{kind}:v2\0{}\0{value}", std::env::consts::OS);
-    let digest = Sha256::digest(input);
-    let mut short = [0; 16];
-    short.copy_from_slice(&digest[..16]);
-    directory_id::encode(short)
+    let input = format!("axlauncher:{kind}:v1\0{}\0{value}", std::env::consts::OS);
+    hex::encode(Sha256::digest(input))
 }
 
 fn installation_namespace(directory: &Path, native: Option<&str>) -> io::Result<DeviceUserId> {
@@ -98,7 +97,10 @@ fn initialize(path: &Path, seed: Option<&str>) -> io::Result<DeviceUserId> {
 }
 
 fn is_digest(value: &str) -> bool {
-    directory_id::decode(value).is_some()
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn process_principal() -> Option<String> {
