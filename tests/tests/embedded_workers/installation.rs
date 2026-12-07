@@ -61,7 +61,16 @@ async fn wait_http(server: &LocalFile) {
 #[test]
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn embedded_install_relays_files_and_drains_only_its_own_writes() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
+    let data = DataDir::from_resolved_roots(
+        fixture.data.mode(),
+        fixture.data.identity().to_owned(),
+        fixture.data.path(DataPath::Workspace).to_owned(),
+        fixture.root.path().join("alternate cache"),
+        fixture.data.path(DataPath::Temp).to_owned(),
+    )
+    .unwrap();
+    fixture.data = data;
     fixture
         .images
         .configure_for_executable(fixture.source_executable.clone());

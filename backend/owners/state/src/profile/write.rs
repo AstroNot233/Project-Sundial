@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use axlauncher_attributes::compat;
-use axlauncher_storage::{Document, write_atomic};
+use axlauncher_storage::{DirectoryDocument, write_atomic};
 use serde_json::Value;
 
 use crate::document::Schema;
@@ -26,7 +26,7 @@ use super::{Profile, ProfileWriteError, SCHEMA_VERSION, is_link, validate};
 pub fn save(directory: &Path, profile: &Profile) -> Result<(), ProfileWriteError> {
     validate(profile).map_err(|reason| ProfileWriteError::Invalid { reason })?;
 
-    let path = Document::Profile.path(directory);
+    let path = DirectoryDocument::Profile.path(directory);
     let existing = read_existing_marker(&path)?;
 
     let mut document = serde_json::to_value(profile).map_err(|error| ProfileWriteError::Write {

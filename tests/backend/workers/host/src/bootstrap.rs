@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
-use super::worker_executable;
+use super::launcher_executable;
 
 const REEXEC_PROBE: &str = "AXLAUNCHER_TEST_REEXEC_PROBE";
 const TEST_NAME: &str = "bootstrap::tests::can_reexec_after_the_installed_binary_is_replaced";
@@ -11,7 +11,7 @@ const TEST_NAME: &str = "bootstrap::tests::can_reexec_after_the_installed_binary
 fn can_reexec_after_the_installed_binary_is_replaced() {
     if std::env::var_os(REEXEC_PROBE).is_some() {
         std::io::stdin().read_exact(&mut [0]).unwrap();
-        let output = Command::new(worker_executable().unwrap())
+        let output = Command::new(launcher_executable().unwrap())
             .arg("--list")
             .output()
             .unwrap();
@@ -48,9 +48,9 @@ const LAUNCHER_PATH_PROBE: &str = "AXLAUNCHER_TEST_LAUNCHER_PATH";
 
 #[test]
 fn the_launcher_path_variable_names_the_executable() {
-    let reported = std::env::temp_dir().join("axlauncher-launcher-path");
+    let reported = std::env::current_exe().unwrap();
     if std::env::var_os(LAUNCHER_PATH_PROBE).is_some() {
-        assert_eq!(worker_executable().unwrap(), reported);
+        assert_eq!(launcher_executable().unwrap(), reported);
         return;
     }
 

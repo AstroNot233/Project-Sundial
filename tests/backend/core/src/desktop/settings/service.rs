@@ -10,7 +10,7 @@ use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, PostHook, Registration,
     ScopedRegistration,
 };
-use axlauncher_storage::{DataPath, Document};
+use axlauncher_storage::Document;
 
 use super::*;
 use crate::desktop::events::DesktopLifecycle;
@@ -80,7 +80,15 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let root = tempfile::tempdir().unwrap();
-    let data = DataDir::isolated(root.path()).unwrap();
+    let config = root.path().join("config");
+    let data = DataDir::from_resolved_roots(
+        axlauncher_storage::RunMode::Installed,
+        config.clone(),
+        config.join(".axolotl"),
+        config.join("cache"),
+        root.path().join("tmp"),
+    )
+    .unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let service = SettingsClient::new(data.clone(), &lifecycle.events());
     let (sent, commits) = mpsc::channel();
@@ -259,18 +267,13 @@ fn unavailable_heap_worker_settles_without_a_fallback_write() {
         Err(SettingsCommandError::HeapEdit(EditError::Worker(_)))
     ));
     assert_unversioned_terminal(&fixture, SettingsOutcome::Failed);
-    assert!(
-        !Document::Settings
-            .path(fixture.data.layers().archive())
-            .exists()
-    );
+    assert!(!fixture.data.document(Document::Settings).exists());
 }
 
 #[test]
 fn cancelling_a_queued_heap_edit_settles_once_without_a_write() {
     let fixture = fixture();
-    let root = fixture.data.layers().archive();
-    let lock = Document::Settings.lock(root).unwrap();
+    let lock = fixture.data.lock_document(Document::Settings).unwrap();
     let before = fixture
         .service
         .submit(SettingsRequest::Theme(ThemeChoice::Light));
@@ -366,9 +369,7 @@ fn a_closed_bus_rejects_before_the_write() {
 #[test]
 fn submitting_a_settings_write_does_not_wait_for_the_document_lock() {
     let fixture = fixture();
-    let lock = Document::Settings
-        .lock(fixture.data.layers().archive())
-        .unwrap();
+    let lock = fixture.data.lock_document(Document::Settings).unwrap();
     let started = Instant::now();
     let pending = fixture
         .service
@@ -384,9 +385,7 @@ fn submitting_a_settings_write_does_not_wait_for_the_document_lock() {
 #[test]
 fn shutdown_drains_queued_settings_while_the_terminal_bus_is_open() {
     let mut fixture = fixture();
-    let lock = Document::Settings
-        .lock(fixture.data.layers().archive())
-        .unwrap();
+    let lock = fixture.data.lock_document(Document::Settings).unwrap();
     let first = fixture
         .service
         .submit(SettingsRequest::Theme(ThemeChoice::Light));
@@ -418,10 +417,10 @@ mod roots;
 fn the_data_directory_summary_matches_the_bound_directory() {
     let fixture = fixture();
     let summary = SettingsClient::data_directory_summary(&fixture.data.clone().into());
-    assert_eq!(summary.root(), fixture.data.path(DataPath::Root));
+    assert_eq!(summary.root(), fixture.data.identity());
     assert_eq!(
         summary.settings_file(),
-        Document::Settings.path(fixture.data.layers().archive())
+        fixture.data.document(Document::Settings)
     );
 }
 
@@ -429,9 +428,9 @@ fn the_data_directory_summary_matches_the_bound_directory() {
 fn a_quarantined_document_is_reported_as_a_view_origin() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
-    let settings = Document::Settings.path(data.layers().archive());
-    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    std::fs::write(settings, b"{ not settings").unwrap();
+    let path = data.document(Document::Settings);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, b"{ not settings").unwrap();
 
     let loaded = SettingsClient::load(&data).unwrap();
     assert!(matches!(

@@ -57,8 +57,10 @@ impl Target {
     }
 
     pub(super) fn check_scope(&self, data: &DataDir) -> Result<(), EditError> {
-        let saved = state::load_settings(data.layers().archive()).map_err(EditError::Settings)?;
-        if saved.data.minecraft_roots().any(|root| root == &self.root) {
+        let saved = state::locations::load_locations(data)
+            .map_err(state::SettingsError::Locations)
+            .map_err(EditError::Settings)?;
+        if saved.minecraft_roots().any(|root| root == &self.root) {
             return Ok(());
         }
         Err(EditError::ChangedScope)
@@ -155,15 +157,14 @@ impl Target {
         edits: &FolderEdits<'_>,
         to: &str,
     ) -> Result<PathBuf, EditError> {
-        let root = data.layers().device_user();
-        let saved = state::javas::load(root).map_err(EditError::Java)?;
+        let saved = state::javas::load(data).map_err(EditError::Java)?;
         let id = self.root.id();
         if saved.minecraft_preference(id, from).is_none()
             && saved.minecraft_preference(id, to).is_none()
         {
             return edits.rename(to).map_err(EditError::Native);
         }
-        let (previous, replaced) = state::javas::update(root, |saved| {
+        let (previous, replaced) = state::javas::update(data, |saved| {
             let previous = saved.minecraft_preference(id, from).map(Path::to_owned);
             let replaced = saved.minecraft_preference(id, to).map(Path::to_owned);
             saved.set_minecraft_preference(id, to, previous.clone());
@@ -175,7 +176,7 @@ impl Target {
             Ok(destination) => return Ok(destination),
             Err(error) => error,
         };
-        let restored = state::javas::update(root, |saved| {
+        let restored = state::javas::update(data, |saved| {
             saved.set_minecraft_preference(id, from, previous);
             saved.set_minecraft_preference(id, to, replaced);
         });
@@ -200,7 +201,7 @@ impl Target {
             .begin_change(CommitSelection::MayChange)
             .map_err(EditError::Admission)?;
         let edits = self.edits()?;
-        let removed = self.remove_with_preference(data.layers().device_user(), &edits)?;
+        let removed = self.remove_with_preference(data, &edits)?;
         commits.publish(
             Some(self.event_id()),
             InstanceChange::Removed(removed.into()),
@@ -210,17 +211,17 @@ impl Target {
 
     fn remove_with_preference(
         &self,
-        data_root: &Path,
+        data: &DataDir,
         edits: &FolderEdits<'_>,
     ) -> Result<FolderRemoval, EditError> {
-        let saved = state::javas::load(data_root).map_err(EditError::Java)?;
+        let saved = state::javas::load(data).map_err(EditError::Java)?;
         if saved
             .minecraft_preference(self.root.id(), &self.folder)
             .is_none()
         {
             return edits.remove().map_err(EditError::Native);
         }
-        let previous = state::javas::update(data_root, |saved| {
+        let previous = state::javas::update(data, |saved| {
             let previous = saved
                 .minecraft_preference(self.root.id(), &self.folder)
                 .map(Path::to_owned);
@@ -232,7 +233,7 @@ impl Target {
             Ok(removed) => return Ok(removed),
             Err(error) => error,
         };
-        let restored = state::javas::update(data_root, |saved| {
+        let restored = state::javas::update(data, |saved| {
             saved.set_minecraft_preference(self.root.id(), &self.folder, previous);
         });
         Err(EditError::Native(match restored {

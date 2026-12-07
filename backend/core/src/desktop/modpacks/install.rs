@@ -24,6 +24,7 @@ use crate::desktop::installation::{
 };
 use crate::desktop::instances::DesktopInstances;
 use crate::desktop::settings::DownloadOptions;
+use crate::desktop::workspace_relocation::lock_active_workspace;
 
 pub(super) mod game;
 use game::{PrepareGame, ProgressReporter, resolve_game};
@@ -36,6 +37,7 @@ pub(super) struct PendingInstall {
     version: Option<String>,
     native_name: Option<ProfileFolderName>,
     game_attempted: bool,
+    workspace: Option<std::fs::File>,
 }
 
 pub(super) struct PreparedInstall {
@@ -77,7 +79,7 @@ impl PendingInstall {
     }
 
     pub(super) async fn prepare(
-        self,
+        mut self,
         folder: ProfileFolderName,
         options: DownloadOptions,
         local: BTreeMap<String, PathBuf>,
@@ -85,6 +87,12 @@ impl PendingInstall {
         context: CommandContext<ModpackProgressEvent>,
         run_game: PrepareGame,
     ) -> Result<PreparedInstall, ModpackInstallError> {
+        if self.workspace.is_none() {
+            let data = self.data.clone();
+            self.workspace = blocking(move || lock_active_workspace(&data))
+                .await?
+                .map_err(ModpackInstallError::Preparation)?;
+        }
         if let Some(error) = self.folder_error(&folder).await? {
             return Ok(PreparedInstall {
                 pending: self,
@@ -206,6 +214,7 @@ fn create_pending(
     minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
     owner: TaskOwner,
 ) -> Result<PendingInstall, ModpackInstallError> {
+    let workspace = lock_active_workspace(&data).map_err(ModpackInstallError::Preparation)?;
     if minecraft.is_none() {
         folder.check_available(data.path(DataPath::Profiles))?;
     }
@@ -220,6 +229,7 @@ fn create_pending(
         version: None,
         native_name,
         game_attempted: false,
+        workspace,
     })
 }
 
@@ -318,7 +328,7 @@ impl PendingInstall {
         Publication::Settled(ModpackTerminalOutcome::Installed { root_data_packs })
     }
 
-    fn suspend(self, error: Option<String>) -> Publication {
+    fn suspend(mut self, error: Option<String>) -> Publication {
         let manual_files = self.pack.manual_files();
         let action = if manual_files.is_empty() {
             NeedsAction::Retry
@@ -330,6 +340,7 @@ impl PendingInstall {
         if !self.owner.needs_action(action) {
             return self.cancel();
         }
+        drop(self.workspace.take());
         Publication::NeedsFiles {
             pending: Box::new(self),
             manual_files,

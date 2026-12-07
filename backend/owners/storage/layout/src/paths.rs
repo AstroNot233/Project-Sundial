@@ -1,0 +1,285 @@
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::documents::{Document, ManagedFile, Scope};
+use crate::file_lock::LockError;
+use crate::game_dir::GameDir;
+use crate::minecraft::{NATIVE_ARCHIVE_CACHE, WORKSPACE_DIRECTORY};
+use crate::startup::absolute_directory;
+
+const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
+
+/// Locations that can be overridden for the current launcher session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Directory {
+    Workspace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunMode {
+    Installed,
+    Portable,
+    Isolated,
+}
+
+/// A fixed location resolved against the active data-directory snapshot.
+#[derive(Clone, Copy)]
+pub enum DataPath {
+    Config,
+    ContentIndex,
+    ContentIcons,
+    Cache,
+    Logs,
+    Workspace,
+    DefaultWorkspace,
+    Profiles,
+    Temp,
+    JavaVersions,
+    DownloadProbe,
+    AuthAgent,
+}
+
+/// Selects the root for a private, automatically removed directory.
+#[derive(Clone, Copy)]
+pub enum ScratchSpace {
+    Task,
+    Worker,
+}
+
+/// Resolved launcher directories that a worker can keep for its entire operation.
+#[derive(Debug, Clone)]
+pub struct DataDir {
+    config: Arc<DirectoryConfig>,
+}
+
+#[derive(Debug, Clone)]
+struct DirectoryConfig {
+    mode: RunMode,
+    data: PathBuf,
+    content_index: PathBuf,
+    settings: PathBuf,
+    content_icons: PathBuf,
+    caches: PathBuf,
+    logs: PathBuf,
+    workspace: PathBuf,
+    default_workspace: PathBuf,
+    instances: PathBuf,
+    temp: PathBuf,
+    game: GameDir,
+    java_versions: PathBuf,
+    download_debug_file: PathBuf,
+    auth_agent: PathBuf,
+}
+
+impl DirectoryConfig {
+    fn new(
+        mode: RunMode,
+        data: PathBuf,
+        workspace: PathBuf,
+        caches: PathBuf,
+        temp: PathBuf,
+    ) -> Self {
+        let meta = workspace.join("meta");
+        let game = GameDir::shared(meta.clone(), meta.join(NATIVE_ARCHIVE_CACHE));
+        Self {
+            mode,
+            content_index: caches.join("content.db"),
+            settings: data.join("settings"),
+            content_icons: caches.join("content-icon"),
+            java_versions: meta.join("runtimes"),
+            logs: data.join("logs"),
+            download_debug_file: caches.join("download-debug.bin"),
+            auth_agent: caches
+                .join("authlib-injector")
+                .join("authlib-injector-1.2.8.jar"),
+            default_workspace: if mode == RunMode::Portable {
+                data.clone()
+            } else {
+                data.join(WORKSPACE_DIRECTORY)
+            },
+            data,
+            caches,
+            instances: workspace.join("profiles"),
+            workspace,
+            temp,
+            game,
+        }
+    }
+}
+
+impl DataDir {
+    /// Resolves launcher roots from the environment and platform locations.
+    pub fn startup() -> io::Result<Self> {
+        if let Some(root) = std::env::var_os(DATA_DIR_ENV).filter(|root| !root.is_empty()) {
+            return Self::isolated(root);
+        }
+        let roots = crate::startup::resolve()?;
+        Self::from_resolved_roots(
+            if roots.portable {
+                RunMode::Portable
+            } else {
+                RunMode::Installed
+            },
+            roots.config,
+            roots.workspace,
+            roots.cache,
+            roots.temp,
+        )
+    }
+
+    /// Explicit roots keep data, cache, instances, and scratch files together.
+    pub fn isolated(root: impl AsRef<Path>) -> io::Result<Self> {
+        let data = absolute_directory(root.as_ref())?;
+        let workspace = data.join(WORKSPACE_DIRECTORY);
+        let cache = data.join("cache");
+        let temp = data.join("tmp");
+        Self::from_resolved_roots(RunMode::Isolated, data, workspace, cache, temp)
+    }
+
+    /// Rebuilds a worker snapshot from roots already resolved by the host.
+    pub fn from_resolved_roots(
+        mode: RunMode,
+        data: PathBuf,
+        workspace: PathBuf,
+        cache: PathBuf,
+        temp: PathBuf,
+    ) -> io::Result<Self> {
+        if [&data, &cache, &workspace, &temp]
+            .iter()
+            .any(|path| !path.is_absolute())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "A worker path is not absolute.",
+            ));
+        }
+        Ok(Self {
+            config: Arc::new(DirectoryConfig::new(mode, data, workspace, cache, temp)),
+        })
+    }
+
+    pub fn mode(&self) -> RunMode {
+        self.config.mode
+    }
+
+    /// The executable directory that anchors paths carried with the portable launcher.
+    pub fn portable_root(&self) -> Option<&Path> {
+        (self.mode() == RunMode::Portable)
+            .then(|| self.identity().parent())
+            .flatten()
+    }
+
+    /// Rewrites a missing path if it can be found relative to the new portable root.
+    pub fn relocate_portable(&self, path: &Path, previous: &Path) -> Option<PathBuf> {
+        let current = self.portable_root()?;
+        if previous == current || path.try_exists().ok()? {
+            return None;
+        }
+        let candidate = crate::portable::relocate(path, previous, current)?;
+        candidate.try_exists().ok()?.then_some(candidate)
+    }
+
+    /// `None` restores the default. Invalid input leaves the snapshot unchanged.
+    pub fn set_directory(&mut self, directory: Directory, path: Option<&Path>) -> io::Result<()> {
+        match directory {
+            Directory::Workspace => {
+                let workspace = path
+                    .map(absolute_directory)
+                    .transpose()?
+                    .unwrap_or_else(|| self.path(DataPath::DefaultWorkspace).to_owned());
+                let paths = &self.config;
+                self.config = Arc::new(DirectoryConfig::new(
+                    paths.mode,
+                    paths.data.clone(),
+                    workspace,
+                    paths.caches.clone(),
+                    paths.temp.clone(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn path(&self, location: DataPath) -> &Path {
+        let paths = &self.config;
+        match location {
+            DataPath::Config => &paths.data,
+            DataPath::ContentIndex => &paths.content_index,
+            DataPath::ContentIcons => &paths.content_icons,
+            DataPath::Cache => &paths.caches,
+            DataPath::Logs => &paths.logs,
+            DataPath::Workspace => &paths.workspace,
+            DataPath::DefaultWorkspace => &paths.default_workspace,
+            DataPath::Profiles => &paths.instances,
+            DataPath::Temp => &paths.temp,
+            DataPath::JavaVersions => &paths.java_versions,
+            DataPath::DownloadProbe => &paths.download_debug_file,
+            DataPath::AuthAgent => &paths.auth_agent,
+        }
+    }
+
+    /// Stable configuration root used to identify a launcher session.
+    pub fn identity(&self) -> &Path {
+        self.path(DataPath::Config)
+    }
+
+    /// Resolves a launcher-owned document in its scope.
+    pub fn document(&self, document: Document) -> PathBuf {
+        document.path(self.document_directory(document.scope()))
+    }
+
+    /// Serializes document writers in the same directory as the document.
+    pub fn lock_document(&self, document: Document) -> Result<fs::File, LockError> {
+        document.lock(self.document_directory(document.scope()))
+    }
+
+    pub fn settings_quarantine(&self, index: usize) -> PathBuf {
+        ManagedFile::SettingsQuarantine(index).path(self.document_directory(Scope::Config))
+    }
+
+    fn document_directory(&self, scope: Scope) -> &Path {
+        match scope {
+            Scope::Config => &self.config.settings,
+            Scope::Machine => self.path(DataPath::Cache),
+        }
+    }
+
+    /// A private scratch directory removed when the returned handle is dropped.
+    pub fn scratch(&self, space: ScratchSpace) -> io::Result<tempfile::TempDir> {
+        match space {
+            ScratchSpace::Task => private_scratch(self.path(DataPath::Temp)),
+            ScratchSpace::Worker => private_scratch(&self.path(DataPath::Cache).join("workers")),
+        }
+    }
+
+    /// The same game files and native archive cache serve installation and launch.
+    pub fn game(&self) -> &GameDir {
+        &self.config.game
+    }
+}
+
+fn private_scratch(root: &Path) -> io::Result<tempfile::TempDir> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(root)?;
+    let mut scratch = tempfile::Builder::new();
+    scratch.prefix("AXLauncher-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        scratch.permissions(fs::Permissions::from_mode(0o700));
+    }
+    scratch.tempdir_in(root)
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/backend/owners/storage/layout/src/paths.rs"]
+mod tests;

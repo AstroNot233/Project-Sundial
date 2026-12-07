@@ -18,11 +18,11 @@ use super::RootView;
 
 const FALLEN_PROXY: UiKey = "settings.fallen-proxy";
 const DOH: UiKey = "settings.doh";
-const DOWNLOAD_SOURCE_METADATA: &str = "settings.download-source.metadata";
-const DOWNLOAD_SOURCE_FILES: &str = "settings.download-source.files";
-const DOWNLOAD_SOURCE_MAVEN: &str = "settings.download-source.maven-central";
+const DOWNLOAD_SOURCE_METADATA: UiKey = "settings.download-source.metadata";
+const DOWNLOAD_SOURCE_FILES: UiKey = "settings.download-source.files";
+const DOWNLOAD_SOURCE_MAVEN: UiKey = "settings.download-source.maven-central";
 
-fn download_source_key(source: DownloadSource) -> &'static str {
+fn download_source_key(source: DownloadSource) -> UiKey {
     match source {
         DownloadSource::MinecraftMetadata => DOWNLOAD_SOURCE_METADATA,
         DownloadSource::MinecraftFiles => DOWNLOAD_SOURCE_FILES,

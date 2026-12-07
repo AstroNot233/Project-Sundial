@@ -4,6 +4,6 @@
 export_languages:
   - zh-CN
 files:
-  - source: /frontend/app/locales/en-US.json
-    translation: /frontend/app/locales/%locale%.json
+  - source: /shared/i18n/locales/en-US.json
+    translation: /shared/i18n/locales/%locale%.json
     type: json

@@ -122,14 +122,17 @@ fn windows_classifier() -> Library {
 
 #[test]
 fn a_cached_classifier_extracts_into_the_shared_version_directory() {
-    use axlauncher_storage::DataDir;
+    use axlauncher_storage::{DataDir, Directory};
 
     let temp = TempDir::new("cached-classifier");
-    let paths = DataDir::isolated(&temp.0).unwrap();
+    let mut paths = DataDir::isolated(&temp.0).unwrap();
+    let workspace = temp.0.join("custom-workspace");
+    paths
+        .set_directory(Directory::Workspace, Some(&workspace))
+        .unwrap();
     let game_root = paths.game();
-    let archive = game_root
-        .root()
-        .join("natives/archive")
+    let archive = workspace
+        .join("meta/minecraft-natives")
         .join(format!("{CLASSIFIER_HASH}.jar"));
     fs::create_dir_all(archive.parent().expect("parent")).expect("cache directory");
     fs::write(&archive, b"abc").expect("cached jar");
@@ -147,7 +150,7 @@ fn a_cached_classifier_extracts_into_the_shared_version_directory() {
 
     assert_eq!(
         extracted.files,
-        [game_root.root().join("natives/extracted/1.12.2/lwjgl.dll")]
+        [game_root.root().join("natives/1.12.2/lwjgl.dll")]
     );
 }
 
@@ -170,9 +173,9 @@ fn shared_extraction_does_not_read_a_maven_copy_of_a_cached_classifier() {
     )
     .expect_err("only the shared cache can supply the classifier");
 
-    let cache_path = game_root
-        .root()
-        .join("natives/archive")
+    let cache_path = paths
+        .path(axlauncher_storage::DataPath::Workspace)
+        .join("meta/minecraft-natives")
         .join(format!("{CLASSIFIER_HASH}.jar"));
     assert!(matches!(error, NativeError::NotAJar { path } if path == cache_path));
 }

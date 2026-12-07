@@ -108,7 +108,7 @@ impl NativeStage {
             tree,
             root: root.clone(),
             name: name.to_owned(),
-            data_root: data.path(DataPath::Root).to_owned(),
+            data_root: data.identity().to_owned(),
         })
     }
 
@@ -149,7 +149,7 @@ impl NativeStage {
     }
 
     fn lock(&self, data: &DataDir) -> Result<Arc<[File]>, String> {
-        if self.data_root != data.path(DataPath::Root) {
+        if self.data_root != data.identity() {
             return Err("The launcher data directory changed while staging the instance.".into());
         }
         require_registration(data, &self.root)?;
@@ -263,7 +263,8 @@ impl InstallRequest {
 }
 
 fn require_registration(data: &DataDir, root: &MinecraftRoot) -> Result<(), String> {
-    let current = SettingsClient::load(data).map_err(|error| error.to_string())?;
+    let current =
+        axlauncher_state::locations::load_locations(data).map_err(|error| error.to_string())?;
     if current
         .minecraft_roots()
         .any(|registered| registered == root)

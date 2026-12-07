@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use axlauncher_domain::memory::MemoryAllocation;
+use axlauncher_state::locations::{Locations, PendingWorkspace, load_locations};
 use axlauncher_state::{
     self as state, DownloadSource, LauncherLanguage, MinecraftRoot, SettingsData, SettingsError,
     SettingsOrigin, SourcePreference, ThemeChoice,
@@ -117,6 +118,7 @@ impl DataDirectorySummary {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettingsSnapshot {
     data: SettingsData,
+    locations: Locations,
     origin: SettingsOriginView,
     physical_memory_mib: u32,
 }
@@ -143,6 +145,14 @@ impl SettingsSnapshot {
         self.data.default_game_language()
     }
 
+    pub fn workspace(&self) -> Option<&Path> {
+        self.locations.workspace()
+    }
+
+    pub fn pending_workspace(&self) -> Option<&PendingWorkspace> {
+        self.locations.pending_workspace()
+    }
+
     pub fn instance_roots(
         settings: Option<&Self>,
     ) -> impl Iterator<Item = crate::desktop::instance_model::InstanceRoot> + '_ {
@@ -153,7 +163,7 @@ impl SettingsSnapshot {
     }
 
     pub fn minecraft_roots(&self) -> impl ExactSizeIterator<Item = &MinecraftRoot> {
-        self.data.minecraft_roots()
+        self.locations.minecraft_roots()
     }
 
     pub fn memory(&self) -> MemoryAllocation {
@@ -209,11 +219,16 @@ impl SettingsSnapshot {
         self.origin.is_read_only()
     }
 
-    pub(crate) fn from_state(data: SettingsData, origin: SettingsOrigin) -> Self {
+    pub(crate) fn from_state(
+        data: SettingsData,
+        origin: SettingsOrigin,
+        locations: Locations,
+    ) -> Self {
         const BYTES_PER_MIB: u64 = 1024 * 1024;
         let physical_memory = axlauncher_storage::PhysicalMemory::read();
         Self {
             data,
+            locations,
             origin: origin.into(),
             physical_memory_mib: u32::try_from(physical_memory.total_bytes() / BYTES_PER_MIB)
                 .unwrap_or(u32::MAX),
@@ -228,21 +243,26 @@ impl SettingsSnapshot {
 
 /// Reads the settings document for a data directory.
 pub fn load(data: &DataDir) -> Result<SettingsSnapshot, SettingsError> {
-    let loaded = state::load_settings(data.layers().archive())?;
-    Ok(SettingsSnapshot::from_state(loaded.data, loaded.origin))
+    let loaded = state::load_settings(data)?;
+    let locations = load_locations(data).map_err(SettingsError::Locations)?;
+    Ok(SettingsSnapshot::from_state(
+        loaded.data,
+        loaded.origin,
+        locations,
+    ))
 }
 
 /// Resolves the paths the settings environment panel displays.
 pub(crate) fn summarize(data: &DataDir) -> DataDirectorySummary {
     let game = data.game();
     DataDirectorySummary {
-        root: data.path(DataPath::Root).to_owned(),
+        root: data.identity().to_owned(),
         workspace: data.path(DataPath::Workspace).to_owned(),
         profiles: data.path(DataPath::Profiles).to_owned(),
         game_root: game.root().to_owned(),
         versions: game.versions().to_owned(),
         libraries: game.libraries().to_owned(),
         assets: game.assets().to_owned(),
-        settings_file: Document::Settings.path(data.layers().archive()),
+        settings_file: data.document(Document::Settings),
     }
 }

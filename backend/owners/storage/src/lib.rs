@@ -8,7 +8,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use axlauncher_install_marker::{InstallMarker, launcher_executable};
 use axlauncher_spi::{Storage, StorageError};
 
 mod atomic_file;
@@ -16,23 +15,25 @@ pub use atomic_file::AtomicFile;
 mod credentials;
 pub use credentials::{CURSEFORGE_API_KEY, SystemCredentials, sanitize_child_environment};
 mod device_user;
-pub mod directory_id;
-mod install_marker_file;
-pub use install_marker_file::write_install_marker;
-mod paths;
-pub use paths::{DataDir, DataPath, Layers, RunMode, ScratchSpace, WorkerLibrary};
-mod startup_paths;
-pub use startup_paths::{select_installed_data_dir, startup_data_dir};
+pub use device_user::DeviceUserId;
 mod folders;
 pub use folders::{
     FolderRemoval, is_real_directory, move_file, open_folder, recycle_file,
     remove_file_permanently, remove_folder,
 };
 mod instance_folders;
+mod relocation;
+mod workspace_use;
 pub use instance_folders::{
     InstanceFolderSnapshot, MinecraftStaging, copy_instance_folder, instance_move_is_active,
-    is_reserved_instance_directory, move_instance_folder, reserve_instance_move,
+    is_reserved_instance_directory, move_instance_folder, reserve_instance_move, stage_instance,
 };
+pub use relocation::{
+    RelocationOutcome, RelocationPhase, RelocationProgress, WorkspaceDestination,
+    check_workspace_destination_writable, cleanup_relocated_tree, finish_relocation_receipt,
+    prepare_workspace, relocate_tree, workspace_destination, workspace_move_published,
+};
+pub use workspace_use::{WorkspaceAccess, lock_workspace, record_workspace_game};
 
 /// Opens an existing file for sequential verification.
 pub fn open_for_read(path: &Path) -> io::Result<fs::File> {
@@ -57,8 +58,8 @@ mod console_log;
 pub use console_log::open_instance_console_log;
 
 pub use axlauncher_storage_layout::{
-    AssetPath, ContentWriterLock, Document, GameAccess, GameDir, GameLayout, LockError,
-    ManagedFile, VersionPath, stage_instance,
+    AssetPath, ContentWriterLock, DataDir, DataPath, Directory, DirectoryDocument, Document,
+    GameAccess, GameDir, GameLayout, LockError, ManagedFile, RunMode, ScratchSpace, VersionPath,
 };
 mod java_paths;
 #[cfg(windows)]
@@ -67,11 +68,25 @@ pub use java_paths::java_search_roots;
 mod memory;
 pub use axlauncher_storage_layout::processor_marker;
 pub use memory::PhysicalMemory;
+mod worker_library;
+pub use worker_library::WorkerLibrary;
+
+/// A persistent cache directory for the outputs of a single download test batch.
+pub fn new_download_debug_batch(data: &DataDir) -> io::Result<PathBuf> {
+    let batches = data.path(DataPath::Cache).join("download-debug-batches");
+    fs::create_dir_all(&batches)?;
+    tempfile::Builder::new()
+        .prefix("batch-")
+        .tempdir_in(batches)
+        .map(tempfile::TempDir::keep)
+}
 
 /// The physical filesystem path in the ordinary spelling accepted by Java.
 pub fn canonical_game_path(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)
 }
+
+pub use axlauncher_storage_layout::{portable::rebase, startup::launcher_executable};
 
 /// Replaces `path` with `bytes` by writing a sibling temporary file and renaming
 /// it over the target.

@@ -11,17 +11,17 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
-axlauncher_install_marker = { workspace = true }
 axlauncher_spi = { workspace = true }
 axlauncher_storage_layout = { workspace = true }
 cap-fs-ext = { workspace = true }
 cap-std = { workspace = true }
 dirs = { workspace = true }
 dunce = { workspace = true }
+hex = { workspace = true }
 keyring = { workspace = true }
 open = { workspace = true }
 sha2 = { workspace = true }
-sysinfo = { workspace = true, features = ["system"] }
+sysinfo = { workspace = true, features = ["disk", "system"] }
 tempfile = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
@@ -39,7 +39,6 @@ objc2-foundation = { workspace = true, features = ["FoundationErrors", "NSArray"
 [target."cfg(windows)".dependencies]
 atomicwrites = { workspace = true }
 axlauncher_attributes = { workspace = true }
-sysinfo = { workspace = true, features = ["disk"] }
 windows-registry = { workspace = true }
 windows-sys = { workspace = true, features = ["Win32_UI_Shell"] }
 

@@ -56,6 +56,7 @@ impl Fixture {
         fs::copy(&executable, &copied).unwrap();
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
         let data = DataDir::isolated(root.path().join("profile root 雪")).unwrap();
+        fs::create_dir(data.identity()).unwrap();
         fs::write(data.path(DataPath::Temp), b"not a directory").unwrap();
         Self {
             root,
@@ -165,11 +166,7 @@ fn mismatched_worker_image_is_refused_and_removed() {
     assert!(error.contains("worker library does not match the embedded image"));
     assert!(error.contains("restart the launcher"));
     assert!(!fixture.has_extracted_libraries());
-    assert!(
-        !Document::Launchers
-            .path(fixture.data.layers().device_user())
-            .exists()
-    );
+    assert!(!fixture.data.document(Document::Accounts).exists());
 }
 
 #[test]
@@ -178,7 +175,7 @@ fn cancelling_browser_sign_in_releases_the_callback_and_account_worker() {
     let fixture = Fixture::new();
     let worker = fixture.accounts();
     let launcher = account_snapshot(&fixture, &worker).launcher();
-    let document = Document::Launchers.path(fixture.data.layers().device_user());
+    let document = fixture.data.document(Document::Accounts);
     let before = fs::read(&document).unwrap();
     let action = || Action::Microsoft {
         launcher,
@@ -210,8 +207,8 @@ fn cancelling_browser_sign_in_releases_the_callback_and_account_worker() {
 fn downloads_share_a_worker_and_cancel_without_publishing() {
     let fixture = Fixture::new();
     let worker = fixture.downloads();
-    let root = fixture.data.path(DataPath::Root);
-    fs::create_dir_all(root).unwrap();
+    let output = tempfile::tempdir_in(fixture.data.identity()).unwrap();
+    let root = output.path();
     let destination = root.join("complete.bin");
     let cancelled = root.join("cancelled.bin");
     fs::write(&cancelled, b"previous").unwrap();
@@ -230,17 +227,13 @@ fn downloads_share_a_worker_and_cancel_without_publishing() {
     pending.cancel();
     assert!(run(finish(&mut pending)).unwrap_err().contains("cancel"));
     run(finish(&mut first)).unwrap();
-    assert_eq!(fs::read(destination).unwrap(), b"abc");
-    assert_eq!(fs::read(cancelled).unwrap(), b"previous");
-    let files = fs::read_dir(root)
+    assert_eq!(fs::read(&destination).unwrap(), b"abc");
+    assert_eq!(fs::read(&cancelled).unwrap(), b"previous");
+    let data_entries: std::collections::BTreeSet<_> = fs::read_dir(root)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.is_file())
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        files,
-        [root.join("cancelled.bin"), root.join("complete.bin")].into()
-    );
+        .collect();
+    assert_eq!(data_entries, [destination, cancelled].into());
     drop(hold);
     drop((server, stalled));
     fixture.wait_for_cleanup();
@@ -251,7 +244,7 @@ fn downloads_share_a_worker_and_cancel_without_publishing() {
 fn crashed_worker_fails_the_request_and_the_next_request_starts_a_new_worker() {
     let fixture = Fixture::new();
     let worker = fixture.downloads();
-    let destination = fixture.data.path(DataPath::Root).join("recovered.bin");
+    let destination = fixture.data.identity().join("recovered.bin");
     let (url, stalled) = local_file(true);
     let mut first = worker
         .request(&fixture.data, transfer(&url, &destination))
@@ -281,7 +274,7 @@ fn crashed_worker_fails_the_request_and_the_next_request_starts_a_new_worker() {
 fn worker_shutdown_reaps_a_live_download_before_removing_its_library() {
     let fixture = Fixture::new();
     let worker = fixture.downloads();
-    let destination = fixture.data.path(DataPath::Root).join("interrupted.bin");
+    let destination = fixture.data.identity().join("interrupted.bin");
     let (url, stalled) = local_file(true);
     let mut request = worker
         .request(&fixture.data, transfer(&url, &destination))

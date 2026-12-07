@@ -21,7 +21,8 @@ use super::{
     events::DesktopEvents,
     instance_model::{Instance, InstanceId},
     java, on_worker,
-    settings::{DownloadOptions, SettingsClient},
+    settings::DownloadOptions,
+    workspace_relocation::lock_active_workspace,
 };
 
 pub use super::downloads::InstallPurpose;
@@ -238,14 +239,9 @@ impl InstallRequest {
             self.retry,
         );
         let _span = operation_span("install", observation.trace()).entered();
-        let (owner, stages) = match self.task.take().map_or_else(
-            || {
-                self.begin_task(purpose)
-                    .map(|owner| (owner.stages(), Some(owner)))
-            },
-            |stages| Ok((stages, None)),
-        ) {
-            Ok((stages, owner)) => (owner, stages),
+        let task = self.task.take();
+        let (workspace, stages, owner) = match self.admit(task, purpose) {
+            Ok(admitted) => admitted,
             Err(error) => {
                 observation.finish(InstallOutcome::Failed, None, Some(error.clone()));
                 return Err(error);
@@ -253,8 +249,14 @@ impl InstallRequest {
         };
         observation.started();
         let tracking = InstallStages::new(stages.clone());
-        let installed =
-            self.run_worker(configure, &stages, &tracking, &mut observation, &mut report);
+        let installed = self.run_worker(
+            workspace.as_ref(),
+            configure,
+            &stages,
+            &tracking,
+            &mut observation,
+            &mut report,
+        );
         let installed = if stages.cancellation().is_cancelled() || observation.was_cancelled() {
             Err("Installation cancelled.".into())
         } else {
@@ -287,6 +289,7 @@ impl InstallRequest {
 
     fn run_worker(
         &self,
+        workspace: Option<&File>,
         configure: impl FnOnce(worker::Command) -> Result<worker::Command, String>,
         stages: &TaskStages,
         tracking: &InstallStages,
@@ -303,7 +306,8 @@ impl InstallRequest {
             self.options.mirrors(),
             axlauncher_download_spi::DEFAULT_CONCURRENCY,
             java::install_snapshot(&self.data),
-        ))?;
+        ))?
+        .with_workspace_lock(workspace)?;
         on_worker(worker::install_traced(
             Some(observation.trace()),
             &self.data,
@@ -381,7 +385,8 @@ fn repair_command(
         .registered_root()
         .ok_or("A Minecraft instance is required.")?;
     let tree = location.tree();
-    let current = SettingsClient::load(&request.data).map_err(|error| error.to_string())?;
+    let current = axlauncher_state::locations::load_locations(&request.data)
+        .map_err(|error| error.to_string())?;
     if !current.minecraft_roots().any(|entry| entry == root) {
         return Err("This Minecraft root is no longer registered.".into());
     }

@@ -45,7 +45,14 @@ fn icons_use_the_project_digest_and_follow_source_changes() {
         .remove(&project)
         .unwrap();
     let expected = format!("{}.png", hex::encode(Md5::digest(b"modrinth:example")));
-    assert_eq!(path, data.path(DataPath::ContentIcons).join(expected));
+    assert_eq!(
+        path,
+        index_root(
+            data.path(DataPath::ContentIcons),
+            data.path(DataPath::ContentIndex)
+        )
+        .join(expected)
+    );
     assert_eq!(std::fs::read(&path).unwrap(), PNG);
     assert!(
         !index
@@ -101,10 +108,17 @@ fn verify_icon_replacement(
 }
 
 #[test]
-fn collecting_one_index_keeps_icons_owned_by_another_data_root() {
+fn configuration_roots_sharing_a_machine_cache_see_the_same_index() {
     let root = tempfile::tempdir().unwrap();
     let first = DataDir::isolated(root.path().join("first")).unwrap();
-    let second = DataDir::isolated(root.path().join("second")).unwrap();
+    let second = DataDir::from_resolved_roots(
+        first.mode(),
+        root.path().join("second"),
+        root.path().join("second/.axolotl"),
+        first.path(DataPath::Cache).to_owned(),
+        first.path(DataPath::Temp).to_owned(),
+    )
+    .unwrap();
     let first_index = ContentIndex::new(&first);
     let second_index = ContentIndex::new(&second);
     let first = first_index.session().unwrap();
@@ -114,15 +128,9 @@ fn collecting_one_index_keeps_icons_owned_by_another_data_root() {
     first
         .store_icon(&project, URL, PreparedIcon::from_bytes(PNG.to_vec()))
         .unwrap();
-    second
-        .store_icon(&project, URL, PreparedIcon::from_bytes(PNG.to_vec()))
-        .unwrap();
     let first_icons = first.project_icons(projects).unwrap();
-    let second_icons = second.project_icons(projects).unwrap();
-    assert_ne!(first_icons[&project], second_icons[&project]);
-    assert!(first.collect().unwrap());
-    assert!(!first_icons[&project].exists());
-    assert!(second_icons[&project].is_file());
+    assert_eq!(first_icons, second.project_icons(projects).unwrap());
+    assert!(first_icons[&project].is_file());
 }
 
 #[test]

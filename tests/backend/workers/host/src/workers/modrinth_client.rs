@@ -1,3 +1,5 @@
+use axlauncher_storage::Directory;
+
 use super::*;
 use crate::Images;
 
@@ -12,9 +14,26 @@ fn slots_share_only_a_matching_snapshot_and_never_start_during_registration() {
     assert!(first.running_id().is_none());
 
     let other = DataDir::isolated(root.path().join("secondary")).unwrap();
-    let slot = workers.for_data(&other).unwrap();
-    assert!(!Arc::ptr_eq(&first, &slot));
-    assert!(slot.running_id().is_none());
+    let different_cache = DataDir::from_resolved_roots(
+        data.mode(),
+        data.identity().to_owned(),
+        data.path(DataPath::Workspace).to_owned(),
+        root.path().join("new-cache"),
+        data.path(DataPath::Temp).to_owned(),
+    )
+    .unwrap();
+    let mut different_profiles = data.clone();
+    different_profiles
+        .set_directory(
+            Directory::Workspace,
+            Some(&root.path().join("new-profiles")),
+        )
+        .unwrap();
+    for scope in [other, different_cache, different_profiles] {
+        let slot = workers.for_data(&scope).unwrap();
+        assert!(!Arc::ptr_eq(&first, &slot));
+        assert!(slot.running_id().is_none());
+    }
     for worker in workers.take() {
         worker.close_and_wait();
     }

@@ -72,7 +72,7 @@ impl JavaPanel {
         let Some(paths) = self.begin(activity(&operation)) else {
             return;
         };
-        let root = paths.root().to_owned();
+        let root = paths.identity().to_owned();
         #[cfg(feature = "dev-tools")]
         if matches!(operation, Operation::Refresh) {
             cx.emit(JavaEvent::RefreshStarted);

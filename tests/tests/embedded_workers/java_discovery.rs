@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use axlauncher_storage::{DataPath, Document};
+use axlauncher_storage::Document;
 use axlauncher_worker::java_discovery::{Candidate, Command};
 use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
 
@@ -33,11 +33,7 @@ fn java_discovery_starts_on_request_and_reaps_before_the_next_scan() {
     run_for(SCAN_DEADLINE, assert_scan(&mut second));
     fixture.wait_for_cleanup();
     assert!(worker.running_id().is_none());
-    assert!(
-        !Document::JavaCatalog
-            .path(fixture.data.path(DataPath::Root))
-            .exists()
-    );
+    assert!(!fixture.data.document(Document::JavaCatalog).exists());
 }
 
 async fn assert_scan(request: &mut Request<Candidate>) {

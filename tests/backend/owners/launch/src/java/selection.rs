@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_storage::DirectoryDocument;
 use std::fs;
 
 use super::{tests::*, *};
@@ -18,7 +19,7 @@ fn a_managed_selection_falls_back_while_the_runtime_is_unpublished() {
     let provider = provider
         .with_registered(vec![saved.clone()])
         .with_chosen(vec![(21, saved.clone())]);
-    let record = Document::RuntimeReceipt.path(&component);
+    let record = DirectoryDocument::RuntimeReceipt.path(&component);
     fs::write(&record, b"{}").unwrap();
     assert_eq!(
         provider.executable_at(&saved, None, JavaMode::Console),

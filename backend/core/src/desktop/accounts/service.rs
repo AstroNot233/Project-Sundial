@@ -85,7 +85,6 @@ pub struct DesktopAccounts {
     worker: Worker,
     events: DesktopEvents,
     root: Arc<RootEvents>,
-    device: Arc<RootEvents>,
     session: Uuid,
 }
 
@@ -97,28 +96,16 @@ pub fn root_scope(root: &std::path::Path, events: &DesktopEvents) -> RootScope {
 /// A fresh handle keeps its session identity even across worker process reap and restart.
 pub fn for_root(data: impl Into<DataRoot>, events: &DesktopEvents) -> Arc<DesktopAccounts> {
     let data = data.into().0;
-    let root = events.root_events(data.layers().archive());
-    let device = events.root_events(data.layers().device_user());
+    let root = events.root_events(data.identity());
     Arc::new(DesktopAccounts {
         worker: Worker::new(data),
         events: events.clone(),
         root,
-        device,
         session: Uuid::new_v4(),
     })
 }
 
 impl DesktopAccounts {
-    fn commit_roots(&self, change: &Change) -> [&Arc<RootEvents>; 2] {
-        match change {
-            Change::Read | Change::Select { .. } => [&self.root, &self.root],
-            Change::CreateLauncher { .. }
-            | Change::SelectLauncher(_)
-            | Change::AddOffline { .. }
-            | Change::Remove(_) => [&self.root, &self.device],
-        }
-    }
-
     #[cfg(feature = "dev-tools")]
     pub fn preview(&self, account: &Account, proxy: Option<SignInProxy>) -> PreviewSession {
         PreviewSession(
@@ -172,8 +159,7 @@ impl DesktopAccounts {
         let receipt = if matches!(change, Change::Read) {
             None
         } else {
-            let [first, second] = self.commit_roots(&change);
-            Some(self.commit_receipt(first, second).await?)
+            Some(self.commit_receipt().await?)
         };
         self.worker
             .change(change, receipt)
@@ -210,7 +196,6 @@ impl DesktopAccounts {
         if !commit.is_pending() {
             return Ok(None);
         }
-        let roots = [&self.root, &self.device];
         let receipt = tokio::select! {
             biased;
             () = commit.0.cancelled() => {
@@ -219,7 +204,7 @@ impl DesktopAccounts {
                 }
                 return Ok(None);
             }
-            receipt = self.commit_receipt(roots[0], roots[1]) => receipt?,
+            receipt = self.commit_receipt() => receipt?,
         };
         let reply = self
             .worker
@@ -266,45 +251,25 @@ impl DesktopAccounts {
         self.root.scope()
     }
 
-    pub fn device_root(&self) -> RootScope {
-        self.device.scope()
-    }
-
-    async fn commit_receipt(
-        &self,
-        primary: &Arc<RootEvents>,
-        shared: &Arc<RootEvents>,
-    ) -> Result<ObserveCommit, ReserveError> {
-        let scope = primary.scope().event_scope();
+    async fn commit_receipt(&self) -> Result<ObserveCommit, ReserveError> {
+        let scope = self.root().event_scope();
         let slot = self.events.reserve(scope)?;
-        let shared_scope = shared.scope().event_scope();
-        let shared_slot = self.events.reserve(shared_scope)?;
-        let order = self.events.order_account_commits(primary).await?;
+        let order = self.events.order_account_commits(&self.root).await?;
         let metrics = self.events.metrics();
         Ok(Box::new(move |commit| {
             let event = slot.envelope(EventOrigin::User, AccountCommitted(commit), None);
             publish_reserved(slot, event);
-            publish_shared(shared_slot, shared_scope != scope, commit);
             metrics.counter(metric::ACCOUNT_COMMITS).inc();
             drop(order);
         }))
     }
 }
 
-fn publish_shared(slot: Reservation, shared: bool, commit: AccountCommit) {
-    if !shared {
-        drop(slot);
-        return;
-    }
-    let event = slot.envelope(EventOrigin::User, AccountCommitted(commit), None);
-    publish_reserved(slot, event);
-}
-
 /// An accepted account snapshot changed the view within the current desktop session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountSessionApplied {
-    RootChanged { root: RootScope, device: RootScope },
-    Snapshot { root: RootScope, device: RootScope },
+    RootChanged { root: RootScope },
+    Snapshot { root: RootScope },
 }
 
 impl EventPayload for AccountSessionApplied {
@@ -331,15 +296,14 @@ impl AccountSnapshotSlot {
         self,
         session: &mut AccountRootSession,
         root: RootScope,
-        device: RootScope,
         root_loaded: bool,
         changed: bool,
     ) {
         let change = if root_loaded && session.0 != Some(root) {
             session.0 = Some(root);
-            AccountSessionApplied::RootChanged { root, device }
+            AccountSessionApplied::RootChanged { root }
         } else if changed {
-            AccountSessionApplied::Snapshot { root, device }
+            AccountSessionApplied::Snapshot { root }
         } else {
             return;
         };

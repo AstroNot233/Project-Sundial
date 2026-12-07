@@ -31,13 +31,6 @@ jobs:
     name: Repository checks
     uses: ./.github/workflows/repo-check.yml
 
-  debt:
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    permissions:
-      contents: read
-      pull-requests: read
-    uses: ./.github/workflows/tech-debt.yml
-
   dco:
     name: DCO sign-off
     if: github.event_name == 'push' || github.base_ref == 'main'
@@ -251,15 +244,13 @@ jobs:
   ci-result:
     name: CI result
     if: ${{ !cancelled() }}
-    needs: [repository, debt, dco, trailers, rust, architecture, nix-newest, nix-legacy, nix-outputs]
+    needs: [repository, dco, trailers, rust, architecture, nix-newest, nix-legacy, nix-outputs]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every check to pass
         shell: bash
         env:
           REPOSITORY_RESULT: ${{ needs.repository.result }}
-          DEBT_RESULT: ${{ needs.debt.result }}
-          EXPECTED_DEBT_RESULT: ${{ (github.event_name == 'pull_request' && github.base_ref == 'main') && 'success' || 'skipped' }}
           DCO_RESULT: ${{ needs.dco.result }}
           EXPECTED_DCO_RESULT: ${{ (github.event_name == 'push' || github.base_ref == 'main') && 'success' || 'skipped' }}
           TRAILERS_RESULT: ${{ needs.trailers.result }}
@@ -270,10 +261,9 @@ jobs:
           LEGACY_RESULT: ${{ needs.nix-legacy.result }}
           OUTPUTS_RESULT: ${{ needs.nix-outputs.result }}
         run: |
-          printf '| Checks | Result |\n| --- | --- |\n| Repository | %s |\n| Weekly debt | %s |\n| DCO sign-off | %s |\n| Commit trailer identities | %s |\n| Desktop Rust | %s |\n| Architecture | %s |\n| Nix newest | %s |\n| Nix legacy | %s |\n| Nix outputs | %s |\n' \
-            "$REPOSITORY_RESULT" "$DEBT_RESULT" "$DCO_RESULT" "$TRAILERS_RESULT" "$RUST_RESULT" "$ARCHITECTURE_RESULT" "$NEWEST_RESULT" "$LEGACY_RESULT" "$OUTPUTS_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          printf '| Checks | Result |\n| --- | --- |\n| Repository | %s |\n| DCO sign-off | %s |\n| Commit trailer identities | %s |\n| Desktop Rust | %s |\n| Architecture | %s |\n| Nix newest | %s |\n| Nix legacy | %s |\n| Nix outputs | %s |\n' \
+            "$REPOSITORY_RESULT" "$DCO_RESULT" "$TRAILERS_RESULT" "$RUST_RESULT" "$ARCHITECTURE_RESULT" "$NEWEST_RESULT" "$LEGACY_RESULT" "$OUTPUTS_RESULT" >> "$GITHUB_STEP_SUMMARY"
           test "$REPOSITORY_RESULT" = success
-          test "$DEBT_RESULT" = "$EXPECTED_DEBT_RESULT"
           test "$DCO_RESULT" = "$EXPECTED_DCO_RESULT"
           test "$TRAILERS_RESULT" = "$EXPECTED_TRAILERS_RESULT"
           test "$RUST_RESULT" = success

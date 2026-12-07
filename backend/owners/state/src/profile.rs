@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use axlauncher_domain::{is_visible_instance_name, memory::MaximumHeap};
-use axlauncher_storage::Document;
+use axlauncher_storage::DirectoryDocument;
 
 use resources::relative_path;
 use serde::{Deserialize, Serialize};
@@ -125,7 +125,7 @@ pub struct Source {
 
 /// A missing marker means the directory is not an `.axlprofile` instance.
 pub fn read(directory: &Path) -> Result<Option<Profile>, DiscoveryError> {
-    let path = Document::Profile.path(directory);
+    let path = DirectoryDocument::Profile.path(directory);
     read_marker(&path).map(|marker| marker.map(|(_, profile)| profile))
 }
 

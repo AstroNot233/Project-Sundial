@@ -82,7 +82,7 @@ impl InstanceTarget {
             id: folder.clone(),
             heap: entry.game().and_then(|game| game.memory()),
             name: entry.name().to_owned(),
-            data_root: data.path(DataPath::Root).to_owned(),
+            data_root: data.identity().to_owned(),
             profile_root: data.path(DataPath::Profiles).to_owned(),
             native: Some(native::Target::new(
                 root.clone(),
@@ -103,7 +103,7 @@ impl InstanceTarget {
             id: profile.id().to_owned(),
             heap: profile.memory(),
             name: profile.instance.name.clone(),
-            data_root: data.path(DataPath::Root).to_owned(),
+            data_root: data.identity().to_owned(),
             profile_root: data.path(DataPath::Profiles).to_owned(),
             native: None,
         }
@@ -133,7 +133,7 @@ impl InstanceTarget {
     }
 
     fn check_scope(&self, data: &DataDir) -> Result<(), EditError> {
-        if self.data_root != data.path(DataPath::Root) {
+        if self.data_root != data.identity() {
             return Err(EditError::ChangedScope);
         }
         if let Some(native) = &self.native {

@@ -68,7 +68,7 @@ pub(crate) struct RootView {
     settings_client: Option<SettingsClient>,
     last_settings_commit: Option<(EventScope, NonZeroU64)>,
     theme: ThemeChoice,
-    root_input: Entity<InputState>,
+    workspace_input: Entity<InputState>,
     root_editing: bool,
     player_input: Entity<InputState>,
     accounts: Entity<accounts::AccountsPanel>,

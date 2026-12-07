@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use axlauncher_storage::{Document, VersionPath};
+use axlauncher_storage::{DirectoryDocument, VersionPath};
 
 use super::*;
 use crate::desktop::{events::DesktopLifecycle, launching::LaunchJob};
@@ -200,7 +200,7 @@ fn in_place_workspace_profile_edits_refresh_the_display_name() {
         profile::Game::new("1.20.1"),
     )
     .unwrap();
-    let document = Document::Profile.path(&directory);
+    let document = DirectoryDocument::Profile.path(&directory);
     let before = discover_root(&data, &root);
     let edited = fs::read_to_string(&document)
         .unwrap()

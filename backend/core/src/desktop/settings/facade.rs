@@ -31,6 +31,7 @@ use axlauncher_state::SettingsError;
 #[derive(Clone)]
 pub struct SettingsClient {
     scope: EventScope,
+    data: DataDir,
     pipeline: Pipeline<SettingsCommand, SettingsFinalizer>,
 }
 
@@ -45,16 +46,20 @@ impl SettingsCancellation {
 
 impl SettingsClient {
     pub(in crate::desktop) fn new(data: DataDir, events: &DesktopEvents) -> Self {
-        let root = events.root_events(data.layers().archive());
+        let root = events.root_events(data.identity());
         let scope = root.scope().event_scope();
         let handler = SettingsHandler(data.clone());
         let finalizer = SettingsFinalizer {
-            data,
+            data: data.clone(),
             root,
             events: events.clone(),
         };
         let pipeline = events.command_pipeline(finalizer, SETTINGS_HANDLER, handler);
-        Self { scope, pipeline }
+        Self {
+            scope,
+            data,
+            pipeline,
+        }
     }
 
     /// Reads the document for a data directory without publishing a commit.
@@ -64,6 +69,15 @@ impl SettingsClient {
 
     pub fn data_directory_summary(data: &super::super::data::DataRoot) -> DataDirectorySummary {
         summarize(&data.0)
+    }
+
+    /// The data roots used when reloading settings or retrying startup.
+    pub fn data_root(&self) -> super::super::data::DataRoot {
+        self.data.clone().into()
+    }
+
+    pub fn can_select_workspace(&self) -> bool {
+        self.data.mode() == axlauncher_storage::RunMode::Installed
     }
 
     pub fn scope(&self) -> EventScope {

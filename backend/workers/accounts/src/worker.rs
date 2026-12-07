@@ -24,7 +24,7 @@ mod login;
     reason = "The launcher resolves a fixed versioned C ABI export."
 )]
 #[unsafe(no_mangle)]
-pub extern "C" fn axlauncher_accounts_v2() -> i32 {
+pub extern "C" fn axlauncher_accounts_v1() -> i32 {
     run()
 }
 
@@ -45,7 +45,7 @@ fn run() -> i32 {
 type WorkerSlot = RefCell<Option<(PathBuf, Rc<Accounts<SystemCredentials>>)>>;
 
 fn for_root(slot: &WorkerSlot, data: DataDir) -> Result<Rc<Accounts<SystemCredentials>>, String> {
-    let root = data.layers().archive().to_path_buf();
+    let root = data.identity().to_path_buf();
     let mut slot = slot.borrow_mut();
     if let Some((existing, worker)) = &*slot {
         if *existing != root {

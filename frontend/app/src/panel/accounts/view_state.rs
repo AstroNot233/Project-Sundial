@@ -59,14 +59,13 @@ pub(super) fn accept_account_snapshot(
     snapshot: &mut Option<AccountSnapshot>,
     session: &mut AccountRootSession,
     root: RootScope,
-    device: RootScope,
     root_loaded: bool,
     slot: AccountSnapshotSlot,
 ) {
     let Some(next) = next else { return };
     let changed = snapshot.as_ref() != Some(&next);
     *snapshot = Some(next);
-    slot.applied(session, root, device, root_loaded, changed);
+    slot.applied(session, root, root_loaded, changed);
 }
 
 impl RootView {
@@ -89,10 +88,12 @@ impl RootView {
         event: &EventView<AccountSessionApplied>,
         cx: &mut Context<'_, Self>,
     ) {
+        let (AccountSessionApplied::RootChanged { root }
+        | AccountSessionApplied::Snapshot { root }) = *event.payload();
         if self
             .paths
             .as_ref()
-            .is_some_and(|paths| account_event_matches(*event.payload(), paths, &self.events))
+            .is_some_and(|paths| root == root_scope(paths.identity(), &self.events))
         {
             #[cfg(feature = "dev-tools")]
             self.invalidate_inspection();
@@ -109,15 +110,4 @@ impl RootView {
             accounts.sync_launch_accounts(*event.payload(), cx)
         });
     }
-}
-
-pub(super) fn account_event_matches(
-    event: AccountSessionApplied,
-    paths: &axlauncher_core::desktop::data::DataRoot,
-    events: &axlauncher_core::desktop::events::DesktopEvents,
-) -> bool {
-    let (AccountSessionApplied::RootChanged { root, device }
-    | AccountSessionApplied::Snapshot { root, device }) = event;
-    root == root_scope(paths.archive_root(), events)
-        || device == root_scope(paths.device_root(), events)
 }

@@ -20,7 +20,7 @@ mod minecraft;
     reason = "The launcher resolves a fixed versioned C ABI export."
 )]
 #[unsafe(no_mangle)]
-pub extern "C" fn axlauncher_install_v2() -> i32 {
+pub extern "C" fn axlauncher_install_v1() -> i32 {
     let used = Cell::new(false);
     serve_with_callbacks(move |command, reply, cancel, callbacks| {
         let already_used = used.replace(true);

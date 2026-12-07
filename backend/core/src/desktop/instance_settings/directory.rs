@@ -94,7 +94,7 @@ pub fn check_directories(
     data: DataRoot,
     check: DirectoryCheck,
 ) -> Reply<Vec<DirectoryUpdate>, InstanceReadError> {
-    let scope = events.root_events(data.root()).scope().event_scope();
+    let scope = events.root_events(data.identity()).scope().event_scope();
     let envelope = EventEnvelope::new(scope, EventOrigin::System, DirectoryRead(check));
     events.query(envelope, DIRECTORY_READ, move |check| async move {
         blocking(move || check.0.run(&data.0)).await

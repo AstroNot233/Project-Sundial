@@ -3,8 +3,6 @@
 
 //! Data root, paths and settings.
 
-use std::path::PathBuf;
-
 use axlauncher_core::desktop::bootstrap::{
     DataRoot, DataRootError, DataRootRequest, LoadedDataRoot, load_data_root,
 };
@@ -14,9 +12,8 @@ use axlauncher_core::desktop::settings::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
-    GroupBox, Hsla, Input, InputEvent, InputState, IntoElement, Label, QuietSwitch, Window, h_flex,
-    v_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, Entity, GroupBox, Hsla,
+    InputEvent, InputState, IntoElement, Label, QuietSwitch, Window, h_flex, v_flex,
 };
 
 use crate::i18n::tr;
@@ -30,6 +27,7 @@ mod minecraft_roots;
 mod root_init;
 pub(super) mod settings_commands;
 mod state;
+mod workspace;
 pub(super) use language::LanguagePicker;
 pub(super) use root_init::RootInit;
 pub(super) use state::{EnvironmentFeedback, GameLanguageField};
@@ -136,7 +134,7 @@ impl RootView {
                 v_flex()
                     .gap_3()
                     .child(language_picker)
-                    .child(self.root_controls(cx))
+                    .children(self.workspace_controls(cx))
                     .child(self.minecraft_root_controls(read_only, cx))
                     .children(paths)
                     .child(self.settings_controls(cx, read_only, save_disabled))
@@ -145,35 +143,7 @@ impl RootView {
                             .text_xs()
                             .text_color(muted),
                     )
-                    .children(self.environment_feedback.render(cx))
-                    .when(self.paths.is_none(), |column| {
-                        column.child(
-                            Label::new(tr(cx, "settings.data-directory.hint"))
-                                .text_xs()
-                                .text_color(muted),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn root_controls(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        h_flex()
-            .gap_3()
-            .child(
-                Input::new(&self.root_input)
-                    .id("environment-root-input")
-                    .aria_label(tr(cx, "settings.data-directory.label"))
-                    .min_w_0()
-                    .flex_1(),
-            )
-            .child(
-                Button::new("environment-apply")
-                    .label(tr(cx, "settings.data-directory.apply"))
-                    .primary()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.apply_root(window, cx);
-                    })),
+                    .children(self.environment_feedback.render(cx)),
             )
             .into_any_element()
     }
@@ -228,7 +198,11 @@ impl RootView {
     }
 
     pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(paths) = self.paths.clone() else {
+        let Some(paths) = self
+            .paths
+            .clone()
+            .or_else(|| self.settings_client.as_ref().map(SettingsClient::data_root))
+        else {
             return;
         };
         self.request_data_root(DataRootRequest::Reload(paths), window, cx);
@@ -238,15 +212,9 @@ impl RootView {
         match &self.paths {
             Some(paths) => self
                 .activity
-                .info(format!("Data root: {}", paths.root().display())),
+                .info(format!("Data root: {}", paths.identity().display())),
             None => self.activity.error("Data root unknown"),
         }
-    }
-
-    pub(super) fn apply_root(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let root = PathBuf::from(self.root_input.read(cx).value().trim());
-        let request = DataRootRequest::select(self.paths.clone(), root);
-        self.request_data_root(request, window, cx);
     }
 
     fn request_data_root(
@@ -289,11 +257,7 @@ impl RootView {
             self.request_data_root(request, window, cx);
             return;
         }
-        if matches!(request, DataRootRequest::Reload(_)) {
-            self.activity.info("Reloaded settings and instances");
-        } else {
-            self.record_data_root();
-        }
+        self.activity.info("Reloaded settings and instances");
     }
 
     pub(super) fn save_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {

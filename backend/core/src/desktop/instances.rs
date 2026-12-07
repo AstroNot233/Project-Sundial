@@ -194,7 +194,7 @@ impl DesktopInstances {
         };
         Self {
             root: events.profile_events(path),
-            data_root: events.root_events(data.path(DataPath::Root)).scope(),
+            data_root: events.root_events(data.identity()).scope(),
             data,
             events: events.clone(),
             tree,

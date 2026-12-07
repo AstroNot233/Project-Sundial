@@ -10,6 +10,7 @@ use axlauncher_core::desktop::{
 use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
 use axlauncher_launch::plan::Session;
 use axlauncher_state::{self as state, profile};
+use axlauncher_storage::DirectoryDocument;
 use axlauncher_storage::VersionPath;
 use axlauncher_worker::instance_settings::{
     Edit, GlobalHeap, InstanceHeap, InvalidEdit, Reply, ValidatedEdit,
@@ -55,7 +56,7 @@ fn packaged_settings_edits_preserve_scope_and_do_not_affect_launch() {
     startup_inspection_preview_and_offline_launch_do_not_start_settings(
         &fixture, &instance, &events,
     );
-    settings_worker_failure_does_not_write_and_retry_respects_the_selected_root(
+    settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
         &fixture, &instance, &events,
     );
     let (_, client) = load_startup_with_events(fixture.data.clone(), &events);
@@ -98,9 +99,8 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
     events: &DesktopEvents,
     client: &SettingsClient,
 ) {
-    let marker = Document::Profile.path(instance.directory());
+    let marker = DirectoryDocument::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
-    let root = fixture.data.layers().archive();
     assert!(!fixture.has_extracted_libraries());
     for (baseline, choice, expected) in [
         (
@@ -120,7 +120,7 @@ fn settings_edits_keep_inheritance_explicit_and_rename_in_place(
         assert_eq!(fs::read(&marker).unwrap(), original);
     }
     assert_eq!(
-        state::load_settings(root).unwrap().data.memory(),
+        state::load_settings(&fixture.data).unwrap().data.memory(),
         allocation(2048)
     );
     instance_settings::set_instance_heap(
@@ -151,7 +151,7 @@ fn reset_and_rename(fixture: &Fixture, directory: &Path, events: &DesktopEvents)
     assert!(instance_memory(&fixture.data).is_none());
     assert!(
         serde_json::from_slice::<serde_json::Value>(
-            &fs::read(Document::Profile.path(directory)).unwrap()
+            &fs::read(DirectoryDocument::Profile.path(directory)).unwrap()
         )
         .unwrap()
         .get("memory")
@@ -170,13 +170,21 @@ fn reset_and_rename(fixture: &Fixture, directory: &Path, events: &DesktopEvents)
     assert_eq!(target(&fixture.data).directory(), directory);
 }
 
-fn settings_worker_failure_does_not_write_and_retry_respects_the_selected_root(
+fn settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
     fixture: &Fixture,
     baseline: &InstanceTarget,
     events: &DesktopEvents,
 ) {
-    let other = DataDir::isolated(fixture.root.path().join("second root")).unwrap();
-    let cache = other.path(DataPath::Cache);
+    let workspace = fixture.root.path().join("custom workspace");
+
+    let other = DataDir::from_resolved_roots(
+        fixture.data.mode(),
+        fixture.root.path().join("second root"),
+        workspace,
+        fixture.root.path().join("custom cache"),
+        fixture.data.path(DataPath::Temp).to_owned(),
+    )
+    .unwrap();
     profile::create(
         other.path(DataPath::Profiles),
         "Other",
@@ -184,10 +192,10 @@ fn settings_worker_failure_does_not_write_and_retry_respects_the_selected_root(
     )
     .unwrap();
     let instance = target(&other);
-    let marker = Document::Profile.path(instance.directory());
+    let marker = DirectoryDocument::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
-    let blocker = cache.join("workers");
-    fs::create_dir_all(cache).unwrap();
+    let blocker = other.path(DataPath::Cache).join("workers");
+    fs::create_dir_all(other.path(DataPath::Cache)).unwrap();
     fs::write(&blocker, "no scratch here").unwrap();
     let result = instance_settings::rename(
         &other,
@@ -215,7 +223,7 @@ fn settings_worker_failure_does_not_write_and_retry_respects_the_selected_root(
     while fs::read_dir(&blocker).unwrap().count() != 0 {
         assert!(
             Instant::now() < deadline,
-            "second root's worker cache was not cleaned up"
+            "overridden cache was not cleaned up"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -332,11 +340,7 @@ fn mismatched_settings_image_is_refused_without_a_write() {
         .err()
         .unwrap();
     assert!(error.contains("worker library does not match the embedded image"));
-    assert!(
-        !Document::Settings
-            .path(fixture.data.layers().archive())
-            .exists()
-    );
+    assert!(!fixture.data.document(Document::Settings).exists());
     fixture.wait_for_cleanup();
 }
 

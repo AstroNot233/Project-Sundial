@@ -30,14 +30,14 @@ mod console;
 pub(crate) fn run(
     command: LaunchCommand,
     token: Option<String>,
-    started: impl FnOnce() + Send + 'static,
+    started: impl Fn(u32) -> io::Result<()> + Send + 'static,
 ) -> impl Future<Output = Result<(), LaunchError>> {
     let slot = Arc::new(Slot::default());
 
     std::thread::spawn({
         let slot = Arc::clone(&slot);
         move || {
-            let outcome = wait(&command, token.as_deref(), started);
+            let outcome = wait(&command, token.as_deref(), &started);
             slot.complete(outcome);
         }
     });
@@ -48,7 +48,7 @@ pub(crate) fn run(
 fn wait(
     command: &LaunchCommand,
     token: Option<&str>,
-    started: impl FnOnce(),
+    started: &impl Fn(u32) -> io::Result<()>,
 ) -> Result<(), LaunchError> {
     let mut log = axlauncher_storage::open_instance_console_log(&command.working_directory)
         .map_err(|error| {
@@ -60,7 +60,7 @@ fn wait(
         .spawn()
         .map_err(|error| LaunchError::NotFound(error.to_string()))?;
     log.disable_cleanup(true);
-    started();
+    register_child(&mut child, started)?;
     let status = capture(&mut child, log.as_file_mut(), token)?;
 
     if status.success() {
@@ -71,6 +71,22 @@ fn wait(
             log: log.path().to_path_buf(),
         })
     }
+}
+
+fn register_child(
+    child: &mut std::process::Child,
+    started: &impl Fn(u32) -> io::Result<()>,
+) -> Result<(), LaunchError> {
+    let Err(error) = started(child.id()) else {
+        return Ok(());
+    };
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return Ok(());
+    }
+    let cleanup = child.kill().and_then(|()| child.wait());
+    Err(LaunchError::NotFound(format!(
+        "Could not record the running game: {error}. Child cleanup: {cleanup:?}",
+    )))
 }
 
 fn capture(

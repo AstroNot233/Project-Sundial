@@ -57,12 +57,16 @@ Downloads and Instance Content are available in either build.
 The workspace enables incremental Cargo builds in
 [`.cargo/config.toml`](.cargo/config.toml).
 
-Installed launches keep data, instances, cache and scratch files under
-`AXLauncher` in the system user data directory. Set `AXLAUNCHER_DATA_DIR` to
-select an isolated development root when launching an uninstalled build from a
-directory without a portable archive. The
-[startup cascade](docs/architecture/data-directory-layout.md#startup-cascade)
-defines how the launcher selects its paths.
+Installed mode stores configuration in `%LOCALAPPDATA%\AXLauncher\settings`,
+the default workspace in `%LOCALAPPDATA%\AXLauncher\.axolotl`, and rebuildable
+files in the platform cache. On Windows, cache files use
+`%LOCALAPPDATA%\AXLauncher\cache`. A real `.axolotl` directory beside the
+executable selects Portable mode. Its configuration and workspace share that
+directory while rebuildable files stay in the machine cache. Set
+`AXLAUNCHER_DATA_DIR` for an isolated development root that contains configuration,
+instances, cache and scratch. The
+[filesystem path policy](.agents/docs/filesystem-paths.md) documents directory
+selection and session overrides.
 
 ### Nix
 
@@ -251,33 +255,6 @@ pnpm architecture
 Clippy and Nextest on Ubuntu, Windows, and macOS, and the
 [architecture check](.github/workflows/ci.yml) on Ubuntu. The
 [`CI result` job](.github/workflows/ci.yml) reports every stage.
-
-## Weekly technical debt
-
-Register debt in [the ledger](docs/tech-debt-ledger.toml) during one UTC ISO week
-and close it in a later week. Each closure needs evidence in a changed hunk
-associated with its metric, a second reviewer's GitHub login, and before and
-after values from the ratchet. Use `path:line` for a line in the candidate
-and `base:path:line` for a removed line or a replacement hunk spanning several
-lines. Run `pnpm ratchet:update` after the improvement. The named reviewer
-approves the current PR head in GitHub.
-
-The weekly audit runs Monday at 06:00 UTC and checks the previous ISO week.
-The first configured week is for reporting. After that, the quota check in
-`Weekly debt quota` blocks ordinary PRs for a shortfall once it is required
-by the main ruleset. During setup, `CI result` verifies the quota until that
-rule is active. A catch-up PR can use
-`settles_week` to fill the previous week's outstanding quota. A closing record
-from an earlier week also needs `settles_week` to claim that quota. Use
-`node scripts/tech-debt.ts select` to list three open entries by severity and
-effort.
-
-Record pauses in advance. A PR exemption needs a matching label, a current-week
-ledger entry and approval on the current PR head from the named maintainer.
-Each `hotfix` record links its incident and
-adds one unit to the following week's quota, with at most two per week. Remove
-an expired hotfix record from an open PR or renew it for the current week.
-`debt-exempt` records expire at the end of their recorded week.
 
 ## Architecture check
 
@@ -527,12 +504,14 @@ wrote part of the change. See `AGENTS.md` for the full convention.
 
 ## Desktop translations
 
-The desktop launcher reads bundled string catalogs in `frontend/app/locales/`.
-JSON catalogs in that directory are embedded at build time. Use a stable,
-feature-scoped key in `en-US.json`, and add it to each translation catalog.
-Put complete sentences in the catalog. Named arguments such as `{code}` may be
-reordered, but their names must not change. Keep technical diagnostics and
-user-supplied content separate from interface copy.
+The desktop launcher reads bundled string catalogs from the `axlauncher_i18n`
+package in `shared/i18n/`. JSON catalogs in `shared/i18n/locales/` are embedded
+at build time, and the package exposes lookup by locale tag without depending
+on the launcher or its UI toolkit. Use a stable, feature-scoped key in
+`en-US.json`, and add it to each translation catalog. Put complete sentences in
+the catalog. Named arguments such as `{code}` may be reordered, but their names
+must not change. Keep technical diagnostics and user-supplied content separate
+from interface copy.
 
 The root `crowdin.yml` configures the source and export paths for a file-based
 Crowdin project. A maintainer can connect the repository in Crowdin's GitHub
@@ -542,5 +521,7 @@ Chinese translations once before enabling synchronization, then review the
 integration's translation pull requests like any other code change. No Crowdin
 credentials or runtime connection are needed by the launcher.
 
-Run `cargo test -p axlauncher_frontend --locked i18n::tests` to check catalog
-coverage and named arguments.
+Run `cargo test -p axlauncher_i18n --locked` for catalog parity, named
+arguments, locale fallback and interpolation. Run
+`cargo test -p axlauncher_policy_tests --locked translation_keys` to check that
+every literal message key in the frontend sources exists in `en-US.json`.

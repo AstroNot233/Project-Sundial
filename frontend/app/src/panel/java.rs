@@ -89,7 +89,7 @@ impl JavaPanel {
 
     fn change_paths(&mut self, paths: Option<DataRoot>) -> bool {
         let mut changed = false;
-        if self.root() != paths.as_ref().map(DataRoot::root) {
+        if self.root() != paths.as_ref().map(DataRoot::identity) {
             self.scope += 1;
             self.catalog = None;
             self.error = None;
@@ -101,7 +101,7 @@ impl JavaPanel {
     }
 
     fn root(&self) -> Option<&Path> {
-        self.paths.as_ref().map(DataRoot::root)
+        self.paths.as_ref().map(DataRoot::identity)
     }
 
     fn current(&self) -> Option<&(u64, Activity)> {
@@ -152,7 +152,7 @@ impl JavaPanel {
         let paths = self.paths.clone().filter(|_| !self.busy())?;
         self.error = None;
         self.in_flight
-            .insert(paths.root().to_owned(), (self.scope, activity));
+            .insert(paths.identity().to_owned(), (self.scope, activity));
         Some(paths)
     }
 
@@ -215,7 +215,7 @@ impl JavaPanel {
         let Some(paths) = self.begin(Activity::ChoosingFile) else {
             return;
         };
-        let root = paths.root().to_owned();
+        let root = paths.identity().to_owned();
         let selection = choose_file("Choose a Java executable", cx);
         cx.spawn(async move |view, cx| {
             let outcome = selection.await;

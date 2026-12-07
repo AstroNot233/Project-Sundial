@@ -57,7 +57,7 @@ pub fn run(images: WorkerImages) -> std::process::ExitCode {
     if let Some(status) = images.dispatch() {
         return status;
     }
-    let paths = bootstrap::resolve_data_directory();
+    let paths = bootstrap::data_dir_from_environment();
     bootstrap::initialize_logging(&paths);
     #[cfg(feature = "logging-smoke")]
     if std::env::var_os("AXLAUNCHER_LOG_SMOKE").is_some() {

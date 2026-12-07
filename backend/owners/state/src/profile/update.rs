@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_domain::memory::MaximumHeap;
 use axlauncher_storage::{
-    DataDir, DataPath, Document, move_instance_folder, reserve_instance_move, write_atomic,
+    DataDir, DataPath, DirectoryDocument, move_instance_folder, reserve_instance_move, write_atomic,
 };
 use serde_json::Value;
 
@@ -164,7 +164,7 @@ fn edit_name(
     }
     let Some(info) = document.get_mut("instance").and_then(Value::as_object_mut) else {
         return Err(ProfileUpdateError::Read(invalid(
-            &Document::Profile.path(directory),
+            &DirectoryDocument::Profile.path(directory),
             "instance details must be an object",
         )));
     };
@@ -185,7 +185,7 @@ fn edit_memory(
     profile.memory = memory;
     let Some(fields) = document.as_object_mut() else {
         return Err(ProfileUpdateError::Read(invalid(
-            &Document::Profile.path(directory),
+            &DirectoryDocument::Profile.path(directory),
             "the profile must be an object",
         )));
     };
@@ -211,7 +211,7 @@ fn edit_field(
     let _lock = lock_profile(directory)?
         .ok_or_else(|| ProfileUpdateError::MissingProfile(directory.to_owned()))?;
     check_directory(directory)?;
-    let path = Document::Profile.path(directory);
+    let path = DirectoryDocument::Profile.path(directory);
     let (bytes, mut profile) = read_marker(&path)
         .map_err(ProfileUpdateError::Read)?
         .ok_or_else(|| ProfileUpdateError::MissingProfile(directory.to_owned()))?;
@@ -343,7 +343,10 @@ pub(super) fn update(
 }
 
 fn lock_profile(directory: &Path) -> Result<Option<std::fs::File>, ProfileUpdateError> {
-    match Document::Profile.lock(directory).map_err(io::Error::from) {
+    match DirectoryDocument::Profile
+        .lock(directory)
+        .map_err(io::Error::from)
+    {
         Ok(lock) => Ok(Some(lock)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(ProfileUpdateError::Write(ProfileWriteError::Write {

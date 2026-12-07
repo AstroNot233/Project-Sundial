@@ -139,15 +139,14 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
                 "axlauncher_content_catalog" | "axlauncher_worker"
             )
         }
-        "axlauncher_storage" => matches!(
-            dependency,
-            "axlauncher_install_marker" | "axlauncher_spi" | "axlauncher_storage_layout"
-        ),
+        "axlauncher_storage" => {
+            matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
+        }
         "axlauncher_core" => core_system(target_dir),
         "axlauncher_content_render" => dependency == "axlauncher_ui",
         "axlauncher_frontend" => matches!(
             dependency,
-            "axlauncher_ui" | "axlauncher_core" | "axlauncher_content_render"
+            "axlauncher_ui" | "axlauncher_core" | "axlauncher_content_render" | "axlauncher_i18n"
         ),
         "axlauncher_modpack" => provider_contract(dependency),
         "axlauncher_minecraft_instances" => minecraft_instances_edge(dependency),

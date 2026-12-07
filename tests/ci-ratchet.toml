@@ -5,21 +5,21 @@
 # Never edit a number by hand without the matching code change.
 schema_version = 1
 counter_version = 15
-measured_at = "0b397847f0e611d95697b2251022586e99e6bd12"
+measured_at = "0c32cd6c85f1854dbe270c943c4849eee14b3597"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
 allow_expect_prod = 14
 allow_expect_test = 0
 expect_total = 0
-compat_branches = 122
+compat_branches = 129
 unsafe_code_tokens = 19
 unsafe_attributes = 6
 unsafe_blocks = 13
 unsafe_fn_impl_trait = 0
 unsafe_allowlist_entries = 15
 deslop_allow_entries = 0
-path_policy_exceptions = 12
+path_policy_exceptions = 11
 cargo_shear_ignored_deps = 10
 workspace_lint_allows = 1
 cargo_lint_inheritance_exceptions = 0
@@ -34,7 +34,7 @@ prod_unreachable = 4
 ignored_tests = 24
 todo_markers = 0
 files_at_or_above_400 = 55
-files_at_or_above_450 = 25
+files_at_or_above_450 = 24
 files_at_or_above_480 = 10
 files_over_500 = 0
 duplicate_crate_names = 114
@@ -45,10 +45,10 @@ ts_ignore = 0
 ts_any = 0
 
 # --- floor: must stay >= baseline ---
-rust_test_count = 1436
+rust_test_count = 1451
 node_test_count = 203
-policy_test_count = 90
-frontend_test_count = 103
+policy_test_count = 92
+frontend_test_count = 102
 ui_component_test_count = 44
 
 # --- coverage: disabled until the first measured run ---

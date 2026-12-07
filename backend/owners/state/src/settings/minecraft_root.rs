@@ -28,4 +28,8 @@ impl MinecraftRoot {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    pub(crate) fn with_path(&self, path: PathBuf) -> Self {
+        Self { id: self.id, path }
+    }
 }

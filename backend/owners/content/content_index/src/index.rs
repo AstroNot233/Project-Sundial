@@ -40,7 +40,7 @@ pub enum IndexError {
     Incomplete,
 }
 
-/// Shared metadata indexed across instances under one data root.
+/// Shared content metadata in the machine cache.
 #[derive(Clone)]
 pub struct ContentIndex {
     database: database::Database,
@@ -57,7 +57,10 @@ impl ContentIndex {
     pub fn with_clock(data: &DataDir, clock: Arc<dyn Clock>, random: fastrand::Rng) -> Self {
         Self {
             database: database::Database::new(data.path(DataPath::ContentIndex)),
-            icons: data.path(DataPath::ContentIcons).to_path_buf(),
+            icons: icons::index_root(
+                data.path(DataPath::ContentIcons),
+                data.path(DataPath::ContentIndex),
+            ),
             clock,
             random: Arc::new(Mutex::new(random)),
         }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_storage::DirectoryDocument;
 use std::fs;
 
 use axlauncher_storage::DataPath;
@@ -54,7 +55,10 @@ fn the_upgraded_copy_keeps_worlds_and_settings_and_publishes_a_new_identity() {
         b"mod"
     );
     assert!(!ManagedFile::InstanceContentCache.path(&upgraded).exists());
-    assert_eq!(fs::read(Document::Profile.path(&source)).unwrap(), marker);
+    assert_eq!(
+        fs::read(DirectoryDocument::Profile.path(&source)).unwrap(),
+        marker
+    );
     assert_eq!(fs::read(source.join("mods/old.jar")).unwrap(), b"mod");
 }
 
@@ -214,7 +218,7 @@ fn upgraded_copy_preserves_script_access_permissions() {
 }
 
 fn seed_profile_accent(directory: &Path) -> Vec<u8> {
-    let marker = Document::Profile.path(directory);
+    let marker = DirectoryDocument::Profile.path(directory);
     let mut document: serde_json::Value =
         serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
     document["instance"]["accent"] = serde_json::json!("green");
@@ -224,7 +228,7 @@ fn seed_profile_accent(directory: &Path) -> Vec<u8> {
 }
 
 fn assert_profile_accent(directory: &Path) {
-    let marker = fs::read(Document::Profile.path(directory)).unwrap();
+    let marker = fs::read(DirectoryDocument::Profile.path(directory)).unwrap();
     let persisted: serde_json::Value = serde_json::from_slice(&marker).unwrap();
     assert_eq!(persisted["instance"]["accent"], "green");
 }
@@ -236,7 +240,7 @@ fn in_place_upgrade_rolls_back_if_a_save_changes_during_preparation() {
     let profiles = data.path(DataPath::Profiles);
     let source = super::super::create(profiles, "Original", Game::new("1.20.1")).unwrap();
     let original = read(&source).unwrap().unwrap();
-    let marker = fs::read(Document::Profile.path(&source)).unwrap();
+    let marker = fs::read(DirectoryDocument::Profile.path(&source)).unwrap();
     fs::write(source.join("options.txt"), b"original").unwrap();
     let staged = StagedProfile::new(profiles).unwrap();
     let (profile, snapshot) = staged
@@ -255,7 +259,10 @@ fn in_place_upgrade_rolls_back_if_a_save_changes_during_preparation() {
             .publish_upgrade_in_place(snapshot, profile, "1.21.1", "Backup".into())
             .is_err()
     );
-    assert_eq!(fs::read(Document::Profile.path(&source)).unwrap(), marker);
+    assert_eq!(
+        fs::read(DirectoryDocument::Profile.path(&source)).unwrap(),
+        marker
+    );
     assert_eq!(
         fs::read(source.join("options.txt")).unwrap(),
         b"external edit"

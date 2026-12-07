@@ -3,8 +3,7 @@ use axlauncher_core::desktop::settings::{SettingsCommandError, SettingsRequest, 
 use super::*;
 
 pub(super) fn assert_shared_settings_lane(fixture: &Fixture, client: &SettingsClient) {
-    let root = fixture.data.layers().archive();
-    let lock = Document::Settings.lock(root).unwrap();
+    let lock = fixture.data.lock_document(Document::Settings).unwrap();
     let theme = client.submit(SettingsRequest::Theme(ThemeChoice::Light));
     let (heap, _) =
         client.submit_global_heap(MemoryAllocation::Automatic, GlobalHeap::ManualMib(16));
@@ -19,7 +18,7 @@ pub(super) fn assert_shared_settings_lane(fixture: &Fixture, client: &SettingsCl
     for (version, commit) in [(1, theme), (2, heap), (3, locale)] {
         assert_eq!(commit.metadata().state_version.unwrap().get(), version);
     }
-    let saved = state::load_settings(root).unwrap().data;
+    let saved = state::load_settings(&fixture.data).unwrap().data;
     assert_eq!(saved.default_game_language(), "ja_jp");
     assert_eq!(saved.theme(), ThemeChoice::Light);
     assert_eq!(saved.memory(), allocation(16));
@@ -29,7 +28,7 @@ pub(super) fn assert_no_op_and_rejections_leave_the_document_unchanged(
     fixture: &Fixture,
     client: &SettingsClient,
 ) {
-    let path = Document::Settings.path(fixture.data.layers().archive());
+    let path = fixture.data.document(Document::Settings);
     let before = fs::read(&path).unwrap();
     let (same, _) = client.submit_global_heap(allocation(16), GlobalHeap::ManualMib(16));
     assert!(run(same).unwrap().is_none());

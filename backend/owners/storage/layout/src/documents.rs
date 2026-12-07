@@ -9,115 +9,79 @@ use crate::minecraft;
 /// A launcher document with a separately locked read-modify-write operation.
 #[derive(Clone, Copy)]
 pub enum Document {
-    Archives,
-    Rollout,
-    Launchers,
+    Accounts,
     Settings,
+    Locations,
     JavaCatalog,
-    Archive,
-    Identity,
-    Preferences,
-    Profile,
-    RuntimeReceipt,
     ContentNamesIndex,
 }
 
+pub(crate) enum Scope {
+    Config,
+    Machine,
+}
+
 impl Document {
-    /// The file name inside the managed `.axolotl` directory.
-    pub fn file_name(self) -> Option<&'static str> {
+    pub(crate) fn scope(self) -> Scope {
         match self {
-            Self::Archives => Some("archives.json"),
-            Self::Rollout => Some("rollout.json"),
-            Self::Launchers => Some("launchers.json"),
-            Self::Settings => Some("settings.json"),
-            Self::JavaCatalog => Some("javas.json"),
-            Self::Archive => Some("archive.json"),
-            Self::Identity => Some("identity.json"),
-            Self::Preferences => Some("preferences.json"),
-            Self::Profile | Self::RuntimeReceipt | Self::ContentNamesIndex => None,
+            Self::Accounts | Self::Settings | Self::Locations | Self::JavaCatalog => Scope::Config,
+            Self::ContentNamesIndex => Scope::Machine,
         }
     }
 
-    /// The lock file name beside the managed document.
-    pub fn lock_name(self) -> Option<&'static str> {
-        match self {
-            Self::Archives => Some("archives.lock"),
-            Self::Rollout => Some("rollout.lock"),
-            Self::Launchers => Some("launchers.lock"),
-            Self::Settings => Some("settings.lock"),
-            Self::JavaCatalog => Some("javas.lock"),
-            Self::Archive => Some("archive.lock"),
-            Self::Identity => Some("identity.lock"),
-            Self::Preferences => Some("preferences.lock"),
-            Self::Profile | Self::RuntimeReceipt | Self::ContentNamesIndex => None,
-        }
+    pub(crate) fn path(self, directory: &Path) -> PathBuf {
+        directory.join(match self {
+            Self::Accounts => "accounts.json",
+            Self::Settings => "settings.json",
+            Self::Locations => "locations.json",
+            Self::JavaCatalog => "javas.json",
+            Self::ContentNamesIndex => "content-names.sqlite3",
+        })
     }
 
-    /// Whether `name` is one of the files this build manages in `.axolotl`.
-    pub fn is_managed_entry(name: &str) -> bool {
-        if name.starts_with(".removed-") || name.starts_with("settings.json.invalid") {
-            return true;
-        }
-        [
-            Self::Archives,
-            Self::Rollout,
-            Self::Launchers,
-            Self::Settings,
-            Self::JavaCatalog,
-            Self::Archive,
-            Self::Identity,
-            Self::Preferences,
-        ]
-        .into_iter()
-        .any(|document| document.file_name() == Some(name) || document.lock_name() == Some(name))
-    }
-
-    /// The document path under its existing app or instance directory.
-    pub fn path(self, directory: &Path) -> PathBuf {
-        match self {
-            Self::ContentNamesIndex => directory.join("content-names.sqlite3"),
-            Self::Profile => directory.join(".axlprofile"),
-            Self::RuntimeReceipt => directory.join(".axlauncher-complete"),
-            Self::Archives => layered(directory, "archives.json"),
-            Self::Rollout => layered(directory, "rollout.json"),
-            Self::Launchers => layered(directory, "launchers.json"),
-            Self::Settings => layered(directory, "settings.json"),
-            Self::JavaCatalog => layered(directory, "javas.json"),
-            Self::Archive => layered(directory, "archive.json"),
-            Self::Identity => layered(directory, "identity.json"),
-            Self::Preferences => layered(directory, "preferences.json"),
-        }
-    }
-
-    /// Serializes writers. Runtime installers use a nonblocking lock.
-    pub fn lock(self, directory: &Path) -> Result<File, LockError> {
-        let (name, mode) = match self {
-            Self::Profile => {
-                // Windows cannot move a directory while its lock file is open inside it.
-                return file_lock::profile(directory, Mode::WaitExclusive);
-            }
-            Self::Archives => (".axolotl/archives.lock", Mode::WaitExclusive),
-            Self::Rollout => (".axolotl/rollout.lock", Mode::WaitExclusive),
-            Self::Launchers => (".axolotl/launchers.lock", Mode::WaitExclusive),
-            Self::Settings => (".axolotl/settings.lock", Mode::WaitExclusive),
-            Self::JavaCatalog => (".axolotl/javas.lock", Mode::WaitExclusive),
-            Self::Archive => (".axolotl/archive.lock", Mode::WaitExclusive),
-            Self::Identity => (".axolotl/identity.lock", Mode::WaitExclusive),
-            Self::Preferences => (".axolotl/preferences.lock", Mode::WaitExclusive),
-            Self::RuntimeReceipt => (".axlauncher-install.lock", Mode::TryExclusive),
-            Self::ContentNamesIndex => ("content-names.lock", Mode::WaitExclusive),
+    pub(crate) fn lock(self, directory: &Path) -> Result<File, LockError> {
+        let name = match self {
+            Self::Accounts => "accounts.lock",
+            Self::Settings => "settings.lock",
+            Self::Locations => "locations.lock",
+            Self::JavaCatalog => "javas.lock",
+            Self::ContentNamesIndex => "content-names.lock",
         };
-        file_lock::with_parents(&directory.join(name), mode)
+        file_lock::with_parents(&directory.join(name), Mode::WaitExclusive)
     }
+}
 
+/// A document that belongs to a particular instance or runtime directory.
+#[derive(Clone, Copy)]
+pub enum DirectoryDocument {
+    Profile,
+    RuntimeReceipt,
+}
+
+impl DirectoryDocument {
     /// A profile cache writer can leave a busy instance without waiting for its lock.
     pub fn try_lock_profile(directory: &Path) -> Result<File, LockError> {
         file_lock::profile(directory, Mode::TryExclusive)
     }
-}
 
-fn layered(directory: &Path, name: &str) -> PathBuf {
-    directory.join(".axolotl").join(name)
+    pub fn path(self, directory: &Path) -> PathBuf {
+        directory.join(match self {
+            Self::Profile => ".axlprofile",
+            Self::RuntimeReceipt => ".axlauncher-complete",
+        })
+    }
+
+    /// Serializes writers. Runtime installers use a nonblocking lock.
+    pub fn lock(self, directory: &Path) -> Result<File, LockError> {
+        match self {
+            // Windows cannot move a directory while its lock file is open inside it.
+            Self::Profile => file_lock::profile(directory, Mode::WaitExclusive),
+            Self::RuntimeReceipt => file_lock::with_parents(
+                &directory.join(".axlauncher-install.lock"),
+                Mode::TryExclusive,
+            ),
+        }
+    }
 }
 
 /// A fixed launcher location relative to the directory owned by a workflow.
@@ -128,6 +92,7 @@ pub enum ManagedFile<'name> {
     InstanceContentStaging,
     ContentChangeJournal,
     InstanceRuntime,
+    StagedInstance,
     MinecraftPrivate,
     MinecraftInstallLock,
     MinecraftLocks,
@@ -145,6 +110,9 @@ pub enum ManagedFile<'name> {
     ReplacedContent {
         file_name: &'name str,
     },
+    ContentIconIndex {
+        digest: &'name str,
+    },
     ContentIcon {
         digest: &'name str,
         extension: &'name str,
@@ -158,13 +126,6 @@ pub enum ManagedFile<'name> {
     WorldMarker,
     ContentNamesSource,
     ContentNamesArchive,
-    JobDocument(&'name str),
-    AccountCosmetics,
-    AccountRoot(&'name str),
-    AccountRemoval {
-        account: &'name str,
-        nonce: &'name str,
-    },
     DownloadBatchOutput(usize),
     RuntimeStaging,
     RuntimePackedObject(&'name str),
@@ -173,15 +134,16 @@ pub enum ManagedFile<'name> {
 impl ManagedFile<'_> {
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
-            Self::SettingsQuarantine(0) => layered(directory, "settings.json.invalid"),
+            Self::SettingsQuarantine(0) => directory.join("settings.json.invalid"),
             Self::SettingsQuarantine(index) => {
-                layered(directory, &format!("settings.json.invalid.{index}"))
+                directory.join(format!("settings.json.invalid.{index}"))
             }
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
             Self::ContentChangeJournal => directory.join("changes.json"),
             Self::InstanceRuntime => directory.join(".axl-runtime"),
-            Self::MinecraftPrivate => directory.join(minecraft::AXOLOTL_DIRECTORY),
+            Self::StagedInstance => directory.join(crate::instance_paths::STAGED_INSTANCE),
+            Self::MinecraftPrivate => directory.join(minecraft::MINECRAFT_PRIVATE_DIRECTORY),
             Self::MinecraftInstallLock => minecraft::private_path(directory, "install.lock"),
             Self::MinecraftLocks => minecraft::locks(directory),
             Self::MinecraftStaging => minecraft::staging(directory),
@@ -202,6 +164,7 @@ impl ManagedFile<'_> {
             Self::MinecraftContentCache => minecraft::private_path(directory, "content-cache"),
             Self::MinecraftContentStaging => minecraft::private_path(directory, "content-staging"),
             Self::ReplacedContent { file_name } => directory.join(format!("{file_name}.axl-old")),
+            Self::ContentIconIndex { digest } => directory.join(digest),
             Self::ContentIcon { digest, extension } => {
                 directory.join(format!("{digest}.{extension}"))
             }
@@ -214,12 +177,6 @@ impl ManagedFile<'_> {
             Self::WorldMarker => directory.join("level.dat"),
             Self::ContentNamesSource => directory.join("data/names.sqlite3"),
             Self::ContentNamesArchive => directory.join("content-names.sqlite3.xz"),
-            Self::JobDocument(id) => directory.join(format!("{id}.json")),
-            Self::AccountCosmetics => layered(directory, "cosmetics"),
-            Self::AccountRoot(account) => directory.join(account),
-            Self::AccountRemoval { account, nonce } => {
-                directory.join(format!(".removed-{account}-{nonce}"))
-            }
             Self::RuntimeStaging => directory.join(".axlauncher-staging"),
             Self::RuntimePackedObject(name) => Self::RuntimeStaging
                 .path(directory)

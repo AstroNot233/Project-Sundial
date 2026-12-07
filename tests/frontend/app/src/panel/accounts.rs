@@ -3,15 +3,13 @@ use std::{sync::mpsc, time::Duration};
 use axlauncher_core::desktop::accounts::{
     AccountId, AccountSessionApplied, LauncherAccount, root_scope,
 };
-use axlauncher_core::desktop::data::DataRoot;
 use axlauncher_core::desktop::events::{DesktopLifecycle, RootScope};
 use axlauncher_event::{
     CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventScope, PostHook,
     Registration,
 };
-use axlauncher_storage::{DataDir, Document, Layers, RunMode};
+use axlauncher_storage::DataDir;
 
-use super::view_state::account_event_matches;
 use super::*;
 
 #[test]
@@ -57,7 +55,7 @@ impl PostHook<AccountSessionApplied> for Roots {
         event: &EventEnvelope<AccountSessionApplied>,
         _: DispatchOutcome,
     ) -> Result<(), CallbackError> {
-        if let AccountSessionApplied::RootChanged { root, .. } = *event.payload() {
+        if let AccountSessionApplied::RootChanged { root } = *event.payload() {
             self.0.send(root).unwrap();
         }
         Ok(())
@@ -71,10 +69,9 @@ fn account_root_observes_successful_snapshots_only_for_this_session() {
     let fixture = tempfile::tempdir().unwrap();
     let left = DataDir::isolated(fixture.path().join("left")).unwrap();
     let right = DataDir::isolated(fixture.path().join("right")).unwrap();
-    let left_device = root_scope(left.layers().device_user(), &events);
-    let left_root = root_scope(left.layers().archive(), &events);
-    let right_device = root_scope(right.layers().device_user(), &events);
-    let right_root = root_scope(right.layers().archive(), &events);
+    let left_root = root_scope(left.identity(), &events);
+    let right_root = root_scope(right.identity(), &events);
+    assert_eq!(left_root, root_scope(left.identity(), &lifecycle.events()));
     let deadline = Duration::from_secs(5);
     let (sender, observed) = mpsc::channel();
     let _observer = events
@@ -90,72 +87,21 @@ fn account_root_observes_successful_snapshots_only_for_this_session() {
     let next = || Some(AccountSnapshot::new(vec![], launcher, vec![], None));
     let mut snapshot = None;
     let mut session = AccountRootSession::default();
-    for (value, root, device, loaded) in [
-        (next(), left_root, left_device, true),
-        (next(), left_root, left_device, true),
-        (None, right_root, right_device, true),
-        (next(), right_root, right_device, false),
-        (next(), right_root, right_device, true),
-        (next(), left_root, left_device, true),
+    for (value, root, loaded) in [
+        (next(), left_root, true),
+        (next(), left_root, true),
+        (None, right_root, true),
+        (next(), right_root, false),
+        (next(), right_root, true),
+        (next(), left_root, true),
     ] {
         let slot = AccountRootSession::reserve_snapshot(&events).unwrap();
-        accept_account_snapshot(
-            value,
-            &mut snapshot,
-            &mut session,
-            root,
-            device,
-            loaded,
-            slot,
-        );
+        accept_account_snapshot(value, &mut snapshot, &mut session, root, loaded, slot);
     }
     for root in [left_root, right_root, left_root] {
         assert_eq!(observed.recv_timeout(deadline).unwrap(), root);
     }
     assert!(observed.try_recv().is_err());
-    assert!(
-        !Document::Launchers
-            .path(left.layers().device_user())
-            .exists()
-    );
-    assert!(
-        !Document::Launchers
-            .path(right.layers().device_user())
-            .exists()
-    );
-}
-
-#[test]
-fn launcher_scope_changes_reach_a_sibling_archive_view() {
-    let lifecycle = DesktopLifecycle::start().unwrap();
-    let events = lifecycle.events();
-    let fixture = tempfile::tempdir().unwrap();
-    let left = DataDir::isolated(fixture.path()).unwrap();
-    let right = DataDir::from_resolved_roots(
-        Layers::new(
-            left.layers().global().to_owned(),
-            left.layers().device_user().to_owned(),
-            left.layers().archive().parent().unwrap().join("sibling"),
-            None,
-        ),
-        RunMode::Installed,
-    )
-    .unwrap();
-    let left = DataRoot::from(left);
-    let right = DataRoot::from(right);
-    assert_eq!(
-        root_scope(left.device_root(), &events),
-        root_scope(right.device_root(), &events)
-    );
-    assert_ne!(
-        root_scope(left.archive_root(), &events),
-        root_scope(right.archive_root(), &events)
-    );
-    let event = AccountSessionApplied::Snapshot {
-        root: root_scope(left.archive_root(), &events),
-        device: root_scope(left.device_root(), &events),
-    };
-
-    assert!(account_event_matches(event, &left, &events));
-    assert!(account_event_matches(event, &right, &events));
+    assert!(!left.identity().exists());
+    assert!(!right.identity().exists());
 }
