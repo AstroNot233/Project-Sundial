@@ -31,15 +31,7 @@ fn reply(reply: SettingsReply) -> Result<Option<EventView<SettingsCommitted>>, S
 #[test]
 fn settings_replies_project_only_new_commits_from_the_active_scope() {
     let root = test_tempfile::tempdir().unwrap();
-    let config = root.path().join("config");
-    let data = DataDir::from_resolved_roots(
-        axlauncher_storage::RunMode::Installed,
-        config.clone(),
-        config.join(".axolotl"),
-        config.join("cache"),
-        root.path().join("tmp"),
-    )
-    .unwrap();
+    let data = installed_data(root.path());
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let (loaded, settings) =
@@ -98,6 +90,18 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
         }));
     }
     app.quit();
+}
+
+fn installed_data(root: &std::path::Path) -> DataDir {
+    let config = root.join("config");
+    DataDir::from_resolved_roots(
+        axlauncher_storage::RunMode::Installed,
+        config.clone(),
+        config.join(".axolotl"),
+        config.join("cache"),
+        root.join("tmp"),
+    )
+    .unwrap()
 }
 
 fn foreign_settings_commit(

@@ -37,6 +37,7 @@ mod modpacks;
 mod panel;
 mod project_content;
 mod ui_scheduler;
+mod workspace_relocation;
 
 use panel::RootView;
 
@@ -95,6 +96,8 @@ pub fn run(
     shutdown: Rc<Cell<Option<JoinHandle<()>>>>,
     flush_logs: impl Fn() + 'static,
 ) {
+    let mut snapshot = snapshot;
+    let relocation = snapshot.relocation.take();
     let startup = Startup::from_snapshot(snapshot);
     let flush_logs: Rc<dyn Fn()> = Rc::new(flush_logs);
     let running = Rc::clone(&lifecycle);
@@ -118,7 +121,11 @@ pub fn run(
                     .unwrap_or_default(),
                 cx,
             );
-            open_main_window(cx, startup, &running, &window_flush);
+            if let Some(relocation) = relocation {
+                workspace_relocation::open(cx, relocation, &startup.events, running, window_flush);
+            } else {
+                open_main_window(cx, startup, &running, &window_flush);
+            }
         });
 }
 
