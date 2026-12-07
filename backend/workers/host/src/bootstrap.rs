@@ -1,4 +1,4 @@
-use axlauncher_storage::WorkerLibrary;
+use axlauncher_storage::{WorkerLibrary, launcher_executable};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -42,8 +42,8 @@ impl Images {
 
     /// Registers bundled images without starting workers.
     pub fn configure(self) {
-        let executable =
-            worker_executable().map_err(|error| format!("Could not locate the launcher: {error}"));
+        let executable = launcher_executable()
+            .map_err(|error| format!("Could not locate the launcher: {error}"));
         self.configure_services(executable);
     }
 
@@ -146,23 +146,6 @@ impl WorkerShutdown {
     }
 }
 
-/// A launcher that starts the binary through a loader sets this, because
-/// `/proc/self/exe` then names the loader rather than this image.
-const EXECUTABLE_VARIABLE: &str = "AXLAUNCHER_EXECUTABLE";
-
-/// Linux must exec the running image, even if the package has replaced its path.
-fn worker_executable() -> io::Result<PathBuf> {
-    if let Some(executable) = std::env::var_os(EXECUTABLE_VARIABLE) {
-        return Ok(PathBuf::from(executable));
-    }
-    if cfg!(target_os = "linux") {
-        return Ok(PathBuf::from("/proc/self/exe"));
-    }
-    std::env::current_exe()
-}
-
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../../../tests/backend/workers/host/src/bootstrap.rs"]
 mod tests;
-
-use std::io;

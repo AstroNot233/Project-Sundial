@@ -4,6 +4,9 @@
 //! Desktop file manager and recycle bin integration.
 
 use std::path::Path;
+
+pub use axlauncher_storage_layout::is_real_directory;
+use axlauncher_storage_layout::is_reparse_point;
 use std::{fs, io};
 
 #[cfg(target_os = "macos")]
@@ -40,23 +43,6 @@ fn recycle_regular_file(
         return Err(io::ErrorKind::InvalidInput.into());
     }
     recycle(path)
-}
-
-#[cfg(windows)]
-fn is_reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_: &fs::Metadata) -> bool {
-    false
-}
-
-/// Whether a directory entry can be traversed without following a link.
-pub fn is_real_directory(metadata: &fs::Metadata) -> bool {
-    metadata.is_dir() && !is_reparse_point(metadata)
 }
 
 /// Permanently unlinks a single file.

@@ -1206,7 +1206,9 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_attributes",
  "dirs 7.0.0",
+ "dunce",
  "hex",
+ "serde",
  "sha2 0.11.3",
  "tempfile",
 ]

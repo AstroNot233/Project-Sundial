@@ -5,7 +5,7 @@
 # Never edit a number by hand without the matching code change.
 schema_version = 1
 counter_version = 15
-measured_at = "521171381cb50802d90ab71e655b02dda3988643"
+measured_at = "05d7e01fafee67face4c832f5285c16f7c3cf5eb"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
@@ -19,7 +19,7 @@ unsafe_blocks = 13
 unsafe_fn_impl_trait = 0
 unsafe_allowlist_entries = 15
 deslop_allow_entries = 0
-path_policy_exceptions = 12
+path_policy_exceptions = 11
 cargo_shear_ignored_deps = 10
 workspace_lint_allows = 1
 cargo_lint_inheritance_exceptions = 0
@@ -45,7 +45,7 @@ ts_ignore = 0
 ts_any = 0
 
 # --- floor: must stay >= baseline ---
-rust_test_count = 1384
+rust_test_count = 1386
 node_test_count = 203
 policy_test_count = 92
 frontend_test_count = 82

@@ -57,3 +57,7 @@ jobs:
       publish: false
       runner: ubuntu-24.04-arm
       system: aarch64-linux
+
+  windows-x86_64:
+    name: Windows x86_64
+    uses: ./.github/workflows/windows-release.yml

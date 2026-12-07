@@ -67,6 +67,8 @@ pub fn canonical_game_path(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)
 }
 
+pub use axlauncher_storage_layout::launcher_executable;
+
 /// Replaces `path` with `bytes` by writing a sibling temporary file and renaming
 /// it over the target.
 ///

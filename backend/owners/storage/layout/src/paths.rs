@@ -8,9 +8,6 @@ use crate::file_lock::LockError;
 use crate::game_dir::GameDir;
 use crate::minecraft::{NATIVE_ARCHIVE_CACHE, WORKSPACE_DIRECTORY};
 
-const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
-const APP_DIRECTORY: &str = "AXLauncher";
-
 #[derive(Clone, Copy)]
 pub enum WorkerLibrary {
     Downloads,
@@ -57,7 +54,8 @@ pub enum Directory {
     Workspace,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RunMode {
     Installed,
     Portable,
@@ -144,30 +142,6 @@ impl DirectoryConfig {
 }
 
 impl DataDir {
-    /// Resolves installed or isolated roots from the launch environment.
-    pub fn startup() -> io::Result<Self> {
-        let data = std::env::var_os(DATA_DIR_ENV).filter(|root| !root.is_empty());
-        if let Some(root) = data {
-            return Self::isolated(root);
-        }
-        let local = dirs::data_local_dir().ok_or_else(|| missing_directory("local data"))?;
-        let cache = dirs::cache_dir().ok_or_else(|| missing_directory("cache"))?;
-        Self::installed(&local, &cache, &std::env::temp_dir())
-    }
-
-    fn installed(local: &Path, cache: &Path, temp: &Path) -> io::Result<Self> {
-        let config = absolute_directory(&local.join(APP_DIRECTORY))?;
-        let cache = if local == cache {
-            config.join("cache")
-        } else {
-            cache.join(APP_DIRECTORY)
-        };
-        let cache = absolute_directory(&cache)?;
-        let temp = absolute_directory(temp)?;
-        let workspace = config.join(WORKSPACE_DIRECTORY);
-        Self::from_resolved_roots(RunMode::Installed, config, workspace, cache, temp)
-    }
-
     /// Explicit roots keep data, cache, instances, and scratch files together.
     pub fn isolated(root: impl AsRef<Path>) -> io::Result<Self> {
         let data = absolute_directory(root.as_ref())?;
@@ -356,16 +330,7 @@ fn private_scratch(root: &Path) -> io::Result<tempfile::TempDir> {
     scratch.tempdir_in(root)
 }
 
-fn missing_directory(kind: &str) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::NotFound,
-        format!(
-            "Cannot determine the system {kind} directory. Set {DATA_DIR_ENV} to use an isolated directory."
-        ),
-    )
-}
-
-fn absolute_directory(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn absolute_directory(path: &Path) -> io::Result<PathBuf> {
     if path.as_os_str().is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

@@ -6,7 +6,7 @@ fn platform_defaults_keep_data_cache_and_temporary_roots_separate() {
     let data = root.path().join("data");
     let cache = root.path().join("cache");
     let temp = root.path().join("temp");
-    let paths = DataDir::installed(&data, &cache, &temp).unwrap();
+    let paths = crate::startup::installed_launcher(&data, &cache, &temp).unwrap();
     assert_eq!(paths.mode(), RunMode::Installed);
 
     assert_eq!(paths.identity(), data.join("AXLauncher"));
@@ -151,7 +151,9 @@ fn worker_scratch_uses_the_cache_scope() {
 #[test]
 fn installed_cache_has_a_subdirectory_when_platform_roots_coincide() {
     let root = tempfile::tempdir().unwrap();
-    let paths = DataDir::installed(root.path(), root.path(), &root.path().join("temp")).unwrap();
+    let paths =
+        crate::startup::installed_launcher(root.path(), root.path(), &root.path().join("temp"))
+            .unwrap();
     assert_eq!(
         paths.path(DataPath::Cache),
         root.path().join("AXLauncher/cache")

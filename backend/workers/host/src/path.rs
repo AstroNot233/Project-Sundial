@@ -4,18 +4,9 @@ use std::path::{Path, PathBuf};
 use axlauncher_storage::{DataDir, DataPath, RunMode};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-#[derive(Deserialize, Serialize)]
-#[serde(remote = "RunMode")]
-enum WireRunMode {
-    Installed,
-    Portable,
-    Isolated,
-}
-
 /// The resolved roots captured for one worker request.
 #[derive(Deserialize, Serialize)]
 pub(crate) struct DataRoots {
-    #[serde(with = "WireRunMode")]
     mode: RunMode,
     #[serde(with = "crate::path")]
     data: PathBuf,
