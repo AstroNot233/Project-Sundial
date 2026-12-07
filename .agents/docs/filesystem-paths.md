@@ -13,7 +13,7 @@ in `state` for Java preferences.
 
 | Location | Default | API |
 | --- | --- | --- |
-| Launcher configuration | `settings` under `%LOCALAPPDATA%\AXLauncher` | `DataDir::path(DataPath::Config)` |
+| Launcher configuration root | `%LOCALAPPDATA%\AXLauncher` | `DataDir::path(DataPath::Config)` |
 | Launcher documents | `settings/*.json` and matching locks | `DataDir::document()` and `DataDir::lock_document()` |
 | Workspace and registrations | `settings/locations.json` | `Document::Locations` |
 | Shared content metadata cache | `content.db` under the machine cache | `DataDir::path(DataPath::ContentIndex)` |
@@ -33,7 +33,7 @@ in `state` for Java preferences.
 | Worker library temporary directory | A private `AXLauncher-*` directory per worker under machine cache `workers` | `DataDir::scratch(ScratchSpace::Worker)` |
 
 `DataDir::startup()` selects Installed or Isolated mode, and Portable mode on
-Windows. Installed configuration is `%LOCALAPPDATA%\AXLauncher\settings`.
+Windows. Installed configuration documents live in `%LOCALAPPDATA%\AXLauncher\settings`.
 Its workspace defaults to `%LOCALAPPDATA%\AXLauncher\.axolotl`. Cache uses
 the platform cache location. When that location is `%LOCALAPPDATA%`, cache
 files use `%LOCALAPPDATA%\AXLauncher\cache`. A real `.axolotl` directory
@@ -44,13 +44,24 @@ places configuration, cache, workspace and scratch under that root. Tests and
 standalone tools can use `DataDir::isolated()` without reading the environment.
 Missing platform directories and unusable portable roots are errors.
 
-`DataDir::set_directory(Directory::Workspace, Some(path))` selects the
-workspace for an installed session. `None` restores the default. The settings
-service stores the workspace selection and Minecraft-root registrations
-in `settings/locations.json`. Portable and isolated modes have a fixed
-workspace. A custom workspace must exist. Startup reports an unavailable custom
-workspace as a storage failure instead of creating an empty replacement.
-Workers reconstruct the resolved roots received from the host.
+The settings service records an installed workspace override in
+`settings/locations.json` alongside Minecraft-root registrations. A selection
+leaves the running session on its active workspace and records a `Requested`
+change for the next start. An existing workspace is selected as-is, preserving
+the former workspace. A missing or empty destination receives a move. The
+user can cancel a requested change from settings before restarting. Portable
+and isolated modes have a fixed workspace.
+
+Core applies a pending change before instance discovery. Storage renames the
+workspace on the same volume. Across volumes it copies and verifies the tree
+in a `.axolotl-move-<key>-<random>` directory beside the destination, then
+publishes it with a rename. A retry clears staging left by the same move.
+After publication, State records the destination as active and changes the
+pending stage to `Cleanup`. Core rebases stored Java paths and asks Storage to
+remove the old workspace. Cleanup failures leave the destination active, show
+a notice and retry on the next start. Startup reports an unavailable active
+custom workspace as a storage failure. Workers reconstruct the resolved roots
+received from the host.
 
 Settings, accounts, Java preferences and locations use documents under
 `<Config>/settings`. Resolve their paths and writer locks through `DataDir`.

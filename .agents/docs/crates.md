@@ -39,6 +39,13 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 Frontend code must use `core::desktop` for storage operations. Each layout's
 owner handles its own instance discovery and manifest access.
 
+Storage owns workspace relocation, including copying, verification, publication
+and removal of the old tree. State persists the active workspace and pending
+change in `locations.json`. Core orchestrates the move or switch before
+instance discovery and coordinates Java path updates and cleanup. The frontend
+displays settings status, progress and recovery actions through Core's desktop
+APIs.
+
 The instrumented boundaries, event types, log fields, metrics and deliberate
 omissions are listed in the [observability coverage matrix](../../docs/observability.md).
 
