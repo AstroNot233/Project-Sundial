@@ -40,7 +40,7 @@ pub struct StartupSnapshot {
 
 /// Reads settings for a selected data root without observing lifecycle stages.
 fn load_startup(mut paths: DataDir) -> StartupState {
-    let settings = match SettingsClient::load(&paths) {
+    let settings = match load_startup_settings(&paths) {
         Ok(settings) => settings,
         Err(error) => {
             return StartupState {
@@ -70,6 +70,29 @@ fn load_startup(mut paths: DataDir) -> StartupState {
         settings: Some(settings),
         notice: None,
     }
+}
+
+fn load_startup_settings(
+    paths: &DataDir,
+) -> Result<SettingsSnapshot, axlauncher_state::SettingsError> {
+    let settings = axlauncher_state::load_settings(paths)?;
+    let locations = axlauncher_state::locations::prepare_portable(
+        paths,
+        super::java::relocate_portable,
+        |data, path, id, registered| {
+            let others = registered
+                .iter()
+                .filter(|root| root.id() != id)
+                .map(axlauncher_state::MinecraftRoot::path);
+            axlauncher_minecraft_instances::validate_root(path, data, others).ok()
+        },
+    )
+    .map_err(axlauncher_state::SettingsError::Locations)?;
+    Ok(SettingsSnapshot::from_state(
+        settings.data,
+        settings.origin,
+        locations,
+    ))
 }
 
 fn resolve_workspace(paths: &mut DataDir, settings: &SettingsSnapshot) -> io::Result<()> {

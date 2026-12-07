@@ -25,9 +25,12 @@ use super::{
 
 #[path = "../desktop_java/commands.rs"]
 mod commands;
+#[path = "../desktop_java/portable.rs"]
+mod portable;
 #[path = "../desktop_java/runtime_view.rs"]
 mod runtime_view;
 pub use commands::{JavaOperation, JavaOperationError, JavaRequestSettled, submit};
+pub(super) use portable::relocate_portable;
 pub use runtime_view::JavaRuntimeView;
 
 /// A recorded runtime outranks the newest discovered runtime for its major.

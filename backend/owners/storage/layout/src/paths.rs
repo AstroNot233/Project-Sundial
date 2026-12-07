@@ -91,6 +91,7 @@ pub enum ScratchSpace {
 #[derive(Debug, Clone)]
 pub struct DataDir {
     config: Arc<DirectoryConfig>,
+    last_portable_root: Option<Arc<Path>>,
 }
 
 #[derive(Debug, Clone)]
@@ -195,11 +196,34 @@ impl DataDir {
         }
         Ok(Self {
             config: Arc::new(DirectoryConfig::new(mode, data, workspace, cache, temp)),
+            last_portable_root: None,
         })
     }
 
     pub fn mode(&self) -> RunMode {
         self.config.mode
+    }
+
+    /// The executable directory that anchors paths carried with the portable launcher.
+    pub fn portable_root(&self) -> Option<&Path> {
+        (self.mode() == RunMode::Portable)
+            .then(|| self.identity().parent())
+            .flatten()
+    }
+
+    pub fn set_last_portable_root(&mut self, previous: Option<&Path>) {
+        self.last_portable_root = previous.map(Arc::from);
+    }
+
+    /// Rewrites a missing path if it can be found relative to the new portable root.
+    pub fn relocate_portable(&self, path: &Path) -> Option<PathBuf> {
+        let current = self.portable_root()?;
+        let previous = self.last_portable_root.as_deref()?;
+        if previous == current || path.try_exists().ok()? {
+            return None;
+        }
+        let candidate = crate::portable::relocate(path, previous, current)?;
+        candidate.try_exists().ok()?.then_some(candidate)
     }
 
     /// `None` restores the default. Invalid input leaves the snapshot unchanged.

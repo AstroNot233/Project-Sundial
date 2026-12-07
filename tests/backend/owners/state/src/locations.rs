@@ -50,3 +50,34 @@ fn fixed_workspaces_reject_a_workspace_field_without_rewriting_the_document() {
         assert_eq!(fs::read(document).unwrap(), bytes);
     }
 }
+
+#[test]
+fn portable_registration_relocations_preserve_ids_and_write_the_new_root() {
+    let root = tempfile::tempdir().unwrap();
+    let previous = root.path().join("old launcher");
+    let current = root.path().join("new launcher");
+    let portable = current.join(".axolotl");
+    let game = current.join("minecraft");
+    fs::create_dir_all(&game).unwrap();
+    let registration = MinecraftRoot::new(previous.join("minecraft"));
+    let id = registration.id();
+    let data = DataDir::from_resolved_roots(
+        RunMode::Portable,
+        portable.clone(),
+        portable.clone(),
+        root.path().join("cache"),
+        root.path().join("temp"),
+    )
+    .unwrap();
+    update_locations(&data, |locations| {
+        locations.add_minecraft_root(registration);
+        locations.set_last_root(Some(previous.clone()));
+        Ok(())
+    })
+    .unwrap();
+    let refreshed =
+        prepare_portable(&data, |_| Ok(()), |_, path, _, _| Some(path.to_owned())).unwrap();
+    assert_eq!(refreshed.last_root(), Some(current.as_path()));
+    assert_eq!(refreshed.minecraft_roots().next().unwrap().id(), id);
+    assert_eq!(refreshed.minecraft_roots().next().unwrap().path(), game);
+}

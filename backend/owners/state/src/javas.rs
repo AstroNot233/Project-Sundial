@@ -34,6 +34,32 @@ pub struct Javas {
 }
 
 impl Javas {
+    /// Rebases registrations and every preference that points to them.
+    pub fn relocate_paths(
+        &mut self,
+        mut relocate: impl FnMut(&Path, Option<u32>) -> Option<PathBuf>,
+    ) {
+        let mut rebased = BTreeMap::new();
+        let mut replacements = BTreeMap::new();
+        for (path, major) in std::mem::take(&mut self.installations) {
+            let selected = relocate(&path, major).unwrap_or_else(|| path.clone());
+            if selected != path {
+                replacements.insert(path, selected.clone());
+            }
+            rebased.insert(selected, major);
+        }
+        self.installations = rebased;
+        for preferred in &mut self.preferred {
+            if let Some(path) = replacements.get(&preferred.path) {
+                preferred.path = path.clone();
+            }
+        }
+        rebase_preferences(&mut self.profiles, &replacements, &mut relocate);
+        for folders in self.minecraft.values_mut() {
+            rebase_preferences(folders, &replacements, &mut relocate);
+        }
+    }
+
     pub fn preferred(&self) -> impl Iterator<Item = (u32, &Path)> {
         self.preferred
             .iter()
@@ -119,6 +145,20 @@ impl Javas {
         folders.remove(folder);
         if folders.is_empty() {
             self.minecraft.remove(&root);
+        }
+    }
+}
+
+fn rebase_preferences(
+    preferences: &mut BTreeMap<String, PathBuf>,
+    replacements: &BTreeMap<PathBuf, PathBuf>,
+    relocate: &mut impl FnMut(&Path, Option<u32>) -> Option<PathBuf>,
+) {
+    for path in preferences.values_mut() {
+        if let Some(rebased) = replacements.get(path) {
+            *path = rebased.clone();
+        } else if let Some(rebased) = relocate(path, None) {
+            *path = rebased;
         }
     }
 }

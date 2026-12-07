@@ -8,6 +8,7 @@ mod game_dir;
 mod instance_paths;
 mod minecraft;
 mod paths;
+mod portable;
 
 pub use documents::{DirectoryDocument, Document, ManagedFile};
 pub use file_lock::{ContentWriterLock, LockError};

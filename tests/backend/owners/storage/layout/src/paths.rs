@@ -178,3 +178,43 @@ fn portable_worker_snapshot_keeps_machine_and_scratch_roots_on_the_host() {
     assert_eq!(paths.path(DataPath::Cache), cache);
     assert_eq!(paths.path(DataPath::Temp), temp);
 }
+
+#[test]
+fn portable_paths_relocate_only_when_the_replacement_exists() {
+    let root = tempfile::tempdir().unwrap();
+    let previous = root.path().join("old launcher");
+    let current = root.path().join("new launcher");
+    let data_path = current.join(".axolotl");
+    let moved = data_path.join("profiles").join("Example");
+    std::fs::create_dir_all(&moved).unwrap();
+    let mut data = DataDir::from_resolved_roots(
+        RunMode::Portable,
+        data_path.clone(),
+        data_path.clone(),
+        root.path().join("cache"),
+        root.path().join("temp"),
+    )
+    .unwrap();
+    data.set_last_portable_root(Some(&previous));
+    let saved = previous.join(".axolotl/profiles/Example");
+    assert_eq!(data.relocate_portable(&saved), Some(moved));
+    assert_eq!(data.relocate_portable(&root.path().join("unrelated")), None);
+    assert_eq!(data.relocate_portable(data.identity()), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn portable_paths_use_the_previous_drive_only_for_paths_outside_the_launcher() {
+    let previous = Path::new(r"D:\old launcher");
+    let current = Path::new(r"E:\new launcher");
+    let relocate = |path| crate::portable::relocate(Path::new(path), previous, current);
+    assert_eq!(
+        relocate(r"D:\games\minecraft"),
+        Some(PathBuf::from(r"E:\games\minecraft"))
+    );
+    assert_eq!(
+        relocate(r"D:\old launcher\games\minecraft"),
+        Some(PathBuf::from(r"E:\new launcher\games\minecraft"))
+    );
+    assert_eq!(relocate(r"C:\games\minecraft"), None);
+}

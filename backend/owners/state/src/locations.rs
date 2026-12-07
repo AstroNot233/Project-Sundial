@@ -47,6 +47,14 @@ impl Locations {
         self.minecraft_roots.retain(|root| root.id() != id);
     }
 
+    pub fn last_root(&self) -> Option<&Path> {
+        self.last_root.as_deref()
+    }
+
+    pub(crate) fn set_last_root(&mut self, root: Option<PathBuf>) {
+        self.last_root = root;
+    }
+
     fn absolute_paths(&self) -> bool {
         self.workspace()
             .into_iter()
@@ -82,11 +90,53 @@ pub enum LocationsError {
     RelativePath { path: PathBuf },
     #[error(transparent)]
     InvalidLocation(#[from] io::Error),
+    #[error(transparent)]
+    Java(#[from] crate::javas::JavasError),
 }
 
 /// Resolves registrations, creating an empty document on the first read.
 pub fn load_locations(data: &DataDir) -> Result<Locations, LocationsError> {
     update_locations(data, |_| Ok(())).map(|write| write.locations)
+}
+
+/// Rebases paths carried by a moved portable launcher and records its current location.
+pub fn prepare_portable(
+    data: &DataDir,
+    refresh_java: impl FnOnce(&DataDir) -> Result<(), crate::javas::JavasError>,
+    validate_root: impl Fn(&DataDir, &Path, Uuid, &[MinecraftRoot]) -> Option<PathBuf>,
+) -> Result<Locations, LocationsError> {
+    if data.mode() != RunMode::Portable {
+        return load_locations(data);
+    }
+    let current = data.portable_root().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Could not determine the portable launcher directory.",
+        )
+    })?;
+    let result = update_locations(data, |locations| {
+        if let Some(previous) = locations
+            .last_root()
+            .filter(|previous| *previous != current)
+        {
+            let mut paths = data.clone();
+            paths.set_last_portable_root(Some(previous));
+            refresh_java(&paths)?;
+            let mut roots = locations.minecraft_roots.clone();
+            for root in &mut locations.minecraft_roots {
+                let relocated = paths
+                    .relocate_portable(root.path())
+                    .and_then(|path| validate_root(&paths, &path, root.id(), &roots));
+                if let Some(path) = relocated {
+                    *root = root.with_path(path);
+                    roots.push(root.clone());
+                }
+            }
+        }
+        locations.set_last_root(Some(current.to_owned()));
+        Ok(())
+    })?;
+    Ok(result.locations)
 }
 
 pub struct LocationsWrite<T> {

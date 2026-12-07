@@ -115,3 +115,29 @@ fn an_invalid_installation_catalog_is_preserved() {
 
     assert!(matches!(load(&data), Err(JavasError::Parse { .. })));
 }
+
+#[test]
+fn relocation_keeps_preferences_attached_to_the_rewritten_registration() {
+    let previous = PathBuf::from("before/bin/java");
+    let current = PathBuf::from("after/bin/java");
+    let wrong = PathBuf::from("wrong-major/bin/java");
+    let root = Uuid::new_v4();
+    let mut saved = Javas::default();
+    saved.add(previous.clone(), 21);
+    saved.add(wrong.clone(), 8);
+    saved.set_preferred(21, Some(previous.clone()));
+    saved.set_profile_preference("profile", Some(previous.clone()));
+    saved.set_minecraft_preference(root, "version", Some(previous.clone()));
+    saved.relocate_paths(|path, major| {
+        (path == previous && major == Some(21)).then(|| current.clone())
+    });
+    assert!(saved.contains(&wrong));
+    assert!(!saved.contains(&previous));
+    assert!(saved.contains(&current));
+    assert_eq!(saved.preferred().next(), Some((21, current.as_path())));
+    assert_eq!(saved.profile_preference("profile"), Some(current.as_path()));
+    assert_eq!(
+        saved.minecraft_preference(root, "version"),
+        Some(current.as_path())
+    );
+}
