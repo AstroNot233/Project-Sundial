@@ -7,11 +7,10 @@ use axlauncher_core::desktop::bootstrap::{DataRoot, LoadedDataRoot};
 use axlauncher_core::desktop::events::EventView;
 use axlauncher_core::desktop::instance_model::{InstanceDiscovery, InstanceRoot};
 use axlauncher_core::desktop::settings::{SettingsClient, SettingsCommitted, SettingsSnapshot};
-use axlauncher_ui::{AppContext, Context, Entity, InputState, Window};
+use axlauncher_ui::{Context, Window};
 
 use super::super::super::RootView;
 use crate::Loaded;
-use crate::i18n::tr;
 use crate::palette_for;
 
 impl RootView {
@@ -93,23 +92,6 @@ impl RootView {
         self.set_settings(Some(saved.clone()), cx);
         self.apply_launcher_language(language, window, cx);
         self.reload_sources(window, cx);
-    }
-
-    pub(in crate::panel) fn new_root_input(
-        paths: Option<&DataRoot>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<InputState> {
-        let root_text = Self::data_root_text(paths);
-        cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr(cx, "settings.data-directory.label"))
-                .default_value(root_text)
-        })
-    }
-
-    pub(in crate::panel) fn data_root_text(paths: Option<&DataRoot>) -> String {
-        paths.map_or_else(String::new, |paths| paths.identity().display().to_string())
     }
 
     pub(in crate::panel) fn apply_loaded(
@@ -230,9 +212,6 @@ impl RootView {
         #[cfg(feature = "dev-tools")]
         self.invalidate_inspection();
 
-        let root_text = Self::data_root_text(self.paths.as_ref());
-        self.root_input
-            .update(cx, |state, cx| state.set_value(root_text, window, cx));
         self.refresh_workspace_input(window, cx);
         self.download_limits
             .sync(self.settings.as_ref(), window, cx);

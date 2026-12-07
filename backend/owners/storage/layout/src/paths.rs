@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,8 +8,8 @@ use crate::file_lock::LockError;
 use crate::game_dir::GameDir;
 use crate::minecraft::{AXOLOTL_DIRECTORY, NATIVE_ARCHIVE_CACHE};
 
-const APP_DIRECTORY: &str = "AXLauncher";
 const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
+const APP_DIRECTORY: &str = "AXLauncher";
 
 #[derive(Clone, Copy)]
 pub enum WorkerLibrary {
@@ -55,10 +54,14 @@ impl WorkerLibrary {
 /// Locations that can be overridden for the current launcher session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Directory {
-    AppData,
-    AppCache,
     Workspace,
-    AppTemp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunMode {
+    Installed,
+    Portable,
+    Isolated,
 }
 
 /// A fixed location resolved against the active data-directory snapshot.
@@ -92,28 +95,7 @@ pub struct DataDir {
 
 #[derive(Debug, Clone)]
 struct DirectoryConfig {
-    defaults: Defaults,
-    overrides: Overrides,
-    paths: ResolvedPaths,
-}
-
-#[derive(Debug, Clone)]
-struct Defaults {
-    data: PathBuf,
-    cache: Option<PathBuf>,
-    temp: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct Overrides {
-    data: Option<PathBuf>,
-    cache: Option<PathBuf>,
-    workspace: Option<PathBuf>,
-    temp: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone)]
-struct ResolvedPaths {
+    mode: RunMode,
     data: PathBuf,
     content_index: PathBuf,
     content_icons: PathBuf,
@@ -128,30 +110,20 @@ struct ResolvedPaths {
     auth_agent: PathBuf,
 }
 
-impl ResolvedPaths {
-    fn new(defaults: &Defaults, overrides: &Overrides) -> Self {
-        let data = overrides.data.as_ref().unwrap_or(&defaults.data).clone();
-        let caches = overrides
-            .cache
-            .as_ref()
-            .or(defaults.cache.as_ref())
-            .cloned()
-            .unwrap_or_else(|| data.join("caches"));
-        let temp = overrides
-            .temp
-            .as_ref()
-            .or(defaults.temp.as_ref())
-            .cloned()
-            .unwrap_or_else(|| data.join("tmp"));
-        let workspace = overrides
-            .workspace
-            .clone()
-            .unwrap_or_else(|| data.join(AXOLOTL_DIRECTORY));
+impl DirectoryConfig {
+    fn new(
+        mode: RunMode,
+        data: PathBuf,
+        workspace: PathBuf,
+        caches: PathBuf,
+        temp: PathBuf,
+    ) -> Self {
         let game = GameDir::shared(
             workspace.join("meta"),
             workspace.join("cache").join(NATIVE_ARCHIVE_CACHE),
         );
         Self {
+            mode,
             content_index: data.join("data").join("content.db"),
             content_icons: caches.join("content-icon"),
             java_versions: data.join("java"),
@@ -171,49 +143,45 @@ impl ResolvedPaths {
 }
 
 impl DataDir {
-    /// Startup uses an isolated root when set; otherwise it uses platform directories.
-    pub fn from_environment() -> io::Result<Self> {
-        Self::resolve(
-            std::env::var_os(DATA_DIR_ENV),
-            dirs::data_dir,
-            dirs::cache_dir,
-            std::env::temp_dir,
-        )
-    }
-
-    fn resolve(
-        root: Option<OsString>,
-        user_data: impl FnOnce() -> Option<PathBuf>,
-        user_cache: impl FnOnce() -> Option<PathBuf>,
-        user_temp: impl FnOnce() -> PathBuf,
-    ) -> io::Result<Self> {
-        if let Some(root) = root.filter(|root| !root.is_empty()) {
+    /// Resolves installed or isolated roots from the launch environment.
+    pub fn startup() -> io::Result<Self> {
+        let data = std::env::var_os(DATA_DIR_ENV).filter(|root| !root.is_empty());
+        if let Some(root) = data {
             return Self::isolated(root);
         }
-        let data = user_data().ok_or_else(|| missing_directory("data"))?;
-        let cache = user_cache().ok_or_else(|| missing_directory("cache"))?;
-        let defaults = Defaults {
-            data: absolute_directory(&data.join(APP_DIRECTORY))?,
-            cache: Some(absolute_directory(&cache.join(APP_DIRECTORY))?),
-            temp: Some(absolute_directory(&user_temp())?),
+        let local = dirs::data_local_dir().ok_or_else(|| missing_directory("local data"))?;
+        let cache = dirs::cache_dir().ok_or_else(|| missing_directory("cache"))?;
+        Self::installed(&local, &cache, &std::env::temp_dir())
+    }
+
+    fn installed(local: &Path, cache: &Path, temp: &Path) -> io::Result<Self> {
+        let config = absolute_directory(&local.join(APP_DIRECTORY))?;
+        let cache = if local == cache {
+            config.join("cache")
+        } else {
+            cache.join(APP_DIRECTORY)
         };
-        Ok(Self::new(defaults))
+        let cache = absolute_directory(&cache)?;
+        let temp = absolute_directory(temp)?;
+        let workspace = config.join(AXOLOTL_DIRECTORY);
+        Self::from_resolved_roots(RunMode::Installed, config, workspace, cache, temp)
     }
 
     /// Explicit roots keep data, cache, instances, and scratch files together.
     pub fn isolated(root: impl AsRef<Path>) -> io::Result<Self> {
-        Ok(Self::new(Defaults {
-            data: absolute_directory(root.as_ref())?,
-            cache: None,
-            temp: None,
-        }))
+        let data = absolute_directory(root.as_ref())?;
+        let workspace = data.join(AXOLOTL_DIRECTORY);
+        let cache = data.join("cache");
+        let temp = data.join("tmp");
+        Self::from_resolved_roots(RunMode::Isolated, data, workspace, cache, temp)
     }
 
     /// Rebuilds a worker snapshot from roots already resolved by the host.
     pub fn from_resolved_roots(
+        mode: RunMode,
         data: PathBuf,
-        cache: PathBuf,
         workspace: PathBuf,
+        cache: PathBuf,
         temp: PathBuf,
     ) -> io::Result<Self> {
         if [&data, &cache, &workspace, &temp]
@@ -225,47 +193,44 @@ impl DataDir {
                 "A worker path is not absolute.",
             ));
         }
-        let mut snapshot = Self::new(Defaults {
-            data,
-            cache: Some(cache),
-            temp: Some(temp),
-        });
-        snapshot.set_override(Directory::Workspace, Some(workspace));
-        Ok(snapshot)
+        Ok(Self {
+            config: Arc::new(DirectoryConfig::new(mode, data, workspace, cache, temp)),
+        })
     }
 
-    fn new(defaults: Defaults) -> Self {
-        let overrides = Overrides::default();
-        let paths = ResolvedPaths::new(&defaults, &overrides);
-        Self {
-            config: Arc::new(DirectoryConfig {
-                defaults,
-                overrides,
-                paths,
-            }),
-        }
+    pub fn mode(&self) -> RunMode {
+        self.config.mode
     }
 
     /// `None` restores the default. Invalid input leaves the snapshot unchanged.
     pub fn set_directory(&mut self, directory: Directory, path: Option<&Path>) -> io::Result<()> {
-        let path = path.map(absolute_directory).transpose()?;
-        self.set_override(directory, path);
+        match directory {
+            Directory::Workspace => {
+                let workspace = path
+                    .map(absolute_directory)
+                    .transpose()?
+                    .unwrap_or_else(|| {
+                        if self.mode() == RunMode::Portable {
+                            self.identity().to_owned()
+                        } else {
+                            self.identity().join(AXOLOTL_DIRECTORY)
+                        }
+                    });
+                let paths = &self.config;
+                self.config = Arc::new(DirectoryConfig::new(
+                    paths.mode,
+                    paths.data.clone(),
+                    workspace,
+                    paths.caches.clone(),
+                    paths.temp.clone(),
+                ));
+            }
+        }
         Ok(())
     }
 
-    fn set_override(&mut self, directory: Directory, path: Option<PathBuf>) {
-        let config = Arc::make_mut(&mut self.config);
-        match directory {
-            Directory::AppData => config.overrides.data = path,
-            Directory::AppCache => config.overrides.cache = path,
-            Directory::Workspace => config.overrides.workspace = path,
-            Directory::AppTemp => config.overrides.temp = path,
-        }
-        config.paths = ResolvedPaths::new(&config.defaults, &config.overrides);
-    }
-
     pub fn path(&self, location: DataPath) -> &Path {
-        let paths = &self.config.paths;
+        let paths = &self.config;
         match location {
             DataPath::Config => &paths.data,
             DataPath::ContentIndex => &paths.content_index,
@@ -317,7 +282,7 @@ impl DataDir {
 
     /// The same game files and native archive cache serve installation and launch.
     pub fn game(&self) -> &GameDir {
-        &self.config.paths.game
+        &self.config.game
     }
 
     /// A unique cache directory that keeps the outputs of one development test.
@@ -354,7 +319,7 @@ fn missing_directory(kind: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::NotFound,
         format!(
-            "Cannot determine the system {kind} directory. Set {DATA_DIR_ENV} or choose a data directory."
+            "Cannot determine the system {kind} directory. Set {DATA_DIR_ENV} to use an isolated directory."
         ),
     )
 }

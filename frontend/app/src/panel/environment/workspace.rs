@@ -65,7 +65,7 @@ impl RootView {
                     )
                     .child(
                         Button::new("workspace-apply")
-                            .label(tr(cx, "settings.data-directory.apply"))
+                            .label(tr(cx, "settings.workspace.apply"))
                             .disabled(read_only)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let text = this.workspace_input.read(cx).value().trim().to_owned();

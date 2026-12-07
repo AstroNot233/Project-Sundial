@@ -131,10 +131,6 @@ impl RootView {
             return;
         }
         set_language(selected, cx);
-        let root_placeholder = tr(cx, "settings.data-directory.label");
-        self.root_input.update(cx, |input, cx| {
-            input.set_placeholder(root_placeholder, window, cx);
-        });
         self.download_sources.refresh_language(window, cx);
         self.profile_creation.update(cx, |form, cx| {
             form.refresh_language(window, cx);

@@ -5,7 +5,6 @@
 
 use std::io;
 use std::num::{NonZeroU16, NonZeroU64};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use axlauncher_event::{
@@ -84,10 +83,6 @@ pub fn load_startup_with_events(
 #[derive(Clone)]
 pub enum DataRootRequest {
     Reload(DataRoot),
-    Select {
-        previous: Option<DataRoot>,
-        root: PathBuf,
-    },
 }
 
 pub struct LoadedDataRoot {
@@ -143,18 +138,8 @@ pub fn load_data_root(
     events: &DesktopEvents,
     request: DataRootRequest,
 ) -> Reply<LoadedDataRoot, DataRootError> {
-    let path = match &request {
-        DataRootRequest::Reload(data) => Ok(data.identity().to_owned()),
-        DataRootRequest::Select { root, .. } if root.as_os_str().is_empty() => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Enter a directory.",
-        )),
-        DataRootRequest::Select { root, .. } => std::path::absolute(root),
-    };
-    let scope = match path {
-        Ok(path) => events.root_events(&path).scope().event_scope(),
-        Err(error) => return Reply::ready(Err(error.into())),
-    };
+    let DataRootRequest::Reload(data) = &request;
+    let scope = events.root_events(data.identity()).scope().event_scope();
     let worker = events.clone();
     events.query(
         EventEnvelope::new(scope, EventOrigin::User, request),
@@ -171,20 +156,8 @@ fn read_data_root(
     request: DataRootRequest,
     events: &DesktopEvents,
 ) -> Result<LoadedDataRoot, DataRootError> {
-    let data = match request {
-        DataRootRequest::Reload(data) => data.0,
-        DataRootRequest::Select {
-            previous: Some(mut data),
-            root,
-        } => {
-            data.0.set_directory(Directory::AppData, Some(&root))?;
-            data.0
-        }
-        DataRootRequest::Select {
-            previous: None,
-            root,
-        } => DataDir::isolated(root)?,
-    };
+    let DataRootRequest::Reload(data) = request;
+    let data = data.0;
     let version = events.root_events(data.identity()).state_version();
     let (state, settings) = load_startup_with_events(data, events);
     let snapshot = state.settings.as_ref().ok_or_else(|| {

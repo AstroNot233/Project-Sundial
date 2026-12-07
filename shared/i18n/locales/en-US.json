@@ -409,10 +409,7 @@
   "navigation.settings": "Settings",
   "navigation.sidebar.collapse": "Collapse sidebar",
   "navigation.sidebar.expand": "Expand sidebar",
-  "settings.data-directory.apply": "Apply",
-  "settings.data-directory.hint": "Choose a data directory to enable the other sections.",
-  "settings.data-directory.label": "Data directory",
-  "settings.data-directory.required": "Choose a data directory first.",
+  "settings.data-directory.required": "The launcher data directory is unavailable.",
   "settings.game-language.accessibility": "Default game language for new instances",
   "settings.game-language.invalid": "Enter a Minecraft language code such as zh_cn, or leave it empty to use en_us.",
   "settings.game-language.label": "Default game language",
@@ -480,6 +477,7 @@
   "settings.sources.title": "Service sources",
   "settings.theme.light": "Light theme",
   "settings.title": "Environment & settings",
+  "settings.workspace.apply": "Apply",
   "settings.workspace.default": "Use Default",
   "settings.workspace.label": "Workspace"
 }

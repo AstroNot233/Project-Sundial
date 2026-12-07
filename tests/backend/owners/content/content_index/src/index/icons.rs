@@ -109,14 +109,16 @@ fn verify_icon_replacement(
 
 #[test]
 fn collecting_one_index_keeps_icons_owned_by_another_index_in_the_same_cache() {
-    use axlauncher_storage::Directory;
-
     let root = tempfile::tempdir().unwrap();
     let first = DataDir::isolated(root.path().join("first")).unwrap();
-    let mut second = DataDir::isolated(root.path().join("second")).unwrap();
-    second
-        .set_directory(Directory::AppCache, Some(first.path(DataPath::Cache)))
-        .unwrap();
+    let second = DataDir::from_resolved_roots(
+        first.mode(),
+        root.path().join("second"),
+        root.path().join("second/.axolotl"),
+        first.path(DataPath::Cache).to_owned(),
+        first.path(DataPath::Temp).to_owned(),
+    )
+    .unwrap();
     let first_index = ContentIndex::new(&first);
     let second_index = ContentIndex::new(&second);
     let first = first_index.session().unwrap();

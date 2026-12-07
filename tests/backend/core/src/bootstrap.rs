@@ -83,20 +83,18 @@ fn startup_applies_the_saved_workspace_and_reports_an_invalid_path() {
 }
 
 #[test]
-fn data_root_query_reads_the_selected_scope_and_rejects_files() {
+fn data_root_reload_keeps_its_scope_and_reads_the_latest_version() {
     use crate::desktop::settings::{SettingsRequest, ThemeChoice};
 
     let temporary = tempfile::tempdir().unwrap();
     let selected = temporary.path().join("selected");
+    let data = DataDir::isolated(&selected).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let read = || {
         futures::executor::block_on(load_data_root(
             &events,
-            DataRootRequest::Select {
-                previous: None,
-                root: selected.clone(),
-            },
+            DataRootRequest::Reload(data.clone().into()),
         ))
     };
 
@@ -115,34 +113,18 @@ fn data_root_query_reads_the_selected_scope_and_rejects_files() {
     let refreshed = read().unwrap();
     assert_eq!(refreshed.scope(), scope);
     assert_eq!(refreshed.state_version(), commit.state_version());
-
-    let file = tempfile::NamedTempFile::new_in(temporary.path()).unwrap();
-    let result = futures::executor::block_on(load_data_root(
-        &events,
-        DataRootRequest::Select {
-            previous: None,
-            root: file.path().to_owned(),
-        },
-    ));
-    assert!(
-        matches!(result, Err(DataRootError::Directory(error)) if error.kind() == io::ErrorKind::NotADirectory)
-    );
 }
 
 #[test]
 fn data_root_query_does_not_accept_a_failed_settings_read() {
     let temporary = tempfile::tempdir().unwrap();
-    let settings = DataDir::isolated(temporary.path())
-        .unwrap()
-        .document(axlauncher_storage::Document::Settings);
+    let data = DataDir::isolated(temporary.path()).unwrap();
+    let settings = data.document(axlauncher_storage::Document::Settings);
     std::fs::create_dir(&settings).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let result = futures::executor::block_on(load_data_root(
         &lifecycle.events(),
-        DataRootRequest::Select {
-            previous: None,
-            root: temporary.path().to_owned(),
-        },
+        DataRootRequest::Reload(data.into()),
     ));
     assert!(matches!(result, Err(DataRootError::Settings(_))));
     assert!(settings.is_dir());
@@ -158,14 +140,12 @@ fn network_settings_follow_only_the_accepted_data_root() {
     let original = DataDir::isolated(temporary.path().join("original")).unwrap();
     let (startup, lifecycle) = start(Ok(original)).unwrap();
     let original = startup.settings.unwrap();
+    let other_paths = DataDir::isolated(temporary.path().join("other")).unwrap();
     let events = lifecycle.events();
     let read = || {
         futures::executor::block_on(load_data_root(
             &events,
-            DataRootRequest::Select {
-                previous: None,
-                root: temporary.path().join("other"),
-            },
+            DataRootRequest::Reload(other_paths.clone().into()),
         ))
         .unwrap()
     };

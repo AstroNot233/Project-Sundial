@@ -1,12 +1,22 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, DataPath, RunMode};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "RunMode")]
+enum WireRunMode {
+    Installed,
+    Portable,
+    Isolated,
+}
 
 /// The resolved roots captured for one worker request.
 #[derive(Deserialize, Serialize)]
 pub(crate) struct DataRoots {
+    #[serde(with = "WireRunMode")]
+    mode: RunMode,
     #[serde(with = "crate::path")]
     data: PathBuf,
     #[serde(with = "crate::path")]
@@ -20,6 +30,7 @@ pub(crate) struct DataRoots {
 impl DataRoots {
     pub(crate) fn capture(data: &DataDir) -> Self {
         Self {
+            mode: data.mode(),
             data: data.identity().to_path_buf(),
             cache: data.path(DataPath::Cache).to_path_buf(),
             workspace: data.path(DataPath::Workspace).to_path_buf(),
@@ -28,11 +39,12 @@ impl DataRoots {
     }
 
     pub(crate) fn rebuild(self) -> io::Result<DataDir> {
-        DataDir::from_resolved_roots(self.data, self.cache, self.workspace, self.temp)
+        DataDir::from_resolved_roots(self.mode, self.data, self.workspace, self.cache, self.temp)
     }
 
     pub(crate) fn matches(&self, data: &DataDir) -> bool {
-        self.data == data.identity()
+        self.mode == data.mode()
+            && self.data == data.identity()
             && self.cache == data.path(DataPath::Cache)
             && self.workspace == data.path(DataPath::Workspace)
             && self.temp == data.path(DataPath::Temp)

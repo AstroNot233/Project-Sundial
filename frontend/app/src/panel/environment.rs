@@ -3,8 +3,6 @@
 
 //! Data root, paths and settings.
 
-use std::path::PathBuf;
-
 use axlauncher_core::desktop::bootstrap::{
     DataRoot, DataRootError, DataRootRequest, LoadedDataRoot, load_data_root,
 };
@@ -14,9 +12,8 @@ use axlauncher_core::desktop::settings::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
-    GroupBox, Hsla, Input, InputEvent, InputState, IntoElement, Label, Switch, Window, h_flex,
-    v_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, Entity, GroupBox, Hsla,
+    InputEvent, InputState, IntoElement, Label, Switch, Window, h_flex, v_flex,
 };
 
 use crate::i18n::tr;
@@ -137,7 +134,6 @@ impl RootView {
                 v_flex()
                     .gap_3()
                     .child(language_picker)
-                    .child(self.root_controls(cx))
                     .child(self.workspace_controls(read_only, cx))
                     .child(self.minecraft_root_controls(read_only, cx))
                     .children(paths)
@@ -147,35 +143,7 @@ impl RootView {
                             .text_xs()
                             .text_color(muted),
                     )
-                    .children(self.environment_feedback.render(cx))
-                    .when(self.paths.is_none(), |column| {
-                        column.child(
-                            Label::new(tr(cx, "settings.data-directory.hint"))
-                                .text_xs()
-                                .text_color(muted),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn root_controls(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        h_flex()
-            .gap_3()
-            .child(
-                Input::new(&self.root_input)
-                    .id("environment-root-input")
-                    .aria_label(tr(cx, "settings.data-directory.label"))
-                    .min_w_0()
-                    .flex_1(),
-            )
-            .child(
-                Button::new("environment-apply")
-                    .label(tr(cx, "settings.data-directory.apply"))
-                    .primary()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.apply_root(window, cx);
-                    })),
+                    .children(self.environment_feedback.render(cx)),
             )
             .into_any_element()
     }
@@ -244,15 +212,6 @@ impl RootView {
         }
     }
 
-    pub(super) fn apply_root(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let root = PathBuf::from(self.root_input.read(cx).value().trim());
-        let request = DataRootRequest::Select {
-            previous: self.paths.clone(),
-            root,
-        };
-        self.request_data_root(request, window, cx);
-    }
-
     fn request_data_root(
         &mut self,
         request: DataRootRequest,
@@ -293,11 +252,7 @@ impl RootView {
             self.request_data_root(request, window, cx);
             return;
         }
-        if matches!(request, DataRootRequest::Reload(_)) {
-            self.activity.info("Reloaded settings and instances");
-        } else {
-            self.record_data_root();
-        }
+        self.activity.info("Reloaded settings and instances");
     }
 
     pub(super) fn save_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {

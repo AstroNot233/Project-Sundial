@@ -175,15 +175,16 @@ fn settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
     baseline: &InstanceTarget,
     events: &DesktopEvents,
 ) {
-    let mut other = DataDir::isolated(fixture.root.path().join("second root")).unwrap();
     let workspace = fixture.root.path().join("custom workspace");
-    let cache = fixture.root.path().join("custom cache");
-    other
-        .set_directory(Directory::Workspace, Some(&workspace))
-        .unwrap();
-    other
-        .set_directory(Directory::AppCache, Some(&cache))
-        .unwrap();
+
+    let other = DataDir::from_resolved_roots(
+        fixture.data.mode(),
+        fixture.root.path().join("second root"),
+        workspace,
+        fixture.root.path().join("custom cache"),
+        fixture.data.path(DataPath::Temp).to_owned(),
+    )
+    .unwrap();
     profile::create(
         other.path(DataPath::Profiles),
         "Other",
@@ -193,8 +194,8 @@ fn settings_worker_failure_does_not_write_and_retry_respects_overridden_roots(
     let instance = target(&other);
     let marker = DirectoryDocument::Profile.path(instance.directory());
     let original = fs::read(&marker).unwrap();
-    let blocker = cache.join("workers");
-    fs::create_dir_all(&cache).unwrap();
+    let blocker = other.path(DataPath::Cache).join("workers");
+    fs::create_dir_all(other.path(DataPath::Cache)).unwrap();
     fs::write(&blocker, "no scratch here").unwrap();
     let result = instance_settings::rename(
         &other,

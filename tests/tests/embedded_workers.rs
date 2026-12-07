@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use axlauncher_download_spi::DownloadJob;
-use axlauncher_storage::{DataDir, DataPath, Directory, Document};
+use axlauncher_storage::{DataDir, DataPath, Document};
 use axlauncher_worker::accounts::{Action, Change, Command, Method, Reply};
 use axlauncher_worker::downloads::{Command as DownloadCommand, Route, Transfer};
 use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
@@ -55,10 +55,9 @@ impl Fixture {
         let copied = root.path().join(executable.file_name().unwrap());
         fs::copy(&executable, &copied).unwrap();
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
-        let mut data = DataDir::isolated(root.path().join("profile root 雪")).unwrap();
-        let temp = root.path().join("unavailable temp directory");
-        data.set_directory(Directory::AppTemp, Some(&temp)).unwrap();
-        fs::write(temp, b"not a directory").unwrap();
+        let data = DataDir::isolated(root.path().join("profile root 雪")).unwrap();
+        fs::create_dir(data.identity()).unwrap();
+        fs::write(data.path(DataPath::Temp), b"not a directory").unwrap();
         Self {
             root,
             executable: copied,
