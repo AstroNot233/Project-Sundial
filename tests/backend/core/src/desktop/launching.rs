@@ -9,6 +9,7 @@ use axlauncher_storage::GameLayout;
 use axlauncher_storage::{DataPath, Directory, Document, GameDir, ManagedFile, VersionPath};
 
 use super::*;
+use crate::desktop::accounts::AccountKey;
 use crate::desktop::events::DesktopLifecycle;
 use crate::desktop::settings::SettingsSnapshot;
 

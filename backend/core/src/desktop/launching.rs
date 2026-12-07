@@ -10,7 +10,6 @@ use std::sync::{
 };
 use std::time::Instant;
 
-use axlauncher_domain::normalize_game_language;
 use axlauncher_event::{EventId, EventScope, ReserveError};
 use axlauncher_install::{loader, vanilla};
 use axlauncher_launch::{
@@ -23,7 +22,6 @@ use axlauncher_state::{javas, profile::count_enabled_mods};
 use axlauncher_storage::{DataDir, GameAccess};
 
 use super::{
-    accounts::{AccountKey, DesktopAccounts, SignInProxy},
     content::DirectoryHold,
     events::DesktopEvents,
     instance_model::Instance,
@@ -37,9 +35,10 @@ mod preflight;
 mod process;
 mod processor_check;
 use player::resolve_session;
-use preflight::heap_policy;
+use preflight::{heap_policy, preferred_game_language};
 
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
+pub use player::Player;
 #[cfg(feature = "dev-tools")]
 pub use preflight::{LaunchPreflight, LaunchQueryError, preflight};
 
@@ -50,21 +49,6 @@ pub use catalog::{
     CatalogQueryError, LoaderBuild, LoaderKind, MinecraftCatalog, MinecraftVersionKind,
     loader_versions, minecraft_versions, supported_loaders,
 };
-
-pub enum Player {
-    Offline(Session),
-    Saved {
-        service: Arc<DesktopAccounts>,
-        key: AccountKey,
-        fallen_proxy: Option<SignInProxy>,
-    },
-}
-
-impl Player {
-    pub fn offline(name: impl Into<String>) -> Self {
-        Self::Offline(Session::offline(name.into()))
-    }
-}
 
 #[derive(Debug)]
 pub enum LaunchFailure {
@@ -101,13 +85,6 @@ pub struct LaunchJob {
 enum JavaPreference {
     Profile(String),
     Minecraft(uuid::Uuid),
-}
-
-fn preferred_game_language(settings: Option<&SettingsSnapshot>) -> String {
-    settings
-        .and_then(|settings| normalize_game_language(settings.default_game_language()))
-        .filter(|language| !language.is_empty())
-        .unwrap_or_else(|| DEFAULT_GAME_LANGUAGE.to_owned())
 }
 
 impl LaunchJob {
@@ -340,6 +317,57 @@ impl LaunchAttempt {
         self.start_game(&session, workspace).await
     }
 
+    async fn start_game(
+        &mut self,
+        session: &Session,
+        workspace: Option<std::fs::File>,
+    ) -> Result<(), LaunchFailure> {
+        let game = match self.job.request.game_root.lock(GameAccess::Launch) {
+            Ok(lock) => lock,
+            Err(error) => {
+                return self
+                    .fail(LaunchFailure::Failed(format!(
+                        "Cannot lock shared game files for launch: {error}"
+                    )))
+                    .await;
+            }
+        };
+        let _version = match self.job.lock_version() {
+            Ok(version) => version,
+            Err(failure) => return self.fail(failure).await,
+        };
+        let configured = self
+            .job
+            .check_files()
+            .and_then(|()| self.job.configured_launch().map_err(launch_error));
+        let (java, request) = match configured {
+            Ok(configured) => configured,
+            Err(failure) => return self.fail(failure).await,
+        };
+        self.advance(LaunchState::Prepared);
+        if self.cancellation.is_cancelled() {
+            return self.fail(LaunchFailure::Canceled).await;
+        }
+        self.advance(LaunchState::Starting);
+        let running = self
+            .observation
+            .as_ref()
+            .expect("live launch attempt")
+            .running_notice();
+        let (launcher, started) =
+            process::reporting_launcher(self.job.data.clone(), workspace, game, running);
+        let result = flow::launch_with_session(&java, &launcher, request, session).await;
+        self.job.record_playtime(&started);
+        match result {
+            Ok(_) => {
+                self.finish_after_dispatch(LaunchOutcome::Exited, None)
+                    .await;
+                Ok(())
+            }
+            Err(error) => self.fail(launch_error(error)).await,
+        }
+    }
+
     fn advance(&mut self, state: observe::LaunchState) {
         if let Some(observation) = self.observation.as_mut() {
             observation.advance(state);
@@ -347,7 +375,7 @@ impl LaunchAttempt {
     }
 
     async fn fail(&mut self, failure: LaunchFailure) -> Result<(), LaunchFailure> {
-        let (outcome, reason) = failure_details(&failure);
+        let (outcome, reason) = observe::failure_details(&failure);
         self.finish_after_dispatch(outcome, reason).await;
         Err(failure)
     }
@@ -367,28 +395,6 @@ fn launch_error(error: FlowError) -> LaunchFailure {
     match error {
         FlowError::NoMatchingJava { required, .. } => LaunchFailure::JavaRequired(required),
         error => LaunchFailure::Failed(error.to_string()),
-    }
-}
-
-fn failure_details(failure: &LaunchFailure) -> (LaunchOutcome, Option<String>) {
-    match failure {
-        LaunchFailure::NeedsInstall(reason) => (
-            LaunchOutcome::Failed(LaunchFailureKind::NeedsInstall),
-            Some(reason.clone()),
-        ),
-        LaunchFailure::JavaRequired(required) => (
-            LaunchOutcome::Failed(LaunchFailureKind::JavaRequired(*required)),
-            None,
-        ),
-        LaunchFailure::Admission(error) => (
-            LaunchOutcome::Failed(LaunchFailureKind::Admission),
-            Some(error.to_string()),
-        ),
-        LaunchFailure::Failed(reason) => (
-            LaunchOutcome::Failed(LaunchFailureKind::Other),
-            Some(reason.clone()),
-        ),
-        LaunchFailure::Canceled => (LaunchOutcome::Canceled, None),
     }
 }
 
