@@ -418,6 +418,7 @@ fn a_failed_or_cancelled_scan_never_changes_the_catalog() {
     let path = add(&data, &test_runtime(&root.path().join("saved"), 21)).unwrap();
     set_profile_preference(&data, &lifecycle().events(), "profile", Some(path.path())).unwrap();
     let document = data.document(Document::JavaCatalog);
+    std::fs::create_dir_all(document.parent().unwrap()).unwrap();
     let before = std::fs::read(&document).unwrap();
 
     for error in ["The worker exited.", "Java discovery cancelled."] {

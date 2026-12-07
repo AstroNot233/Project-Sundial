@@ -27,7 +27,7 @@ fn platform_defaults_keep_data_cache_and_temporary_roots_separate() {
     assert_eq!(paths.path(DataPath::Temp), temp);
     assert_eq!(
         paths.document(Document::Settings),
-        data.join("AXLauncher/settings.json")
+        data.join("AXLauncher/settings/settings.json")
     );
     assert_eq!(
         paths.document(Document::ContentNamesIndex),
@@ -72,7 +72,7 @@ fn session_overrides_do_not_change_snapshots_already_held_by_workers() {
             .game()
             .native_classifier_archive(Path::new("native.jar"), Some(hash)),
         other
-            .join("cache/minecraft-natives")
+            .join("meta/minecraft-natives")
             .join(format!("{hash}.jar"))
     );
     assert!(!other.exists());

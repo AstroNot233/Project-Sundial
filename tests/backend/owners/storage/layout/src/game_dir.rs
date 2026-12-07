@@ -37,7 +37,7 @@ fn a_minecraft_tree_uses_the_games_locations() {
     );
     assert_eq!(
         game.version_path("custom", VersionPath::ProcessorIncomplete),
-        folder.join(".axolotl/processors-incomplete")
+        folder.join("AXLauncher/processors-incomplete")
     );
     assert_eq!(
         game.version_path("client.xml", VersionPath::LogConfig),
@@ -67,19 +67,19 @@ fn minecraft_private_files_follow_their_owning_directory() {
     let folder = root.join("versions/custom");
     assert_eq!(
         ManagedFile::MinecraftInstanceSettings.path(&folder),
-        folder.join(".axolotl/instance.json")
+        folder.join("AXLauncher/instance.json")
     );
     assert_eq!(
         ManagedFile::MinecraftStaging.path(root),
-        root.join(".axolotl/staging")
+        root.join("AXLauncher/staging")
     );
     assert_eq!(
         ManagedFile::MinecraftContentCache.path(&folder),
-        folder.join(".axolotl/content-cache")
+        folder.join("AXLauncher/content-cache")
     );
     assert_eq!(
         ManagedFile::MinecraftContentStaging.path(root),
-        root.join(".axolotl/content-staging")
+        root.join("AXLauncher/content-staging")
     );
 }
 
@@ -139,9 +139,9 @@ fn minecraft_locks_live_outside_version_folders() {
     assert!(game.lock(GameAccess::Install).is_err());
     let natives = game.lock(GameAccess::ExtractNatives("fixture")).unwrap();
     let content = ContentWriterLock::for_minecraft(root, directory).unwrap();
-    assert!(root.join(".axolotl/install.lock").is_file());
+    assert!(root.join("AXLauncher/install.lock").is_file());
     assert_eq!(
-        std::fs::read_dir(root.join(".axolotl/locks"))
+        std::fs::read_dir(root.join("AXLauncher/locks"))
             .unwrap()
             .count(),
         2

@@ -172,6 +172,7 @@ async fn binds_a_profile_persists_only_tokens_and_refreshes_after_restart() {
     let temp = TempRoot::new();
     let data = DataDir::isolated(temp.path()).unwrap();
     let path = data.document(Document::Accounts);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         &path,
         br#"{"schema_version":1,"accounts":[],"selected":null}"#,

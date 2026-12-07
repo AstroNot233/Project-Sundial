@@ -13,8 +13,11 @@ fn scoped_documents_lock_beside_their_files() {
         (Document::JavaCatalog, "javas.json", "javas.lock"),
     ] {
         let _guard = data.lock_document(document).unwrap();
-        assert_eq!(data.document(document), root.path().join(file_name));
-        assert!(root.path().join(lock_name).is_file());
+        assert_eq!(
+            data.document(document),
+            root.path().join("settings").join(file_name)
+        );
+        assert!(root.path().join("settings").join(lock_name).is_file());
     }
 }
 

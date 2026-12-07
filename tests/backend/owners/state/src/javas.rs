@@ -78,6 +78,7 @@ fn register_fixture(data: &DataDir, index: u32) {
 fn another_schema_is_never_replaced() {
     let root = TempRoot::new();
     let data = DataDir::isolated(root.path()).unwrap();
+    fs::create_dir_all(data.document(Document::JavaCatalog).parent().unwrap()).unwrap();
     let path = data.document(Document::JavaCatalog);
     let document = br#"{"schema_version": 9}"#;
     fs::write(&path, document).unwrap();
@@ -91,6 +92,7 @@ fn another_schema_is_never_replaced() {
 fn old_automatic_choices_do_not_become_preferred_runtimes() {
     let root = TempRoot::new();
     let data = DataDir::isolated(root.path()).unwrap();
+    fs::create_dir_all(data.document(Document::JavaCatalog).parent().unwrap()).unwrap();
     fs::write(
         data.document(Document::JavaCatalog),
         br#"{"schema_version":1,"chosen":[{"major_version":21,"full_version":"21.0.7","architecture":"amd64","path":"managed/bin/java"}],"discovered":{}}"#,
@@ -101,17 +103,15 @@ fn old_automatic_choices_do_not_become_preferred_runtimes() {
 }
 
 #[test]
-fn existing_manual_registrations_load_into_the_java_list() {
+fn an_invalid_installation_catalog_is_preserved() {
     let root = TempRoot::new();
     let data = DataDir::isolated(root.path()).unwrap();
+    fs::create_dir_all(data.document(Document::JavaCatalog).parent().unwrap()).unwrap();
     fs::write(
         data.document(Document::JavaCatalog),
-        br#"{"schema_version":1,"manual":["external/bin/java"]}"#,
+        br#"{"schema_version":1,"installations":["external/bin/java"]}"#,
     )
     .unwrap();
 
-    assert_eq!(
-        load(&data).unwrap().paths().collect::<Vec<_>>(),
-        [Path::new("external/bin/java")]
-    );
+    assert!(matches!(load(&data), Err(JavasError::Parse { .. })));
 }

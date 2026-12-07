@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::documents::{Document, ManagedFile, Scope};
 use crate::file_lock::LockError;
 use crate::game_dir::GameDir;
-use crate::minecraft::{AXOLOTL_DIRECTORY, NATIVE_ARCHIVE_CACHE};
+use crate::minecraft::{NATIVE_ARCHIVE_CACHE, WORKSPACE_DIRECTORY};
 
 const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
 const APP_DIRECTORY: &str = "AXLauncher";
@@ -98,6 +98,7 @@ struct DirectoryConfig {
     mode: RunMode,
     data: PathBuf,
     content_index: PathBuf,
+    settings: PathBuf,
     content_icons: PathBuf,
     caches: PathBuf,
     logs: PathBuf,
@@ -118,15 +119,14 @@ impl DirectoryConfig {
         caches: PathBuf,
         temp: PathBuf,
     ) -> Self {
-        let game = GameDir::shared(
-            workspace.join("meta"),
-            workspace.join("cache").join(NATIVE_ARCHIVE_CACHE),
-        );
+        let meta = workspace.join("meta");
+        let game = GameDir::shared(meta.clone(), meta.join(NATIVE_ARCHIVE_CACHE));
         Self {
             mode,
-            content_index: data.join("data").join("content.db"),
+            content_index: caches.join("content.db"),
+            settings: data.join("settings"),
             content_icons: caches.join("content-icon"),
-            java_versions: data.join("java"),
+            java_versions: meta.join("runtimes"),
             logs: data.join("logs"),
             download_debug_file: caches.join("download-debug.bin"),
             auth_agent: caches
@@ -163,14 +163,14 @@ impl DataDir {
         };
         let cache = absolute_directory(&cache)?;
         let temp = absolute_directory(temp)?;
-        let workspace = config.join(AXOLOTL_DIRECTORY);
+        let workspace = config.join(WORKSPACE_DIRECTORY);
         Self::from_resolved_roots(RunMode::Installed, config, workspace, cache, temp)
     }
 
     /// Explicit roots keep data, cache, instances, and scratch files together.
     pub fn isolated(root: impl AsRef<Path>) -> io::Result<Self> {
         let data = absolute_directory(root.as_ref())?;
-        let workspace = data.join(AXOLOTL_DIRECTORY);
+        let workspace = data.join(WORKSPACE_DIRECTORY);
         let cache = data.join("cache");
         let temp = data.join("tmp");
         Self::from_resolved_roots(RunMode::Isolated, data, workspace, cache, temp)
@@ -213,7 +213,7 @@ impl DataDir {
                         if self.mode() == RunMode::Portable {
                             self.identity().to_owned()
                         } else {
-                            self.identity().join(AXOLOTL_DIRECTORY)
+                            self.identity().join(WORKSPACE_DIRECTORY)
                         }
                     });
                 let paths = &self.config;
@@ -284,7 +284,7 @@ impl DataDir {
 
     fn document_directory(&self, scope: Scope) -> &Path {
         match scope {
-            Scope::Config => self.path(DataPath::Config),
+            Scope::Config => &self.config.settings,
             Scope::Machine => self.path(DataPath::Cache),
         }
     }

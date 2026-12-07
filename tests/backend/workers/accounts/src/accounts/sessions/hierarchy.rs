@@ -170,6 +170,7 @@ async fn verify_migration(schema: u32) {
     let directory = TempRoot::new();
     let data = DataDir::isolated(directory.path()).unwrap();
     let file = path(&data);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
     let keyring = CredentialMemory::default();
     let (flat, selected, credential) = legacy_document(schema);
     fs::write(&file, serde_json::to_vec(&flat).unwrap()).unwrap();
@@ -251,6 +252,7 @@ async fn a_failed_migration_leaves_the_flat_file_intact_for_retry() {
     let directory = TempRoot::new();
     let data = DataDir::isolated(directory.path()).unwrap();
     let file = path(&data);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
     let staging = file.with_extension("json.tmp");
     let bytes = serde_json::to_vec(&legacy_document(3).0).unwrap();
     fs::write(&file, &bytes).unwrap();
@@ -271,6 +273,7 @@ async fn current_schema_rejects_dangling_selection_and_duplicate_ownership_witho
     let directory = TempRoot::new();
     let data = DataDir::isolated(directory.path()).unwrap();
     let file = path(&data);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
     let keyring = CredentialMemory::default();
     let service = AccountService::for_principal(data, &keyring, OWNER.to_owned());
     let launcher = service.snapshot().await.unwrap().launcher();

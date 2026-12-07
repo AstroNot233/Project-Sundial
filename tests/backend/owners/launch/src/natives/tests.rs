@@ -132,7 +132,7 @@ fn a_cached_classifier_extracts_into_the_shared_version_directory() {
         .unwrap();
     let game_root = paths.game();
     let archive = workspace
-        .join("cache/minecraft-natives")
+        .join("meta/minecraft-natives")
         .join(format!("{CLASSIFIER_HASH}.jar"));
     fs::create_dir_all(archive.parent().expect("parent")).expect("cache directory");
     fs::write(&archive, b"abc").expect("cached jar");
@@ -175,7 +175,7 @@ fn shared_extraction_does_not_read_a_maven_copy_of_a_cached_classifier() {
 
     let cache_path = paths
         .path(axlauncher_storage::DataPath::Workspace)
-        .join("cache/minecraft-natives")
+        .join("meta/minecraft-natives")
         .join(format!("{CLASSIFIER_HASH}.jar"));
     assert!(matches!(error, NativeError::NotAJar { path } if path == cache_path));
 }

@@ -37,9 +37,9 @@ fn native_pack_publishes_overrides_and_game_files_together_or_drops_the_stage() 
         );
         assert!(pack.check_pack_path(&format!("{name}.JSON")).is_err());
         for path in [
-            ".axolotl/instance.json",
-            ".AXOLOTL/instance.json",
-            ".axolotl",
+            "AXLauncher/instance.json",
+            "AXLAUNCHER/instance.json",
+            "AXLauncher",
         ] {
             assert!(pack.check_pack_path(path).is_err());
         }

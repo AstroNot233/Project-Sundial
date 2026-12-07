@@ -151,7 +151,7 @@ fn a_maven_copy_does_not_satisfy_a_shared_classifier_download() {
     assert_eq!(
         files[0].path,
         workspace
-            .join("cache/minecraft-natives")
+            .join("meta/minecraft-natives")
             .join(format!("{ABC_SHA1}.jar"))
     );
 }

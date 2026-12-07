@@ -61,7 +61,7 @@ pub struct AccountService<S> {
 
 impl<S: CredentialStore> AccountService<S> {
     pub fn new(data: DataDir, store: S) -> Result<Self, AccountError> {
-        let owner = DeviceUserId::current().map_err(|_| AccountError::DeviceUser)?;
+        let owner = DeviceUserId::current(&data).map_err(|_| AccountError::DeviceUser)?;
         Ok(Self::for_principal(data, store, owner.as_str().to_owned()))
     }
 

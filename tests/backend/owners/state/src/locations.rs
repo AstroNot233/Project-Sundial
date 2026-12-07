@@ -42,6 +42,7 @@ fn fixed_workspaces_reject_a_workspace_field_without_rewriting_the_document() {
         .unwrap();
         let document = data.document(Document::Locations);
         let bytes = br#"{"schema_version":1,"workspace":null}"#;
+        fs::create_dir_all(document.parent().unwrap()).unwrap();
         fs::write(&document, bytes).unwrap();
         let result =
             update_locations::<()>(&data, |_| panic!("invalid locations must not be edited"));

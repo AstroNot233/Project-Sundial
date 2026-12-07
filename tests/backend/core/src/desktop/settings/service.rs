@@ -428,7 +428,9 @@ fn the_data_directory_summary_matches_the_bound_directory() {
 fn a_quarantined_document_is_reported_as_a_view_origin() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
-    std::fs::write(data.document(Document::Settings), b"{ not settings").unwrap();
+    let path = data.document(Document::Settings);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, b"{ not settings").unwrap();
 
     let loaded = SettingsClient::load(&data).unwrap();
     assert!(matches!(

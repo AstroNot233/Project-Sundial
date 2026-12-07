@@ -130,7 +130,7 @@ fn a_launch_job_retains_the_directory_snapshot_used_for_installation() {
     let job = launch_profile(&paths, entry, "Player".into(), None).unwrap();
     let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
     let expected = installed_workspace
-        .join("cache/minecraft-natives")
+        .join("meta/minecraft-natives")
         .join(format!("{hash}.jar"));
 
     paths
@@ -318,6 +318,7 @@ fn an_unreadable_java_catalog_is_reported_and_preserved() {
     let data = DataDir::isolated(root.path()).unwrap();
     let job = java_profile_job(&data);
     let catalog = data.document(Document::JavaCatalog);
+    std::fs::create_dir_all(catalog.parent().unwrap()).unwrap();
     let contents = b"{broken";
     std::fs::write(&catalog, contents).unwrap();
 

@@ -100,6 +100,7 @@ fn a_damaged_locations_document_fails_storage_and_preserves_the_file() {
     let root = tempfile::tempdir().unwrap();
     let paths = DataDir::isolated(root.path()).unwrap();
     let document = paths.document(axlauncher_storage::Document::Locations);
+    std::fs::create_dir_all(document.parent().unwrap()).unwrap();
     std::fs::write(&document, b"damaged locations").unwrap();
     let (failed, events) = observe_startup(Ok(paths));
     assert!(failed.state.paths.is_none());
@@ -146,7 +147,7 @@ fn data_root_query_does_not_accept_a_failed_settings_read() {
     let temporary = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(temporary.path()).unwrap();
     let settings = data.document(axlauncher_storage::Document::Settings);
-    std::fs::create_dir(&settings).unwrap();
+    std::fs::create_dir_all(&settings).unwrap();
     let lifecycle = DesktopLifecycle::start().unwrap();
     let result = futures::executor::block_on(load_data_root(
         &lifecycle.events(),

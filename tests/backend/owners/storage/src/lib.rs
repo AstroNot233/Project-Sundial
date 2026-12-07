@@ -124,7 +124,7 @@ fn classifier_archives_use_the_shared_cache_only_with_a_usable_hash() {
         game.native_classifier_archive(relative, Some(hash)),
         layout
             .path(DataPath::Workspace)
-            .join("cache/minecraft-natives")
+            .join("meta/minecraft-natives")
             .join(format!("{hash}.jar"))
     );
     assert_eq!(

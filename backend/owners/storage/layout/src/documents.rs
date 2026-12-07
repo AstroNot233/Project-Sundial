@@ -141,7 +141,7 @@ impl ManagedFile<'_> {
             Self::InstanceContentStaging => directory.join(".axl-staging"),
             Self::ContentChangeJournal => directory.join("changes.json"),
             Self::InstanceRuntime => directory.join(".axl-runtime"),
-            Self::MinecraftPrivate => directory.join(minecraft::AXOLOTL_DIRECTORY),
+            Self::MinecraftPrivate => directory.join(minecraft::MINECRAFT_PRIVATE_DIRECTORY),
             Self::MinecraftInstallLock => minecraft::private_path(directory, "install.lock"),
             Self::MinecraftLocks => minecraft::locks(directory),
             Self::MinecraftStaging => minecraft::staging(directory),
