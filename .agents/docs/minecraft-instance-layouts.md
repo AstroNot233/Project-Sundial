@@ -28,10 +28,10 @@ share the launch and installation logic that is independent of the layout.
 | Historical native archive | For `meta/`, the workspace SHA-1 cache when a usable SHA-1 exists; otherwise, and for `.axl-runtime`, the Maven path | Maven path under `libraries/` |
 | Native extraction | `meta/natives/<id>` | `versions/<f>/<f>-natives` |
 | `map_to_resources` | `R/resources` | `G/resources` |
-| Install lock | `meta/.install.lock` | `R/.axolotl/install.lock` |
-| Unfinished processor marker | `meta/versions/<id>/.processors-incomplete` | `versions/<f>/.axolotl/processors-incomplete` |
-| Per-instance settings | In `.axlprofile` | `versions/<f>/.axolotl/instance.json` |
-| Content cache and staging | `.axlcache` and `.axl-staging` in the profile | `G/.axolotl/content-cache` and `G/.axolotl/content-staging` |
+| Install lock | `meta/.install.lock` | `R/AXLauncher/install.lock` |
+| Unfinished processor marker | `meta/versions/<id>/.processors-incomplete` | `versions/<f>/AXLauncher/processors-incomplete` |
+| Per-instance settings | In `.axlprofile` | `versions/<f>/AXLauncher/instance.json` |
+| Content cache and staging | `.axlcache` and `.axl-staging` in the profile | `G/AXLauncher/content-cache` and `G/AXLauncher/content-staging` |
 | Unknown schema | `DiscoveryError::UnsupportedSchema` | A discovery issue for that instance; Axolotl leaves the sidecar unwritten |
 
 The Axolotl layout is defined by its current implementation. Changes for the
@@ -40,37 +40,38 @@ Minecraft layout do not alter it.
 ## Axolotl workspace
 
 The workspace holds Axolotl's managed instances and their shared game tree.
-There is exactly one workspace. Its path is persisted in the launcher
-settings. Without a setting, it is `.axolotl` under the application data
-root, `DataDir::path(DataPath::Root)`. With `AXLAUNCHER_DATA_DIR=<root>`, it is
-`<root>/.axolotl`. Changing the setting selects another directory and does not
-move files.
+Installed mode stores an optional workspace override in
+`settings/locations.json`. Without an override, `.axolotl` is under
+`%LOCALAPPDATA%\AXLauncher`. Isolated mode uses `<root>/.axolotl` for
+`AXLAUNCHER_DATA_DIR=<root>`. Portable mode uses
+`<executable directory>/.axolotl` as both configuration root and workspace.
 
 | Use | Location |
 | --- | --- |
 | Managed instances | `<workspace>/profiles` |
 | Shared game tree | `<workspace>/meta` |
-| Historical native archive cache | `<workspace>/cache/minecraft-natives` |
-| Settings, accounts, Java catalog and managed runtimes, shared content database | Application data root |
-| Content icons, worker libraries, download diagnostics | Launcher cache, `DataPath::Cache` |
+| Historical native archive cache | `<workspace>/meta/minecraft-natives` |
+| Settings, accounts and Java catalog | `<config>/settings` |
+| Managed Java runtimes | `<workspace>/meta/runtimes` |
+| Content database, icons, worker libraries, download diagnostics | Machine cache, `DataPath::Cache` |
 | Third-party authentication agent | `DataPath::Cache/authlib-injector/` |
 | Task scratch | Platform temporary directory |
 
-The launcher cache is the platform cache directory in ordinary startup and
-`<root>/caches` under `AXLAUNCHER_DATA_DIR`. Worker libraries need executable
-mappings, so they stay in the launcher cache.
+Installed and Portable modes use the platform cache. On Windows its path is
+`%LOCALAPPDATA%\AXLauncher\cache`. Isolated mode uses `<root>/cache`. Worker
+libraries need executable mappings, so they stay in the machine cache.
 [Path resolution][axolotl-paths] · [Filesystem path policy](filesystem-paths.md) ·
 [Game tree paths][axolotl-game-dir] · [Authentication agent][axolotl-auth-agent]
 
 ## Minecraft roots
 
 A Minecraft root is a registered `.minecraft`-format directory. The launcher
-settings store each registration with a stable ID and an absolute path. A
-root can start empty; installation creates `versions/`, `libraries/`, and
-`assets/` in it.
+stores each registration with a stable ID and absolute path in
+`settings/locations.json`. A root can start empty. Installation creates
+`versions/`, `libraries/`, and `assets/` in it.
 
-- Roots must not contain each other, the workspace, or its `meta/`.
-- The workspace must not be inside a registered root.
+- Roots must be disjoint from each other, the workspace, the configuration
+  root and the cache.
 - A root that is unavailable, such as a disconnected drive, keeps its
   registration and is reported separately. Its instances are absent until it
   returns.
@@ -97,7 +98,7 @@ document ID can differ.
 
 ### Isolation and working directory
 
-Isolation is a per-instance flag in `versions/<f>/.axolotl/instance.json`. An
+Isolation is a per-instance flag in `versions/<f>/AXLauncher/instance.json`. An
 absent sidecar or flag means isolated. New instances are isolated. A shared
 instance uses `G = R`. PCL-CE's own isolation setting is not consulted.
 [PCL-CE isolation][pcl-isolation] · [PCL-CE setting keys][pcl-config-keys]
@@ -125,14 +126,14 @@ Asset indexes and objects use `assets/indexes` and `assets/objects`. The
 
 | Path | Contents |
 | --- | --- |
-| `R/.axolotl/install.lock` | Install and launch coordination for the root. |
-| `R/.axolotl/locks/` | Version edit, game-use, content writer, and native extraction locks. They reside outside version folders because Windows cannot move a directory with an open file inside it. Instances that share `G` use the same content locks. |
-| `R/.axolotl/staging/` | Instance staging on the root's filesystem, outside the version scan. |
-| `versions/<f>/.axolotl/instance.json` | Axolotl's per-instance settings: isolation, heap, playtime, and modpack source. The display name is the folder name. |
-| `versions/<f>/.axolotl/processors-incomplete` | Marker for an unfinished processor pass. |
-| `G/.axolotl/content-cache`, `G/.axolotl/content-staging` | Content index cache and replacement staging. |
+| `R/AXLauncher/install.lock` | Install and launch coordination for the root. |
+| `R/AXLauncher/locks/` | Version edit, game-use, content writer, and native extraction locks. They reside outside version folders because Windows cannot move a directory with an open file inside it. Instances that share `G` use the same content locks. |
+| `R/AXLauncher/staging/` | Instance staging on the root's filesystem, outside the version scan. |
+| `versions/<f>/AXLauncher/instance.json` | Axolotl's per-instance settings: isolation, heap, playtime, and modpack source. The display name is the folder name. |
+| `versions/<f>/AXLauncher/processors-incomplete` | Marker for an unfinished processor pass. |
+| `G/AXLauncher/content-cache`, `G/AXLauncher/content-staging` | Content index cache and replacement staging. |
 
-Machine-local Java preferences stay in the application data Java catalog,
+Machine-local Java preferences stay in `settings/javas.json`,
 keyed by root ID and folder name. HMCL keeps comparable per-instance data in
 `versions/<id>/.hmcl/`.
 [HMCL instance metadata][hmcl-layout]
@@ -169,7 +170,7 @@ parent version. The writer builds it as follows.
    Installer processors, data, and tool libraries never enter the document.
 6. Edit the document as JSON values. Fields unknown to Axolotl's version model
    are preserved.
-7. Stage the folder in `R/.axolotl/staging/` and publish it into
+7. Stage the folder in `R/AXLauncher/staging/` and publish it into
    `R/versions/` with one atomic rename after every file is ready. Failure or
    cancellation leaves no folder in `R/versions/`. An existing folder with the
    same name is never replaced.
