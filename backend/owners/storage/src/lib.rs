@@ -25,12 +25,12 @@ mod instance_folders;
 mod relocation;
 pub use instance_folders::{
     InstanceFolderSnapshot, MinecraftStaging, copy_instance_folder, instance_move_is_active,
-    is_reserved_instance_directory, move_instance_folder, reserve_instance_move,
+    is_reserved_instance_directory, move_instance_folder, reserve_instance_move, stage_instance,
 };
 pub use relocation::{
     RelocationOutcome, RelocationPhase, RelocationProgress, WorkspaceDestination,
-    check_workspace_destination_writable, finish_relocation_receipt, relocate_tree,
-    remove_relocated_tree, workspace_destination, workspace_move_published,
+    check_workspace_destination_writable, finish_relocation_receipt, prepare_workspace,
+    relocate_tree, remove_relocated_tree, workspace_destination, workspace_move_published,
 };
 
 /// Opens an existing file for sequential verification.
@@ -58,7 +58,6 @@ pub use console_log::open_instance_console_log;
 pub use axlauncher_storage_layout::{
     AssetPath, ContentWriterLock, DataDir, DataPath, Directory, DirectoryDocument, Document,
     GameAccess, GameDir, GameLayout, LockError, ManagedFile, RunMode, ScratchSpace, VersionPath,
-    WorkerLibrary, stage_instance,
 };
 mod java_paths;
 #[cfg(windows)]
@@ -67,6 +66,18 @@ pub use java_paths::java_search_roots;
 mod memory;
 pub use axlauncher_storage_layout::processor_marker;
 pub use memory::PhysicalMemory;
+mod worker_library;
+pub use worker_library::WorkerLibrary;
+
+/// A persistent cache directory for the outputs of a single download test batch.
+pub fn new_download_debug_batch(data: &DataDir) -> io::Result<PathBuf> {
+    let batches = data.path(DataPath::Cache).join("download-debug-batches");
+    fs::create_dir_all(&batches)?;
+    tempfile::Builder::new()
+        .prefix("batch-")
+        .tempdir_in(batches)
+        .map(tempfile::TempDir::keep)
+}
 
 /// The physical filesystem path in the ordinary spelling accepted by Java.
 pub fn canonical_game_path(path: &Path) -> io::Result<PathBuf> {

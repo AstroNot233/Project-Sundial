@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use std::{fs, io};
 
-use axlauncher_storage_layout::{ManagedFile, PROFILE_LOCK_PREFIX, STAGING_PREFIX, stage_instance};
+use axlauncher_storage_layout::{ManagedFile, PROFILE_LOCK_PREFIX, STAGING_PREFIX};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
@@ -17,6 +17,17 @@ use cap_std::{
 use tempfile::NamedTempFile;
 
 const MOVE_LOCK_EXTENSION: &str = "move-lock";
+
+/// A private staging directory and its instance tree, beside the final instance.
+pub fn stage_instance(instances: &Path) -> io::Result<(tempfile::TempDir, PathBuf)> {
+    fs::create_dir_all(instances)?;
+    let staging = tempfile::Builder::new()
+        .prefix(STAGING_PREFIX)
+        .tempdir_in(instances)?;
+    let directory = ManagedFile::StagedInstance.path(staging.path());
+    fs::create_dir(&directory)?;
+    Ok((staging, directory))
+}
 
 /// The private staging area owns its temporary directories until publication finishes.
 pub struct MinecraftStaging(tempfile::TempDir);

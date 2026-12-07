@@ -183,9 +183,8 @@ fn run_batch(
     cancellation: Cancellation,
     report: mpsc::UnboundedSender<BatchRowResult>,
 ) -> Result<BatchReport, String> {
-    let directory = data
-        .new_download_debug_batch()
-        .map_err(|error| error.to_string())?;
+    let directory =
+        axlauncher_storage::new_download_debug_batch(data).map_err(|error| error.to_string())?;
     let _lease = downloader.hold();
     let (cancelled, failed) = on_worker(transfer_batch(
         &directory,

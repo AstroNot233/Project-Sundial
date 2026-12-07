@@ -178,7 +178,7 @@ impl WorkspaceRelocationClient {
         pending: &PendingWorkspace,
     ) -> Result<WorkspaceRelocationResult, WorkspaceRelocationError> {
         let mut paths = self.data.clone();
-        paths.prepare_workspace(Some(pending.to()))?;
+        axlauncher_storage::prepare_workspace(&mut paths, Some(pending.to()))?;
         let result = update_locations(&paths, |locations| {
             self.cleanup_pending(&paths, pending, locations)
         })?;

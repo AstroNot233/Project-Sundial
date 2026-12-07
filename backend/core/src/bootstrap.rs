@@ -104,7 +104,7 @@ fn resolve_workspace(paths: &mut DataDir, settings: &SettingsSnapshot) -> io::Re
             .minecraft_roots()
             .map(axlauncher_state::MinecraftRoot::path),
     )?;
-    paths.prepare_workspace(selected)
+    axlauncher_storage::prepare_workspace(paths, selected)
 }
 
 /// Loads one data root and binds its settings command client to the desktop

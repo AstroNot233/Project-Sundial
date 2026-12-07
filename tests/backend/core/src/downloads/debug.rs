@@ -76,7 +76,7 @@ fn cancelling_a_probe_keeps_the_previous_completed_file() {
 fn a_failed_link_does_not_prevent_other_outputs() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
-    let directory = data.new_download_debug_batch().unwrap();
+    let directory = axlauncher_storage::new_download_debug_batch(&data).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/file", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || serve_http1(listener));
@@ -98,7 +98,10 @@ fn a_failed_link_does_not_prevent_other_outputs() {
     assert!(matches!(finished, [(1, Ok(())), (3, Err(_))]));
     assert_eq!(std::fs::read(directory.join("1.bin")).unwrap(), b"ok");
     assert!(!directory.join("3.bin").exists());
-    assert_ne!(directory, data.new_download_debug_batch().unwrap());
+    assert_ne!(
+        directory,
+        axlauncher_storage::new_download_debug_batch(&data).unwrap()
+    );
     server.join().unwrap();
 }
 

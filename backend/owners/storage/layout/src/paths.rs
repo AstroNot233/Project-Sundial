@@ -11,46 +11,6 @@ use crate::startup::absolute_directory;
 
 const DATA_DIR_ENV: &str = "AXLAUNCHER_DATA_DIR";
 
-#[derive(Clone, Copy)]
-pub enum WorkerLibrary {
-    Downloads,
-    Accounts,
-    JavaDiscovery,
-    InstanceSettings,
-    Install,
-    Modrinth,
-}
-
-impl WorkerLibrary {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Downloads => "downloads",
-            Self::Accounts => "accounts",
-            Self::JavaDiscovery => "java-discovery",
-            Self::InstanceSettings => "instance-settings",
-            Self::Install => "install",
-            Self::Modrinth => "modrinth",
-        }
-    }
-
-    pub fn log_module(self) -> &'static str {
-        match self {
-            Self::Downloads => "downloads",
-            Self::Accounts => "accounts",
-            Self::JavaDiscovery => "java",
-            Self::InstanceSettings => "settings",
-            Self::Install => "install",
-            Self::Modrinth => "content",
-        }
-    }
-
-    pub fn path(self, scratch: &Path) -> PathBuf {
-        scratch.join(
-            std::env::consts::DLL_PREFIX.to_owned() + self.name() + std::env::consts::DLL_SUFFIX,
-        )
-    }
-}
-
 /// Locations that can be overridden for the current launcher session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Directory {
@@ -243,23 +203,6 @@ impl DataDir {
         Ok(())
     }
 
-    /// Opens a selected workspace or creates the default workspace when absent.
-    pub fn prepare_workspace(&mut self, selected: Option<&Path>) -> io::Result<()> {
-        if let Some(path) = selected
-            && !fs::metadata(path)?.is_dir()
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::NotADirectory,
-                "Expected a workspace directory",
-            ));
-        }
-        self.set_directory(Directory::Workspace, selected)?;
-        if selected.is_none() {
-            fs::create_dir_all(self.path(DataPath::Workspace))?;
-        }
-        Ok(())
-    }
-
     pub fn path(&self, location: DataPath) -> &Path {
         let paths = &self.config;
         match location {
@@ -315,16 +258,6 @@ impl DataDir {
     /// The same game files and native archive cache serve installation and launch.
     pub fn game(&self) -> &GameDir {
         &self.config.game
-    }
-
-    /// A unique cache directory that keeps the outputs of one development test.
-    pub fn new_download_debug_batch(&self) -> io::Result<PathBuf> {
-        let batches = self.path(DataPath::Cache).join("download-debug-batches");
-        fs::create_dir_all(&batches)?;
-        tempfile::Builder::new()
-            .prefix("batch-")
-            .tempdir_in(batches)
-            .map(tempfile::TempDir::keep)
     }
 }
 

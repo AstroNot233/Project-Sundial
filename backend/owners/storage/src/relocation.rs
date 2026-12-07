@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::folders::classify_file_removal;
+use crate::{DataDir, DataPath, Directory};
 
 mod checkpoint;
 mod copy;
@@ -26,6 +27,23 @@ pub enum RelocationOutcome {
 pub enum WorkspaceDestination {
     Move,
     Switch,
+}
+
+/// Opens a selected workspace or creates the default workspace when absent.
+pub fn prepare_workspace(data: &mut DataDir, selected: Option<&Path>) -> io::Result<()> {
+    if let Some(path) = selected
+        && !fs::metadata(path)?.is_dir()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            "Expected a workspace directory",
+        ));
+    }
+    data.set_directory(Directory::Workspace, selected)?;
+    if selected.is_none() {
+        fs::create_dir_all(data.path(DataPath::Workspace))?;
+    }
+    Ok(())
 }
 
 pub fn workspace_destination(path: &Path) -> io::Result<WorkspaceDestination> {
