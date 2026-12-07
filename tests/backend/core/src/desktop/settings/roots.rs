@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_storage::DataPath;
+use axlauncher_storage::{DataPath, canonical_game_path};
 
 use super::*;
 use crate::desktop::settings::WorkspaceAction;
@@ -12,6 +12,7 @@ fn root_commands_validate_against_the_latest_committed_workspace() {
     let workspace = fixture._root.path().join("new workspace");
     let candidate = workspace.join("minecraft");
     std::fs::create_dir_all(workspace.join("profiles")).unwrap();
+    std::fs::create_dir(&candidate).unwrap();
     let set_workspace = fixture
         .service
         .submit(SettingsRequest::Workspace(Some(workspace.clone())));
@@ -25,10 +26,10 @@ fn root_commands_validate_against_the_latest_committed_workspace() {
     );
     let pending = commit.payload().snapshot().pending_workspace().unwrap();
     assert_eq!(pending.from(), fixture.data.path(DataPath::Workspace));
-    assert_eq!(pending.to(), workspace);
+    assert_eq!(pending.to(), canonical_game_path(&workspace).unwrap());
     assert_eq!(pending.action(), WorkspaceAction::Switch);
-    std::fs::create_dir(&candidate).unwrap();
-    assert!(reply(add_conflicting_root).is_err());
+    let error = reply(add_conflicting_root).unwrap_err();
+    assert!(error.to_string().contains("Overlaps"));
     let terminal = fixture.settled.recv_timeout(DEADLINE).unwrap();
     assert_eq!(
         terminal.metadata().state_version,
@@ -86,7 +87,7 @@ fn a_workspace_with_profiles_is_recorded_as_a_switch_and_can_be_overwritten() {
     .unwrap();
     let pending = switched.payload().snapshot().pending_workspace().unwrap();
     assert_eq!(pending.action(), WorkspaceAction::Switch);
-    assert_eq!(pending.to(), first);
+    assert_eq!(pending.to(), canonical_game_path(&first).unwrap());
     assert_eq!(switched.payload().snapshot().workspace(), None);
 
     let overwritten = reply(
@@ -103,7 +104,7 @@ fn a_workspace_with_profiles_is_recorded_as_a_switch_and_can_be_overwritten() {
             .pending_workspace()
             .unwrap()
             .to(),
-        second
+        canonical_game_path(&second).unwrap()
     );
 }
 

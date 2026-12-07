@@ -11,7 +11,7 @@ use axlauncher_core::desktop::settings::{
     SourcePreference, ThemeChoice,
 };
 use axlauncher_scheduler::Reply;
-use axlauncher_storage::DataDir;
+use axlauncher_storage::{DataDir, canonical_game_path};
 use axlauncher_ui::{AppContext, Entity, Palette, WindowOptions, kit};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -58,7 +58,8 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
     let mut window = VisualTestContext::from_window(handle, &app);
     let workspace = root.path().join("workspace");
     std::fs::create_dir(&workspace).unwrap();
-    let (older, newer) = settings_commits(&client, workspace.clone());
+    let expected_workspace = canonical_game_path(&workspace).unwrap();
+    let (older, newer) = settings_commits(&client, workspace);
     let foreign = foreign_settings_commit(root.path(), &events);
     for commit in [
         Some(newer.clone()),
@@ -78,7 +79,7 @@ fn settings_replies_project_only_new_commits_from_the_active_scope() {
                 .pending_workspace()
                 .unwrap()
                 .to()
-                == workspace
+                == expected_workspace
         }));
         assert!(app.read(|cx| {
             view.read(cx)
