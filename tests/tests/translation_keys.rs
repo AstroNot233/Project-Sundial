@@ -6,8 +6,8 @@
 //!
 //! The scan parses every Rust file under `frontend/app/src` with the Rust
 //! counterpart of the TypeScript compiler, `syn`, and collects string literals
-//! shaped like a message key (`lowercase.segments`, dot separated, hyphens
-//! allowed), including literals inside macro token streams.
+//! shaped like a message key (`lowercase.segments`, starting with a lowercase
+//! letter), including literals inside macro token streams.
 //!
 //! Four contexts are identifiers rather than messages, so they are exempt by
 //! position, not by value:
@@ -50,6 +50,7 @@ struct Literal {
 #[test]
 fn every_message_key_literal_exists_in_the_source_catalog() {
     let catalog = source_catalog();
+    assert!(catalog.keys().all(|key| starts_with_letter(key)));
     let literals = frontend_literals();
     let found = literals
         .iter()
@@ -71,6 +72,14 @@ fn every_message_key_literal_exists_in_the_source_catalog() {
         "message keys absent from {SOURCE_CATALOG}:\n{}",
         missing.join("\n")
     );
+}
+
+#[test]
+fn version_numbers_and_duration_labels_are_not_message_keys() {
+    for value in ["1.21.6", "0.128.1", "4.1h"] {
+        assert!(!is_message_key(value));
+    }
+    assert!(is_message_key("modpacks.version.1-21"));
 }
 
 #[test]
@@ -288,10 +297,14 @@ fn is_message_key(value: &str) -> bool {
     let Some(first) = segments.next() else {
         return false;
     };
-    if !segment(first) || segments.clone().count() == 0 {
+    if !starts_with_letter(first) || !segment(first) || segments.clone().count() == 0 {
         return false;
     }
     segments.all(segment)
+}
+
+fn starts_with_letter(text: &str) -> bool {
+    text.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
 }
 
 fn segment(text: &str) -> bool {
