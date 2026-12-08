@@ -10,7 +10,7 @@ use axlauncher_core::desktop::content::{
     DesktopContent, Platform, ProjectRef, RefreshError, RefreshMode, RefreshOutcome, RefreshTicket,
 };
 use axlauncher_core::desktop::content_catalog::Provider;
-use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
+use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView, ScopedSubscription};
 use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_ui::{
     AnyWindowHandle, AppContext, AsyncApp, Context, Entity, EventEmitter, SelectEvent, SelectItem,
@@ -96,7 +96,8 @@ pub(in crate::panel) struct ContentIndexDebug {
     instance: Option<ContentInstance>,
     scope: Option<EventScope>,
     subscriptions: PanelSubscriptions,
-    terminal_watch: Option<Task<()>>,
+    // Unregister synchronously even if the executor has yet to drop the cancelled future.
+    terminal_watch: Option<(ScopedSubscription, Task<()>)>,
     list_task: Option<Task<()>>,
     active: Option<RefreshTicket>,
     progress: Option<ContentRefreshEvent>,
@@ -271,16 +272,17 @@ impl ContentIndexDebug {
         if self.active == Some(ticket) {
             return;
         }
+        self.terminal_watch = None;
         let (registration, mut settled) = subscribe_event::<ContentRefreshTerminal>(
             &self.events,
             ticket.terminal,
             "content-index-terminal",
         );
         self.active = Some(ticket);
-        self.terminal_watch = Some(cx.spawn(async move |panel, cx| {
-            let _registration = registration;
+        let task = cx.spawn(async move |panel, cx| {
             apply_terminal(panel, cx, ticket, settled.recv().await);
-        }));
+        });
+        self.terminal_watch = Some((registration, task));
         if self
             .selection()
             .and_then(|(service, instance)| service.running(instance))
@@ -318,6 +320,7 @@ impl ContentIndexDebug {
         {
             return;
         }
+        self.terminal_watch = None;
         self.active = None;
         self.progress = None;
         self.terminal = Some(terminal);
@@ -352,8 +355,11 @@ fn apply_terminal(
     ticket: RefreshTicket,
     event: Option<EventView<ContentRefreshTerminal>>,
 ) {
-    if let Some(event) = event {
-        let _ = panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx));
+    let Some(event) = event else {
+        return;
+    };
+    if let Err(error) = panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx)) {
+        tracing::debug!(%error, "content refresh settled after the panel closed");
     }
 }
 
