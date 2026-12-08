@@ -42,3 +42,66 @@ fn caption_buttons_are_nearly_square_on_the_44px_bar() {
     // The 14px traffic lights sit on the bar's center line.
     assert_eq!(TRAFFIC_LIGHT_Y * 2. + px(14.), TITLE_BAR_HEIGHT);
 }
+
+#[cfg(feature = "test-support")]
+struct FullscreenFixture;
+
+#[cfg(feature = "test-support")]
+impl crate::Render for FullscreenFixture {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        _: &mut crate::Context<'_, Self>,
+    ) -> impl IntoElement {
+        div().children(macos_fullscreen_controls(
+            window,
+            "Close Window",
+            "Exit Full Screen",
+        ))
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn macos_fullscreen_buttons_exit_fullscreen_and_close_the_window() -> crate::kit::Result<()> {
+    use crate::kit::{AppContext, TestAppContext, VisualTestContext};
+
+    let app = TestAppContext::single();
+    let (handle, _) = app.update(|cx| {
+        crate::Palette::Dark.install(cx);
+        crate::kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|_| FullscreenFixture)
+        })
+    })?;
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.update(|window, cx| {
+        assert!(macos_fullscreen_controls(window, "Close Window", "Exit Full Screen").is_none());
+        window.toggle_fullscreen();
+        window.draw(cx).clear(cx);
+    });
+    click_fullscreen_button(&mut window, "Exit Full Screen");
+    window.update(|window, cx| {
+        assert!(!window.is_fullscreen());
+        window.toggle_fullscreen();
+        window.draw(cx).clear(cx);
+    });
+    click_fullscreen_button(&mut window, "Close Window");
+    app.update(|cx| assert!(cx.windows().is_empty()));
+    app.quit();
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+fn click_fullscreen_button(window: &mut crate::kit::VisualTestContext, label: &str) {
+    let position = window.update(|window, _| {
+        crate::accessibility_snapshots(window)
+            .iter()
+            .find(|button| {
+                button.role() == Some(crate::Role::Button) && button.label() == Some(label)
+            })
+            .expect("visible fullscreen button")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(position, crate::Modifiers::default());
+}

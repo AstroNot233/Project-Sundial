@@ -670,6 +670,8 @@
   "settings.workspace.switch-pending": "下次启动时使用 {destination}。当前工作区仍位于 {current}。",
   "settings.workspace.cleanup-pending": "新工作区已启用。下次启动时会继续清理 {current}。",
   "settings.workspace.cancel-change": "取消工作区更改",
+  "window.close": "关闭窗口",
+  "window.exit-fullscreen": "退出全屏",
   "workspace-relocation.title": "正在准备工作区",
   "workspace-relocation.preparing": "正在检查工作区…",
   "workspace-relocation.scanning": "正在扫描文件…",
