@@ -19,6 +19,7 @@ pub struct ContentList {
     pub entries: Vec<ContentEntry>,
     pub refresh: Option<RefreshTicket>,
     pub revision: u64,
+    pub needs_refresh: bool,
 }
 
 impl DesktopContent {
@@ -98,7 +99,12 @@ pub(super) fn with_metadata(
     instance: &ContentInstance,
 ) -> ContentList {
     let target = instance.target().ok().flatten();
-    ContentEntry::read_metadata(&mut list.entries, &ContentIndex::new(data), target.as_ref());
+    list.needs_refresh = ContentEntry::read_metadata(
+        &mut list.entries,
+        &ContentIndex::new(data),
+        target.as_ref(),
+        crate::desktop::curseforge::DesktopCurseForge.is_configured(),
+    );
     list
 }
 

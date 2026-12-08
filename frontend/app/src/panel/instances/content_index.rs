@@ -6,19 +6,18 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content::{
-    ContentClient, ContentEntry, ContentInstance, ContentMaintenanceCompleted, ContentRefreshEvent,
-    ContentRefreshTerminal, DesktopContent, Platform, ProjectRef, RefreshError, RefreshMode,
-    RefreshOutcome, RefreshTicket,
+    ContentClient, ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal,
+    DesktopContent, Platform, ProjectRef, RefreshError, RefreshTicket,
 };
 use axlauncher_core::desktop::content_catalog::Provider;
-use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
+use axlauncher_core::desktop::events::{DesktopEvents, EventScope, ScopedSubscription};
 use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_ui::{
-    AnyWindowHandle, AppContext, AsyncApp, Context, Entity, EventEmitter, SelectEvent, SelectItem,
-    SelectState, SharedString, Task, UniformListScrollHandle, WeakEntity, Window,
+    AnyWindowHandle, AppContext, Context, Entity, EventEmitter, SelectEvent, SelectItem,
+    SelectState, SharedString, Task, UniformListScrollHandle, Window,
 };
 
-use crate::event_subscriptions::{PanelSubscriptions, subscribe_event};
+use crate::event_subscriptions::PanelSubscriptions;
 
 mod actions;
 mod binding;
@@ -32,6 +31,12 @@ mod view;
 use reload::Revision;
 
 type Picker = Entity<SelectState<Vec<Choice>>>;
+
+struct TerminalWatch {
+    ticket: RefreshTicket,
+    _registration: ScopedSubscription,
+    _task: Task<()>,
+}
 
 #[derive(Clone)]
 struct Choice {
@@ -93,13 +98,14 @@ pub(in crate::panel) struct ContentIndexDebug {
     client: ContentClient,
     debug_surface: bool,
     window: AnyWindowHandle,
+    data: Option<DataRoot>,
     service: Option<DesktopContent>,
     choices: Vec<Choice>,
     picker: Picker,
     instance: Option<ContentInstance>,
     scope: Option<EventScope>,
     subscriptions: PanelSubscriptions,
-    terminal_watch: Option<Task<()>>,
+    terminal_watch: Option<TerminalWatch>,
     list_task: Option<Task<()>>,
     active: Option<RefreshTicket>,
     progress: Option<ContentRefreshEvent>,
@@ -112,9 +118,16 @@ pub(in crate::panel) struct ContentIndexDebug {
     table_scroll: UniformListScrollHandle,
     error: Option<PanelError>,
     revision: Revision,
+    auto_refresh_pending: bool,
 }
 
 impl ContentIndexDebug {
+    fn close(&mut self) {
+        self.auto_refresh_pending = false;
+        self.list_task = None;
+        self.revision.reset();
+    }
+
     pub(in crate::panel) fn new(
         events: DesktopEvents,
         client: ContentClient,
@@ -128,6 +141,7 @@ impl ContentIndexDebug {
             client,
             debug_surface: true,
             window: window.window_handle(),
+            data: None,
             service: None,
             choices: Vec::new(),
             picker,
@@ -147,6 +161,7 @@ impl ContentIndexDebug {
             table_scroll: UniformListScrollHandle::default(),
             error: None,
             revision: Revision::default(),
+            auto_refresh_pending: false,
         }
     }
 
@@ -155,10 +170,12 @@ impl ContentIndexDebug {
         data: Option<DataRoot>,
         choices: Vec<Choice>,
         debug: bool,
+        opening: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         self.debug_surface = debug;
+        self.auto_refresh_pending |= opening;
         self.set_inventory(data, choices, window, cx);
     }
 
@@ -175,12 +192,18 @@ impl ContentIndexDebug {
             .find(|choice| Some(choice.directory.as_path()) == previous)
             .or_else(|| choices.first())
             .cloned();
-        self.service = data.map(|data| self.client.bind(data));
+        let same_data = match (&self.data, &data) {
+            (Some(previous), Some(current)) => previous.same_content_scope(current),
+            (None, None) => true,
+            _ => false,
+        };
+        self.service = data.clone().map(|data| self.client.bind(data));
+        self.data = data;
         self.picker.update(cx, |picker, cx| {
             sync_picker(picker, choices.clone(), selected.as_ref(), window, cx)
         });
         self.choices = choices;
-        self.bind(selected, cx);
+        self.bind(selected, same_data, cx);
     }
 
     fn selected(
@@ -198,13 +221,20 @@ impl ContentIndexDebug {
             .iter()
             .find(|choice| &choice.directory == directory)
             .cloned();
-        self.bind(instance, cx);
+        self.auto_refresh_pending = true;
+        self.bind(instance, true, cx);
     }
 
-    fn bind(&mut self, choice: Option<Choice>, cx: &mut Context<'_, Self>) {
+    fn bind(&mut self, choice: Option<Choice>, same_data: bool, cx: &mut Context<'_, Self>) {
         self.files_busy = choice.as_ref().is_some_and(|choice| choice.files_busy);
         self.modpack = choice.as_ref().is_some_and(|choice| choice.modpack);
         let instance = choice.map(|choice| choice.instance);
+        if same_data && self.instance == instance {
+            self.follow_running(cx);
+            self.reload(0, cx);
+            cx.notify();
+            return;
+        }
         self.subscriptions.reset();
         self.terminal_watch = None;
         self.list_task = None;
@@ -252,104 +282,6 @@ impl ContentIndexDebug {
         cx.notify();
     }
 
-    fn follow_running(&mut self, cx: &mut Context<'_, Self>) {
-        let Some((service, instance)) = self.selection() else {
-            return;
-        };
-        if let Some(ticket) = service.running(instance) {
-            self.watch(ticket, cx);
-        }
-    }
-
-    fn selection(&self) -> Option<(&DesktopContent, &ContentInstance)> {
-        self.service.as_ref().zip(self.instance.as_ref())
-    }
-
-    fn refresh(&mut self, mode: RefreshMode, cx: &mut Context<'_, Self>) {
-        let Some((service, instance)) = self.selection() else {
-            return;
-        };
-        let ticket = service.refresh(instance, mode);
-        self.error = None;
-        self.terminal = None;
-        match ticket {
-            Ok(ticket) => self.watch(ticket, cx),
-            Err(error) => self.error = Some(PanelError::Admission(error)),
-        }
-        cx.notify();
-    }
-
-    fn watch(&mut self, ticket: RefreshTicket, cx: &mut Context<'_, Self>) {
-        if self.active == Some(ticket) {
-            return;
-        }
-        let (registration, mut settled) = subscribe_event::<ContentRefreshTerminal>(
-            &self.events,
-            ticket.terminal,
-            "content-index-terminal",
-        );
-        self.active = Some(ticket);
-        self.terminal_watch = Some(cx.spawn(async move |panel, cx| {
-            let _registration = registration;
-            apply_terminal(panel, cx, ticket, settled.recv().await);
-        }));
-        if self
-            .selection()
-            .and_then(|(service, instance)| service.running(instance))
-            != Some(ticket)
-        {
-            self.active = None;
-            self.reload(0, cx);
-        }
-    }
-
-    fn sample(&mut self, event: &EventView<ContentRefreshEvent>, cx: &mut Context<'_, Self>) {
-        let sample = *event.payload();
-        if self.scope != Some(event.scope()) || sample.revision <= self.revision.requested() {
-            return;
-        }
-        if self.active.is_none() {
-            self.follow_running(cx);
-        }
-        if self.active.map(|ticket| ticket.terminal) != Some(sample.terminal) {
-            return;
-        }
-        self.progress = Some(sample);
-        self.reload(sample.revision, cx);
-        cx.notify();
-    }
-
-    fn maintenance_completed(
-        &mut self,
-        event: &EventView<ContentMaintenanceCompleted>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.scope == Some(event.scope()) {
-            self.reload(event.payload().revision(), cx);
-        }
-    }
-
-    fn settled(
-        &mut self,
-        ticket: RefreshTicket,
-        terminal: ContentRefreshTerminal,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.scope != Some(terminal.subject)
-            || self.active.is_some_and(|active| active != ticket)
-        {
-            return;
-        }
-        self.active = None;
-        self.progress = None;
-        self.terminal = Some(terminal);
-        match terminal.outcome {
-            RefreshOutcome::Completed(_) => self.reload_terminal(terminal.revision, cx),
-            _ => self.reload(0, cx),
-        }
-        cx.notify();
-    }
-
     fn disabled(&self) -> bool {
         self.selection().is_none()
     }
@@ -365,17 +297,6 @@ fn sync_picker(
     picker.set_items(choices, window, cx);
     if let Some(choice) = selected {
         picker.set_selected_value(&choice.directory, window, cx);
-    }
-}
-
-fn apply_terminal(
-    panel: WeakEntity<ContentIndexDebug>,
-    cx: &mut AsyncApp,
-    ticket: RefreshTicket,
-    event: Option<EventView<ContentRefreshTerminal>>,
-) {
-    if let Some(event) = event {
-        let _ = panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx));
     }
 }
 

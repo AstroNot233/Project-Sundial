@@ -185,7 +185,9 @@ fn expired_lookup_misses_remain_visible_until_replaced() {
     });
     index.store(&[], &[], &misses, &[]).unwrap();
     let hashes = std::slice::from_ref(&hash);
-    assert!(index.describe(hashes, None).unwrap()[0].unmatched);
+    let fresh = &index.describe(hashes, None).unwrap()[0];
+    assert!(fresh.unmatched);
+    assert!(!fresh.needs_refresh(true, false));
     assert!(
         index
             .lookup_needs(hashes, PLATFORM, Freshen::Expired)
@@ -213,7 +215,9 @@ fn expired_lookup_misses_remain_visible_until_replaced() {
         );
         assert_eq!(index.lookup_misses(hashes, platform).unwrap(), hashes);
     }
-    assert!(index.describe(hashes, None).unwrap()[0].unmatched);
+    let stale = &index.describe(hashes, None).unwrap()[0];
+    assert!(stale.unmatched);
+    assert!(stale.needs_refresh(true, false));
 
     let version = version("recognized", 10, hash.clone());
     let matched = Lookup {
@@ -284,9 +288,14 @@ fn daily_collection_prunes_unreachable_rows() {
             .unwrap();
         assert_eq!(count, 0, "{table}");
     }
+    let empty = Description {
+        modrinth_lookup_needed: true,
+        curseforge_lookup_needed: true,
+        ..Description::default()
+    };
     assert_eq!(
         index.describe(&[old, new], None).unwrap(),
-        [Description::default(), Description::default()]
+        [empty.clone(), empty]
     );
 }
 

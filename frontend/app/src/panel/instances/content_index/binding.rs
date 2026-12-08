@@ -17,7 +17,7 @@ impl RootView {
         let panel = self.content_index.clone();
         let (data, choices, debug) = self.content_surface();
         if let Err(error) = cx.update_window(window, |_, window, cx| {
-            update_inventory(&panel, data, choices, debug, window, cx);
+            update_inventory(&panel, data, choices, debug, false, window, cx);
         }) {
             tracing::debug!(%error, "Could not refresh the content inventory window");
         }
@@ -28,8 +28,32 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        self.show_content_index(false, window, cx);
+    }
+
+    pub(in crate::panel) fn open_content_index(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.show_content_index(true, window, cx);
+    }
+
+    pub(in crate::panel) fn close_content_index(&self, cx: &mut Context<'_, Self>) {
+        self.content_index.update(cx, |panel, _| panel.close());
+    }
+
+    fn show_content_index(&self, opening: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
         let (data, choices, debug) = self.content_surface();
-        update_inventory(&self.content_index, data, choices, debug, window, cx);
+        update_inventory(
+            &self.content_index,
+            data,
+            choices,
+            debug,
+            opening,
+            window,
+            cx,
+        );
     }
 
     pub(in crate::panel) fn content_surface_is_open(&self) -> bool {
@@ -73,10 +97,11 @@ fn update_inventory(
     data: Option<DataRoot>,
     choices: Vec<Choice>,
     debug: bool,
+    opening: bool,
     window: &mut Window,
     cx: &mut axlauncher_ui::App,
 ) {
     panel.update(cx, |panel, cx| {
-        panel.set_surface(data, choices, debug, window, cx)
+        panel.set_surface(data, choices, debug, opening, window, cx)
     });
 }

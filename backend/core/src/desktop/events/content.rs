@@ -235,7 +235,7 @@ impl DesktopContent {
             .force_project(&self.bus, &self.data, instance, project)
     }
 
-    /// The running snapshot or persisted inventory, read without remote requests.
+    /// The published inventory and current cache freshness, read without remote requests.
     pub async fn list(&self, instance: &ContentInstance) -> Result<ContentList, ContentError> {
         if !instance.belongs_to(&self.data) {
             return Err(ContentError::InstanceChanged);

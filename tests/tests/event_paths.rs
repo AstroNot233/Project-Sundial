@@ -37,6 +37,8 @@ const CONTENT_FINALIZE: &str =
     include_str!("../../backend/core/src/desktop/events/content/operations/finalize.rs");
 const DESKTOP_LIFECYCLE: &str = include_str!("../../backend/core/src/desktop/events/lifecycle.rs");
 const CONTENT_DEBUG: &str = include_str!("../../frontend/app/src/panel/instances/content_index.rs");
+const CONTENT_RELOAD: &str =
+    include_str!("../../frontend/app/src/panel/instances/content_index/reload.rs");
 const CONTENT_ACTIONS: &str =
     include_str!("../../frontend/app/src/panel/instances/content_index/actions.rs");
 const HOST_ENTRY: &str = include_str!("../../host/entry/src/lib.rs");
@@ -51,7 +53,7 @@ fn content_refreshes_keep_progress_and_reserved_terminals_out_of_the_root_lane()
     assert!(CONTENT_OBSERVE.contains("publish_reserved("));
     assert!(DESKTOP_LIFECYCLE.contains("close_content();"));
     assert!(CONTENT_DEBUG.contains("subscribe_latest("));
-    assert!(CONTENT_DEBUG.contains("subscribe_event::<ContentRefreshTerminal>"));
+    assert!(CONTENT_RELOAD.contains("subscribe_event::<ContentRefreshTerminal>"));
     assert!(!CONTENT_ACTIONS.contains("ContentOperationTerminal"));
     assert!(CONTENT_ACTIONS.contains("operation.result().await"));
 }
