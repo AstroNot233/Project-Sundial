@@ -4,56 +4,31 @@
 use std::rc::Rc;
 
 use axlauncher_core::desktop::{
-    content::{ContentInstallReport, OperationError, Platform, ProjectRef, ResourceKind},
+    content::{
+        ContentInstallReport, ContentPlan, OperationError, Platform, ProjectRef, ResourceKind,
+    },
     content_catalog::{ProjectKind, ProjectSummary, Provider},
 };
-use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, App, Button, Context, Disableable, ElementId, IntoElement, Label, Sizable,
-    WeakEntity, Window, h_flex,
+    AnyElement, App, AsyncApp, Context, ElementId, IntoElement, WeakEntity, Window, add_button,
 };
 
 use crate::{
     content_cart::{
-        Analysis, CartKey, destination,
+        Analysis, AnalysisReply, CartEntry, CartKey, destination,
         review::{self, ReviewRequest},
     },
-    i18n::{interpolate, tr},
+    i18n::tr,
     ui_scheduler::ui_scheduler,
 };
 
+use super::super::view::primary_name;
 use super::{Discover, DiscoverContext, InstanceSearch};
 
 impl Discover {
-    pub(in crate::discover) fn cart_summary(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
-        let source = self.instance_search()?;
-        let count = source
-            .cart_key()
-            .map_or(0, |key| self.cart.projects(&key).count());
-        let name = interpolate(
-            tr(cx, "content-cart.discover-instance"),
-            &[("name", &source.name)],
-        );
-        let button = interpolate(
-            tr(cx, "content-cart.review-count"),
-            &[("count", &count.to_string())],
-        );
-        Some(
-            h_flex()
-                .justify_between()
-                .gap_3()
-                .child(Label::new(name))
-                .child(
-                    Button::new("content-cart-review-pending")
-                        .label(button)
-                        .small()
-                        .disabled(count == 0)
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.review_pending(window, cx)),
-                        ),
-                )
-                .into_any_element(),
-        )
+    /// The key of the install list the page currently adds to.
+    pub(in crate::discover) fn cart_key(&self) -> Option<CartKey> {
+        self.instance_search().and_then(InstanceSearch::cart_key)
     }
 
     pub(in crate::discover) fn cart_button(
@@ -69,33 +44,34 @@ impl Discover {
         if !project.kinds.contains(&ProjectKind::for_resource(key.1)?) {
             return None;
         }
-        let project = self.project_reference(&project.id)?;
-        if key.1 != ResourceKind::DataPack && source.installed.contains(&project) {
+        let reference = self.project_reference(&project.id)?;
+        let id = ElementId::Name(format!("content-cart-toggle-{}", reference.as_str()).into());
+        if key.1 != ResourceKind::DataPack && source.installed.contains(&reference) {
             return Some(
-                Label::new(tr(cx, "content-cart.satisfied-group"))
-                    .text_sm()
+                add_button(id, false, true, cx)
+                    .label(tr(cx, "content-cart.satisfied-group"))
                     .into_any_element(),
             );
         }
-        let pending = self.cart.contains(&key, &project);
+        let pending = self.cart.contains(&key, &reference);
         let label = if pending {
             "content-cart.in-list"
         } else {
             "content-cart.add-to-list"
         };
+        let entry = CartEntry::new(
+            primary_name(project, cx).to_owned(),
+            project.icon_url.clone(),
+        );
         Some(
-            Button::new(ElementId::Name(
-                format!(
-                    "content-cart-toggle-{project_id}",
-                    project_id = project.as_str()
-                )
-                .into(),
-            ))
-            .label(tr(cx, label))
-            .small()
-            .outline()
-            .on_click(cx.listener(move |view, _, _, cx| view.toggle_pending(project.clone(), cx)))
-            .into_any_element(),
+            add_button(id, false, pending, cx)
+                .label(tr(cx, label))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    // The row behind the action opens the project on click.
+                    cx.stop_propagation();
+                    view.toggle_pending(reference.clone(), entry.clone(), cx)
+                }))
+                .into_any_element(),
         )
     }
 
@@ -107,20 +83,39 @@ impl Discover {
         ProjectRef::parse(&format!("{platform}:{id}"))
     }
 
-    fn toggle_pending(&mut self, project: ProjectRef, cx: &mut Context<'_, Self>) {
-        let Some(key) = self.instance_search().and_then(InstanceSearch::cart_key) else {
+    fn toggle_pending(
+        &mut self,
+        project: ProjectRef,
+        entry: CartEntry,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(key) = self.cart_key() else {
             return;
         };
-        self.cart.toggle(key.clone(), project);
+        self.cart.toggle(key.clone(), project, entry);
         self.prefetch_plan(&key, cx);
         cx.notify();
     }
 
-    fn prefetch_plan(&mut self, key: &CartKey, cx: &App) {
+    /// Applies a change to the current list, then plans the new selection.
+    pub(in crate::discover) fn change_cart(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+        change: impl FnOnce(&mut crate::content_cart::ContentCart, &CartKey),
+    ) {
+        let Some(key) = self.cart_key() else {
+            return;
+        };
+        change(&mut self.cart, &key);
+        self.prefetch_plan(&key, cx);
+        cx.notify();
+    }
+
+    fn prefetch_plan(&mut self, key: &CartKey, cx: &mut Context<'_, Self>) {
         let Some(source) = self.instance_search().filter(|source| source.key == key.0) else {
             return;
         };
-        let roots = self.cart.projects(key).cloned().collect::<Vec<_>>();
+        let roots = self.cart.selected(key).cloned().collect::<Vec<_>>();
         if roots.is_empty() {
             return;
         }
@@ -133,15 +128,30 @@ impl Discover {
             }),
             None => Analysis::worlds(async move { service.data_pack_worlds(&instance).await }),
         };
+        self.watch_plan(key, &analysis, cx);
         self.cart.prefetch(key, analysis, cx);
     }
 
-    fn review_pending(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    /// Shows the resolved plan in the install list once its analysis finishes.
+    fn watch_plan(&self, key: &CartKey, analysis: &Analysis, cx: &mut Context<'_, Self>) {
+        let Analysis::Plan(reply) = analysis.clone() else {
+            return;
+        };
+        let (key, revision) = (key.clone(), self.cart.revision(key));
+        cx.spawn(async move |view, cx| resolve_plan(view, cx, reply, key, revision).await)
+            .detach();
+    }
+
+    pub(in crate::discover) fn review_pending(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(source) = self.instance_search() else {
             return;
         };
         let Some(key) = source.cart_key() else { return };
-        let roots = self.cart.projects(&key).cloned().collect::<Vec<_>>();
+        let roots = self.cart.selected(&key).cloned().collect::<Vec<_>>();
         if roots.is_empty() {
             return;
         }
@@ -172,7 +182,10 @@ impl Discover {
     ) {
         if let Err(error) = entity.update(cx, |view, cx| match result {
             Ok(report) => view.settle_pending(key, projects, report, cx),
-            Err(_) => view.cart.invalidate_analysis(key),
+            Err(_) => {
+                view.cart.invalidate_analysis(key);
+                view.prefetch_plan(key, cx);
+            }
         }) {
             tracing::debug!(%error, "Discover closed before the install completed");
         }
@@ -198,5 +211,22 @@ impl Discover {
             source.installed.extend(installed.cloned());
         }
         cx.notify();
+    }
+}
+
+async fn resolve_plan(
+    view: WeakEntity<Discover>,
+    cx: &mut AsyncApp,
+    reply: AnalysisReply<ContentPlan>,
+    key: CartKey,
+    revision: u64,
+) {
+    let Ok(plan) = reply.await else { return };
+    let resolved = view.update(cx, |view, cx| {
+        view.cart.resolve(&key, revision, plan);
+        cx.notify();
+    });
+    if let Err(error) = resolved {
+        tracing::debug!(%error, "Discover closed before the install plan resolved");
     }
 }

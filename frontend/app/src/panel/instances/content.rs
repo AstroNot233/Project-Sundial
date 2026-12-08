@@ -7,19 +7,29 @@ use axlauncher_ui::{
     Button, Context, Disableable, Input, IntoElement, Label, Sizable, Window, h_flex,
 };
 
-use crate::i18n::tr;
+use crate::{discover::InstanceChoice, i18n::tr};
 
 use super::super::RootView;
 
+/// Opens the content view for one instance; the shell decides where it appears.
+pub(in crate::panel) type OpenInstanceContent =
+    fn(&mut RootView, InstanceId, &mut Window, &mut Context<'_, RootView>);
+
 impl RootView {
-    pub(in crate::panel) fn prune_content_cart(&self, cx: &mut Context<'_, Self>) {
-        let entries = self
+    /// Hands Discover the instances its install list can target.
+    pub(in crate::panel) fn sync_content_destinations(&self, cx: &mut Context<'_, Self>) {
+        let choices = self
             .instances
             .entries()
-            .filter_map(Instance::content_instance)
+            .filter_map(content_choice)
             .collect::<Vec<_>>();
-        self.discover
-            .update(cx, |view, cx| view.prune_cart(&entries, cx));
+        let service = self
+            .paths
+            .clone()
+            .map(|paths| self.content_client.bind(paths));
+        self.discover.update(cx, |view, cx| {
+            view.set_instance_choices(choices, service, cx)
+        });
     }
 
     pub(in crate::panel) fn content_instance_entry(&self, id: InstanceId) -> Option<&Instance> {
@@ -31,7 +41,7 @@ impl RootView {
     pub(super) fn instance_content_button(
         &self,
         instance: &Instance,
-        open: fn(&mut Self, InstanceId, &mut Window, &mut Context<'_, Self>),
+        open: OpenInstanceContent,
         cx: &Context<'_, Self>,
     ) -> Option<Button> {
         instance.content_instance()?;
@@ -59,4 +69,18 @@ impl RootView {
                     .w_48(),
             )
     }
+}
+
+/// An instance can take catalog content once it has a content folder and a game version.
+fn content_choice(entry: &Instance) -> Option<InstanceChoice> {
+    let instance = entry.content_instance()?;
+    let version = entry.game()?.base()?.to_string();
+    let kind = super::loader_kind(entry);
+    Some(InstanceChoice {
+        instance,
+        name: entry.name().to_owned(),
+        loader_kind: kind.to_owned(),
+        loader: super::loader_label(kind),
+        version,
+    })
 }

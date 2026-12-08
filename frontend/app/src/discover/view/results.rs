@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A catalog search result: the project art, its name and source, summary,
+//! category tags and catalog statistics, with the install list action.
+
+use axlauncher_content_render::ContentImages;
+use axlauncher_core::desktop::content_catalog::{ProjectSummary, Provider};
+use axlauncher_ui::prelude::*;
+use axlauncher_ui::{
+    Context, DesignIcon, ElementId, IntoElement, ListRowKind, TagKind, Window, h_flex,
+    list_description, list_meta, list_meta_line, list_primary, list_row, list_stat, list_stat_line,
+    list_title, tag,
+};
+
+use super::super::Discover;
+use super::super::project_icon::project_icon;
+use super::facts::{category_labels, compact_count, updated_ago};
+use super::primary_name;
+use crate::i18n::tr;
+
+impl Discover {
+    pub(super) fn render_search_result(
+        &self,
+        index: usize,
+        project: &ProjectSummary,
+        images: &ContentImages,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let kind = ListRowKind::Resource;
+        let title = list_title(kind, primary_name(project, cx).to_owned(), false, cx).child(tag(
+            ("catalog-project-source", index),
+            TagKind::Source,
+            provider_name(self.provider),
+            cx,
+        ));
+        let action = self.cart_button(project, cx).unwrap_or_else(|| {
+            self.project_button("catalog-search-project", &project.id, &project.id, cx)
+                .into_any_element()
+        });
+        let heading = h_flex()
+            .w_full()
+            .min_w_0()
+            .justify_between()
+            .gap_3()
+            .child(title)
+            .child(action);
+        let key = project.id.clone();
+        list_row(
+            ElementId::from((ElementId::from("catalog-project-row"), project.id.clone())),
+            kind,
+            index,
+            false,
+            cx,
+        )
+        .cursor_pointer()
+        .on_click(cx.listener(move |view, _, window, cx| view.project(key.clone(), window, cx)))
+        .child(project_icon(
+            project.icon_url.as_deref(),
+            images,
+            window,
+            cx,
+        ))
+        .child(
+            list_primary(kind, heading)
+                .when(!project.summary.is_empty(), |primary| {
+                    primary.child(list_description(project.summary.clone(), cx))
+                })
+                .child(facts_line(index, project, cx)),
+        )
+    }
+}
+
+/// The category tags on the left and the download and update statistics on the right.
+fn facts_line(
+    index: usize,
+    project: &ProjectSummary,
+    cx: &Context<'_, Discover>,
+) -> impl IntoElement + use<> {
+    let tags = category_labels(&project.categories, cx)
+        .into_iter()
+        .enumerate()
+        .map(|(position, label)| {
+            let tone = if position == 0 {
+                TagKind::Primary
+            } else {
+                TagKind::Neutral
+            };
+            tag(
+                ("catalog-project-category", index * 8 + position),
+                tone,
+                label,
+                cx,
+            )
+        });
+    let downloads = project.downloads.map(|count| {
+        list_stat(
+            DesignIcon::Download,
+            compact_count(count),
+            tr(cx, "discover.downloads"),
+            cx,
+        )
+    });
+    let updated = project
+        .updated
+        .as_deref()
+        .and_then(|updated| updated_ago(updated, cx))
+        .map(|age| list_meta(Some(DesignIcon::Clock.into()), age, cx));
+    h_flex()
+        .w_full()
+        .justify_between()
+        .gap_3()
+        .child(list_meta_line().children(tags))
+        .child(list_stat_line().children(downloads).children(updated))
+}
+
+fn provider_name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Modrinth => "Modrinth",
+        Provider::CurseForge => "CurseForge",
+    }
+}

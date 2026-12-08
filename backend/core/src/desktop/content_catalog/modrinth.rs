@@ -153,6 +153,9 @@ fn project_hit(hit: ProjectHit) -> ProjectSummary {
         icon_url: hit.icon_url,
         name_zh: None,
         name_en: None,
+        downloads: Some(hit.downloads),
+        updated: hit.date_modified,
+        categories: hit.display_categories,
         kinds,
     }
 }
@@ -250,6 +253,9 @@ fn project_summary(project: Project) -> ProjectSummary {
         icon_url: project.icon_url,
         name_zh: None,
         name_en: None,
+        downloads: Some(project.downloads),
+        updated: project.updated,
+        categories: project.categories,
         kinds: ProjectKind::from_modrinth(&project.project_type)
             .into_iter()
             .collect(),

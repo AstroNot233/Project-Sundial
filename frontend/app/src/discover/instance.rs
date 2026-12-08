@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::{BTreeSet, HashSet};
+use std::{collections::BTreeSet, rc::Rc};
 
 use axlauncher_core::desktop::{
     content::{ContentError, ContentInstance, DesktopContent, ProjectRef, ResourceKind},
@@ -9,21 +9,23 @@ use axlauncher_core::desktop::{
     instance_model::InstanceKey,
 };
 use axlauncher_scheduler::UiKey;
-use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Button, Context, IntoElement, Label, RadioGroup, Sizable, Window, h_flex,
+    Anchor, AnyElement, App, Context, DesignIcon, QuietMenu, QuietMenuItem, Window, filter_button,
+    quiet_dropdown,
 };
 
-use crate::{
-    content_cart::CartKey,
-    i18n::{interpolate, tr},
-    ui_scheduler::submit_latest_window_reply,
-};
+use crate::{content_cart::CartKey, i18n::tr, ui_scheduler::submit_latest_window_reply};
 
+use super::kind_picker::kind_label;
 use super::{Discover, Mode};
+
+pub(super) type IndexSelection = dyn Fn(&usize, &mut Window, &mut App);
 
 #[path = "instance/cart.rs"]
 mod cart;
+#[path = "instance/choices.rs"]
+mod choices;
+pub(crate) use choices::InstanceChoice;
 
 const INVENTORY: UiKey = "discover.instance-inventory";
 const TARGETS: UiKey = "discover.instance-targets";
@@ -94,17 +96,6 @@ impl Discover {
         }
     }
 
-    pub(crate) fn prune_cart(&mut self, entries: &[ContentInstance], cx: &mut Context<'_, Self>) {
-        let live: HashSet<_> = entries.iter().filter_map(ContentInstance::key).collect();
-        self.cart.prune(&live);
-        if self
-            .instance_search()
-            .is_some_and(|source| !entries.contains(&source.instance))
-        {
-            self.open_catalog(cx);
-        }
-    }
-
     pub(super) fn instance_search(&self) -> Option<&InstanceSearch> {
         match &self.context {
             DiscoverContext::Instance(source) => Some(source),
@@ -122,7 +113,11 @@ impl Discover {
             .selected()
     }
 
-    fn toggle_instance_filters(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
+    pub(in crate::discover) fn toggle_instance_filters(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let DiscoverContext::Instance(source) = &mut self.context else {
             return;
         };
@@ -131,49 +126,24 @@ impl Discover {
         self.submit(window, cx);
     }
 
-    pub(super) fn render_instance_filters(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
+    /// The filter summary and whether it applies, while bound to an instance.
+    pub(super) fn instance_filter_summary(&self, cx: &App) -> Option<(String, bool)> {
         let source = self.instance_search()?;
-        let (kind, target) = source.selected()?;
-        let kind = ProjectKind::for_resource(*kind)?;
-        let (summary, action) = if source.filter_by_instance {
-            let separator = tr(cx, "discover.list-separator");
-            let loaders = target
-                .loaders()
-                .iter()
-                .map(|loader| loader_label(loader))
-                .collect::<Vec<_>>()
-                .join(separator);
-            let summary = format!(
-                "{} · Minecraft {} · {loaders}",
-                super::kind_picker::kind_label(kind, cx),
-                target.minecraft()
-            );
-            let text = interpolate(
-                tr(cx, "discover.active-instance-filters"),
-                &[("filters", &summary)],
-            );
-            (text, "discover.clear-instance-filters")
-        } else {
-            (
-                tr(cx, "discover.no-instance-filters").to_owned(),
-                "discover.restore-instance-filters",
-            )
-        };
-        Some(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(Label::new(summary).text_sm())
-                .child(
-                    Button::new("discover-instance-target-filters")
-                        .small()
-                        .label(tr(cx, action))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.toggle_instance_filters(window, cx)
-                        })),
-                )
-                .into_any_element(),
-        )
+        let (_, target) = source.selected()?;
+        if !source.filter_by_instance {
+            return Some((tr(cx, "discover.no-instance-filters").to_owned(), false));
+        }
+        let separator = tr(cx, "discover.list-separator");
+        let loaders = target
+            .loaders()
+            .iter()
+            .map(|loader| loader_label(loader))
+            .collect::<Vec<_>>()
+            .join(separator);
+        Some((
+            format!("Minecraft {} · {loaders}", target.minecraft()),
+            true,
+        ))
     }
 
     fn load_instance_targets(&self, window: &Window, cx: &mut Context<'_, Self>) {
@@ -213,20 +183,29 @@ impl Discover {
         }
     }
 
-    pub(super) fn render_destinations(&self, cx: &Context<'_, Self>) -> Option<RadioGroup> {
+    /// The content type picker while bound to an instance: one entry per target.
+    pub(super) fn render_destinations(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
         let source = self.instance_search()?;
-        source.selected()?;
-        Some(
-            RadioGroup::horizontal("instance-content-kind")
-                .children(source.targets.iter().filter_map(|(kind, _)| {
-                    Some(super::kind_picker::kind_label(
-                        ProjectKind::for_resource(*kind)?,
-                        cx,
-                    ))
-                }))
-                .selected_index(source.filter_by_instance.then_some(source.selected))
-                .on_change(cx.listener(Self::choose_destination)),
-        )
+        let (kind, _) = source.selected()?;
+        let kinds: Vec<_> = source
+            .targets
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (kind, _))| {
+                Some((index, kind_label(ProjectKind::for_resource(*kind)?, cx)))
+            })
+            .collect();
+        let current = ProjectKind::for_resource(*kind).map_or("", |kind| kind_label(kind, cx));
+        let selected = source.selected;
+        let select: Rc<IndexSelection> = Rc::new(cx.listener(Self::choose_destination));
+        Some(quiet_dropdown(
+            filter_button("instance-content-kind", DesignIcon::Package, cx)
+                .label(current)
+                .accessibility_label(tr(cx, "discover.kind.label")),
+            Anchor::TopLeft,
+            false,
+            move |menu, _, _| choice_menu(menu, &kinds, selected, &select),
+        ))
     }
 
     fn choose_destination(
@@ -298,4 +277,19 @@ fn loader_label(loader: &str) -> &str {
         "optifine" => "OptiFine",
         _ => loader,
     }
+}
+
+/// Fills a menu with indexed choices, checking the selected one.
+pub(super) fn choice_menu<L: Clone + Into<axlauncher_ui::SharedString>>(
+    mut menu: QuietMenu,
+    choices: &[(usize, L)],
+    selected: usize,
+    select: &Rc<IndexSelection>,
+) -> QuietMenu {
+    for (index, label) in choices.iter().cloned() {
+        let select = select.clone();
+        let item = QuietMenuItem::new(label).checked(index == selected);
+        menu = menu.item(item.on_click(move |window, cx| select(&index, window, cx)));
+    }
+    menu
 }

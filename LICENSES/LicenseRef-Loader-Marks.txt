@@ -1,0 +1,4 @@
+The Fabric, Forge and NeoForge marks belong to their projects. Axolotl
+Launcher ships the Fabric and NeoForge marks unmodified and the Forge anvil
+cut from its wordmark, recolored for light surfaces, only to identify the
+mod loader of an instance. The project owners' terms for these marks apply.

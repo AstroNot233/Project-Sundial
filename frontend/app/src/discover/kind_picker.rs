@@ -6,8 +6,7 @@
 use axlauncher_core::desktop::content_catalog::{ProjectKind, Provider};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    App, Context, Entity, IndexPath, IntoElement, Label, Select, SelectEvent, SelectItem,
-    SelectState, SharedString, Sizable, Window, v_flex,
+    App, Context, Entity, IndexPath, SelectEvent, SelectItem, SelectState, SharedString, Window,
 };
 
 use super::{Discover, Mode, tr};
@@ -78,17 +77,6 @@ impl Discover {
             self.submit(window, cx);
         }
     }
-
-    pub(super) fn render_kind_picker(&self, cx: &App) -> impl IntoElement + use<> {
-        let label = tr(cx, "discover.kind.label");
-        v_flex().gap_1().child(Label::new(label).text_sm()).child(
-            Select::new(&self.kind_picker)
-                .id("catalog-kind")
-                .accessibility_label(label)
-                .small()
-                .w_48(),
-        )
-    }
 }
 
 fn kind_options(provider: Provider, cx: &App) -> Vec<KindOption> {
@@ -98,16 +86,6 @@ fn kind_options(provider: Provider, cx: &App) -> Vec<KindOption> {
                 .map(|kind| KindOption(Some(kind), kind_label(kind, cx))),
         )
         .collect()
-}
-
-pub(super) fn kind_names(kinds: &[ProjectKind], cx: &App) -> Option<String> {
-    (!kinds.is_empty()).then(|| {
-        kinds
-            .iter()
-            .map(|kind| kind_label(*kind, cx))
-            .collect::<Vec<_>>()
-            .join(tr(cx, "discover.list-separator"))
-    })
 }
 
 pub(super) fn kind_label(kind: ProjectKind, cx: &App) -> &'static str {

@@ -175,6 +175,14 @@ fn project_summary(project: Mod) -> ProjectSummary {
         summary: project.summary,
         name_zh: None,
         name_en: None,
+        downloads: project.download_count,
+        updated: project.date_modified,
+        categories: project
+            .categories
+            .into_iter()
+            .filter(|category| category.is_class != Some(true))
+            .map(|category| category.name)
+            .collect(),
         icon_url: project.logo.and_then(|logo| {
             logo.thumbnail_url
                 .filter(|url| !url.trim().is_empty())

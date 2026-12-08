@@ -19,17 +19,14 @@ use axlauncher_core::desktop::{
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, GroupBox, IntoElement,
-    Label, Sizable, WeakEntity, Window, h_flex, v_flex,
+    Label, Sizable, WeakEntity, Window, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
 
 use super::{
     RootView,
-    java::{
-        InstancePicker,
-        memory::{MemoryEditorTarget, open_editor},
-    },
+    java::memory::{MemoryEditorTarget, open_editor},
     memory_edits::MemoryScope,
 };
 
@@ -38,14 +35,18 @@ mod discovery;
 pub(super) use discovery::InstancesState;
 mod changes;
 mod content;
+use content::OpenInstanceContent;
 mod content_index;
 pub(super) use content_index::{
-    ContentFeedback, ContentIndexDebug, OpenContentProject, discover_project,
+    BrowseContent, ContentFeedback, ContentIndexDebug, OpenContentProject, discover_project,
 };
 mod folders;
 mod instance_row;
+pub(super) use instance_row::{loader_kind, loader_label};
 #[cfg(feature = "dev-tools")]
 pub(super) mod launch;
+mod library;
+pub(super) use library::LibraryView;
 mod rename;
 mod upgrade;
 
@@ -326,7 +327,7 @@ impl RootView {
 
     pub(super) fn render_instances(
         &self,
-        open: fn(&mut Self, InstanceId, &mut Window, &mut Context<'_, Self>),
+        open: OpenInstanceContent,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
@@ -364,52 +365,12 @@ impl RootView {
                         has_entries && self.accounts.read(cx).selected().is_none(),
                         |column| column.child(self.offline_player(cx)),
                     )
-                    .children(
-                        self.instances
-                            .entries()
-                            .map(|entry| self.render_instance(entry, open, cx)),
-                    ),
+                    .when(has_entries, |column| {
+                        column.child(self.render_view_switch(cx))
+                    })
+                    .child(self.render_library(open, cx)),
             )
             .into_any_element()
-    }
-
-    fn render_instance(
-        &self,
-        entry: &Instance,
-        open: fn(&mut Self, InstanceId, &mut Window, &mut Context<'_, Self>),
-        cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement + use<> {
-        let directory = entry.location().directory();
-        let selected = self.instances.is_selected(directory);
-        let installations = self.installations.get(entry.location().game_root());
-        let row = instance_row::row(
-            entry,
-            selected,
-            installations,
-            self.launches.get(directory),
-            instance_row::Availability {
-                changing_folder: self.instance_folder_is_busy(directory),
-                launch_pending: self.account_selection_pending(cx)
-                    || self.java_write_pending(entry, cx),
-            },
-            cx,
-            Self::row_listener(entry.location().directory().to_path_buf(), cx),
-        );
-        v_flex()
-            .gap_2()
-            .child(row)
-            .child(InstancePicker::new(self.java.clone(), entry))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .children(self.instance_content_button(entry, open, cx))
-                    .children(self.instance_memory_button(entry, cx))
-                    .children(self.instance_upgrade_button(entry, cx))
-                    .children(self.instance_isolation_button(entry, cx))
-                    .children(self.rename_instance_button(entry, cx))
-                    .children(self.instance_folder_buttons(entry, cx)),
-            )
     }
 
     fn row_listener(

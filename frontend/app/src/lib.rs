@@ -21,7 +21,7 @@ use axlauncher_core::desktop::settings::{
     SETTINGS_SCHEMA_VERSION, SettingsClient, SettingsOriginView, ThemeChoice,
 };
 use axlauncher_ui::prelude::*;
-use axlauncher_ui::{Bounds, Palette, TitlebarOptions, WindowBounds, WindowOptions, kit, px, size};
+use axlauncher_ui::{Bounds, Palette, WindowBounds, WindowOptions, kit, px, size};
 
 use crate::i18n::tr;
 
@@ -105,7 +105,7 @@ pub fn run(
     let window_flush = Rc::clone(&flush_logs);
 
     kit::application()
-        .with_assets(kit::assets::Assets)
+        .with_assets(axlauncher_ui::LauncherAssets)
         .run(move |cx| {
             let stopping = Rc::clone(&running);
             let quit_flush = Rc::clone(&flush_logs);
@@ -177,18 +177,17 @@ fn open_main_window(
     let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
 
     let window = kit::open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT))),
-            titlebar: Some(TitlebarOptions {
-                title: Some(BRAND_NAME.into()),
+        axlauncher_ui::shell_window_options(
+            BRAND_NAME,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT))),
+                app_id: Some(APP_ID.to_owned()),
+                #[cfg(target_os = "linux")]
+                icon: Some(axlauncher_ui::application_icon()),
                 ..Default::default()
-            }),
-            app_id: Some(APP_ID.to_owned()),
-            #[cfg(target_os = "linux")]
-            icon: Some(axlauncher_ui::application_icon()),
-            ..Default::default()
-        },
+            },
+        ),
         cx,
         move |window, cx| cx.new(|cx| RootView::new(startup, window, cx)),
     );

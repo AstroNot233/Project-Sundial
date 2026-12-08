@@ -32,6 +32,8 @@ use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
 
 pub(crate) mod accounts;
 mod activity;
+#[cfg(feature = "dev-tools")]
+mod component_preview;
 mod construction;
 #[cfg(feature = "dev-tools")]
 #[path = "dev_tools/content_debug.rs"]
@@ -44,6 +46,7 @@ mod download_limits;
 #[path = "panel/downloads/page.rs"]
 mod downloads;
 mod environment;
+mod home;
 mod instances;
 mod java;
 mod memory_edits;
@@ -55,12 +58,12 @@ const DEFAULT_PLAYER: &str = "Player";
 
 pub(crate) struct RootView {
     page: shell::Page,
-    sidebar_collapsed: bool,
     events: DesktopEvents,
     ui: FrontendScheduler,
     paths: Option<DataRoot>,
     notice: Option<String>,
     operation_feedback: Option<Result<String, String>>,
+    library_view: instances::LibraryView,
     settings: Option<SettingsSnapshot>,
     settings_client: Option<SettingsClient>,
     last_settings_commit: Option<(EventScope, NonZeroU64)>,
@@ -80,6 +83,8 @@ pub(crate) struct RootView {
     download_debug: Entity<download_debug::DownloadDebug>,
     #[cfg(feature = "dev-tools")]
     content_debug: Entity<content_debug::ContentDebug>,
+    #[cfg(feature = "dev-tools")]
+    component_preview: Entity<component_preview::ComponentPreview>,
     content_index: Entity<instances::ContentIndexDebug>,
     content_client: ContentClient,
     discover: Entity<Discover>,
@@ -221,7 +226,7 @@ impl RootView {
         #[cfg(feature = "dev-tools")]
         self.invalidate_inspection();
         self.defer_content_index(cx);
-        self.prune_content_cart(cx);
+        self.sync_content_destinations(cx);
         cx.notify();
     }
     fn record_loaded_selection(

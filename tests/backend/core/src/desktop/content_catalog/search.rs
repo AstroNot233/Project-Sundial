@@ -15,6 +15,9 @@ fn project(id: &str) -> ProjectSummary {
         summary: String::new(),
         icon_url: None,
         kinds: Vec::new(),
+        downloads: None,
+        updated: None,
+        categories: Vec::new(),
     }
 }
 

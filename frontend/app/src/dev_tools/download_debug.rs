@@ -13,9 +13,9 @@ use axlauncher_core::desktop::downloads::{
 use axlauncher_core::desktop::{bootstrap::DataRoot, settings::DownloadOptions};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, AsyncApp, BackgroundExecutor, Button, ButtonVariants, Context,
-    Disableable, Entity, Hsla, Input, InputEvent, InputState, IntoElement, Label, Render, Task,
-    WeakEntity, Window, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, AsyncApp, BackgroundExecutor, Button, Context, Disableable,
+    Entity, Hsla, Input, InputEvent, InputState, IntoElement, Label, Render, Task, WeakEntity,
+    Window, h_flex, v_flex,
 };
 
 use crate::i18n::tr;
@@ -286,7 +286,6 @@ impl DownloadDebug {
                         row.child(
                             Button::new("cancel-download-probe")
                                 .label(tr(cx, "download-debug.cancel"))
-                                .ghost()
                                 .disabled(self.active.is_none())
                                 .on_click(
                                     cx.listener(|view, _, _, cx| view.cancel_download_probe(cx)),

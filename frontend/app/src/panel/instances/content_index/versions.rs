@@ -9,9 +9,9 @@ use axlauncher_core::desktop::content::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, Button, Checkbox, Context, Disableable, ElementId, Entity, Input, InputEvent,
+    ActiveTheme, App, Button, Checkbox, Context, Disableable, ElementId, Entity, InputEvent,
     InputState, IntoElement, Label, Render, Sizable, Task, WeakEntity, Window, WindowExt, h_flex,
-    v_flex,
+    text_input, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -263,11 +263,12 @@ impl Versions {
 
     fn filter_control(&self, cx: &mut Context<'_, Self>) -> Option<impl IntoElement + use<>> {
         let input = self.filter.as_ref().filter(|_| self.all)?;
+        let label = tr(cx, "content-index.versions-game-version");
         Some(
             h_flex()
                 .gap_2()
-                .child(Label::new(tr(cx, "content-index.versions-game-version")))
-                .child(Input::new(input).small())
+                .child(Label::new(label))
+                .child(text_input(input, false, cx).aria_label(label))
                 .child(
                     Button::new("content-index-filter-versions")
                         .label(tr(cx, "content-index.versions-filter"))

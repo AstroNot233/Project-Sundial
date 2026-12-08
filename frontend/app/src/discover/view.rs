@@ -1,54 +1,91 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_render::ContentImages;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Input,
-    IntoElement, Label, RadioGroup, Render, Sizable, Window, div, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId,
+    IntoElement, Label, QuietTabs, Render, ScrollableElement, Sizable, Window, div, h_flex,
+    toolbar_surface, v_flex,
 };
 
-use super::project_icon::project_icon;
-use super::{
-    Discover, MODES, Mode, Output, PROVIDERS, PageCursor, ProjectOutput, ProjectSummary,
-    ProjectTab, Provider, sort_options, tr,
-};
+use axlauncher_content_render::ContentImages;
+use axlauncher_core::desktop::content_catalog::{Page, ProjectSummary};
 
+use super::{Discover, Output, PageCursor, ProjectOutput, ProjectTab, tr};
+
+#[path = "view/cart_panel.rs"]
+mod cart_panel;
+#[path = "view/controls.rs"]
+mod controls;
+#[path = "view/facts.rs"]
+mod facts;
 #[path = "view/project.rs"]
 mod project;
+#[path = "view/results.rs"]
+mod results;
 #[path = "view/versions.rs"]
 mod versions;
+pub(in crate::discover) use project::primary_name;
 use project::project_heading;
 #[cfg(test)]
 use versions::file_id;
 
 impl Render for Discover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        v_flex()
+        h_flex()
             .id("discover")
-            .flex_shrink_0()
-            .gap_4()
-            .children(self.cart_summary(cx))
-            .children(self.render_destinations(cx))
-            .when(self.mode == Mode::Search, |view| {
-                view.children(self.render_instance_filters(cx))
-            })
-            .child(self.render_controls(cx))
+            .size_full()
+            .min_h_0()
+            .items_start()
+            .child(self.render_catalog(window, cx))
+            .child(self.render_cart_panel(window, cx))
+    }
+}
+
+impl Discover {
+    /// The toolbar above the scrolling results column.
+    fn render_catalog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let notices = v_flex()
+            .px_6()
+            .gap_2()
+            .when(self.has_notices(), |notices| notices.py_3())
             .children(self.suggestion_list(cx))
             .children(self.download.label(cx))
             .children(self.error.as_ref().map(|error| error_label(error, cx)))
             .when(self.request.is_some(), |view| {
                 view.child(muted(tr(cx, "discover.loading"), cx))
-            })
-            .children(
-                self.output
-                    .as_ref()
-                    .map(|result| self.render_output(result, window, cx)),
+            });
+        v_flex()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .child(self.render_controls(cx))
+            .child(
+                div()
+                    .id("discover-results")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(notices)
+                    .children(
+                        self.output
+                            .as_ref()
+                            .map(|result| self.render_output(result, window, cx)),
+                    ),
             )
     }
-}
 
-impl Discover {
+    fn has_notices(&self) -> bool {
+        !self.suggestions.is_empty()
+            || self.download.is_busy()
+            || self.error.is_some()
+            || self.request.is_some()
+    }
+
     fn suggestion_list(&self, cx: &Context<'_, Self>) -> Option<AnyElement> {
         if self.suggestions.is_empty() {
             return None;
@@ -72,92 +109,6 @@ impl Discover {
             }))
     }
 
-    fn render_controls(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        let providers = RadioGroup::horizontal("catalog-provider")
-            .children(["Modrinth", "CurseForge"])
-            .selected_index(
-                PROVIDERS
-                    .iter()
-                    .position(|provider| *provider == self.provider),
-            )
-            .on_change(cx.listener(Self::select_provider));
-        let modes = RadioGroup::horizontal("catalog-mode")
-            .children(MODES.map(|mode| tr(cx, mode.label())))
-            .selected_index(MODES.iter().position(|mode| *mode == self.mode))
-            .on_change(cx.listener(Self::select_mode));
-        let input_label = tr(cx, self.input_label());
-        let loading = self.request.is_some();
-        v_flex()
-            .gap_2()
-            .child(providers)
-            .child(modes)
-            .when(
-                self.mode == Mode::Search && self.instance_search().is_none()
-                    || (self.mode == Mode::Project && self.provider == Provider::CurseForge),
-                |controls| controls.child(self.render_kind_picker(cx)),
-            )
-            .when(self.mode == Mode::Search, |controls| {
-                controls.child(self.render_sort(cx))
-            })
-            .child(Label::new(input_label).text_sm())
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div().min_w_0().flex_1().child(
-                            Input::new(&self.input)
-                                .id("catalog-query")
-                                .small()
-                                .aria_label(input_label),
-                        ),
-                    )
-                    .child(
-                        Button::new("catalog-run")
-                            .small()
-                            .primary()
-                            .label(tr(cx, self.mode.action()))
-                            .disabled(
-                                loading
-                                    || (self.instance_search().is_some()
-                                        && self.target().is_none()),
-                            )
-                            .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
-                    )
-                    .when(loading, |row| {
-                        row.child(
-                            Button::new("catalog-cancel")
-                                .small()
-                                .ghost()
-                                .label(tr(cx, "discover.cancel"))
-                                .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
-                        )
-                    }),
-            )
-    }
-
-    fn render_sort(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        v_flex()
-            .gap_1()
-            .child(Label::new(tr(cx, "discover.sort.label")).text_sm())
-            .child(
-                RadioGroup::horizontal("catalog-sort")
-                    .children(sort_options(self.provider).map(|(_, key)| tr(cx, key)))
-                    .selected_index(
-                        sort_options(self.provider).position(|(sort, _)| sort == self.sort),
-                    )
-                    .on_change(cx.listener(Self::select_sort)),
-            )
-    }
-
-    fn input_label(&self) -> &'static str {
-        match (self.mode, self.provider) {
-            (Mode::Search, _) => "discover.search-terms",
-            (Mode::Project, _) => "discover.project-key",
-            (Mode::Match, Provider::Modrinth) => "discover.sha1",
-            (Mode::Match, Provider::CurseForge) => "discover.fingerprint",
-        }
-    }
-
     fn render_output(
         &self,
         result: &Output,
@@ -171,64 +122,72 @@ impl Discover {
                 images,
                 paged,
                 ..
-            } => v_flex()
-                .gap_2()
-                .when(*remote_incomplete, |list| {
-                    list.child(muted(tr(cx, "discover.search-incomplete"), cx))
-                })
-                .when(page.items.is_empty(), |list| {
-                    list.child(muted(tr(cx, "discover.no-projects"), cx))
-                })
-                .children(
-                    page.items
-                        .iter()
-                        .map(|project| self.render_search_result(project, images, window, cx)),
-                )
-                .children(self.render_pagination(*paged, page.next.clone(), cx))
+            } => self.render_search_output(page, *remote_incomplete, images, *paged, window, cx),
+            Output::Project(project) => div()
+                .px_6()
+                .py_4()
+                .child(self.render_project(project, cx))
                 .into_any_element(),
-            Output::Project(project) => self.render_project(project, cx),
-            Output::Matches(matches) => self.render_versions(matches, true, cx).into_any_element(),
+            Output::Matches(matches) => div()
+                .px_6()
+                .py_4()
+                .child(self.render_versions(matches, true, cx))
+                .into_any_element(),
         }
     }
 
-    fn render_search_result(
+    fn render_search_output(
         &self,
-        project: &ProjectSummary,
+        page: &Page<ProjectSummary>,
+        remote_incomplete: bool,
         images: &ContentImages,
+        paged: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement + use<> {
-        h_flex()
-            .id(ElementId::from((
-                ElementId::from("catalog-project-row"),
-                project.id.clone(),
-            )))
-            .items_start()
-            .gap_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(project_icon(
-                project.icon_url.as_deref(),
-                images,
-                window,
-                cx,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(project_heading(project, true, cx)),
-            )
-            .children(self.cart_button(project, cx))
-            .child(self.project_button("catalog-search-project", &project.id, &project.id, cx))
+    ) -> AnyElement {
+        let incomplete = remote_incomplete.then(|| muted(tr(cx, "discover.search-incomplete"), cx));
+        let empty = page
+            .items
+            .is_empty()
+            .then(|| muted(tr(cx, "discover.no-projects"), cx));
+        let notes = v_flex()
+            .px_6()
+            .when(remote_incomplete || page.items.is_empty(), |notes| {
+                notes.py_3()
+            })
+            .children(incomplete)
+            .children(empty);
+        let mut rows = Vec::with_capacity(page.items.len());
+        for (index, project) in page.items.iter().enumerate() {
+            let row = self.render_search_result(index, project, images, window, cx);
+            rows.push(row.into_any_element());
+        }
+        let pagination = self
+            .render_pagination(paged, page.next.clone(), cx)
+            .map(|pages| div().px_6().py_4().child(pages));
+        v_flex()
+            .w_full()
+            .child(notes)
+            .children(rows)
+            .children(pagination)
+            .into_any_element()
     }
 
     fn render_project(&self, project: &ProjectOutput, cx: &Context<'_, Self>) -> AnyElement {
-        let tabs = RadioGroup::horizontal("catalog-project-section")
-            .children([tr(cx, "discover.description"), tr(cx, "discover.versions")])
-            .selected_index(Some(usize::from(self.tab == ProjectTab::Versions)))
+        let tabs = ["discover.description", "discover.versions"]
+            .into_iter()
+            .fold(QuietTabs::folder("catalog-project-section"), |tabs, key| {
+                tabs.tab(None, tr(cx, key))
+            })
+            .selected_index(usize::from(self.tab == ProjectTab::Versions))
             .on_change(cx.listener(Self::select_tab));
+        // The selected folder tab takes the page color, so the row sits on a raised band.
+        let tabs = toolbar_surface(cx)
+            .rounded_t_lg()
+            .pt_2()
+            .pb_0()
+            .px_3()
+            .child(tabs);
         let body = match self.tab {
             ProjectTab::Description => match &project.description {
                 Ok(Some(document)) => document.view().scrollable(false).into_any_element(),
@@ -239,7 +198,7 @@ impl Discover {
         };
         v_flex()
             .gap_3()
-            .child(project_heading(&project.project, false, cx))
+            .child(project_heading(&project.project, cx))
             .children(self.cart_button(&project.project, cx))
             .child(tabs)
             .child(body)
@@ -331,24 +290,6 @@ impl Discover {
             .on_click(
                 cx.listener(move |view, _, window, cx| view.page(Some(cursor.clone()), window, cx)),
             )
-    }
-}
-
-impl Mode {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Search => "discover.search",
-            Self::Project => "discover.project",
-            Self::Match => "discover.match",
-        }
-    }
-
-    fn action(self) -> &'static str {
-        match self {
-            Self::Search => "discover.search",
-            Self::Project => "discover.view-project",
-            Self::Match => "discover.match-action",
-        }
     }
 }
 

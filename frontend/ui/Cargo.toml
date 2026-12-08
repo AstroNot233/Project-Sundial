@@ -10,8 +10,13 @@ description = "Axolotl Launcher UI layer: palette and the allowed gpui-kit vocab
 repository.workspace = true
 license.workspace = true
 
+[features]
+test-support = ["dep:gpui-component"]
+
 [dependencies]
+gpui-component = { workspace = true, features = ["test-support"], optional = true }
 gpui-kit = { workspace = true }
+tracing = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 image = { workspace = true }

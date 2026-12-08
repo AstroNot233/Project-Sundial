@@ -294,7 +294,6 @@ impl AccountsPanel {
             .label(tr(cx, "accounts.third-party.sign-in"))
             .on_click(cx.listener(|view, _, window, cx| view.submit_third_party(window, cx)));
         let cancel = Button::new("third-party-cancel")
-            .ghost()
             .label(tr(cx, "accounts.third-party.cancel"))
             .on_click(cx.listener(|view, _, window, cx| view.cancel_third_party(window, cx)));
         self.third_party.render(

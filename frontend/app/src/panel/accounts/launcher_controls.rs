@@ -6,8 +6,8 @@
 use axlauncher_core::desktop::accounts::{AccountSnapshot, LauncherId};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Button, ButtonVariants, Context, Disableable, DropdownMenu, ElementId, IconName,
-    Input, IntoElement, Label, PopupMenu, PopupMenuItem, WeakEntity, h_flex, v_flex,
+    Anchor, AnyElement, Button, Context, Disableable, ElementId, IconName, Input, IntoElement,
+    Label, QuietMenu, QuietMenuItem, WeakEntity, h_flex, quiet_dropdown, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -39,7 +39,6 @@ impl AccountsPanel {
                     .child(
                         Button::new("add-launcher-account")
                             .label(tr(cx, "accounts.launcher.add"))
-                            .ghost()
                             .disabled(disabled)
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.submit_launcher_form(window, cx);
@@ -77,21 +76,18 @@ impl AccountsPanel {
             ))
             .outline()
             .icon(IconName::ChevronDown);
-        if disabled {
-            return trigger.disabled(true).into_any_element();
-        }
         let view = cx.weak_entity();
-        trigger
-            .dropdown_menu(move |menu, _, _| Self::launcher_menu(menu, &options, selected, &view))
-            .into_any_element()
+        quiet_dropdown(trigger, Anchor::TopLeft, disabled, move |menu, _, _| {
+            Self::launcher_menu(menu, &options, selected, &view)
+        })
     }
 
     fn launcher_menu(
-        mut menu: PopupMenu,
+        mut menu: QuietMenu,
         options: &[(LauncherId, String)],
         selected: LauncherId,
         view: &WeakEntity<Self>,
-    ) -> PopupMenu {
+    ) -> QuietMenu {
         menu = menu.scrollable(true);
         for (id, name) in options {
             menu = menu.item(Self::launcher_menu_item(
@@ -109,15 +105,14 @@ impl AccountsPanel {
         name: String,
         selected: bool,
         view: WeakEntity<Self>,
-    ) -> PopupMenuItem {
-        let item = PopupMenuItem::element(move |_, _| {
-            Label::new(name.clone()).id(ElementId::Name(format!("launcher-option:{id}").into()))
-        })
-        .checked(selected);
+    ) -> QuietMenuItem {
+        let item = QuietMenuItem::new(name)
+            .id(ElementId::Name(format!("launcher-option:{id}").into()))
+            .checked(selected);
         if selected {
             return item;
         }
-        item.on_click(move |_, _, cx| {
+        item.on_click(move |_, cx| {
             let _ = view.update(cx, |view, cx| view.select_launcher(id, cx));
         })
     }

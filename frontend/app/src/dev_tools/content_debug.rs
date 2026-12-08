@@ -6,10 +6,10 @@
 use axlauncher_content_render::{ContentDocument, ContentRenderer, ContentType};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, Axis, Button, ButtonVariants, Context, DragMoveEvent, Entity, FocusHandle,
-    GroupBox, HandleEdge, Input, InputState, IntoElement, KeyDownEvent, Label, MouseButton,
-    MouseDownEvent, Pixels, RadioGroup, Render, Sizable, Textarea, TextareaState, Window, div,
-    h_flex, relative, rems, resize_handle, v_flex,
+    ActiveTheme, App, Axis, Button, Context, DragMoveEvent, Entity, FocusHandle, GroupBox,
+    HandleEdge, Input, InputState, IntoElement, KeyDownEvent, Label, MouseButton, MouseDownEvent,
+    Pixels, RadioGroup, Render, Sizable, Textarea, TextareaState, Window, div, h_flex, relative,
+    rems, resize_handle, v_flex,
 };
 use url::Url;
 
@@ -174,7 +174,6 @@ impl ContentDebug {
                 header.child(
                     Button::new("retry-content-images")
                         .small()
-                        .ghost()
                         .label("Retry images")
                         .on_click(cx.listener(|view, _, _, cx| view.retry_images(cx))),
                 )

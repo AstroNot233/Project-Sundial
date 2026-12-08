@@ -33,7 +33,8 @@ hooks = [
   { id = "check-symlinks" },
   { id = "destroyed-symlinks", stages = ["pre-commit"] },
   { id = "forbid-new-submodules" },
-  { id = "check-added-large-files", args = ["--maxkb=4096"], stages = ["pre-commit"] },
+  # The bundled CJK font keeps all glyphs available offline.
+  { id = "check-added-large-files", args = ["--maxkb=4096"], exclude = "^frontend/ui/assets/NotoSansSC[.]ttf$", stages = ["pre-commit"] },
 
   # Merge artifacts and secrets.
   { id = "check-merge-conflict" },

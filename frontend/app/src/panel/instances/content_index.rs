@@ -48,9 +48,12 @@ enum PanelError {
 
 pub(in crate::panel) struct OpenContentProject(pub ProjectRef);
 pub(in crate::panel) struct ContentFeedback(pub String);
+/// Asks the shell to open Discover bound to the panel's instance.
+pub(in crate::panel) struct BrowseContent;
 
 impl EventEmitter<OpenContentProject> for ContentIndexDebug {}
 impl EventEmitter<ContentFeedback> for ContentIndexDebug {}
+impl EventEmitter<BrowseContent> for ContentIndexDebug {}
 
 pub(in crate::panel) fn discover_project(project: &ProjectRef) -> Option<(Provider, String)> {
     let provider = match project.platform()? {
@@ -356,6 +359,13 @@ fn apply_terminal(
 ) {
     if let Some(event) = event {
         let _ = panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx));
+    }
+}
+
+impl ContentIndexDebug {
+    /// How many files the panel lists for its instance.
+    pub(in crate::panel) fn entry_count(&self) -> usize {
+        self.entries.len()
     }
 }
 

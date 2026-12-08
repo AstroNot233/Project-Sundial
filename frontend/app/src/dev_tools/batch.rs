@@ -13,9 +13,9 @@ use axlauncher_core::desktop::downloads::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, ElementId, Entity,
-    Focusable, IntoElement, Label, Pagination, Render, Sizable, Textarea, TextareaState, Window,
-    div, h_flex, v_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Disableable, ElementId, Entity, Focusable,
+    IntoElement, Label, Pagination, Render, Sizable, Textarea, TextareaState, Window, div, h_flex,
+    v_flex,
 };
 use tokio::sync::mpsc;
 
@@ -279,7 +279,6 @@ impl BatchDebug {
                 row.child(
                     Button::new("cancel-batch-download")
                         .label(tr(cx, "download-debug.batch.cancel"))
-                        .ghost()
                         .disabled(self.active.is_none())
                         .on_click(cx.listener(|view, _, _, cx| view.cancel_batch_probe(cx))),
                 )

@@ -112,7 +112,13 @@ try {
 
   const root = join(work, "root");
   execFileSync("unsquashfs", ["-o", offset.toString(), "-d", root, image], { stdio: ["ignore", "ignore", "inherit"] });
-  for (const path of ["AppRun", "bin/axlauncher", "libexec/axlauncher", "share/xkb"]) {
+  for (const path of [
+    "AppRun",
+    "bin/axlauncher",
+    "libexec/axlauncher",
+    "share/doc/axlauncher/NotoSansSC-OFL.txt",
+    "share/xkb",
+  ]) {
     requireTrue(existsSync(join(root, path)), `the payload is missing ${path}`);
   }
 } finally {

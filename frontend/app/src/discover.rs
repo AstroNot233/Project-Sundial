@@ -23,7 +23,7 @@ use crate::ui_scheduler::{submit_latest_window_reply, ui_scheduler};
 mod download;
 mod instance;
 mod kind_picker;
-pub(crate) use instance::InstanceSearch;
+pub(crate) use instance::{InstanceChoice, InstanceSearch};
 mod project_icon;
 mod view;
 
@@ -59,6 +59,9 @@ pub(super) struct Discover {
     inventory_scheduler: FrontendScheduler,
     context: instance::DiscoverContext,
     cart: crate::content_cart::ContentCart,
+    cart_filter: Entity<InputState>,
+    choices: Vec<InstanceChoice>,
+    content_service: Option<axlauncher_core::desktop::content::DesktopContent>,
     output: Option<Output>,
     error: Option<String>,
     download: download::Status,
@@ -111,6 +114,9 @@ impl Discover {
             inventory_scheduler: ui_scheduler(cx),
             context: instance::DiscoverContext::Catalog,
             cart: crate::content_cart::ContentCart::default(),
+            cart_filter: Self::new_cart_filter(window, cx),
+            choices: Vec::new(),
+            content_service: None,
             output: None,
             error: None,
             download: download::Status::default(),

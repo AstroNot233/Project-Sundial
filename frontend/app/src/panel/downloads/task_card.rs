@@ -10,8 +10,8 @@ use axlauncher_core::desktop::installation::InstallPurpose;
 use axlauncher_ui as gpui;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, App, Button, ElementId, IntoElement, Label, Progress as ProgressBar, RenderOnce,
-    Sizable, Window, h_flex, v_flex,
+    ActiveTheme, App, Button, ElementId, IntoElement, Label, ProgressState, RenderOnce, Window,
+    h_flex, quiet_progress, v_flex,
 };
 
 use super::MIB;
@@ -152,21 +152,28 @@ fn render_stage(stage: StageSnapshot, cx: &App) -> impl IntoElement + use<> {
                         .child(Label::new(tr(cx, status)).text_sm().text_color(muted)),
                 ),
         )
-        .when(
-            stage.state() == StageState::Running && (total > 0 || expected > 0),
-            |column| {
-                column.child(
-                    ProgressBar::new("stage-progress")
-                        .small()
-                        .accessibility_label(label)
-                        .value(if expected > 0 {
-                            100. * received as f32 / expected as f32
-                        } else {
-                            100. * processed as f32 / total as f32
-                        }),
-                )
-            },
+        .children(
+            stage_progress(stage).map(|state| quiet_progress("stage-progress", label, state, cx)),
         )
+}
+
+fn stage_progress(stage: StageSnapshot) -> Option<ProgressState> {
+    let ratio = if stage.bytes_expected() > 0 {
+        Some(100. * stage.bytes_received() as f32 / stage.bytes_expected() as f32)
+    } else if stage.files_expected() > 0 {
+        let processed = stage.files_done().saturating_add(stage.files_failed());
+        Some(100. * processed as f32 / stage.files_expected() as f32)
+    } else {
+        None
+    };
+    match stage.state() {
+        StageState::Pending | StageState::Skipped => None,
+        StageState::Running => {
+            Some(ratio.map_or(ProgressState::Indeterminate, ProgressState::Determinate))
+        }
+        StageState::Done => Some(ProgressState::Success),
+        StageState::Failed => Some(ProgressState::Error(ratio)),
+    }
 }
 
 fn byte_label(received: u64, expected: u64) -> String {

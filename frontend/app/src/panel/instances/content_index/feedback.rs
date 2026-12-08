@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use axlauncher_core::desktop::content::{
     BackupOutcome, ContentError, OperationError, ProjectRef, SwitchOutcome,
 };
-use axlauncher_ui::{App, AsyncWindowContext, Notification, Window, WindowExt};
+use axlauncher_ui::{App, AsyncWindowContext, NotificationType, Window, WindowExt, quiet_toast};
 
 use crate::i18n::{interpolate, tr};
 use crate::project_content::operation_error_key;
@@ -56,17 +56,17 @@ pub(super) fn report_required(projects: &[ProjectRef], window: &mut Window, cx: 
         "content-index.missing-required",
         projects.iter().map(|project| project.as_str()),
     ) {
-        window.push_notification(Notification::warning(message), cx);
+        window.push_notification(quiet_toast(NotificationType::Warning, message, cx), cx);
     }
 }
 
 pub(super) fn report_backup(outcome: &SwitchOutcome, window: &mut Window, cx: &mut App) {
     if let SwitchOutcome::Replaced(BackupOutcome::Kept { file_name }) = outcome {
         let message = interpolate(tr(cx, "content-index.backup-kept"), &[("file", file_name)]);
-        window.push_notification(Notification::warning(message), cx);
+        window.push_notification(quiet_toast(NotificationType::Warning, message, cx), cx);
     }
 }
 
 pub(super) fn notify_error(message: impl Into<String>, window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::error(message.into()), cx);
+    window.push_notification(quiet_toast(NotificationType::Error, message.into(), cx), cx);
 }

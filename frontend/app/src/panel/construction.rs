@@ -63,15 +63,18 @@ impl RootView {
 
     fn assemble(init: RootInit, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let loaded = init.loaded;
+        #[cfg(feature = "dev-tools")]
+        let component_preview = cx.new(|cx| component_preview::ComponentPreview::new(window, cx));
         Self {
             page: shell::Page::Home,
-            sidebar_collapsed: false,
             downloads: Self::new_downloads(&init.events, window, cx),
             discover: Self::new_discover(&loaded, &init.events, window, cx),
             #[cfg(feature = "dev-tools")]
             download_debug: init.download_debug,
             #[cfg(feature = "dev-tools")]
             content_debug: cx.new(|cx| content_debug::ContentDebug::new(window, cx)),
+            #[cfg(feature = "dev-tools")]
+            component_preview,
             content_index: init.content_index,
             content_client: init.content_client,
             events: init.events,
@@ -81,6 +84,7 @@ impl RootView {
             paths: loaded.paths,
             notice: loaded.notice,
             operation_feedback: None,
+            library_view: super::instances::LibraryView::default(),
             settings: loaded.settings,
             settings_client: init.settings_client,
             last_settings_commit: None,

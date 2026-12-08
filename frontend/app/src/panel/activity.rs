@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use axlauncher_ui::prelude::*;
 #[cfg(feature = "dev-tools")]
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Div, ElementId, GroupBox,
-    IntoElement, Label, ScrollableElement, div, h_flex, px, v_flex,
+    ActiveTheme, AnyElement, App, Button, Context, Div, ElementId, GroupBox, IntoElement, Label,
+    ScrollableElement, div, h_flex, px, v_flex,
 };
 
 #[cfg(feature = "dev-tools")]
@@ -214,7 +214,6 @@ impl RootView {
                         h_flex().justify_end().child(
                             Button::new("activity-clear")
                                 .label(tr(cx, "activity.clear"))
-                                .ghost()
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.activity.clear();
                                     cx.notify();

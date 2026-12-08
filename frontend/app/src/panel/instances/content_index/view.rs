@@ -8,20 +8,29 @@ use axlauncher_core::desktop::content::{
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, App, Axis, Button, ButtonVariants, Checkbox, Context, Disableable,
-    GroupBox, IntoElement, Label, ListSizingBehavior, Render, ScrollableMask, Scrollbar,
-    ScrollbarMode, Select, Sizable, Window, div, h_flex, rems, uniform_list, v_flex,
+    ActiveTheme, AnyElement, App, Axis, Button, CheckboxState, Context, Disableable, GroupBox,
+    IntoElement, Label, ListColumn, ListRowKind, ListSizingBehavior, Render, ScrollableMask,
+    Scrollbar, ScrollbarMode, Sizable, Window, compact_select, detail_toolbar_surface, div, h_flex,
+    list_cell, list_header, list_header_cell, quiet_row_checkbox, secondary_button, uniform_list,
+    v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
 
 use super::{ContentIndexDebug, OpenContentProject, PanelError};
 
+mod page;
 mod rows;
-use rows::{COLUMNS, RowAction, RowHandler, cell, checkbox_slot, row};
+use rows::{RowAction, RowContext, RowHandler, rows};
+
+/// Rows drawn before the table starts scrolling.
+const VISIBLE_ROWS: usize = 8;
 
 impl Render for ContentIndexDebug {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if !self.debug_surface {
+            return self.render_page(window, cx).into_any_element();
+        }
         GroupBox::new()
             .id("content-index-debug")
             .title(
@@ -39,22 +48,28 @@ impl Render for ContentIndexDebug {
             .child(
                 v_flex()
                     .gap_3()
-                    .child(self.toolbar(cx))
-                    .child(self.management_toolbar(cx))
+                    .child(
+                        detail_toolbar_surface(cx)
+                            .rounded_lg()
+                            .child(self.toolbar(cx))
+                            .child(self.management_toolbar(cx)),
+                    )
                     .child(
                         div()
                             .debug_selector(|| "content-index-status".into())
                             .flex_shrink_0()
                             .child(self.status(cx)),
                     )
-                    .children(self.table(cx)),
+                    .children(self.table(window, cx)),
             )
+            .into_any_element()
     }
 }
 
 impl ContentIndexDebug {
     fn toolbar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let label = tr(cx, "content-index.instance");
+        let refresh_disabled = self.disabled() || self.active.is_some() || self.working;
         h_flex()
             .debug_selector(|| "content-index-toolbar".into())
             .w_full()
@@ -63,20 +78,18 @@ impl ContentIndexDebug {
             .gap_2()
             .when(self.debug_surface, |row| {
                 row.child(Label::new(label).text_sm()).child(
-                    Select::new(&self.picker)
+                    compact_select(&self.picker, false, cx)
                         .id("content-index-instance")
                         .accessibility_label(label)
-                        .small()
                         .w_48()
                         .min_w_0(),
                 )
             })
+            .children(self.browse_button(cx))
             .child(
-                Button::new("content-index-refresh")
+                secondary_button("content-index-refresh", refresh_disabled, cx)
                     .debug_selector(|| "content-index-refresh-button".into())
                     .label(tr(cx, "content-index.refresh"))
-                    .small()
-                    .disabled(self.disabled() || self.active.is_some() || self.working)
                     .on_click(
                         cx.listener(|panel, _, _, cx| panel.refresh(RefreshMode::Normal, cx)),
                     ),
@@ -86,8 +99,7 @@ impl ContentIndexDebug {
                     .debug_selector(|| "content-index-revalidate-button".into())
                     .label(tr(cx, "content-index.revalidate"))
                     .outline()
-                    .small()
-                    .disabled(self.disabled() || self.active.is_some() || self.working)
+                    .disabled(refresh_disabled)
                     .on_click(
                         cx.listener(|panel, _, _, cx| panel.refresh(RefreshMode::Revalidate, cx)),
                     ),
@@ -138,7 +150,6 @@ impl ContentIndexDebug {
                     "content-index-reveal-selected",
                     tr(cx, "content-index.reveal"),
                 )
-                .ghost()
                 .disabled(self.selected.is_empty())
                 .on_click(cx.listener(|panel, _, window, cx| panel.reveal_selection(window, cx))),
             )
@@ -189,7 +200,7 @@ impl ContentIndexDebug {
         )
     }
 
-    fn table(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+    fn table(&self, window: &mut Window, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
         if self.entries.is_empty() {
             return None;
         }
@@ -223,7 +234,7 @@ impl ContentIndexDebug {
                 .border_color(cx.theme().border)
                 .rounded_md()
                 .overflow_hidden()
-                .child(self.table_header(cx))
+                .child(self.table_header(window, cx))
                 .child(viewport)
                 .into_any_element(),
         )
@@ -236,47 +247,81 @@ impl ContentIndexDebug {
         let action: Rc<RowHandler> = Rc::new(move |action, window, cx| {
             let _ = panel.update(cx, |panel, cx| panel.row_action(action, window, cx));
         });
-        let disabled = self.mutation_disabled();
-        uniform_list("content-index-rows", entries.len(), move |range, _, cx| {
-            entries[range]
-                .iter()
-                .map(|entry| row(entry, &selected, disabled, &action, cx))
-                .collect()
-        })
+        let busy = self.mutation_disabled();
+        let row_height = ListRowKind::Content.height().unwrap_or_default();
+        uniform_list(
+            "content-index-rows",
+            entries.len(),
+            move |range, window, cx| {
+                let start = range.start;
+                let context = RowContext {
+                    index: start,
+                    selected: &selected,
+                    busy,
+                    action: &action,
+                };
+                rows(&entries[range], context, window, cx)
+            },
+        )
         .with_sizing_behavior(ListSizingBehavior::Auto)
         .track_scroll(&self.table_scroll)
         .w_full()
         .flex_shrink_0()
-        .h(rems((self.entries.len().min(8) as f32) * 2.0))
+        .h(row_height * self.entries.len().min(VISIBLE_ROWS) as f32)
     }
 
-    fn table_header(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+    fn table_header(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let kind = ListRowKind::Content;
         let selectable = self.selectable_entries().count();
         let all = selectable > 0 && self.selected.len() == selectable;
-        let checkbox = Checkbox::new("content-index-select-all")
-            .small()
-            .accessibility_label(tr(cx, "content-index.select-all"))
-            .tooltip(tr(cx, "content-index.select-all"))
-            .checked(all)
-            .disabled(selectable == 0)
-            .indeterminate(!all && !self.selected.is_empty())
-            .on_click(cx.listener(|panel, checked, _, cx| panel.select_all(*checked, cx)));
-        h_flex()
+        let state = if all {
+            CheckboxState::Checked
+        } else if self.selected.is_empty() {
+            CheckboxState::Unchecked
+        } else {
+            CheckboxState::Indeterminate
+        };
+        let change = cx.listener(|panel, state: &CheckboxState, _, cx| {
+            panel.select_all(*state == CheckboxState::Checked, cx)
+        });
+        let checkbox = quiet_row_checkbox(
+            "content-index-select-all",
+            tr(cx, "content-index.select-all"),
+            state,
+            selectable == 0,
+            window,
+            cx,
+        )
+        .on_change(move |next, _, window, cx| change(&next, window, cx));
+        list_header(kind, cx)
             .debug_selector(|| "content-index-header".into())
-            .w_full()
-            .h_7()
-            .flex_shrink_0()
-            .gap_2()
-            .pl_2()
-            .pr_4()
-            .bg(cx.theme().muted)
-            .child(checkbox_slot(Some(checkbox)))
-            .children(
-                COLUMNS
-                    .iter()
-                    .map(|(key, weight)| cell(tr(cx, key), *weight)),
-            )
-            .child(div().w_7().flex_shrink_0())
+            .child(list_cell(kind, ListColumn::Select).child(checkbox))
+            .child(list_cell(kind, ListColumn::Art))
+            .child(list_header_cell(
+                kind,
+                ListColumn::Primary,
+                tr(cx, "content-index.project"),
+                None,
+                cx,
+            ))
+            .child(list_header_cell(
+                kind,
+                ListColumn::Version,
+                tr(cx, "content-index.installed"),
+                None,
+                cx,
+            ))
+            .child(list_header_cell(
+                kind,
+                ListColumn::Actions,
+                tr(cx, "content-index.actions"),
+                None,
+                cx,
+            ))
     }
 
     fn row_action(&mut self, action: RowAction, window: &mut Window, cx: &mut Context<'_, Self>) {

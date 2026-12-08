@@ -288,7 +288,6 @@ impl ModpackImport {
             .child(
                 Button::new("cancel-modpack")
                     .label(tr(cx, "modpacks.cancel"))
-                    .ghost()
                     .disabled(picking)
                     .on_click(cx.listener(|view, _, window, cx| view.cancel_or_close(window, cx))),
             )

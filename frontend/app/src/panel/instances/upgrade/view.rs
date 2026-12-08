@@ -162,7 +162,6 @@ impl UpgradeEditor {
             ))
             .label(tr(cx, label))
             .small()
-            .ghost()
             .self_start()
             .on_click(cx.listener(move |editor, _, _, cx| editor.set_blocker(&path, !keep, cx))),
         )

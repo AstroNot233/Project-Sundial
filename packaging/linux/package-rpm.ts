@@ -49,6 +49,11 @@ try {
     READABLE,
   );
   copyInto(join(repoRoot, "LICENSES/GPL-3.0-only.txt"), join(sources, "copyright"), READABLE);
+  copyInto(
+    join(repoRoot, "frontend/ui/assets/NotoSansSC-OFL.txt"),
+    join(sources, "NotoSansSC-OFL.txt"),
+    READABLE,
+  );
 
   const spec = join(top, "SPECS/axlauncher.spec");
   writeFileSync(
@@ -57,7 +62,7 @@ try {
 Version:        ${version}
 Release:        1
 Summary:        Minecraft launcher
-License:        GPL-3.0-only
+License:        GPL-3.0-only AND OFL-1.1-RFN
 URL:            https://github.com/Axolotl-Launcher/Axolotl-2.0
 BuildArch:      ${architecture}
 # Vulkan replaced OpenGL as the game's default renderer, so the loader is a
@@ -83,12 +88,14 @@ install -Dm644 %{_sourcedir}/com.axolotl.axlauncher.desktop \\
 install -Dm644 %{_sourcedir}/axolotl-launcher.png \\
   %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/axolotl-launcher.png
 install -Dm644 %{_sourcedir}/copyright %{buildroot}%{_docdir}/axlauncher/copyright
+install -Dm644 %{_sourcedir}/NotoSansSC-OFL.txt %{buildroot}%{_docdir}/axlauncher/NotoSansSC-OFL.txt
 
 %files
 %{_bindir}/axlauncher
 %{_datadir}/applications/com.axolotl.axlauncher.desktop
 %{_datadir}/icons/hicolor/512x512/apps/axolotl-launcher.png
 %{_docdir}/axlauncher/copyright
+%license %{_docdir}/axlauncher/NotoSansSC-OFL.txt
 `,
   );
 
