@@ -95,6 +95,10 @@ impl Drop for TaskOwner {
 }
 
 impl TaskStages {
+    pub(in crate::desktop) fn id(&self) -> TaskId {
+        self.id
+    }
+
     pub fn stage(&self, kind: StageKind) -> StageHandle {
         StageHandle {
             task: self.clone(),

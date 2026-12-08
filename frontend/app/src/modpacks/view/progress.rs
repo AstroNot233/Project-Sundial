@@ -13,7 +13,7 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    pub(super) fn update(&mut self, event: ModpackProgressEvent) -> bool {
+    pub(in crate::modpacks) fn update(&mut self, event: ModpackProgressEvent) -> bool {
         if event == self.event {
             return false;
         }

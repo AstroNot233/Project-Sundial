@@ -214,6 +214,7 @@ impl From<GameProgress> for ModpackGameStage {
 /// One latest-value progress sample for an installation attempt.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ModpackProgressEvent {
+    pub task: Option<TaskId>,
     pub pack: ModpackPackState,
     pub game: ModpackGameState,
 }

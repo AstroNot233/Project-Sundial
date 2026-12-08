@@ -16,7 +16,7 @@ use crate::i18n::tr;
 use crate::file_picker::choose_file;
 
 #[derive(Default)]
-pub(super) struct ManualDownloads {
+pub(in crate::modpacks) struct ManualDownloads {
     pending: Vec<ManualFilePrompt>,
     chosen: BTreeMap<String, PathBuf>,
     picking: bool,
@@ -24,7 +24,7 @@ pub(super) struct ManualDownloads {
 }
 
 impl ManualDownloads {
-    pub(super) fn replace_pending(
+    pub(in crate::modpacks) fn replace_pending(
         view: &Entity<Self>,
         mut files: Vec<ManualFilePrompt>,
         app: &mut App,
@@ -39,13 +39,10 @@ impl ManualDownloads {
         });
     }
 
-    pub(super) fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
-    }
-    pub(super) fn picking(&self) -> bool {
+    pub(in crate::modpacks) fn picking(&self) -> bool {
         self.picking
     }
-    pub(super) fn selected_paths(&self) -> BTreeMap<String, PathBuf> {
+    pub(in crate::modpacks) fn selected_paths(&self) -> BTreeMap<String, PathBuf> {
         self.chosen.clone()
     }
 

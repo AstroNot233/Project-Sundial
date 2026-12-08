@@ -5,9 +5,7 @@ use std::collections::BTreeSet;
 use std::io;
 
 use axlauncher_core::desktop::instance_settings::validate_folder_name;
-use axlauncher_core::desktop::modpacks::{
-    ModpackCancellation, ModpackClient, ModpackInspectView, ModpackResume,
-};
+use axlauncher_core::desktop::modpacks::{ModpackClient, ModpackInspectView, ModpackResume};
 use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_scheduler::FrontendScheduler;
 
@@ -18,6 +16,7 @@ use axlauncher_ui::{
     Window, h_flex, v_flex,
 };
 
+use super::attempts::{Attempt, AttemptKey, ModpackAttempts};
 use super::destination::Destination;
 use crate::i18n::tr;
 
@@ -27,8 +26,8 @@ mod install;
 mod manual;
 mod progress;
 use controls::{option_checkbox, preview_title, restricted_download_option};
-use manual::ManualDownloads;
-use progress::Progress;
+pub(super) use manual::ManualDownloads;
+pub(super) use progress::Progress;
 
 pub(crate) enum ImportEvent {
     InstallRequested,
@@ -40,6 +39,7 @@ const OPTIONAL_PAGE_SIZE: usize = 10;
 
 pub(crate) struct ModpackImport {
     client: ModpackClient,
+    attempts: Entity<ModpackAttempts>,
     ui: FrontendScheduler,
     focus_scope: FocusHandle,
     trigger: FocusHandle,
@@ -57,26 +57,23 @@ enum State {
     Idle,
     Inspecting,
     Preview(Preview),
-    Installing(Preview, Progress, ModpackCancellation),
 }
 
 struct Preview {
     pack: ModpackInspectView,
     selected: BTreeSet<String>,
     auto_download_restricted: bool,
-    manual: Entity<ManualDownloads>,
-    pending: Option<ModpackResume>,
+    attempt: Option<AttemptKey>,
     page: usize,
 }
 
 impl Preview {
-    fn new(pack: ModpackInspectView, cx: &mut App) -> Self {
+    fn new(pack: ModpackInspectView) -> Self {
         Self {
             pack,
             selected: BTreeSet::new(),
             auto_download_restricted: true,
-            manual: cx.new(|_| ManualDownloads::default()),
-            pending: None,
+            attempt: None,
             page: 1,
         }
     }
@@ -85,15 +82,19 @@ impl Preview {
 impl ModpackImport {
     pub(crate) fn new(
         client: ModpackClient,
+        attempts: Entity<ModpackAttempts>,
         ui: FrontendScheduler,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let folder_name =
             cx.new(|cx| InputState::new(window, cx).placeholder("Enter a folder name"));
-        cx.observe(&folder_name, |_, _, cx| cx.notify()).detach();
+        cx.observe(&folder_name, Self::edit_folder).detach();
+        cx.subscribe_in(&attempts, window, Self::attempt_event)
+            .detach();
         Self {
             client,
+            attempts,
             ui,
             focus_scope: cx.focus_handle(),
             trigger: cx.focus_handle(),
@@ -130,13 +131,10 @@ impl Render for ModpackImport {
             )
             .when_some(
                 match state {
-                    State::Preview(preview) => Some((preview, None)),
-                    State::Installing(preview, progress, _) => Some((preview, Some(*progress))),
+                    State::Preview(preview) => Some(preview),
                     _ => None,
                 },
-                |column, (preview, progress)| {
-                    column.child(self.render_modpack_preview(preview, progress, cx))
-                },
+                |column, preview| column.child(self.render_modpack_preview(preview, cx)),
             )
             .when_some(self.error.clone(), |column, error| {
                 column.child(Label::new(error).text_sm().text_color(danger))
@@ -149,14 +147,16 @@ impl Render for ModpackImport {
 }
 
 impl ModpackImport {
-    fn render_modpack_preview(
-        &self,
-        preview: &Preview,
-        progress: Option<Progress>,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
+    fn render_modpack_preview(&self, preview: &Preview, cx: &mut Context<'_, Self>) -> AnyElement {
         let pack = &preview.pack;
-        let waiting = preview.pending.is_some();
+        let attempts = self.attempts.read(cx);
+        let attempt = preview.attempt.and_then(|key| attempts.get(key));
+        let progress = attempt.and_then(Attempt::progress);
+        let pending = attempt.and_then(Attempt::resume);
+        let manual = attempt.and_then(Attempt::manual).cloned();
+        let waiting = pending.is_some();
+        let picking = attempt.is_some_and(|attempt| attempt.picking(cx));
+        let has_manual = manual.is_some();
         let locked = progress.is_some() || waiting;
         let invalid_name = self.profile_folder(cx).err();
         let muted = cx.theme().muted_foreground;
@@ -182,10 +182,7 @@ impl ModpackImport {
                 &self.folder_name,
                 progress.is_some()
                     || !self.enabled
-                    || preview
-                        .pending
-                        .as_ref()
-                        .is_some_and(ModpackResume::is_minecraft),
+                    || pending.is_some_and(ModpackResume::is_minecraft),
                 invalid_name.as_ref(),
                 cx,
             ))
@@ -201,15 +198,12 @@ impl ModpackImport {
                     cx.listener(Self::set_automatic),
                 ))
             })
-            .when(
-                progress.is_none() && preview.manual.read(cx).has_pending(),
-                |column| column.child(preview.manual.clone()),
-            )
+            .children(manual)
             .child(self.render_modpack_actions(
                 progress,
-                preview.manual.read(cx).picking(),
+                picking,
                 waiting,
-                preview.manual.read(cx).has_pending(),
+                has_manual,
                 invalid_name.is_none(),
                 cx,
             ))
@@ -315,7 +309,11 @@ impl ModpackImport {
     }
 
     fn request_install(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.enabled && matches!(self.state, State::Preview(_)) && !self.manual_picker_open(cx) {
+        if self.enabled
+            && matches!(self.state, State::Preview(_))
+            && !self.is_running(cx)
+            && !self.manual_picker_open(cx)
+        {
             cx.emit(ImportEvent::InstallRequested);
         }
     }
@@ -348,29 +346,41 @@ impl ModpackImport {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if event.keystroke.key == "escape" && matches!(self.state, State::Preview(_)) {
+        if event.keystroke.key == "escape"
+            && matches!(self.state, State::Preview(_))
+            && !self.is_running(cx)
+        {
             cx.stop_propagation();
             self.close_modpack(window, cx);
         }
     }
 
     fn close_modpack(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if !matches!(self.state, State::Preview(_)) || self.manual_picker_open(cx) {
+        if !matches!(self.state, State::Preview(_))
+            || self.is_running(cx)
+            || self.manual_picker_open(cx)
+        {
             return;
         }
+        let attempt = self.attempt_key();
         self.state = State::Idle;
+        if let Some(key) = attempt {
+            self.attempts
+                .update(cx, |attempts, cx| attempts.abandon(key, cx));
+        }
         self.error = None;
         self.focus_modpack(window, cx);
     }
     fn cancel_or_close(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let State::Installing(_, _, cancellation) = &self.state {
-            cancellation.cancel();
+        if let Some(key) = self.attempt_key().filter(|_| self.is_running(cx)) {
+            self.attempts.read(cx).cancel(key);
             return;
         }
         self.close_modpack(window, cx);
     }
     fn manual_picker_open(&self, cx: &App) -> bool {
-        matches!(&self.state, State::Preview(preview) if preview.manual.read(cx).picking())
+        self.active_attempt(cx)
+            .is_some_and(|attempt| attempt.picking(cx))
     }
     fn focus_modpack(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let focus = if matches!(self.state, State::Preview(_)) {

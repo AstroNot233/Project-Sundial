@@ -271,10 +271,15 @@ fn cancel_during_game_preparation_keeps_staging_private_and_settles_once() {
     let reply = fixture
         .client
         .submit(fixture.request(BTreeSet::new()), &mut cancellation);
+    let mut task = None;
     loop {
         let event = progresses.recv_timeout(DEADLINE).unwrap();
         assert_eq!(event.metadata().state_version, None);
+        if let Some(observed) = event.payload().task {
+            assert_eq!(*task.get_or_insert(observed), observed);
+        }
         if event.payload().game != ModpackGameState::Pending {
+            assert_eq!(event.payload().task, task);
             assert_eq!(
                 event.payload().game,
                 ModpackGameState::Preparing(ModpackGameStage::Version)
@@ -282,6 +287,16 @@ fn cancel_during_game_preparation_keeps_staging_private_and_settles_once() {
             break;
         }
     }
+    assert_eq!(
+        task,
+        fixture
+            .events
+            .download_center()
+            .snapshot()
+            .1
+            .first()
+            .map(|task| task.id())
+    );
     assert!(discover(fixture.profiles()).instances.is_empty());
     cancellation.cancel();
     assert_eq!(

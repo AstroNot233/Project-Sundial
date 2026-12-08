@@ -46,6 +46,10 @@ pub struct ModpackRequest {
 }
 
 impl ModpackRequest {
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+
     pub fn install(
         data: impl Into<DataRoot>,
         pack: ModpackInspectView,
@@ -163,6 +167,10 @@ impl ModpackHandler {
                 let selected = pack.selected_options(&selected)?;
                 let pack = pack.shared_pack();
                 let owner = super::install::begin_task(&self.downloads, &folder)?;
+                context.report(ModpackProgressEvent {
+                    task: Some(owner.id()),
+                    ..ModpackProgressEvent::default()
+                });
                 let plan = plan_pack(&pack, &selected, automatic, &context, &owner).await?;
                 let destination = minecraft.map(|root| (root, folder));
                 PendingInstall::new(data, name.clone(), plan, destination, owner).await?

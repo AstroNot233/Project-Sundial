@@ -50,7 +50,7 @@ impl ModpackImport {
         self.folder_name.update(cx, |input, cx| {
             input.set_value(pack.name().to_owned(), window, cx)
         });
-        self.state = State::Preview(Preview::new(pack, cx));
+        self.state = State::Preview(Preview::new(pack));
         self.focus_modpack(window, cx);
     }
 }

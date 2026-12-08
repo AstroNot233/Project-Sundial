@@ -28,6 +28,7 @@ use crate::event_subscriptions::PanelSubscriptions;
 use crate::installations::Installation;
 use crate::launches::Launch;
 use crate::modpacks::ModpackImport;
+use crate::modpacks::attempts::ModpackAttempts;
 use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
 
 pub(crate) mod accounts;
@@ -78,6 +79,7 @@ pub(crate) struct RootView {
     instance_subscriptions: instances::InstanceBindings,
     java: Entity<java::JavaPanel>,
     modpack: Entity<ModpackImport>,
+    modpack_attempts: Entity<ModpackAttempts>,
     downloads: Entity<downloads::DownloadsPanel>,
     #[cfg(feature = "dev-tools")]
     download_debug: Entity<download_debug::DownloadDebug>,

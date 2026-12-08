@@ -24,7 +24,15 @@ impl RootView {
         let profile_creation = Self::new_profile_creation(&loaded, events.clone(), window, cx);
         let (theme, language) = environment::settings_appearance(loaded.settings.as_ref());
         let game_language = Self::new_game_language_field(language, window, cx);
-        let modpack = Self::new_modpack_import(modpacks, ui.clone(), &loaded, window, cx);
+        let modpack_attempts = cx.new(|_| ModpackAttempts::new(modpacks.clone()));
+        let modpack = Self::new_modpack_import(
+            modpacks,
+            modpack_attempts.clone(),
+            ui.clone(),
+            &loaded,
+            window,
+            cx,
+        );
         let download_sources = Self::new_download_sources(loaded.settings.as_ref(), window, cx);
         let accounts =
             Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);
@@ -45,6 +53,7 @@ impl RootView {
                 theme,
                 game_language,
                 modpack,
+                modpack_attempts,
                 download_sources,
                 accounts,
                 java,
@@ -99,6 +108,7 @@ impl RootView {
             instance_subscriptions: instances::InstanceBindings::default(),
             java: init.java,
             modpack: init.modpack,
+            modpack_attempts: init.modpack_attempts,
             download_sources: init.download_sources,
             #[cfg(feature = "dev-tools")]
             inspection: instances::launch::Inspection::default(),

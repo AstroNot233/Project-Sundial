@@ -4,7 +4,11 @@
 use super::*;
 
 fn event(pack: ModpackPackState, game: ModpackGameState) -> ModpackProgressEvent {
-    ModpackProgressEvent { pack, game }
+    ModpackProgressEvent {
+        task: None,
+        pack,
+        game,
+    }
 }
 
 #[test]
