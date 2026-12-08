@@ -23,12 +23,13 @@ use crate::{
     StatefulInteractiveElement, Styled, Subscription, Window, rems, rgb, tokens, v_flex,
 };
 
+use crate::controls::menu_search_box;
 pub(crate) use anchored::anchored_element_popup;
 pub use dropdown::quiet_dropdown;
-pub use filter::{QuietFilterItem, QuietFilterMenu, quiet_filter_dropdown};
+pub use filter::{QuietFilterItem, QuietFilterMenu};
+pub use filter_view::quiet_filter_dropdown;
 use item::MenuEntry;
 pub use item::QuietMenuItem;
-pub(crate) use render::menu_search_box;
 
 const SCROLL_TO_CHECKED_FRAMES: u8 = 4;
 
@@ -338,12 +339,7 @@ impl Focusable for QuietMenu {
 impl Render for QuietMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         if self.scrollable {
-            render::scroll_to_checked(
-                &self.entries,
-                &self.scroll_handle,
-                &mut self.scroll_to_checked_frames,
-                cx,
-            );
+            self.scroll_to_checked(cx);
         }
         let colors = Palette::current(cx).colors();
         let visible = self.visible_indices(cx);
@@ -374,7 +370,7 @@ impl Render for QuietMenu {
                     .min_w(min_width)
                     .max_w(max_width)
                     .when_some(self.search_input.as_ref(), |list, input| {
-                        list.child(render::menu_search_box("quiet-menu-search", input, cx))
+                        list.child(menu_search_box("quiet-menu-search", input, cx))
                     })
                     .when(self.scrollable, |list| {
                         list.max_h(max_height)
@@ -382,9 +378,9 @@ impl Render for QuietMenu {
                             .track_scroll(&self.scroll_handle)
                     })
                     .children(
-                        visible.into_iter().map(|index| {
-                            render::render_entry(self, index, &self.entries[index], cx)
-                        }),
+                        visible
+                            .into_iter()
+                            .map(|index| self.render_entry(index, &self.entries[index], cx)),
                     ),
             )
             .when(self.scrollable, |menu| {

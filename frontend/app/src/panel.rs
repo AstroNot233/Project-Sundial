@@ -13,6 +13,7 @@ use axlauncher_core::desktop::accounts::SignInProxy;
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content::ContentClient;
 use axlauncher_core::desktop::events::{DesktopEvents, EventOrigin, EventScope};
+use axlauncher_core::desktop::instance_model::InstanceId;
 use axlauncher_core::desktop::settings::{
     SettingsClient, SettingsCommandError, SettingsReply, SettingsSnapshot, ThemeChoice,
     fallen_proxy,
@@ -239,6 +240,15 @@ impl RootView {
         if let Err(error) = self.publish_instance_selection(previous, EventOrigin::System) {
             self.show_operation_error(error.to_string());
         }
+    }
+
+    fn show_instance_content(
+        &mut self,
+        id: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.navigate(shell::Page::InstanceContent(id), window, cx);
     }
 
     fn show_operation_error(&mut self, message: impl Into<String>) {

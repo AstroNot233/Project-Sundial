@@ -17,9 +17,9 @@ use axlauncher_ui::{
     quiet_row_checkbox, search_input, tag, v_flex,
 };
 
-use super::super::Discover;
-use super::super::instance::{IndexSelection, choice_menu};
-use super::super::project_icon::icon_image;
+use super::Discover;
+use super::instance::{IndexSelection, choice_menu};
+use super::project_icon::icon_image;
 use crate::content_cart::rows::{CartRow, RowDetail, RowRole, cart_rows};
 use crate::i18n::{interpolate, tr};
 

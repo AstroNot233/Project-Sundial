@@ -22,7 +22,7 @@ use crate::{
     ui_scheduler::ui_scheduler,
 };
 
-use super::super::view::primary_name;
+use super::super::project_labels::primary_name;
 use super::{Discover, DiscoverContext, InstanceSearch};
 
 impl Discover {
@@ -138,7 +138,7 @@ impl Discover {
             return;
         };
         let (key, revision) = (key.clone(), self.cart.revision(key));
-        cx.spawn(async move |view, cx| resolve_plan(view, cx, reply, key, revision).await)
+        cx.spawn(async move |view, cx| Self::resolve_plan(view, cx, reply, key, revision).await)
             .detach();
     }
 
@@ -212,21 +212,21 @@ impl Discover {
         }
         cx.notify();
     }
-}
 
-async fn resolve_plan(
-    view: WeakEntity<Discover>,
-    cx: &mut AsyncApp,
-    reply: AnalysisReply<ContentPlan>,
-    key: CartKey,
-    revision: u64,
-) {
-    let Ok(plan) = reply.await else { return };
-    let resolved = view.update(cx, |view, cx| {
-        view.cart.resolve(&key, revision, plan);
-        cx.notify();
-    });
-    if let Err(error) = resolved {
-        tracing::debug!(%error, "Discover closed before the install plan resolved");
+    async fn resolve_plan(
+        view: WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        reply: AnalysisReply<ContentPlan>,
+        key: CartKey,
+        revision: u64,
+    ) {
+        let Ok(plan) = reply.await else { return };
+        let resolved = view.update(cx, |view, cx| {
+            view.cart.resolve(&key, revision, plan);
+            cx.notify();
+        });
+        if let Err(error) = resolved {
+            tracing::debug!(%error, "Discover closed before the install plan resolved");
+        }
     }
 }

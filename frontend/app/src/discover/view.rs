@@ -13,12 +13,6 @@ use axlauncher_core::desktop::content_catalog::{Page, ProjectSummary};
 
 use super::{Discover, Output, PageCursor, ProjectOutput, ProjectTab, tr};
 
-#[path = "view/cart_panel.rs"]
-mod cart_panel;
-#[path = "view/controls.rs"]
-mod controls;
-#[path = "view/facts.rs"]
-mod facts;
 #[path = "view/modpacks.rs"]
 mod modpacks;
 #[path = "view/project.rs"]
@@ -27,8 +21,6 @@ mod project;
 mod results;
 #[path = "view/versions.rs"]
 mod versions;
-pub(crate) use controls::provider_label;
-pub(in crate::discover) use project::primary_name;
 use project::project_heading;
 #[cfg(test)]
 use versions::file_id;

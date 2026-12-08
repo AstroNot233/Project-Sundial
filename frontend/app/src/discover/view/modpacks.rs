@@ -17,7 +17,8 @@ use crate::{
 };
 
 use super::super::DiscoverEvent;
-use super::{Discover, primary_name};
+use super::super::project_labels::primary_name;
+use super::Discover;
 
 impl Discover {
     pub(super) fn project_modpack_button(

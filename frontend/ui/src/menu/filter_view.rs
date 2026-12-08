@@ -10,13 +10,17 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveTheme, AnyElement, App, Context, DismissEvent, ElementId, EventEmitter, FocusHandle,
-    Focusable, FontWeight, Icon, IconName, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, Role, StatefulInteractiveElement, Styled, Window, div, h_flex,
-    primary_button, px, rgb, rgba, secondary_button, tokens, v_flex,
+    ActiveTheme, Anchor, AnyElement, App, AppContext, Button, Context, Disableable, DismissEvent,
+    ElementId, EventEmitter, FocusHandle, Focusable, FontWeight, Icon, IconName,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Role,
+    StatefulInteractiveElement, Styled, Window, div, h_flex, primary_button, px, rgb, rgba,
+    secondary_button, tokens, v_flex,
 };
 
-use super::filter::{QuietFilterItem, QuietFilterMenu};
+use super::{
+    anchored::anchored_view_popup,
+    filter::{QuietFilterItem, QuietFilterMenu},
+};
 
 const FOOTER_GAP: crate::Pixels = px(8.);
 
@@ -111,7 +115,7 @@ impl Render for QuietFilterView {
 
 fn render_header(
     config: &QuietFilterMenu,
-    colors: &'static tokens::Colors,
+    colors: &'static crate::palette_colors::Colors,
     cx: &mut Context<'_, QuietFilterView>,
 ) -> AnyElement {
     h_flex()
@@ -143,7 +147,10 @@ fn render_header(
         .into_any_element()
 }
 
-fn render_filter_checkbox(checked: bool, colors: &'static tokens::Colors) -> AnyElement {
+fn render_filter_checkbox(
+    checked: bool,
+    colors: &'static crate::palette_colors::Colors,
+) -> AnyElement {
     h_flex()
         .size(tokens::MENU_CHECKBOX_SIZE)
         .flex_shrink_0()
@@ -169,7 +176,7 @@ fn render_filter_row(
     index: usize,
     item: &QuietFilterItem,
     checked: bool,
-    colors: &'static tokens::Colors,
+    colors: &'static crate::palette_colors::Colors,
     cx: &mut Context<'_, QuietFilterView>,
 ) -> AnyElement {
     let foreground = cx.theme().foreground;
@@ -263,4 +270,25 @@ fn render_footer(
         .child(reset)
         .child(apply)
         .into_any_element()
+}
+
+/// Attaches an Ardot `Menu/Filter` dropdown to a button trigger.
+pub fn quiet_filter_dropdown(
+    mut trigger: Button,
+    anchor: Anchor,
+    disabled: bool,
+    build: impl Fn(&mut Window, &App) -> QuietFilterMenu + 'static,
+) -> AnyElement {
+    if disabled {
+        return trigger.disabled(true).into_any_element();
+    }
+    let id = trigger
+        .interactivity()
+        .element_id
+        .clone()
+        .unwrap_or_else(|| ElementId::Name("quiet-filter-dropdown".into()));
+    anchored_view_popup(id, trigger, anchor, true, move |window, cx| {
+        let config = build(window, cx);
+        cx.new(|cx| QuietFilterView::new(config, cx))
+    })
 }

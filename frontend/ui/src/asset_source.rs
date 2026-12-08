@@ -6,6 +6,9 @@
 
 use std::borrow::Cow;
 
+mod loader;
+pub use loader::{LoaderMark, loader_mark};
+
 use gpui_kit::assets::{Assets as KitAssets, icon_assets};
 
 use crate::{AssetSource, Result, SharedString};

@@ -13,12 +13,12 @@ use gpui_kit::{
 };
 
 use crate::{
-    App, AppContext, Bounds, Context, DismissEvent, Entity, FocusHandle, Focusable, Icon,
-    IndexPath, InputEvent, InputState, Length, Pixels, ScrollHandle, ScrollStrategy, SharedString,
-    StyleRefinement, Subscription, Task, Window, rems,
+    App, AppContext, Bounds, Context, DismissEvent, Entity, FocusHandle, Focusable, IndexPath,
+    InputEvent, InputState, Pixels, ScrollHandle, ScrollStrategy, SharedString, Subscription, Task,
+    Window,
 };
 
-use super::SelectEvent;
+use super::{SelectEvent, SelectPresentation};
 
 /// Persistent state and open lifecycle for [`super::Select`].
 pub struct SelectState<D: SelectDelegate + 'static>
@@ -33,21 +33,13 @@ where
     pub(super) highlighted: Option<IndexPath>,
     pub(super) open: bool,
     pub(super) searchable: bool,
-    pub(super) disabled: bool,
-    pub(super) active: bool,
+    pub(super) presentation: SelectPresentation,
     pub(super) bounds: Bounds<Pixels>,
     pub(super) list_scroll: UniformListScrollHandle,
     pub(super) section_scroll: ScrollHandle,
     pub(super) scroll_to_checked_frames: u8,
     pub(super) deferred_context: Option<DeferredPopover>,
-    pub(super) placeholder: Option<SharedString>,
-    pub(super) search_placeholder: Option<SharedString>,
     pub(super) applied_search_placeholder: SharedString,
-    pub(super) title_prefix: Option<SharedString>,
-    pub(super) menu_width: Length,
-    pub(super) menu_max_h: Length,
-    pub(super) icon: Option<Icon>,
-    pub(super) trigger_style: StyleRefinement,
     search_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -87,21 +79,13 @@ where
             highlighted,
             open: false,
             searchable: false,
-            disabled: false,
-            active: false,
+            presentation: SelectPresentation::default(),
             bounds: Bounds::default(),
             list_scroll: UniformListScrollHandle::default(),
             section_scroll: ScrollHandle::default(),
             scroll_to_checked_frames: 0,
             deferred_context: None,
-            placeholder: None,
-            search_placeholder: None,
             applied_search_placeholder: SharedString::default(),
-            title_prefix: None,
-            menu_width: Length::Auto,
-            menu_max_h: rems(20.).into(),
-            icon: None,
-            trigger_style: StyleRefinement::default(),
             search_task: None,
             _subscriptions: subscriptions,
         }
@@ -245,7 +229,7 @@ where
     }
 
     pub(super) fn open_from_trigger(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.disabled || self.open {
+        if self.presentation.disabled || self.open {
             return;
         }
         cx.stop_propagation();
@@ -359,16 +343,33 @@ where
 
     pub(super) fn accessibility_value(&self) -> SharedString {
         if let Some((_, item)) = self.selection.as_ref() {
-            return match self.title_prefix.as_ref() {
+            return match self.presentation.title_prefix.as_ref() {
                 Some(prefix) => format!("{prefix}{}", item.title()).into(),
                 None => item.title(),
             };
         }
-        self.placeholder.clone().unwrap_or_else(|| "Select".into())
+        self.presentation
+            .placeholder
+            .clone()
+            .unwrap_or_else(|| "Select".into())
     }
 
-    pub(super) fn update_search_placeholder(&mut self, window: &mut Window, cx: &mut App) {
-        let placeholder = self.search_placeholder.clone().unwrap_or_default();
+    pub(super) fn apply_presentation(
+        &mut self,
+        presentation: SelectPresentation,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.presentation = presentation;
+        self.update_search_placeholder(window, cx);
+    }
+
+    fn update_search_placeholder(&mut self, window: &mut Window, cx: &mut App) {
+        let placeholder = self
+            .presentation
+            .search_placeholder
+            .clone()
+            .unwrap_or_default();
         if self.applied_search_placeholder == placeholder {
             return;
         }

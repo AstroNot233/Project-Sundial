@@ -22,8 +22,8 @@ use crate::gpui::{
 };
 use crate::{
     ActiveTheme, AnyElement, App, ElementId, Hsla, IntoElement, NotificationType, Palette,
-    ParentElement, Pixels, RenderOnce, SharedString, Styled, StyledExt as _, Window, overlays, px,
-    rgb, tokens,
+    ParentElement, Pixels, RenderOnce, SharedString, Styled, StyledExt as _, Window, px, rgb,
+    tokens,
 };
 
 const INDETERMINATE_WIDTH: f32 = 0.38;
@@ -227,8 +227,8 @@ pub fn quiet_toast(
         .message(message)
         .with_type(kind)
         .autohide(!matches!(kind, NotificationType::Error))
-        .bg(overlays::surface(cx))
-        .border_color(overlays::overlay_border(cx))
+        .bg(crate::palette::overlay_surface(cx))
+        .border_color(crate::palette::overlay_border(cx))
         .rounded(tokens::POPUP_RADIUS)
         .px(px(14.))
         .py(px(14.))

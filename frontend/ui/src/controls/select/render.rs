@@ -30,8 +30,9 @@ where
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.scroll_to_selection(cx);
         let state = cx.entity();
-        let allow_open = !(self.open || self.disabled);
-        let focused = !self.disabled && (self.open || self.focus_handle.is_focused(window));
+        let allow_open = !(self.open || self.presentation.disabled);
+        let focused =
+            !self.presentation.disabled && (self.open || self.focus_handle.is_focused(window));
 
         div()
             .w_full()
@@ -82,13 +83,19 @@ where
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let colors = crate::Palette::current(cx).colors();
-        let (bg, fg, elevation) = trigger_palette(self.disabled, self.active, colors, cx);
+        let (bg, fg, elevation) = trigger_palette(
+            self.presentation.disabled,
+            self.presentation.active,
+            colors,
+            cx,
+        );
         let trailing = self
+            .presentation
             .icon
             .clone()
             .unwrap_or_else(|| Icon::new(IconName::ChevronDown))
             .size(tokens::SELECT_CHEVRON_SIZE)
-            .text_color(if self.active && !self.disabled {
+            .text_color(if self.presentation.active && !self.presentation.disabled {
                 fg
             } else {
                 cx.theme().muted_foreground
@@ -111,12 +118,12 @@ where
             .text_color(fg)
             .bg(bg)
             .when_some(elevation, |el, shadow| el.shadow(shadow))
-            .refine_style(&self.trigger_style)
-            .when(focused && !self.disabled, |el| {
+            .refine_style(&self.presentation.style)
+            .when(focused && !self.presentation.disabled, |el| {
                 el.focus_ring_style(window, cx)
             })
-            .when(self.disabled, |el| el.cursor_not_allowed())
-            .when(!self.disabled, |el| el.cursor_pointer())
+            .when(self.presentation.disabled, |el| el.cursor_not_allowed())
+            .when(!self.presentation.disabled, |el| el.cursor_pointer())
             .when(allow_open, |el| {
                 el.on_click(cx.listener(|state, _, window, cx| state.open_from_trigger(window, cx)))
             })
@@ -131,14 +138,15 @@ where
         let text: AnyElement = match self.selection.as_ref() {
             Some((_, item)) => match item.display_title() {
                 Some(el) => el,
-                None => match self.title_prefix.as_ref() {
+                None => match self.presentation.title_prefix.as_ref() {
                     Some(prefix) => format!("{prefix}{}", item.title()).into_any_element(),
                     None => item.title().into_any_element(),
                 },
             },
             None => {
                 is_placeholder = true;
-                self.placeholder
+                self.presentation
+                    .placeholder
                     .clone()
                     .unwrap_or_else(|| "Select".into())
                     .into_any_element()
@@ -160,7 +168,7 @@ where
 fn trigger_palette(
     disabled: bool,
     active: bool,
-    colors: &'static tokens::Colors,
+    colors: &'static crate::palette_colors::Colors,
     cx: &App,
 ) -> (Hsla, Hsla, Option<Vec<crate::BoxShadow>>) {
     if disabled {

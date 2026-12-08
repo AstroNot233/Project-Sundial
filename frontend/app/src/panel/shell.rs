@@ -272,7 +272,7 @@ impl RootView {
                 self.render_home(cx),
                 self.accounts.clone().into_any_element(),
             ],
-            Page::Instances => vec![self.render_instances(Self::show_instance_content, cx)],
+            Page::Instances => vec![self.render_instances(cx)],
             Page::InstanceContent(_) => vec![self.render_instance_content(cx)],
             Page::Discover => vec![self.discover.clone().into_any_element()],
             Page::Downloads => vec![self.downloads.clone().into_any_element()],

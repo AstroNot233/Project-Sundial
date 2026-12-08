@@ -53,14 +53,14 @@ where
                 state.set_open(false, cx);
             }));
 
-        surface = match self.menu_width {
+        surface = match self.presentation.menu_width {
             Length::Auto => surface.min_w(min_width).max_w(rems(31.25)),
             Length::Definite(width) => surface.w(width),
         };
 
         surface
             .when(self.searchable, |el| {
-                el.child(crate::menu::menu_search_box(
+                el.child(crate::controls::menu_search_box(
                     "quiet-select-search",
                     &self.search_input,
                     cx,
@@ -93,7 +93,7 @@ where
         .track_scroll(&self.list_scroll)
         .w_full()
         .h(tokens::MENU_ITEM_HEIGHT * count as f32)
-        .max_h(self.menu_max_h);
+        .max_h(self.presentation.menu_max_h);
 
         // Pin the rail to the list's own box; in flow it would paint past the menu.
         div()
@@ -130,7 +130,7 @@ where
                 v_flex()
                     .id("quiet-select-sections")
                     .w_full()
-                    .max_h(self.menu_max_h)
+                    .max_h(self.presentation.menu_max_h)
                     .overflow_y_scroll()
                     .track_scroll(&self.section_scroll)
                     .children(children),
@@ -178,7 +178,7 @@ where
         let highlighted = self.highlighted.is_some_and(|cur| cur.eq_row(ix));
         let (bg, text_color, weight) = row_palette(checked, highlighted, disabled, colors, cx);
 
-        let row = wire_row_interactions(
+        let row = Self::wire_row_interactions(
             h_flex()
                 .id(ix)
                 .role(Role::MenuItem)
@@ -222,36 +222,31 @@ where
             cx.notify();
         }
     }
-}
-
-fn wire_row_interactions<D>(
-    row: Stateful<crate::Div>,
-    ix: IndexPath,
-    disabled: bool,
-    cx: &mut Context<'_, SelectState<D>>,
-) -> Stateful<crate::Div>
-where
-    D: SelectDelegate + 'static,
-    <D::Item as SelectItem>::Value: PartialEq + Clone,
-{
-    if disabled {
-        return row.cursor_default();
+    fn wire_row_interactions(
+        row: Stateful<crate::Div>,
+        ix: IndexPath,
+        disabled: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<crate::Div> {
+        if disabled {
+            return row.cursor_default();
+        }
+        row.cursor_pointer()
+            .on_hover(cx.listener(move |state, hovered, _, cx| {
+                state.handle_row_hover(ix, *hovered, cx);
+            }))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |state, _, window, cx| {
+                state.confirm_index(ix, window, cx);
+            }))
     }
-    row.cursor_pointer()
-        .on_hover(cx.listener(move |state, hovered, _, cx| {
-            state.handle_row_hover(ix, *hovered, cx);
-        }))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |state, _, window, cx| {
-            state.confirm_index(ix, window, cx);
-        }))
 }
 
 fn row_palette(
     checked: bool,
     highlighted: bool,
     disabled: bool,
-    colors: &'static tokens::Colors,
+    colors: &'static crate::palette_colors::Colors,
     cx: &App,
 ) -> (Option<Hsla>, Hsla, FontWeight) {
     if disabled {

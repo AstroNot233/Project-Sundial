@@ -1,12 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Catalog facts shown on a result row: categories, downloads and freshness.
+//! Localized project names, categories and metadata shown in Discover.
 
+use axlauncher_core::desktop::{content_catalog::ProjectSummary, settings::LauncherLanguage};
 use axlauncher_ui::App;
 use jiff::{SignedDuration, Timestamp};
 
-use crate::i18n::{interpolate, tr};
+use crate::i18n::{interpolate, language, tr};
+
+/// The project name in the launcher language, when the index knows one.
+pub(super) fn primary_name<'a>(project: &'a ProjectSummary, cx: &App) -> &'a str {
+    match language(cx) {
+        LauncherLanguage::English => project.name_en.as_deref(),
+        LauncherLanguage::SimplifiedChinese => project.name_zh.as_deref(),
+    }
+    .unwrap_or(&project.name)
+}
 
 /// Category tags shown on one row before the rest are left out.
 const MAX_CATEGORIES: usize = 2;

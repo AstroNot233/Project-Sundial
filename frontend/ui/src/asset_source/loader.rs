@@ -45,14 +45,14 @@ fn png(bytes: &'static [u8]) -> Arc<Image> {
 }
 
 static FABRIC: LazyLock<Arc<Image>> =
-    LazyLock::new(|| png(include_bytes!("../assets/loaders/fabric.png")));
+    LazyLock::new(|| png(include_bytes!("../../assets/loaders/fabric.png")));
 static NEOFORGE: LazyLock<Arc<Image>> =
-    LazyLock::new(|| png(include_bytes!("../assets/loaders/neoforge.png")));
+    LazyLock::new(|| png(include_bytes!("../../assets/loaders/neoforge.png")));
 // Forge's light anvil would vanish on light surfaces, so the light theme draws it dark.
 static FORGE_DARK: LazyLock<Arc<Image>> =
-    LazyLock::new(|| svg(include_bytes!("../assets/loaders/forge-dark.svg")));
+    LazyLock::new(|| svg(include_bytes!("../../assets/loaders/forge-dark.svg")));
 static FORGE_LIGHT: LazyLock<Arc<Image>> =
-    LazyLock::new(|| svg(include_bytes!("../assets/loaders/forge-light.svg")));
+    LazyLock::new(|| svg(include_bytes!("../../assets/loaders/forge-light.svg")));
 
 /// Draws `mark` at `size` in the current theme's colours.
 pub fn loader_mark(mark: LoaderMark, size: Pixels, cx: &App) -> Img {
@@ -63,5 +63,5 @@ pub fn loader_mark(mark: LoaderMark, size: Pixels, cx: &App) -> Img {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/frontend/ui/src/loader.rs"]
+#[path = "../../../../tests/frontend/ui/src/asset_source/loader.rs"]
 mod tests;

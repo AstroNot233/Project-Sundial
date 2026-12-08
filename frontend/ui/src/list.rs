@@ -4,24 +4,54 @@
 //! Rows of Ardot's `ListRow` set. A row owns its tier fill, selection and
 //! column geometry; the caller fills the columns and owns every interaction.
 
-mod column;
-mod header;
-
-use gpui_kit::{component::button::ButtonCustomVariant, prelude::FluentBuilder};
+use gpui_kit::{
+    base::LogicalStyledExt, component::button::ButtonCustomVariant, prelude::FluentBuilder,
+};
 
 use crate::{
-    ActiveTheme, App, Button, ButtonVariants, Div, ElementId, Icon, InteractiveElement,
-    IntoElement, Palette, ParentElement, SharedString, Sizable, Size, Stateful, Styled, div,
-    h_flex, rgb, rgba,
+    ActiveTheme, App, Button, ButtonVariants, Div, ElementId, Icon, IconName, InteractiveElement,
+    Palette, ParentElement, SharedString, Sizable, Size, Stateful, Styled, TagKind, div, h_flex,
+    rgb, rgba, tag,
     tokens::{self, list},
     v_flex,
 };
 
-pub use column::ListColumn;
-pub use header::{
-    ListSort, list_group_header, list_group_toggle, list_header, list_header_cell,
-    list_section_label,
-};
+/// A column shared by a row kind and its column header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListColumn {
+    /// The leading selection checkbox.
+    Select,
+    /// The icon well.
+    Art,
+    /// The title and metadata column that takes the remaining width.
+    Primary,
+    /// The installed version and file name.
+    Version,
+    /// The mod loader label.
+    Loader,
+    /// The Minecraft version in a monospaced face.
+    GameVersion,
+    /// The trailing actions.
+    Actions,
+}
+
+impl ListColumn {
+    pub(super) fn sized(self, kind: ListRowKind, cell: Div) -> Div {
+        match self {
+            Self::Select => cell.w(tokens::SWITCH_THUMB).flex_shrink_0(),
+            Self::Art => cell.w(art_size(kind)).flex_shrink_0(),
+            Self::Primary => cell.flex_1().min_w_0(),
+            Self::Version => cell.w(list::VERSION_COLUMN).flex_shrink_1().min_w_0(),
+            Self::Loader => cell.w(list::LOADER_COLUMN).flex_shrink_1().min_w_0(),
+            Self::GameVersion => cell.w(list::GAME_VERSION_COLUMN).flex_shrink_1().min_w_0(),
+            Self::Actions => match kind {
+                ListRowKind::Instance => cell.w(list::INSTANCE_ACTIONS).flex_shrink_0(),
+                ListRowKind::Content => cell.w(list::CONTENT_ACTIONS).flex_shrink_0(),
+                ListRowKind::Resource => cell.flex_shrink_0(),
+            },
+        }
+    }
+}
 
 /// Density and column layout of a list row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,190 +162,6 @@ pub fn list_primary(kind: ListRowKind, title: Div) -> Div {
     ListColumn::Primary.sized(kind, v_flex().gap(gap).child(title))
 }
 
-/// Builds a truncated row title; a `dimmed` title marks disabled content.
-pub fn list_title(kind: ListRowKind, text: impl Into<SharedString>, dimmed: bool, cx: &App) -> Div {
-    let (size, line) = match kind {
-        ListRowKind::Content => (list::TITLE_TEXT, list::TITLE_LINE),
-        ListRowKind::Instance => (list::TITLE_LARGE_TEXT, list::TITLE_LARGE_LINE),
-        ListRowKind::Resource => (list::TITLE_LARGE_TEXT, list::RESOURCE_TITLE_LINE),
-    };
-    let color = if dimmed {
-        cx.theme().muted_foreground
-    } else {
-        cx.theme().foreground
-    };
-    let gap = match kind {
-        ListRowKind::Resource => list::RESOURCE_TAG_GAP,
-        ListRowKind::Instance | ListRowKind::Content => list::TITLE_GAP,
-    };
-    h_flex().min_w_0().gap(gap).child(
-        div()
-            .min_w_0()
-            .truncate()
-            .text_size(size)
-            .line_height(line)
-            .font_weight(tokens::ACTION_WEIGHT)
-            .text_color(color)
-            .child(text.into()),
-    )
-}
-
-/// Builds a line of secondary metadata items separated by the design gap.
-pub fn list_meta_line() -> Div {
-    h_flex().min_w_0().gap(list::META_GROUP_GAP)
-}
-
-/// Builds the wider-spaced line of resource statistics.
-pub fn list_stat_line() -> Div {
-    h_flex().flex_shrink_0().gap(list::STAT_GROUP_GAP)
-}
-
-/// Builds one metadata item, optionally led by a small icon.
-pub fn list_meta(icon: Option<Icon>, text: impl Into<SharedString>, cx: &App) -> Div {
-    let muted = cx.theme().muted_foreground;
-    h_flex()
-        .min_w_0()
-        .gap(list::META_GAP)
-        .children(icon.map(|icon| icon.size(list::META_ICON).text_color(muted)))
-        .child(meta_text(text, muted))
-}
-
-fn meta_text(text: impl Into<SharedString>, color: crate::Hsla) -> Div {
-    div()
-        .min_w_0()
-        .truncate()
-        .text_size(list::META_TEXT)
-        .line_height(list::META_LINE)
-        .font_weight(tokens::INPUT_WEIGHT)
-        .text_color(color)
-        .child(text.into())
-}
-
-/// Builds a resource description line under the title.
-pub fn list_description(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .truncate()
-        .text_size(list::VALUE_TEXT)
-        .line_height(list::VALUE_LINE)
-        .font_weight(tokens::INPUT_WEIGHT)
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
-}
-
-/// Builds a download or update statistic with an emphasized value.
-pub fn list_stat(
-    icon: impl Into<Icon>,
-    value: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    cx: &App,
-) -> Div {
-    let colors = Palette::current(cx).colors();
-    let muted = cx.theme().muted_foreground;
-    h_flex()
-        .flex_shrink_0()
-        .gap(list::META_GAP)
-        .child(icon.into().size(list::VALUE_TEXT).text_color(muted))
-        .child(
-            meta_text(value, rgb(colors.icon_button_foreground).into())
-                .font_weight(tokens::ACTION_WEIGHT),
-        )
-        .child(meta_text(label, muted))
-}
-
-/// Builds the version column: an emphasized value above its file name.
-pub fn list_version(
-    value: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    dimmed: bool,
-    cx: &App,
-) -> Div {
-    let value_color = if dimmed {
-        cx.theme().muted_foreground
-    } else {
-        cx.theme().foreground
-    };
-    ListColumn::Version.sized(
-        ListRowKind::Content,
-        v_flex()
-            .gap(list::CONTENT_TITLE_GAP)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(list::VALUE_TEXT)
-                    .line_height(list::VALUE_LINE)
-                    .font_weight(tokens::SELECT_WEIGHT)
-                    .text_color(value_color)
-                    .child(value.into()),
-            )
-            .child(meta_text(detail, cx.theme().muted_foreground)),
-    )
-}
-
-/// Builds the loader column with its mark and name.
-///
-/// `kind` is the stored loader kind; loaders without a drawn mark get a neutral glyph.
-pub fn list_loader(kind: &str, name: impl Into<SharedString>, cx: &App) -> Div {
-    let colors = Palette::current(cx).colors();
-    let mark = match crate::LoaderMark::for_kind(kind) {
-        Some(mark) => crate::loader_mark(mark, list::LABEL_ICON, cx).into_any_element(),
-        None => Icon::new(crate::DesignIcon::Layers)
-            .size(list::LABEL_ICON)
-            .text_color(cx.theme().muted_foreground)
-            .into_any_element(),
-    };
-    ListColumn::Loader.sized(
-        ListRowKind::Instance,
-        h_flex().gap(list::LABEL_GAP).child(mark).child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(list::VALUE_TEXT)
-                .line_height(list::VALUE_LINE)
-                .font_weight(tokens::INPUT_WEIGHT)
-                .text_color(rgb(colors.icon_button_foreground))
-                .child(name.into()),
-        ),
-    )
-}
-
-/// Builds the monospaced game version column; callers may append a kind tag.
-pub fn list_game_version(version: impl Into<SharedString>, cx: &App) -> Div {
-    ListColumn::GameVersion.sized(
-        ListRowKind::Instance,
-        h_flex().gap_2().child(
-            div()
-                .min_w_0()
-                .truncate()
-                .font_family(tokens::TAG_COUNT_FONT_FAMILY)
-                .text_size(list::VALUE_TEXT)
-                .line_height(list::VALUE_LINE)
-                .font_weight(tokens::INPUT_WEIGHT)
-                .text_color(cx.theme().foreground)
-                .child(version.into()),
-        ),
-    )
-}
-
-/// Builds the small inline badge that marks a disabled or dependency entry.
-pub fn list_badge(label: impl Into<SharedString>, cx: &App) -> Div {
-    let colors = Palette::current(cx).colors();
-    h_flex()
-        .flex_shrink_0()
-        .h(list::BADGE_HEIGHT)
-        .px(list::BADGE_INSET)
-        .rounded(tokens::TAG_RADIUS)
-        .bg(rgb(colors.tag))
-        .shadow(colors.tag_elevation())
-        .text_size(list::BADGE_TEXT)
-        .line_height(list::BADGE_HEIGHT)
-        .font_weight(tokens::INPUT_WEIGHT)
-        .text_color(cx.theme().muted_foreground)
-        .child(label.into())
-}
-
 /// Builds the trailing action column, aligned to the row's end.
 pub fn list_actions(kind: ListRowKind) -> Div {
     let gap = match kind {
@@ -384,6 +230,153 @@ pub fn list_update_icon(icon: impl Into<Icon>, cx: &App) -> Div {
                 .size(list::ACTION_ICON)
                 .text_color(rgb(Palette::current(cx).list_colors().update)),
         )
+}
+
+/// Direction of the active sort column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListSort {
+    Ascending,
+    Descending,
+}
+
+/// Builds the band above a group of rows; the caller appends trailing actions.
+pub fn list_group_header(id: impl Into<ElementId>, toggle: Button, cx: &App) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .w_full()
+        .flex_shrink_0()
+        .h(list::GROUP_HEIGHT)
+        .pt(list::GROUP_TOP)
+        .pl(list::GROUP_START - list::ACTION_GAP)
+        .pr(list::GROUP_END)
+        .justify_between()
+        .bg(cx.theme().background)
+        .child(toggle)
+}
+
+/// Builds the disclosure button with a group's name and member count.
+pub fn list_group_toggle(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    count: usize,
+    expanded: bool,
+    cx: &App,
+) -> Button {
+    let colors = Palette::current(cx).colors();
+    let hover = rgba(colors.icon_button_hover).into();
+    let label = label.into();
+    let id = id.into();
+    let chevron = if expanded {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    let style = ButtonCustomVariant::new(cx)
+        .foreground(cx.theme().foreground)
+        .hover(hover)
+        .active(hover);
+    Button::new(id.clone())
+        .custom(style)
+        .h(list::GROUP_ACTION)
+        .ps(list::ACTION_GAP, cx)
+        .pe(list::ACTION_GAP, cx)
+        .rounded(list::ACTION_RADIUS)
+        .toggled(expanded)
+        .accessibility_label(SharedString::from(format!("{label}, {count}")))
+        .child(
+            h_flex()
+                .gap(list::GROUP_GAP)
+                .child(
+                    Icon::new(chevron)
+                        .size(list::GROUP_CHEVRON)
+                        .text_color(rgb(colors.icon_button_foreground)),
+                )
+                .child(
+                    div()
+                        .text_size(list::TITLE_TEXT)
+                        .line_height(list::TITLE_LINE)
+                        .font_weight(tokens::ACTION_WEIGHT)
+                        .child(label),
+                )
+                .child(tag((id, "count"), TagKind::Count, count.to_string(), cx)),
+        )
+}
+
+/// Builds the caption and rule that introduce rows outside every group.
+pub fn list_section_label(label: impl Into<SharedString>, cx: &App) -> Div {
+    let colors = Palette::current(cx).list_colors();
+    h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .h(list::SECTION_HEIGHT)
+        .pt(list::SECTION_TOP)
+        .pb(list::SECTION_BOTTOM)
+        .pl(list::SECTION_START)
+        .pr(list::GROUP_END)
+        .gap(list::SECTION_GAP)
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(list::META_TEXT)
+                .line_height(list::META_LINE)
+                .font_weight(tokens::SELECT_WEIGHT)
+                .text_color(cx.theme().muted_foreground)
+                .child(label.into()),
+        )
+        .child(div().flex_1().h_px().bg(rgba(colors.section_rule)))
+}
+
+/// Builds a column header row whose columns line up with rows of `kind`.
+pub fn list_header(kind: ListRowKind, cx: &App) -> Div {
+    let colors = Palette::current(cx).list_colors();
+    let header = h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .h(list::HEADER_HEIGHT)
+        .border_b_1()
+        .border_color(rgba(colors.rule))
+        .bg(cx.theme().background);
+    match kind {
+        ListRowKind::Instance => header.px(list::INSTANCE_INSET).gap(list::INSTANCE_GAP),
+        ListRowKind::Content | ListRowKind::Resource => header
+            .pl(list::CONTENT_START)
+            .pr(list::CONTENT_END)
+            .gap(list::CONTENT_GAP),
+    }
+}
+
+/// Builds a column caption; the active sort column carries the accent and an arrow.
+pub fn list_header_cell(
+    kind: ListRowKind,
+    column: ListColumn,
+    label: impl Into<SharedString>,
+    sort: Option<ListSort>,
+    cx: &App,
+) -> Div {
+    let colors = Palette::current(cx).colors();
+    let color = if sort.is_some() {
+        rgb(colors.accent_text).into()
+    } else {
+        cx.theme().muted_foreground
+    };
+    column.sized(
+        kind,
+        h_flex()
+            .gap(list::ACTION_GAP)
+            .text_size(list::HEADER_TEXT)
+            .line_height(list::HEADER_LINE)
+            .font_weight(list::HEADER_WEIGHT)
+            .text_color(color)
+            .child(div().min_w_0().truncate().child(label.into()))
+            .children(sort.map(|sort| {
+                Icon::new(match sort {
+                    ListSort::Ascending => IconName::ArrowUp,
+                    ListSort::Descending => IconName::ArrowDown,
+                })
+                .size(list::HEADER_SORT_ICON)
+                .text_color(color)
+            })),
+    )
 }
 
 #[cfg(test)]

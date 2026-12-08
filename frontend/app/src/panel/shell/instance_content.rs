@@ -4,10 +4,10 @@
 //! The content page of one instance: its detail header, then the content tools
 //! and list, with a route into Discover bound to the instance.
 
-use axlauncher_core::desktop::instance_model::{Instance, InstanceId};
+use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    AnyElement, Button, Context, DesignIcon, Disableable, Div, Entity, IconName, IntoElement,
+    AnyElement, App, Button, Context, DesignIcon, Disableable, Div, Entity, IconName, IntoElement,
     Label, ListRowKind, QuietTabs, ScrollableElement, Window, detail_header_surface,
     detail_header_title, div, filled_icon_button, h_flex, list_art, list_meta, navigation_tile,
     play_button, v_flex,
@@ -33,15 +33,6 @@ impl RootView {
             Some(page) => self.navigation_button(page, cx),
             None => idle_content_tile(cx),
         }
-    }
-
-    pub(in crate::panel) fn show_instance_content(
-        &mut self,
-        id: InstanceId,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.navigate(Page::InstanceContent(id), window, cx);
     }
 
     pub(super) fn render_instance_content(&self, cx: &mut Context<'_, Self>) -> AnyElement {
@@ -163,7 +154,7 @@ impl RootView {
 }
 
 /// The loader with its build, then the game version.
-fn detail_meta(entry: &Instance, cx: &Context<'_, RootView>) -> Vec<Div> {
+fn detail_meta(entry: &Instance, cx: &App) -> Vec<Div> {
     let Some(game) = entry.game() else {
         return Vec::new();
     };

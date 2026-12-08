@@ -3,17 +3,11 @@
 
 use axlauncher_core::desktop::instance_model::{Instance, InstanceId};
 use axlauncher_ui::prelude::*;
-use axlauncher_ui::{
-    Button, Context, Disableable, Input, IntoElement, Label, Sizable, Window, h_flex,
-};
+use axlauncher_ui::{Button, Context, Disableable, Input, IntoElement, Label, Sizable, h_flex};
 
 use crate::{discover::InstanceChoice, i18n::tr};
 
 use super::super::RootView;
-
-/// Opens the content view for one instance; the shell decides where it appears.
-pub(in crate::panel) type OpenInstanceContent =
-    fn(&mut RootView, InstanceId, &mut Window, &mut Context<'_, RootView>);
 
 impl RootView {
     /// Hands Discover the instances its install list can target.
@@ -42,7 +36,6 @@ impl RootView {
     pub(super) fn instance_content_button(
         &self,
         instance: &Instance,
-        open: OpenInstanceContent,
         cx: &Context<'_, Self>,
     ) -> Option<Button> {
         instance.content_instance()?;
@@ -55,7 +48,9 @@ impl RootView {
             .label(tr(cx, "instances.content"))
             .small()
             .disabled(self.paths.is_none())
-            .on_click(cx.listener(move |view, _, window, cx| open(view, id, window, cx))),
+            .on_click(
+                cx.listener(move |view, _, window, cx| view.show_instance_content(id, window, cx)),
+            ),
         )
     }
 
