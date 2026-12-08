@@ -94,10 +94,6 @@ fn archive_from_hash(
 }
 
 impl ArchivedFile {
-    pub fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
     pub fn sha1(&self) -> &Sha1 {
         &self.sha1
     }

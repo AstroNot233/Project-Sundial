@@ -106,7 +106,7 @@ pub(super) fn with_metadata(
         Ok(None) => (),
         Err(error) => tracing::warn!(%error, "could not read the instance pack lock"),
     }
-    list.needs_refresh = ContentEntry::read_metadata(
+    list.needs_refresh |= ContentEntry::read_metadata(
         &mut list.entries,
         &ContentIndex::new(data),
         target.as_ref(),
@@ -117,11 +117,11 @@ pub(super) fn with_metadata(
 
 pub(super) fn cached_entries(
     instance: &ContentInstance,
+    cache: &Cache,
 ) -> Result<Vec<ContentEntry>, ContentError> {
     let target = instance.target()?;
-    let cache = instance.read_cache()?;
     let update = local_update_state(target.as_ref());
-    let mut entries = cached_content(&cache)
+    let mut entries = cached_content(cache)
         .map(|(path, row, kind, enabled)| {
             ContentEntry::local(
                 path.as_str(),

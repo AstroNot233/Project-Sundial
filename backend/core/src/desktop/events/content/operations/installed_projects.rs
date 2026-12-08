@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, sync::Arc};
 
 use axlauncher_content_index::{ContentIndex, Freshen, IndexError, Sha1};
 use axlauncher_instance_content::file_reads::LocalHash;
-use axlauncher_state::profile::{ContentDestination, content_basis};
+use axlauncher_state::profile::{ContentBasis, ContentDestination, content_basis};
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
 
@@ -18,13 +18,15 @@ use super::super::{
 };
 use super::plan::{plan_error, scan_installed};
 
-const LOOKUP_BUDGET: Duration = Duration::from_secs(5);
-const PROVIDERS: [Platform; 2] = [Platform::Modrinth, Platform::CurseForge];
+fn providers(curseforge: bool) -> impl Iterator<Item = Platform> {
+    std::iter::once(Platform::Modrinth).chain(curseforge.then_some(Platform::CurseForge))
+}
 
 /// Confirmed enabled projects, with providers that still have unchecked local files.
 pub struct InstalledProjects {
     projects: BTreeSet<ProjectRef>,
     unchecked: BTreeSet<Platform>,
+    basis: ContentBasis,
 }
 
 impl InstalledProjects {
@@ -42,23 +44,50 @@ impl InstalledProjects {
                 .platform()
                 .is_some_and(|platform| !self.has_unchecked_files(platform))
     }
+
+    fn matches(&self, basis: &ContentBasis) -> bool {
+        &self.basis == basis
+    }
 }
 
 impl DesktopContent {
-    /// Reads enabled projects from the current install destination for Discover.
+    /// A retained destination snapshot avoids rehashing unchanged files on window focus.
     pub async fn installed_projects(
         &self,
         instance: &ContentInstance,
         destination: ContentDestination,
-    ) -> Result<InstalledProjects, ContentError> {
+        previous: Option<Arc<InstalledProjects>>,
+    ) -> Result<Option<InstalledProjects>, ContentError> {
         if !instance.belongs_to(&self.data) {
             return Err(ContentError::InstanceChanged);
         }
-        let _foreground = self.tasks.hold_inspection(instance.game_directory());
+        let tasks = Arc::clone(&self.tasks);
         let data = self.data.clone();
         let instance = instance.clone();
-        on_remote(move || inspect(data, instance, destination)).await
+        on_remote(move || async move {
+            inspect_if_changed(&tasks, data, instance, destination, previous.as_deref()).await
+        })
+        .await
     }
+}
+
+async fn inspect_if_changed(
+    tasks: &super::super::ContentTasks,
+    data: DataDir,
+    instance: ContentInstance,
+    destination: ContentDestination,
+    previous: Option<&InstalledProjects>,
+) -> Result<Option<InstalledProjects>, ContentError> {
+    instance.target()?;
+    let directory = instance.game_directory();
+    if let Some(previous) = previous {
+        let basis = content_basis(directory, &destination).map_err(plan_error)?;
+        if previous.matches(&basis) {
+            return Ok(None);
+        }
+    }
+    let _foreground = tasks.hold_inspection(directory)?;
+    inspect(data, instance, destination).await.map(Some)
 }
 
 async fn inspect(
@@ -66,41 +95,41 @@ async fn inspect(
     instance: ContentInstance,
     destination: ContentDestination,
 ) -> Result<InstalledProjects, ContentError> {
-    instance.target()?;
     let directory = instance.game_directory();
     let basis = content_basis(directory, &destination).map_err(plan_error)?;
-    let archives = scan_installed(&instance, &destination).await?;
-    let hashes: Vec<_> = archives
-        .iter()
-        .filter(|file| file.is_enabled())
-        .map(|file| file.sha1().clone())
-        .collect();
+    let archives = scan_installed(&instance, &destination, true).await?;
+    let hashes: Vec<_> = archives.iter().map(|file| file.sha1().clone()).collect();
     let index = ContentIndex::new(&data);
-    let needed = lookups_needed(&index, &hashes).map_err(plan_error)?;
+    let curseforge = DesktopCurseForge.is_configured();
+    let needed = lookups_needed(&index, &hashes, curseforge).map_err(plan_error)?;
     if !needed.is_empty() {
         let locals = archives
             .iter()
-            .filter(|file| file.is_enabled() && needed.contains(file.sha1()))
+            .filter(|file| needed.contains(file.sha1()))
             .map(|file| file.local_hash(directory))
             .collect();
         identify(&data, locals).await;
     }
-    if content_basis(directory, &destination).map_err(plan_error)? != basis {
+    let snapshot =
+        installed_snapshot(&data, &index, &hashes, curseforge, basis).map_err(plan_error)?;
+    if !snapshot.matches(&content_basis(directory, &destination).map_err(plan_error)?) {
         return Err(plan_error(
             "the content directory changed during the installation check",
         ));
     }
     instance.target()?;
-    installed_snapshot(&data, &index, &hashes).map_err(plan_error)
+    Ok(snapshot)
 }
 
-fn lookups_needed(index: &ContentIndex, hashes: &[Sha1]) -> Result<BTreeSet<Sha1>, IndexError> {
+fn lookups_needed(
+    index: &ContentIndex,
+    hashes: &[Sha1],
+    curseforge: bool,
+) -> Result<BTreeSet<Sha1>, IndexError> {
     let index = index.session()?;
     let mut needed = BTreeSet::new();
-    for platform in PROVIDERS {
-        if platform == Platform::Modrinth || DesktopCurseForge.is_configured() {
-            needed.extend(index.lookup_needs(hashes, platform, Freshen::Expired)?);
-        }
+    for platform in providers(curseforge) {
+        needed.extend(index.lookup_needs(hashes, platform, Freshen::Expired)?);
     }
     Ok(needed)
 }
@@ -109,17 +138,8 @@ async fn identify(data: &DataDir, hashes: Vec<LocalHash>) {
     let catalog = DesktopModrinth::new(data.clone()).ok();
     let _lease = catalog.as_ref().map(DesktopModrinth::hold);
     let modern = catalog.as_ref().map(ModrinthPort);
-    match tokio::time::timeout(
-        LOOKUP_BUDGET,
-        identify_archives(data, modern.as_ref(), hashes),
-    )
-    .await
-    {
-        Ok(Ok(())) => (),
-        Ok(Err(error)) => {
-            tracing::debug!(%error, "could not identify all installed archives for Discover");
-        }
-        Err(_) => tracing::debug!("installed archive lookups timed out"),
+    if let Err(error) = identify_archives(data, modern.as_ref(), hashes, []).await {
+        tracing::debug!(%error, "could not identify all installed archives for Discover");
     }
 }
 
@@ -127,6 +147,8 @@ fn installed_snapshot(
     data: &DataDir,
     index: &ContentIndex,
     hashes: &[Sha1],
+    curseforge: bool,
+    basis: ContentBasis,
 ) -> Result<InstalledProjects, IndexError> {
     let index = index.session()?;
     let mut projects: BTreeSet<_> = index
@@ -142,19 +164,18 @@ fn installed_snapshot(
         }
     }
     let mut unchecked = BTreeSet::new();
-    for platform in PROVIDERS {
-        let needed = index.lookup_needs(hashes, platform, Freshen::Expired)?;
-        let cached_misses: BTreeSet<_> = index
-            .lookup_misses(&needed, platform)?
-            .into_iter()
-            .collect();
-        if needed.iter().any(|hash| !cached_misses.contains(hash)) {
+    for platform in providers(curseforge) {
+        if !index
+            .lookup_needs(hashes, platform, Freshen::Expired)?
+            .is_empty()
+        {
             unchecked.insert(platform);
         }
     }
     Ok(InstalledProjects {
         projects,
         unchecked,
+        basis,
     })
 }
 

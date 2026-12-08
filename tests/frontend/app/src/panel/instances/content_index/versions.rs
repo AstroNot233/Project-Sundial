@@ -23,7 +23,10 @@ fn late_version_pages_cannot_replace_the_current_results() {
         service: axlauncher_core::desktop::bootstrap::content_client(&lifecycle.events())
             .bind(data),
         instance: ContentInstance::new(&entry),
-        path: "mods/example.jar".into(),
+        selection: ContentSelection {
+            relative_path: "mods/example.jar".into(),
+            sha1: None,
+        },
     };
     let choose: Rc<Choose> = Rc::new(|_, _, _| {});
     let app = TestAppContext::single();

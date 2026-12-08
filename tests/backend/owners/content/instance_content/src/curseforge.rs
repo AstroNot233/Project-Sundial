@@ -16,7 +16,7 @@ const FINGERPRINT: u32 = 1_621_425_345;
 const OTHER_HASH: &str = "a000000000000000000000000000000000000000";
 
 #[derive(Default)]
-struct Fake {
+pub(crate) struct Fake {
     failure: Option<CatalogError>,
     calls: AtomicUsize,
     matches_pack: bool,

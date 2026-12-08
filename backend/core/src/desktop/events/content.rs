@@ -45,9 +45,9 @@ pub use axlauncher_state::profile::ContentDestination;
 pub use instance::ContentInstance;
 pub use listing::ContentList;
 pub use observe::{
-    ContentMaintenanceCompleted, ContentOperationKind, ContentOperationTerminal,
-    ContentRefreshEvent, ContentRefreshTerminal, ContentStage, OperationOutcome, RefreshKind,
-    RefreshOutcome,
+    ContentInventoryChanged, ContentMaintenanceCompleted, ContentOperationKind,
+    ContentOperationTerminal, ContentRefreshEvent, ContentRefreshTerminal, ContentStage,
+    OperationOutcome, RefreshKind, RefreshOutcome,
 };
 pub use operations::{
     BackupOutcome, ContentClient, ContentInstallReport, ContentOperation, ContentOutput,

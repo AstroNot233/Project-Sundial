@@ -242,38 +242,31 @@ pub(super) async fn identify_archives(
     data: &DataDir,
     modern: Option<&ModrinthPort<'_>>,
     hashes: Vec<LocalHash>,
+    required: impl IntoIterator<Item = super::Platform>,
 ) -> Result<(), ContentError> {
-    let catalog = modern.ok_or_else(|| {
-        ContentError::Plan("could not identify installed content through Modrinth".into())
-    })?;
-    let (send, receive) = mpsc::unbounded_channel();
-    for hash in hashes {
-        send.send(hash).map_err(|_| ContentError::Runtime)?;
-    }
-    drop(send);
-    let (progress, _updates) = mpsc::unbounded_channel();
+    use super::Platform;
     let forge = DesktopCurseForge
         .is_configured()
         .then_some(&DesktopCurseForge);
-    let coverage = resolve(
-        ContentIndex::new(data),
-        receive,
-        ResolveContext {
-            catalog,
-            forge,
-            icons: &ProjectImages,
-            progress: &progress,
-            mode: Freshen::Expired,
-            target: None,
-            stop: &CancellationToken::new(),
-            include_icons: false,
-        },
+    let (modern, forge) = axlauncher_instance_content::identify_archives(
+        &ContentIndex::new(data),
+        hashes,
+        modern,
+        forge,
+        Duration::from_secs(5),
     )
     .await;
-    match coverage {
-        RemoteCoverage::Complete | RemoteCoverage::Modrinth => Ok(()),
-        other => Err(ContentError::Plan(format!(
-            "could not identify installed content: {other:?}"
-        ))),
+    tracing::debug!(?modern, ?forge, "installed archive lookup finished");
+    for platform in required {
+        let (coverage, expected) = match platform {
+            Platform::Modrinth => (modern, RemoteCoverage::Modrinth),
+            Platform::CurseForge => (forge, RemoteCoverage::Complete),
+        };
+        if coverage != expected {
+            return Err(ContentError::Plan(format!(
+                "could not identify installed content on {platform}: {coverage:?}"
+            )));
+        }
     }
+    Ok(())
 }

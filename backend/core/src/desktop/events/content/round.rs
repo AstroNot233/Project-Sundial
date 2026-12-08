@@ -333,6 +333,16 @@ fn scan_files(directory: &Path) -> io::Result<Vec<(ScanFile, ResourceKind, bool)
     Ok(files)
 }
 
+/// Compares paths and stamps without hashing files on every list open.
+pub(super) fn inventory_changed(instance: &ContentInstance, cache: &Cache) -> io::Result<bool> {
+    let files = scan_files(instance.game_directory())?;
+    Ok(files.len() != cache.entries().count()
+        || files.into_iter().any(|(file, _, _)| {
+            let (path, _, stamp) = file.into_parts();
+            cache.get(&path).is_none_or(|row| stamp != Some(row.stamp))
+        }))
+}
+
 pub(super) fn scan_file(resource: Resource) -> Option<(ScanFile, ResourceKind, bool)> {
     let toggle = profile::toggle_state(resource.kind, &resource.relative_path)?;
     let counterpart = ContentPath::new(toggle.counterpart).ok();

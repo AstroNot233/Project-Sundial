@@ -116,12 +116,21 @@ pub(in crate::panel) struct ContentIndexDebug {
     error: Option<PanelError>,
     revision: Revision,
     auto_refresh_pending: bool,
+    auto_retry: Option<Task<()>>,
 }
 
 impl ContentIndexDebug {
     fn close(&mut self) {
         self.auto_refresh_pending = false;
+        self.auto_retry = None;
         self.list_task = None;
+        self.terminal_watch = None;
+        self.subscriptions.reset();
+        self.scope = None;
+        self.service = None;
+        self.active = None;
+        self.progress = None;
+        self.terminal = None;
         self.revision.reset();
     }
 
@@ -158,6 +167,7 @@ impl ContentIndexDebug {
             error: None,
             revision: Revision::default(),
             auto_refresh_pending: false,
+            auto_retry: None,
         }
     }
 
@@ -225,6 +235,7 @@ impl ContentIndexDebug {
         self.files_busy = choice.as_ref().is_some_and(|choice| choice.files_busy);
         let instance = choice.map(|choice| choice.instance);
         if same_data && self.instance == instance {
+            self.bind_scope(cx);
             self.follow_running(cx);
             self.reload(0, cx);
             cx.notify();
@@ -232,6 +243,7 @@ impl ContentIndexDebug {
         }
         self.subscriptions.reset();
         self.terminal_watch = None;
+        self.auto_retry = None;
         self.list_task = None;
         self.active = None;
         self.progress = None;
@@ -241,14 +253,21 @@ impl ContentIndexDebug {
         self.table_scroll = UniformListScrollHandle::default();
         self.error = None;
         self.revision.reset();
-        self.scope = self
-            .service
-            .as_ref()
-            .zip(instance.as_ref())
-            .map(|(service, instance)| service.scope(instance));
         self.instance = instance;
-        if let Some(scope) = self.scope {
-            self.subscriptions.rebind(scope);
+        self.scope = None;
+        self.bind_scope(cx);
+        self.follow_running(cx);
+        self.reload(0, cx);
+        cx.notify();
+    }
+
+    fn bind_scope(&mut self, cx: &mut Context<'_, Self>) {
+        self.scope = self
+            .selection()
+            .map(|(service, instance)| service.scope(instance));
+        if let Some(scope) = self.scope
+            && self.subscriptions.rebind(scope)
+        {
             self.subscriptions.subscribe_latest(
                 &self.events,
                 "content-index-progress",
@@ -262,9 +281,6 @@ impl ContentIndexDebug {
                 cx,
             );
         }
-        self.follow_running(cx);
-        self.reload(0, cx);
-        cx.notify();
     }
 
     fn update_busy(&mut self, choices: Vec<Choice>, cx: &mut Context<'_, Self>) {

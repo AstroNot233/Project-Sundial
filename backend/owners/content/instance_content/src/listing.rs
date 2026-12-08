@@ -169,7 +169,7 @@ impl ContentEntry {
             .iter()
             .filter_map(|entry| entry.sha1.clone())
             .collect();
-        let mut needs_refresh = entries.is_empty() || hashes.len() < entries.len();
+        let mut needs_refresh = entries.is_empty();
         if hashes.is_empty() {
             return needs_refresh;
         }

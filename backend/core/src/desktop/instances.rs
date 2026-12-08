@@ -243,6 +243,8 @@ impl DesktopInstances {
     ) -> Result<FolderRemoval, InstanceWriteError<io::Error>> {
         let started = Instant::now();
         let result = (|| {
+            let _workspace = super::data::lock_active_workspace(&self.data)
+                .map_err(|error| InstanceWriteError::Write(io::Error::other(error)))?;
             let _released = self
                 .events
                 .release_content(directory)

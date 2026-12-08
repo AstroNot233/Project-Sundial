@@ -42,6 +42,14 @@ fn staged_copy_skips_locks_and_preserves_restored_profile_saves() {
     let save = Path::new("saves/Survival/level.dat");
     fs::create_dir_all(restoring.join(save).parent().unwrap()).unwrap();
     fs::write(restoring.join(save), b"world data").unwrap();
+    fs::write(
+        crate::DirectoryDocument::Profile.path(&restoring),
+        b"profile",
+    )
+    .unwrap();
+    let (staging, staged_instance) = crate::stage_instance(&source.join("profiles")).unwrap();
+    fs::write(staged_instance.join("unpublished.jar"), b"partial download").unwrap();
+    let staging = staging.keep();
     let (holding, lock) = crate::reserve_instance_move(&restoring).unwrap();
     crate::move_instance_folder(&restoring, &holding).unwrap();
     drop(lock);
@@ -52,6 +60,7 @@ fn staged_copy_skips_locks_and_preserves_restored_profile_saves() {
     let lock = profile_lock.strip_prefix(&source).unwrap();
     assert!(!target.join(lock).exists());
     assert!(!target.join("meta/.install.lock").exists());
+    assert!(!target.join(staging.strip_prefix(&source).unwrap()).exists());
     let data = DataDir::isolated(root.path().join("data")).unwrap();
     crate::write_atomic(&data.document(Document::Locations), b"{}").unwrap();
     cleanup_relocated_tree(&data, &source, &target).unwrap();
@@ -62,6 +71,27 @@ fn staged_copy_skips_locks_and_preserves_restored_profile_saves() {
         fs::read(target.join("profiles/Survival.lock/.staging-mod/save.lock")).unwrap(),
         b"save"
     );
+}
+
+#[test]
+fn relocation_waits_for_an_active_folder_move_without_discarding_its_saves() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let target = root.path().join("target");
+    let original = source.join("profiles/Original");
+    fs::create_dir_all(&original).unwrap();
+    fs::write(original.join("level.dat"), b"world data").unwrap();
+    let (holding, lock) = crate::reserve_instance_move(&original).unwrap();
+    crate::move_instance_folder(&original, &holding).unwrap();
+    let cancel = AtomicBool::default();
+    let error = relocate_across_volumes(&source, &target, &mut |_| {}, &cancel).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::ResourceBusy);
+    assert!(!target.exists());
+    assert_eq!(fs::read(holding.join("level.dat")).unwrap(), b"world data");
+    drop(lock);
+    relocate_across_volumes(&source, &target, &mut |_| {}, &cancel).unwrap();
+    let copied = target.join(holding.strip_prefix(&source).unwrap());
+    assert_eq!(fs::read(copied.join("level.dat")).unwrap(), b"world data");
 }
 
 #[cfg(unix)]

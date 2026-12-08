@@ -9,8 +9,12 @@ use crate::desktop::{
 };
 
 pub(super) fn instances(data: &DataDir) -> Vec<ContentInstance> {
-    let Ok(locations) = axlauncher_state::locations::load_locations(data) else {
-        return Vec::new();
+    let locations = match axlauncher_state::locations::load_locations(data) {
+        Ok(locations) => locations,
+        Err(error) => {
+            tracing::debug!(%error, "could not read roots for content maintenance");
+            return Vec::new();
+        }
     };
     let roots = std::iter::once(InstanceRoot::Workspace).chain(
         locations

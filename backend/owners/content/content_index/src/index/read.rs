@@ -64,21 +64,6 @@ impl IndexSession<'_> {
         Ok(hash.and_then(|hash| hash.parse().ok()))
     }
 
-    /// Cached misses remain readable until a successful lookup replaces them.
-    pub fn lookup_misses(
-        &self,
-        hashes: &[Sha1],
-        platform: Platform,
-    ) -> Result<Vec<Sha1>, IndexError> {
-        let connection = &self.connection;
-        let mut misses = Vec::new();
-        for hash in hashes {
-            let row = lookup(connection, hash, platform)?;
-            misses.extend(row.filter(lookup_missed).map(|_| hash.clone()));
-        }
-        Ok(misses)
-    }
-
     pub fn lookup_needs(
         &self,
         hashes: &[Sha1],

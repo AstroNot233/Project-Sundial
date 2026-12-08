@@ -31,6 +31,46 @@ impl From<ResolveError> for RemoteCoverage {
     }
 }
 
+/// Independent provider results let available catalogs finish during an outage.
+pub async fn identify_archives(
+    index: &ContentIndex,
+    locals: Vec<LocalHash>,
+    modern: Option<&impl ModrinthCatalog>,
+    forge: Option<&impl CurseForgeCatalog>,
+    budget: Duration,
+) -> (RemoteCoverage, RemoteCoverage) {
+    let hashes = locals.iter().map(LocalHash::digest).collect();
+    let modern = async {
+        let Some(modern) = modern else {
+            return RemoteCoverage::Offline;
+        };
+        match modrinth::refresh_matches(index, modern, hashes, Freshen::Expired).await {
+            Ok(()) => RemoteCoverage::Modrinth,
+            Err(error) => error.into(),
+        }
+    };
+    let forge = async {
+        let mut fallback = curseforge::Fallback::new(forge);
+        let stop = CancellationToken::new();
+        let _cancel = stop.clone().drop_guard();
+        match fallback
+            .resolve(index, locals, None, Freshen::Expired, &stop)
+            .await
+        {
+            Ok(()) => fallback.coverage(),
+            Err(_) => RemoteCoverage::IndexUnavailable,
+        }
+    };
+    let (modern, forge) = tokio::join!(
+        tokio::time::timeout(budget, modern),
+        tokio::time::timeout(budget, forge)
+    );
+    (
+        modern.unwrap_or(RemoteCoverage::TimedOut),
+        forge.unwrap_or(RemoteCoverage::TimedOut),
+    )
+}
+
 /// Resolves an inventory stream against the configured catalogs.
 pub async fn resolve(
     index: ContentIndex,

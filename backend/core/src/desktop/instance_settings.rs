@@ -351,6 +351,8 @@ pub fn rename_with_folder(
         return Err(EditError::ChangedScope);
     }
     let name = checked_name(data, instance, name, cancel)?;
+    let _workspace = super::data::lock_active_workspace(data)
+        .map_err(|error| EditError::ContentBusy(std::io::Error::other(error)))?;
     let _released = events
         .release_content(instance.directory())
         .map_err(EditError::ContentBusy)?;

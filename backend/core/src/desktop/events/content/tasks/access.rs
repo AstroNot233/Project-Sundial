@@ -10,7 +10,7 @@ use axlauncher_event::ReserveError;
 use tokio::sync::Notify;
 
 use super::{ContentTasks, State, lock_state};
-use crate::desktop::content::{FOLDER_RELEASE_TIMEOUT, OperationError};
+use crate::desktop::content::{ContentError, FOLDER_RELEASE_TIMEOUT, OperationError};
 
 #[derive(Default)]
 pub(super) struct RefreshSettlement {
@@ -66,7 +66,11 @@ impl DirectoryAccess {
     }
 
     fn idle(&self) -> bool {
-        self.allows_refresh() && !self.running() && self.inspections == 0
+        self.allows_refresh() && !self.running() && !self.inspecting()
+    }
+
+    fn inspecting(&self) -> bool {
+        self.inspections != 0
     }
 
     fn acquire(&mut self, holder: Holder) {
@@ -114,10 +118,13 @@ impl ContentTasks {
     pub(in crate::desktop::events::content) fn hold_inspection(
         &self,
         directory: &Path,
-    ) -> DirectoryHold {
+    ) -> Result<DirectoryHold, ContentError> {
         let mut state = lock_state(&self.state);
+        if state.closed || !state.allows_refresh(directory) {
+            return Err(io::Error::from(io::ErrorKind::ResourceBusy).into());
+        }
         state.interrupt_maintenance();
-        self.hold(&mut state, directory, Holder::Inspection)
+        Ok(self.hold(&mut state, directory, Holder::Inspection))
     }
 
     pub(in crate::desktop) fn hold_running(
@@ -145,7 +152,7 @@ impl ContentTasks {
         if state
             .directories
             .get(directory)
-            .is_some_and(DirectoryAccess::has_operation)
+            .is_some_and(|access| access.has_operation() || access.inspecting())
         {
             return Err(io::ErrorKind::ResourceBusy.into());
         }
@@ -170,7 +177,13 @@ impl ContentTasks {
         {
             return Err(OperationError::Running);
         }
-        if state.full() || !state.allows_refresh(directory) {
+        if state.full()
+            || !state.allows_refresh(directory)
+            || state
+                .directories
+                .get(directory)
+                .is_some_and(DirectoryAccess::inspecting)
+        {
             return Err(OperationError::Busy);
         }
         state.interrupt_maintenance();

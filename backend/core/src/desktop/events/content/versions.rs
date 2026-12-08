@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_domain::content::Platform;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+};
 
 use axlauncher_content_index::ContentIndex;
 use axlauncher_instance_content::operations::{
@@ -14,7 +17,7 @@ use axlauncher_worker::modrinth::DesktopModrinth;
 use crate::desktop::curseforge::DesktopCurseForge;
 
 use super::{
-    ContentError, ContentInstance, DesktopContent, VersionRef,
+    ContentError, ContentInstance, ContentSelection, DesktopContent, VersionRef,
     adapters::{ModrinthPort, on_remote},
     listing::cached_mods,
 };
@@ -24,7 +27,7 @@ impl DesktopContent {
     pub async fn versions(
         &self,
         instance: &ContentInstance,
-        relative_path: &str,
+        selected: &ContentSelection,
         query: VersionQuery,
     ) -> Result<VersionPage, ContentError> {
         if !instance.belongs_to(&self.data) {
@@ -32,19 +35,19 @@ impl DesktopContent {
         }
         let instance = instance.clone();
         let data = self.data.clone();
-        let relative_path = relative_path.to_owned();
-        on_remote(move || list_versions(data, instance, relative_path, query)).await
+        let selected = selected.clone();
+        on_remote(move || list_versions(data, instance, selected, query)).await
     }
 }
 
 async fn list_versions(
     data: DataDir,
     instance: ContentInstance,
-    relative_path: String,
+    selected: ContentSelection,
     query: VersionQuery,
 ) -> Result<VersionPage, ContentError> {
     let target = instance.target()?;
-    let selection = read_version_selection(&ContentIndex::new(&data), &instance, &relative_path)?;
+    let selection = read_version_selection(&ContentIndex::new(&data), &instance, &selected)?;
     let platform = selection.platform();
     let modrinth = match platform {
         Some(Platform::Modrinth) => Some(
@@ -68,15 +71,28 @@ async fn list_versions(
 fn read_version_selection(
     index: &ContentIndex,
     instance: &ContentInstance,
-    path: &str,
+    selected: &ContentSelection,
 ) -> Result<VersionSelection, ContentError> {
     let cache = instance.read_cache()?;
-    let selected = VersionSelection::read(
+    let path = &selected.relative_path;
+    let changed = || io::Error::other("the selected file changed; refresh the content list");
+    let expected = selected.stamp(&cache).ok_or_else(changed)?;
+    let file =
+        axlauncher_state::profile::content_file_location(instance.game_directory(), Some(path))
+            .map_err(|_| changed())?;
+    let metadata = file.symlink_metadata()?;
+    if !metadata.is_file()
+        || metadata.len() != expected.size
+        || metadata.modified()? != expected.modified
+    {
+        return Err(changed().into());
+    }
+    VersionSelection::read(
         index,
         path,
         cached_mods(&cache).map(|(path, row, enabled)| (path.as_str(), row.sha1.as_ref(), enabled)),
-    );
-    selected.map_err(|error| ContentError::Catalog(error.to_string()))
+    )
+    .map_err(|error| ContentError::Catalog(error.to_string()))
 }
 
 pub(super) async fn fetch_versions(

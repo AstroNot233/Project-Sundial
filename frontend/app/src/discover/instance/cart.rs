@@ -4,19 +4,16 @@
 use std::rc::Rc;
 
 use axlauncher_core::desktop::{
-    content::{
-        ContentInstallReport, ContentPlan, OperationError, Platform, ProjectRef, ResourceKind,
-    },
+    content::{ContentInstallReport, OperationError, Platform, ProjectRef, ResourceKind},
     content_catalog::{ProjectKind, ProjectSummary, Provider},
 };
 use axlauncher_ui::{
-    AnyElement, App, AsyncApp, Context, Disableable, ElementId, IntoElement, WeakEntity, Window,
-    add_button,
+    AnyElement, App, Context, Disableable, ElementId, IntoElement, WeakEntity, Window, add_button,
 };
 
 use crate::{
     content_cart::{
-        Analysis, AnalysisReply, CartEntry, CartKey, destination,
+        CartEntry, CartKey,
         review::{self, ReviewRequest},
     },
     i18n::tr,
@@ -24,14 +21,9 @@ use crate::{
 };
 
 use super::super::project_labels::primary_name;
-use super::{Discover, InstallationCheck, InstanceSearch};
+use super::{Discover, InstallationCheck};
 
 impl Discover {
-    /// The key of the install list the page currently adds to.
-    pub(in crate::discover) fn cart_key(&self) -> Option<CartKey> {
-        self.instance_search().and_then(InstanceSearch::cart_key)
-    }
-
     pub(in crate::discover) fn cart_button(
         &self,
         project: &ProjectSummary,
@@ -105,7 +97,7 @@ impl Discover {
         cx: &mut Context<'_, Self>,
     ) {
         cx.stop_propagation();
-        self.load_instance_inventory(cx);
+        self.invalidate_inventory(cx);
     }
 
     fn project_reference(&self, id: &str) -> Option<ProjectRef> {
@@ -150,37 +142,6 @@ impl Discover {
         change(&mut self.cart, &key);
         self.prefetch_plan(&key, cx);
         cx.notify();
-    }
-
-    pub(super) fn prefetch_plan(&mut self, key: &CartKey, cx: &mut Context<'_, Self>) {
-        let Some(source) = self.instance_search().filter(|source| source.key == key.0) else {
-            return;
-        };
-        let roots = self.cart.selected(key).cloned().collect::<Vec<_>>();
-        if roots.is_empty() {
-            return;
-        }
-        let (service, instance) = (source.service.clone(), source.instance.clone());
-        let analysis = match destination(key.1, None) {
-            Some(destination) => Analysis::plan(async move {
-                service
-                    .plan(&instance, destination, roots, Vec::new())
-                    .await
-            }),
-            None => Analysis::worlds(async move { service.data_pack_worlds(&instance).await }),
-        };
-        self.watch_plan(key, &analysis, cx);
-        self.cart.prefetch(key, analysis, cx);
-    }
-
-    /// Shows the resolved plan in the install list once its analysis finishes.
-    fn watch_plan(&self, key: &CartKey, analysis: &Analysis, cx: &mut Context<'_, Self>) {
-        let Analysis::Plan(reply) = analysis.clone() else {
-            return;
-        };
-        let (key, revision) = (key.clone(), self.cart.revision(key));
-        cx.spawn(async move |view, cx| Self::resolve_plan(view, cx, reply, key, revision).await)
-            .detach();
     }
 
     pub(in crate::discover) fn review_pending(
@@ -252,22 +213,5 @@ impl Discover {
             self.load_instance_inventory(cx);
         }
         cx.notify();
-    }
-
-    async fn resolve_plan(
-        view: WeakEntity<Self>,
-        cx: &mut AsyncApp,
-        reply: AnalysisReply<ContentPlan>,
-        key: CartKey,
-        revision: u64,
-    ) {
-        let Ok(plan) = reply.await else { return };
-        let resolved = view.update(cx, |view, cx| {
-            view.cart.resolve(&key, revision, plan);
-            cx.notify();
-        });
-        if let Err(error) = resolved {
-            tracing::debug!(%error, "Discover closed before the install plan resolved");
-        }
     }
 }

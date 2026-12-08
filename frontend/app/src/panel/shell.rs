@@ -169,8 +169,10 @@ impl RootView {
         }
         let page_changed = self.page != page;
         let content_was_open = self.content_surface_is_open();
+        let discover_changed =
+            page_changed && (self.page == Page::Discover || page == Page::Discover);
         self.page = page;
-        if page == Page::Discover {
+        if discover_changed {
             self.discover.update(cx, |view, cx| view.open_catalog(cx));
         }
         match (self.content_surface_is_open(), page_changed) {

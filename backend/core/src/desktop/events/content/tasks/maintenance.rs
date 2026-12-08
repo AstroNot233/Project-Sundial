@@ -3,20 +3,23 @@
 
 use std::{
     collections::VecDeque,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
+use axlauncher_content_index::Target;
 use axlauncher_event::{EventBus, EventEnvelope, EventOrigin};
+use axlauncher_instance_content::file_reads::LocalHash;
 use axlauncher_storage::{DataDir, workspace_games_running};
 use tokio::{sync::mpsc, task::spawn_blocking, time::sleep};
 use tokio_util::sync::CancellationToken;
 
 use crate::desktop::{
     content::{
-        ContentInstance, ContentMaintenanceCompleted, RefreshMode, RemoteCoverage, adapters, round,
-        runtime,
+        ContentError, ContentInstance, ContentMaintenanceCompleted, RefreshMode, RemoteCoverage,
+        adapters, round, runtime,
     },
     data::lock_active_workspace,
 };
@@ -27,7 +30,79 @@ const BATCH_INTERVAL: Duration = Duration::from_secs(60);
 const GAME_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const HASHES_PER_BATCH: usize = 16;
 
-type Queue = VecDeque<(ContentInstance, usize)>;
+type Queue = VecDeque<Position>;
+
+struct Position {
+    instance: ContentInstance,
+    offset: usize,
+    retried: bool,
+}
+
+impl Position {
+    fn new(instance: ContentInstance) -> Self {
+        Self {
+            instance,
+            offset: 0,
+            retried: false,
+        }
+    }
+
+    fn advance(self, more: bool, queue: &mut Queue) {
+        if more {
+            queue.push_back(Self {
+                offset: self.offset.saturating_add(HASHES_PER_BATCH),
+                retried: false,
+                ..self
+            });
+        }
+    }
+
+    fn reschedule(self, result: Option<RemoteCoverage>, more: bool, queue: &mut Queue) {
+        match result {
+            None | Some(RemoteCoverage::RateLimited { .. }) => queue.push_front(self),
+            Some(RemoteCoverage::TimedOut) if !self.retried => queue.push_front(Self {
+                retried: true,
+                ..self
+            }),
+            _ => self.advance(more, queue),
+        }
+    }
+
+    async fn refresh(
+        self,
+        data: &DataDir,
+        queue: &mut Queue,
+        stop: &CancellationToken,
+    ) -> Result<Option<(PathBuf, RemoteCoverage)>, ContentError> {
+        let Some((target, hashes, more)) = self.cached_batch(data).await? else {
+            return Ok(None);
+        };
+        if hashes.is_empty() {
+            self.advance(more, queue);
+            return Ok(None);
+        }
+        let directory = self.instance.directory().to_owned();
+        let result = refresh_batch(data, target, hashes, stop).await?;
+        self.reschedule(result, more, queue);
+        Ok(result.map(|coverage| (directory, coverage)))
+    }
+
+    async fn cached_batch(
+        &self,
+        data: &DataDir,
+    ) -> Result<Option<(Option<Target>, Vec<LocalHash>, bool)>, ContentError> {
+        let (data, instance, offset) = (data.clone(), self.instance.clone(), self.offset);
+        spawn_blocking(move || {
+            let _workspace = lock_active_workspace(&data).map_err(io::Error::other)?;
+            instance
+                .belongs_to(&data)
+                .then(|| round::cached_hashes(&instance, offset, HASHES_PER_BATCH))
+                .transpose()
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+}
 type Discover = fn(&DataDir) -> Vec<ContentInstance>;
 
 impl ContentTasks {
@@ -70,7 +145,13 @@ impl ContentTasks {
         let interrupted = stop.is_cancelled();
         stop.cancel();
         lock_state(&self.state).maintenance = None;
-        let (directory, coverage) = result?;
+        let (directory, coverage) = match result {
+            Ok(result) => result?,
+            Err(error) => {
+                tracing::debug!(%error, "content maintenance batch deferred");
+                return None;
+            }
+        };
         if !interrupted && !self.shutdown.is_cancelled() {
             self.publish_maintenance(bus, &directory);
         }
@@ -122,40 +203,34 @@ async fn maintain_batch(
     discover: Discover,
     queue: &mut Queue,
     stop: &CancellationToken,
-) -> Option<(PathBuf, RemoteCoverage)> {
-    if !games_idle(data).await || stop.is_cancelled() {
-        return None;
+) -> Result<Option<(PathBuf, RemoteCoverage)>, ContentError> {
+    if stop.is_cancelled() || !games_idle(data).await? {
+        return Ok(None);
     }
     if queue.is_empty() {
         let data = data.clone();
         *queue = spawn_blocking(move || maintenance_queue(&data, discover))
             .await
-            .ok()?;
+            .map_err(io::Error::other)??;
     }
-    let (instance, offset) = queue.pop_front()?;
-    let (target, hashes, more) = {
-        let (data, instance) = (data.clone(), instance.clone());
-        spawn_blocking(move || {
-            let _workspace = lock_active_workspace(&data).ok()?;
-            instance.belongs_to(&data).then_some(())?;
-            round::cached_hashes(&instance, offset, HASHES_PER_BATCH).ok()
-        })
-        .await
-        .ok()??
+    let Some(position) = queue.pop_front() else {
+        return Ok(None);
     };
-    if hashes.is_empty() {
-        if more {
-            queue.push_back((instance, offset.saturating_add(HASHES_PER_BATCH)));
-        }
-        return None;
-    }
-    if !games_idle(data).await || stop.is_cancelled() {
-        queue.push_front((instance, offset));
-        return None;
+    position.refresh(data, queue, stop).await
+}
+
+async fn refresh_batch(
+    data: &DataDir,
+    target: Option<Target>,
+    hashes: Vec<LocalHash>,
+    stop: &CancellationToken,
+) -> Result<Option<RemoteCoverage>, ContentError> {
+    if stop.is_cancelled() || !games_idle(data).await? {
+        return Ok(None);
     }
     let (send, receive) = mpsc::unbounded_channel();
     for hash in hashes {
-        send.send(hash).ok()?;
+        send.send(hash).map_err(|_| ContentError::Runtime)?;
     }
     drop(send);
     let (progress, _updates) = mpsc::unbounded_channel();
@@ -168,54 +243,54 @@ async fn maintain_batch(
         stop.clone(),
         true,
     );
-    let result = wait_for_catalog(data, stop, reply)
-        .await
-        .map(|coverage| (instance.directory().to_owned(), coverage));
-    if result.is_none() {
-        queue.push_front((instance, offset));
-    } else if more {
-        queue.push_back((instance, offset.saturating_add(HASHES_PER_BATCH)));
-    }
-    result
+    wait_for_catalog(data, stop, reply).await
 }
 
-fn maintenance_queue(data: &DataDir, discover: Discover) -> Queue {
-    let Ok(_workspace) = lock_active_workspace(data) else {
-        return Queue::new();
-    };
-    discover(data)
+fn maintenance_queue(data: &DataDir, discover: Discover) -> Result<Queue, ContentError> {
+    let _workspace = lock_active_workspace(data).map_err(io::Error::other)?;
+    Ok(discover(data)
         .into_iter()
-        .filter(|instance| instance.cache_path().is_file())
-        .map(|instance| (instance, 0))
-        .collect()
+        .filter_map(cached_position)
+        .collect())
 }
 
+fn cached_position(instance: ContentInstance) -> Option<Position> {
+    match instance.cache_path().symlink_metadata() {
+        Ok(metadata) if metadata.is_file() => Some(Position::new(instance)),
+        Ok(_) => None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            tracing::debug!(%error, directory = %instance.directory().display(), "could not inspect the maintenance cache");
+            None
+        }
+    }
+}
 async fn wait_for_catalog(
     data: &DataDir,
     stop: &CancellationToken,
     mut reply: tokio::sync::oneshot::Receiver<RemoteCoverage>,
-) -> Option<RemoteCoverage> {
+) -> Result<Option<RemoteCoverage>, ContentError> {
     loop {
         tokio::select! {
             biased;
-            () = stop.cancelled() => return None,
-            result = &mut reply => return Some(result.unwrap_or(RemoteCoverage::Offline)),
+            () = stop.cancelled() => return Ok(None),
+            result = &mut reply => return result.map(Some).map_err(|_| ContentError::Runtime),
             () = sleep(GAME_CHECK_INTERVAL) => {
-                if !games_idle(data).await {
+                if !games_idle(data).await? {
                     stop.cancel();
-                    return None;
+                    return Ok(None);
                 }
             }
         }
     }
 }
 
-async fn games_idle(data: &DataDir) -> bool {
+async fn games_idle(data: &DataDir) -> Result<bool, ContentError> {
     let data = data.clone();
-    matches!(
-        spawn_blocking(move || workspace_games_running(&data)).await,
-        Ok(Ok(false))
-    )
+    let running = spawn_blocking(move || workspace_games_running(&data))
+        .await
+        .map_err(io::Error::other)??;
+    Ok(!running)
 }
 
 #[cfg(test)]

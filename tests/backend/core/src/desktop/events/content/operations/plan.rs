@@ -241,27 +241,51 @@ async fn discover_reads_enabled_projects_from_the_live_install_destination() {
     let events = DesktopEvents::with_bus(bus, &tokio::runtime::Handle::current());
     let service = ContentClient::new(&events).bind(data);
     let installed = service
-        .installed_projects(&instance, ContentDestination::Mods)
+        .installed_projects(&instance, ContentDestination::Mods, None)
         .await
+        .unwrap()
         .unwrap();
     assert!(installed.contains(&record.project));
     assert!(installed.contains(&forge));
     assert!(!installed.has_unchecked_files(Platform::CurseForge));
+    assert_unchanged_focus_skips_the_inspection(&service, &instance, installed).await;
     assert!(
         !service
-            .installed_projects(&instance, ContentDestination::ResourcePacks)
+            .installed_projects(&instance, ContentDestination::ResourcePacks, None)
             .await
+            .unwrap()
             .unwrap()
             .contains(&record.project)
     );
     std::fs::rename(&archive, archive.with_extension("jar.disabled")).unwrap();
     assert!(
         !service
-            .installed_projects(&instance, ContentDestination::Mods)
+            .installed_projects(&instance, ContentDestination::Mods, None)
             .await
+            .unwrap()
             .unwrap()
             .contains(&record.project)
     );
+}
+
+async fn assert_unchanged_focus_skips_the_inspection(
+    service: &DesktopContent,
+    instance: &ContentInstance,
+    installed: crate::desktop::content::InstalledProjects,
+) {
+    let _writer = service
+        .tasks
+        .admit_operation(instance.game_directory())
+        .unwrap();
+    let focused = service
+        .installed_projects(
+            instance,
+            ContentDestination::Mods,
+            Some(Arc::new(installed)),
+        )
+        .await
+        .unwrap();
+    assert!(focused.is_none());
 }
 
 fn seed_discover_identities(

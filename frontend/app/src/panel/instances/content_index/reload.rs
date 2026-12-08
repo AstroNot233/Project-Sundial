@@ -4,10 +4,12 @@
 use crate::event_subscriptions::subscribe_event;
 use axlauncher_core::desktop::content::{
     ContentError, ContentInstance, ContentList, ContentMaintenanceCompleted, ContentRefreshEvent,
-    ContentRefreshTerminal, DesktopContent, RefreshMode, RefreshOutcome, RefreshTicket,
+    ContentRefreshTerminal, DesktopContent, RefreshError, RefreshMode, RefreshOutcome,
+    RefreshTicket,
 };
 use axlauncher_core::desktop::events::EventView;
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
+use std::time::Duration;
 
 use super::{ContentIndexDebug, PanelError, TerminalWatch};
 
@@ -157,13 +159,15 @@ impl ContentIndexDebug {
     }
 
     fn refresh_on_open(&mut self, needs_refresh: bool, cx: &mut Context<'_, Self>) {
-        if !std::mem::take(&mut self.auto_refresh_pending)
-            || !needs_refresh
-            || self.active.is_some()
-        {
+        if !self.auto_refresh_pending || self.active.is_some() {
             return;
         }
-        self.refresh(RefreshMode::Normal, cx);
+        if needs_refresh {
+            self.start_refresh(RefreshMode::Normal, true, cx);
+        } else {
+            self.auto_refresh_pending = false;
+            self.auto_retry = None;
+        }
     }
 }
 
@@ -184,18 +188,42 @@ impl ContentIndexDebug {
     }
 
     pub(super) fn refresh(&mut self, mode: RefreshMode, cx: &mut Context<'_, Self>) {
-        self.auto_refresh_pending = false;
+        self.start_refresh(mode, false, cx);
+    }
+
+    fn start_refresh(&mut self, mode: RefreshMode, automatic: bool, cx: &mut Context<'_, Self>) {
         let Some((service, instance)) = self.selection() else {
             return;
         };
         let ticket = service.refresh(instance, mode);
+        self.auto_refresh_pending &= matches!(ticket, Err(RefreshError::Busy));
         self.error = None;
         self.terminal = None;
         match ticket {
             Ok(ticket) => self.watch(ticket, cx),
+            Err(RefreshError::Busy) if automatic => self.retry_open_refresh(cx),
             Err(error) => self.error = Some(PanelError::Admission(error)),
         }
         cx.notify();
+    }
+
+    fn retry_open_refresh(&mut self, cx: &mut Context<'_, Self>) {
+        if self.auto_retry.is_some() {
+            return;
+        }
+        let delay = cx.background_executor().timer(Duration::from_secs(1));
+        self.auto_retry = Some(cx.spawn(async move |view, cx| {
+            delay.await;
+            view.update(cx, Self::retry_open_after_delay)
+                .unwrap_or_else(|error| tracing::debug!(%error, "content panel closed before retrying its refresh"));
+        }));
+    }
+
+    fn retry_open_after_delay(&mut self, cx: &mut Context<'_, Self>) {
+        self.auto_retry = None;
+        if self.auto_refresh_pending && self.active.is_none() {
+            self.reload(0, cx);
+        }
     }
 
     pub(super) fn watch(&mut self, ticket: RefreshTicket, cx: &mut Context<'_, Self>) {
@@ -277,6 +305,7 @@ impl ContentIndexDebug {
         self.progress = None;
         self.terminal = Some(terminal);
         match terminal.outcome {
+            _ if self.auto_refresh_pending => self.reload(0, cx),
             RefreshOutcome::Completed(_) => self.reload_terminal(terminal.revision, cx),
             _ => self.reload(0, cx),
         }

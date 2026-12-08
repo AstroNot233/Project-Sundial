@@ -43,7 +43,7 @@ fn verify_stale_open(panel: &mut ContentIndexDebug, cx: &mut Context<'_, Content
     panel.apply_list(generation, Ok(list.clone()), cx);
     let ticket = panel.terminal_watch.as_ref().unwrap().ticket;
     assert!(!panel.auto_refresh_pending);
-    assert_eq!(panel.entry_count(), 1);
+    assert_eq!(panel.entries.as_ref(), &[fixture_row(1)]);
 
     let scope = panel.scope.unwrap();
     panel.active = Some(ticket);
@@ -59,17 +59,21 @@ fn verify_stale_open(panel: &mut ContentIndexDebug, cx: &mut Context<'_, Content
     let event = EventView::from(EventEnvelope::new(scope, EventOrigin::System, sample));
     panel.sample(&event, cx);
     assert_eq!(panel.progress, Some(sample));
-    assert_eq!(panel.entry_count(), 1);
+    assert_eq!(panel.entries.as_ref(), &[fixture_row(1)]);
     assert!(panel.list_task.is_none());
     let interim = ContentList {
-        entries: Vec::new(),
+        entries: vec![fixture_row(2)],
         refresh: Some(ticket),
         revision: 2,
         needs_refresh: true,
     };
     panel.apply_list(generation, Ok(interim), cx);
-    assert_eq!(panel.entry_count(), 1);
+    assert_eq!(panel.entries.as_ref(), &[fixture_row(1)]);
 
     panel.apply_list(generation, Ok(list), cx);
     assert_eq!(panel.terminal_watch.as_ref().unwrap().ticket, ticket);
+    panel.close();
+    assert!(panel.scope.is_none());
+    assert_eq!(panel.subscriptions.len(), 0);
+    assert!(panel.terminal_watch.is_none());
 }

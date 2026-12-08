@@ -213,7 +213,6 @@ fn expired_lookup_misses_remain_visible_until_replaced() {
                 .unwrap(),
             hashes
         );
-        assert_eq!(index.lookup_misses(hashes, platform).unwrap(), hashes);
     }
     let stale = &index.describe(hashes, None).unwrap()[0];
     assert!(stale.unmatched);
