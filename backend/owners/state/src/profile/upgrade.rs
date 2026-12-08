@@ -23,9 +23,6 @@ use super::{
     save,
 };
 
-mod pack;
-pub use pack::upgrade_pack_file;
-
 /// The source data read into private staging.
 pub struct InstanceUpgradeSnapshot {
     directory: PathBuf,
@@ -34,6 +31,16 @@ pub struct InstanceUpgradeSnapshot {
 }
 
 impl StagedProfile {
+    /// Records the new pack lock before the upgraded profile becomes visible.
+    pub fn stage_upgrade_pack_lock(
+        &self,
+        profile: &Profile,
+        lock: &axlauncher_domain::pack::PackLock,
+    ) -> io::Result<()> {
+        super::pack::write_staged_lock(self.directory(), profile, Some(lock))
+            .map_err(io::Error::other)
+    }
+
     /// Captures the selected profile and its data while the owner holds the source idle.
     pub fn copy_for_upgrade(
         &self,

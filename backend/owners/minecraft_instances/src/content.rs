@@ -37,6 +37,10 @@ impl ContentLocation {
         self.tree.root()
     }
 
+    pub fn accepts_pack_path(&self, relative: &str) -> bool {
+        crate::publication::accepts_pack_path(&self.tree, &self.folder, relative)
+    }
+
     pub fn cache(&self) -> PathBuf {
         ManagedFile::MinecraftContentCache.path(&self.directory)
     }
@@ -49,6 +53,16 @@ impl ContentLocation {
         self.validate()?;
         let directory = self.tree.versions().join(&self.folder);
         sidecar::read_pack_lock(&directory).map_err(io::Error::from)
+    }
+
+    /// Captures the current layout and sidecar of a linked, isolated version.
+    pub fn pack_source(&self) -> io::Result<crate::NativePackSource> {
+        self.validate()?;
+        let directory = self.tree.versions().join(&self.folder);
+        if directory != self.directory {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        crate::NativePackSource::read(&self.tree, &self.folder, directory)
     }
 
     pub fn validate(&self) -> io::Result<()> {

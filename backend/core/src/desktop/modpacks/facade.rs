@@ -96,9 +96,10 @@ impl ModpackClient {
 
     /// Identifies instances supported by the in-place modpack updater.
     pub fn can_check_update(instance: &crate::desktop::instance_model::Instance) -> bool {
-        instance
-            .profile()
-            .is_some_and(|profile| super::upgrade::linked_profile(profile).is_ok())
+        if let Some(profile) = instance.profile() {
+            return super::upgrade::linked_profile(profile).is_ok();
+        }
+        instance.pack_link().is_some() && instance.game().and_then(|game| game.base()).is_some()
     }
 }
 

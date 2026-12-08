@@ -25,7 +25,7 @@ pub enum SettingChange {
 }
 
 /// Axolotl-owned preferences kept beside a native Minecraft version.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
     schema_version: u32,
@@ -69,7 +69,7 @@ impl Settings {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Playtime {
     pub total_seconds: u64,
@@ -267,6 +267,26 @@ pub(super) fn read_pack_lock(directory: &Path) -> Result<Option<PackLock>, Sidec
     let lock: PackLock = serde_json::from_slice(&bytes).map_err(|cause| invalid(&path, cause))?;
     lock.validate().map_err(|reason| invalid(&path, reason))?;
     Ok(Some(lock))
+}
+
+pub(super) fn upgrade_staged_pack(
+    directory: &Path,
+    link: &PackLink,
+    lock: &PackLock,
+) -> Result<(), SidecarError> {
+    let path = ManagedFile::MinecraftPackLock.path(directory);
+    link.validate().map_err(|reason| invalid(&path, reason))?;
+    lock.validate().map_err(|reason| invalid(&path, reason))?;
+    let mut settings = read(directory)?;
+    if !settings.isolated() || settings.pack().is_none() {
+        return Err(invalid(
+            &path,
+            "a pack upgrade needs an isolated, linked instance",
+        ));
+    }
+    settings.pack = Some(Box::new(link.clone()));
+    write_document(&path, lock)?;
+    write(directory, &settings)
 }
 
 pub(super) fn unlink_pack(game: &GameDir, directory: &Path) -> Result<bool, SidecarError> {

@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_domain::pack::{PackLink, PackLock};
+use axlauncher_minecraft_instances::NativePackSource;
 use axlauncher_modpack::{InstallPlan, upgrade::UpgradePlan};
 use axlauncher_scheduler_backend::{CommandContext, SchedulerError};
-use axlauncher_state::profile::{self, Game, Profile};
+use axlauncher_state::{
+    MinecraftRoot,
+    profile::{self, Game, Profile},
+};
 
 use super::{ModpackInstallError, ModpackProgressEvent, blocking, options::AwaitingOptions};
 use crate::desktop::{
@@ -12,6 +16,7 @@ use crate::desktop::{
     data::DataRoot,
 };
 
+mod native;
 mod review;
 mod snapshot;
 mod write;
@@ -27,6 +32,15 @@ pub(super) struct UpgradeTarget {
     pub(super) installed: PackLink,
 }
 
+impl UpgradeTarget {
+    pub(super) fn is_native(&self) -> bool {
+        matches!(
+            self.source.key(),
+            Some(crate::desktop::instance_model::InstanceKey::Minecraft { .. })
+        )
+    }
+}
+
 pub(super) struct AwaitingReview {
     pub(super) waiting: AwaitingOptions,
     pub(super) plan: InstallPlan,
@@ -36,7 +50,7 @@ pub(super) struct AwaitingReview {
 
 pub(super) struct ReviewedUpgrade {
     target: UpgradeTarget,
-    profile: Profile,
+    source: ReviewedSource,
     old: PackLock,
     next: PackLock,
     disk: Snapshot,
@@ -44,12 +58,105 @@ pub(super) struct ReviewedUpgrade {
     incompatible: Vec<String>,
 }
 
+enum ReviewedSource {
+    Workspace(Box<Profile>),
+    Native {
+        root: MinecraftRoot,
+        record: Box<NativePackSource>,
+    },
+}
+
+impl ReviewedSource {
+    fn capture(
+        content: &DesktopContent,
+        data: &axlauncher_storage::DataDir,
+        source: &ContentInstance,
+    ) -> Result<Self, ModpackInstallError> {
+        if let Some((root, record)) = source.native_pack_source(data).map_err(source_error)? {
+            return Ok(Self::Native {
+                root,
+                record: Box::new(record),
+            });
+        }
+        let profile = content
+            .upgrade_source_profile(source)
+            .map_err(source_error)?;
+        Ok(Self::Workspace(Box::new(profile)))
+    }
+
+    fn link(&self) -> Result<&PackLink, String> {
+        match self {
+            Self::Workspace(profile) => linked_profile(profile),
+            Self::Native { record, .. } => record
+                .link()
+                .ok_or_else(|| "The Minecraft version is no longer linked to a modpack.".into()),
+        }
+    }
+
+    fn game(&self) -> Option<Game> {
+        match self {
+            Self::Workspace(profile) => profile.game().cloned(),
+            Self::Native { record, .. } => {
+                let game = record.game();
+                let base = Game::new(game.minecraft()?);
+                Some(match game.loader() {
+                    Some(loader) => base.with_loader(
+                        crate::desktop::instance_model::loader_kind(loader.kind).as_str(),
+                        Some(loader.build.clone()),
+                    ),
+                    None => base,
+                })
+            }
+        }
+    }
+
+    fn lock(&self, directory: &std::path::Path) -> Result<PackLock, ModpackInstallError> {
+        match self {
+            Self::Workspace(_) => profile::read_pack_lock(directory)
+                .map_err(message)?
+                .ok_or(ModpackInstallError::UpgradeDrift),
+            Self::Native { record, .. } => Ok(record.lock().clone()),
+        }
+    }
+}
+
+pub(super) fn live_link(
+    content: &DesktopContent,
+    data: &axlauncher_storage::DataDir,
+    source: &ContentInstance,
+) -> Result<PackLink, ModpackInstallError> {
+    ReviewedSource::capture(content, data, source)?
+        .link()
+        .cloned()
+        .map_err(message)
+}
+
 pub(super) struct AcceptedUpgrade {
     pub(super) reviewed: ReviewedUpgrade,
     pub(super) decision: ReviewDecision,
 }
 
+impl AcceptedUpgrade {
+    pub(super) fn native(&self) -> Option<(MinecraftRoot, String)> {
+        let ReviewedSource::Native { root, .. } = &self.reviewed.source else {
+            return None;
+        };
+        let folder = self
+            .reviewed
+            .target
+            .source
+            .directory()
+            .file_name()?
+            .to_str()?;
+        Some((root.clone(), folder.to_owned()))
+    }
+}
+
 impl AwaitingReview {
+    pub(super) fn is_native(&self) -> bool {
+        self.approved.target.is_native()
+    }
+
     pub(super) fn edit_options(mut self) -> AwaitingOptions {
         self.waiting.upgrade = Some(self.approved.target);
         self.waiting
@@ -146,19 +253,27 @@ fn review_target(
     let _hold = content
         .hold_upgrade_source(&target.source)
         .map_err(message)?;
-    let profile = content
-        .upgrade_source_profile(&target.source)
-        .map_err(source_error)?;
-    if profile.pack() != Some(&target.installed) {
+    let source = ReviewedSource::capture(content, data, &target.source)?;
+    if source.link().map_err(message)? != &target.installed {
         return Err(ModpackInstallError::UpgradeDrift);
     }
-    linked_profile(&profile).map_err(message)?;
     let directory = target.source.directory();
-    let old = profile::read_pack_lock(directory)
-        .map_err(message)?
-        .ok_or(ModpackInstallError::UpgradeDrift)?;
+    let old = source.lock(directory)?;
+    if old
+        .files
+        .keys()
+        .chain(next.files.keys())
+        .any(|path| !target.source.accepts_pack_path(path.as_str()))
+    {
+        return Err(message(
+            "The pack contains a reserved Minecraft version path.",
+        ));
+    }
     let game = game_for(plan);
-    let game_change = review::game_change(&profile, &game);
+    let previous = source
+        .game()
+        .ok_or_else(|| message("The installed Minecraft version could not be identified."))?;
+    let game_change = review::game_change(&previous, &game);
     let mods = if game_change.is_some() {
         crate::desktop::on_worker(content.plan_upgrade_mods(&target.source, &game))
             .map_err(message)?
@@ -174,7 +289,7 @@ fn review_target(
     Ok((
         ReviewedUpgrade {
             target,
-            profile,
+            source,
             old,
             next,
             disk,
@@ -188,6 +303,11 @@ fn review_target(
 fn source_error(error: crate::desktop::content::ContentError) -> ModpackInstallError {
     match error {
         crate::desktop::content::ContentError::InstanceChanged => ModpackInstallError::UpgradeDrift,
+        crate::desktop::content::ContentError::Io(error)
+            if error.kind() == std::io::ErrorKind::WouldBlock =>
+        {
+            ModpackInstallError::UpgradeDrift
+        }
         error => message(error),
     }
 }

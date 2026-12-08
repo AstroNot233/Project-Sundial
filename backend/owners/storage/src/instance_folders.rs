@@ -110,8 +110,8 @@ pub(crate) struct FileStamp {
 
 impl InstanceFolderSnapshot {
     /// Rejects a changed source before an in-place upgrade can replace it.
-    pub fn check(&self, source: &Path, exclude_at_root: &[PathBuf]) -> io::Result<()> {
-        let current = read_instance_folder(source, None, exclude_at_root)?;
+    pub fn check(&self, source: &Path, excluded: &[PathBuf]) -> io::Result<()> {
+        let current = read_instance_folder(source, None, excluded)?;
         if self.0 == current.0 {
             Ok(())
         } else {
@@ -127,17 +127,22 @@ impl InstanceFolderSnapshot {
 pub fn copy_instance_folder(
     source: &Path,
     destination: &Path,
-    exclude_at_root: &[PathBuf],
+    excluded: &[PathBuf],
 ) -> io::Result<InstanceFolderSnapshot> {
     let destination = Dir::open_ambient_dir(destination, ambient_authority())?;
-    read_instance_folder(source, Some(destination), exclude_at_root)
+    read_instance_folder(source, Some(destination), excluded)
 }
 
 fn read_instance_folder(
     source: &Path,
     destination: Option<Dir>,
-    exclude_at_root: &[PathBuf],
+    excluded: &[PathBuf],
 ) -> io::Result<InstanceFolderSnapshot> {
+    let excluded = excluded
+        .iter()
+        .map(|path| path.strip_prefix(source))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(io::Error::other)?;
     let parent = source.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = source.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let source = Dir::open_ambient_dir(parent, ambient_authority())?.open_dir_nofollow(name)?;
@@ -148,7 +153,7 @@ fn read_instance_folder(
     }];
     let mut snapshot = BTreeMap::new();
     while let Some(folder) = pending.pop() {
-        scan_folder(folder, exclude_at_root, &mut pending, &mut snapshot)?;
+        scan_folder(folder, &excluded, &mut pending, &mut snapshot)?;
     }
     Ok(InstanceFolderSnapshot(snapshot))
 }
@@ -161,21 +166,17 @@ struct FolderRead {
 
 fn scan_folder(
     folder: FolderRead,
-    exclude_at_root: &[PathBuf],
+    excluded: &[&Path],
     pending: &mut Vec<FolderRead>,
     snapshot: &mut BTreeMap<PathBuf, Option<FileStamp>>,
 ) -> io::Result<()> {
     for entry in folder.source.entries()? {
         let entry = entry?;
         let name = entry.file_name();
-        if folder.relative.as_os_str().is_empty()
-            && exclude_at_root
-                .iter()
-                .any(|path| path.file_name() == Some(&name))
-        {
+        let path = folder.relative.join(&name);
+        if excluded.contains(&path.as_path()) {
             continue;
         }
-        let path = folder.relative.join(&name);
         if entry.file_type()?.is_dir() {
             pending.push(folder.child(&name, path.clone())?);
             snapshot.insert(path, None);

@@ -37,6 +37,36 @@ enum Owner {
 }
 
 impl ContentInstance {
+    pub(in crate::desktop) fn native_pack_source(
+        &self,
+        data: &DataDir,
+    ) -> Result<
+        Option<(
+            axlauncher_state::MinecraftRoot,
+            axlauncher_minecraft_instances::NativePackSource,
+        )>,
+        ContentError,
+    > {
+        let Owner::Minecraft { root, content, .. } = &self.owner else {
+            return Ok(None);
+        };
+        let locations =
+            axlauncher_state::locations::load_locations(data).map_err(io::Error::other)?;
+        let registered = locations
+            .minecraft_roots()
+            .find(|entry| entry.id() == *root && entry.path() == content.root())
+            .cloned()
+            .ok_or(ContentError::InstanceChanged)?;
+        Ok(Some((registered, content.pack_source()?)))
+    }
+
+    pub(in crate::desktop) fn accepts_pack_path(&self, path: &str) -> bool {
+        match &self.owner {
+            Owner::Profile(_) => true,
+            Owner::Minecraft { content, .. } => content.accepts_pack_path(path),
+        }
+    }
+
     pub fn new(entry: &DiscoveredProfile) -> Self {
         Self::profile_entry(
             entry.directory.clone(),

@@ -14,7 +14,7 @@ use axlauncher_domain::{
 use axlauncher_instance_content::operations::{InstanceUpgradeMod, InstanceUpgradeModAction};
 use axlauncher_modpack::upgrade::{DiskFile, FileAction, UpgradePlan};
 use axlauncher_state::profile::{self, ResourceKind};
-use axlauncher_storage::DataDir;
+use axlauncher_storage::{DataDir, InstanceFiles};
 
 use super::{ModpackInstallError, message};
 
@@ -202,9 +202,10 @@ fn read(
     path: &PackPath,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<DiskFile>, ModpackInstallError> {
-    let enabled = profile::upgrade_pack_file(dir, path)?;
+    let files = InstanceFiles::new(dir);
+    let enabled = files.read(path.as_str())?;
     let disabled = match actual_path(path, true) {
-        Ok(path) => profile::upgrade_pack_file(dir, &path)?,
+        Ok(path) => files.read(path.as_str())?,
         Err(_) => None,
     };
     let (file, disabled) = match (enabled, disabled) {

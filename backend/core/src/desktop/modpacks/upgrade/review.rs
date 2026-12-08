@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_domain::pack::{PackLink, PackPath};
 use axlauncher_modpack::upgrade::{FileAction, Resolution};
-use axlauncher_state::profile::{Game, Profile};
+use axlauncher_state::profile::Game;
 
 use super::ReviewedUpgrade;
 use crate::desktop::modpacks::ModpackOptionView;
@@ -143,8 +143,7 @@ fn set(paths: &mut BTreeSet<String>, path: &str, include: bool) {
     }
 }
 
-pub(super) fn game_change(profile: &Profile, target: &Game) -> Option<PackGameChange> {
-    let source = profile.game()?;
+pub(super) fn game_change(source: &Game, target: &Game) -> Option<PackGameChange> {
     let describe = |game: &Game| {
         game.loader
             .as_ref()

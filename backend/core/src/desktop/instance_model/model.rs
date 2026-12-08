@@ -319,7 +319,7 @@ fn content_target(
     })
 }
 
-fn loader_kind(kind: minecraft::LoaderKind) -> LoaderKind {
+pub(super) fn loader_kind(kind: minecraft::LoaderKind) -> LoaderKind {
     match kind {
         minecraft::LoaderKind::Fabric => LoaderKind::Fabric,
         minecraft::LoaderKind::Quilt => LoaderKind::Quilt,

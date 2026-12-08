@@ -66,8 +66,17 @@ impl PendingInstall {
         owner: TaskOwner,
         upgrade: super::upgrade::AcceptedUpgrade,
     ) -> Result<Self, ModpackInstallError> {
-        blocking(move || create_pending(data, folder, plan, None, owner, Some(Box::new(upgrade))))
-            .await?
+        blocking(move || {
+            create_pending(
+                data,
+                folder,
+                plan,
+                upgrade.native(),
+                owner,
+                Some(Box::new(upgrade)),
+            )
+        })
+        .await?
     }
 
     pub(super) fn resume(&mut self, skip_manual: bool) {
@@ -249,7 +258,12 @@ fn create_pending(
     }
     let native_name = minecraft.is_some().then_some(folder);
     let game = super::upgrade::game_for(&plan);
-    let pack = StagedPack::new(plan, &data, minecraft, owner.stages())
+    let stage_pack = if upgrade.is_some() {
+        StagedPack::upgrade
+    } else {
+        StagedPack::new
+    };
+    let pack = stage_pack(plan, &data, minecraft, owner.stages())
         .map_err(ModpackInstallError::Preparation)?;
     Ok(PendingInstall {
         owner,

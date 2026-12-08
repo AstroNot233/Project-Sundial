@@ -1,13 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::BTreeMap, io, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+};
 
 use axlauncher_domain::pack::{LockedFile, PackLink, PackLock, PackPath};
 use axlauncher_modpack::upgrade::{Conflict, FileAction, UpgradeRow};
 use axlauncher_scheduler_backend::SchedulerError;
-use axlauncher_state::profile::{self, Game, StagedProfile};
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_state::profile::{self, Game, Profile, StagedProfile};
+use axlauncher_storage::{DataDir, DataPath, InstanceFiles};
 
 use crate::desktop::{
     content::ContentClient,
@@ -20,7 +24,8 @@ use crate::desktop::{
 };
 
 use super::{
-    AcceptedUpgrade, ModpackInstallError, ReviewedUpgrade, message, snapshot::actual_path,
+    AcceptedUpgrade, ModpackInstallError, ReviewedSource, ReviewedUpgrade, message,
+    snapshot::actual_path,
 };
 use crate::desktop::modpacks::{
     ModpackTerminalOutcome, acquisition::StagedPack, lock::enabled_path,
@@ -40,6 +45,19 @@ pub(in crate::desktop::modpacks) fn publish(
     input: PublicationInput<'_>,
     accepted: &AcceptedUpgrade,
 ) -> Result<ModpackTerminalOutcome, ModpackInstallError> {
+    match &accepted.reviewed.source {
+        ReviewedSource::Workspace(profile) => publish_workspace(input, accepted, profile),
+        ReviewedSource::Native { root, record } => {
+            super::native::publish(input, accepted, root, record)
+        }
+    }
+}
+
+fn publish_workspace(
+    input: PublicationInput<'_>,
+    accepted: &AcceptedUpgrade,
+    expected: &Profile,
+) -> Result<ModpackTerminalOutcome, ModpackInstallError> {
     let reviewed = &accepted.reviewed;
     let source = &reviewed.target.source;
     let content = ContentClient::new(input.events).bind(DataRoot(input.data.clone()));
@@ -48,17 +66,17 @@ pub(in crate::desktop::modpacks) fn publish(
     if content
         .upgrade_source_profile(source)
         .map_err(super::source_error)?
-        != reviewed.profile
+        != *expected
     {
         return Err(ModpackInstallError::UpgradeDrift);
     }
     let staged = StagedProfile::new(input.data.path(DataPath::Profiles))?;
-    let name = &reviewed.profile.instance.name;
+    let name = &expected.instance.name;
     let (profile, snapshot) = staged
         .copy_for_upgrade(
             input.data,
             source.directory(),
-            &reviewed.profile,
+            expected,
             name.clone(),
             input.game.clone(),
         )
@@ -67,7 +85,7 @@ pub(in crate::desktop::modpacks) fn publish(
         .disk
         .verify(staged.directory(), &reviewed.diff, || cancel.is_cancelled())?;
     let profile = profile.with_pack(input.link.clone());
-    let lock = apply(&input, &staged, accepted, &cancel)?;
+    let lock = apply(&input, staged.directory(), accepted, &cancel)?;
     staged.stage_upgrade_pack_lock(&profile, &lock)?;
     verify_source(reviewed, &cancel)?;
 
@@ -75,7 +93,7 @@ pub(in crate::desktop::modpacks) fn publish(
     let commits = instances
         .begin_change(CommitSelection::Preserve)
         .map_err(message)?;
-    let id = InstanceId::from_profile(reviewed.profile.id())
+    let id = InstanceId::from_profile(expected.id())
         .ok_or_else(|| message("Invalid profile identity."))?;
     if !input.task.begin_commit() {
         return Err(SchedulerError::Cancelled.into());
@@ -131,22 +149,23 @@ fn remove_backup(instances: &DesktopInstances, backup: &std::path::Path) -> bool
     }
 }
 
-fn apply(
+pub(super) fn apply(
     input: &PublicationInput<'_>,
-    staged: &StagedProfile,
+    directory: &Path,
     accepted: &AcceptedUpgrade,
     cancel: &InstallCancellation,
 ) -> Result<PackLock, ModpackInstallError> {
     let reviewed = &accepted.reviewed;
     let staged_lock = input.pack.pack_lock(cancel).map_err(message)?;
     let files = inputs(input.pack)?;
+    let staged = InstanceFiles::new(directory);
     let mut lock = PackLock::default();
     for row in &reviewed.diff.rows {
         if cancel.is_cancelled() {
             return Err(SchedulerError::Cancelled.into());
         }
         let edit = Edit {
-            staged,
+            staged: &staged,
             accepted,
             staged_lock: &staged_lock,
             files: &files,
@@ -158,7 +177,8 @@ fn apply(
     }
     for path in &reviewed.incompatible {
         if !accepted.decision.keeps_incompatible(path) {
-            staged.disable_upgrade_mod(path).map_err(message)?;
+            let next = actual_path(&PackPath::parse(path).map_err(message)?, true)?;
+            staged.rename(path, next.as_str())?;
         }
     }
     Ok(lock)
@@ -180,7 +200,7 @@ fn inputs(pack: &StagedPack) -> Result<BTreeMap<PackPath, (PathBuf, bool)>, Modp
 }
 
 struct Edit<'a> {
-    staged: &'a StagedProfile,
+    staged: &'a InstanceFiles<'a>,
     accepted: &'a AcceptedUpgrade,
     staged_lock: &'a PackLock,
     files: &'a BTreeMap<PackPath, (PathBuf, bool)>,
@@ -208,8 +228,8 @@ impl<'a> Edit<'a> {
         match row.action {
             FileAction::Delete | FileAction::Conflict(Conflict::ModifiedRemoved) => {
                 let (path, disabled) = before.ok_or_else(invalid_plan)?;
-                self.staged
-                    .delete_upgrade_file(&actual_path(path, disabled)?)?;
+                let path = editable(path, disabled)?;
+                self.staged.remove(path.as_str())?;
                 Ok(None)
             }
             _ => self.install(row, before).map(Some),
@@ -240,26 +260,34 @@ impl<'a> Edit<'a> {
         )?;
         match (&row.action, before) {
             (FileAction::BackupUserThenInstall, Some((previous, disabled))) => {
-                self.staged
-                    .backup_upgrade_file(&actual_path(previous, disabled)?, self.release)?;
-                self.staged.write_upgrade_file(&target, verified)?;
+                let previous = editable(previous, disabled)?;
+                self.staged.backup(previous.as_str(), self.release)?;
+                self.staged.install(target.as_str(), verified)?;
             }
-            (_, Some((previous, disabled))) => self.staged.replace_upgrade_file(
-                &actual_path(previous, disabled)?,
-                &target,
-                verified,
-            )?,
-            (_, None) => self.staged.write_upgrade_file(&target, verified)?,
+            (_, Some((previous, disabled))) => {
+                let previous = editable(previous, disabled)?;
+                editable(path, false)?;
+                self.staged
+                    .replace(previous.as_str(), target.as_str(), verified)?;
+            }
+            (_, None) => self.staged.install(target.as_str(), verified)?,
         }
         Ok((path, locked))
     }
+}
+
+fn editable(path: &PackPath, disabled: bool) -> Result<PackPath, ModpackInstallError> {
+    if path.is_preserved() {
+        return Err(message("Pack upgrades preserve player data."));
+    }
+    actual_path(path, disabled)
 }
 
 fn invalid_plan() -> ModpackInstallError {
     message("A reviewed modpack file is missing from staging.")
 }
 
-fn drift(error: io::Error) -> ModpackInstallError {
+pub(super) fn drift(error: io::Error) -> ModpackInstallError {
     if error.kind() == io::ErrorKind::WouldBlock {
         ModpackInstallError::UpgradeDrift
     } else {

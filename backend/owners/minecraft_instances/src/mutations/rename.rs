@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use super::same_folder;
 
-pub(super) fn rename(
+pub(crate) fn rename(
     game: &GameDir,
     old: &str,
     directory: &Path,

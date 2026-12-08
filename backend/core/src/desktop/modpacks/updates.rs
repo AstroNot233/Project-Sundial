@@ -64,10 +64,8 @@ pub(super) fn check(
     let content = ContentClient::new(events).bind(data.clone());
     events.query(request, CHECK, move |Check(source)| async move {
         let result = blocking(move || {
-            let profile = content
-                .upgrade_source_profile(&source)
+            let installed = super::upgrade::live_link(&content, &data.0, &source)
                 .map_err(|error| error.to_string())?;
-            let installed = super::upgrade::linked_profile(&profile)?.clone();
             on_worker(latest_with_timeout(&data, installed)).map_err(|error| error.to_string())?
         })
         .await?;

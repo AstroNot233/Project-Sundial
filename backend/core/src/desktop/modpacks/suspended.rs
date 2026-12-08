@@ -34,10 +34,14 @@ impl SuspendedAttempt {
             }
             Self::Options(pending) => (
                 pending.owner.id(),
-                pending.minecraft.is_some(),
+                pending.minecraft.is_some()
+                    || pending
+                        .upgrade
+                        .as_ref()
+                        .is_some_and(super::upgrade::UpgradeTarget::is_native),
                 pending.upgrade.is_some(),
             ),
-            Self::Review(pending) => (pending.waiting.owner.id(), false, true),
+            Self::Review(pending) => (pending.waiting.owner.id(), pending.is_native(), true),
         }
     }
 

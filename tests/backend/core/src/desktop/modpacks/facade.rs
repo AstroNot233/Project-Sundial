@@ -31,6 +31,8 @@ mod inspect;
 mod manual;
 #[path = "native.rs"]
 mod native;
+#[path = "upgrade/native.rs"]
+mod native_upgrade_tests;
 #[path = "options.rs"]
 mod options_tests;
 #[path = "upgrade.rs"]

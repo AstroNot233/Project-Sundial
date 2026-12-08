@@ -103,6 +103,7 @@ pub enum ManagedFile<'name> {
     MinecraftStagedVersion(&'name str),
     MinecraftStagedClient(&'name str),
     MinecraftStagedInputs,
+    MinecraftUpgradePayload,
     MinecraftVanillaInput,
     MinecraftLoaderInput,
     MinecraftInstanceSettings,
@@ -160,6 +161,7 @@ impl ManagedFile<'_> {
                 minecraft::staged_folder(directory, name).join(format!("{name}.jar"))
             }
             Self::MinecraftStagedInputs => minecraft::inputs(directory),
+            Self::MinecraftUpgradePayload => directory.join("pack-payload"),
             Self::MinecraftVanillaInput => minecraft::inputs(directory).join("vanilla.json"),
             Self::MinecraftLoaderInput => minecraft::inputs(directory).join("loader.json"),
             Self::MinecraftInstanceSettings => minecraft::private_path(directory, "instance.json"),

@@ -10,6 +10,7 @@ mod mutations;
 mod publication;
 mod root;
 mod sidecar;
+mod upgrade;
 
 pub use content::ContentLocation;
 pub use discovery::{Discovery, Instance, SettingsState, discover};
@@ -18,3 +19,4 @@ pub use mutations::{FolderEdits, record_playtime};
 pub use publication::{StagedInstance, check_writable_tree};
 pub use root::{validate_root, validate_workspace};
 pub use sidecar::{Playtime, SettingChange, Settings, SidecarError};
+pub use upgrade::{NativePackSource, NativePackUpgrade};

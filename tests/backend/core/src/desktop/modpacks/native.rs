@@ -6,8 +6,8 @@ use axlauncher_storage::ManagedFile;
 use futures::future::BoxFuture;
 
 use super::{
-    BTreeSet, DataDir, DownloadOptions, Fixture, ModpackRequest, ModpackTerminalOutcome, VERSION,
-    block_on, discover, fs, options,
+    BTreeSet, DataDir, DownloadOptions, Fixture, ModpackRequest, ModpackTerminalOutcome, block_on,
+    discover, fs, options,
 };
 use crate::desktop::{
     bootstrap::load_startup_with_events,
@@ -17,7 +17,7 @@ use crate::desktop::{
     settings::SettingsRequest,
 };
 
-fn registered(fixture: &Fixture) -> MinecraftRoot {
+pub(super) fn registered(fixture: &Fixture) -> MinecraftRoot {
     let directory = fixture.root.path().join("minecraft");
     fs::create_dir(&directory).unwrap();
     let (_, client) = load_startup_with_events(fixture.data.clone(), &fixture.events);
@@ -37,9 +37,9 @@ fn registered(fixture: &Fixture) -> MinecraftRoot {
         .clone()
 }
 
-fn native_ready(
+pub(super) fn native_ready(
     _: DataDir,
-    _: InstallTarget,
+    target: InstallTarget,
     _: DownloadOptions,
     _: EventMetadata,
     _: InstallCancellation,
@@ -48,17 +48,20 @@ fn native_ready(
 ) -> BoxFuture<'static, Result<String, String>> {
     let stage = stage.unwrap();
     let private = stage.staging_path();
+    let name = stage.directory().file_name().unwrap().to_str().unwrap();
+    let version = target.key();
     fs::write(
-        ManagedFile::MinecraftStagedClient("Fixture").path(private),
+        ManagedFile::MinecraftStagedClient(name).path(private),
         b"client",
     )
     .unwrap();
     fs::write(
         ManagedFile::MinecraftVanillaInput.path(private),
-        br#"{"id":"1.20.1"}"#,
+        format!(r#"{{"id":"{version}","clientVersion":"{version}"}}"#),
     )
     .unwrap();
-    Box::pin(async { Ok(VERSION.into()) })
+    let name = name.to_owned();
+    Box::pin(async move { Ok(name) })
 }
 
 #[test]

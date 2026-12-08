@@ -54,7 +54,6 @@ pub use resources::{
 pub use update::{
     ProfileUpdateError, rename_if_current, rename_with_folder_if_current, set_memory_if_current,
 };
-pub use upgrade::upgrade_pack_file;
 pub use write::save;
 use write::write_marker;
 pub use {staged::StagedProfile, upgrade::InstanceUpgradeSnapshot};

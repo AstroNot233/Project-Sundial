@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::{SettingChange, SidecarError, check_writable_tree, sidecar};
 
-mod rename;
+pub(super) mod rename;
 
 /// A registered version reserved against installation, launch and conflicting writes.
 pub struct FolderEdits<'a> {
@@ -88,7 +88,7 @@ pub fn record_playtime(game: &GameDir, folder: &str, duration: Duration) -> io::
     sidecar::record_playtime(game, &directory, duration).map_err(io::Error::from)
 }
 
-fn version_directory(game: &GameDir, folder: &str) -> io::Result<PathBuf> {
+pub(super) fn version_directory(game: &GameDir, folder: &str) -> io::Result<PathBuf> {
     check_folder(folder)?;
     let directory = game.versions().join(folder);
     if !is_real_directory(&directory.symlink_metadata()?) {
@@ -107,7 +107,7 @@ fn check_folder(folder: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn reject_dependents(game: &GameDir, folder: &str) -> io::Result<()> {
+pub(super) fn reject_dependents(game: &GameDir, folder: &str) -> io::Result<()> {
     for entry in fs::read_dir(game.versions())? {
         let entry = entry?;
         let name = entry.file_name();

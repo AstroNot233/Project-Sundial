@@ -21,7 +21,9 @@ pub use folders::{
     FolderRemoval, is_real_directory, move_file, open_folder, recycle_file,
     remove_file_permanently, remove_folder,
 };
+mod instance_files;
 mod instance_folders;
+pub use instance_files::InstanceFiles;
 mod relocation;
 mod workspace_use;
 pub use instance_folders::{
