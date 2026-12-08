@@ -153,10 +153,5 @@ pub(super) fn test_discover(
     window: &mut Window,
     cx: &mut axlauncher_ui::App,
 ) -> Entity<Discover> {
-    let attempts = cx.new(|_| {
-        crate::modpacks::attempts::ModpackAttempts::new(
-            axlauncher_core::desktop::bootstrap::modpack_client(&events),
-        )
-    });
-    cx.new(|cx| Discover::new(None, events, attempts, window, cx))
+    cx.new(|cx| Discover::new(None, events, window, cx))
 }

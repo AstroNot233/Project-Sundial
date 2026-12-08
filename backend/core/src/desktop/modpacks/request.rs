@@ -9,10 +9,7 @@ use std::{
 use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::DataDir;
 
-use super::{
-    CatalogPack, ModpackInspectView, ModpackResume, PackUpdate, ReviewDecision, catalog::Selection,
-};
-use crate::desktop::content_catalog::Provider;
+use super::{CatalogPack, ModpackInspectView, ModpackResume, PackUpdate, ReviewDecision};
 use crate::desktop::{content::ContentInstance, data::DataRoot, settings::DownloadOptions};
 
 #[derive(Clone)]
@@ -26,7 +23,7 @@ pub(super) enum Source {
     },
     Catalog {
         data: DataDir,
-        pack: Selection,
+        pack: CatalogPack,
         automatic: bool,
         minecraft: Option<MinecraftRoot>,
     },
@@ -130,33 +127,8 @@ impl ModpackRequest {
         Self {
             source: Source::Catalog {
                 data: data.0,
-                pack: Selection::Exact(pack),
+                pack,
                 automatic,
-                minecraft,
-            },
-            folder,
-            options,
-            local: BTreeMap::new(),
-        }
-    }
-
-    /// Resolves a downloadable release after admitting the installation task.
-    pub fn catalog_latest(
-        data: DataRoot,
-        provider: Provider,
-        project_id: String,
-        folder: String,
-        options: DownloadOptions,
-        minecraft: Option<MinecraftRoot>,
-    ) -> Self {
-        Self {
-            source: Source::Catalog {
-                data: data.0,
-                pack: Selection::Latest {
-                    provider,
-                    project_id,
-                },
-                automatic: true,
                 minecraft,
             },
             folder,

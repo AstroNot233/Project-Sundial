@@ -12,6 +12,7 @@ use gpui::{Render, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::test_zip as zip;
+use axlauncher_core::desktop::instance_model::InstanceRoot;
 
 struct Empty;
 

@@ -20,26 +20,6 @@ use crate::desktop::{
     curseforge::DesktopCurseForge,
 };
 
-pub(super) mod latest;
-
-#[derive(Clone)]
-pub(super) enum Selection {
-    Latest {
-        provider: Provider,
-        project_id: String,
-    },
-    Exact(CatalogPack),
-}
-
-impl Selection {
-    pub(super) fn options(&self) -> Option<BTreeSet<String>> {
-        match self {
-            Self::Latest { .. } => None,
-            Self::Exact(pack) => pack.preselected.clone(),
-        }
-    }
-}
-
 /// The chosen catalog release and an optional selection supplied by the caller.
 #[derive(Clone)]
 pub struct CatalogPack {

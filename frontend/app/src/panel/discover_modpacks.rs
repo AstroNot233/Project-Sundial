@@ -6,33 +6,33 @@ use std::collections::BTreeSet;
 use axlauncher_core::desktop::{
     content_catalog::Provider,
     instance_model::{Instance, InstanceId, InstanceRoot},
-    instance_settings::validate_folder_name,
-    modpacks::{CatalogPack, ModpackClient, ModpackRequest, ModpackTerminalOutcome},
-    settings::{MinecraftRoot, SettingsSnapshot},
+    modpacks::{ModpackClient, ModpackTerminalOutcome},
+    settings::MinecraftRoot,
 };
 use axlauncher_ui::{
     App, Context, Entity, NotificationType, WeakEntity, Window, WindowExt, quiet_toast,
     quiet_toast_action,
 };
 
-use crate::discover::{Discover, DiscoverEvent, LinkedPack, suggest_folder};
+use crate::discover::{Discover, DiscoverEvent, LinkedPack};
 use crate::i18n::{interpolate, tr};
-use crate::modpacks::attempts::{AttemptEvent, AttemptKey, DiscoverPack, ModpackAttempts};
+use crate::modpacks::{
+    attempts::{AttemptEvent, AttemptKey, ModpackAttempts},
+    install_folder::TakenFolders,
+};
 
 use super::RootView;
 
+mod catalog;
 mod dialogs;
 mod updates;
 pub(super) use updates::PackCheck;
 
-type TakenFolders = Vec<(InstanceRoot, BTreeSet<String>)>;
-
 impl RootView {
     pub(super) fn sync_modpack_context(&self, cx: &mut Context<'_, Self>) {
         let linked = self.instances.entries().filter_map(linked_pack).collect();
-        let roots = self.registered_pack_roots();
         self.discover
-            .update(cx, |view, cx| view.set_modpack_context(roots, linked, cx));
+            .update(cx, |view, cx| view.set_linked_packs(linked, cx));
     }
 
     fn registered_pack_roots(&self) -> Vec<MinecraftRoot> {
@@ -67,78 +67,14 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         match event {
-            DiscoverEvent::InstallModpack(request) => {
-                self.install_catalog_pack(request, window, cx)
+            DiscoverEvent::OpenModpackInstall(project) => {
+                self.open_catalog_pack((**project).clone(), window, cx)
             }
             DiscoverEvent::UpgradeInstance(id) => {
                 self.show_instance_content(*id, window, cx);
                 self.check_pack_update(*id, window, cx);
             }
         }
-    }
-
-    fn install_catalog_pack(
-        &self,
-        pack: &DiscoverPack,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(paths) = self.paths.clone() else {
-            return;
-        };
-        if self.modpack_attempts.read(cx).catalog_pending(pack) {
-            return;
-        }
-        let folder = self.catalog_pack_folder(pack, cx);
-        let options = SettingsSnapshot::download_options(self.settings.as_ref());
-        let request = match &pack.version_id {
-            Some(version) => ModpackRequest::catalog(
-                paths,
-                CatalogPack {
-                    provider: pack.provider,
-                    project_id: pack.project_id.clone(),
-                    version_id: version.clone(),
-                    preselected: None,
-                },
-                true,
-                folder,
-                options,
-                pack.destination.clone(),
-            ),
-            None => ModpackRequest::catalog_latest(
-                paths,
-                pack.provider,
-                pack.project_id.clone(),
-                folder,
-                options,
-                pack.destination.clone(),
-            ),
-        };
-        self.modpack_attempts.update(cx, |attempts, cx| {
-            attempts.submit_catalog(pack.clone(), request, &self.events, cx)
-        });
-        let message = interpolate(tr(cx, "modpack-toast.started"), &[("name", &pack.name)]);
-        window.push_notification(quiet_toast(NotificationType::Info, message, cx), cx);
-    }
-
-    fn catalog_pack_folder(&self, pack: &DiscoverPack, cx: &App) -> String {
-        let root = pack
-            .destination
-            .clone()
-            .map_or(InstanceRoot::Workspace, InstanceRoot::Minecraft);
-        let folders = self
-            .instances
-            .entries()
-            .filter(|entry| entry.location().belongs_to(&root))
-            .filter_map(folder_name)
-            .chain(
-                self.modpack_attempts
-                    .read(cx)
-                    .pending_catalog_folders(pack.destination.as_ref())
-                    .map(str::to_lowercase),
-            )
-            .collect();
-        suggest_folder(catalog_folder_seed(&pack.name, cx), &folders)
     }
 
     pub(super) fn discover_attempt_event(
@@ -229,19 +165,6 @@ fn show_attempt_toast(
         _ => toast,
     };
     window.push_notification(toast, cx);
-}
-
-fn catalog_folder_seed<'a>(title: &'a str, cx: &App) -> &'a str {
-    // Leave space for a numeric suffix when several copies of a pack are installed.
-    const MAX_SEED_BYTES: usize = 220;
-    let seed = title[..title.floor_char_boundary(MAX_SEED_BYTES)]
-        .trim()
-        .trim_end_matches('.');
-    if validate_folder_name(seed).is_ok() {
-        seed
-    } else {
-        tr(cx, "discover.kind.modpack")
-    }
 }
 
 fn open_files(root: &WeakEntity<RootView>, key: AttemptKey, window: &mut Window, cx: &mut App) {

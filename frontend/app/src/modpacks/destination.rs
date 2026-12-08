@@ -4,8 +4,8 @@
 use axlauncher_core::desktop::settings::{MinecraftRoot, SettingsSnapshot};
 use axlauncher_ui::component::IndexPath;
 use axlauncher_ui::{
-    AnyElement, App, AppContext, Entity, IntoElement, SearchableVec, Select, SelectItem,
-    SelectState, SharedString, Window, rems,
+    AnyElement, App, AppContext, Context, ElementId, Entity, IntoElement, SearchableVec, Select,
+    SelectItem, SelectState, SharedString, Window, rems,
 };
 
 use crate::i18n::tr;
@@ -57,11 +57,20 @@ impl Destination {
     }
 
     pub(crate) fn render(&self, disabled: bool, cx: &App) -> AnyElement {
+        self.control(disabled, cx).into_any_element()
+    }
+
+    pub(super) fn render_catalog(&self, id: impl Into<ElementId>, cx: &App) -> AnyElement {
+        self.control(!self.has_minecraft(), cx)
+            .id(id)
+            .into_any_element()
+    }
+
+    fn control(&self, disabled: bool, cx: &App) -> Select<SearchableVec<Choice>> {
         Select::new(&self.picker)
             .accessibility_label(tr(cx, "instances.create.destination"))
             .menu_width(rems(24.))
             .disabled(disabled)
-            .into_any_element()
     }
     pub(crate) fn has_minecraft(&self) -> bool {
         !self.roots.is_empty()
@@ -89,7 +98,12 @@ impl Destination {
         self.configure_choices(roots, window, cx);
     }
 
-    fn configure_choices(&mut self, roots: Vec<MinecraftRoot>, window: &mut Window, cx: &mut App) {
+    pub(super) fn configure_choices(
+        &mut self,
+        roots: Vec<MinecraftRoot>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let old = self.selected(cx);
         self.picker.update(cx, |picker, cx| {
             picker.set_items(choices(&roots, cx), window, cx);
@@ -99,6 +113,11 @@ impl Destination {
             picker.set_selected_value(&selected, window, cx);
         });
         self.roots = roots;
+    }
+
+    pub(super) fn observe<View: 'static>(&self, cx: &mut Context<'_, View>) {
+        cx.observe(&self.picker, |_, _, cx| cx.refresh_windows())
+            .detach();
     }
 }
 

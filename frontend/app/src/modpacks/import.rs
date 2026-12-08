@@ -4,8 +4,6 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use axlauncher_core::desktop::{
-    instance_model::InstanceRoot,
-    instance_settings::validate_folder_name,
     modpacks::{ModpackInspectView, ModpackOptionView},
     settings::MinecraftRoot,
 };
@@ -17,11 +15,9 @@ use axlauncher_ui::{
     primary_button, px, quiet_checkbox, quiet_dropdown, secondary_button, text_input, v_flex,
 };
 
-use crate::{
-    discover::suggest_folder,
-    i18n::{interpolate, tr},
-};
+use crate::i18n::{interpolate, tr};
 
+use super::install_folder;
 use super::options_list::{ToggleOption, check_state, option_rows, options_header};
 
 /// Maximum height of the local import form before it scrolls.
@@ -44,7 +40,7 @@ type Submit = Rc<dyn Fn(ImportRequest, &mut Window, &mut App)>;
 pub(crate) fn open_import(
     pack: ModpackInspectView,
     roots: Vec<MinecraftRoot>,
-    folders: Vec<(InstanceRoot, BTreeSet<String>)>,
+    folders: install_folder::TakenFolders,
     submit: Submit,
     window: &mut Window,
     cx: &mut App,
@@ -66,7 +62,7 @@ struct ImportForm {
     pack: ModpackInspectView,
     name: Entity<InputState>,
     roots: Vec<MinecraftRoot>,
-    folders: Vec<(InstanceRoot, BTreeSet<String>)>,
+    folders: install_folder::TakenFolders,
     destination: Option<MinecraftRoot>,
     available: Vec<ModpackOptionView>,
     selected: BTreeSet<String>,
@@ -77,17 +73,11 @@ impl ImportForm {
     fn new(
         pack: ModpackInspectView,
         roots: Vec<MinecraftRoot>,
-        folders: Vec<(InstanceRoot, BTreeSet<String>)>,
+        folders: install_folder::TakenFolders,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let suggested = folders
-            .iter()
-            .find_map(|(root, items)| (*root == InstanceRoot::Workspace).then_some(items))
-            .map_or_else(
-                || pack.name().to_owned(),
-                |taken| suggest_folder(pack.name(), taken),
-            );
+        let suggested = install_folder::suggested(pack.name(), &folders, None, cx);
         let name = cx.new(|cx| InputState::new(window, cx).default_value(suggested));
         cx.observe(&name, |_, _, cx| cx.refresh_windows()).detach();
         let available = pack.options();
@@ -104,27 +94,12 @@ impl ImportForm {
     }
 
     fn folder(&self, cx: &App) -> Result<String, String> {
-        let value = self.name.read(cx).value();
-        let name = value.trim();
-        if name.is_empty() {
-            return Err(tr(cx, "modpack-panel.folder-empty").into());
-        }
-        validate_folder_name(name).map_err(|error| error.to_string())?;
-        let root = self
-            .destination
-            .clone()
-            .map_or(InstanceRoot::Workspace, InstanceRoot::Minecraft);
-        let taken = self
-            .folders
-            .iter()
-            .find_map(|(entry, items)| (*entry == root).then_some(items));
-        if let Some(taken) = taken.filter(|items| items.contains(&name.to_lowercase())) {
-            return Err(interpolate(
-                tr(cx, "modpack-panel.folder-taken"),
-                &[("suggestion", &suggest_folder(name, taken))],
-            ));
-        }
-        Ok(name.to_owned())
+        install_folder::validate(
+            &self.name.read(cx).value(),
+            &self.folders,
+            self.destination.as_ref(),
+            cx,
+        )
     }
 
     fn body(&self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {

@@ -25,43 +25,29 @@ use super::*;
 use crate::test_zip as zip;
 
 #[test]
-fn two_clicks_for_the_same_latest_pack_conflict() {
-    let latest = catalog(Provider::Modrinth, "example", None);
-    assert!(catalog_conflicts(&latest, &latest));
-}
-
-#[test]
 fn the_same_catalog_version_conflicts() {
-    let release = catalog(Provider::Modrinth, "example", Some("v1"));
+    let release = catalog(Provider::Modrinth, "example", "v1");
     assert!(catalog_conflicts(&release, &release));
 }
 
 #[test]
 fn explicit_versions_of_one_pack_can_download_separately() {
-    let first = catalog(Provider::Modrinth, "example", Some("v1"));
-    let second = catalog(Provider::Modrinth, "example", Some("v2"));
+    let first = catalog(Provider::Modrinth, "example", "v1");
+    let second = catalog(Provider::Modrinth, "example", "v2");
     assert!(!catalog_conflicts(&first, &second));
 }
 
 #[test]
-fn latest_and_explicit_choices_overlap_until_the_task_finishes() {
-    let latest = catalog(Provider::Modrinth, "example", None);
-    let release = catalog(Provider::Modrinth, "example", Some("v1"));
-    assert!(catalog_conflicts(&latest, &release));
-    assert!(catalog_conflicts(&release, &latest));
-}
-
-#[test]
 fn equal_ids_on_separate_catalogs_are_distinct_packs() {
-    let first = catalog(Provider::Modrinth, "100", None);
-    let second = catalog(Provider::CurseForge, "100", None);
+    let first = catalog(Provider::Modrinth, "100", "v1");
+    let second = catalog(Provider::CurseForge, "100", "v1");
     assert!(!catalog_conflicts(&first, &second));
 }
 
 #[test]
 fn the_same_version_label_does_not_conflate_projects() {
-    let first = catalog(Provider::Modrinth, "first", Some("v1"));
-    let second = catalog(Provider::Modrinth, "second", Some("v1"));
+    let first = catalog(Provider::Modrinth, "first", "v1");
+    let second = catalog(Provider::Modrinth, "second", "v1");
     assert!(!catalog_conflicts(&first, &second));
 }
 
@@ -69,7 +55,7 @@ fn the_same_version_label_does_not_conflate_projects() {
 fn a_catalog_task_waiting_for_a_retry_reserves_its_name_until_abandoned() {
     let fixture = Fixture::new();
     let key = fixture.submit("Catalog");
-    let origin = catalog(Provider::Modrinth, "pack", None);
+    let origin = catalog(Provider::Modrinth, "pack", "v1");
     fixture.wait_for_pause(key);
     fixture.app.update(|cx| {
         fixture.attempts.update(cx, |attempts, cx| {
@@ -86,11 +72,11 @@ fn a_catalog_task_waiting_for_a_retry_reserves_its_name_until_abandoned() {
     });
 }
 
-fn catalog(provider: Provider, project: &str, version: Option<&str>) -> DiscoverPack {
+fn catalog(provider: Provider, project: &str, version: &str) -> DiscoverPack {
     DiscoverPack {
         provider,
         project_id: project.into(),
-        version_id: version.map(str::to_owned),
+        version_id: version.to_owned(),
         name: project.into(),
         destination: None,
     }

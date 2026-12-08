@@ -27,7 +27,7 @@ pub(crate) struct AttemptKey(u64);
 pub(crate) struct DiscoverPack {
     pub(crate) provider: Provider,
     pub(crate) project_id: String,
-    pub(crate) version_id: Option<String>,
+    pub(crate) version_id: String,
     pub(crate) name: String,
     pub(crate) destination: Option<axlauncher_core::desktop::settings::MinecraftRoot>,
 }
@@ -378,9 +378,7 @@ fn active_catalog(attempt: &Attempt) -> Option<&DiscoverPack> {
 fn catalog_conflicts(started: &DiscoverPack, requested: &DiscoverPack) -> bool {
     started.provider == requested.provider
         && started.project_id == requested.project_id
-        && (started.version_id.is_none()
-            || requested.version_id.is_none()
-            || started.version_id == requested.version_id)
+        && started.version_id == requested.version_id
 }
 
 #[cfg(test)]
