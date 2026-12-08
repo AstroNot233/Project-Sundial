@@ -3,16 +3,23 @@
 
 use std::collections::BTreeMap;
 
-use axlauncher_core::desktop::content_catalog::{VersionFile, VersionSummary};
+use axlauncher_core::desktop::content_catalog::{
+    ProjectKind, ProjectSummary, ReleaseChannel, VersionFile, VersionSummary,
+};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, AnyElement, Button, Context, Disableable, ElementId, IntoElement, Label, Sizable,
-    div, h_flex, v_flex,
+    AnyElement, Button, Context, DesignIcon, Disableable, ElementId, IntoElement, ListRowKind,
+    Sizable, TagKind, add_button, div, h_flex, list_actions, list_meta, list_meta_line,
+    list_primary, list_row, list_title, tag, v_flex,
 };
 
 use crate::i18n::interpolate;
 
-use super::{Discover, muted, tr};
+use super::{
+    Discover, Output,
+    modpack_panel::{channel_label, games},
+    muted, tr,
+};
 
 impl Discover {
     pub(super) fn render_versions(
@@ -34,57 +41,121 @@ impl Discover {
             .children(
                 versions
                     .iter()
-                    .map(|version| self.version_row(version, matches, cx)),
+                    .enumerate()
+                    .map(|(index, version)| self.version_row(index, version, matches, cx)),
             )
     }
 
     fn version_row(
         &self,
+        index: usize,
         version: &VersionSummary,
         matches: bool,
         cx: &Context<'_, Self>,
     ) -> impl IntoElement + use<> {
-        let separator = tr(cx, "discover.list-separator");
-        let game_versions = version.game_versions.join(separator);
-        let loaders = version.loaders.join(separator);
-        let date = version
-            .date
-            .as_deref()
-            .map(|date| date.split_once('T').map_or(date, |(date, _)| date));
-        let identity = format!("{} · {}", version.project_id, version.id);
-        h_flex()
-            .id(ElementId::from((
-                ElementId::from("catalog-version-row"),
-                version.id.clone(),
-            )))
-            .items_start()
-            .gap_3()
-            .justify_between()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .gap_1()
-                    .child(Label::new(version.number.clone()).text_sm())
-                    .child(muted(identity, cx))
-                    .children(date.map(|value| muted(value.to_owned(), cx)))
-                    .when(!game_versions.is_empty(), |row| {
-                        row.child(muted(game_versions, cx))
-                    })
-                    .when(!loaders.is_empty(), |row| row.child(muted(loaders, cx)))
-                    .children(self.version_files(&version.files, cx)),
-            )
-            .when(matches, |row| {
-                row.child(self.project_button(
-                    "catalog-match-project",
-                    &version.id,
-                    &version.project_id,
+        let modpack = self.modpack_version_project(matches);
+        let selected = modpack.is_some()
+            && self.is_chosen_pack(&version.project_id)
+            && self.is_pack_version_selected(&version.id);
+        let kind = ListRowKind::Content;
+        let title = h_flex()
+            .gap_1p5()
+            .child(list_title(kind, version.number.clone(), false, cx))
+            .children(
+                channel_label(
+                    version
+                        .channel
+                        .filter(|channel| *channel != ReleaseChannel::Release),
                     cx,
-                ))
-            })
+                )
+                .map(|label| {
+                    tag(
+                        ("catalog-version-channel", index),
+                        TagKind::Snapshot,
+                        label,
+                        cx,
+                    )
+                }),
+            );
+        let meta = version_metadata(version, cx);
+        let action = self.version_action(index, version, matches, modpack, selected, cx);
+        list_row(
+            ElementId::from((ElementId::from("catalog-version-row"), version.id.clone())),
+            kind,
+            index,
+            selected,
+            cx,
+        )
+        .when(modpack.is_none(), |row| row.h_auto().py_2())
+        .child(
+            list_primary(kind, title)
+                .child(meta)
+                .when(modpack.is_none(), |column| {
+                    column.children(self.version_files(&version.files, cx))
+                }),
+        )
+        .children(action.map(|action| list_actions(kind).child(action)))
+    }
+
+    fn version_action(
+        &self,
+        index: usize,
+        version: &VersionSummary,
+        matches: bool,
+        modpack: Option<&ProjectSummary>,
+        selected: bool,
+        cx: &Context<'_, Self>,
+    ) -> Option<Button> {
+        if let Some(project) = modpack {
+            return Some(self.choose_version(index, project, version, selected, cx));
+        }
+        matches.then(|| {
+            self.project_button(
+                "catalog-match-project",
+                &version.id,
+                &version.project_id,
+                cx,
+            )
+        })
+    }
+
+    fn modpack_version_project(&self, matches: bool) -> Option<&ProjectSummary> {
+        if matches || self.instance_search().is_some() {
+            return None;
+        }
+        let Some(Output::Project(project)) = &self.output else {
+            return None;
+        };
+        project
+            .project
+            .kinds
+            .contains(&ProjectKind::Modpack)
+            .then_some(&project.project)
+    }
+
+    fn choose_version(
+        &self,
+        index: usize,
+        project: &ProjectSummary,
+        version: &VersionSummary,
+        selected: bool,
+        cx: &Context<'_, Self>,
+    ) -> Button {
+        let project = project.clone();
+        let version = version.clone();
+        let label = tr(
+            cx,
+            if selected {
+                "discover.modpack.chosen-version"
+            } else {
+                "discover.modpack.choose-version"
+            },
+        );
+        add_button(("catalog-version-choose", index), false, selected, cx)
+            .label(label)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.choose_modpack(&project, Some(version.clone()), window, cx)
+            }))
     }
 
     fn version_files(&self, files: &[VersionFile], cx: &Context<'_, Self>) -> Vec<AnyElement> {
@@ -139,4 +210,26 @@ pub(super) fn file_id(name: &str, occurrence: usize) -> ElementId {
         ElementId::named_usize("catalog-version-file", occurrence),
         name.to_owned(),
     ))
+}
+
+fn version_metadata(version: &VersionSummary, cx: &axlauncher_ui::App) -> axlauncher_ui::Div {
+    let separator = tr(cx, "discover.list-separator");
+    let game_versions = version.game_versions.join(separator);
+    let loaders = version.loaders.join(separator);
+    let date = version
+        .date
+        .as_deref()
+        .map(|date| date.split_once('T').map_or(date, |(date, _)| date));
+    list_meta_line()
+        .children(date.map(|date| list_meta(Some(DesignIcon::Clock.into()), date.to_owned(), cx)))
+        .when(!game_versions.is_empty(), |line| {
+            line.child(list_meta(
+                Some(DesignIcon::Box.into()),
+                games(version, 3, cx),
+                cx,
+            ))
+        })
+        .when(!loaders.is_empty(), |line| {
+            line.child(list_meta(Some(DesignIcon::Layers.into()), loaders, cx))
+        })
 }

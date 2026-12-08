@@ -66,6 +66,7 @@ impl RootView {
             cx,
         );
         view.initialize_events(cx);
+        view.sync_modpack_context(cx);
         view.observe_instance_window(window, cx);
         view
     }
@@ -77,7 +78,7 @@ impl RootView {
         Self {
             page: shell::Page::Home,
             downloads: Self::new_downloads(&init.events, window, cx),
-            discover: Self::new_discover(&loaded, &init.events, window, cx),
+            discover: Self::new_discover(&loaded, &init.events, &init.modpack_attempts, window, cx),
             #[cfg(feature = "dev-tools")]
             download_debug: init.download_debug,
             #[cfg(feature = "dev-tools")]
@@ -127,10 +128,24 @@ impl RootView {
     fn new_discover(
         loaded: &Loaded,
         events: &DesktopEvents,
+        attempts: &Entity<ModpackAttempts>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<Discover> {
-        cx.new(|cx| Discover::new(loaded.paths.clone(), events.clone(), window, cx))
+        let discover = cx.new(|cx| {
+            Discover::new(
+                loaded.paths.clone(),
+                events.clone(),
+                attempts.clone(),
+                window,
+                cx,
+            )
+        });
+        cx.subscribe_in(&discover, window, Self::discover_pack_event)
+            .detach();
+        cx.subscribe_in(attempts, window, Self::discover_attempt_event)
+            .detach();
+        discover
     }
 
     fn new_download_limits(

@@ -6,3 +6,4 @@ pub(crate) mod destination;
 mod view;
 
 pub(crate) use view::{ImportEvent, ModpackImport};
+pub(crate) use view::{ManualDownloads, mib_number, options_list};

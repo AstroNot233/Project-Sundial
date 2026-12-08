@@ -167,6 +167,10 @@ impl StageKind {
 }
 
 impl StageHandle {
+    pub(in crate::desktop) fn received_bytes(&self) -> u64 {
+        self.progress()
+            .map_or(0, |progress| progress.snapshot().received)
+    }
     pub fn start(&self) {
         self.transition(StageState::Running);
     }

@@ -23,7 +23,11 @@ use crate::ui_scheduler::{submit_latest_window_reply, ui_scheduler};
 mod download;
 mod instance;
 mod kind_picker;
+mod modpack;
 pub(crate) use instance::{InstanceChoice, InstanceSearch};
+use modpack::ModpackForm;
+pub(crate) use modpack::{DiscoverEvent, LinkedPack, PackInstall};
+mod pagination;
 mod project_icon;
 mod view;
 
@@ -66,6 +70,7 @@ pub(super) struct Discover {
     error: Option<String>,
     download: download::Status,
     suggestions: Vec<LocalSuggestion>,
+    modpack: ModpackForm,
 }
 
 enum Output {
@@ -93,12 +98,14 @@ impl Discover {
     pub(super) fn new(
         paths: Option<DataRoot>,
         events: DesktopEvents,
+        attempts: Entity<crate::modpacks::attempts::ModpackAttempts>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&input, window, Self::input_event).detach();
         let provider = Provider::Modrinth;
+        let modpack = ModpackForm::new(attempts, window, cx);
         Self {
             paths,
             events,
@@ -121,6 +128,7 @@ impl Discover {
             error: None,
             download: download::Status::default(),
             suggestions: Vec::new(),
+            modpack,
         }
     }
 
@@ -132,6 +140,7 @@ impl Discover {
         };
         self.paths = paths;
         if changed {
+            self.modpack.clear();
             self.open_catalog(cx);
             self.clear_results(cx);
         }
@@ -416,26 +425,6 @@ impl Discover {
         self.input
             .update(cx, |input, cx| input.set_value(key.clone(), window, cx));
         self.project(key, window, cx);
-    }
-
-    fn page(&mut self, cursor: Option<PageCursor>, window: &Window, cx: &mut Context<'_, Self>) {
-        let query = match &self.output {
-            Some(Output::Search {
-                term, kind, sort, ..
-            }) => Query::Search {
-                target: None,
-                term: term.clone(),
-                kind: *kind,
-                sort: *sort,
-                cursor,
-            },
-            Some(Output::Project(project)) => Query::Versions {
-                project_id: project.project.id.clone(),
-                cursor,
-            },
-            _ => return,
-        };
-        self.start(query, window, cx);
     }
 }
 

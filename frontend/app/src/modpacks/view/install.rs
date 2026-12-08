@@ -121,10 +121,13 @@ impl ModpackImport {
         cx: &mut Context<'_, Self>,
     ) {
         match outcome {
-            ModpackTerminalOutcome::Installed { root_data_packs } => {
+            ModpackTerminalOutcome::Installed {
+                root_data_packs, ..
+            } => {
                 self.root_data_packs = *root_data_packs;
                 self.state = State::Idle;
             }
+            ModpackTerminalOutcome::NeedsOptions { .. } => return,
             ModpackTerminalOutcome::NeedsFiles { error, .. } => {
                 self.error = self
                     .active_attempt(cx)

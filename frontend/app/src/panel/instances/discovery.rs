@@ -151,7 +151,7 @@ impl InstancesState {
         }
     }
 
-    pub(super) fn entries(&self) -> impl Iterator<Item = &Instance> {
+    pub(in crate::panel) fn entries(&self) -> impl Iterator<Item = &Instance> {
         self.roots
             .iter()
             .flat_map(|(_, snapshot)| &snapshot.instances)

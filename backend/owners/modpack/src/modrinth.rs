@@ -137,6 +137,7 @@ fn optional_files(downloads: &[(Download, bool)]) -> Vec<OptionalFile> {
         .map(|(file, _)| OptionalFile {
             id: OptionId(file.path().to_owned()),
             label: file.path().to_owned(),
+            curseforge_project: None,
         })
         .collect()
 }
@@ -167,10 +168,11 @@ impl File {
         if matches!(support, Support::Unsupported) {
             return None;
         }
-        Some(
-            self.into_download()
-                .map(|file| (file, matches!(support, Support::Optional))),
-        )
+        Some(self.into_download().map(|mut file| {
+            let optional = matches!(support, Support::Optional);
+            file.option = optional.then(|| file.path.clone());
+            (file, optional)
+        }))
     }
 
     fn into_download(self) -> Result<Download, PackError> {
@@ -210,6 +212,8 @@ impl File {
             sha512: Some(sha512),
             md5: None,
             manual_url: None,
+            origin: None,
+            option: None,
         })
     }
 }

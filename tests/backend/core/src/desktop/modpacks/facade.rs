@@ -31,6 +31,8 @@ mod inspect;
 mod manual;
 #[path = "native.rs"]
 mod native;
+#[path = "options.rs"]
+mod options_tests;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 const VERSION: &str = "1.20.1";
@@ -229,12 +231,13 @@ fn successful_install_promotes_bundled_files_and_versions_the_correlated_profile
             .submit(fixture.request(BTreeSet::new()), &mut cancellation),
     )
     .unwrap();
-    assert_eq!(
+    assert!(matches!(
         result.outcome(),
-        &ModpackTerminalOutcome::Installed {
-            root_data_packs: false
+        ModpackTerminalOutcome::Installed {
+            root_data_packs: false,
+            ..
         }
-    );
+    ));
     let terminal = terminals.try_recv().unwrap();
     let (commit, change) = commits.recv_timeout(DEADLINE).unwrap();
     assert_eq!(change, InstanceChange::Created(InstanceCreation::Modpack));

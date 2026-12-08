@@ -21,7 +21,7 @@ use crate::desktop::curseforge::DesktopCurseForge;
 use crate::desktop::instances::DesktopInstances;
 use crate::desktop::modpacks::ModpackProgressEvent;
 
-pub(super) fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
+pub(in crate::desktop::modpacks) fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
     let archive = root.join("fixture.mrpack");
     let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
     zip.start_file(
@@ -159,15 +159,15 @@ fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_dire
 
     assert!(folder.check_available(instances).is_err());
     assert!(
-        pack.publish(&desktop, &game, "1.20.1", &folder, cause.metadata())
+        pack.publish(&desktop, &game, "1.20.1", &folder, cause.metadata(), None)
             .is_err()
     );
     assert_eq!(fs::read_dir(&collision).unwrap().count(), 0);
     assert!(discover(instances).instances.is_empty());
 
     let folder = ProfileFolderName::new("My modpack save").unwrap();
-    let directory = pack
-        .publish(&desktop, &game, "1.20.1", &folder, cause.metadata())
+    let (directory, _) = pack
+        .publish(&desktop, &game, "1.20.1", &folder, cause.metadata(), None)
         .unwrap();
     assert_eq!(directory, instances.join("My modpack save"));
     assert_eq!(

@@ -32,6 +32,8 @@ impl ModpackAttempts {
         Attempt {
             folder,
             task,
+            discover: None,
+            last_percent: None,
             phase: Phase::Running {
                 cancellation,
                 progress: Progress::default(),
@@ -56,6 +58,9 @@ impl ModpackAttempts {
         let task = sample.task.or(attempt.task);
         let changed = progress.update(sample) || task != attempt.task;
         attempt.task = task;
+        if let Some(percent) = progress.percent() {
+            attempt.last_percent = Some(percent);
+        }
         if changed {
             self.changed(key, cx);
         }

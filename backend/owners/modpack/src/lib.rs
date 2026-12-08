@@ -7,6 +7,8 @@
 
 mod archive;
 mod curseforge;
+mod download;
+pub use download::Download;
 mod modrinth;
 mod multimc;
 mod paths;
@@ -17,7 +19,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use axlauncher_download_spi::{ExtraDigest, PackOrigins};
+use axlauncher_download_spi::PackOrigins;
 use axlauncher_spi::LoaderKind;
 use axlauncher_spi::curseforge::{CatalogError, ModpackCatalog};
 
@@ -132,6 +134,7 @@ impl std::borrow::Borrow<str> for OptionId {
 pub struct OptionalFile {
     id: OptionId,
     label: String,
+    curseforge_project: Option<u32>,
 }
 
 impl OptionalFile {
@@ -141,6 +144,10 @@ impl OptionalFile {
 
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    pub fn curseforge_project(&self) -> Option<u32> {
+        self.curseforge_project
     }
 }
 
@@ -335,6 +342,10 @@ impl InstallPlan {
         &self.downloads.files
     }
 
+    pub fn bundled_paths(&self) -> impl Iterator<Item = &str> {
+        self.bundled.entries.iter().map(|(path, _)| path.as_str())
+    }
+
     /// Data packs stored at the game root may still need to be enabled in a world.
     pub fn has_root_data_packs(&self) -> bool {
         self.downloads
@@ -370,58 +381,6 @@ impl InstallPlan {
     }
 }
 
-/// One pinned client file with alternate sources and required integrity checks.
-#[axlauncher_attributes::compat_scope]
-#[derive(Clone)]
-pub struct Download {
-    path: String,
-    urls: Vec<String>,
-    size_hint: Option<u64>,
-    sha1: Option<String>,
-    sha512: Option<[u8; 64]>,
-    #[compat(
-        reason = "Older CurseForge API file records omit SHA-1 hashes and only publish MD5 digests",
-        remove_when = "All supported CurseForge modpack file records provide SHA-1 hashes"
-    )]
-    md5: Option<[u8; 16]>,
-    manual_url: Option<String>,
-}
-
-impl Download {
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
-    pub fn urls(&self) -> &[String] {
-        &self.urls
-    }
-
-    /// The manifest's estimate, used to schedule transfers.
-    pub fn size_hint(&self) -> Option<u64> {
-        self.size_hint
-    }
-
-    pub fn sha1(&self) -> Option<&str> {
-        self.sha1.as_deref()
-    }
-
-    pub fn extra_digest(&self) -> Option<ExtraDigest> {
-        self.sha512
-            .map(ExtraDigest::sha512)
-            .or_else(|| self.md5.map(ExtraDigest::Md5))
-    }
-
-    /// An official page where a user can obtain an unavailable download.
-    pub fn manual_url(&self) -> Option<&str> {
-        self.manual_url.as_deref()
-    }
-
-    /// Extra digests complement the transfer engine's SHA-1 check.
-    pub fn verify(&self, input: impl Read) -> io::Result<()> {
-        self.extra_digest()
-            .map_or(Ok(()), |digest| digest.verify(input))
-    }
-}
 #[cfg(test)]
 use sha2 as test_sha2;
 #[cfg(test)]

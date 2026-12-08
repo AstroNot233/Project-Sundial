@@ -359,6 +359,19 @@ pub fn list_action_spacer() -> Div {
     div().size(list::ACTION_SIZE).flex_shrink_0()
 }
 
+/// Centers a non-interactive status glyph in the content row's action slot.
+pub fn list_slot_icon(icon: impl Into<Icon>, cx: &App) -> Div {
+    list_action_spacer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            icon.into()
+                .size(list::LABEL_ICON)
+                .text_color(cx.theme().muted_foreground),
+        )
+}
+
 /// Builds the update-available glyph in a row action slot.
 pub fn list_update_icon(icon: impl Into<Icon>, cx: &App) -> Div {
     h_flex()

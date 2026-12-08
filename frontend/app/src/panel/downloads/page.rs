@@ -30,6 +30,7 @@ const MIB: f64 = 1024. * 1024.;
 pub(super) enum ManualAction {
     Skip(TaskId),
     Abandon(TaskId),
+    ChooseOptions(TaskId),
 }
 
 impl EventEmitter<ManualAction> for DownloadsPanel {}
@@ -241,6 +242,22 @@ impl DownloadsPanel {
         let id = task.id();
         let panel = cx.entity().downgrade();
         match task.state() {
+            TaskState::NeedsAction(NeedsAction::ChooseOptions { .. }) => vec![
+                manual_button(
+                    "choose-options",
+                    "downloads.choose-options",
+                    ManualAction::ChooseOptions(id),
+                    panel.clone(),
+                    cx,
+                ),
+                manual_button(
+                    "abandon",
+                    "downloads.abandon",
+                    ManualAction::Abandon(id),
+                    panel,
+                    cx,
+                ),
+            ],
             TaskState::NeedsAction(NeedsAction::ManualFiles { .. }) => vec![
                 manual_button(
                     "skip",

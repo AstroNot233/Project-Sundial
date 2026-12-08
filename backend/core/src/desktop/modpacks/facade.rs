@@ -10,12 +10,12 @@ use axlauncher_modpack::ModpackPlugin;
 use axlauncher_scheduler_backend::{Pipeline, Reply, SchedulerError};
 use uuid::Uuid;
 
-use super::command::{ModpackCommand, ModpackHandler, ModpackRequest};
+use super::command::{ModpackCommand, ModpackHandler};
 use super::finalize::ModpackFinalizer;
 use super::suspended::Suspended;
 use super::{
     ModpackCancellation, ModpackInspectError, ModpackInspectView, ModpackInstallError,
-    ModpackInstallResult, blocking,
+    ModpackInstallResult, ModpackRequest, blocking,
 };
 use crate::desktop::events::DesktopEvents;
 

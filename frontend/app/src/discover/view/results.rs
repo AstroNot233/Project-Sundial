@@ -35,10 +35,14 @@ impl Discover {
             provider_name(self.provider),
             cx,
         ));
-        let action = self.cart_button(project, cx).unwrap_or_else(|| {
-            self.project_button("catalog-search-project", &project.id, &project.id, cx)
-                .into_any_element()
-        });
+        let modpack = self.search_modpack_action(index, project, cx);
+        let selected = modpack.is_some() && self.is_chosen_pack(&project.id);
+        let action = modpack
+            .or_else(|| self.cart_button(project, cx))
+            .unwrap_or_else(|| {
+                self.project_button("catalog-search-project", &project.id, &project.id, cx)
+                    .into_any_element()
+            });
         let heading = h_flex()
             .w_full()
             .min_w_0()
@@ -51,7 +55,7 @@ impl Discover {
             ElementId::from((ElementId::from("catalog-project-row"), project.id.clone())),
             kind,
             index,
-            false,
+            selected,
             cx,
         )
         .cursor_pointer()

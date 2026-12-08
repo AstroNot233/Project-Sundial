@@ -24,6 +24,16 @@ impl Progress {
     pub(crate) fn message(self, cx: &axlauncher_ui::App) -> String {
         let pack = match self.event.pack {
             ModpackPackState::Planning => tr(cx, "modpacks.progress.planning").into(),
+            ModpackPackState::Fetching {
+                done_bytes,
+                total_bytes,
+            } => crate::i18n::interpolate(
+                tr(cx, "modpack-attempt.fetching"),
+                &[
+                    ("done", &mib_number(done_bytes)),
+                    ("total", &mib_number(total_bytes)),
+                ],
+            ),
             ModpackPackState::Downloading {
                 processed,
                 total,
@@ -49,6 +59,22 @@ impl Progress {
                 format!("{pack} · {}", tr(cx, "modpacks.progress.game-failed"))
             }
         }
+    }
+
+    pub(crate) fn percent(self) -> Option<f32> {
+        let (done, total) = match self.event.pack {
+            ModpackPackState::Fetching {
+                done_bytes,
+                total_bytes,
+            }
+            | ModpackPackState::Downloading {
+                done_bytes,
+                total_bytes,
+                ..
+            } => (done_bytes, total_bytes),
+            _ => return None,
+        };
+        (total > 0).then(|| (done.min(total) as f64 / total as f64 * 100.) as f32)
     }
 }
 
@@ -100,8 +126,12 @@ fn download_message(
 }
 
 fn mib(bytes: u64) -> String {
+    format!("{} MiB", mib_number(bytes))
+}
+
+pub(crate) fn mib_number(bytes: u64) -> String {
     const BYTES_PER_MIB: f64 = 1024.0 * 1024.0;
-    format!("{:.1} MiB", bytes as f64 / BYTES_PER_MIB)
+    format!("{:.1}", bytes as f64 / BYTES_PER_MIB)
 }
 
 #[cfg(test)]

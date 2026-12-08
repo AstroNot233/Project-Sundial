@@ -39,6 +39,7 @@ mod construction;
 #[cfg(feature = "dev-tools")]
 #[path = "dev_tools/content_debug.rs"]
 mod content_debug;
+mod discover_modpacks;
 #[cfg(feature = "dev-tools")]
 #[path = "dev_tools/download_debug.rs"]
 mod download_debug;

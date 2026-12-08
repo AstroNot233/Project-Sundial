@@ -37,6 +37,7 @@ axlauncher_state = { workspace = true }
 axlauncher_storage = { workspace = true }
 axlauncher_worker = { workspace = true }
 futures = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tokio-util = { workspace = true }
@@ -46,7 +47,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 axlauncher_download_engine = { workspace = true }
-tempfile = { workspace = true }
 zip = { workspace = true }
 
 [lints]

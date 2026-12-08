@@ -19,6 +19,8 @@ mod cart_panel;
 mod controls;
 #[path = "view/facts.rs"]
 mod facts;
+#[path = "view/modpack_panel.rs"]
+mod modpack_panel;
 #[path = "view/project.rs"]
 mod project;
 #[path = "view/results.rs"]
@@ -32,13 +34,18 @@ use versions::file_id;
 
 impl Render for Discover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let panel = if self.modpack_panel_open(cx) {
+            self.render_modpack_panel(window, cx)
+        } else {
+            self.render_cart_panel(window, cx).into_any_element()
+        };
         h_flex()
             .id("discover")
             .size_full()
             .min_h_0()
             .items_start()
             .child(self.render_catalog(window, cx))
-            .child(self.render_cart_panel(window, cx))
+            .child(panel)
     }
 }
 
@@ -199,7 +206,10 @@ impl Discover {
         v_flex()
             .gap_3()
             .child(project_heading(&project.project, cx))
-            .children(self.cart_button(&project.project, cx))
+            .children(
+                self.project_modpack_action(&project.project, cx)
+                    .or_else(|| self.cart_button(&project.project, cx)),
+            )
             .child(tabs)
             .child(body)
             .into_any_element()

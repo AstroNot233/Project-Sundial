@@ -11,95 +11,62 @@ use axlauncher_state::MinecraftRoot;
 use axlauncher_state::profile::ProfileFolderName;
 use axlauncher_storage::DataDir;
 
-use super::install::{PendingInstall, PreparedInstall};
-use super::suspended::Suspended;
-use super::{
-    ModpackInspectView, ModpackInstallError, ModpackInstallResult, ModpackProgressEvent,
-    ModpackResume,
-};
-use crate::desktop::data::DataRoot;
-use crate::desktop::downloads::{DownloadCenter, StageKind};
+use super::archive;
+use super::catalog::{self, CatalogPack};
+use super::install::{PendingInstall, PreparedInstall, begin_task};
+use super::options::{AwaitingOptions, CatalogInstall, option_labels};
+use super::request::{ModpackRequest, ResumeChoice, Source};
+use super::suspended::{Suspended, SuspendedAttempt};
+use super::{ModpackInstallError, ModpackInstallResult, ModpackProgressEvent, ModpackResume};
+use crate::desktop::downloads::{DownloadCenter, StageKind, TaskOwner};
 use crate::desktop::settings::DownloadOptions;
 
-#[derive(Clone)]
-enum Source {
-    New {
-        data: DataDir,
-        pack: ModpackInspectView,
-        selected: BTreeSet<String>,
-        automatic: bool,
-        minecraft: Option<MinecraftRoot>,
-    },
-    Resume {
-        resume: ModpackResume,
-        skip_manual: bool,
-    },
+pub(super) enum Prepared {
+    Install(Box<PreparedInstall>),
+    Options(Box<AwaitingOptions>),
 }
 
-/// Inputs for a fresh or resumed attempt, with no backend execution handles.
-#[derive(Clone)]
-pub struct ModpackRequest {
-    source: Source,
-    folder: String,
+struct InstallPreparation {
+    folder: ProfileFolderName,
     options: DownloadOptions,
     local: BTreeMap<String, PathBuf>,
+    metadata: EventMetadata,
+    context: CommandContext<ModpackProgressEvent>,
+    run_game: super::install::game::PrepareGame,
 }
 
-impl ModpackRequest {
-    pub fn folder(&self) -> &str {
-        &self.folder
+impl InstallPreparation {
+    async fn finish(self, pending: PendingInstall) -> Result<Prepared, ModpackInstallError> {
+        pending
+            .prepare(
+                self.folder,
+                self.options,
+                self.local,
+                self.metadata,
+                self.context,
+                self.run_game,
+            )
+            .await
+            .map(|install| Prepared::Install(Box::new(install)))
     }
 
-    pub fn install(
-        data: impl Into<DataRoot>,
-        pack: ModpackInspectView,
-        selected: BTreeSet<String>,
-        automatic: bool,
-        folder: String,
-        options: DownloadOptions,
-        minecraft: Option<MinecraftRoot>,
-    ) -> Self {
-        Self {
-            source: Source::New {
-                data: data.into().0,
-                pack,
-                selected,
-                automatic,
-                minecraft,
-            },
-            folder,
-            options,
-            local: BTreeMap::new(),
+    async fn choose(
+        self,
+        mut waiting: AwaitingOptions,
+        selected: Option<BTreeSet<String>>,
+    ) -> Result<Prepared, ModpackInstallError> {
+        if selected.is_none() && !waiting.catalog.archive.pack().optional_files().is_empty() {
+            waiting.options = awaiting_labels(&waiting, &self.context).await?;
+            return Ok(Prepared::Options(Box::new(waiting)));
         }
-    }
-
-    pub fn resume(
-        resume: ModpackResume,
-        folder: String,
-        options: DownloadOptions,
-        local: BTreeMap<String, PathBuf>,
-    ) -> Self {
-        Self {
-            source: Source::Resume {
-                resume,
-                skip_manual: false,
-            },
-            folder,
-            options,
-            local,
-        }
-    }
-
-    pub fn skip_manual(resume: ModpackResume, folder: String, options: DownloadOptions) -> Self {
-        Self {
-            source: Source::Resume {
-                resume,
-                skip_manual: true,
-            },
-            folder,
-            options,
-            local: BTreeMap::new(),
-        }
+        let pending = waiting
+            .plan(
+                self.folder.clone(),
+                selected.unwrap_or_default(),
+                &self.context,
+            )
+            .await?;
+        self.finish(pending).await
     }
 }
 
@@ -113,11 +80,12 @@ impl EventPayload for ModpackCommand {
 
 impl Command for ModpackCommand {
     type Progress = ModpackProgressEvent;
-    type Prepared = PreparedInstall;
+    type Prepared = Prepared;
     type Output = ModpackInstallResult;
     type Error = ModpackInstallError;
 }
 
+#[derive(Clone)]
 pub(super) struct ModpackHandler {
     suspended: Suspended,
     downloads: DownloadCenter,
@@ -143,11 +111,11 @@ impl ModpackHandler {
     }
 
     async fn prepare(
-        &self,
+        self,
         request: ModpackRequest,
         metadata: EventMetadata,
         context: CommandContext<ModpackProgressEvent>,
-    ) -> Result<PreparedInstall, ModpackInstallError> {
+    ) -> Result<Prepared, ModpackInstallError> {
         let ModpackRequest {
             source,
             folder,
@@ -156,6 +124,15 @@ impl ModpackHandler {
         } = request;
         let name = ProfileFolderName::new(&folder)?;
         context.report(ModpackProgressEvent::default());
+        let preparation = InstallPreparation {
+            folder: name.clone(),
+            options,
+            local,
+            metadata,
+            context,
+            run_game: self.game_preparer(),
+        };
+        let context = &preparation.context;
         let pending = match source {
             Source::New {
                 data,
@@ -166,63 +143,147 @@ impl ModpackHandler {
             } => {
                 let selected = pack.selected_options(&selected)?;
                 let pack = pack.shared_pack();
-                let owner = super::install::begin_task(&self.downloads, &folder)?;
-                context.report(ModpackProgressEvent {
-                    task: Some(owner.id()),
-                    ..ModpackProgressEvent::default()
-                });
-                let plan = plan_pack(&pack, &selected, automatic, &context, &owner).await?;
+                let owner = begin_task(&self.downloads, &folder)?;
+                owner.stages().stage(StageKind::PackArchive).skip();
+                let plan = plan_pack(&pack, &selected, automatic, context, &owner).await?;
                 let destination = minecraft.map(|root| (root, folder));
                 PendingInstall::new(data, name.clone(), plan, destination, owner).await?
             }
-            Source::Resume {
-                resume,
-                skip_manual,
+            Source::Catalog {
+                data,
+                pack,
+                automatic,
+                minecraft,
             } => {
-                let mut pending = self
-                    .suspended
-                    .take(&resume)
-                    .ok_or(ModpackInstallError::ResumeUnavailable)?;
-                pending.resume(skip_manual);
-                pending
+                let owner = begin_task(&self.downloads, &folder)?;
+                let waiting = fetch_catalog(
+                    data,
+                    &pack,
+                    automatic,
+                    minecraft.map(|root| (root, folder)),
+                    owner,
+                    context,
+                )
+                .await?;
+                return preparation.choose(waiting, pack.preselected).await;
+            }
+            Source::Resume { resume, choice } => {
+                self.resume(&resume, choice, name, context).await?
             }
         };
-        pending
-            .prepare(
-                name,
-                options,
-                local,
-                metadata,
-                context,
-                self.game_preparer(),
-            )
-            .await
+        preparation.finish(pending).await
+    }
+
+    async fn resume(
+        &self,
+        resume: &ModpackResume,
+        choice: ResumeChoice,
+        folder: ProfileFolderName,
+        context: &CommandContext<ModpackProgressEvent>,
+    ) -> Result<PendingInstall, ModpackInstallError> {
+        let options = matches!(choice, ResumeChoice::Options(_));
+        match (self.suspended.take(resume, options), choice) {
+            (Some(SuspendedAttempt::Files(mut pending)), ResumeChoice::Files { skip_manual }) => {
+                pending.resume(skip_manual);
+                Ok(*pending)
+            }
+            (Some(SuspendedAttempt::Options(waiting)), ResumeChoice::Options(selected)) => {
+                waiting.plan(folder, selected, context).await
+            }
+            _ => Err(ModpackInstallError::ResumeUnavailable),
+        }
     }
 }
 
-async fn plan_pack(
-    pack: &axlauncher_modpack::Pack,
-    selected: &BTreeSet<axlauncher_modpack::OptionId>,
+fn fetch_catalog<'a>(
+    data: DataDir,
+    pack: &'a CatalogPack,
     automatic: bool,
-    context: &CommandContext<ModpackProgressEvent>,
-    owner: &crate::desktop::downloads::TaskOwner,
-) -> Result<axlauncher_modpack::InstallPlan, ModpackInstallError> {
-    let policy = PlanOptions::default().with_auto_download_restricted(automatic);
-    let stage = owner.stages().stage(StageKind::ResolvePack);
-    let task_cancel = owner.cancellation();
-    stage.start();
-    let plan = tokio::select! {
-        biased;
-        () = context.cancellation().cancelled() => {
-            task_cancel.cancel();
-            return Err(SchedulerError::Cancelled.into());
+    minecraft: Option<(MinecraftRoot, String)>,
+    owner: TaskOwner,
+    context: &'a CommandContext<ModpackProgressEvent>,
+) -> futures::future::BoxFuture<'a, Result<AwaitingOptions, ModpackInstallError>> {
+    Box::pin(async move {
+        let stage = owner.stages().stage(StageKind::PackArchive);
+        stage.start();
+        context.report(progress(&owner));
+        let task = owner.cancellation();
+        let source = tokio::select! {
+            biased;
+            () = context.cancellation().cancelled() => {
+                task.cancel();
+                return Err(SchedulerError::Cancelled.into());
+            }
+            () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
+            source = catalog::resolve(&data, pack, &task) => source.map_err(ModpackInstallError::Preparation)?,
+        };
+        let archive = archive::acquire(&data, &source, &owner, context).await?;
+        stage.done();
+        Ok(AwaitingOptions {
+            catalog: CatalogInstall {
+                link: source.link,
+                archive,
+            },
+            data,
+            minecraft,
+            automatic,
+            owner,
+            options: Vec::new(),
+        })
+    })
+}
+
+fn awaiting_labels<'a>(
+    waiting: &'a AwaitingOptions,
+    context: &'a CommandContext<ModpackProgressEvent>,
+) -> futures::future::BoxFuture<'a, Result<Vec<super::ModpackOptionView>, ModpackInstallError>> {
+    Box::pin(async move {
+        let task = waiting.owner.cancellation();
+        tokio::select! {
+            biased;
+            () = context.cancellation().cancelled() => {
+                task.cancel();
+                Err(SchedulerError::Cancelled.into())
+            }
+            () = task.cancelled() => Err(SchedulerError::Cancelled.into()),
+            result = option_labels(waiting.catalog.archive.pack()) => Ok(result),
         }
-        () = task_cancel.cancelled() => return Err(SchedulerError::Cancelled.into()),
-        result = pack.plan(selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
-            result.map_err(|error| ModpackInstallError::Preparation(error.to_string()))?,
-    };
-    stage.done();
-    Ok(plan)
+    })
+}
+
+fn progress(owner: &TaskOwner) -> ModpackProgressEvent {
+    ModpackProgressEvent {
+        task: Some(owner.id()),
+        ..ModpackProgressEvent::default()
+    }
+}
+
+pub(super) fn plan_pack<'a>(
+    pack: &'a axlauncher_modpack::Pack,
+    selected: &'a BTreeSet<axlauncher_modpack::OptionId>,
+    automatic: bool,
+    context: &'a CommandContext<ModpackProgressEvent>,
+    owner: &'a TaskOwner,
+) -> futures::future::BoxFuture<'a, Result<axlauncher_modpack::InstallPlan, ModpackInstallError>> {
+    Box::pin(async move {
+        let policy = PlanOptions::default().with_auto_download_restricted(automatic);
+        let stage = owner.stages().stage(StageKind::ResolvePack);
+        stage.start();
+        context.report(progress(owner));
+        let task = owner.cancellation();
+        let plan = tokio::select! {
+            biased;
+            () = context.cancellation().cancelled() => {
+                task.cancel();
+                return Err(SchedulerError::Cancelled.into());
+            }
+            () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
+            result = pack.plan(selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
+                result.map_err(|error| ModpackInstallError::Preparation(error.to_string()))?,
+        };
+        stage.done();
+        Ok(plan)
+    })
 }
 
 impl Handler<ModpackCommand> for ModpackHandler {
@@ -230,11 +291,13 @@ impl Handler<ModpackCommand> for ModpackHandler {
         &'work self,
         command: &'work EventEnvelope<ModpackCommand>,
         context: CommandContext<ModpackProgressEvent>,
-        prepared: &'work mut Option<PreparedInstall>,
+        prepared: &'work mut Option<Prepared>,
     ) -> futures::future::BoxFuture<'work, Result<HandlerOutcome, ModpackInstallError>> {
+        let handler = self.clone();
         Box::pin(async move {
             *prepared = Some(
-                self.prepare(command.payload().0.clone(), *command.metadata(), context)
+                handler
+                    .prepare(command.payload().0.clone(), *command.metadata(), context)
                     .await?,
             );
             Ok(HandlerOutcome::Continue)

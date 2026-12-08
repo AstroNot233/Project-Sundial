@@ -16,7 +16,7 @@ use crate::i18n::tr;
 use crate::file_picker::choose_file;
 
 #[derive(Default)]
-pub(in crate::modpacks) struct ManualDownloads {
+pub(crate) struct ManualDownloads {
     pending: Vec<ManualFilePrompt>,
     chosen: BTreeMap<String, PathBuf>,
     picking: bool,
@@ -24,6 +24,96 @@ pub(in crate::modpacks) struct ManualDownloads {
 }
 
 impl ManualDownloads {
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+    pub(crate) fn has_selection(&self) -> bool {
+        !self.chosen.is_empty()
+    }
+
+    pub(crate) fn catalog_rows(manual: &Entity<Self>, cx: &App) -> Vec<AnyElement> {
+        let view = manual.read(cx);
+        let mut rows = view
+            .pending
+            .iter()
+            .enumerate()
+            .map(|(index, file)| view.catalog_row(index, file, manual, cx))
+            .collect::<Vec<_>>();
+        rows.extend(view.error.as_ref().map(|error| {
+            axlauncher_ui::cart_note(error.clone(), axlauncher_ui::NoteTone::Danger, None, cx)
+                .into_any_element()
+        }));
+        rows
+    }
+
+    fn catalog_row(
+        &self,
+        index: usize,
+        file: &ManualFilePrompt,
+        manual: &Entity<Self>,
+        cx: &App,
+    ) -> AnyElement {
+        use axlauncher_ui::{
+            DesignIcon, Icon, IconName, cart_art, cart_row, cart_row_name, cart_row_text,
+            compact_secondary_button, filled_icon_button,
+        };
+        let path = file.path();
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let chosen = self
+            .chosen
+            .get(path)
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy());
+        let detail = chosen.as_ref().map_or_else(
+            || tr(cx, "modpack-manual.missing").to_owned(),
+            |file| crate::i18n::interpolate(tr(cx, "modpack-manual.chosen"), &[("file", file)]),
+        );
+        let label = if chosen.is_some() {
+            tr(cx, "modpacks.manual.replace")
+        } else {
+            tr(cx, "modpacks.manual.choose")
+        };
+        let open = file.url().to_owned();
+        let target = path.to_owned();
+        let manual = manual.downgrade();
+        cart_row(("modpack-manual", index), index, cx)
+            .child(
+                cart_art(cx)
+                    .child(Icon::new(DesignIcon::Package).text_color(cx.theme().muted_foreground)),
+            )
+            .child(cart_row_text(
+                cart_row_name(name.to_owned(), cx),
+                detail,
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        filled_icon_button(
+                            ("modpack-manual-open", index),
+                            IconName::ExternalLink,
+                            tr(cx, "modpacks.manual.open-page"),
+                            true,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| cx.open_url(&open)),
+                    )
+                    .child(
+                        compact_secondary_button(
+                            ("modpack-manual-choose", index),
+                            self.picking,
+                            cx,
+                        )
+                        .label(label)
+                        .on_click(move |_, window, cx| {
+                            choose_catalog_file(&manual, &target, window, cx);
+                        }),
+                    ),
+            )
+            .into_any_element()
+    }
+
     pub(in crate::modpacks) fn replace_pending(
         view: &Entity<Self>,
         mut files: Vec<ManualFilePrompt>,
@@ -39,7 +129,7 @@ impl ManualDownloads {
         });
     }
 
-    pub(in crate::modpacks) fn picking(&self) -> bool {
+    pub(crate) fn picking(&self) -> bool {
         self.picking
     }
     pub(in crate::modpacks) fn selected_paths(&self) -> BTreeMap<String, PathBuf> {
@@ -86,6 +176,19 @@ impl ManualDownloads {
                     }),
             )
             .into_any_element()
+    }
+}
+
+fn choose_catalog_file(
+    manual: &WeakEntity<ManualDownloads>,
+    target: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Err(error) = manual.update(cx, |view, cx| {
+        view.choose_local_file(target.to_owned(), window, cx)
+    }) {
+        tracing::debug!(%error, "manual file selection arrived after the pack task closed");
     }
 }
 

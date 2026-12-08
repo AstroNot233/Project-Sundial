@@ -194,6 +194,7 @@ impl PinnedFile {
                 "CurseForge project {} · file {}",
                 self.project_id, self.file_id
             ),
+            curseforge_project: Some(self.project_id),
         })
     }
 }

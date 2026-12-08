@@ -3,13 +3,14 @@ use axlauncher_event::{
 };
 use axlauncher_scheduler_backend::{DispatchObservation, Finalizer, SchedulerError};
 
-use super::command::ModpackCommand;
-use super::install::{PreparedInstall, Publication};
-use super::suspended::Suspended;
+use super::command::{ModpackCommand, Prepared};
+use super::install::Publication;
+use super::suspended::{Suspended, SuspendedAttempt};
 use super::{
     ModpackInstallError, ModpackInstallResult, ModpackInstallTerminal, ModpackProgressEvent,
     ModpackTerminalOutcome,
 };
+use crate::desktop::downloads::{NeedsAction, TaskOutcome};
 use crate::desktop::events::{DesktopEvents, fatal_delivery, publish_reserved};
 use crate::desktop::instances::DesktopInstances;
 
@@ -51,7 +52,7 @@ impl Finalizer<ModpackCommand> for ModpackFinalizer {
     fn commit(
         &self,
         command: &EventEnvelope<ModpackCommand>,
-        prepared: PreparedInstall,
+        prepared: Prepared,
     ) -> futures::future::BoxFuture<'_, Result<ModpackInstallResult, ModpackInstallError>> {
         Box::pin(commit_prepared(
             prepared,
@@ -88,17 +89,22 @@ impl Finalizer<ModpackCommand> for ModpackFinalizer {
 }
 
 async fn commit_prepared(
-    prepared: PreparedInstall,
+    prepared: Prepared,
     events: DesktopEvents,
     metadata: EventMetadata,
     suspended: Suspended,
 ) -> Result<ModpackInstallResult, ModpackInstallError> {
     let result = tokio::task::spawn_blocking(move || {
+        let prepared = match prepared {
+            Prepared::Install(install) => install,
+            Prepared::Options(waiting) => return finish_options(waiting, &suspended, &events),
+        };
         let publication = prepared.publish(
             |data| DesktopInstances::new(data, &events),
-            |pack, data, target| {
-                pack.publish(data, &events, target, &metadata, None)
-                    .map(|_| ())
+            |pack, data, target, record| {
+                let instance = pack.instance_id();
+                pack.publish(data, &events, target, &metadata, record)
+                    .map(|_| instance)
             },
             &metadata,
         );
@@ -108,6 +114,30 @@ async fn commit_prepared(
     match result {
         Ok(installed) => Ok(installed),
         Err(_) => fatal_delivery(&metadata, "modpack finalization was interrupted"),
+    }
+}
+
+pub(super) fn finish_options(
+    mut waiting: Box<super::options::AwaitingOptions>,
+    suspended: &Suspended,
+    events: &DesktopEvents,
+) -> ModpackInstallResult {
+    let options = std::mem::take(&mut waiting.options);
+    let count = options.len();
+    if !waiting
+        .owner
+        .needs_action(NeedsAction::ChooseOptions { count })
+    {
+        waiting.owner.finish(TaskOutcome::Cancelled);
+        return settled(ModpackTerminalOutcome::Cancelled);
+    }
+    ModpackInstallResult {
+        terminal: ModpackInstallTerminal {
+            outcome: ModpackTerminalOutcome::NeedsOptions { count },
+        },
+        manual_files: Vec::new(),
+        options,
+        resume: Some(suspended.keep(SuspendedAttempt::Options(waiting), events)),
     }
 }
 
@@ -130,6 +160,7 @@ fn finish(
                 },
             },
             manual_files,
+            options: Vec::new(),
             resume: Some(suspended.keep(*pending, events)),
         },
     }
@@ -139,6 +170,7 @@ fn settled(outcome: ModpackTerminalOutcome) -> ModpackInstallResult {
     ModpackInstallResult {
         terminal: ModpackInstallTerminal { outcome },
         manual_files: Vec::new(),
+        options: Vec::new(),
         resume: None,
     }
 }

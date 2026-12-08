@@ -46,9 +46,10 @@ pub use card::{
     gallery_favorite, instance_card, new_instance_card,
 };
 pub use cart::{
-    cart_art, cart_caption, cart_header_action, cart_install_button, cart_instance_meta,
-    cart_instance_selector, cart_list, cart_list_header, cart_list_title, cart_panel,
-    cart_remove_button, cart_row, cart_row_name, cart_row_text, cart_section,
+    NoteTone, cart_art, cart_caption, cart_field, cart_field_trigger, cart_header_action,
+    cart_hint, cart_install_button, cart_instance_meta, cart_instance_selector, cart_list,
+    cart_list_header, cart_list_title, cart_note, cart_pack_summary, cart_panel, cart_progress_row,
+    cart_remove_button, cart_row, cart_row_name, cart_row_status, cart_row_text, cart_section,
 };
 pub use controls::{
     active_filter_button, active_select, add_button, compact_secondary_button, compact_select,
@@ -56,7 +57,7 @@ pub use controls::{
     prepend_icon_button, primary_button, search_input, secondary_button, square_icon_button,
     text_input, tonal_button,
 };
-pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast};
+pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast, quiet_toast_action};
 pub use home::{
     home_account, home_dock, home_dock_actions, home_stat, home_stats, home_version_block,
     home_version_loader,
@@ -66,8 +67,8 @@ pub use list::{
     ListColumn, ListRowKind, ListSort, list_action_spacer, list_actions, list_art, list_badge,
     list_cell, list_description, list_game_version, list_group_header, list_group_toggle,
     list_header, list_header_cell, list_icon_button, list_loader, list_meta, list_meta_line,
-    list_primary, list_row, list_section_label, list_stat, list_stat_line, list_title,
-    list_update_icon, list_version,
+    list_primary, list_row, list_section_label, list_slot_icon, list_stat, list_stat_line,
+    list_title, list_update_icon, list_version,
 };
 pub use loader::{LoaderMark, loader_mark};
 pub use menu::{
@@ -95,7 +96,7 @@ pub use gpui_kit::component::{
     WindowExt,
     button::ButtonVariants,
     checkbox::Checkbox,
-    dialog::{DialogEntrance, DialogFooter},
+    dialog::{Dialog, DialogEntrance, DialogFooter},
     group_box::{GroupBox, GroupBoxVariants},
     h_flex,
     input::{Input, InputEvent, InputState, NumberInput, Textarea, TextareaState},

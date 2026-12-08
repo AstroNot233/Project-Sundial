@@ -42,6 +42,12 @@ impl TaskCard {
             TaskState::Failed => "downloads.failed",
             TaskState::Cancelled => "downloads.cancelled",
             TaskState::NeedsAction(NeedsAction::Retry) => "downloads.retry",
+            TaskState::NeedsAction(NeedsAction::ChooseOptions { count }) => {
+                return interpolate(
+                    tr(cx, "downloads.choose-options-status"),
+                    &[("count", &count.to_string())],
+                );
+            }
             TaskState::NeedsAction(NeedsAction::ManualFiles { count }) => {
                 return interpolate(tr(cx, "downloads.manual"), &[("count", &count.to_string())]);
             }
@@ -191,6 +197,7 @@ fn byte_label(received: u64, expected: u64) -> String {
 fn stage_key(stage: StageKind) -> &'static str {
     match stage {
         StageKind::ResolvePack => "downloads.stage.resolve-pack",
+        StageKind::PackArchive => "downloads.stage.pack-archive",
         StageKind::PackFiles => "downloads.stage.pack-files",
         StageKind::ManualFiles => "downloads.stage.manual-files",
         StageKind::Overrides => "downloads.stage.overrides",

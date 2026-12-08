@@ -24,10 +24,12 @@ mod controls;
 mod inspection;
 mod install;
 mod manual;
+pub(crate) mod options_list;
 mod progress;
 use controls::{option_checkbox, preview_title, restricted_download_option};
-pub(super) use manual::ManualDownloads;
-pub(super) use progress::Progress;
+pub(crate) use manual::ManualDownloads;
+pub(crate) use progress::Progress;
+pub(crate) use progress::mib_number;
 
 pub(crate) enum ImportEvent {
     InstallRequested,

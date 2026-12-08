@@ -234,6 +234,27 @@ pub fn quiet_toast(
         .py(px(14.))
 }
 
+/// The notification dismisses itself before its secondary action runs.
+pub fn quiet_toast_action(
+    toast: Notification,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    action: impl Fn(&mut Window, &mut App) + 'static,
+) -> Notification {
+    let action = std::rc::Rc::new(action);
+    let label = label.into();
+    toast.action(move |_, _, cx| {
+        let action = action.clone();
+        crate::secondary_button(id, false, cx)
+            .label(label.clone())
+            .on_click(cx.listener(move |toast, _, window, cx| {
+                toast.dismiss(window, cx);
+                action(window, cx);
+            }))
+            .into_kit()
+    })
+}
+
 #[cfg(test)]
 #[path = "../../../tests/frontend/ui/src/feedback.rs"]
 mod tests;

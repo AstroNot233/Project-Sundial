@@ -23,6 +23,8 @@ pub enum CatalogDownloadError {
 #[derive(Clone)]
 pub struct VersionFile {
     name: String,
+    size: u64,
+    primary: bool,
     source: Option<DownloadSource>,
 }
 
@@ -31,6 +33,8 @@ impl VersionFile {
         let source = DownloadSource::modrinth(&file);
         Self {
             name: file.filename,
+            size: file.size,
+            primary: file.primary,
             source,
         }
     }
@@ -38,12 +42,22 @@ impl VersionFile {
     pub(super) fn curseforge(file: &super::super::curseforge::File) -> Self {
         Self {
             name: file.file_name.clone(),
+            size: file.file_length,
+            primary: true,
             source: DownloadSource::curseforge(file),
         }
     }
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    pub fn is_primary(&self) -> bool {
+        self.primary
     }
 
     pub fn download_available(&self) -> bool {

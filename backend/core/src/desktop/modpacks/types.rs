@@ -20,8 +20,9 @@ use uuid::Uuid;
 /// A selectable file in an inspected pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModpackOptionView {
-    id: String,
-    label: String,
+    pub(super) id: String,
+    pub(super) label: String,
+    pub(super) curseforge: bool,
 }
 
 impl ModpackOptionView {
@@ -31,6 +32,10 @@ impl ModpackOptionView {
 
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    pub fn is_curseforge(&self) -> bool {
+        self.curseforge
     }
 }
 
@@ -98,6 +103,7 @@ impl ModpackInspectView {
             .map(|file| ModpackOptionView {
                 id: file.id().key().to_owned(),
                 label: file.label().to_owned(),
+                curseforge: file.curseforge_project().is_some(),
             })
             .collect()
     }
@@ -110,22 +116,28 @@ impl ModpackInspectView {
         &self,
         selected: &BTreeSet<String>,
     ) -> Result<BTreeSet<OptionId>, ModpackInstallError> {
-        let by_key: BTreeMap<_, _> = self
-            .pack
-            .optional_files()
-            .iter()
-            .map(|file| (file.id().key(), file.id()))
-            .collect();
-        selected
-            .iter()
-            .map(|id| {
-                by_key
-                    .get(id.as_str())
-                    .map(|option| (*option).clone())
-                    .ok_or_else(|| ModpackInstallError::UnknownOption(id.clone()))
-            })
-            .collect()
+        selected_options(&self.pack, selected)
     }
+}
+
+pub(super) fn selected_options(
+    pack: &Pack,
+    selected: &BTreeSet<String>,
+) -> Result<BTreeSet<OptionId>, ModpackInstallError> {
+    let by_key: BTreeMap<_, _> = pack
+        .optional_files()
+        .iter()
+        .map(|file| (file.id().key(), file.id()))
+        .collect();
+    selected
+        .iter()
+        .map(|id| {
+            by_key
+                .get(id.as_str())
+                .map(|option| (*option).clone())
+                .ok_or_else(|| ModpackInstallError::UnknownOption(id.clone()))
+        })
+        .collect()
 }
 
 /// A file the user must provide from its official page.
@@ -155,6 +167,10 @@ impl ManualFilePrompt {
 pub enum ModpackPackState {
     #[default]
     Planning,
+    Fetching {
+        done_bytes: u64,
+        total_bytes: u64,
+    },
     Downloading {
         processed: usize,
         total: usize,
@@ -230,10 +246,14 @@ impl EventPayload for ModpackProgressEvent {
 pub enum ModpackTerminalOutcome {
     Installed {
         root_data_packs: bool,
+        instance: crate::desktop::instance_model::InstanceId,
     },
     NeedsFiles {
         manual_files: usize,
         error: Option<String>,
+    },
+    NeedsOptions {
+        count: usize,
     },
     Failed {
         reason: String,
@@ -257,6 +277,7 @@ impl ModpackInstallTerminal {
 pub struct ModpackInstallResult {
     pub(super) terminal: ModpackInstallTerminal,
     pub(super) manual_files: Vec<ManualFilePrompt>,
+    pub(super) options: Vec<ModpackOptionView>,
     pub(super) resume: Option<ModpackResume>,
 }
 
@@ -286,6 +307,10 @@ impl ModpackInstallResult {
 
     pub fn into_resume(self) -> (Option<ModpackResume>, Vec<ManualFilePrompt>) {
         (self.resume, self.manual_files)
+    }
+
+    pub fn options(&self) -> &[ModpackOptionView] {
+        &self.options
     }
 }
 

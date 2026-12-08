@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_domain::pack::{PackLink, PackLock};
 use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadJob, FileDownloader};
 use axlauncher_modpack::{Download, InstallPlan};
 use axlauncher_scheduler_backend::SchedulerError;
@@ -19,6 +20,7 @@ use axlauncher_worker::Cancellation;
 use futures::{StreamExt, stream};
 
 use super::{ManualFilePrompt, ModpackPackState, blocking};
+use crate::desktop::instance_model::InstanceId;
 use crate::desktop::{
     downloads::{StageKind, TaskStages},
     installation::StagedMinecraftPack,
@@ -240,12 +242,24 @@ impl StagedPack {
         version: &str,
         folder: &ProfileFolderName,
         cause: &axlauncher_event::EventMetadata,
-    ) -> Result<PathBuf, String> {
+        pack: Option<(&PackLink, &PackLock)>,
+    ) -> Result<(PathBuf, InstanceId), String> {
         let profile = Profile::new(self.plan.name(), Some(game.clone()));
+        let (profile, lock) = match pack {
+            Some((link, lock)) => (profile.with_pack(link.clone()), Some(lock)),
+            None => (profile, None),
+        };
+        let instance = InstanceId::from_profile(profile.id())
+            .ok_or("The staged profile has an invalid ID.")?;
         let stage = self.staging.profile()?;
         instances
-            .publish_staged(stage, profile, version, folder, Some(cause), None)
+            .publish_staged(stage, profile, version, folder, Some(cause), lock)
+            .map(|directory| (directory, instance))
             .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn pack_lock(&self, cancellation: &Cancellation) -> Result<PackLock, String> {
+        super::lock::build_lock(&self.plan, self.staging.directory(), cancellation)
     }
 }
 
@@ -362,7 +376,7 @@ use zip as test_zip;
 
 #[cfg(test)]
 #[path = "../../../../../tests/backend/core/src/desktop/modpacks/acquisition.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "../../../../../tests/backend/core/src/desktop/modpacks/acquisition/download_mode.rs"]

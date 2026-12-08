@@ -23,6 +23,9 @@ pub struct StagedMinecraftPack {
 }
 
 impl StagedMinecraftPack {
+    pub(in crate::desktop) fn instance_id(&self) -> InstanceId {
+        self.target.instance()
+    }
     pub fn new(data: &DataDir, root: &MinecraftRoot, name: &str) -> Result<Self, String> {
         let target = NativeStage::new(data, root, name)?;
         Ok(Self { target })

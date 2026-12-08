@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_core::desktop::{
+    content_catalog::Provider,
     downloads::TaskId,
     events::DesktopEvents,
     modpacks::{ModpackClient, ModpackRequest, ModpackTerminalOutcome},
@@ -16,11 +17,26 @@ use super::view::ManualDownloads;
 mod state;
 mod watch;
 
-pub(super) use state::Attempt;
-use state::Phase;
+pub(crate) use state::{Attempt, Phase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct AttemptKey(u64);
+
+impl AttemptKey {
+    pub(crate) fn element_index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct DiscoverPack {
+    pub(crate) provider: Provider,
+    pub(crate) project_id: String,
+    pub(crate) version_id: String,
+    pub(crate) name: String,
+    pub(crate) version_label: String,
+    pub(crate) icon_url: Option<String>,
+}
 
 pub(crate) enum AttemptEvent {
     Changed(AttemptKey),
@@ -64,15 +80,100 @@ impl ModpackAttempts {
             .find_map(|(key, attempt)| (attempt.task == Some(id)).then_some(key))
     }
 
-    pub(super) fn get(&self, key: AttemptKey) -> Option<&Attempt> {
+    pub(crate) fn get(&self, key: AttemptKey) -> Option<&Attempt> {
         self.attempts.get(&key)
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = (AttemptKey, &Attempt)> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (AttemptKey, &Attempt)> {
         self.attempts
             .iter()
             .rev()
             .map(|(&key, attempt)| (key, attempt))
+    }
+
+    pub(crate) fn submit_catalog(
+        &mut self,
+        origin: DiscoverPack,
+        request: ModpackRequest,
+        events: &DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) -> AttemptKey {
+        let key = self.submit(request, events, cx);
+        if let Some(attempt) = self.attempts.get_mut(&key) {
+            attempt.discover = Some(origin);
+        }
+        key
+    }
+
+    pub(crate) fn set_options(
+        &mut self,
+        key: AttemptKey,
+        selected: BTreeSet<String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(Attempt {
+            phase:
+                Phase::NeedsOptions {
+                    options,
+                    selected: current,
+                    ..
+                },
+            ..
+        }) = self.attempts.get_mut(&key)
+        else {
+            return;
+        };
+        *current = selected
+            .into_iter()
+            .filter(|id| options.iter().any(|option| option.id() == id))
+            .collect();
+        self.changed(key, cx);
+    }
+
+    pub(crate) fn toggle_option(
+        &mut self,
+        key: AttemptKey,
+        id: &str,
+        checked: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(Phase::NeedsOptions { selected, .. }) =
+            self.get(key).map(|attempt| &attempt.phase)
+        else {
+            return;
+        };
+        let mut selected = selected.clone();
+        if checked {
+            selected.insert(id.to_owned());
+        } else {
+            selected.remove(id);
+        }
+        self.set_options(key, selected, cx);
+    }
+
+    pub(crate) fn continue_options(
+        &mut self,
+        key: AttemptKey,
+        options: DownloadOptions,
+        events: &DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(attempt) = self.get(key) else {
+            return;
+        };
+        let Phase::NeedsOptions {
+            resume, selected, ..
+        } = &attempt.phase
+        else {
+            return;
+        };
+        let request = ModpackRequest::choose_options(
+            resume.clone(),
+            selected.clone(),
+            attempt.folder.clone(),
+            options,
+        );
+        self.restart(key, request, events, cx);
     }
 
     pub(super) fn set_folder(&mut self, key: AttemptKey, folder: String) {
@@ -85,7 +186,7 @@ impl ModpackAttempts {
         }
     }
 
-    pub(super) fn supply_files(
+    pub(crate) fn supply_files(
         &mut self,
         key: AttemptKey,
         folder: String,
@@ -94,6 +195,16 @@ impl ModpackAttempts {
         cx: &mut Context<'_, Self>,
     ) {
         self.set_folder(key, folder);
+        self.resume(key, options, events, false, cx);
+    }
+
+    pub(crate) fn continue_files(
+        &mut self,
+        key: AttemptKey,
+        options: DownloadOptions,
+        events: &DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.resume(key, options, events, false, cx);
     }
 
@@ -121,9 +232,11 @@ impl ModpackAttempts {
         let Some(resume) = attempt.resume().cloned() else {
             return;
         };
+        if matches!(attempt.phase, Phase::NeedsOptions { .. }) {
+            return;
+        }
         let folder = attempt.folder.clone();
         let manual = attempt.manual().cloned();
-        let task = attempt.task;
         let request = if skip_manual {
             ModpackRequest::skip_manual(resume, folder, options)
         } else {
@@ -133,7 +246,28 @@ impl ModpackAttempts {
                 .unwrap_or_default();
             ModpackRequest::resume(resume, folder, options, local)
         };
-        let attempt = self.start(key, request, events, (task, manual), cx);
+        self.restart(key, request, events, cx);
+    }
+
+    fn restart(
+        &mut self,
+        key: AttemptKey,
+        request: ModpackRequest,
+        events: &DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(previous) = self.get(key) else {
+            return;
+        };
+        let mut attempt = self.start(
+            key,
+            request,
+            events,
+            (previous.task, previous.manual().cloned()),
+            cx,
+        );
+        attempt.discover = previous.discover.clone();
+        attempt.last_percent = previous.last_percent;
         self.attempts.insert(key, attempt);
         self.changed(key, cx);
     }
@@ -148,7 +282,7 @@ impl ModpackAttempts {
         }
     }
 
-    pub(super) fn dismiss(&mut self, key: AttemptKey, cx: &mut Context<'_, Self>) {
+    pub(crate) fn dismiss(&mut self, key: AttemptKey, cx: &mut Context<'_, Self>) {
         if self
             .get(key)
             .is_some_and(|attempt| matches!(attempt.phase, Phase::Finished(_)))
@@ -158,7 +292,7 @@ impl ModpackAttempts {
         }
     }
 
-    pub(super) fn cancel(&self, key: AttemptKey) {
+    pub(crate) fn cancel(&self, key: AttemptKey) {
         if let Some(Phase::Running { cancellation, .. }) =
             self.get(key).map(|attempt| &attempt.phase)
         {

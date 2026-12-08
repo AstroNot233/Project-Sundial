@@ -4,15 +4,21 @@
 //! Desktop modpack inspection, acquisition and staged profile publication.
 //!
 mod acquisition;
+mod archive;
+mod catalog;
 mod command;
 mod facade;
 mod finalize;
 mod install;
+mod lock;
+mod options;
+mod request;
 mod suspended;
 mod types;
 
-pub use command::ModpackRequest;
+pub use catalog::CatalogPack;
 pub use facade::{ModpackClient, ModpackInspectReply, ModpackInstallReply};
+pub use request::ModpackRequest;
 pub use types::{
     ManualFilePrompt, ModpackCancellation, ModpackGameStage, ModpackGameState, ModpackInspectError,
     ModpackInspectView, ModpackInstallError, ModpackInstallResult, ModpackInstallTerminal,

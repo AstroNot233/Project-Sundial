@@ -80,6 +80,12 @@ enum InstanceData {
 }
 
 impl Instance {
+    pub fn pack_link(&self) -> Option<&axlauncher_domain::pack::PackLink> {
+        match &self.data {
+            InstanceData::Profile(entry) => entry.profile.pack(),
+            InstanceData::Minecraft(entry) => entry.settings()?.pack(),
+        }
+    }
     pub(in crate::desktop) fn workspace(data: &DataDir, entry: DiscoveredProfile) -> Option<Self> {
         let id = Uuid::try_parse(entry.profile.id()).ok()?;
         let tree = if entry

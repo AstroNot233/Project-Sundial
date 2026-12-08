@@ -1,26 +1,30 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::BTreeSet;
+
 use axlauncher_core::desktop::{
     downloads::TaskId,
     modpacks::{
-        ModpackCancellation, ModpackInstallError, ModpackInstallResult, ModpackResume,
-        ModpackTerminalOutcome,
+        ModpackCancellation, ModpackInstallError, ModpackInstallResult, ModpackOptionView,
+        ModpackResume, ModpackTerminalOutcome,
     },
 };
 use axlauncher_ui::{App, AppContext, Entity, Task};
 
-use super::ManualDownloads;
+use super::{DiscoverPack, ManualDownloads};
 use crate::modpacks::view::Progress;
 
-pub(in crate::modpacks) struct Attempt {
+pub(crate) struct Attempt {
     pub(super) folder: String,
     pub(super) task: Option<TaskId>,
-    pub(super) phase: Phase,
+    pub(crate) phase: Phase,
+    pub(crate) discover: Option<DiscoverPack>,
+    pub(crate) last_percent: Option<f32>,
     pub(super) _watcher: Task<()>,
 }
 
-pub(super) enum Phase {
+pub(crate) enum Phase {
     Running {
         cancellation: ModpackCancellation,
         progress: Progress,
@@ -30,6 +34,11 @@ pub(super) enum Phase {
         resume: ModpackResume,
         manual: Entity<ManualDownloads>,
     },
+    NeedsOptions {
+        resume: ModpackResume,
+        options: Vec<ModpackOptionView>,
+        selected: BTreeSet<String>,
+    },
     Retry {
         resume: ModpackResume,
         error: Option<String>,
@@ -38,14 +47,14 @@ pub(super) enum Phase {
 }
 
 impl Attempt {
-    pub(in crate::modpacks) fn progress(&self) -> Option<Progress> {
+    pub(crate) fn progress(&self) -> Option<Progress> {
         match self.phase {
             Phase::Running { progress, .. } => Some(progress),
             _ => None,
         }
     }
 
-    pub(in crate::modpacks) fn manual(&self) -> Option<&Entity<ManualDownloads>> {
+    pub(crate) fn manual(&self) -> Option<&Entity<ManualDownloads>> {
         match &self.phase {
             Phase::NeedsFiles { manual, .. } => Some(manual),
             _ => None,
@@ -54,7 +63,9 @@ impl Attempt {
 
     pub(in crate::modpacks) fn resume(&self) -> Option<&ModpackResume> {
         match &self.phase {
-            Phase::NeedsFiles { resume, .. } | Phase::Retry { resume, .. } => Some(resume),
+            Phase::NeedsFiles { resume, .. }
+            | Phase::Retry { resume, .. }
+            | Phase::NeedsOptions { resume, .. } => Some(resume),
             _ => None,
         }
     }
@@ -77,17 +88,19 @@ impl Attempt {
         result: Result<ModpackInstallResult, ModpackInstallError>,
         app: &mut App,
     ) -> ModpackTerminalOutcome {
-        let (outcome, resume, files) = match result {
+        let (outcome, resume, files, options) = match result {
             Ok(result) => {
                 let outcome = result.outcome().clone();
+                let options = result.options().to_vec();
                 let (resume, files) = result.into_resume();
-                (outcome, resume, files)
+                (outcome, resume, files, options)
             }
             Err(error) => (
                 ModpackTerminalOutcome::Failed {
                     reason: error.to_string(),
                 },
                 None,
+                Vec::new(),
                 Vec::new(),
             ),
         };
@@ -96,7 +109,13 @@ impl Attempt {
             return outcome;
         };
         self.task = Some(resume.task_id());
-        self.phase = if files.is_empty() {
+        self.phase = if matches!(outcome, ModpackTerminalOutcome::NeedsOptions { .. }) {
+            Phase::NeedsOptions {
+                resume,
+                options,
+                selected: BTreeSet::new(),
+            }
+        } else if files.is_empty() {
             let error = match &outcome {
                 ModpackTerminalOutcome::NeedsFiles { error, .. } => error.clone(),
                 _ => None,

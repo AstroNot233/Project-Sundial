@@ -39,19 +39,25 @@ impl RootView {
         &mut self,
         _: &Entity<crate::panel::downloads::DownloadsPanel>,
         action: &crate::panel::downloads::ManualAction,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         use crate::panel::downloads::ManualAction;
         let options = SettingsSnapshot::download_options(self.settings.as_ref());
-        let (ManualAction::Skip(id) | ManualAction::Abandon(id)) = *action;
+        let (ManualAction::Skip(id) | ManualAction::Abandon(id) | ManualAction::ChooseOptions(id)) =
+            *action;
         let Some(key) = self.modpack_attempts.read(cx).by_task(id) else {
             return;
         };
+        if matches!(action, ManualAction::ChooseOptions(_)) {
+            self.open_pack_options(key, window, cx);
+            return;
+        }
         self.modpack_attempts
             .update(cx, |attempts, cx| match *action {
                 ManualAction::Skip(_) => attempts.skip_files(key, options, &self.events, cx),
                 ManualAction::Abandon(_) => attempts.abandon(key, cx),
+                ManualAction::ChooseOptions(_) => (),
             });
     }
 
