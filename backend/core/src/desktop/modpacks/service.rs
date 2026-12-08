@@ -9,6 +9,7 @@ mod catalog;
 mod command;
 mod facade;
 mod finalize;
+mod identify;
 mod install;
 mod lock;
 mod options;

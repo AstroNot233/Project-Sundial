@@ -26,7 +26,7 @@ mod kind_picker;
 mod modpack;
 pub(crate) use instance::{InstanceChoice, InstanceSearch};
 use modpack::ModpackForm;
-pub(crate) use modpack::{DiscoverEvent, LinkedPack, PackInstall};
+pub(crate) use modpack::{DiscoverEvent, LinkedPack, PackInstall, suggest_folder};
 mod pagination;
 mod project_icon;
 mod view;

@@ -7,7 +7,7 @@ use axlauncher_core::desktop::{
     content_catalog::Provider,
     instance_model::{Instance, InstanceId, InstanceRoot},
     modpacks::{CatalogPack, ModpackRequest, ModpackTerminalOutcome},
-    settings::SettingsSnapshot,
+    settings::{MinecraftRoot, SettingsSnapshot},
 };
 use axlauncher_ui::{
     App, Context, Entity, NotificationType, WeakEntity, Window, WindowExt, quiet_toast,
@@ -22,8 +22,18 @@ use super::RootView;
 
 mod dialogs;
 
+type TakenFolders = Vec<(InstanceRoot, BTreeSet<String>)>;
+
 impl RootView {
     pub(super) fn sync_modpack_context(&self, cx: &mut Context<'_, Self>) {
+        let (roots, folders) = self.pack_destinations();
+        let linked = self.instances.entries().filter_map(linked_pack).collect();
+        self.discover.update(cx, |view, cx| {
+            view.set_modpack_context(roots, folders, linked, cx)
+        });
+    }
+
+    pub(super) fn pack_destinations(&self) -> (Vec<MinecraftRoot>, TakenFolders) {
         let roots = self
             .settings
             .as_ref()
@@ -41,22 +51,7 @@ impl RootView {
                 (root, folders)
             })
             .collect();
-        let linked = self
-            .instances
-            .entries()
-            .filter_map(|entry| {
-                let link = entry.pack_link()?;
-                Some(LinkedPack {
-                    provider: Provider::from(link.project.platform()?),
-                    project_id: link.project.id().to_owned(),
-                    name: entry.name().to_owned(),
-                    version_label: link.version_label.clone(),
-                })
-            })
-            .collect();
-        self.discover.update(cx, |view, cx| {
-            view.set_modpack_context(roots, folders, linked, cx)
-        });
+        (roots, folders)
     }
 
     pub(super) fn discover_pack_event(
@@ -133,14 +128,10 @@ impl RootView {
         let AttemptEvent::Finished(key, outcome) = event else {
             return;
         };
-        let Some(origin) = source
-            .read(cx)
-            .get(*key)
-            .and_then(|attempt| attempt.discover.as_ref())
-        else {
+        let Some(name) = source.read(cx).get(*key).and_then(|attempt| attempt.name()) else {
             return;
         };
-        let Some((tone, message)) = attempt_notice(outcome, &origin.name, cx) else {
+        let Some((tone, message)) = attempt_notice(outcome, name, cx) else {
             return;
         };
         let toast = quiet_toast(tone, message, cx);
@@ -159,10 +150,32 @@ impl RootView {
                 tr(cx, "modpack-toast.open-instance"),
                 move |window, cx| open_instance(&root, instance, window, cx),
             ),
+            ModpackTerminalOutcome::NeedsFiles {
+                manual_files: 1.., ..
+            } => quiet_toast_action(
+                toast,
+                "modpack-toast-files",
+                tr(cx, "modpack-attempt.resolve"),
+                move |window, cx| open_files(&root, key, window, cx),
+            ),
             _ => toast,
         };
         window.push_notification(toast, cx);
     }
+}
+
+fn open_files(root: &WeakEntity<RootView>, key: AttemptKey, window: &mut Window, cx: &mut App) {
+    update_root(root, cx, |view, cx| view.open_pack_files(key, window, cx));
+}
+
+fn linked_pack(entry: &Instance) -> Option<LinkedPack> {
+    let link = entry.pack_link()?;
+    Some(LinkedPack {
+        provider: Provider::from(link.project.platform()?),
+        project_id: link.project.id().to_owned(),
+        name: entry.name().to_owned(),
+        version_label: link.version_label.clone(),
+    })
 }
 
 fn open_options(root: &WeakEntity<RootView>, key: AttemptKey, window: &mut Window, cx: &mut App) {

@@ -31,6 +31,8 @@ pub(super) enum ManualAction {
     Skip(TaskId),
     Abandon(TaskId),
     ChooseOptions(TaskId),
+    OpenManual(TaskId),
+    Retry(TaskId),
 }
 
 impl EventEmitter<ManualAction> for DownloadsPanel {}
@@ -241,49 +243,39 @@ impl DownloadsPanel {
         }
         let id = task.id();
         let panel = cx.entity().downgrade();
-        match task.state() {
-            TaskState::NeedsAction(NeedsAction::ChooseOptions { .. }) => vec![
-                manual_button(
-                    "choose-options",
-                    "downloads.choose-options",
-                    ManualAction::ChooseOptions(id),
-                    panel.clone(),
-                    cx,
-                ),
-                manual_button(
-                    "abandon",
-                    "downloads.abandon",
-                    ManualAction::Abandon(id),
-                    panel,
-                    cx,
-                ),
-            ],
-            TaskState::NeedsAction(NeedsAction::ManualFiles { .. }) => vec![
-                manual_button(
-                    "skip",
-                    "downloads.skip",
-                    ManualAction::Skip(id),
-                    panel.clone(),
-                    cx,
-                ),
-                manual_button(
-                    "abandon",
-                    "downloads.abandon",
-                    ManualAction::Abandon(id),
-                    panel,
-                    cx,
-                ),
-            ],
-            TaskState::NeedsAction(NeedsAction::Retry) => vec![manual_button(
-                "abandon",
-                "downloads.abandon",
-                ManualAction::Abandon(id),
-                panel,
-                cx,
-            )],
-            _ => vec![cancel_button(id, panel, cx)],
-        }
+        let TaskState::NeedsAction(action) = task.state() else {
+            return vec![cancel_button(id, panel, cx)];
+        };
+        let options = task_actions(action, id);
+        options
+            .into_iter()
+            .map(|(name, label, action)| manual_button(name, label, action, panel.clone(), cx))
+            .collect()
     }
+}
+
+fn task_actions(
+    action: NeedsAction,
+    id: TaskId,
+) -> Vec<(&'static str, &'static str, ManualAction)> {
+    let mut actions = match action {
+        NeedsAction::ChooseOptions { .. } => vec![(
+            "choose-options",
+            "downloads.choose-options",
+            ManualAction::ChooseOptions(id),
+        )],
+        NeedsAction::ManualFiles { .. } => vec![
+            (
+                "resolve",
+                "modpack-attempt.resolve",
+                ManualAction::OpenManual(id),
+            ),
+            ("skip", "downloads.skip", ManualAction::Skip(id)),
+        ],
+        NeedsAction::Retry => vec![("retry", "modpacks.retry", ManualAction::Retry(id))],
+    };
+    actions.push(("abandon", "downloads.abandon", ManualAction::Abandon(id)));
+    actions
 }
 
 fn manual_button(

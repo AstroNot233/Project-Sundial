@@ -81,7 +81,7 @@ pub fn cart_pack_summary(
     art: impl IntoElement,
     name: impl Into<SharedString>,
     meta: impl IntoElement,
-    clear: Button,
+    clear: Option<Button>,
     cx: &App,
 ) -> Div {
     h_flex()
@@ -91,7 +91,13 @@ pub fn cart_pack_summary(
         .bg(cx.theme().secondary)
         .ps(SELECTOR_INSET, cx)
         .pe(SELECTOR_INSET, cx)
-        .child(selector_body(art, name, meta, clear, cx))
+        .child(selector_body(
+            art,
+            name,
+            meta,
+            div().children(clear).flex_shrink_0(),
+            cx,
+        ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

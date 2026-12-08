@@ -15,7 +15,7 @@ use super::{
     Discover, FrontendScheduler, Page, ProjectKind, ProjectSummary, Provider, VersionSummary,
     ui_scheduler,
 };
-use crate::modpacks::attempts::{AttemptKey, DiscoverPack, ModpackAttempts, Phase};
+use crate::modpacks::attempts::{AttemptEvent, AttemptKey, DiscoverPack, ModpackAttempts, Phase};
 
 mod versions;
 
@@ -92,7 +92,8 @@ impl ModpackForm {
         let name = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&name, window, Discover::modpack_name_event)
             .detach();
-        cx.observe(&attempts, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&attempts, Discover::pack_attempt_changed)
+            .detach();
         Self {
             chosen: None,
             versions: VersionList::Idle,
@@ -220,6 +221,20 @@ impl ModpackForm {
 }
 
 impl Discover {
+    fn pack_attempt_changed(
+        &mut self,
+        attempts: Entity<ModpackAttempts>,
+        event: &AttemptEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let key = match event {
+            AttemptEvent::Changed(key) | AttemptEvent::Finished(key, _) => *key,
+        };
+        if self.modpack.focused == Some(key) && attempts.read(cx).get(key).is_none() {
+            self.modpack.focused = None;
+        }
+        cx.notify();
+    }
     pub(crate) fn set_modpack_context(
         &mut self,
         roots: Vec<MinecraftRoot>,
@@ -367,7 +382,7 @@ fn is_release(item: &VersionSummary) -> bool {
     item.channel == Some(axlauncher_core::desktop::content_catalog::ReleaseChannel::Release)
 }
 
-fn suggest_folder(name: &str, folders: &BTreeSet<String>) -> String {
+pub(crate) fn suggest_folder(name: &str, folders: &BTreeSet<String>) -> String {
     if !folders.contains(&name.to_lowercase()) {
         return name.to_owned();
     }

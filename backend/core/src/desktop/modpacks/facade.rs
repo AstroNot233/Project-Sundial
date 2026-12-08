@@ -6,7 +6,6 @@ use axlauncher_event::{
     CallbackOptions, EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope,
     LifecyclePhase,
 };
-use axlauncher_modpack::ModpackPlugin;
 use axlauncher_scheduler_backend::{Pipeline, Reply, SchedulerError};
 use uuid::Uuid;
 
@@ -56,9 +55,8 @@ impl ModpackClient {
             Inspect(path),
         );
         self.events.query(query, INSPECT_QUERY, |query| async move {
-            blocking(move || ModpackPlugin::builtin().inspect(&query.0))
+            blocking(move || super::identify::inspect(query.0))
                 .await?
-                .map(ModpackInspectView::new)
                 .map_err(|error| ModpackInspectError(error.to_string()))
         })
     }

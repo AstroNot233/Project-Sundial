@@ -219,9 +219,6 @@ impl RootView {
     }
 
     fn configure_instance_destinations(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.modpack.update(cx, |view, cx| {
-            view.configure_roots(self.settings.as_ref(), window, cx)
-        });
         self.profile_creation.update(cx, |form, cx| {
             form.configure_roots(self.settings.as_ref(), window, cx)
         });

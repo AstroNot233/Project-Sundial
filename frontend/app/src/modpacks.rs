@@ -3,7 +3,7 @@
 
 pub(crate) mod attempts;
 pub(crate) mod destination;
-mod view;
+pub(crate) mod import;
+mod parts;
 
-pub(crate) use view::{ImportEvent, ModpackImport};
-pub(crate) use view::{ManualDownloads, mib_number, options_list};
+pub(crate) use parts::{ManualDownloads, Progress, mib_number, options_list};

@@ -10,7 +10,7 @@ use axlauncher_ui::{AsyncApp, Context, Entity, WeakEntity};
 
 use super::{Attempt, AttemptKey, ManualDownloads, ModpackAttempts, Phase};
 use crate::event_subscriptions::{LatestSubscription, subscribe_latest};
-use crate::modpacks::view::Progress;
+use crate::modpacks::Progress;
 
 impl ModpackAttempts {
     pub(super) fn start(
@@ -33,6 +33,7 @@ impl ModpackAttempts {
             folder,
             task,
             discover: None,
+            import_name: None,
             last_percent: None,
             phase: Phase::Running {
                 cancellation,

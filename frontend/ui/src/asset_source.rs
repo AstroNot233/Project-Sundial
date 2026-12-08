@@ -17,7 +17,7 @@ icon_assets!(
     DesignIcons,
     [
         Box, Clock, Compass, Download, FolderPlus, Funnel, Hourglass, House, Layers, LibraryBig,
-        Lock, Package, Unlink,
+        Link, Lock, Package, Unlink,
     ]
 );
 

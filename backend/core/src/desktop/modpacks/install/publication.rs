@@ -48,7 +48,7 @@ impl PreparedInstall {
             return pending.suspend(error);
         };
         let lock = match pending
-            .catalog
+            .link
             .as_ref()
             .map(|_| pending.pack.pack_lock(&task.cancellation()))
             .transpose()
@@ -88,7 +88,7 @@ impl PendingInstall {
         &'a self,
         lock: Option<&'a PackLock>,
     ) -> Option<(&'a PackLink, &'a PackLock)> {
-        self.catalog.as_ref().map(|catalog| &catalog.link).zip(lock)
+        self.link.as_ref().zip(lock)
     }
 
     fn cancel(self) -> Publication {
@@ -136,7 +136,7 @@ impl PendingInstall {
         lock: Option<&PackLock>,
     ) -> Publication {
         let root_data_packs = self.pack.has_root_data_packs();
-        let record = self.catalog.as_ref().map(|catalog| &catalog.link).zip(lock);
+        let record = self.link.as_ref().zip(lock);
         let published = InstallTarget::for_game(&self.game)
             .ok_or_else(|| "No supported installer for this game.".to_owned())
             .and_then(|target| publish(self.pack.into_minecraft()?, &self.data, &target, record));

@@ -90,7 +90,7 @@ impl Discover {
                     None,
                     cx,
                 ),
-                clear,
+                Some(clear),
                 cx,
             );
         };
@@ -112,7 +112,7 @@ impl Discover {
                 )
             },
         );
-        cart_pack_summary(icon, pack.name.clone(), meta, clear, cx)
+        cart_pack_summary(icon, pack.name.clone(), meta, Some(clear), cx)
     }
 
     fn installed_pack(&self, cx: &App) -> Option<Div> {

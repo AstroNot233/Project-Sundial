@@ -12,7 +12,7 @@ use axlauncher_core::desktop::{
 };
 use axlauncher_ui::{Context, EventEmitter};
 
-use super::view::ManualDownloads;
+use super::ManualDownloads;
 
 mod state;
 mod watch;
@@ -53,6 +53,9 @@ pub(crate) struct ModpackAttempts {
 impl EventEmitter<AttemptEvent> for ModpackAttempts {}
 
 impl ModpackAttempts {
+    pub(crate) fn inspector(&self) -> ModpackClient {
+        self.client.clone()
+    }
     pub(crate) fn new(client: ModpackClient) -> Self {
         Self {
             client,
@@ -101,6 +104,20 @@ impl ModpackAttempts {
         let key = self.submit(request, events, cx);
         if let Some(attempt) = self.attempts.get_mut(&key) {
             attempt.discover = Some(origin);
+        }
+        key
+    }
+
+    pub(crate) fn submit_local(
+        &mut self,
+        name: String,
+        request: ModpackRequest,
+        events: &DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) -> AttemptKey {
+        let key = self.submit(request, events, cx);
+        if let Some(attempt) = self.attempts.get_mut(&key) {
+            attempt.import_name = Some(name);
         }
         key
     }
@@ -176,28 +193,6 @@ impl ModpackAttempts {
         self.restart(key, request, events, cx);
     }
 
-    pub(super) fn set_folder(&mut self, key: AttemptKey, folder: String) {
-        if let Some(attempt) = self
-            .attempts
-            .get_mut(&key)
-            .filter(|attempt| attempt.resume().is_some())
-        {
-            attempt.folder = folder;
-        }
-    }
-
-    pub(crate) fn supply_files(
-        &mut self,
-        key: AttemptKey,
-        folder: String,
-        options: DownloadOptions,
-        events: &DesktopEvents,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.set_folder(key, folder);
-        self.resume(key, options, events, false, cx);
-    }
-
     pub(crate) fn continue_files(
         &mut self,
         key: AttemptKey,
@@ -267,6 +262,7 @@ impl ModpackAttempts {
             cx,
         );
         attempt.discover = previous.discover.clone();
+        attempt.import_name = previous.import_name.clone();
         attempt.last_percent = previous.last_percent;
         self.attempts.insert(key, attempt);
         self.changed(key, cx);

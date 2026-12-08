@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use axlauncher_domain::pack::PackLink;
 use axlauncher_event::EventMetadata;
 use axlauncher_modpack::InstallPlan;
 use axlauncher_scheduler_backend::{CommandContext, SchedulerError};
@@ -12,6 +13,7 @@ use axlauncher_state::profile::{Game, ProfileFolderName};
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::acquisition::StagedPack;
+use super::archive::PackArchive;
 use super::options::CatalogInstall;
 use super::{
     ManualFilePrompt, ModpackInstallError, ModpackPackState, ModpackProgressEvent, blocking,
@@ -29,7 +31,8 @@ pub(super) use publication::Publication;
 pub(super) struct PendingInstall {
     owner: TaskOwner,
     pack: StagedPack,
-    catalog: Option<CatalogInstall>,
+    link: Option<PackLink>,
+    archive: Option<PackArchive>,
     data: DataDir,
     game: Game,
     version: Option<String>,
@@ -75,7 +78,12 @@ impl PendingInstall {
     }
 
     pub(super) fn set_catalog(&mut self, catalog: CatalogInstall) {
-        self.catalog = Some(catalog);
+        self.link = Some(catalog.link);
+        self.archive = Some(catalog.archive);
+    }
+
+    pub(super) fn set_link(&mut self, link: Option<PackLink>) {
+        self.link = link;
     }
 
     #[cfg(test)]
@@ -230,7 +238,8 @@ fn create_pending(
     Ok(PendingInstall {
         owner,
         pack,
-        catalog: None,
+        link: None,
+        archive: None,
         data,
         game,
         version: None,

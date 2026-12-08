@@ -123,7 +123,6 @@ impl ModpackHandler {
             local,
         } = request;
         let name = ProfileFolderName::new(&folder)?;
-        context.report(ModpackProgressEvent::default());
         let preparation = InstallPreparation {
             folder: name.clone(),
             options,
@@ -141,13 +140,16 @@ impl ModpackHandler {
                 automatic,
                 minecraft,
             } => {
-                let selected = pack.selected_options(&selected)?;
-                let pack = pack.shared_pack();
                 let owner = begin_task(&self.downloads, &folder)?;
-                owner.stages().stage(StageKind::PackArchive).skip();
-                let plan = plan_pack(&pack, &selected, automatic, context, &owner).await?;
-                let destination = minecraft.map(|root| (root, folder));
-                PendingInstall::new(data, name.clone(), plan, destination, owner).await?
+                prepare_local(
+                    data,
+                    name.clone(),
+                    minecraft.map(|root| (root, folder)),
+                    owner,
+                    (pack, selected, automatic),
+                    context,
+                )
+                .await?
             }
             Source::Catalog {
                 data,
@@ -193,6 +195,34 @@ impl ModpackHandler {
             _ => Err(ModpackInstallError::ResumeUnavailable),
         }
     }
+}
+
+async fn prepare_local(
+    data: DataDir,
+    folder: ProfileFolderName,
+    destination: Option<(MinecraftRoot, String)>,
+    owner: TaskOwner,
+    (pack, selected, automatic): (super::ModpackInspectView, BTreeSet<String>, bool),
+    context: &CommandContext<ModpackProgressEvent>,
+) -> Result<PendingInstall, ModpackInstallError> {
+    let choices = pack.selected_options(&selected)?;
+    let archive = pack.local.clone();
+    let pack = pack.shared_pack();
+    owner.stages().stage(StageKind::PackArchive).skip();
+    let plan = plan_pack(&pack, &choices, automatic, context, &owner).await?;
+    let task = owner.cancellation();
+    let link = tokio::select! {
+        biased;
+        () = context.cancellation().cancelled() => {
+            task.cancel();
+            return Err(SchedulerError::Cancelled.into());
+        }
+        () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
+        link = super::identify::find_link(data.clone(), archive, selected, task.clone()) => link,
+    };
+    let mut pending = PendingInstall::new(data, folder, plan, destination, owner).await?;
+    pending.set_link(link);
+    Ok(pending)
 }
 
 fn fetch_catalog<'a>(

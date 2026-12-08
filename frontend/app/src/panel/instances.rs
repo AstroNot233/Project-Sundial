@@ -343,7 +343,7 @@ impl RootView {
             .child(
                 v_flex()
                     .gap_3()
-                    .child(self.modpack.clone())
+                    .child(self.import_modpack_button(cx))
                     .children(self.instances.issues().enumerate().map(|(index, issue)| {
                         Label::new(issue.to_string())
                             .id(ElementId::named_usize("profile-discovery-issue", index))

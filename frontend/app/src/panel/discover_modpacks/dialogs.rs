@@ -24,7 +24,7 @@ use super::{RootView, update_root};
 const OPTIONS_HEIGHT: axlauncher_ui::Pixels = px(360.);
 
 impl RootView {
-    pub(super) fn open_pack_files(
+    pub(in crate::panel) fn open_pack_files(
         &self,
         key: AttemptKey,
         window: &mut Window,

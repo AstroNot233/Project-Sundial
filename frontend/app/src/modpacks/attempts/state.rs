@@ -13,13 +13,14 @@ use axlauncher_core::desktop::{
 use axlauncher_ui::{App, AppContext, Entity, Task};
 
 use super::{DiscoverPack, ManualDownloads};
-use crate::modpacks::view::Progress;
+use crate::modpacks::Progress;
 
 pub(crate) struct Attempt {
     pub(super) folder: String,
     pub(super) task: Option<TaskId>,
     pub(crate) phase: Phase,
     pub(crate) discover: Option<DiscoverPack>,
+    pub(crate) import_name: Option<String>,
     pub(crate) last_percent: Option<f32>,
     pub(super) _watcher: Task<()>,
 }
@@ -47,6 +48,13 @@ pub(crate) enum Phase {
 }
 
 impl Attempt {
+    pub(crate) fn name(&self) -> Option<&str> {
+        self.discover
+            .as_ref()
+            .map(|origin| origin.name.as_str())
+            .or(self.import_name.as_deref())
+    }
+    #[cfg(test)]
     pub(crate) fn progress(&self) -> Option<Progress> {
         match self.phase {
             Phase::Running { progress, .. } => Some(progress),
@@ -66,14 +74,6 @@ impl Attempt {
             Phase::NeedsFiles { resume, .. }
             | Phase::Retry { resume, .. }
             | Phase::NeedsOptions { resume, .. } => Some(resume),
-            _ => None,
-        }
-    }
-
-    pub(in crate::modpacks) fn error(&self) -> Option<&str> {
-        match &self.phase {
-            Phase::Retry { error, .. } => error.as_deref(),
-            Phase::Finished(ModpackTerminalOutcome::Failed { reason }) => Some(reason),
             _ => None,
         }
     }

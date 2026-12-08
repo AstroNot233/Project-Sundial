@@ -17,6 +17,8 @@ use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+use super::identify::LocalArchive;
+
 /// A selectable file in an inspected pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModpackOptionView {
@@ -45,10 +47,11 @@ pub struct ModpackInspectView {
     pub(super) pack: Arc<Pack>,
     loader: Option<(String, String)>,
     restricted: bool,
+    pub(super) local: Option<LocalArchive>,
 }
 
 impl ModpackInspectView {
-    pub(super) fn new(pack: Pack) -> Self {
+    pub(super) fn new(pack: Pack, local: Option<LocalArchive>) -> Self {
         let loader = pack
             .game()
             .loader()
@@ -58,6 +61,7 @@ impl ModpackInspectView {
             pack: Arc::new(pack),
             loader,
             restricted,
+            local,
         }
     }
 
