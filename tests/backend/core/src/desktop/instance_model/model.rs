@@ -177,10 +177,10 @@ fn in_place_settings_edits_refresh_the_native_working_directory() {
     let directory = first.instances[0].location().directory();
     let sidecar = ManagedFile::MinecraftInstanceSettings.path(directory);
     fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
-    fs::write(&sidecar, r#"{"isolated":true }"#).unwrap();
+    fs::write(&sidecar, r#"{"schema_version":1,"isolated":true }"#).unwrap();
     let before = discover_root(&data, &root);
     let previous = directory.metadata().unwrap().modified().unwrap();
-    rewrite_in_place(&sidecar, r#"{"isolated":false}"#);
+    rewrite_in_place(&sidecar, r#"{"schema_version":1,"isolated":false}"#);
     assert_eq!(directory.metadata().unwrap().modified().unwrap(), previous);
     let after = discover_changed_root(&data, &root, before.directory_snapshot()).unwrap();
     assert_eq!(

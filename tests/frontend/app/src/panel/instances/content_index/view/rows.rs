@@ -17,6 +17,78 @@ fn local_mod(path: &str, enabled: bool) -> ContentEntry {
 }
 
 #[cfg(debug_assertions)]
+struct OwnedRows;
+
+#[cfg(debug_assertions)]
+impl gpui::Render for OwnedRows {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<'_, Self>,
+    ) -> impl IntoElement {
+        let selected = Selection::default();
+        let action: Rc<RowHandler> = Rc::new(|_, _, _| ());
+        let entries = [
+            ("mods/pack.jar", PackOwnership::Pack),
+            ("mods/changed.jar", PackOwnership::Modified),
+            ("mods/user.jar", PackOwnership::User),
+        ];
+        let render = |(index, (path, pack))| {
+            let mut entry = local_mod(path, true);
+            entry.pack = pack;
+            row(
+                &entry,
+                RowContext {
+                    index,
+                    selected: &selected,
+                    busy: false,
+                    action: &action,
+                },
+                window,
+                cx,
+            )
+        };
+        let rows = entries
+            .into_iter()
+            .enumerate()
+            .map(render)
+            .collect::<Vec<_>>();
+        axlauncher_ui::v_flex().children(rows)
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn only_pack_owned_rows_render_the_lock_indicator() {
+    use axlauncher_ui::{WindowOptions, kit};
+    use gpui::{TestAppContext, VisualTestContext};
+
+    let app = TestAppContext::single();
+    let (handle, _) = app.update(|cx| {
+        kit::init(cx);
+        kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| OwnedRows)).unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("content-locked:mods/pack.jar")
+            .is_some()
+    );
+    assert!(
+        window
+            .debug_bounds("content-locked:mods/changed.jar")
+            .is_some()
+    );
+    assert!(
+        window
+            .debug_bounds("content-locked:mods/user.jar")
+            .is_none()
+    );
+    app.quit();
+}
+
+#[cfg(debug_assertions)]
 #[test]
 fn row_actions_request_the_opposite_enabled_state() {
     use std::cell::RefCell;

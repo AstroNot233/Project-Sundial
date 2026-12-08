@@ -5,6 +5,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_domain::pack::{PackLink, PackLock};
 use axlauncher_minecraft_instances::StagedInstance;
 use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::{GameDir, GameLayout, ManagedFile};
@@ -16,23 +17,40 @@ use crate::desktop::instances::{
 
 use super::*;
 
-pub use axlauncher_minecraft_instances::Source as MinecraftPackSource;
-
 /// A pack's files can be staged before the installer touches the shared game tree.
 pub struct StagedMinecraftPack {
     target: NativeStage,
 }
 
 impl StagedMinecraftPack {
-    pub fn new(
+    pub(in crate::desktop) fn instance_id(&self) -> InstanceId {
+        self.target.instance()
+    }
+    pub fn new(data: &DataDir, root: &MinecraftRoot, name: &str) -> Result<Self, String> {
+        let target = NativeStage::new(data, root, name, false)?;
+        Ok(Self { target })
+    }
+
+    pub(in crate::desktop) fn for_upgrade(
         data: &DataDir,
         root: &MinecraftRoot,
         name: &str,
-        source: MinecraftPackSource,
     ) -> Result<Self, String> {
-        let target = NativeStage::new(data, root, name)?;
-        target.set_source(source)?;
-        Ok(Self { target })
+        Ok(Self {
+            target: NativeStage::new(data, root, name, true)?,
+        })
+    }
+
+    pub(in crate::desktop) fn upgrade_payload(&self) -> PathBuf {
+        self.target.upgrade_payload()
+    }
+
+    pub(in crate::desktop) fn upgrade_stage(
+        &self,
+        data: &DataDir,
+        target: &InstallTarget,
+    ) -> Result<&StagedInstance, String> {
+        self.target.upgrade_for(data, target.is_loader())
     }
 
     pub fn directory(&self) -> &Path {
@@ -64,14 +82,18 @@ impl StagedMinecraftPack {
         events: &DesktopEvents,
         target: &InstallTarget,
         cause: &axlauncher_event::EventMetadata,
+        pack: Option<(&PackLink, &PackLock)>,
     ) -> Result<PathBuf, String> {
-        let staged = self.target;
+        let mut staged = self.target;
         let instances = staged.instances(data, events);
         let commit = instances
             .begin_change(CommitSelection::MayChange)
             .map_err(|error| error.to_string())?;
         let _lock = staged.lock(data)?;
         let instance = staged.instance();
+        if let Some((link, lock)) = pack {
+            staged.set_pack(link, lock)?;
+        }
         let path = staged.publish(data, target.0.game_version(), target.is_loader(), None)?;
         commit.publish_caused(
             Some(instance),
@@ -92,7 +114,28 @@ struct NativeStage {
 }
 
 impl NativeStage {
-    fn new(data: &DataDir, root: &MinecraftRoot, name: &str) -> Result<Self, String> {
+    fn upgrade_payload(&self) -> PathBuf {
+        ManagedFile::MinecraftUpgradePayload.path(self.stage.staging())
+    }
+
+    fn upgrade_for(&self, data: &DataDir, loader: bool) -> Result<&StagedInstance, String> {
+        require_registration(data, &self.root)?;
+        self.check_inputs(loader)?;
+        Ok(&self.stage)
+    }
+
+    fn set_pack(&mut self, link: &PackLink, lock: &PackLock) -> Result<(), String> {
+        self.stage
+            .set_pack(link, lock)
+            .map_err(|error| error.to_string())
+    }
+
+    fn new(
+        data: &DataDir,
+        root: &MinecraftRoot,
+        name: &str,
+        upgrade: bool,
+    ) -> Result<Self, String> {
         require_registration(data, root)?;
         let tree = GameDir::new(
             root.path(),
@@ -100,7 +143,12 @@ impl NativeStage {
                 launcher_cache: data.path(DataPath::Cache).to_owned(),
             },
         );
-        let stage = StagedInstance::new(tree.clone(), name).map_err(|error| error.to_string())?;
+        let stage = if upgrade {
+            StagedInstance::for_upgrade(tree.clone(), name)
+        } else {
+            StagedInstance::new(tree.clone(), name)
+        }
+        .map_err(|error| error.to_string())?;
         let directory = stage.directory();
         Ok(Self {
             stage,
@@ -114,12 +162,6 @@ impl NativeStage {
 
     fn directory(&self) -> &Path {
         &self.directory
-    }
-
-    fn set_source(&self, source: MinecraftPackSource) -> Result<(), String> {
-        self.stage
-            .set_source(source)
-            .map_err(|error| error.to_string())
     }
 
     fn check_pack_path(&self, relative: &str) -> std::io::Result<()> {
@@ -182,6 +224,14 @@ impl NativeStage {
         stages: Option<&TaskStages>,
     ) -> Result<PathBuf, String> {
         require_registration(data, &self.root)?;
+        self.check_inputs(loader_expected)?;
+        if let Some(stages) = stages {
+            begin_publish(stages)?;
+        }
+        self.stage.publish(base).map_err(|error| error.to_string())
+    }
+
+    fn check_inputs(&self, loader_expected: bool) -> Result<(), String> {
         if loader_expected
             && !ManagedFile::MinecraftLoaderInput
                 .path(self.stage.staging())
@@ -189,10 +239,7 @@ impl NativeStage {
         {
             return Err("The loader did not produce a staged version document.".into());
         }
-        if let Some(stages) = stages {
-            begin_publish(stages)?;
-        }
-        self.stage.publish(base).map_err(|error| error.to_string())
+        Ok(())
     }
 }
 
@@ -204,7 +251,7 @@ impl InstallRequest {
         name: &str,
         report: impl FnMut(Progress),
     ) -> Result<PathBuf, String> {
-        let staged = match NativeStage::new(&self.data, root, name) {
+        let staged = match NativeStage::new(&self.data, root, name, false) {
             Ok(staged) => staged,
             Err(error) => return self.reject_new_instance(error),
         };

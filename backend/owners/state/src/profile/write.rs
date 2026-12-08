@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::document::Schema;
 
-use super::{Profile, ProfileWriteError, SCHEMA_VERSION, is_link, validate};
+use super::{Profile, ProfileWriteError, SCHEMA_VERSION, is_link};
 
 /// Writes `profile` as the marker of `directory`.
 ///
@@ -24,7 +24,9 @@ use super::{Profile, ProfileWriteError, SCHEMA_VERSION, is_link, validate};
 /// schema would otherwise be destroyed by saving over it. The retired
 /// top-level `content` key is removed on write.
 pub fn save(directory: &Path, profile: &Profile) -> Result<(), ProfileWriteError> {
-    validate(profile).map_err(|reason| ProfileWriteError::Invalid { reason })?;
+    profile
+        .validate()
+        .map_err(|reason| ProfileWriteError::Invalid { reason })?;
 
     let path = DirectoryDocument::Profile.path(directory);
     let existing = read_existing_marker(&path)?;
@@ -45,7 +47,9 @@ pub fn save(directory: &Path, profile: &Profile) -> Result<(), ProfileWriteError
         serde_json::from_value(document.clone()).map_err(|error| ProfileWriteError::Invalid {
             reason: error.to_string(),
         })?;
-    validate(&merged).map_err(|reason| ProfileWriteError::Invalid { reason })?;
+    merged
+        .validate()
+        .map_err(|reason| ProfileWriteError::Invalid { reason })?;
     write_marker(path, document)
 }
 

@@ -54,7 +54,9 @@ fn resolve_file(
         .get(&pin.project_id)
         .filter(|project| project.game_id == MINECRAFT_GAME_ID)
         .ok_or_else(|| PackError::CurseForge(format!("missing project {}", pin.project_id)))?;
-    download(file, project, automatic)
+    let mut download = download(file, project, automatic)?;
+    download.option = (!pin.required).then(|| pin.selection_key());
+    Ok(download)
 }
 
 fn download(file: &File, project: &Mod, automatic: bool) -> Result<Download, PackError> {
@@ -84,6 +86,17 @@ fn download(file: &File, project: &Mod, automatic: bool) -> Result<Download, Pac
         sha512: None,
         md5,
         manual_url,
+        origin: Some((
+            axlauncher_domain::content::ProjectRef::new(
+                axlauncher_domain::content::Platform::CurseForge,
+                project.id,
+            ),
+            axlauncher_domain::content::VersionRef::new(
+                axlauncher_domain::content::Platform::CurseForge,
+                file.id,
+            ),
+        )),
+        option: None,
     })
 }
 

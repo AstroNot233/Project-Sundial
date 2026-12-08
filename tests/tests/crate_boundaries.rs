@@ -148,7 +148,7 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
             dependency,
             "axlauncher_ui" | "axlauncher_core" | "axlauncher_content_render" | "axlauncher_i18n"
         ),
-        "axlauncher_modpack" => provider_contract(dependency),
+        "axlauncher_modpack" => dependency == "axlauncher_domain" || provider_contract(dependency),
         "axlauncher_minecraft_instances" => minecraft_instances_edge(dependency),
         "axlauncher_mmc_convert" => event_graph::converter_edge(dependency),
         "axlauncher_host" => matches!(

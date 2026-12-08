@@ -95,6 +95,10 @@ impl Drop for TaskOwner {
 }
 
 impl TaskStages {
+    pub(in crate::desktop) fn id(&self) -> TaskId {
+        self.id
+    }
+
     pub fn stage(&self, kind: StageKind) -> StageHandle {
         StageHandle {
             task: self.clone(),
@@ -163,6 +167,10 @@ impl StageKind {
 }
 
 impl StageHandle {
+    pub(in crate::desktop) fn received_bytes(&self) -> u64 {
+        self.progress()
+            .map_or(0, |progress| progress.snapshot().received)
+    }
     pub fn start(&self) {
         self.transition(StageState::Running);
     }

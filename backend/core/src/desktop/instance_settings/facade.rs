@@ -3,8 +3,8 @@ use std::sync::Arc;
 use axlauncher_scheduler_backend::Reply;
 
 use super::{
-    DataRoot, DesktopEvents, EditCancellation, EditError, InstanceHeap, InstanceTarget, PathBuf,
-    rename, rename_with_folder, set_instance_heap,
+    DataDir, DataRoot, DesktopEvents, DesktopInstances, EditCancellation, EditError, InstanceHeap,
+    InstanceTarget, PathBuf, ProfileUpdateError, rename, rename_with_folder, set_instance_heap,
 };
 use crate::desktop::instance_pipeline::{InstanceCommandError, edit_error, submit};
 
@@ -46,8 +46,24 @@ pub fn submit_isolation(
         move || {
             target
                 .set_isolation(&root.0, &worker, isolated)
-                .map_err(edit_error)
+                .map_err(|error| match error {
+                    EditError::Linked => InstanceCommandError::Linked,
+                    error => edit_error(error),
+                })
         },
+    )
+}
+
+pub fn submit_unlink_pack(
+    target: Arc<InstanceTarget>,
+    root: DataRoot,
+    events: DesktopEvents,
+) -> Reply<(), InstanceCommandError> {
+    let worker = events.clone();
+    submit(
+        &events,
+        target.instances(&root, &events).scope(),
+        move || target.unlink_pack(&root.0, &worker).map_err(edit_error),
     )
 }
 
@@ -103,5 +119,28 @@ fn rename_target(
         None => {
             rename(&root.0, events, target, name, &cancel).map(|_| target.directory().to_owned())
         }
+    }
+}
+
+impl InstanceTarget {
+    fn unlink_pack(&self, data: &DataDir, events: &DesktopEvents) -> Result<(), EditError> {
+        self.check_scope(data)?;
+        if let Some(native) = &self.native {
+            return native.unlink_pack(data, events);
+        }
+        DesktopInstances::new(data.clone(), events)
+            .unlink_pack(self.directory(), self.id())
+            .map_err(map_unlink_error)
+    }
+}
+
+fn map_unlink_error(
+    error: crate::desktop::instances::InstanceWriteError<ProfileUpdateError>,
+) -> EditError {
+    match error {
+        crate::desktop::instances::InstanceWriteError::Admission(error) => {
+            EditError::Admission(error)
+        }
+        crate::desktop::instances::InstanceWriteError::Write(error) => EditError::Instance(error),
     }
 }

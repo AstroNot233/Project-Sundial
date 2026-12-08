@@ -107,8 +107,10 @@ impl LaunchJob {
         };
         let vanilla = instance
             .profile()
-            .and_then(|profile| profile.game())
-            .is_some_and(|profile| profile.is_vanilla() && version == profile.minecraft);
+            .and_then(|profile| {
+                profile.map_game(|game| game.is_vanilla() && version == game.minecraft)
+            })
+            .unwrap_or_default();
         Some(Self {
             request: LaunchRequest {
                 game_root: location.tree().clone(),

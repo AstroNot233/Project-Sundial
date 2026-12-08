@@ -9,13 +9,12 @@ use std::rc::Rc;
 use axlauncher_core::desktop::content::{ResourceKind, UnresolvedReason};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    ActiveTheme, Anchor, AnyElement, App, AppContext, CheckboxState, Context, DesignIcon,
-    Disableable, Div, Entity, IconName, InputState, IntoElement, TagKind, Window, cart_art,
-    cart_caption, cart_header_action, cart_install_button, cart_instance_meta,
-    cart_instance_selector, cart_list, cart_list_header, cart_list_title, cart_panel,
-    cart_remove_button, cart_row, cart_row_name, cart_row_text, cart_section, div,
-    filled_icon_button, h_flex, list_badge, px, quiet_dropdown, quiet_row_checkbox, search_input,
-    tag, v_flex,
+    Anchor, AnyElement, App, AppContext, CheckboxState, Context, DesignIcon, Disableable, Div,
+    Entity, IconName, InputState, IntoElement, TagKind, Window, cart_art, cart_caption,
+    cart_header_action, cart_install_button, cart_instance_meta, cart_instance_selector, cart_list,
+    cart_list_header, cart_list_title, cart_panel, cart_remove_button, cart_row, cart_row_name,
+    cart_row_text, cart_section, div, filled_icon_button, h_flex, list_badge, px, quiet_dropdown,
+    quiet_row_checkbox, search_input, tag, v_flex,
 };
 
 use super::Discover;
@@ -251,11 +250,7 @@ impl Discover {
         } else {
             "content-cart.empty-unbound"
         };
-        div()
-            .p_4()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child(tr(cx, key))
+        axlauncher_ui::cart_hint(tr(cx, key), cx)
     }
 
     fn render_cart_row(

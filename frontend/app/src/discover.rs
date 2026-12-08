@@ -24,11 +24,15 @@ mod cart_panel;
 mod download;
 mod instance;
 mod kind_picker;
+mod modpack;
 pub(crate) use instance::{InstanceChoice, InstanceSearch};
+pub(crate) use modpack::{DiscoverEvent, LinkedPack};
+mod pagination;
 mod project_icon;
 mod project_labels;
 mod toolbar;
 mod view;
+pub(crate) use toolbar::provider_label;
 
 const LOOKUP: UiKey = "discover.lookup";
 const SUGGESTIONS: UiKey = "discover.suggestions";
@@ -69,6 +73,7 @@ pub(super) struct Discover {
     error: Option<String>,
     download: download::Status,
     suggestions: Vec<LocalSuggestion>,
+    linked_packs: Vec<LinkedPack>,
 }
 
 enum Output {
@@ -124,6 +129,7 @@ impl Discover {
             error: None,
             download: download::Status::default(),
             suggestions: Vec::new(),
+            linked_packs: Vec::new(),
         }
     }
 
@@ -135,6 +141,7 @@ impl Discover {
         };
         self.paths = paths;
         if changed {
+            self.linked_packs.clear();
             self.open_catalog(cx);
             self.clear_results(cx);
         }
@@ -401,26 +408,6 @@ impl Discover {
         self.input
             .update(cx, |input, cx| input.set_value(key.clone(), window, cx));
         self.project(key, window, cx);
-    }
-
-    fn page(&mut self, cursor: Option<PageCursor>, window: &Window, cx: &mut Context<'_, Self>) {
-        let query = match &self.output {
-            Some(Output::Search {
-                term, kind, sort, ..
-            }) => Query::Search {
-                target: None,
-                term: term.clone(),
-                kind: *kind,
-                sort: *sort,
-                cursor,
-            },
-            Some(Output::Project(project)) => Query::Versions {
-                project_id: project.project.id.clone(),
-                cursor,
-            },
-            _ => return,
-        };
-        self.start(query, window, cx);
     }
 }
 

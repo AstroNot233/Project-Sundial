@@ -265,16 +265,16 @@ fn queued_requests_recheck_the_origin_after_admission() {
         })
         .await;
         network.gate.notify_one();
-        assert!(poll!(&mut first).is_pending());
-        assert!(poll!(&mut second).is_pending());
-        assert_eq!(engine.stats().active_connections, 0);
-        engine
-            .download(&network, job(&other, &[ALTERNATE], 2))
-            .await
-            .unwrap();
-        let (first, second) = futures::join!(first, second);
+        let independent = engine.download(&network, job(&other, &[ALTERNATE], 2));
+        // Both contenders must keep polling so a notified queue head can yield its admission.
+        let (first, second, independent) = tokio::time::timeout(Duration::from_secs(20), async {
+            futures::join!(first, second, independent)
+        })
+        .await
+        .expect("the queued and independent downloads should all settle");
         first.unwrap();
         second.unwrap();
+        independent.unwrap();
         let calls = network.calls.into_inner();
         assert_eq!(calls.len(), 4);
         assert_eq!(calls[1].0, ALTERNATE);

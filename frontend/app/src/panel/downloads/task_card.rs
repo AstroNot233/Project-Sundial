@@ -42,6 +42,13 @@ impl TaskCard {
             TaskState::Failed => "downloads.failed",
             TaskState::Cancelled => "downloads.cancelled",
             TaskState::NeedsAction(NeedsAction::Retry) => "downloads.retry",
+            TaskState::NeedsAction(NeedsAction::Review) => "downloads.review-status",
+            TaskState::NeedsAction(NeedsAction::ChooseOptions { count }) => {
+                return interpolate(
+                    tr(cx, "downloads.choose-options-status"),
+                    &[("count", &count.to_string())],
+                );
+            }
             TaskState::NeedsAction(NeedsAction::ManualFiles { count }) => {
                 return interpolate(tr(cx, "downloads.manual"), &[("count", &count.to_string())]);
             }
@@ -191,6 +198,7 @@ fn byte_label(received: u64, expected: u64) -> String {
 fn stage_key(stage: StageKind) -> &'static str {
     match stage {
         StageKind::ResolvePack => "downloads.stage.resolve-pack",
+        StageKind::PackArchive => "downloads.stage.pack-archive",
         StageKind::PackFiles => "downloads.stage.pack-files",
         StageKind::ManualFiles => "downloads.stage.manual-files",
         StageKind::Overrides => "downloads.stage.overrides",
@@ -212,6 +220,7 @@ fn kind_key(kind: DownloadTaskKind) -> &'static str {
             InstallPurpose::NewInstance => "downloads.kind.new-instance",
         },
         DownloadTaskKind::Modpack => "downloads.kind.modpack",
+        DownloadTaskKind::ModpackUpgrade => "downloads.kind.modpack-upgrade",
         DownloadTaskKind::ContentSwitch => "downloads.kind.switch",
         DownloadTaskKind::ContentInstall => "downloads.kind.content-install",
         DownloadTaskKind::ContentUpgrade => "downloads.kind.upgrade",

@@ -5,11 +5,14 @@
 
 #![forbid(unsafe_code)]
 
+mod catalog_summary;
 mod curseforge;
 mod dependencies;
 pub mod file_reads;
 mod icons;
 mod listing;
+mod pack_ownership;
+pub use pack_ownership::PackOwnership;
 mod modrinth;
 pub mod operations;
 #[path = "operations/plan.rs"]
@@ -21,9 +24,10 @@ pub mod targets;
 
 use axlauncher_content_index::{ContentIndex, IndexError, IndexSession};
 
+pub use catalog_summary::{ProjectSummary, VersionSummary};
 pub use listing::{
-    CatalogDetails, ContentEntry, ContentState, ProjectSummary, UpdateState, VersionSummary,
-    enabled_projects, missing_required, required_by,
+    CatalogDetails, ContentEntry, ContentState, UpdateState, enabled_projects, missing_required,
+    required_by,
 };
 pub use project::{ProjectRefresh, refresh_with_ports};
 pub use resolve::{ResolveContext, ResolveProgress, resolve};

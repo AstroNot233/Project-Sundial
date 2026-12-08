@@ -64,11 +64,13 @@ pub(in super::super) async fn stage_switch(
 ) -> Result<Result<StagedReplacement, SwitchOutcome>, ContentError> {
     instance.target()?;
     let cache = instance.read_cache()?;
+    let pack = instance.read_pack_lock()?;
     let index = ContentIndex::new(&data);
-    let installed = match Installed::from_cache(index.session().as_ref(), &cache, selection) {
-        Ok(installed) => installed,
-        Err(outcome) => return Ok(Err(outcome)),
-    };
+    let installed =
+        match Installed::from_cache(index.session().as_ref(), &cache, selection, pack.as_ref()) {
+            Ok(installed) => installed,
+            Err(outcome) => return Ok(Err(outcome)),
+        };
     if !installed.uses_platform_of(&version) {
         return Ok(Err(SwitchOutcome::Changed));
     }

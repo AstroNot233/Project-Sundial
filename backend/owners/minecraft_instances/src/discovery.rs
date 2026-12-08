@@ -4,10 +4,19 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use axlauncher_domain::pack::PackLock;
 use axlauncher_launch::version::{self, VersionError};
 use axlauncher_storage::{GameDir, GameLayout, is_real_directory};
 
-use crate::{ContentLocation, Game, Settings, identification, sidecar};
+use crate::{ContentLocation, Game, Settings, SidecarError, identification, sidecar};
+
+/// Discovery retains settings failures alongside the discovered version directory.
+#[derive(Debug, Clone)]
+pub enum SettingsState {
+    Ready(Settings),
+    Unsupported { found: Option<u64> },
+    Invalid,
+}
 
 /// An entry in a Minecraft root, including local issues that affect its use.
 #[derive(Debug, Clone)]
@@ -15,7 +24,7 @@ pub struct Instance {
     folder: String,
     directory: PathBuf,
     game: Game,
-    settings: Settings,
+    settings: SettingsState,
     issues: Vec<String>,
 }
 
@@ -29,10 +38,10 @@ impl Instance {
     }
 
     pub fn working_directory<'root>(&'root self, root: &'root GameDir) -> &'root Path {
-        if self.settings.isolated() {
-            self.directory()
-        } else {
+        if self.settings().is_some_and(|settings| !settings.isolated()) {
             root.root()
+        } else {
+            self.directory()
         }
     }
 
@@ -40,8 +49,19 @@ impl Instance {
         &self.game
     }
 
-    pub fn settings(&self) -> &Settings {
+    pub fn settings_state(&self) -> &SettingsState {
         &self.settings
+    }
+
+    pub fn settings(&self) -> Option<&Settings> {
+        match &self.settings {
+            SettingsState::Ready(settings) => Some(settings),
+            _ => None,
+        }
+    }
+
+    pub fn read_pack_lock(&self) -> Result<Option<PackLock>, SidecarError> {
+        sidecar::read_pack_lock(self.directory())
     }
 
     pub fn issues(&self) -> &[String] {
@@ -148,20 +168,22 @@ fn read_instance(root: &GameDir, folder: String, directory: PathBuf) -> Option<I
             Game::default()
         }
     };
-    let settings = capture(sidecar::read(&directory), &mut issues);
+    let settings = match sidecar::read(&directory) {
+        Ok(settings) => SettingsState::Ready(settings),
+        Err(error) => {
+            issues.push(format!("{}: {error}", directory.display()));
+            match error {
+                SidecarError::UnsupportedSchema { found } => SettingsState::Unsupported { found },
+                _ => SettingsState::Invalid,
+            }
+        }
+    };
     Some(Instance {
         folder,
         directory,
         game,
         settings,
         issues,
-    })
-}
-
-fn capture<T: Default>(result: Result<T, impl std::fmt::Display>, issues: &mut Vec<String>) -> T {
-    result.unwrap_or_else(|error| {
-        issues.push(error.to_string());
-        T::default()
     })
 }
 

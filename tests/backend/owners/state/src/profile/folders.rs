@@ -39,6 +39,23 @@ fn deleting_an_instance_outside_the_active_profiles_root_is_rejected() {
 }
 
 #[test]
+fn a_qualified_path_to_the_same_profile_root_can_be_deleted() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = DataDir::isolated(root.path()).unwrap();
+    let profiles = paths.path(DataPath::Profiles);
+    let directory = create(profiles, "Instance", Game::new("1.21.11")).unwrap();
+    let profile = read(&directory).unwrap().unwrap();
+    let equivalent = profiles
+        .join("..")
+        .join(profiles.file_name().unwrap())
+        .join(directory.file_name().unwrap());
+    assert_eq!(
+        current_directory(&paths, &equivalent, profile.id()).unwrap(),
+        dunce::canonicalize(directory).unwrap()
+    );
+}
+
+#[test]
 fn locking_profile_writers_still_allows_the_folder_to_move() {
     let root = tempfile::tempdir().unwrap();
     let directory = create(root.path(), "Instance", Game::new("1.21.11")).unwrap();

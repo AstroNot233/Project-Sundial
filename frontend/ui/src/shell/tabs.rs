@@ -75,7 +75,7 @@ impl QuietTabs {
         }
     }
 
-    /// Appends a tab; segmented tabs require an icon, folder tabs may omit it.
+    /// Appends a tab with a label and an optional icon.
     pub fn tab(mut self, icon: Option<Icon>, label: impl Into<SharedString>) -> Self {
         self.items.push(Item {
             icon,
@@ -205,6 +205,7 @@ fn segment(spec: TabSpec, item: Item, cx: &App) -> AnyElement {
         cx.theme().muted_foreground
     };
     let hover = rgba(colors.icon_button_hover);
+    let show_label = selected || item.icon.is_none();
     let content = h_flex()
         .gap(tokens::COMPACT_INLINE_GAP)
         .text_color(foreground)
@@ -212,7 +213,7 @@ fn segment(spec: TabSpec, item: Item, cx: &App) -> AnyElement {
             item.icon
                 .map(|icon| icon.size(tokens::SEGMENT_ICON_SIZE).text_color(foreground)),
         )
-        .when(selected, |content| {
+        .when(show_label, |content| {
             content.child(
                 div()
                     .text_size(tokens::SELECT_TEXT)

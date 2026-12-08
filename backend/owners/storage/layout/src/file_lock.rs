@@ -50,6 +50,11 @@ pub(super) fn lock_content_game(
     with_parents(&path, mode)
 }
 
+pub(super) fn lock_minecraft_settings(root: &Path, directory: &Path) -> Result<File, LockError> {
+    let path = content_lock_path(root, directory, "instance-settings")?;
+    with_parents(&path, Mode::WaitExclusive)
+}
+
 fn content_lock_path(root: &Path, directory: &Path, purpose: &str) -> Result<PathBuf, LockError> {
     let canonical = canonical_directory(directory)?;
     let digest = path_digest(&canonical);

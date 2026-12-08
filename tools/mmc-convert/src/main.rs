@@ -97,7 +97,7 @@ async fn convert(input: &Path, data: &DataDir) -> Result<PathBuf> {
     )?;
     loader::check_files(&game_root, &effective.id, &target)?;
     drop(lock);
-    Ok(staging.publish_installed(profile, &effective.id)?)
+    Ok(staging.publish_installed(profile, &effective.id, None)?)
 }
 
 fn set_converted_id(version: &mut version::Version) -> Result<()> {

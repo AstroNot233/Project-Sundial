@@ -60,6 +60,7 @@ pub enum InstanceChange {
     },
     HeapChanged(Option<MaximumHeap>),
     IsolationChanged(bool),
+    PackUnlinked,
     JavaPreferenceChanged {
         automatic: bool,
     },
@@ -161,8 +162,8 @@ impl EventPayload for InstanceCommitted {
 /// Binds desktop instance writes to an immutable directory snapshot.
 #[derive(Clone)]
 pub struct DesktopInstances {
-    data: DataDir,
-    events: DesktopEvents,
+    pub(super) data: DataDir,
+    pub(super) events: DesktopEvents,
     root: Arc<RootEvents>,
     tree: InstanceRoot,
     data_root: RootScope,
@@ -274,7 +275,11 @@ impl DesktopInstances {
             }
         };
         Ok(InstanceCommits {
-            instances: self,
+            data: &self.data,
+            events: &self.events,
+            root: &self.root,
+            tree: &self.tree,
+            data_root: self.data_root,
             _order: self.root.order_instance_commits(),
             commit,
             selection,
@@ -313,13 +318,14 @@ impl DesktopInstances {
         version_id: &str,
         folder: &ProfileFolderName,
         cause: Option<&EventMetadata>,
+        pack_lock: Option<&axlauncher_domain::pack::PackLock>,
     ) -> Result<PathBuf, InstanceWriteError<ProfileWriteError>> {
         let started = Instant::now();
         let result = (|| {
             let instance = InstanceId::from_profile(profile.id());
             let commits = self.begin_change(CommitSelection::MayChange)?;
             let directory = staged
-                .publish_named(profile, version_id, folder)
+                .publish_named(profile, version_id, folder, pack_lock)
                 .map_err(InstanceWriteError::Write)?;
             commits.publish_caused(
                 Some(instance.expect("validated profile UUID")),
@@ -334,7 +340,11 @@ impl DesktopInstances {
 }
 
 pub(super) struct InstanceCommits<'root> {
-    instances: &'root DesktopInstances,
+    data: &'root DataDir,
+    events: &'root DesktopEvents,
+    root: &'root RootEvents,
+    tree: &'root InstanceRoot,
+    data_root: RootScope,
     _order: MutexGuard<'root, ()>,
     commit: Reservation,
     selection: Option<InstanceSelectionSlot>,
@@ -357,7 +367,7 @@ impl InstanceCommits<'_> {
         cause: Option<&EventMetadata>,
     ) {
         let commit = InstanceCommit {
-            data_root: self.instances.data_root,
+            data_root: self.data_root,
             instance,
             change,
         };
@@ -367,19 +377,15 @@ impl InstanceCommits<'_> {
             discovery: match change {
                 InstanceChange::JavaPreferenceChanged { .. }
                 | InstanceChange::JavaCatalogChanged => None,
-                _ => Some(Arc::new(discover_root(
-                    &self.instances.data,
-                    &self.instances.tree,
-                ))),
+                _ => Some(Arc::new(discover_root(self.data, self.tree))),
             },
         };
-        let version = self.instances.root.advance_state_version();
+        let version = self.root.advance_state_version();
         let event = self
             .commit
             .envelope(EventOrigin::User, committed, cause)
             .with_state_version(version);
-        self.instances
-            .events
+        self.events
             .metrics()
             .counter(metric::INSTANCE_COMMITS)
             .inc();
@@ -413,6 +419,7 @@ const fn change_kind(change: InstanceChange) -> &'static str {
         InstanceChange::Renamed { .. } => "renamed",
         InstanceChange::HeapChanged(_) => "heap",
         InstanceChange::IsolationChanged(_) => "isolation",
+        InstanceChange::PackUnlinked => "pack-unlinked",
         InstanceChange::JavaPreferenceChanged { .. } => "java-preference",
         InstanceChange::JavaCatalogChanged => "java-catalog",
         InstanceChange::Removed(_) => "removed",

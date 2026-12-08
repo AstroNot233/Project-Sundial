@@ -90,6 +90,8 @@ pub enum ManagedFile<'name> {
     SettingsQuarantine(usize),
     InstanceContentCache,
     InstanceContentStaging,
+    InstancePackLock,
+    InstancePackBackup,
     ContentChangeJournal,
     InstanceRuntime,
     StagedInstance,
@@ -101,9 +103,11 @@ pub enum ManagedFile<'name> {
     MinecraftStagedVersion(&'name str),
     MinecraftStagedClient(&'name str),
     MinecraftStagedInputs,
+    MinecraftUpgradePayload,
     MinecraftVanillaInput,
     MinecraftLoaderInput,
     MinecraftInstanceSettings,
+    MinecraftPackLock,
     MinecraftProcessorIncomplete,
     MinecraftContentCache,
     MinecraftContentStaging,
@@ -140,6 +144,8 @@ impl ManagedFile<'_> {
             }
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
+            Self::InstancePackLock => directory.join(".axlpack"),
+            Self::InstancePackBackup => directory.join(".axl-pack-backup"),
             Self::ContentChangeJournal => directory.join("changes.json"),
             Self::InstanceRuntime => directory.join(".axl-runtime"),
             Self::StagedInstance => directory.join(crate::instance_paths::STAGED_INSTANCE),
@@ -155,9 +161,11 @@ impl ManagedFile<'_> {
                 minecraft::staged_folder(directory, name).join(format!("{name}.jar"))
             }
             Self::MinecraftStagedInputs => minecraft::inputs(directory),
+            Self::MinecraftUpgradePayload => directory.join("pack-payload"),
             Self::MinecraftVanillaInput => minecraft::inputs(directory).join("vanilla.json"),
             Self::MinecraftLoaderInput => minecraft::inputs(directory).join("loader.json"),
             Self::MinecraftInstanceSettings => minecraft::private_path(directory, "instance.json"),
+            Self::MinecraftPackLock => minecraft::private_path(directory, "pack-lock.json"),
             Self::MinecraftProcessorIncomplete => {
                 minecraft::private_path(directory, "processors-incomplete")
             }

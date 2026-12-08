@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use axlauncher_domain::pack::PackLink;
 use axlauncher_event::EventMetadata;
 use axlauncher_modpack::InstallPlan;
 use axlauncher_scheduler_backend::{CommandContext, SchedulerError};
@@ -12,32 +13,32 @@ use axlauncher_state::profile::{Game, ProfileFolderName};
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::acquisition::StagedPack;
+use super::archive::{CatalogInstall, PackArchive};
 use super::{
-    ManualFilePrompt, ModpackInstallError, ModpackPackState, ModpackProgressEvent,
-    ModpackTerminalOutcome, blocking,
+    ManualFilePrompt, ModpackInstallError, ModpackPackState, ModpackProgressEvent, blocking,
 };
-use crate::desktop::downloads::{
-    DownloadCenter, DownloadTaskKind, NeedsAction, StageKind, TaskId, TaskOutcome, TaskOwner,
-};
-use crate::desktop::installation::{
-    GAME_STAGES, InstallCancellation, InstallTarget, MinecraftPackSource, StagedMinecraftPack,
-};
-use crate::desktop::instances::DesktopInstances;
+use crate::desktop::downloads::{DownloadCenter, DownloadTaskKind, StageKind, TaskId, TaskOwner};
+use crate::desktop::installation::{GAME_STAGES, InstallCancellation};
 use crate::desktop::settings::DownloadOptions;
 use crate::desktop::workspace_relocation::lock_active_workspace;
 
 pub(super) mod game;
+mod publication;
 use game::{PrepareGame, ProgressReporter, resolve_game};
+pub(super) use publication::Publication;
 
 pub(super) struct PendingInstall {
     owner: TaskOwner,
     pack: StagedPack,
+    link: Option<PackLink>,
+    archive: Option<PackArchive>,
     data: DataDir,
     game: Game,
     version: Option<String>,
     native_name: Option<ProfileFolderName>,
     game_attempted: bool,
     workspace: Option<std::fs::File>,
+    upgrade: Option<Box<super::upgrade::AcceptedUpgrade>>,
 }
 
 pub(super) struct PreparedInstall {
@@ -51,14 +52,31 @@ impl PendingInstall {
         data: DataDir,
         folder: ProfileFolderName,
         plan: InstallPlan,
-        minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
-        owner: TaskOwner,
+        minecraft: Option<(MinecraftRoot, String)>,
+        (owner, link): (TaskOwner, Option<PackLink>),
     ) -> Result<Self, ModpackInstallError> {
-        let mut game = Game::new(plan.game().minecraft());
-        if let Some((kind, version)) = plan.game().loader() {
-            game = game.with_loader(kind.as_str(), Some(version.to_owned()));
-        }
-        blocking(move || create_pending(data, folder, game, plan, minecraft, owner)).await?
+        blocking(move || Self::create_pending(data, folder, plan, minecraft, (owner, link), None))
+            .await?
+    }
+
+    pub(super) async fn new_upgrade(
+        data: DataDir,
+        folder: ProfileFolderName,
+        plan: InstallPlan,
+        owner: TaskOwner,
+        upgrade: super::upgrade::AcceptedUpgrade,
+    ) -> Result<Self, ModpackInstallError> {
+        blocking(move || {
+            Self::create_pending(
+                data,
+                folder,
+                plan,
+                upgrade.native(),
+                (owner, None),
+                Some(Box::new(upgrade)),
+            )
+        })
+        .await?
     }
 
     pub(super) fn resume(&mut self, skip_manual: bool) {
@@ -70,6 +88,19 @@ impl PendingInstall {
 
     pub(super) fn identity(&self) -> (TaskId, bool) {
         (self.owner.id(), self.native_name.is_some())
+    }
+
+    pub(super) fn task_cancellation(&self) -> InstallCancellation {
+        self.owner.cancellation()
+    }
+
+    pub(super) fn is_upgrade(&self) -> bool {
+        self.upgrade.is_some()
+    }
+
+    pub(super) fn set_catalog(&mut self, catalog: CatalogInstall) {
+        self.link = Some(catalog.link);
+        self.archive = Some(catalog.archive);
     }
 
     #[cfg(test)]
@@ -86,7 +117,7 @@ impl PendingInstall {
         metadata: EventMetadata,
         context: CommandContext<ModpackProgressEvent>,
         run_game: PrepareGame,
-    ) -> Result<PreparedInstall, ModpackInstallError> {
+    ) -> Result<(Self, Option<String>), ModpackInstallError> {
         if self.workspace.is_none() {
             let data = self.data.clone();
             self.workspace = blocking(move || lock_active_workspace(&data))
@@ -94,20 +125,10 @@ impl PendingInstall {
                 .map_err(ModpackInstallError::Preparation)?;
         }
         if let Some(error) = self.folder_error(&folder).await? {
-            return Ok(PreparedInstall {
-                pending: self,
-                folder,
-                error: Some(error),
-            });
+            return Ok((self, Some(error)));
         }
-        let (pending, error) = self
-            .prepare_work(options, local, metadata, context, run_game)
-            .await?;
-        Ok(PreparedInstall {
-            pending,
-            folder,
-            error,
-        })
+        self.prepare_work(options, local, metadata, context, run_game)
+            .await
     }
 
     async fn prepare_work(
@@ -158,7 +179,7 @@ impl PendingInstall {
             return Err(SchedulerError::Cancelled.into());
         }
         let (pack, pack_error) = files?;
-        let (version, error) = preparation_result(game_version, pack_error);
+        let (version, error) = Self::preparation_result(game_version, pack_error);
         if error.is_none() && version.is_some() && pack.is_ready() {
             report_pack(ModpackPackState::Publishing);
         }
@@ -172,6 +193,9 @@ impl PendingInstall {
         &self,
         folder: &ProfileFolderName,
     ) -> Result<Option<String>, SchedulerError> {
+        if self.is_upgrade() {
+            return Ok(None);
+        }
         if let Some(name) = &self.native_name {
             return Ok(
                 (name != folder).then(|| "The staged Minecraft folder cannot be changed.".into())
@@ -206,44 +230,55 @@ async fn await_preparation<Files, Game>(
     }
 }
 
-fn create_pending(
-    data: DataDir,
-    folder: ProfileFolderName,
-    game: Game,
-    plan: InstallPlan,
-    minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
-    owner: TaskOwner,
-) -> Result<PendingInstall, ModpackInstallError> {
-    let workspace = lock_active_workspace(&data).map_err(ModpackInstallError::Preparation)?;
-    if minecraft.is_none() {
-        folder.check_available(data.path(DataPath::Profiles))?;
+impl PendingInstall {
+    fn create_pending(
+        data: DataDir,
+        folder: ProfileFolderName,
+        plan: InstallPlan,
+        minecraft: Option<(MinecraftRoot, String)>,
+        (owner, link): (TaskOwner, Option<PackLink>),
+        upgrade: Option<Box<super::upgrade::AcceptedUpgrade>>,
+    ) -> Result<Self, ModpackInstallError> {
+        let workspace = lock_active_workspace(&data).map_err(ModpackInstallError::Preparation)?;
+        if minecraft.is_none() && upgrade.is_none() {
+            folder.check_available(data.path(DataPath::Profiles))?;
+        }
+        let native_name = minecraft.is_some().then_some(folder);
+        let game = super::upgrade::game_for(&plan);
+        let stage_pack = if upgrade.is_some() {
+            StagedPack::upgrade
+        } else {
+            StagedPack::new
+        };
+        let pack = stage_pack(plan, &data, minecraft, owner.stages())
+            .map_err(ModpackInstallError::Preparation)?;
+        Ok(Self {
+            owner,
+            pack,
+            link,
+            archive: None,
+            data,
+            game,
+            version: None,
+            native_name,
+            game_attempted: false,
+            workspace,
+            upgrade,
+        })
     }
-    let native_name = minecraft.is_some().then_some(folder);
-    let pack = StagedPack::new(plan, &data, minecraft, owner.stages())
-        .map_err(ModpackInstallError::Preparation)?;
-    Ok(PendingInstall {
-        owner,
-        pack,
-        data,
-        game,
-        version: None,
-        native_name,
-        game_attempted: false,
-        workspace,
-    })
-}
 
-fn preparation_result(
-    game: Result<String, String>,
-    pack_error: Option<String>,
-) -> (Option<String>, Option<String>) {
-    match (game, pack_error) {
-        (Ok(version), files) => (Some(version), files),
-        (Err(game), Some(files)) => (
-            None,
-            Some(format!("{files}\nCould not prepare Minecraft. {game}")),
-        ),
-        (Err(game), None) => (None, Some(format!("Could not prepare Minecraft. {game}"))),
+    fn preparation_result(
+        game: Result<String, String>,
+        pack_error: Option<String>,
+    ) -> (Option<String>, Option<String>) {
+        match (game, pack_error) {
+            (Ok(version), files) => (Some(version), files),
+            (Err(game), Some(files)) => (
+                None,
+                Some(format!("{files}\nCould not prepare Minecraft. {game}")),
+            ),
+            (Err(game), None) => (None, Some(format!("Could not prepare Minecraft. {game}"))),
+        }
     }
 }
 
@@ -251,120 +286,24 @@ pub(super) fn begin_task(
     downloads: &DownloadCenter,
     name: &str,
 ) -> Result<TaskOwner, ModpackInstallError> {
-    let mut planned = vec![StageKind::ResolvePack, StageKind::PackFiles];
+    begin_pack_task(downloads, name, DownloadTaskKind::Modpack)
+}
+
+pub(super) fn begin_pack_task(
+    downloads: &DownloadCenter,
+    name: &str,
+    kind: DownloadTaskKind,
+) -> Result<TaskOwner, ModpackInstallError> {
+    let mut planned = vec![
+        StageKind::PackArchive,
+        StageKind::ResolvePack,
+        StageKind::PackFiles,
+    ];
     planned.extend(GAME_STAGES);
     planned.extend([
         StageKind::ManualFiles,
         StageKind::Overrides,
         StageKind::Publish,
     ]);
-    Ok(downloads.begin(DownloadTaskKind::Modpack, name, &planned)?)
-}
-
-pub(super) enum Publication {
-    Settled(ModpackTerminalOutcome),
-    NeedsFiles {
-        pending: Box<PendingInstall>,
-        manual_files: Vec<ManualFilePrompt>,
-        error: Option<String>,
-    },
-}
-
-impl PreparedInstall {
-    pub(super) fn publish(
-        self,
-        bind_instances: impl FnOnce(DataDir) -> DesktopInstances,
-        native_publisher: impl FnOnce(
-            StagedMinecraftPack,
-            &DataDir,
-            &InstallTarget,
-        ) -> Result<(), String>,
-        metadata: &EventMetadata,
-    ) -> Publication {
-        let Self {
-            pending,
-            folder,
-            error,
-        } = self;
-        let task = pending.owner.stages();
-        if task.cancellation().is_cancelled() {
-            return pending.cancel();
-        }
-        let (None, true, Some(version)) = (&error, pending.pack.is_ready(), &pending.version)
-        else {
-            return pending.suspend(error);
-        };
-        if !task.begin_commit() {
-            return pending.cancel();
-        }
-        task.stage(StageKind::Publish).start();
-        if pending.native_name.is_some() {
-            return pending.publish_minecraft(native_publisher);
-        }
-        let instances = bind_instances(pending.data.clone());
-        match pending
-            .pack
-            .publish(&instances, &pending.game, version, &folder, metadata)
-        {
-            Ok(_) => pending.complete(),
-            Err(failure) => {
-                task.abort_commit();
-                task.reset_stage(StageKind::Publish);
-                pending.suspend(Some(failure))
-            }
-        }
-    }
-}
-
-impl PendingInstall {
-    fn cancel(self) -> Publication {
-        self.owner.finish(TaskOutcome::Cancelled);
-        Publication::Settled(ModpackTerminalOutcome::Cancelled)
-    }
-
-    fn complete(self) -> Publication {
-        let root_data_packs = self.pack.has_root_data_packs();
-        self.owner.finish(TaskOutcome::Completed);
-        Publication::Settled(ModpackTerminalOutcome::Installed { root_data_packs })
-    }
-
-    fn suspend(mut self, error: Option<String>) -> Publication {
-        let manual_files = self.pack.manual_files();
-        let action = if manual_files.is_empty() {
-            NeedsAction::Retry
-        } else {
-            NeedsAction::ManualFiles {
-                count: manual_files.len(),
-            }
-        };
-        if !self.owner.needs_action(action) {
-            return self.cancel();
-        }
-        drop(self.workspace.take());
-        Publication::NeedsFiles {
-            pending: Box::new(self),
-            manual_files,
-            error,
-        }
-    }
-
-    fn publish_minecraft(
-        self,
-        publish: impl FnOnce(StagedMinecraftPack, &DataDir, &InstallTarget) -> Result<(), String>,
-    ) -> Publication {
-        let root_data_packs = self.pack.has_root_data_packs();
-        let published = InstallTarget::for_game(&self.game)
-            .ok_or_else(|| "No supported installer for this game.".to_owned())
-            .and_then(|target| publish(self.pack.into_minecraft()?, &self.data, &target));
-        match published {
-            Ok(_) => {
-                self.owner.finish(TaskOutcome::Completed);
-                Publication::Settled(ModpackTerminalOutcome::Installed { root_data_packs })
-            }
-            Err(reason) => {
-                self.owner.finish(TaskOutcome::Failed);
-                Publication::Settled(ModpackTerminalOutcome::Failed { reason })
-            }
-        }
-    }
+    Ok(downloads.begin(kind, name, &planned)?)
 }

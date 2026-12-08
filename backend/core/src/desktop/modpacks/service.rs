@@ -4,20 +4,35 @@
 //! Desktop modpack inspection, acquisition and staged profile publication.
 //!
 mod acquisition;
+mod archive;
+use archive::catalog;
 mod command;
 mod facade;
 mod finalize;
+mod identify;
 mod install;
+use acquisition::lock;
+mod options;
+mod progress;
+mod request;
 mod suspended;
 mod types;
+mod updates;
+mod upgrade;
 
-pub use command::ModpackRequest;
+pub use axlauncher_domain::pack::PackLink;
+pub use catalog::CatalogPack;
+pub use catalog::PackUpdate;
 pub use facade::{ModpackClient, ModpackInspectReply, ModpackInstallReply};
+pub use progress::{ModpackGameStage, ModpackGameState, ModpackPackState, ModpackProgressEvent};
+pub use request::ModpackRequest;
+pub use types::review::{
+    PackGameChange, PackReviewGroup, PackReviewRow, PackUpgradeReview, ReviewDecision,
+};
 pub use types::{
-    ManualFilePrompt, ModpackCancellation, ModpackGameStage, ModpackGameState, ModpackInspectError,
-    ModpackInspectView, ModpackInstallError, ModpackInstallResult, ModpackInstallTerminal,
-    ModpackOptionView, ModpackPackState, ModpackProgressEvent, ModpackResume,
-    ModpackTerminalOutcome,
+    ManualFilePrompt, ModpackCancellation, ModpackInspectError, ModpackInspectView,
+    ModpackInstallError, ModpackInstallResult, ModpackInstallTerminal, ModpackOptionView,
+    ModpackResume, ModpackTerminalOutcome,
 };
 
 async fn blocking<T: Send + 'static>(

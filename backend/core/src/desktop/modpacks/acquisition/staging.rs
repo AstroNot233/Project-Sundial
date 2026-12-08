@@ -6,7 +6,7 @@ use axlauncher_state::MinecraftRoot;
 use axlauncher_state::profile::StagedProfile;
 use axlauncher_storage::{DataDir, DataPath};
 
-use crate::desktop::installation::{MinecraftPackSource, StagedMinecraftPack};
+use crate::desktop::installation::StagedMinecraftPack;
 
 pub(super) struct Staging {
     directory: PathBuf,
@@ -21,15 +21,13 @@ enum Stage {
 impl Staging {
     pub(super) fn new(
         data: &DataDir,
-        minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
+        minecraft: Option<(MinecraftRoot, String)>,
+        upgrade: bool,
     ) -> Result<Self, String> {
         let (directory, stage) = match minecraft {
-            Some((root, name, source)) => {
-                let stage = StagedMinecraftPack::new(data, &root, &name, source)?;
-                (
-                    stage.directory().to_owned(),
-                    Stage::Minecraft(Arc::new(stage)),
-                )
+            Some((root, name)) => {
+                let (stage, directory) = native_stage(data, &root, &name, upgrade)?;
+                (directory, Stage::Minecraft(Arc::new(stage)))
             }
             None => {
                 let stage = StagedProfile::new(data.path(DataPath::Profiles))
@@ -75,6 +73,23 @@ impl Staging {
             _ => Ok(()),
         }
     }
+}
+
+fn native_stage(
+    data: &DataDir,
+    root: &MinecraftRoot,
+    name: &str,
+    upgrade: bool,
+) -> Result<(StagedMinecraftPack, PathBuf), String> {
+    if !upgrade {
+        let stage = StagedMinecraftPack::new(data, root, name)?;
+        let directory = stage.directory().to_owned();
+        return Ok((stage, directory));
+    }
+    let stage = StagedMinecraftPack::for_upgrade(data, root, name)?;
+    let directory = stage.upgrade_payload();
+    std::fs::create_dir(&directory).map_err(|error| error.to_string())?;
+    Ok((stage, directory))
 }
 
 impl Drop for Staging {

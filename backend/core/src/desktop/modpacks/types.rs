@@ -7,21 +7,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::num::NonZeroU16;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::desktop::downloads::{DownloadsClosed, TaskId};
 use axlauncher_event::{EventCategory, EventPayload, EventScope, LifecyclePhase};
-use axlauncher_install::prepare::Progress as GameProgress;
 use axlauncher_modpack::{OptionId, Pack, PackSource};
 use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+pub(super) mod review;
+
 /// A selectable file in an inspected pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModpackOptionView {
-    id: String,
-    label: String,
+    pub(super) id: String,
+    pub(super) label: String,
+    pub(super) curseforge: bool,
 }
 
 impl ModpackOptionView {
@@ -32,6 +35,23 @@ impl ModpackOptionView {
     pub fn label(&self) -> &str {
         &self.label
     }
+
+    pub fn is_curseforge(&self) -> bool {
+        self.curseforge
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct LocalArchive {
+    pub(super) path: PathBuf,
+    pub(super) original: ArchiveStamp,
+    pub(super) source: PackSource,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ArchiveStamp {
+    pub(super) size: u64,
+    pub(super) modified: std::time::SystemTime,
 }
 
 /// The read-only preview of one inspected pack.
@@ -40,10 +60,11 @@ pub struct ModpackInspectView {
     pub(super) pack: Arc<Pack>,
     loader: Option<(String, String)>,
     restricted: bool,
+    pub(super) local: Option<LocalArchive>,
 }
 
 impl ModpackInspectView {
-    pub(super) fn new(pack: Pack) -> Self {
+    pub(super) fn new(pack: Pack, local: Option<LocalArchive>) -> Self {
         let loader = pack
             .game()
             .loader()
@@ -53,6 +74,7 @@ impl ModpackInspectView {
             pack: Arc::new(pack),
             loader,
             restricted,
+            local,
         }
     }
 
@@ -98,6 +120,7 @@ impl ModpackInspectView {
             .map(|file| ModpackOptionView {
                 id: file.id().key().to_owned(),
                 label: file.label().to_owned(),
+                curseforge: file.curseforge_project().is_some(),
             })
             .collect()
     }
@@ -110,22 +133,28 @@ impl ModpackInspectView {
         &self,
         selected: &BTreeSet<String>,
     ) -> Result<BTreeSet<OptionId>, ModpackInstallError> {
-        let by_key: BTreeMap<_, _> = self
-            .pack
-            .optional_files()
-            .iter()
-            .map(|file| (file.id().key(), file.id()))
-            .collect();
-        selected
-            .iter()
-            .map(|id| {
-                by_key
-                    .get(id.as_str())
-                    .map(|option| (*option).clone())
-                    .ok_or_else(|| ModpackInstallError::UnknownOption(id.clone()))
-            })
-            .collect()
+        selected_options(&self.pack, selected)
     }
+}
+
+pub(super) fn selected_options(
+    pack: &Pack,
+    selected: &BTreeSet<String>,
+) -> Result<BTreeSet<OptionId>, ModpackInstallError> {
+    let by_key: BTreeMap<_, _> = pack
+        .optional_files()
+        .iter()
+        .map(|file| (file.id().key(), file.id()))
+        .collect();
+    selected
+        .iter()
+        .map(|id| {
+            by_key
+                .get(id.as_str())
+                .map(|option| (*option).clone())
+                .ok_or_else(|| ModpackInstallError::UnknownOption(id.clone()))
+        })
+        .collect()
 }
 
 /// A file the user must provide from its official page.
@@ -150,90 +179,26 @@ impl ManualFilePrompt {
     }
 }
 
-/// The pack half of a modpack attempt's latest progress.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ModpackPackState {
-    #[default]
-    Planning,
-    Downloading {
-        processed: usize,
-        total: usize,
-        done_bytes: u64,
-        total_bytes: u64,
-    },
-    Supplying,
-    ManualFiles,
-    Copying,
-    Ready,
-    Failed,
-    Publishing,
-}
-
-/// The game half of a modpack attempt's latest progress.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ModpackGameState {
-    #[default]
-    Pending,
-    Preparing(ModpackGameStage),
-    Ready,
-    Failed,
-}
-
-/// Installer stages shown while the required game version is prepared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModpackGameStage {
-    Version,
-    Downloading { processed: usize, total: usize },
-    Loader,
-    Java,
-    RuntimeFiles { processed: usize, total: usize },
-    Processors,
-    CheckingFiles,
-    Finishing,
-}
-
-impl From<GameProgress> for ModpackGameStage {
-    fn from(progress: GameProgress) -> Self {
-        match progress {
-            GameProgress::Version => Self::Version,
-            GameProgress::Downloading { processed, total } => {
-                Self::Downloading { processed, total }
-            }
-            GameProgress::Loader => Self::Loader,
-            GameProgress::Java => Self::Java,
-            GameProgress::RuntimeFiles { processed, total } => {
-                Self::RuntimeFiles { processed, total }
-            }
-            GameProgress::Processors => Self::Processors,
-            GameProgress::CheckingFiles => Self::CheckingFiles,
-            GameProgress::Finishing => Self::Finishing,
-        }
-    }
-}
-
-/// One latest-value progress sample for an installation attempt.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ModpackProgressEvent {
-    pub pack: ModpackPackState,
-    pub game: ModpackGameState,
-}
-
-impl EventPayload for ModpackProgressEvent {
-    const CATEGORY: EventCategory = EventCategory::Instance;
-    const PHASE: LifecyclePhase = LifecyclePhase::Progress;
-    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
-}
-
 /// The committed result of one modpack attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModpackTerminalOutcome {
     Installed {
         root_data_packs: bool,
+        instance: crate::desktop::instance_model::InstanceId,
     },
     NeedsFiles {
         manual_files: usize,
         error: Option<String>,
     },
+    NeedsOptions {
+        count: usize,
+    },
+    NeedsReview,
+    Upgraded {
+        instance: crate::desktop::instance_model::InstanceId,
+        backup_cleanup_failed: bool,
+    },
+    UpgradeDrift,
     Failed {
         reason: String,
     },
@@ -256,6 +221,9 @@ impl ModpackInstallTerminal {
 pub struct ModpackInstallResult {
     pub(super) terminal: ModpackInstallTerminal,
     pub(super) manual_files: Vec<ManualFilePrompt>,
+    pub(super) options: Vec<ModpackOptionView>,
+    pub(super) preselected: BTreeSet<String>,
+    pub(super) review: Option<review::PackUpgradeReview>,
     pub(super) resume: Option<ModpackResume>,
 }
 
@@ -266,6 +234,7 @@ pub struct ModpackResume {
     pub(super) _lease: Arc<oneshot::Sender<()>>,
     pub(super) minecraft: bool,
     pub(super) task: TaskId,
+    pub(super) upgrade: bool,
 }
 
 impl ModpackResume {
@@ -276,6 +245,10 @@ impl ModpackResume {
     pub fn is_minecraft(&self) -> bool {
         self.minecraft
     }
+
+    pub fn is_upgrade(&self) -> bool {
+        self.upgrade
+    }
 }
 
 impl ModpackInstallResult {
@@ -285,6 +258,18 @@ impl ModpackInstallResult {
 
     pub fn into_resume(self) -> (Option<ModpackResume>, Vec<ManualFilePrompt>) {
         (self.resume, self.manual_files)
+    }
+
+    pub fn options(&self) -> &[ModpackOptionView] {
+        &self.options
+    }
+
+    pub fn preselected(&self) -> &BTreeSet<String> {
+        &self.preselected
+    }
+
+    pub fn review(&self) -> Option<&review::PackUpgradeReview> {
+        self.review.as_ref()
     }
 }
 
@@ -325,8 +310,10 @@ pub enum ModpackInstallError {
     UnknownOption(String),
     #[error("{0}")]
     Preparation(String),
-    #[error("This modpack attempt is no longer waiting for manual files.")]
+    #[error("This modpack attempt is no longer waiting for that action.")]
     ResumeUnavailable,
+    #[error("The instance changed during the update. Review the changes again.")]
+    UpgradeDrift,
 }
 
 /// Cancels one modpack command and identifies its progress subscription.

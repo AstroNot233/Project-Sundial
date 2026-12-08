@@ -63,7 +63,7 @@ impl ProjectKind {
         }
     }
 
-    pub(super) fn curseforge_class(self) -> u32 {
+    pub(in crate::desktop) fn curseforge_class(self) -> u32 {
         match self {
             Self::Mod => 6,
             Self::Modpack => 4471,

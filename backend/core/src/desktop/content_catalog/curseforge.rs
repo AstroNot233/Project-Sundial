@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use axlauncher_content_names::NameIndex;
+use axlauncher_spi::curseforge::FileReleaseType;
 use url::Url;
 
 use super::super::curseforge::{
@@ -10,7 +11,8 @@ use super::super::curseforge::{
 };
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectKind, ProjectSummary, Query, SearchSort, SearchTarget, VersionFile, VersionSummary,
+    ProjectKind, ProjectSummary, Query, ReleaseChannel, SearchSort, SearchTarget, VersionFile,
+    VersionSummary,
 };
 
 pub(super) async fn query(names: &NameIndex, query: Query) -> Result<Lookup, String> {
@@ -142,8 +144,16 @@ async fn versions(
         next: page
             .next_request()
             .map(|page| PageCursor::new(Cursor::CurseForge(page))),
-        items: page.into_items().into_iter().map(version_summary).collect(),
+        items: client_versions(page.into_items()),
     })
+}
+
+fn client_versions(files: Vec<File>) -> Vec<VersionSummary> {
+    files
+        .into_iter()
+        .filter(|file| file.is_server_pack != Some(true))
+        .map(version_summary)
+        .collect()
 }
 
 async fn match_files(fingerprint: u32) -> Result<Vec<VersionSummary>, CatalogError> {
@@ -242,13 +252,24 @@ fn matches_target(project: &Mod, target: &SearchTarget) -> bool {
 fn version_summary(file: File) -> VersionSummary {
     let download = VersionFile::curseforge(&file);
     let loaders = axlauncher_instance_content::targets::loader_tags(&file.game_versions);
+    let channel = match file.release_type {
+        Some(FileReleaseType::Release) => Some(ReleaseChannel::Release),
+        Some(FileReleaseType::Beta) => Some(ReleaseChannel::Beta),
+        Some(FileReleaseType::Alpha) => Some(ReleaseChannel::Alpha),
+        Some(FileReleaseType::Unknown(_)) | None => None,
+    };
     VersionSummary {
         id: file.id.to_string(),
         project_id: file.mod_id.to_string(),
         number: file.display_name,
         date: file.file_date,
+        channel,
         game_versions: file.game_versions,
         loaders,
         files: vec![download],
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/backend/core/src/desktop/content_catalog/curseforge.rs"]
+mod tests;

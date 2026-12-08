@@ -23,6 +23,35 @@ const NEW: &str = "mods/next.jar.disabled";
 const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const FINGERPRINT: u32 = 17;
 
+#[test]
+fn a_disabled_pack_owned_mod_cannot_stage_a_replacement() {
+    use axlauncher_domain::pack::{LockedFile, PackPath};
+    let fixture = Fixture::new();
+    let index = ContentIndex::new(&fixture.content.data);
+    let cache = fixture.instance.read_cache().unwrap();
+    let lock = PackLock {
+        files: std::collections::BTreeMap::from([(
+            PackPath::parse("mods/example.jar").unwrap(),
+            LockedFile {
+                sha1: "b".repeat(40),
+                size: 3,
+                origin: None,
+                option: None,
+                preserved: false,
+            },
+        )]),
+    };
+    let select = || ContentSelection {
+        relative_path: OLD.into(),
+        sha1: Some(SHA1.parse().unwrap()),
+    };
+    assert!(matches!(
+        Installed::from_cache(index.session().as_ref(), &cache, select(), Some(&lock)),
+        Err(SwitchOutcome::PackOwned)
+    ));
+    assert!(Installed::from_cache(index.session().as_ref(), &cache, select(), None).is_ok());
+}
+
 struct Fixture {
     _root: tempfile::TempDir,
     _lifecycle: DesktopLifecycle,
@@ -82,6 +111,7 @@ impl Fixture {
                 relative_path: OLD.into(),
                 sha1: Some(sha1),
             },
+            None,
         )
         .unwrap_or_else(|outcome| panic!("{outcome:?}"));
         Self {

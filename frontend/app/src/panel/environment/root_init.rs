@@ -10,7 +10,7 @@ use axlauncher_scheduler::FrontendScheduler;
 use axlauncher_ui::{Entity, InputState};
 
 use crate::Loaded;
-use crate::modpacks::ModpackImport;
+use crate::modpacks::attempts::ModpackAttempts;
 
 use super::super::accounts::AccountsPanel;
 #[cfg(feature = "dev-tools")]
@@ -32,7 +32,7 @@ pub(in crate::panel) struct RootInit {
     pub(in crate::panel) profile_creation: Entity<ProfileCreation>,
     pub(in crate::panel) theme: ThemeChoice,
     pub(in crate::panel) game_language: GameLanguageField,
-    pub(in crate::panel) modpack: Entity<ModpackImport>,
+    pub(in crate::panel) modpack_attempts: Entity<ModpackAttempts>,
     pub(in crate::panel) download_sources: DownloadSources,
     pub(in crate::panel) accounts: Entity<AccountsPanel>,
     pub(in crate::panel) java: Entity<JavaPanel>,

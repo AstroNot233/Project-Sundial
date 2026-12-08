@@ -30,6 +30,15 @@ pub enum Provider {
     CurseForge,
 }
 
+impl From<axlauncher_domain::content::Platform> for Provider {
+    fn from(platform: axlauncher_domain::content::Platform) -> Self {
+        match platform {
+            axlauncher_domain::content::Platform::Modrinth => Self::Modrinth,
+            axlauncher_domain::content::Platform::CurseForge => Self::CurseForge,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum Query {
     Search {
@@ -208,6 +217,7 @@ pub struct Page<T> {
 }
 
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct ProjectSummary {
     pub id: String,
     pub slug: Option<String>,
@@ -245,12 +255,22 @@ pub enum DescriptionFormat {
     Html,
 }
 
+/// The channel published by a catalog for a version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseChannel {
+    Release,
+    Beta,
+    Alpha,
+}
+
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct VersionSummary {
     pub id: String,
     pub project_id: String,
     pub number: String,
     pub date: Option<String>,
+    pub channel: Option<ReleaseChannel>,
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub files: Vec<VersionFile>,
@@ -275,7 +295,7 @@ pub(super) fn read_lookup(
     .map_err(|error| error.to_string())?
 }
 
-async fn read_provider(
+pub(super) async fn read_provider(
     paths: Option<&DataRoot>,
     provider: Provider,
     query: Query,

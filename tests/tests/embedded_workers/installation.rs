@@ -191,7 +191,7 @@ fn finish_staged(fixture: &Fixture, downloads: Downloads) {
             .is_empty()
     );
     fs::write(stage.directory().join("pack-file"), b"pack files finished").unwrap();
-    let published = stage.publish_installed(profile, &resolved).unwrap();
+    let published = stage.publish_installed(profile, &resolved, None).unwrap();
     assert!(published.join("pack-file").is_file());
     assert_eq!(
         fs::read(data.game().version_path(MINECRAFT, VersionPath::ClientJar)).unwrap(),

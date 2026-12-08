@@ -4,15 +4,16 @@
 use std::{path::Path, rc::Rc};
 
 use axlauncher_core::desktop::content::{
-    ContentEntry, ContentState, Platform, ProjectRef, ResourceKind, UpdateState,
+    ContentEntry, ContentState, PackOwnership, Platform, ProjectRef, ResourceKind, UpdateState,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    Anchor, AnyElement, App, Button, ButtonVariants, CheckboxState, Disableable, Div, ElementId,
-    IconName, InteractiveElement, IntoElement, ListColumn, ListRowKind, ObjectFit, QuietMenuItem,
-    QuietSwitch, SharedString, Sizable, Window, div, h_flex, img, list_action_spacer, list_actions,
-    list_art, list_badge, list_cell, list_icon_button, list_meta, list_primary, list_row,
-    list_title, list_update_icon, list_version, quiet_dropdown, quiet_row_checkbox, quiet_tooltip,
+    Anchor, AnyElement, App, Button, ButtonVariants, CheckboxState, DesignIcon, Disableable, Div,
+    ElementId, IconName, InteractiveElement, IntoElement, ListColumn, ListRowKind, ObjectFit,
+    QuietMenuItem, QuietSwitch, SharedString, Sizable, Window, div, h_flex, img,
+    list_action_spacer, list_actions, list_art, list_badge, list_cell, list_icon_button, list_meta,
+    list_primary, list_row, list_slot_icon, list_title, list_update_icon, list_version,
+    quiet_dropdown, quiet_row_checkbox, quiet_tooltip,
 };
 
 use super::super::selection::Selection;
@@ -147,7 +148,8 @@ fn primary(entry: &ContentEntry, action: &Rc<RowHandler>, cx: &App) -> Div {
         .child(title)
         .when(!entry.enabled, |title| {
             title.child(list_badge(tr(cx, "content-index.disabled-badge"), cx))
-        });
+        })
+        .children(pack_badge(entry.pack, cx));
     let kind = kind_label(entry.kind(), cx);
     list_primary(KIND, title).child(
         h_flex()
@@ -160,6 +162,15 @@ fn primary(entry: &ContentEntry, action: &Rc<RowHandler>, cx: &App) -> Div {
             )
             .child(list_meta(None, subtitle(entry, cx), cx)),
     )
+}
+
+fn pack_badge(ownership: PackOwnership, cx: &App) -> Option<Div> {
+    let key = match ownership {
+        PackOwnership::User => return None,
+        PackOwnership::Pack => "content-index.pack-badge",
+        PackOwnership::Modified => "content-index.pack-modified-badge",
+    };
+    Some(list_badge(tr(cx, key), cx))
 }
 
 fn subtitle(entry: &ContentEntry, cx: &App) -> String {
@@ -213,6 +224,7 @@ fn actions(
         })
     });
     let update = match update {
+        _ if entry.is_pack_locked() => lock_indicator(&entry.relative_path, cx).into_any_element(),
         Some(label) => update_indicator(&entry.relative_path, label, cx).into_any_element(),
         None => list_action_spacer().into_any_element(),
     };
@@ -220,6 +232,17 @@ fn actions(
         .child(update)
         .children(switch)
         .child(row_menu(entry, busy, action.clone(), cx))
+}
+
+fn lock_indicator(path: &str, cx: &App) -> impl IntoElement + use<> {
+    let tip: SharedString = tr(cx, "content-index.pack-locked").into();
+    let id = format!("content-locked:{path}");
+    div()
+        .id(ElementId::Name(id.clone().into()))
+        .debug_selector(move || id)
+        .flex_shrink_0()
+        .child(list_slot_icon(DesignIcon::Lock, cx))
+        .tooltip(move |window, cx| quiet_tooltip(tip.clone(), window, cx))
 }
 
 fn update_indicator(path: &str, label: String, cx: &App) -> impl IntoElement + use<> {
@@ -240,7 +263,7 @@ pub(super) fn row_menu(
     let path = entry.relative_path.clone();
     let is_mod = entry.kind() == ResourceKind::Mod;
     let enabled = !entry.enabled;
-    let versions = entry.catalog_details().project.is_some() && !busy;
+    let versions = entry.catalog_details().project.is_some() && !busy && !entry.is_pack_locked();
     let trigger = list_icon_button(
         ElementId::Name(format!("content-actions:{path}").into()),
         KIND,

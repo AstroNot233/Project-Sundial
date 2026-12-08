@@ -49,6 +49,17 @@ pub fn hash_file(path: &Path, canceled: impl Fn() -> bool) -> Result<HashedFile,
     })
 }
 
+/// Hashes an archive entry without extracting it to disk.
+pub fn hash_reader(
+    input: &mut dyn Read,
+    canceled: impl Fn() -> bool,
+) -> Result<(String, u64), HashError> {
+    let mut buffer = vec![0; CHUNK_SIZE];
+    let mut digest = FileDigest::default();
+    let size = stream(input, &mut buffer, &canceled, |chunk| digest.update(chunk))?;
+    Ok((digest.finish().sha1, size))
+}
+
 /// CurseForge's fingerprint, with a length pass only when needed.
 pub fn fingerprint_file(
     path: &Path,
@@ -137,7 +148,7 @@ fn stable_read<T>(
 }
 
 fn stream(
-    file: &mut File,
+    file: &mut dyn Read,
     buffer: &mut [u8],
     canceled: &impl Fn() -> bool,
     mut consume: impl FnMut(&[u8]),

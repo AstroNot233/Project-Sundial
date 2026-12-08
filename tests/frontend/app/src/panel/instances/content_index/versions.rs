@@ -30,7 +30,7 @@ fn late_version_pages_cannot_replace_the_current_results() {
     let (_, dialog) = app.update(|cx| {
         kit::init(cx);
         kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Versions::new(source, choose, false, true, window, cx))
+            cx.new(|cx| Versions::new(source, choose, true, window, cx))
         })
         .unwrap()
     });

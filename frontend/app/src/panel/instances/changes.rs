@@ -137,6 +137,7 @@ impl RootView {
             }
             _ if let Some(discovery) = discovery => {
                 self.project_root_commit(&root, commit, selection, select_created, discovery);
+                self.sync_modpack_context(cx);
                 self.refresh_java_after_folder_change(&root, commit.change(), cx);
                 self.defer_content_index(cx);
             }

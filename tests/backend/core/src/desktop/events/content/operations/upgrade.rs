@@ -142,7 +142,7 @@ fn selections(
                 relative_path: path.clone(),
                 sha1: Some(sha1.clone()),
             };
-            let installed = Installed::from_cache(Ok(&session), &cache, selection)
+            let installed = Installed::from_cache(Ok(&session), &cache, selection, None)
                 .unwrap_or_else(|outcome| panic!("{outcome:?}"));
             SelectedItem {
                 path,

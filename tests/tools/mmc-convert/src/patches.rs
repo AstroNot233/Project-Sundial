@@ -159,7 +159,9 @@ fn publish(staging: StagedProfile, version: &Version) -> (PathBuf, PathBuf) {
         "Converted",
         Some(Game::new("1.20.1").with_isolated_runtime()),
     );
-    let directory = staging.publish_installed(profile, &version.id).unwrap();
+    let directory = staging
+        .publish_installed(profile, &version.id, None)
+        .unwrap();
     let game = GameDir::new(
         ManagedFile::InstanceRuntime.path(&directory),
         GameLayout::Axolotl,

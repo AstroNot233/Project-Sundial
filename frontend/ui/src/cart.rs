@@ -19,12 +19,13 @@ const SECTION_TOP: crate::Pixels = px(16.);
 const SECTION_INSET: crate::Pixels = px(16.);
 const SECTION_BOTTOM: crate::Pixels = px(14.);
 const SECTION_GAP: crate::Pixels = px(12.);
-const SELECTOR_HEIGHT: crate::Pixels = px(60.);
-const SELECTOR_RADIUS: crate::Pixels = px(12.);
-const SELECTOR_INSET: crate::Pixels = px(10.);
+pub(super) const SELECTOR_HEIGHT: crate::Pixels = px(60.);
+pub(super) const SELECTOR_RADIUS: crate::Pixels = px(12.);
+pub(super) const SELECTOR_INSET: crate::Pixels = px(10.);
 const SELECTOR_ART: crate::Pixels = px(40.);
 const HEADER_HEIGHT: crate::Pixels = px(44.);
 const ROW_HEIGHT: crate::Pixels = px(52.);
+const PROGRESS_ROW_HEIGHT: crate::Pixels = px(64.);
 const ROW_START: crate::Pixels = px(16.);
 const ROW_END: crate::Pixels = px(14.);
 const ROW_GAP: crate::Pixels = px(10.);
@@ -32,8 +33,8 @@ const ROW_ART: crate::Pixels = px(32.);
 const ROW_ART_RADIUS: crate::Pixels = px(8.);
 const ROW_NAME_TEXT: crate::Pixels = px(13.);
 const ROW_NAME_LINE: crate::Pixels = px(18.);
-const ROW_VERSION_TEXT: crate::Pixels = px(11.);
-const ROW_VERSION_LINE: crate::Pixels = px(14.);
+pub(super) const ROW_VERSION_TEXT: crate::Pixels = px(11.);
+pub(super) const ROW_VERSION_LINE: crate::Pixels = px(14.);
 const REMOVE_SIZE: crate::Pixels = px(24.);
 const REMOVE_RADIUS: crate::Pixels = px(7.);
 const REMOVE_ICON: crate::Pixels = px(14.);
@@ -118,6 +119,30 @@ pub fn cart_instance_selector(
 ) -> Button {
     let colors = Palette::current(cx).colors();
     let tone = rgb(colors.icon_button_foreground);
+    crate::secondary_button(id, false, cx)
+        .w_full()
+        .h(SELECTOR_HEIGHT)
+        .rounded(SELECTOR_RADIUS)
+        .ps(SELECTOR_INSET, cx)
+        .pe(SELECTOR_INSET, cx)
+        .child(selector_body(
+            art,
+            name,
+            meta,
+            Icon::new(IconName::ChevronDown)
+                .size(tokens::SEGMENT_ICON_SIZE)
+                .text_color(tone),
+            cx,
+        ))
+}
+
+pub(super) fn selector_body(
+    art: impl crate::IntoElement,
+    name: impl Into<SharedString>,
+    meta: impl crate::IntoElement,
+    trailing: impl crate::IntoElement,
+    cx: &App,
+) -> Div {
     let well = crate::list_art(crate::ListRowKind::Content, cx)
         .size(SELECTOR_ART)
         .child(art);
@@ -133,24 +158,12 @@ pub fn cart_instance_selector(
                 .child(name.into()),
         )
         .child(meta);
-    crate::secondary_button(id, false, cx)
+    h_flex()
         .w_full()
-        .h(SELECTOR_HEIGHT)
-        .rounded(SELECTOR_RADIUS)
-        .ps(SELECTOR_INSET, cx)
-        .pe(SELECTOR_INSET, cx)
-        .child(
-            h_flex()
-                .w_full()
-                .gap(ROW_GAP)
-                .child(well)
-                .child(text)
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(tokens::SEGMENT_ICON_SIZE)
-                        .text_color(tone),
-                ),
-        )
+        .gap(ROW_GAP)
+        .child(well)
+        .child(text)
+        .child(trailing)
 }
 
 /// Builds the list area under the top section.
@@ -243,6 +256,13 @@ pub fn cart_row(id: impl Into<ElementId>, index: usize, cx: &App) -> Stateful<Di
         .pr(ROW_END)
         .gap(ROW_GAP)
         .bg(rgb(fill))
+}
+
+/// Fits a progress bar and its status beneath the row name.
+pub fn cart_progress_row(id: impl Into<ElementId>, index: usize, cx: &App) -> Stateful<Div> {
+    cart_row(id, index, cx)
+        .h(PROGRESS_ROW_HEIGHT)
+        .items_center()
 }
 
 /// Builds the 32px art well of a list row.

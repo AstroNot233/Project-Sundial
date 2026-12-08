@@ -2,6 +2,66 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use futures::executor::block_on;
+use std::sync::Arc;
+
+#[test]
+fn unlinking_a_native_pack_allows_shared_isolation_without_touching_content() {
+    use crate::desktop::instance_model::{InstanceRoot, discover_root};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(temp.path().join("launcher")).unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let (root, game) = register_minecraft(&data, temp.path(), &lifecycle);
+    write_version(&game, "Pack", r#"{"id":"Pack"}"#);
+    let directory = game.versions().join("Pack");
+    let settings = axlauncher_storage::ManagedFile::MinecraftInstanceSettings.path(&directory);
+    let lock = axlauncher_storage::ManagedFile::MinecraftPackLock.path(&directory);
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(&settings, r#"{"schema_version":1,"pack":{"project":"modrinth:pack","version":"modrinth:version","version_label":"1","file_name":"pack.mrpack","archive_sha1":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","options":[]}}"#).unwrap();
+    std::fs::write(&lock, r#"{"files":{}}"#).unwrap();
+    let content = directory.join("options.txt");
+    std::fs::write(&content, b"keep").unwrap();
+    let registered = InstanceRoot::Minecraft(root);
+    let entry = discover_root(&data, &registered).instances.remove(0);
+    let target = Arc::new(InstanceTarget::from_instance(&entry, &data).unwrap());
+    let events = lifecycle.events();
+    let (sender, updates) = mpsc::channel();
+    let _observation = events
+        .register(
+            registered.scope(&data.clone().into(), &events),
+            Registration::post_hook(
+                CallbackOptions::new("minecraft-unlink-test", 0, DEADLINE),
+                Commits(sender),
+            ),
+        )
+        .unwrap();
+    assert!(matches!(
+        block_on(submit_isolation(
+            target.clone(),
+            data.clone().into(),
+            events.clone(),
+            false
+        )),
+        Err(crate::desktop::instances::InstanceCommandError::Linked)
+    ));
+    block_on(submit_unlink_pack(
+        target.clone(),
+        data.clone().into(),
+        events.clone(),
+    ))
+    .unwrap();
+    let (_, commit) = updates.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(commit.change(), InstanceChange::PackUnlinked);
+    assert!(
+        discover_root(&data, &registered).instances[0]
+            .pack_link()
+            .is_none()
+    );
+    assert!(!lock.exists());
+    assert_eq!(std::fs::read(content).unwrap(), b"keep");
+    block_on(submit_isolation(target, data.into(), events, false)).unwrap();
+}
 
 #[test]
 fn minecraft_rename_observes_the_destination_key_and_moves_the_java_choice() {

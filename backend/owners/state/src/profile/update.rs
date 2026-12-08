@@ -26,6 +26,7 @@ pub enum ProfileUpdateError {
     ChangedProfile(PathBuf),
     ChangedField(PathBuf),
     Cancelled,
+    PackLockCleanup { path: PathBuf, source: io::Error },
 }
 
 impl fmt::Display for ProfileUpdateError {
@@ -58,6 +59,11 @@ impl fmt::Display for ProfileUpdateError {
                 )
             }
             Self::Cancelled => write!(formatter, "The settings edit was cancelled."),
+            Self::PackLockCleanup { path, source } => write!(
+                formatter,
+                "The modpack was unlinked, but {} could not be removed: {source}",
+                path.display()
+            ),
         }
     }
 }
@@ -67,6 +73,7 @@ impl std::error::Error for ProfileUpdateError {
         match self {
             Self::Read(error) => Some(error),
             Self::Write(error) => Some(error),
+            Self::PackLockCleanup { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -84,12 +91,12 @@ pub fn set_memory_if_current(
         directory,
         expected_id,
         begin_commit,
-        None,
+        EditFinalization::None,
         |profile, document| {
             if profile.memory != expected {
                 return Err(ProfileUpdateError::ChangedField(directory.to_owned()));
             }
-            edit_memory(directory, profile, document, memory)
+            profile.edit_memory(directory, document, memory)
         },
     )
 }
@@ -147,64 +154,72 @@ fn rename_profile(
         directory,
         expected_id,
         begin_commit,
-        destination,
-        |profile, document| edit_name(directory, profile, document, expected, name),
+        destination.map_or(EditFinalization::None, EditFinalization::MoveTo),
+        |profile, document| profile.edit_name(directory, document, expected, name),
     )
 }
 
-fn edit_name(
-    directory: &Path,
-    profile: &mut Profile,
-    document: &mut Value,
-    expected: &str,
-    name: &str,
-) -> Result<(), ProfileUpdateError> {
-    if profile.instance.name != expected {
-        return Err(ProfileUpdateError::ChangedField(directory.to_owned()));
+impl Profile {
+    fn edit_name(
+        &mut self,
+        directory: &Path,
+        document: &mut Value,
+        expected: &str,
+        name: &str,
+    ) -> Result<(), ProfileUpdateError> {
+        if self.instance.name != expected {
+            return Err(ProfileUpdateError::ChangedField(directory.to_owned()));
+        }
+        let Some(info) = document.get_mut("instance").and_then(Value::as_object_mut) else {
+            return Err(ProfileUpdateError::Read(invalid(
+                &DirectoryDocument::Profile.path(directory),
+                "instance details must be an object",
+            )));
+        };
+        self.instance.name = name.to_owned();
+        info.insert("name".into(), name.into());
+        Ok(())
     }
-    let Some(info) = document.get_mut("instance").and_then(Value::as_object_mut) else {
-        return Err(ProfileUpdateError::Read(invalid(
-            &DirectoryDocument::Profile.path(directory),
-            "instance details must be an object",
-        )));
-    };
-    profile.instance.name = name.to_owned();
-    info.insert("name".into(), name.into());
-    Ok(())
+
+    fn edit_memory(
+        &mut self,
+        directory: &Path,
+        document: &mut Value,
+        memory: Option<MaximumHeap>,
+    ) -> Result<(), ProfileUpdateError> {
+        if self.game.is_none() {
+            return Err(ProfileUpdateError::MissingGame(directory.to_owned()));
+        }
+        self.memory = memory;
+        let Some(fields) = document.as_object_mut() else {
+            return Err(ProfileUpdateError::Read(invalid(
+                &DirectoryDocument::Profile.path(directory),
+                "the profile must be an object",
+            )));
+        };
+        if let Some(heap) = memory {
+            fields.insert(
+                "memory".into(),
+                serde_json::to_value(heap).expect("heap serializes"),
+            );
+        } else {
+            fields.remove("memory");
+        }
+        Ok(())
+    }
 }
 
-fn edit_memory(
-    directory: &Path,
-    profile: &mut Profile,
-    document: &mut Value,
-    memory: Option<MaximumHeap>,
-) -> Result<(), ProfileUpdateError> {
-    if profile.game().is_none() {
-        return Err(ProfileUpdateError::MissingGame(directory.to_owned()));
-    }
-    profile.memory = memory;
-    let Some(fields) = document.as_object_mut() else {
-        return Err(ProfileUpdateError::Read(invalid(
-            &DirectoryDocument::Profile.path(directory),
-            "the profile must be an object",
-        )));
-    };
-    if let Some(heap) = memory {
-        fields.insert(
-            "memory".into(),
-            serde_json::to_value(heap).expect("heap serializes"),
-        );
-    } else {
-        fields.remove("memory");
-    }
-    Ok(())
+pub(super) enum EditFinalization<'a> {
+    None,
+    MoveTo(&'a Path),
+    AfterCommit(Box<dyn FnOnce() -> Result<(), ProfileUpdateError> + 'a>),
 }
 
-fn edit_field(
+pub(super) fn edit_field(
     directory: &Path,
     expected_id: &str,
     begin_commit: impl FnOnce() -> bool,
-    destination: Option<&Path>,
+    finalize: EditFinalization<'_>,
     edit: impl FnOnce(&mut Profile, &mut Value) -> Result<(), ProfileUpdateError>,
 ) -> Result<Profile, ProfileUpdateError> {
     check_directory(directory)?;
@@ -236,8 +251,12 @@ fn edit_field(
         return Err(ProfileUpdateError::ChangedProfile(directory.to_owned()));
     }
     write_marker(path.clone(), document).map_err(ProfileUpdateError::Write)?;
-    if let Some(destination) = destination {
-        move_folder(directory, destination, &path, &bytes, expected_id)?;
+    match finalize {
+        EditFinalization::None => (),
+        EditFinalization::MoveTo(destination) => {
+            move_folder(directory, destination, &path, &bytes, expected_id)?;
+        }
+        EditFinalization::AfterCommit(finalize) => finalize()?,
     }
     Ok(profile)
 }

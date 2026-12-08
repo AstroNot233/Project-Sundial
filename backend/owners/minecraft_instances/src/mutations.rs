@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::version_directory;
 use std::time::Duration;
 use std::{fs, io, path::PathBuf};
 
@@ -11,9 +12,9 @@ use axlauncher_storage::{
 use same_file::is_same_file;
 use serde::Deserialize;
 
-use crate::{SettingChange, check_writable_tree, sidecar};
+use crate::{SettingChange, SidecarError, check_writable_tree, sidecar};
 
-mod rename;
+pub(super) mod rename;
 
 /// A registered version reserved against installation, launch and conflicting writes.
 pub struct FolderEdits<'a> {
@@ -70,8 +71,12 @@ impl<'a> FolderEdits<'a> {
         remove_folder(&self.directory)
     }
 
-    pub fn configure(&self, change: SettingChange) -> io::Result<()> {
-        sidecar::change(&self.directory, change)
+    pub fn configure(&self, change: SettingChange) -> Result<(), SidecarError> {
+        sidecar::change(self.game, &self.directory, change)
+    }
+
+    pub fn unlink_pack(&self) -> Result<bool, SidecarError> {
+        sidecar::unlink_pack(self.game, &self.directory)
     }
 }
 
@@ -81,16 +86,7 @@ pub fn record_playtime(game: &GameDir, folder: &str, duration: Duration) -> io::
     let directory = version_directory(game, folder)?;
     let _writer =
         ContentWriterLock::for_minecraft(game.root(), &directory).map_err(io::Error::other)?;
-    sidecar::record_playtime(&directory, duration)
-}
-
-fn version_directory(game: &GameDir, folder: &str) -> io::Result<PathBuf> {
-    check_folder(folder)?;
-    let directory = game.versions().join(folder);
-    if !is_real_directory(&directory.symlink_metadata()?) {
-        return Err(io::ErrorKind::NotADirectory.into());
-    }
-    Ok(directory)
+    sidecar::record_playtime(game, &directory, duration).map_err(io::Error::from)
 }
 
 fn check_folder(folder: &str) -> io::Result<()> {
@@ -103,7 +99,7 @@ fn check_folder(folder: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn reject_dependents(game: &GameDir, folder: &str) -> io::Result<()> {
+pub(super) fn reject_dependents(game: &GameDir, folder: &str) -> io::Result<()> {
     for entry in fs::read_dir(game.versions())? {
         let entry = entry?;
         let name = entry.file_name();

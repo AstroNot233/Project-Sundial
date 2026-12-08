@@ -4,12 +4,12 @@
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, AnyElement, App, Button, ButtonVariants, Context, Disableable, Div, Input,
-    IntoElement, Label, Render, Select, SharedString, Window, h_flex, rems, v_flex,
+    IntoElement, Label, Render, Select, SharedString, Sizable, Window, h_flex, rems, v_flex,
 };
 
 use crate::i18n::tr;
 
-use super::{CatalogStatus, LoaderCatalog, ProfileCreation};
+use super::{BrowseCreationDirectory, CatalogStatus, LoaderCatalog, ProfileCreation};
 
 enum LoaderNotice<'a> {
     Empty,
@@ -91,15 +91,8 @@ impl ProfileCreation {
             .items_end()
             .flex_wrap()
             .child(field("profile-name-label", name_label, name).w_40())
-            .when(!self.upgrading && self.destination.has_minecraft(), |row| {
-                row.child(
-                    field(
-                        "profile-destination-label",
-                        tr(cx, "instances.create.destination"),
-                        self.destination.render(disabled, cx),
-                    )
-                    .w_48(),
-                )
+            .when(!self.upgrading, |row| {
+                row.child(self.destination_field(disabled, cx))
             })
             .child(
                 field(
@@ -130,6 +123,27 @@ impl ProfileCreation {
             .child(self.submit_button(disabled, cx))
     }
 
+    fn destination_field(&self, disabled: bool, cx: &Context<'_, Self>) -> Div {
+        let picking = self.directory_editing;
+        let browse = Button::new("new-profile-browse-directory")
+            .small()
+            .label(tr(cx, "settings.minecraft-roots.add"))
+            .disabled(disabled || picking)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(BrowseCreationDirectory)));
+        field(
+            "profile-destination-label",
+            tr(cx, "instances.create.destination"),
+            h_flex()
+                .gap_2()
+                .child(v_flex().w_48().child(self.destination.render(
+                    "new-profile-destination",
+                    disabled || picking,
+                    cx,
+                )))
+                .child(browse),
+        )
+    }
+
     fn submit_button(&self, disabled: bool, cx: &mut Context<'_, Self>) -> Button {
         let label = if self.upgrading {
             "instances.upgrade.preview"
@@ -139,7 +153,7 @@ impl ProfileCreation {
         Button::new("new-profile-create")
             .label(tr(cx, label))
             .primary()
-            .disabled(disabled || self.profile(cx).is_none())
+            .disabled(disabled || self.directory_editing || self.profile(cx).is_none())
             .on_click(cx.listener(|form, _, _, cx| form.submit(cx)))
     }
 

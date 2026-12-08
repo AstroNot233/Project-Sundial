@@ -44,6 +44,8 @@ use panel::RootView;
 // Cargo Shear scans imports inside the crate but misses the mirrored tests.
 #[cfg(test)]
 use tempfile as test_tempfile;
+#[cfg(test)]
+use zip as test_zip;
 
 const WINDOW_WIDTH: f32 = 1080.;
 const WINDOW_HEIGHT: f32 = 820.;

@@ -102,17 +102,25 @@ pub(super) fn current_directory(
     directory: &Path,
     id: &str,
 ) -> io::Result<PathBuf> {
-    let profiles = paths.path(DataPath::Profiles);
-    let Some(name) = directory
-        .file_name()
-        .filter(|_| directory.parent() == Some(profiles))
-    else {
-        return Err(io::Error::new(
+    let outside = || {
+        io::Error::new(
             io::ErrorKind::InvalidInput,
             "The folder is outside the instance directory.",
-        ));
+        )
     };
-    let directory = dunce::canonicalize(profiles)?.join(name);
+    let profiles = paths.path(DataPath::Profiles);
+    let parent = directory.parent().ok_or_else(outside)?;
+    let name = directory.file_name().ok_or_else(outside)?;
+    let same_root = parent == profiles
+        || dunce::canonicalize(parent)
+            .ok()
+            .zip(dunce::canonicalize(profiles).ok())
+            .is_some_and(|(parent, root)| parent == root);
+    if !same_root {
+        return Err(outside());
+    }
+    let profiles = dunce::canonicalize(profiles)?;
+    let directory = profiles.join(name);
     check_identity(&directory, id)?;
     Ok(directory)
 }

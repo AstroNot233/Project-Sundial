@@ -167,7 +167,7 @@ impl Discover {
     }
 }
 
-fn provider_label(provider: Provider) -> &'static str {
+pub(crate) fn provider_label(provider: Provider) -> &'static str {
     match provider {
         Provider::Modrinth => "Modrinth",
         Provider::CurseForge => "CurseForge",

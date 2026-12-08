@@ -84,13 +84,6 @@ impl ContentIndexDebug {
         if let Some(warning) = warning {
             let _ = write!(description, "\n\n{warning}");
         }
-        if self.modpack {
-            let _ = write!(
-                description,
-                "\n\n{}",
-                tr(cx, "content-index.modpack-warning")
-            );
-        }
         let kind = match command {
             Command::Remove(..) => ConfirmationKind::Destructive,
             Command::Upgrade(..) => ConfirmationKind::Standard,

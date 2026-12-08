@@ -15,9 +15,9 @@
 mod asset_source;
 mod card;
 mod cart;
+mod cart_form;
 mod controls;
 mod feedback;
-mod home;
 mod list;
 mod list_content;
 mod menu;
@@ -39,7 +39,11 @@ pub use card::{
 pub use cart::{
     cart_art, cart_caption, cart_header_action, cart_install_button, cart_instance_meta,
     cart_instance_selector, cart_list, cart_list_header, cart_list_title, cart_panel,
-    cart_remove_button, cart_row, cart_row_name, cart_row_text, cart_section,
+    cart_progress_row, cart_remove_button, cart_row, cart_row_name, cart_row_text, cart_section,
+};
+pub use cart_form::{
+    NoteTone, cart_field, cart_field_trigger, cart_hint, cart_note, cart_pack_summary,
+    cart_row_status,
 };
 pub use controls::{
     Button, CheckboxState, QuietSwitch, Select, SelectEvent, SelectState, active_filter_button,
@@ -48,15 +52,12 @@ pub use controls::{
     primary_button, quiet_checkbox, quiet_row_checkbox, quiet_tooltip, search_input,
     secondary_button, square_icon_button, text_input, tonal_button,
 };
-pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast};
-pub use home::{
-    home_account, home_dock, home_dock_actions, home_stat, home_stats, home_version_block,
-    home_version_loader,
-};
+pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast, quiet_toast_action};
+
 pub use list::{
     ListColumn, ListRowKind, ListSort, list_action_spacer, list_actions, list_art, list_cell,
     list_group_header, list_group_toggle, list_header, list_header_cell, list_icon_button,
-    list_primary, list_row, list_section_label, list_update_icon,
+    list_primary, list_row, list_section_label, list_slot_icon, list_update_icon,
 };
 pub use list_content::{
     list_badge, list_description, list_game_version, list_loader, list_meta, list_meta_line,
@@ -70,8 +71,10 @@ pub use overlays::{ConfirmationKind, open_quiet_confirmation, open_quiet_dialog,
 pub use palette::Palette;
 pub use shell::{
     QuietTabs, TagKind, breadcrumb, breadcrumb_item, category_chip, detail_header_surface,
-    detail_header_title, detail_toolbar_surface, edge_tabs, navigation_rail, navigation_tile,
-    shell_title_bar, shell_window_options, tag, toolbar_divider, toolbar_surface,
+    detail_header_title, detail_toolbar_surface, edge_tabs, home_account, home_dock,
+    home_dock_actions, home_stat, home_stats, home_version_block, home_version_loader,
+    navigation_rail, navigation_tile, shell_title_bar, shell_window_options, tag, toolbar_divider,
+    toolbar_surface,
 };
 
 #[cfg(feature = "test-support")]
@@ -82,7 +85,7 @@ pub use gpui_kit::component::{
     WindowExt,
     button::ButtonVariants,
     checkbox::Checkbox,
-    dialog::{DialogEntrance, DialogFooter},
+    dialog::{Dialog, DialogEntrance, DialogFooter},
     group_box::{GroupBox, GroupBoxVariants},
     h_flex,
     input::{Input, InputEvent, InputState, NumberInput, Textarea, TextareaState},

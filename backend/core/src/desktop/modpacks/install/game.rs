@@ -30,10 +30,15 @@ pub(in crate::desktop::modpacks) struct ProgressReporter {
 
 impl ProgressReporter {
     pub(super) fn new(context: CommandContext<ModpackProgressEvent>, task: TaskStages) -> Self {
+        let sample = ModpackProgressEvent {
+            task: Some(task.id()),
+            ..ModpackProgressEvent::default()
+        };
+        context.report(sample);
         Self {
             context,
             task,
-            latest: Arc::default(),
+            latest: Arc::new(Mutex::new(sample)),
         }
     }
 

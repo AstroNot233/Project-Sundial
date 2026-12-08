@@ -5,6 +5,9 @@ use super::*;
 use crate::panel::RootView;
 use axlauncher_core::desktop::content::ContentList;
 
+#[path = "content_index/terminal.rs"]
+mod terminal;
+
 #[test]
 fn project_references_open_their_provider_with_the_id() {
     let modern = discover_project(&ProjectRef::new(Platform::Modrinth, "example"));
