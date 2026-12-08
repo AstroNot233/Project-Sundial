@@ -45,13 +45,14 @@ pub use axlauncher_state::profile::ContentDestination;
 pub use instance::ContentInstance;
 pub use listing::ContentList;
 pub use observe::{
-    ContentOperationKind, ContentOperationTerminal, ContentRefreshEvent, ContentRefreshTerminal,
-    ContentStage, OperationOutcome, RefreshKind, RefreshOutcome,
+    ContentMaintenanceCompleted, ContentOperationKind, ContentOperationTerminal,
+    ContentRefreshEvent, ContentRefreshTerminal, ContentStage, OperationOutcome, RefreshKind,
+    RefreshOutcome,
 };
 pub use operations::{
     BackupOutcome, ContentClient, ContentInstallReport, ContentOperation, ContentOutput,
-    ContentPlan, ContentRemoval, PlanNote, PlanNoteKind, RemovalItem, RemovalOutcome,
-    RemovalReport, RemovedContent, Suggestion, Unresolved, UnresolvedReason,
+    ContentPlan, ContentRemoval, InstalledProjects, PlanNote, PlanNoteKind, RemovalItem,
+    RemovalOutcome, RemovalReport, RemovedContent, Suggestion, Unresolved, UnresolvedReason,
 };
 pub use selection::ContentSelection;
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};

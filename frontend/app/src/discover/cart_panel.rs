@@ -96,7 +96,7 @@ impl Discover {
                         cart_install_button(
                             "content-cart-review-pending",
                             install,
-                            selected == 0,
+                            selected == 0 || self.cart_inventory_checking(),
                             cx,
                         )
                         .on_click(

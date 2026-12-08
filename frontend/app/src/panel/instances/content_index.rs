@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content::{
-    ContentClient, ContentEntry, ContentInstance, ContentRefreshEvent, ContentRefreshTerminal,
-    DesktopContent, Platform, ProjectRef, RefreshError, RefreshMode, RefreshOutcome, RefreshTicket,
+    ContentClient, ContentEntry, ContentInstance, ContentMaintenanceCompleted, ContentRefreshEvent,
+    ContentRefreshTerminal, DesktopContent, Platform, ProjectRef, RefreshError, RefreshMode,
+    RefreshOutcome, RefreshTicket,
 };
 use axlauncher_core::desktop::content_catalog::Provider;
 use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
@@ -229,6 +230,12 @@ impl ContentIndexDebug {
                 Self::sample,
                 cx,
             );
+            self.subscriptions.subscribe_latest(
+                &self.events,
+                "content-maintenance-completed",
+                Self::maintenance_completed,
+                cx,
+            );
         }
         self.follow_running(cx);
         self.reload(0, cx);
@@ -310,6 +317,16 @@ impl ContentIndexDebug {
         self.progress = Some(sample);
         self.reload(sample.revision, cx);
         cx.notify();
+    }
+
+    fn maintenance_completed(
+        &mut self,
+        event: &EventView<ContentMaintenanceCompleted>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.scope == Some(event.scope()) {
+            self.reload(event.payload().revision(), cx);
+        }
     }
 
     fn settled(

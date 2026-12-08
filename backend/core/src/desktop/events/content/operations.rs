@@ -14,6 +14,7 @@ mod command;
 mod download_task;
 mod finalize;
 mod install;
+mod installed_projects;
 mod plan;
 mod remove;
 mod set_enabled;
@@ -25,6 +26,7 @@ pub use axlauncher_state::profile::{BackupOutcome, ContentRemoval, RemovedConten
 pub use client::ContentClient;
 pub use command::{ContentOperation, ContentOutput};
 pub use install::ContentInstallReport;
+pub use installed_projects::InstalledProjects;
 pub use plan::{ContentPlan, PlanNote, PlanNoteKind, Suggestion, Unresolved, UnresolvedReason};
 pub use remove::{RemovalItem, RemovalOutcome, RemovalReport};
 

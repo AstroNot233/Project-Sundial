@@ -150,6 +150,38 @@ pub(super) fn sync_inventory(instance: &ContentInstance) -> Result<(), ContentEr
     round.stage_cache().save(instance)
 }
 
+/// Validates only one batch from an existing inventory, without scanning the instance.
+pub(super) fn cached_hashes(
+    instance: &ContentInstance,
+    offset: usize,
+    limit: usize,
+) -> Result<(Option<Target>, Vec<LocalHash>, bool), ContentError> {
+    let target = instance.target()?;
+    let directory = instance.game_directory();
+    let cache = instance.read_cache()?;
+    let mut entries = super::listing::cached_content(&cache)
+        .filter(|(_, row, _, _)| row.sha1.is_some())
+        .skip(offset);
+    let files = entries
+        .by_ref()
+        .take(limit)
+        .filter_map(|(path, _, kind, enabled)| {
+            let file = profile::content_file_location(directory, Some(path.as_str())).ok()?;
+            let modified = file.symlink_metadata().ok()?;
+            let scan = ScanFile::new(
+                path.clone(),
+                modified.len(),
+                modified.modified().ok().and_then(unix_nanos),
+                None,
+            );
+            scan.cached_hash(&cache)?;
+            Some((scan, kind, enabled))
+        });
+    let (inventory, _) = Inventory::from_scan(&cache, files);
+    let hashes = inventory.cached_hashes(directory).collect();
+    Ok((target, hashes, entries.next().is_some()))
+}
+
 /// Reads a current, hashed inventory for a target-version preview.
 pub(super) async fn upgrade_entries(
     data: &DataDir,

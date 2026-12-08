@@ -29,7 +29,7 @@ pub fn lock_workspace(data: &DataDir, access: WorkspaceAccess) -> io::Result<Fil
         WorkspaceAccess::Shared => lock.try_lock_shared()?,
         WorkspaceAccess::Relocate => {
             lock.try_lock()?;
-            if has_running_games(data)? {
+            if has_running_games(data, true)? {
                 return Err(io::Error::new(
                     io::ErrorKind::ResourceBusy,
                     "A game is still running.",
@@ -53,9 +53,19 @@ pub fn record_workspace_game(data: &DataDir, id: u32) -> io::Result<()> {
         .sync_all()
 }
 
-fn has_running_games(data: &DataDir) -> io::Result<bool> {
+/// A read-only probe for games that can outlive the launcher that started them.
+pub fn workspace_games_running(data: &DataDir) -> io::Result<bool> {
+    has_running_games(data, false)
+}
+
+fn has_running_games(data: &DataDir, prune: bool) -> io::Result<bool> {
+    let entries = match fs::read_dir(game_records(data)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
     let mut records = Vec::new();
-    for entry in fs::read_dir(game_records(data))? {
+    for entry in entries {
         let entry = entry?;
         if let Some((pid, started)) = game_identity(&entry.file_name().to_string_lossy()) {
             records.push((entry.path(), pid, started));
@@ -73,7 +83,7 @@ fn has_running_games(data: &DataDir) -> io::Result<bool> {
             .is_some_and(|process| process.start_time() == started)
         {
             running = true;
-        } else {
+        } else if prune {
             fs::remove_file(path)?;
         }
     }

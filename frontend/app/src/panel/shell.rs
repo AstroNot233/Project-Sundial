@@ -183,6 +183,10 @@ impl RootView {
     }
 
     fn instance_window_activation(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.page == Page::Discover && window.is_window_active() {
+            self.discover
+                .update(cx, |view, cx| view.load_instance_inventory(cx));
+        }
         if self.page == Page::Instances && window.is_window_active() {
             self.check_instance_directories(cx);
         }

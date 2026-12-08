@@ -23,6 +23,7 @@ use super::{
 
 mod access;
 mod list_reads;
+mod maintenance;
 mod project_refresh;
 
 pub(in crate::desktop) use access::DirectoryHold;
@@ -47,6 +48,7 @@ struct State {
     refreshes: HashMap<PathBuf, Active>,
     projects: HashMap<PathBuf, HashMap<ProjectRef, ActiveProject>>,
     directories: HashMap<PathBuf, DirectoryAccess>,
+    maintenance: Option<CancellationToken>,
 }
 
 struct ActiveProject {
@@ -201,6 +203,7 @@ impl ContentTasks {
         let ticket = RefreshTicket {
             terminal: terminal.id(),
         };
+        state.interrupt_maintenance();
         let slot = Arc::new(Slot {
             ticket,
             stop: self.shutdown.child_token(),

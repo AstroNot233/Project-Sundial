@@ -1,20 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::BTreeSet, rc::Rc};
+use std::rc::Rc;
 
 use axlauncher_core::desktop::{
-    content::{ContentError, ContentInstance, DesktopContent, ProjectRef, ResourceKind},
+    content::{ContentError, ContentInstance, DesktopContent, InstalledProjects, ResourceKind},
     content_catalog::{ProjectKind, SearchTarget},
     instance_model::InstanceKey,
 };
 use axlauncher_scheduler::UiKey;
 use axlauncher_ui::{
-    Anchor, AnyElement, App, Context, DesignIcon, QuietMenu, QuietMenuItem, Window, filter_button,
-    quiet_dropdown,
+    Anchor, AnyElement, App, AsyncApp, Context, DesignIcon, QuietMenu, QuietMenuItem, WeakEntity,
+    Window, filter_button, quiet_dropdown,
 };
 
-use crate::{content_cart::CartKey, i18n::tr, ui_scheduler::submit_latest_window_reply};
+use crate::{
+    content_cart::{CartKey, destination},
+    i18n::tr,
+    ui_scheduler::submit_latest_window_reply,
+};
 
 use super::kind_picker::kind_label;
 use super::{Discover, Mode};
@@ -42,8 +46,14 @@ pub(crate) struct InstanceSearch {
     targets: Vec<(ResourceKind, SearchTarget)>,
     selected: usize,
     service: DesktopContent,
-    installed: BTreeSet<ProjectRef>,
+    installed: InstallationCheck,
     filter_by_instance: bool,
+}
+
+enum InstallationCheck {
+    Checking,
+    Ready(InstalledProjects),
+    Unavailable,
 }
 
 impl InstanceSearch {
@@ -60,7 +70,7 @@ impl InstanceSearch {
             targets: Vec::new(),
             selected: 0,
             service,
-            installed: BTreeSet::new(),
+            installed: InstallationCheck::Checking,
             filter_by_instance: true,
         })
     }
@@ -84,7 +94,6 @@ impl Discover {
         self.clear_results(cx);
         self.mode = Mode::Search;
         self.context = DiscoverContext::Instance(Box::new(source));
-        self.load_instance_inventory(window, cx);
         self.load_instance_targets(window, cx);
     }
 
@@ -173,6 +182,7 @@ impl Discover {
         match result {
             Ok(targets) if !targets.is_empty() => {
                 source.targets = targets;
+                self.load_instance_inventory(cx);
                 self.submit(window, cx);
             }
             Ok(_) => self.error = Some(tr(cx, "content-cart.target-unavailable").into()),
@@ -224,44 +234,101 @@ impl Discover {
         }
         source.selected = *index;
         source.filter_by_instance = true;
+        self.load_instance_inventory(cx);
         self.mode = Mode::Search;
         self.clear_results(cx);
         self.submit(window, cx);
     }
 
-    fn load_instance_inventory(&self, window: &Window, cx: &mut Context<'_, Self>) {
-        let Some(source) = self.instance_search() else {
+    pub(crate) fn load_instance_inventory(&mut self, cx: &mut Context<'_, Self>) {
+        let DiscoverContext::Instance(source) = &mut self.context else {
             return;
         };
-        let (service, instance, key) = (
-            source.service.clone(),
-            source.instance.clone(),
-            source.key.clone(),
-        );
-        submit_latest_window_reply(
-            &self.inventory_scheduler,
+        let Some(key) = source.cart_key() else {
+            return;
+        };
+        let Some(destination) = destination(key.1, None) else {
+            return;
+        };
+        source.installed = InstallationCheck::Checking;
+        let (service, instance) = (source.service.clone(), source.instance.clone());
+        let view = cx.weak_entity();
+        let mut app = cx.to_async();
+        self.inventory_scheduler.submit(
             INVENTORY,
-            async move { service.installed_projects(&instance).await },
-            move |view, result, _, _| view.apply_inventory(&key, result),
-            window,
-            cx,
+            async move { service.installed_projects(&instance, destination).await },
+            move |result| Self::receive_inventory(view, &mut app, &key, result),
         );
+        cx.notify();
     }
 
     fn apply_inventory(
         &mut self,
-        key: &InstanceKey,
-        result: Result<BTreeSet<ProjectRef>, ContentError>,
+        key: &CartKey,
+        result: Result<InstalledProjects, ContentError>,
+        cx: &mut Context<'_, Self>,
     ) {
         let DiscoverContext::Instance(source) = &mut self.context else {
             return;
         };
-        if &source.key != key {
+        if source.cart_key().as_ref() != Some(key) {
             return;
         }
-        match result {
-            Ok(installed) => source.installed = installed,
-            Err(error) => tracing::debug!(%error, "could not read installed content for Discover"),
+        let installed = match result {
+            Ok(installed) => installed,
+            Err(error) => {
+                tracing::debug!(%error, "could not read installed content for Discover");
+                source.installed = InstallationCheck::Unavailable;
+                return;
+            }
+        };
+        let satisfied: Vec<_> = self
+            .cart
+            .entries(key)
+            .filter(|(project, _)| installed.contains(project))
+            .map(|(project, _)| project.clone())
+            .collect();
+        source.installed = InstallationCheck::Ready(installed);
+        if !satisfied.is_empty() {
+            self.cart.settled(key, &satisfied);
+            self.prefetch_plan(key, cx);
+        }
+    }
+
+    pub(super) fn cart_inventory_checking(&self) -> bool {
+        let Some(source) = self.instance_search() else {
+            return false;
+        };
+        matches!(source.installed, InstallationCheck::Checking)
+            && source
+                .selected()
+                .is_some_and(|(kind, _)| *kind != ResourceKind::DataPack)
+    }
+
+    pub(super) fn is_installed_in_cart_target(
+        &self,
+        project: &axlauncher_core::desktop::content::ProjectRef,
+    ) -> bool {
+        let Some(source) = self.instance_search() else {
+            return false;
+        };
+        source
+            .selected()
+            .is_some_and(|(kind, _)| *kind != ResourceKind::DataPack)
+            && matches!(&source.installed, InstallationCheck::Ready(installed) if installed.contains(project))
+    }
+    fn receive_inventory(
+        view: WeakEntity<Self>,
+        app: &mut AsyncApp,
+        key: &CartKey,
+        result: Result<InstalledProjects, ContentError>,
+    ) {
+        let applied = view.update(app, |view, cx| {
+            view.apply_inventory(key, result, cx);
+            cx.notify();
+        });
+        if let Err(error) = applied {
+            tracing::debug!(%error, "Discover closed before the installation check completed");
         }
     }
 }

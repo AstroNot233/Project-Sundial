@@ -21,12 +21,13 @@ use super::events::DesktopEvents;
 mod events;
 #[path = "workspace_relocation/paths.rs"]
 mod paths;
+pub(super) use super::data::lock_active_workspace;
 use events::{ProgressReporter, terminal};
 pub use events::{
     WorkspaceRelocationPhase, WorkspaceRelocationProgress, WorkspaceRelocationSettled,
     WorkspaceRelocationTerminal,
 };
-pub(super) use paths::{apply_switch, lock_active_workspace};
+pub(super) use paths::apply_switch;
 use paths::{rebase_java_paths, validate_move_paths, validate_pending_destination};
 
 #[derive(Clone)]

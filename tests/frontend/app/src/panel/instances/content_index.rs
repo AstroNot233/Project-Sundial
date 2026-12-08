@@ -442,7 +442,7 @@ fn populated(
     .collect();
     view.set_inventory(Some(data.into()), choices, window, cx);
     assert!(view.scope.is_some());
-    assert_eq!(view.subscriptions.len(), 1);
+    assert_eq!(view.subscriptions.len(), 2);
     // The layout fixture owns its rows for the lifetime of the test window.
     view.list_task = None;
     view.entries = (0..49).map(fixture_row).collect::<Vec<_>>().into();

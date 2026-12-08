@@ -29,6 +29,7 @@ impl RefreshSettlement {
 pub(super) struct DirectoryAccess {
     launches: usize,
     relocations: usize,
+    inspections: usize,
     operation: Option<OperationPhase>,
 }
 
@@ -42,6 +43,7 @@ enum OperationPhase {
 enum Holder {
     Launch,
     Relocation,
+    Inspection,
     Operation,
     Write,
 }
@@ -64,13 +66,14 @@ impl DirectoryAccess {
     }
 
     fn idle(&self) -> bool {
-        self.allows_refresh() && !self.running()
+        self.allows_refresh() && !self.running() && self.inspections == 0
     }
 
     fn acquire(&mut self, holder: Holder) {
         match holder {
             Holder::Launch => self.launches += 1,
             Holder::Relocation => self.relocations += 1,
+            Holder::Inspection => self.inspections += 1,
             Holder::Operation => self.operation = Some(OperationPhase::Preparing),
             Holder::Write => self.operation = Some(OperationPhase::Writing),
         }
@@ -80,6 +83,7 @@ impl DirectoryAccess {
         match holder {
             Holder::Launch => self.launches -= 1,
             Holder::Relocation => self.relocations -= 1,
+            Holder::Inspection => self.inspections -= 1,
             Holder::Operation => self.operation = None,
             Holder::Write => self.operation = self.operation.map(|_| OperationPhase::Preparing),
         }
@@ -107,6 +111,15 @@ impl Drop for DirectoryHold {
 }
 
 impl ContentTasks {
+    pub(in crate::desktop::events::content) fn hold_inspection(
+        &self,
+        directory: &Path,
+    ) -> DirectoryHold {
+        let mut state = lock_state(&self.state);
+        state.interrupt_maintenance();
+        self.hold(&mut state, directory, Holder::Inspection)
+    }
+
     pub(in crate::desktop) fn hold_running(
         &self,
         directory: &Path,
@@ -119,6 +132,7 @@ impl ContentTasks {
         {
             return Err(ReserveError::TimedOut);
         }
+        state.interrupt_maintenance();
         Ok(self.hold(&mut state, directory, Holder::Launch))
     }
 
@@ -135,6 +149,7 @@ impl ContentTasks {
         {
             return Err(io::ErrorKind::ResourceBusy.into());
         }
+        state.interrupt_maintenance();
         let hold = self.hold(&mut state, directory, Holder::Relocation);
         self.wait_for_refreshes(state, directory, timeout)?;
         Ok(hold)
@@ -158,6 +173,7 @@ impl ContentTasks {
         if state.full() || !state.allows_refresh(directory) {
             return Err(OperationError::Busy);
         }
+        state.interrupt_maintenance();
         Ok(self.hold(&mut state, directory, Holder::Operation))
     }
 

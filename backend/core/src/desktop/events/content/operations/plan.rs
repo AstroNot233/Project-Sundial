@@ -152,6 +152,7 @@ impl DesktopContent {
         if !instance.belongs_to(&self.data) {
             return Err(ContentError::InstanceChanged);
         }
+        let _foreground = self.tasks.hold_inspection(instance.game_directory());
         let data = self.data.clone();
         let request = Review {
             instance: instance.clone(),
@@ -344,7 +345,7 @@ async fn inventory<F: Future<Output = Result<(), ContentError>>>(
     Ok((basis, InstalledSet(installed), pairs))
 }
 
-async fn scan_installed(
+pub(super) async fn scan_installed(
     instance: &ContentInstance,
     destination: &ContentDestination,
 ) -> Result<Vec<ArchivedFile>, ContentError> {
@@ -378,6 +379,6 @@ fn installed_matches(
         .map_err(plan_error)
 }
 
-fn plan_error(error: impl std::fmt::Display) -> ContentError {
+pub(super) fn plan_error(error: impl std::fmt::Display) -> ContentError {
     ContentError::Plan(error.to_string())
 }

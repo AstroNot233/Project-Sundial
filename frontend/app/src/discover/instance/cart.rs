@@ -10,7 +10,8 @@ use axlauncher_core::desktop::{
     content_catalog::{ProjectKind, ProjectSummary, Provider},
 };
 use axlauncher_ui::{
-    AnyElement, App, AsyncApp, Context, ElementId, IntoElement, WeakEntity, Window, add_button,
+    AnyElement, App, AsyncApp, Context, Disableable, ElementId, IntoElement, WeakEntity, Window,
+    add_button,
 };
 
 use crate::{
@@ -23,7 +24,7 @@ use crate::{
 };
 
 use super::super::project_labels::primary_name;
-use super::{Discover, DiscoverContext, InstanceSearch};
+use super::{Discover, InstallationCheck, InstanceSearch};
 
 impl Discover {
     /// The key of the install list the page currently adds to.
@@ -46,12 +47,10 @@ impl Discover {
         }
         let reference = self.project_reference(&project.id)?;
         let id = ElementId::Name(format!("content-cart-toggle-{}", reference.as_str()).into());
-        if key.1 != ResourceKind::DataPack && source.installed.contains(&reference) {
-            return Some(
-                add_button(id, false, true, cx)
-                    .label(tr(cx, "content-cart.satisfied-group"))
-                    .into_any_element(),
-            );
+        if key.1 != ResourceKind::DataPack
+            && let Some(status) = self.installed_action(&source.installed, &reference, &id, cx)
+        {
+            return Some(status);
         }
         let pending = self.cart.contains(&key, &reference);
         let label = if pending {
@@ -75,6 +74,40 @@ impl Discover {
         )
     }
 
+    fn installed_action(
+        &self,
+        installed: &InstallationCheck,
+        project: &ProjectRef,
+        id: &ElementId,
+        cx: &Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let button = match installed {
+            InstallationCheck::Ready(installed) if installed.contains(project) => {
+                add_button(id.clone(), false, true, cx).label(tr(cx, "content-cart.installed"))
+            }
+            InstallationCheck::Ready(installed) if installed.is_addable(project) => return None,
+            InstallationCheck::Checking => add_button(id.clone(), false, false, cx)
+                .label(tr(cx, "content-cart.checking-installed"))
+                .disabled(true),
+            InstallationCheck::Ready(_) | InstallationCheck::Unavailable => {
+                add_button(id.clone(), false, false, cx)
+                    .label(tr(cx, "content-cart.retry-installed"))
+                    .on_click(cx.listener(Self::retry_installation_check))
+            }
+        };
+        Some(button.into_any_element())
+    }
+
+    fn retry_installation_check(
+        &mut self,
+        _: &axlauncher_ui::ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        cx.stop_propagation();
+        self.load_instance_inventory(cx);
+    }
+
     fn project_reference(&self, id: &str) -> Option<ProjectRef> {
         let platform = match self.provider {
             Provider::Modrinth => Platform::Modrinth,
@@ -89,9 +122,17 @@ impl Discover {
         entry: CartEntry,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(key) = self.cart_key() else {
+        let Some(source) = self.instance_search() else {
             return;
         };
+        let Some(key) = source.cart_key() else {
+            return;
+        };
+        if key.1 != ResourceKind::DataPack
+            && !matches!(&source.installed, InstallationCheck::Ready(installed) if installed.is_addable(&project))
+        {
+            return;
+        }
         self.cart.toggle(key.clone(), project, entry);
         self.prefetch_plan(&key, cx);
         cx.notify();
@@ -111,7 +152,7 @@ impl Discover {
         cx.notify();
     }
 
-    fn prefetch_plan(&mut self, key: &CartKey, cx: &mut Context<'_, Self>) {
+    pub(super) fn prefetch_plan(&mut self, key: &CartKey, cx: &mut Context<'_, Self>) {
         let Some(source) = self.instance_search().filter(|source| source.key == key.0) else {
             return;
         };
@@ -147,11 +188,19 @@ impl Discover {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if self.cart_inventory_checking() {
+            return;
+        }
         let Some(source) = self.instance_search() else {
             return;
         };
         let Some(key) = source.cart_key() else { return };
-        let roots = self.cart.selected(&key).cloned().collect::<Vec<_>>();
+        let roots: Vec<_> = self
+            .cart
+            .selected(&key)
+            .filter(|project| !self.is_installed_in_cart_target(project))
+            .cloned()
+            .collect();
         if roots.is_empty() {
             return;
         }
@@ -181,7 +230,7 @@ impl Discover {
         cx: &mut App,
     ) {
         if let Err(error) = entity.update(cx, |view, cx| match result {
-            Ok(report) => view.settle_pending(key, projects, report, cx),
+            Ok(_) => view.settle_pending(key, projects, cx),
             Err(_) => {
                 view.cart.invalidate_analysis(key);
                 view.prefetch_plan(key, cx);
@@ -195,20 +244,12 @@ impl Discover {
         &mut self,
         key: &CartKey,
         projects: &[ProjectRef],
-        report: &ContentInstallReport,
         cx: &mut Context<'_, Self>,
     ) {
         self.cart.settled(key, projects);
         self.prefetch_plan(key, cx);
-        if let DiscoverContext::Instance(source) = &mut self.context
-            && source.key == key.0
-        {
-            let installed = projects
-                .iter()
-                .chain(&report.installed)
-                .chain(&report.enabled)
-                .chain(&report.satisfied);
-            source.installed.extend(installed.cloned());
+        if self.cart_key().as_ref() == Some(key) {
+            self.load_instance_inventory(cx);
         }
         cx.notify();
     }
