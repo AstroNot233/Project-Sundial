@@ -14,6 +14,7 @@ use crate::desktop::content::{
 };
 use crate::desktop::downloads::{StageKind, TaskStages};
 use axlauncher_content_index::{Cache, ContentIndex, IndexError, IndexSession};
+use axlauncher_domain::pack::PackLock;
 use axlauncher_download_spi::{FileDownloader, PackOrigins};
 use axlauncher_instance_content::{enabled_projects, operations::PublishedVersion};
 use axlauncher_storage::DataDir;
@@ -83,7 +84,8 @@ pub(in super::super) async fn prepare(
 ) -> Result<Vec<StagedItem>, ContentError> {
     instance.target()?;
     let cache = instance.read_cache()?;
-    let selected = select_upgrades(&data, &cache, items, &entries);
+    let pack = instance.read_pack_lock()?;
+    let selected = select_upgrades(&data, &cache, items, &entries, pack.as_ref());
     let references: Vec<_> = selected
         .iter()
         .filter_map(|item| Some(item.plan.as_ref().ok()?.1.clone()))
@@ -112,6 +114,7 @@ fn select_upgrades(
     cache: &Cache,
     items: Vec<ContentSelection>,
     entries: &[ContentEntry],
+    pack_lock: Option<&PackLock>,
 ) -> Vec<SelectedItem> {
     let index = ContentIndex::new(data);
     let session = index.session();
@@ -123,7 +126,13 @@ fn select_upgrades(
         .into_iter()
         .map(|selection| SelectedItem {
             path: selection.relative_path.clone(),
-            plan: select_upgrade(session.as_ref(), cache, &entries_by_path, selection),
+            plan: select_upgrade(
+                session.as_ref(),
+                cache,
+                &entries_by_path,
+                selection,
+                pack_lock,
+            ),
         })
         .collect()
 }
@@ -133,14 +142,23 @@ fn select_upgrade(
     cache: &Cache,
     entries: &BTreeMap<&str, &ContentEntry>,
     selection: ContentSelection,
+    pack_lock: Option<&PackLock>,
 ) -> Result<(Installed, VersionRef), SwitchOutcome> {
     let entry = entries
         .get(selection.relative_path.as_str())
         .ok_or(SwitchOutcome::Changed)?;
+    if entry.pack.is_locked()
+        || crate::desktop::events::content::listing::is_pack_owned(
+            pack_lock,
+            &selection.relative_path,
+        )
+    {
+        return Err(SwitchOutcome::PackOwned);
+    }
     let UpdateState::Available { version, .. } = entry.catalog_details().update else {
         return Err(SwitchOutcome::Changed);
     };
-    let installed = Installed::from_cache(session, cache, selection)?;
+    let installed = Installed::from_cache(session, cache, selection, pack_lock)?;
     Ok((installed, version.reference.clone()))
 }
 

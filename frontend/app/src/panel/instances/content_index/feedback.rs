@@ -36,6 +36,7 @@ pub(super) fn operation_error(error: OperationError, window: &mut Window, cx: &m
 pub(super) fn switch_error(outcome: &SwitchOutcome, cx: &App) -> String {
     let key = match outcome {
         SwitchOutcome::ManualOnly => "content-index.manual-only",
+        SwitchOutcome::PackOwned => "content-index.pack-locked",
         SwitchOutcome::Changed => "content-index.file-changed",
         SwitchOutcome::InUse => "content-index.files-busy",
         SwitchOutcome::TargetExists => "content-index.target-exists",

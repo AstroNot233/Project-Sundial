@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use axlauncher_content_index::{Cache, Target};
+use axlauncher_domain::pack::PackLock;
 use axlauncher_instance_content::targets::{self, GameTarget};
 use axlauncher_minecraft_instances::ContentLocation;
 use axlauncher_state::profile::{
@@ -94,6 +95,16 @@ impl ContentInstance {
 
     pub fn is_modpack(&self) -> bool {
         self.linked
+    }
+
+    pub(super) fn read_pack_lock(&self) -> Result<Option<PackLock>, ContentError> {
+        match &self.owner {
+            Owner::Profile(id) => {
+                self.profile(id)?;
+                Ok(profile::read_pack_lock(&self.directory)?)
+            }
+            Owner::Minecraft { content, .. } => Ok(content.read_pack_lock()?),
+        }
     }
 
     pub(super) fn game_directory(&self) -> &Path {

@@ -170,7 +170,7 @@ fn cancel_and_modes(view: &Discover) -> bool {
     view.request.is_some() && view.instance_search().is_none()
 }
 
-fn provider_label(provider: Provider) -> &'static str {
+pub(crate) fn provider_label(provider: Provider) -> &'static str {
     match provider {
         Provider::Modrinth => "Modrinth",
         Provider::CurseForge => "CurseForge",

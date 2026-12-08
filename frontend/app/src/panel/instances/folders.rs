@@ -19,6 +19,7 @@ use axlauncher_ui::{
 };
 
 use super::{InstanceOperation, RootView};
+use crate::i18n::tr;
 
 #[derive(Clone)]
 struct InstanceFolder {
@@ -98,10 +99,11 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         if let Err(error) = result {
-            window.push_notification(
-                quiet_toast(NotificationType::Error, error.to_string(), cx),
-                cx,
-            );
+            let message = match error {
+                InstanceCommandError::Linked => tr(cx, "modpack-link.isolation-linked").to_owned(),
+                error => error.to_string(),
+            };
+            window.push_notification(quiet_toast(NotificationType::Error, message, cx), cx);
         }
         cx.notify();
     }

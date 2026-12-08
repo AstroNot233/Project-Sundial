@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use axlauncher_domain::pack::PackLock;
 use axlauncher_launch::version;
 use axlauncher_storage::{ContentWriterLock, GameDir, ManagedFile, is_real_directory};
 
@@ -42,6 +43,12 @@ impl ContentLocation {
 
     pub fn staging(&self) -> PathBuf {
         ManagedFile::MinecraftContentStaging.path(&self.directory)
+    }
+
+    pub fn read_pack_lock(&self) -> io::Result<Option<PackLock>> {
+        self.validate()?;
+        let directory = self.tree.versions().join(&self.folder);
+        sidecar::read_pack_lock(&directory).map_err(io::Error::from)
     }
 
     pub fn validate(&self) -> io::Result<()> {

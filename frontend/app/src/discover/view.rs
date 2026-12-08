@@ -27,6 +27,7 @@ mod project;
 mod results;
 #[path = "view/versions.rs"]
 mod versions;
+pub(crate) use controls::provider_label;
 pub(in crate::discover) use project::primary_name;
 use project::project_heading;
 #[cfg(test)]

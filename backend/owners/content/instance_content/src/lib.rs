@@ -22,8 +22,8 @@ pub mod targets;
 use axlauncher_content_index::{ContentIndex, IndexError, IndexSession};
 
 pub use listing::{
-    CatalogDetails, ContentEntry, ContentState, ProjectSummary, UpdateState, VersionSummary,
-    enabled_projects, missing_required, required_by,
+    CatalogDetails, ContentEntry, ContentState, PackOwnership, ProjectSummary, UpdateState,
+    VersionSummary, enabled_projects, missing_required, required_by,
 };
 pub use project::{ProjectRefresh, refresh_with_ports};
 pub use resolve::{ResolveContext, ResolveProgress, resolve};

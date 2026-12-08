@@ -30,6 +30,7 @@ pub(crate) use modpack::{DiscoverEvent, LinkedPack, PackInstall};
 mod pagination;
 mod project_icon;
 mod view;
+pub(crate) use view::provider_label;
 
 const LOOKUP: UiKey = "discover.lookup";
 const SUGGESTIONS: UiKey = "discover.suggestions";

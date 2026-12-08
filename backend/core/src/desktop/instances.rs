@@ -28,6 +28,8 @@ use super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
 
 use super::instance_model::{InstanceDiscovery, InstanceId, InstanceRoot, discover_root};
 
+mod pack;
+
 /// The disposition of an instance folder after a successful removal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceRemoval {
@@ -60,6 +62,7 @@ pub enum InstanceChange {
     },
     HeapChanged(Option<MaximumHeap>),
     IsolationChanged(bool),
+    PackUnlinked,
     JavaPreferenceChanged {
         automatic: bool,
     },
@@ -414,6 +417,7 @@ const fn change_kind(change: InstanceChange) -> &'static str {
         InstanceChange::Renamed { .. } => "renamed",
         InstanceChange::HeapChanged(_) => "heap",
         InstanceChange::IsolationChanged(_) => "isolation",
+        InstanceChange::PackUnlinked => "pack-unlinked",
         InstanceChange::JavaPreferenceChanged { .. } => "java-preference",
         InstanceChange::JavaCatalogChanged => "java-catalog",
         InstanceChange::Removed(_) => "removed",

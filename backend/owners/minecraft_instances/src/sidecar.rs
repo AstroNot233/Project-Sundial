@@ -85,6 +85,7 @@ pub enum SidecarError {
     Invalid { path: PathBuf, reason: String },
     Io(io::Error),
     Linked,
+    PackLockCleanup(io::Error),
 }
 
 impl fmt::Display for SidecarError {
@@ -98,6 +99,10 @@ impl fmt::Display for SidecarError {
             }
             Self::Invalid { path, reason } => write!(formatter, "{}: {reason}", path.display()),
             Self::Io(error) => error.fmt(formatter),
+            Self::PackLockCleanup(error) => write!(
+                formatter,
+                "The modpack was unlinked, but its lock could not be removed: {error}"
+            ),
             Self::Linked => {
                 formatter.write_str("Unlink the modpack before turning off instance isolation.")
             }
@@ -108,7 +113,7 @@ impl fmt::Display for SidecarError {
 impl std::error::Error for SidecarError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(error) => Some(error),
+            Self::Io(error) | Self::PackLockCleanup(error) => Some(error),
             _ => None,
         }
     }
@@ -124,7 +129,7 @@ impl From<SidecarError> for io::Error {
     fn from(error: SidecarError) -> Self {
         match error {
             SidecarError::Io(source) => source,
-            SidecarError::Linked => Self::other(error),
+            SidecarError::Linked | SidecarError::PackLockCleanup(_) => Self::other(error),
             _ => Self::new(io::ErrorKind::InvalidData, error),
         }
     }
@@ -262,6 +267,20 @@ pub(super) fn read_pack_lock(directory: &Path) -> Result<Option<PackLock>, Sidec
     let lock: PackLock = serde_json::from_slice(&bytes).map_err(|cause| invalid(&path, cause))?;
     lock.validate().map_err(|reason| invalid(&path, reason))?;
     Ok(Some(lock))
+}
+
+pub(super) fn unlink_pack(game: &GameDir, directory: &Path) -> Result<bool, SidecarError> {
+    let _writer = lock_settings(game, directory)?;
+    let mut settings = read(directory)?;
+    if settings.pack.take().is_none() {
+        return Ok(false);
+    }
+    write(directory, &settings)?;
+    match fs::remove_file(ManagedFile::MinecraftPackLock.path(directory)) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(SidecarError::PackLockCleanup(error)),
+    }
 }
 
 fn write_document(path: &Path, document: &impl Serialize) -> Result<(), SidecarError> {

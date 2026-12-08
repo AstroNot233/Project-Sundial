@@ -3,7 +3,7 @@
 
 use std::{io, path::PathBuf};
 
-use axlauncher_minecraft_instances::{FolderEdits, SettingChange};
+use axlauncher_minecraft_instances::{FolderEdits, SettingChange, SidecarError};
 use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::{FolderRemoval, GameDir};
 
@@ -110,12 +110,33 @@ impl Target {
         let edits = self.edits()?;
         edits
             .configure(SettingChange::Isolation(isolated))
-            .map_err(|error| EditError::Native(error.into()))?;
+            .map_err(|error| match error {
+                SidecarError::Linked => EditError::Linked,
+                error => EditError::Native(error.into()),
+            })?;
         commits.publish(
             Some(self.event_id()),
             InstanceChange::IsolationChanged(isolated),
         );
         Ok(())
+    }
+
+    pub(super) fn unlink_pack(
+        &self,
+        data: &DataDir,
+        events: &DesktopEvents,
+    ) -> Result<(), EditError> {
+        let instances = self.instances(data, events);
+        let commits = instances
+            .begin_change(CommitSelection::Preserve)
+            .map_err(EditError::Admission)?;
+        let result = self.edits()?.unlink_pack();
+        if matches!(result, Ok(true) | Err(SidecarError::PackLockCleanup(_))) {
+            commits.publish(Some(self.event_id()), InstanceChange::PackUnlinked);
+        }
+        result
+            .map(drop)
+            .map_err(|error| EditError::Native(error.into()))
     }
 
     pub(super) fn rename(

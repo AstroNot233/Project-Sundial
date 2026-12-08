@@ -26,6 +26,7 @@ pub enum ProfileUpdateError {
     ChangedProfile(PathBuf),
     ChangedField(PathBuf),
     Cancelled,
+    PackLockCleanup { path: PathBuf, source: io::Error },
 }
 
 impl fmt::Display for ProfileUpdateError {
@@ -58,6 +59,11 @@ impl fmt::Display for ProfileUpdateError {
                 )
             }
             Self::Cancelled => write!(formatter, "The settings edit was cancelled."),
+            Self::PackLockCleanup { path, source } => write!(
+                formatter,
+                "The modpack was unlinked, but {} could not be removed: {source}",
+                path.display()
+            ),
         }
     }
 }
@@ -67,6 +73,7 @@ impl std::error::Error for ProfileUpdateError {
         match self {
             Self::Read(error) => Some(error),
             Self::Write(error) => Some(error),
+            Self::PackLockCleanup { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -330,7 +337,7 @@ fn same_directory(source: &Path, destination: &Path) -> bool {
     }
 }
 
-pub(super) fn edit_io(path: &Path, source: io::Error) -> ProfileUpdateError {
+fn edit_io(path: &Path, source: io::Error) -> ProfileUpdateError {
     ProfileUpdateError::Write(ProfileWriteError::Write {
         path: path.to_owned(),
         source,

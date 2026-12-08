@@ -9,6 +9,8 @@ use axlauncher_content_index::{
     Sha1, Target, VersionRecord,
 };
 use axlauncher_domain::ResourceKind;
+mod pack;
+pub use pack::PackOwnership;
 
 /// Project identity and presentation fields for instance content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +92,7 @@ pub struct ContentEntry {
     pub sha1: Option<Sha1>,
     pub state: ContentState,
     pub update: UpdateState,
+    pub pack: PackOwnership,
     pub project: Option<ProjectSummary>,
     pub version: Option<VersionSummary>,
     pub latest: Option<VersionSummary>,
@@ -153,6 +156,7 @@ impl ContentEntry {
             size_bytes,
             sha1,
             state,
+            pack: PackOwnership::User,
             update: if kind == ResourceKind::Mod {
                 update
             } else {
@@ -186,7 +190,7 @@ impl ContentEntry {
         self.project = description.project.as_ref().map(ProjectSummary::from);
         self.latest = description.latest.as_ref().map(VersionSummary::from);
         self.project_stale = description.project_stale;
-        if self.kind == ResourceKind::Mod && description.update_checked {
+        if self.kind == ResourceKind::Mod && description.update_checked && !self.pack.is_locked() {
             let stale = description.update_stale;
             self.update = match description.update {
                 Some(version) => UpdateState::Available {

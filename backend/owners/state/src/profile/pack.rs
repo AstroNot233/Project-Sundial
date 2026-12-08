@@ -6,7 +6,7 @@ use std::{fs, io, io::Write, path::Path};
 use axlauncher_domain::pack::PackLock;
 use axlauncher_storage::{AtomicFile, ManagedFile};
 
-use super::update::{EditFinalization, edit_field, edit_io};
+use super::update::{EditFinalization, edit_field};
 use super::{
     DiscoveryError, Profile, ProfileUpdateError, ProfileWriteError, invalid, is_link, read,
 };
@@ -58,7 +58,7 @@ pub fn unlink_pack(
 
 pub(super) fn remove_lock(directory: &Path) -> Result<(), ProfileUpdateError> {
     let path = ManagedFile::InstancePackLock.path(directory);
-    remove_file(&path).map_err(|source| edit_io(&path, source))
+    remove_file(&path).map_err(|source| ProfileUpdateError::PackLockCleanup { path, source })
 }
 
 pub(super) fn write_staged_lock(

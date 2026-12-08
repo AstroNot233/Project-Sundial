@@ -38,8 +38,8 @@ pub use axlauncher_instance_content::operations::{
     InstanceUpgradeModReason, VersionCandidate, VersionCursor, VersionPage, VersionQuery,
 };
 pub use axlauncher_instance_content::{
-    CatalogDetails, ContentEntry, ContentState, ProjectSummary, RemoteCoverage, UpdateState,
-    VersionSummary,
+    CatalogDetails, ContentEntry, ContentState, PackOwnership, ProjectSummary, RemoteCoverage,
+    UpdateState, VersionSummary,
 };
 pub use axlauncher_state::profile::ContentDestination;
 pub use instance::ContentInstance;
@@ -162,6 +162,7 @@ pub struct SwitchReport {
 #[derive(Debug, PartialEq, Eq)]
 pub enum SwitchOutcome {
     Replaced(BackupOutcome),
+    PackOwned,
     ManualOnly,
     Changed,
     InUse,

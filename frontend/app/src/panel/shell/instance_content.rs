@@ -18,6 +18,9 @@ use crate::{discover::InstanceSearch, i18n::tr};
 use super::super::instances::{BrowseContent, ContentIndexDebug, loader_label};
 use super::{Page, RootView};
 
+#[path = "instance_content/pack.rs"]
+mod pack;
+
 impl RootView {
     /// The Content tile opens the selected instance's content page.
     pub(super) fn content_navigation_button(&self, cx: &Context<'_, Self>) -> Button {
@@ -98,7 +101,12 @@ impl RootView {
                                 cx,
                             )),
                     )
-                    .child(self.detail_play(entry, cx)),
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(self.detail_play(entry, cx))
+                            .children(self.pack_actions(entry, cx)),
+                    ),
             )
             .child(tabs)
     }
@@ -168,7 +176,11 @@ fn detail_meta(entry: &Instance, cx: &Context<'_, RootView>) -> Vec<Div> {
     let version = game
         .base()
         .map(|version| list_meta(Some(DesignIcon::Box.into()), version.to_owned(), cx));
-    loader.into_iter().chain(version).collect()
+    loader
+        .into_iter()
+        .chain(version)
+        .chain(pack::pack_meta(entry, cx))
+        .collect()
 }
 
 /// The Content tile while no instance is selected: shown, but not reachable.

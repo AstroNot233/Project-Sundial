@@ -73,6 +73,10 @@ impl<'a> FolderEdits<'a> {
     pub fn configure(&self, change: SettingChange) -> Result<(), SidecarError> {
         sidecar::change(self.game, &self.directory, change)
     }
+
+    pub fn unlink_pack(&self) -> Result<bool, SidecarError> {
+        sidecar::unlink_pack(self.game, &self.directory)
+    }
 }
 
 /// The session total is updated without holding the whole tree's install lock.

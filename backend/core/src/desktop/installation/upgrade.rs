@@ -106,6 +106,9 @@ impl DesktopInstanceUpgrade {
         let content = &self.content;
         let _hold = content.hold_upgrade_source(&source).map_err(message)?;
         let expected = content.upgrade_source_profile(&source).map_err(message)?;
+        if expected.pack().is_some() {
+            return Err("Unlink the modpack before changing the Minecraft version.".into());
+        }
         validate_target(&expected, &target)?;
         let (mods, catalog_incomplete) = on_worker(content.plan_upgrade_mods(&source, &target))
             .map_err(message)?
