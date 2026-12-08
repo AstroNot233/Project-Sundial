@@ -25,8 +25,7 @@ mod instance;
 mod kind_picker;
 mod modpack;
 pub(crate) use instance::{InstanceChoice, InstanceSearch};
-use modpack::ModpackForm;
-pub(crate) use modpack::{DiscoverEvent, LinkedPack, PackInstall, suggest_folder};
+pub(crate) use modpack::{DiscoverEvent, LinkedPack, suggest_folder};
 mod pagination;
 mod project_icon;
 mod view;
@@ -71,7 +70,10 @@ pub(super) struct Discover {
     error: Option<String>,
     download: download::Status,
     suggestions: Vec<LocalSuggestion>,
-    modpack: ModpackForm,
+    modpack_attempts: Entity<crate::modpacks::attempts::ModpackAttempts>,
+    linked_packs: Vec<LinkedPack>,
+    modpack_roots: Vec<axlauncher_core::desktop::settings::MinecraftRoot>,
+    modpack_destination: Option<axlauncher_core::desktop::settings::MinecraftRoot>,
 }
 
 enum Output {
@@ -106,7 +108,7 @@ impl Discover {
         let input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&input, window, Self::input_event).detach();
         let provider = Provider::Modrinth;
-        let modpack = ModpackForm::new(attempts, window, cx);
+        cx.observe(&attempts, |_, _, cx| cx.notify()).detach();
         Self {
             paths,
             events,
@@ -129,7 +131,10 @@ impl Discover {
             error: None,
             download: download::Status::default(),
             suggestions: Vec::new(),
-            modpack,
+            modpack_attempts: attempts,
+            linked_packs: Vec::new(),
+            modpack_roots: Vec::new(),
+            modpack_destination: None,
         }
     }
 
@@ -141,7 +146,9 @@ impl Discover {
         };
         self.paths = paths;
         if changed {
-            self.modpack.clear();
+            self.linked_packs.clear();
+            self.modpack_roots.clear();
+            self.modpack_destination = None;
             self.open_catalog(cx);
             self.clear_results(cx);
         }

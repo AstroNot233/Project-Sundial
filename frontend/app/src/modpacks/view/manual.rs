@@ -24,9 +24,6 @@ pub(crate) struct ManualDownloads {
 }
 
 impl ManualDownloads {
-    pub(crate) fn pending_count(&self) -> usize {
-        self.pending.len()
-    }
     pub(crate) fn has_selection(&self) -> bool {
         !self.chosen.is_empty()
     }

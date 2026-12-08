@@ -15,7 +15,7 @@ use super::{
 };
 use super::{
     archive,
-    catalog::{self, CatalogPack},
+    catalog::{self, Selection},
     command::progress,
 };
 use crate::desktop::{
@@ -103,7 +103,7 @@ async fn load_labels(projects: Vec<u32>) -> BTreeMap<u32, String> {
 
 pub(super) fn fetch_catalog<'a>(
     data: DataDir,
-    pack: &'a CatalogPack,
+    pack: &'a Selection,
     automatic: bool,
     minecraft: Option<(MinecraftRoot, String)>,
     owner: TaskOwner,
@@ -121,7 +121,7 @@ pub(super) fn fetch_catalog<'a>(
                 return Err(SchedulerError::Cancelled.into());
             }
             () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
-            source = catalog::resolve(&data, pack, &task) => source.map_err(ModpackInstallError::Preparation)?,
+            source = resolve_archive(&data, pack, &task) => source.map_err(ModpackInstallError::Preparation)?,
         };
         let archive = archive::acquire(&data, &source, &owner, context).await?;
         stage.done();
@@ -138,6 +138,23 @@ pub(super) fn fetch_catalog<'a>(
             upgrade: None,
         })
     })
+}
+
+async fn resolve_archive(
+    data: &DataDir,
+    selection: &Selection,
+    task: &axlauncher_worker::Cancellation,
+) -> Result<catalog::ArchiveSource, String> {
+    match selection {
+        Selection::Exact(pack) => catalog::resolve(data, pack, task).await,
+        Selection::Latest {
+            provider,
+            project_id,
+        } => {
+            let pack = catalog::latest::select(data, *provider, project_id, task).await?;
+            catalog::resolve(data, &pack, task).await
+        }
+    }
 }
 
 pub(super) fn awaiting_labels<'a>(

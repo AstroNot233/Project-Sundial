@@ -35,6 +35,14 @@ pub struct ModpackClient {
 }
 
 impl ModpackClient {
+    /// A catalog version can be installed when its pack archive has a verification digest.
+    pub fn can_install_version(
+        provider: crate::desktop::content_catalog::Provider,
+        version: &crate::desktop::content_catalog::VersionSummary,
+    ) -> bool {
+        super::catalog::has_archive(provider, version)
+    }
+
     pub(crate) fn new(events: &DesktopEvents) -> Self {
         let suspended = Suspended::default();
         let pipeline = events.command_pipeline(

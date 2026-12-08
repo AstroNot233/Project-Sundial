@@ -102,7 +102,7 @@ impl RootView {
                 .upgrade
                 .as_ref()
                 .is_some_and(|origin| origin.instance == id)
-                && !matches!(attempt.phase, Phase::Finished(_))
+                && !matches!(attempt.phase, Phase::Finished)
         })
     }
 

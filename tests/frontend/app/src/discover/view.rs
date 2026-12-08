@@ -38,7 +38,7 @@ fn separate_metadata_labels_have_distinct_accessibility_ids() {
 }
 
 #[test]
-fn empty_modpack_panel_disables_its_actions_in_both_themes_and_languages() {
+fn browsing_modpacks_hides_the_cart_in_both_themes_and_languages() {
     use axlauncher_core::desktop::{content_catalog::ProjectKind, settings::LauncherLanguage};
     use axlauncher_ui::{Palette, accessibility_snapshots};
 
@@ -53,7 +53,13 @@ fn empty_modpack_panel_disables_its_actions_in_both_themes_and_languages() {
         .unwrap()
     });
     let mut window = VisualTestContext::from_window(handle, &app);
-    window.update(|window, cx| enable_modpack_panel(&discover, window, cx));
+    window.update(|window, cx| {
+        assert_cart(window, cx, true);
+        let picker = discover.read(cx).kind_picker.clone();
+        picker.update(cx, |picker, cx| {
+            picker.set_selected_value(&Some(ProjectKind::Modpack), window, cx)
+        });
+    });
     let modes = [
         (Palette::Dark, LauncherLanguage::English),
         (Palette::Light, LauncherLanguage::SimplifiedChinese),
@@ -62,43 +68,24 @@ fn empty_modpack_panel_disables_its_actions_in_both_themes_and_languages() {
         window.update(|window, cx| {
             palette.install(cx);
             crate::i18n::set_language(language, cx);
-            window.draw(cx).clear(cx);
-            let snapshots = accessibility_snapshots(window);
-            assert_empty_controls(&snapshots, cx);
+            assert_cart(window, cx, false);
         });
     }
     app.quit();
 
-    fn enable_modpack_panel(
-        discover: &axlauncher_ui::Entity<Discover>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let picker = discover.read(cx).kind_picker.clone();
-        picker.update(cx, |picker, cx| {
-            picker.set_selected_value(&Some(ProjectKind::Modpack), window, cx)
-        });
-    }
-
-    fn assert_empty_controls(snapshots: &[kit::base::test_support::ElementSnapshot], cx: &App) {
-        let controls = [
-            ("modpack-panel-install", "modpacks.install"),
-            ("modpack-panel-clear", "modpack-panel.clear"),
-            ("modpack-panel-version", "modpack-panel.version-none"),
-        ];
-        for (id, key) in controls {
-            let id = ElementId::from(id);
-            let state = snapshots
-                .iter()
-                .find(|snapshot| snapshot.path().contains(&id) && snapshot.disabled() == Some(true))
-                .unwrap();
-            assert_eq!(state.label(), Some(tr(cx, key)));
-        }
-        let destination = ElementId::from("modpack-panel-destination");
+    fn assert_cart(window: &mut Window, cx: &mut App, visible: bool) {
+        window.draw(cx).clear(cx);
+        let cart = ElementId::from("content-cart-review-pending");
+        let old_pack_cart = ElementId::from("modpack-panel-install");
+        let snapshots = accessibility_snapshots(window);
+        assert_eq!(
+            snapshots.iter().any(|entry| entry.path().contains(&cart)),
+            visible
+        );
         assert!(
             !snapshots
                 .iter()
-                .any(|snapshot| snapshot.path().contains(&destination))
+                .any(|entry| entry.path().contains(&old_pack_cart))
         );
     }
 }

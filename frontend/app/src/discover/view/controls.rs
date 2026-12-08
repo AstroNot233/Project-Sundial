@@ -67,6 +67,7 @@ impl Discover {
             Mode::Project | Mode::Match => row,
         };
         row.children(self.render_instance_filter(cx))
+            .children(self.modpack_destination_button(cx))
             .into_any_element()
     }
 

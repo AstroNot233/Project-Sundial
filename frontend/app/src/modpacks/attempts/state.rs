@@ -13,7 +13,6 @@ use axlauncher_core::desktop::{
 use axlauncher_ui::{App, AppContext, Entity, Task};
 
 use super::{DiscoverPack, ManualDownloads, UpgradeAttempt};
-use crate::modpacks::Progress;
 
 pub(crate) struct Attempt {
     pub(super) folder: String,
@@ -22,14 +21,12 @@ pub(crate) struct Attempt {
     pub(crate) discover: Option<DiscoverPack>,
     pub(crate) import_name: Option<String>,
     pub(crate) upgrade: Option<UpgradeAttempt>,
-    pub(crate) last_percent: Option<f32>,
     pub(super) _watcher: Task<()>,
 }
 
 pub(crate) enum Phase {
     Running {
-        cancellation: ModpackCancellation,
-        progress: Progress,
+        _cancellation: ModpackCancellation,
         manual: Option<Entity<ManualDownloads>>,
     },
     NeedsFiles {
@@ -43,13 +40,12 @@ pub(crate) enum Phase {
     },
     Retry {
         resume: ModpackResume,
-        error: Option<String>,
     },
     Review {
         resume: ModpackResume,
         review: PackUpgradeReview,
     },
-    Finished(ModpackTerminalOutcome),
+    Finished,
 }
 
 impl Attempt {
@@ -60,14 +56,6 @@ impl Attempt {
             .or(self.import_name.as_deref())
             .or_else(|| self.upgrade.as_ref().map(|origin| origin.name.as_str()))
     }
-    #[cfg(test)]
-    pub(crate) fn progress(&self) -> Option<Progress> {
-        match self.phase {
-            Phase::Running { progress, .. } => Some(progress),
-            _ => None,
-        }
-    }
-
     pub(crate) fn manual(&self) -> Option<&Entity<ManualDownloads>> {
         match &self.phase {
             Phase::NeedsFiles { manual, .. } => Some(manual),
@@ -101,7 +89,7 @@ impl Attempt {
                 let outcome = ModpackTerminalOutcome::Failed {
                     reason: error.to_string(),
                 };
-                self.phase = Phase::Finished(outcome.clone());
+                self.phase = Phase::Finished;
                 return outcome;
             }
         };
@@ -110,7 +98,7 @@ impl Attempt {
         let selected = result.preselected().clone();
         let review = result.review().cloned();
         let (resume, files) = result.into_resume();
-        let previous = std::mem::replace(&mut self.phase, Phase::Finished(outcome.clone()));
+        let previous = std::mem::replace(&mut self.phase, Phase::Finished);
         let Some(resume) = resume else {
             return outcome;
         };
@@ -124,11 +112,7 @@ impl Attempt {
                 selected,
             }
         } else if files.is_empty() {
-            let error = match &outcome {
-                ModpackTerminalOutcome::NeedsFiles { error, .. } => error.clone(),
-                _ => None,
-            };
-            Phase::Retry { resume, error }
+            Phase::Retry { resume }
         } else {
             let manual = match previous {
                 Phase::Running {

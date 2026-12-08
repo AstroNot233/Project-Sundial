@@ -35,9 +35,9 @@ impl Discover {
             provider_name(self.provider),
             cx,
         ));
-        let modpack = self.search_modpack_action(index, project, cx);
-        let selected = modpack.is_some() && self.is_chosen_pack(&project.id);
-        let action = modpack
+        let action = self
+            .project_modpack_button(project, cx)
+            .map(IntoElement::into_any_element)
             .or_else(|| self.cart_button(project, cx))
             .unwrap_or_else(|| {
                 self.project_button("catalog-search-project", &project.id, &project.id, cx)
@@ -55,7 +55,7 @@ impl Discover {
             ElementId::from((ElementId::from("catalog-project-row"), project.id.clone())),
             kind,
             index,
-            selected,
+            false,
             cx,
         )
         .cursor_pointer()

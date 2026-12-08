@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use axlauncher_core::desktop::{
     content_catalog::Provider,
     instance_model::{Instance, InstanceId, InstanceRoot},
+    instance_settings::validate_folder_name,
     modpacks::{CatalogPack, ModpackClient, ModpackRequest, ModpackTerminalOutcome},
     settings::{MinecraftRoot, SettingsSnapshot},
 };
@@ -14,9 +15,9 @@ use axlauncher_ui::{
     quiet_toast_action,
 };
 
-use crate::discover::{Discover, DiscoverEvent, LinkedPack, PackInstall};
+use crate::discover::{Discover, DiscoverEvent, LinkedPack, suggest_folder};
 use crate::i18n::{interpolate, tr};
-use crate::modpacks::attempts::{AttemptEvent, AttemptKey, ModpackAttempts};
+use crate::modpacks::attempts::{AttemptEvent, AttemptKey, DiscoverPack, ModpackAttempts};
 
 use super::RootView;
 
@@ -28,19 +29,21 @@ type TakenFolders = Vec<(InstanceRoot, BTreeSet<String>)>;
 
 impl RootView {
     pub(super) fn sync_modpack_context(&self, cx: &mut Context<'_, Self>) {
-        let (roots, folders) = self.pack_destinations();
         let linked = self.instances.entries().filter_map(linked_pack).collect();
-        self.discover.update(cx, |view, cx| {
-            view.set_modpack_context(roots, folders, linked, cx)
-        });
+        let roots = self.registered_pack_roots();
+        self.discover
+            .update(cx, |view, cx| view.set_modpack_context(roots, linked, cx));
+    }
+
+    fn registered_pack_roots(&self) -> Vec<MinecraftRoot> {
+        self.settings
+            .as_ref()
+            .map(|settings| settings.minecraft_roots().cloned().collect::<Vec<_>>())
+            .unwrap_or_default()
     }
 
     pub(super) fn pack_destinations(&self) -> (Vec<MinecraftRoot>, TakenFolders) {
-        let roots = self
-            .settings
-            .as_ref()
-            .map(|settings| settings.minecraft_roots().cloned().collect::<Vec<_>>())
-            .unwrap_or_default();
+        let roots = self.registered_pack_roots();
         let folders = std::iter::once(InstanceRoot::Workspace)
             .chain(roots.iter().cloned().map(InstanceRoot::Minecraft))
             .map(|root| {
@@ -63,26 +66,9 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let options = SettingsSnapshot::download_options(self.settings.as_ref());
-        let attempts = &self.modpack_attempts;
         match event {
             DiscoverEvent::InstallModpack(request) => {
                 self.install_catalog_pack(request, window, cx)
-            }
-            DiscoverEvent::OpenManualFiles(key) => self.open_pack_files(*key, window, cx),
-            DiscoverEvent::ChooseOptions(key) => self.continue_pack_options(*key, cx),
-            DiscoverEvent::UpdateOptions(key, choices) => attempts.update(cx, |attempts, cx| {
-                attempts.set_options(*key, choices.clone(), cx)
-            }),
-            DiscoverEvent::ToggleOption(key, id, checked) => attempts.update(cx, |attempts, cx| {
-                attempts.toggle_option(*key, id, *checked, cx)
-            }),
-            DiscoverEvent::CancelAttempt(key) => attempts.read(cx).cancel(*key),
-            DiscoverEvent::RetryAttempt(key) => attempts.update(cx, |attempts, cx| {
-                attempts.continue_files(*key, options, &self.events, cx)
-            }),
-            DiscoverEvent::DismissAttempt(key) => {
-                attempts.update(cx, |attempts, cx| attempts.dismiss(*key, cx))
             }
             DiscoverEvent::UpgradeInstance(id) => {
                 self.show_instance_content(*id, window, cx);
@@ -93,35 +79,66 @@ impl RootView {
 
     fn install_catalog_pack(
         &self,
-        install: &PackInstall,
+        pack: &DiscoverPack,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        let pack = &install.pack;
-        let request = ModpackRequest::catalog(
-            paths,
-            CatalogPack {
-                provider: pack.provider,
-                project_id: pack.project_id.clone(),
-                version_id: pack.version_id.clone(),
-                preselected: None,
-            },
-            true,
-            install.folder.clone(),
-            SettingsSnapshot::download_options(self.settings.as_ref()),
-            install.destination.clone(),
-        );
-        let key = self.modpack_attempts.update(cx, |attempts, cx| {
+        if self.modpack_attempts.read(cx).catalog_pending(pack) {
+            return;
+        }
+        let folder = self.catalog_pack_folder(pack, cx);
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
+        let request = match &pack.version_id {
+            Some(version) => ModpackRequest::catalog(
+                paths,
+                CatalogPack {
+                    provider: pack.provider,
+                    project_id: pack.project_id.clone(),
+                    version_id: version.clone(),
+                    preselected: None,
+                },
+                true,
+                folder,
+                options,
+                pack.destination.clone(),
+            ),
+            None => ModpackRequest::catalog_latest(
+                paths,
+                pack.provider,
+                pack.project_id.clone(),
+                folder,
+                options,
+                pack.destination.clone(),
+            ),
+        };
+        self.modpack_attempts.update(cx, |attempts, cx| {
             attempts.submit_catalog(pack.clone(), request, &self.events, cx)
-        });
-        self.discover.update(cx, |discover, cx| {
-            discover.focus_pack_options(Some(key), cx)
         });
         let message = interpolate(tr(cx, "modpack-toast.started"), &[("name", &pack.name)]);
         window.push_notification(quiet_toast(NotificationType::Info, message, cx), cx);
+    }
+
+    fn catalog_pack_folder(&self, pack: &DiscoverPack, cx: &App) -> String {
+        let root = pack
+            .destination
+            .clone()
+            .map_or(InstanceRoot::Workspace, InstanceRoot::Minecraft);
+        let folders = self
+            .instances
+            .entries()
+            .filter(|entry| entry.location().belongs_to(&root))
+            .filter_map(folder_name)
+            .chain(
+                self.modpack_attempts
+                    .read(cx)
+                    .pending_catalog_folders(pack.destination.as_ref())
+                    .map(str::to_lowercase),
+            )
+            .collect();
+        suggest_folder(catalog_folder_seed(&pack.name, cx), &folders)
     }
 
     pub(super) fn discover_attempt_event(
@@ -131,8 +148,17 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let AttemptEvent::Finished(key, outcome) = event else {
-            return;
+        let (key, outcome) = match event {
+            AttemptEvent::Finished(key, outcome) => (key, outcome),
+            AttemptEvent::Changed(key)
+                if source
+                    .read(cx)
+                    .get(*key)
+                    .is_some_and(|attempt| attempt.upgrade.is_some()) =>
+            {
+                return cx.notify();
+            }
+            AttemptEvent::Changed(_) => return,
         };
         cx.notify();
         let Some(attempt) = source.read(cx).get(*key) else {
@@ -153,44 +179,68 @@ impl RootView {
             .upgrade
             .as_ref()
             .map_or("", |origin| origin.version.as_str());
-        let Some((tone, message)) = attempt_notice(outcome, name, version, cx) else {
+        let notice = attempt_notice(outcome, name, version, cx);
+        source.update(cx, |attempts, cx| attempts.dismiss(*key, cx));
+        let Some(notice) = notice else {
             return;
         };
-        let toast = quiet_toast(tone, message, cx);
-        let root = cx.entity().downgrade();
-        let key = *key;
-        let toast = match *outcome {
-            ModpackTerminalOutcome::NeedsOptions { .. } => quiet_toast_action(
-                toast,
-                "modpack-toast-options",
-                tr(cx, "downloads.choose-options"),
-                move |window, cx| open_options(&root, key, window, cx),
-            ),
-            ModpackTerminalOutcome::NeedsReview => quiet_toast_action(
-                toast,
-                "modpack-toast-review",
-                tr(cx, "downloads.review"),
-                move |window, cx| {
-                    update_root(&root, cx, |view, cx| view.open_pack_review(key, window, cx))
-                },
-            ),
-            ModpackTerminalOutcome::Installed { instance, .. } => quiet_toast_action(
-                toast,
-                "modpack-toast-open",
-                tr(cx, "modpack-toast.open-instance"),
-                move |window, cx| open_instance(&root, instance, window, cx),
-            ),
-            ModpackTerminalOutcome::NeedsFiles {
-                manual_files: 1.., ..
-            } => quiet_toast_action(
-                toast,
-                "modpack-toast-files",
-                tr(cx, "modpack-attempt.resolve"),
-                move |window, cx| open_files(&root, key, window, cx),
-            ),
-            _ => toast,
-        };
-        window.push_notification(toast, cx);
+        show_attempt_toast(outcome, notice, cx.entity().downgrade(), *key, window, cx);
+    }
+}
+
+fn show_attempt_toast(
+    outcome: &ModpackTerminalOutcome,
+    (tone, message): (NotificationType, String),
+    root: WeakEntity<RootView>,
+    key: AttemptKey,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let toast = quiet_toast(tone, message, cx);
+    let toast = match *outcome {
+        ModpackTerminalOutcome::NeedsOptions { .. } => quiet_toast_action(
+            toast,
+            "modpack-toast-options",
+            tr(cx, "downloads.choose-options"),
+            move |window, cx| open_options(&root, key, window, cx),
+        ),
+        ModpackTerminalOutcome::NeedsReview => quiet_toast_action(
+            toast,
+            "modpack-toast-review",
+            tr(cx, "downloads.review"),
+            move |window, cx| {
+                update_root(&root, cx, |view, cx| view.open_pack_review(key, window, cx))
+            },
+        ),
+        ModpackTerminalOutcome::Installed { instance, .. } => quiet_toast_action(
+            toast,
+            "modpack-toast-open",
+            tr(cx, "modpack-toast.open-instance"),
+            move |window, cx| open_instance(&root, instance, window, cx),
+        ),
+        ModpackTerminalOutcome::NeedsFiles {
+            manual_files: 1.., ..
+        } => quiet_toast_action(
+            toast,
+            "modpack-toast-files",
+            tr(cx, "modpack-attempt.resolve"),
+            move |window, cx| open_files(&root, key, window, cx),
+        ),
+        _ => toast,
+    };
+    window.push_notification(toast, cx);
+}
+
+fn catalog_folder_seed<'a>(title: &'a str, cx: &App) -> &'a str {
+    // Leave space for a numeric suffix when several copies of a pack are installed.
+    const MAX_SEED_BYTES: usize = 220;
+    let seed = title[..title.floor_char_boundary(MAX_SEED_BYTES)]
+        .trim()
+        .trim_end_matches('.');
+    if validate_folder_name(seed).is_ok() {
+        seed
+    } else {
+        tr(cx, "discover.kind.modpack")
     }
 }
 
@@ -239,6 +289,31 @@ fn attempt_notice(
     version: &str,
     cx: &App,
 ) -> Option<(NotificationType, String)> {
+    let (tone, key_name, count) = notice_kind(outcome, version.is_empty())?;
+    let reason = match outcome {
+        ModpackTerminalOutcome::Failed { reason } => reason,
+        ModpackTerminalOutcome::NeedsFiles {
+            error: Some(reason),
+            ..
+        } => reason,
+        _ => "",
+    };
+    let message = interpolate(
+        tr(cx, key_name),
+        &[
+            ("name", name),
+            ("version", version),
+            ("count", count.as_deref().unwrap_or_default()),
+            ("reason", reason),
+        ],
+    );
+    Some((tone, message))
+}
+
+fn notice_kind(
+    outcome: &ModpackTerminalOutcome,
+    installing: bool,
+) -> Option<(NotificationType, &'static str, Option<String>)> {
     let (tone, key_name, count) = match outcome {
         ModpackTerminalOutcome::NeedsOptions { .. } => (
             NotificationType::Warning,
@@ -246,9 +321,13 @@ fn attempt_notice(
             None,
         ),
         ModpackTerminalOutcome::NeedsFiles {
-            manual_files: 0, ..
+            manual_files: 0,
+            error: None,
         } => return None,
-        ModpackTerminalOutcome::NeedsFiles { manual_files, .. } => (
+        ModpackTerminalOutcome::NeedsFiles {
+            manual_files: manual_files @ 1..,
+            ..
+        } => (
             NotificationType::Warning,
             "modpack-toast.needs-files",
             Some(manual_files.to_string()),
@@ -274,9 +353,12 @@ fn attempt_notice(
         ModpackTerminalOutcome::UpgradeDrift => {
             (NotificationType::Error, "modpack-toast.upgrade-drift", None)
         }
-        ModpackTerminalOutcome::Failed { .. } => (
+        ModpackTerminalOutcome::Failed { .. }
+        | ModpackTerminalOutcome::NeedsFiles {
+            manual_files: 0, ..
+        } => (
             NotificationType::Error,
-            if version.is_empty() {
+            if installing {
                 "modpack-toast.failed"
             } else {
                 "modpack-toast.upgrade-failed"
@@ -285,20 +367,7 @@ fn attempt_notice(
         ),
         ModpackTerminalOutcome::Cancelled => return None,
     };
-    let reason = match outcome {
-        ModpackTerminalOutcome::Failed { reason } => reason,
-        _ => "",
-    };
-    let message = interpolate(
-        tr(cx, key_name),
-        &[
-            ("name", name),
-            ("version", version),
-            ("count", count.as_deref().unwrap_or_default()),
-            ("reason", reason),
-        ],
-    );
-    Some((tone, message))
+    Some((tone, key_name, count))
 }
 
 pub(super) fn update_root(

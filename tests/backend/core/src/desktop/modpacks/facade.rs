@@ -25,6 +25,8 @@ use crate::desktop::{
     settings::{DownloadOptions, SettingsSnapshot},
 };
 
+#[path = "catalog_admission.rs"]
+mod catalog_admission;
 #[path = "inspect.rs"]
 mod inspect;
 #[path = "manual.rs"]

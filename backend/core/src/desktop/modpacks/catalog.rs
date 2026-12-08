@@ -16,9 +16,29 @@ use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
 
 use crate::desktop::{
-    content_catalog::{ProjectKind, Provider},
+    content_catalog::{ProjectKind, Provider, VersionSummary},
     curseforge::DesktopCurseForge,
 };
+
+pub(super) mod latest;
+
+#[derive(Clone)]
+pub(super) enum Selection {
+    Latest {
+        provider: Provider,
+        project_id: String,
+    },
+    Exact(CatalogPack),
+}
+
+impl Selection {
+    pub(super) fn options(&self) -> Option<BTreeSet<String>> {
+        match self {
+            Self::Latest { .. } => None,
+            Self::Exact(pack) => pack.preselected.clone(),
+        }
+    }
+}
 
 /// The chosen catalog release and an optional selection supplied by the caller.
 #[derive(Clone)]
@@ -105,6 +125,20 @@ fn modrinth_archive<'a>(
         first
     } else {
         archives.find(|file| file.primary).unwrap_or(first)
+    })
+}
+
+pub(super) fn has_archive(provider: Provider, release: &VersionSummary) -> bool {
+    let extension = match provider {
+        Provider::Modrinth => "mrpack",
+        Provider::CurseForge => "zip",
+    };
+    release.files.iter().any(|file| {
+        file.has_sha1()
+            && file
+                .name()
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(extension))
     })
 }
 

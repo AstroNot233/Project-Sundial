@@ -23,20 +23,13 @@ pub(crate) use state::{Attempt, Phase};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct AttemptKey(u64);
 
-impl AttemptKey {
-    pub(crate) fn element_index(self) -> usize {
-        self.0 as usize
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct DiscoverPack {
     pub(crate) provider: Provider,
     pub(crate) project_id: String,
-    pub(crate) version_id: String,
+    pub(crate) version_id: Option<String>,
     pub(crate) name: String,
-    pub(crate) version_label: String,
-    pub(crate) icon_url: Option<String>,
+    pub(crate) destination: Option<axlauncher_core::desktop::settings::MinecraftRoot>,
 }
 
 #[derive(Clone)]
@@ -93,6 +86,23 @@ impl ModpackAttempts {
 
     pub(crate) fn get(&self, key: AttemptKey) -> Option<&Attempt> {
         self.attempts.get(&key)
+    }
+
+    pub(crate) fn catalog_pending(&self, pack: &DiscoverPack) -> bool {
+        self.iter().any(|(_, attempt)| {
+            active_catalog(attempt).is_some_and(|started| catalog_conflicts(started, pack))
+        })
+    }
+
+    pub(crate) fn pending_catalog_folders<'a>(
+        &'a self,
+        destination: Option<&'a axlauncher_core::desktop::settings::MinecraftRoot>,
+    ) -> impl Iterator<Item = &'a str> {
+        self.iter()
+            .filter(move |(_, attempt)| {
+                active_catalog(attempt).is_some_and(|pack| pack.destination.as_ref() == destination)
+            })
+            .map(|(_, attempt)| attempt.folder.as_str())
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (AttemptKey, &Attempt)> {
@@ -313,7 +323,6 @@ impl ModpackAttempts {
         attempt.discover = previous.discover.clone();
         attempt.import_name = previous.import_name.clone();
         attempt.upgrade = previous.upgrade.clone();
-        attempt.last_percent = previous.last_percent;
         self.attempts.insert(key, attempt);
         self.changed(key, cx);
     }
@@ -331,18 +340,10 @@ impl ModpackAttempts {
     pub(crate) fn dismiss(&mut self, key: AttemptKey, cx: &mut Context<'_, Self>) {
         if self
             .get(key)
-            .is_some_and(|attempt| matches!(attempt.phase, Phase::Finished(_)))
+            .is_some_and(|attempt| matches!(attempt.phase, Phase::Finished))
         {
             self.attempts.remove(&key);
             self.changed(key, cx);
-        }
-    }
-
-    pub(crate) fn cancel(&self, key: AttemptKey) {
-        if let Some(Phase::Running { cancellation, .. }) =
-            self.get(key).map(|attempt| &attempt.phase)
-        {
-            cancellation.cancel();
         }
     }
 
@@ -365,6 +366,21 @@ impl ModpackAttempts {
         cx.emit(AttemptEvent::Finished(key, outcome));
         cx.notify();
     }
+}
+
+fn active_catalog(attempt: &Attempt) -> Option<&DiscoverPack> {
+    if matches!(attempt.phase, Phase::Finished) {
+        return None;
+    }
+    attempt.discover.as_ref()
+}
+
+fn catalog_conflicts(started: &DiscoverPack, requested: &DiscoverPack) -> bool {
+    started.provider == requested.provider
+        && started.project_id == requested.project_id
+        && (started.version_id.is_none()
+            || requested.version_id.is_none()
+            || started.version_id == requested.version_id)
 }
 
 #[cfg(test)]

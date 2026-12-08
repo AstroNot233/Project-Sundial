@@ -7,4 +7,4 @@ pub(crate) mod import;
 mod parts;
 pub(crate) mod review;
 
-pub(crate) use parts::{ManualDownloads, Progress, mib_number, options_list};
+pub(crate) use parts::{ManualDownloads, options_list};

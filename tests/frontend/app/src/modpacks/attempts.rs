@@ -25,6 +25,78 @@ use super::*;
 use crate::test_zip as zip;
 
 #[test]
+fn two_clicks_for_the_same_latest_pack_conflict() {
+    let latest = catalog(Provider::Modrinth, "example", None);
+    assert!(catalog_conflicts(&latest, &latest));
+}
+
+#[test]
+fn the_same_catalog_version_conflicts() {
+    let release = catalog(Provider::Modrinth, "example", Some("v1"));
+    assert!(catalog_conflicts(&release, &release));
+}
+
+#[test]
+fn explicit_versions_of_one_pack_can_download_separately() {
+    let first = catalog(Provider::Modrinth, "example", Some("v1"));
+    let second = catalog(Provider::Modrinth, "example", Some("v2"));
+    assert!(!catalog_conflicts(&first, &second));
+}
+
+#[test]
+fn latest_and_explicit_choices_overlap_until_the_task_finishes() {
+    let latest = catalog(Provider::Modrinth, "example", None);
+    let release = catalog(Provider::Modrinth, "example", Some("v1"));
+    assert!(catalog_conflicts(&latest, &release));
+    assert!(catalog_conflicts(&release, &latest));
+}
+
+#[test]
+fn equal_ids_on_separate_catalogs_are_distinct_packs() {
+    let first = catalog(Provider::Modrinth, "100", None);
+    let second = catalog(Provider::CurseForge, "100", None);
+    assert!(!catalog_conflicts(&first, &second));
+}
+
+#[test]
+fn the_same_version_label_does_not_conflate_projects() {
+    let first = catalog(Provider::Modrinth, "first", Some("v1"));
+    let second = catalog(Provider::Modrinth, "second", Some("v1"));
+    assert!(!catalog_conflicts(&first, &second));
+}
+
+#[test]
+fn a_catalog_task_waiting_for_a_retry_reserves_its_name_until_abandoned() {
+    let fixture = Fixture::new();
+    let key = fixture.submit("Catalog");
+    let origin = catalog(Provider::Modrinth, "pack", None);
+    fixture.wait_for_pause(key);
+    fixture.app.update(|cx| {
+        fixture.attempts.update(cx, |attempts, cx| {
+            attempts.attempts.get_mut(&key).unwrap().discover = Some(origin.clone());
+            assert!(attempts.catalog_pending(&origin));
+            assert_eq!(
+                attempts.pending_catalog_folders(None).collect::<Vec<_>>(),
+                ["Catalog"]
+            );
+            attempts.abandon(key, cx);
+            assert!(!attempts.catalog_pending(&origin));
+            assert!(attempts.pending_catalog_folders(None).next().is_none());
+        });
+    });
+}
+
+fn catalog(provider: Provider, project: &str, version: Option<&str>) -> DiscoverPack {
+    DiscoverPack {
+        provider,
+        project_id: project.into(),
+        version_id: version.map(str::to_owned),
+        name: project.into(),
+        destination: None,
+    }
+}
+
+#[test]
 fn progress_exposes_the_download_task_before_the_terminal() {
     let fixture = Fixture::new();
     let observed = Rc::new(RefCell::new(Vec::new()));
@@ -73,7 +145,10 @@ fn skip_and_abandon_use_the_selected_download_task() {
                 &fixture.events,
                 cx,
             );
-            assert!(attempts.get(first).unwrap().progress().is_some());
+            assert!(matches!(
+                attempts.get(first).unwrap().phase,
+                Phase::Running { .. }
+            ));
             attempts.abandon(second, cx);
             assert_eq!(attempts.by_task(second_task), None);
         })
@@ -105,7 +180,7 @@ fn only_a_finished_attempt_can_be_dismissed() {
                     .read(cx)
                     .get(key)
                     .map(|attempt| &attempt.phase),
-                Some(Phase::Finished(_))
+                Some(Phase::Finished)
             )
         })
     });

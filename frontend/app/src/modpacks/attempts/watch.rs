@@ -10,7 +10,6 @@ use axlauncher_ui::{AsyncApp, Context, Entity, WeakEntity};
 
 use super::{Attempt, AttemptKey, ManualDownloads, ModpackAttempts, Phase};
 use crate::event_subscriptions::{LatestSubscription, subscribe_latest};
-use crate::modpacks::Progress;
 
 impl ModpackAttempts {
     pub(super) fn start(
@@ -35,10 +34,8 @@ impl ModpackAttempts {
             discover: None,
             import_name: None,
             upgrade: None,
-            last_percent: None,
             phase: Phase::Running {
-                cancellation,
-                progress: Progress::default(),
+                _cancellation: cancellation,
                 manual,
             },
             _watcher: watcher,
@@ -54,18 +51,11 @@ impl ModpackAttempts {
         let Some(attempt) = self.attempts.get_mut(&key) else {
             return;
         };
-        let Phase::Running { progress, .. } = &mut attempt.phase else {
+        let Some(task) = sample.task.filter(|task| Some(*task) != attempt.task) else {
             return;
         };
-        let task = sample.task.or(attempt.task);
-        let changed = progress.update(sample) || task != attempt.task;
-        attempt.task = task;
-        if let Some(percent) = progress.percent() {
-            attempt.last_percent = Some(percent);
-        }
-        if changed {
-            self.changed(key, cx);
-        }
+        attempt.task = Some(task);
+        self.changed(key, cx);
     }
 }
 

@@ -11,7 +11,7 @@ use axlauncher_state::MinecraftRoot;
 use axlauncher_state::profile::ProfileFolderName;
 use axlauncher_storage::DataDir;
 
-use super::catalog::CatalogPack;
+use super::catalog::Selection;
 use super::install::{PendingInstall, PreparedInstall, begin_pack_task, begin_task};
 use super::options::{AwaitingOptions, awaiting_labels, fetch_catalog};
 use super::request::{ModpackRequest, ResumeChoice, Source};
@@ -67,14 +67,14 @@ impl InstallPreparation {
     async fn catalog(
         self,
         data: DataDir,
-        pack: CatalogPack,
+        pack: Selection,
         automatic: bool,
         minecraft: Option<(MinecraftRoot, String)>,
         owner: TaskOwner,
     ) -> Result<Prepared, ModpackInstallError> {
         let waiting =
             fetch_catalog(data, &pack, automatic, minecraft, owner, &self.context).await?;
-        self.choose(waiting, pack.preselected).await
+        self.choose(waiting, pack.options()).await
     }
 
     async fn upgrade(
@@ -88,8 +88,8 @@ impl InstallPreparation {
             update.version().number.as_str(),
             DownloadTaskKind::ModpackUpgrade,
         )?;
-        let mut waiting =
-            fetch_catalog(data, &update.catalog(), true, None, owner, &self.context).await?;
+        let selection = Selection::Exact(update.catalog());
+        let mut waiting = fetch_catalog(data, &selection, true, None, owner, &self.context).await?;
         waiting.catalog.link.options = update.installed.options.clone();
         waiting.upgrade = Some(super::upgrade::UpgradeTarget {
             source,

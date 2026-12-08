@@ -9,15 +9,15 @@ use axlauncher_core::desktop::content_catalog::{
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, Button, Context, DesignIcon, Disableable, ElementId, IntoElement, ListRowKind,
-    Sizable, TagKind, add_button, div, h_flex, list_actions, list_meta, list_meta_line,
-    list_primary, list_row, list_title, tag, v_flex,
+    Sizable, TagKind, div, h_flex, list_actions, list_meta, list_meta_line, list_primary, list_row,
+    list_title, tag, v_flex,
 };
 
 use crate::i18n::interpolate;
 
 use super::{
     Discover, Output,
-    modpack_panel::{channel_label, games},
+    modpacks::{channel_label, games},
     muted, tr,
 };
 
@@ -54,9 +54,6 @@ impl Discover {
         cx: &Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         let modpack = self.modpack_version_project(matches);
-        let selected = modpack.is_some()
-            && self.is_chosen_pack(&version.project_id)
-            && self.is_pack_version_selected(&version.id);
         let kind = ListRowKind::Content;
         let title = h_flex()
             .gap_1p5()
@@ -78,12 +75,12 @@ impl Discover {
                 }),
             );
         let meta = version_metadata(version, cx);
-        let action = self.version_action(index, version, matches, modpack, selected, cx);
+        let action = self.version_action(version, matches, modpack, cx);
         list_row(
             ElementId::from((ElementId::from("catalog-version-row"), version.id.clone())),
             kind,
             index,
-            selected,
+            false,
             cx,
         )
         .when(modpack.is_none(), |row| row.h_auto().py_2())
@@ -99,15 +96,13 @@ impl Discover {
 
     fn version_action(
         &self,
-        index: usize,
         version: &VersionSummary,
         matches: bool,
         modpack: Option<&ProjectSummary>,
-        selected: bool,
         cx: &Context<'_, Self>,
     ) -> Option<Button> {
         if let Some(project) = modpack {
-            return Some(self.choose_version(index, project, version, selected, cx));
+            return Some(self.pack_install_button(project, Some(version), cx));
         }
         matches.then(|| {
             self.project_button(
@@ -131,31 +126,6 @@ impl Discover {
             .kinds
             .contains(&ProjectKind::Modpack)
             .then_some(&project.project)
-    }
-
-    fn choose_version(
-        &self,
-        index: usize,
-        project: &ProjectSummary,
-        version: &VersionSummary,
-        selected: bool,
-        cx: &Context<'_, Self>,
-    ) -> Button {
-        let project = project.clone();
-        let version = version.clone();
-        let label = tr(
-            cx,
-            if selected {
-                "discover.modpack.chosen-version"
-            } else {
-                "discover.modpack.choose-version"
-            },
-        );
-        add_button(("catalog-version-choose", index), false, selected, cx)
-            .label(label)
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.choose_modpack(&project, Some(version.clone()), window, cx)
-            }))
     }
 
     fn version_files(&self, files: &[VersionFile], cx: &Context<'_, Self>) -> Vec<AnyElement> {

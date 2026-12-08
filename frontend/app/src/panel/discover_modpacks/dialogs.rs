@@ -122,8 +122,6 @@ impl RootView {
         self.modpack_attempts.update(cx, |attempts, cx| {
             attempts.continue_options(key, options, &self.events, cx)
         });
-        self.discover
-            .update(cx, |discover, cx| discover.focus_pack_options(None, cx));
     }
 }
 

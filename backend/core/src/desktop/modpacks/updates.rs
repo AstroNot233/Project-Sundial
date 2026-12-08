@@ -19,7 +19,7 @@ use crate::desktop::{
     on_worker,
 };
 
-use super::{CatalogPack, ModpackInstallError, blocking};
+use super::{CatalogPack, ModpackInstallError, blocking, catalog::has_archive};
 
 /// A newer catalog release alongside the exact installed link checked for it.
 #[derive(Clone)]
@@ -151,20 +151,6 @@ fn rank(channel: ReleaseChannel) -> usize {
         ReleaseChannel::Beta => 1,
         ReleaseChannel::Alpha => 2,
     }
-}
-
-fn has_archive(provider: Provider, release: &VersionSummary) -> bool {
-    let extension = match provider {
-        Provider::Modrinth => "mrpack",
-        Provider::CurseForge => "zip",
-    };
-    release.files.iter().any(|file| {
-        file.has_sha1()
-            && file
-                .name()
-                .rsplit_once('.')
-                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(extension))
-    })
 }
 
 #[cfg(test)]
