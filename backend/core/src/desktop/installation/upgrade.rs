@@ -232,7 +232,7 @@ impl DesktopInstanceUpgrade {
             .begin_change(CommitSelection::MayChange)
             .map_err(message)?;
         let path = staged
-            .publish_installed(profile, version_id)
+            .publish_installed(profile, version_id, None)
             .map_err(message)?;
         commits.publish(Some(id), InstanceChange::Created(InstanceCreation::Upgrade));
         Ok(path)

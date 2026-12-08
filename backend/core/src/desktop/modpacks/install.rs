@@ -20,7 +20,7 @@ use crate::desktop::downloads::{
     DownloadCenter, DownloadTaskKind, NeedsAction, StageKind, TaskId, TaskOutcome, TaskOwner,
 };
 use crate::desktop::installation::{
-    GAME_STAGES, InstallCancellation, InstallTarget, MinecraftPackSource, StagedMinecraftPack,
+    GAME_STAGES, InstallCancellation, InstallTarget, StagedMinecraftPack,
 };
 use crate::desktop::instances::DesktopInstances;
 use crate::desktop::settings::DownloadOptions;
@@ -51,7 +51,7 @@ impl PendingInstall {
         data: DataDir,
         folder: ProfileFolderName,
         plan: InstallPlan,
-        minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
+        minecraft: Option<(MinecraftRoot, String)>,
         owner: TaskOwner,
     ) -> Result<Self, ModpackInstallError> {
         let mut game = Game::new(plan.game().minecraft());
@@ -211,7 +211,7 @@ fn create_pending(
     folder: ProfileFolderName,
     game: Game,
     plan: InstallPlan,
-    minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
+    minecraft: Option<(MinecraftRoot, String)>,
     owner: TaskOwner,
 ) -> Result<PendingInstall, ModpackInstallError> {
     let workspace = lock_active_workspace(&data).map_err(ModpackInstallError::Preparation)?;

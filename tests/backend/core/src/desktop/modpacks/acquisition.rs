@@ -57,7 +57,6 @@ pub(super) fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
 
 #[tokio::test]
 async fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
-    use crate::desktop::installation::MinecraftPackSource;
     use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};
     use axlauncher_storage::{GameDir, GameLayout};
 
@@ -77,17 +76,11 @@ async fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
     .unwrap();
     let settings = committed.payload().snapshot();
     let root = settings.minecraft_roots().next().unwrap();
-    let source = MinecraftPackSource {
-        provider: "Modrinth".into(),
-        project_id: None,
-        version_id: "1".into(),
-        file_name: Some("fixture.mrpack".into()),
-    };
     let owner = test_owner();
     let pack = StagedPack::new(
         plan,
         &data,
-        Some((root.clone(), "Fixture".into(), source)),
+        Some((root.clone(), "Fixture".into())),
         owner.stages(),
     )
     .unwrap();

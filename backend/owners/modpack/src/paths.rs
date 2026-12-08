@@ -3,60 +3,15 @@
 
 use std::collections::BTreeMap;
 
+use axlauncher_domain::pack::PackPath;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::PackError;
 
 pub(crate) fn validate(path: &str) -> Result<(), PackError> {
-    let mut parts = path.split('/');
-    let reserved = parts.next().is_some_and(|first| {
-        [
-            ".axlprofile",
-            ".axl-runtime",
-            ".axlcache",
-            ".axl-staging",
-            "AXLauncher",
-        ]
-        .iter()
-        .any(|name| first.eq_ignore_ascii_case(name))
-    });
-    if reserved || path.len() > 4096 || !path.split('/').all(valid_segment) {
-        return Err(PackError::Invalid(format!("unsafe destination {path:?}")));
-    }
-    Ok(())
-}
-
-fn valid_segment(segment: &str) -> bool {
-    if segment.is_empty()
-        || segment.len() > 255
-        || segment.ends_with(['.', ' '])
-        || segment
-            .chars()
-            .any(|c| c.is_control() || "\\:<>\"|?*".contains(c))
-    {
-        return false;
-    }
-    let stem = segment
-        .split('.')
-        .next()
-        .unwrap_or(segment)
-        .trim_end()
-        .to_ascii_uppercase();
-    if matches!(
-        stem.as_str(),
-        "CON" | "NUL" | "PRN" | "AUX" | "CONIN$" | "CONOUT$"
-    ) {
-        return false;
-    }
-    let port = stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"));
-    !port.is_some_and(|number| {
-        matches!(
-            number,
-            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-        )
-    })
+    PackPath::parse(path)
+        .map(drop)
+        .map_err(|_| PackError::Invalid(format!("unsafe destination {path:?}")))
 }
 
 /// Verifies one file tree on case-insensitive and Unicode-normalizing hosts.

@@ -84,7 +84,7 @@ pub fn set_memory_if_current(
         directory,
         expected_id,
         begin_commit,
-        None,
+        EditFinalization::None,
         |profile, document| {
             if profile.memory != expected {
                 return Err(ProfileUpdateError::ChangedField(directory.to_owned()));
@@ -147,7 +147,7 @@ fn rename_profile(
         directory,
         expected_id,
         begin_commit,
-        destination,
+        destination.map_or(EditFinalization::None, EditFinalization::MoveTo),
         |profile, document| edit_name(directory, profile, document, expected, name),
     )
 }
@@ -200,11 +200,17 @@ fn edit_memory(
     Ok(())
 }
 
-fn edit_field(
+pub(super) enum EditFinalization<'a> {
+    None,
+    MoveTo(&'a Path),
+    RemovePackLock,
+}
+
+pub(super) fn edit_field(
     directory: &Path,
     expected_id: &str,
     begin_commit: impl FnOnce() -> bool,
-    destination: Option<&Path>,
+    finalize: EditFinalization<'_>,
     edit: impl FnOnce(&mut Profile, &mut Value) -> Result<(), ProfileUpdateError>,
 ) -> Result<Profile, ProfileUpdateError> {
     check_directory(directory)?;
@@ -236,8 +242,12 @@ fn edit_field(
         return Err(ProfileUpdateError::ChangedProfile(directory.to_owned()));
     }
     write_marker(path.clone(), document).map_err(ProfileUpdateError::Write)?;
-    if let Some(destination) = destination {
-        move_folder(directory, destination, &path, &bytes, expected_id)?;
+    match finalize {
+        EditFinalization::None => (),
+        EditFinalization::MoveTo(destination) => {
+            move_folder(directory, destination, &path, &bytes, expected_id)?;
+        }
+        EditFinalization::RemovePackLock => super::pack::remove_lock(directory)?,
     }
     Ok(profile)
 }
@@ -320,7 +330,7 @@ fn same_directory(source: &Path, destination: &Path) -> bool {
     }
 }
 
-fn edit_io(path: &Path, source: io::Error) -> ProfileUpdateError {
+pub(super) fn edit_io(path: &Path, source: io::Error) -> ProfileUpdateError {
     ProfileUpdateError::Write(ProfileWriteError::Write {
         path: path.to_owned(),
         source,

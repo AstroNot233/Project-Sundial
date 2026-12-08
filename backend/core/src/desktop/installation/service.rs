@@ -38,7 +38,7 @@ use super::downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskOwner, Task
 pub(super) use stages::GAME_STAGES;
 use stages::InstallStages;
 
-pub use minecraft::{MinecraftPackSource, StagedMinecraftPack};
+pub use minecraft::StagedMinecraftPack;
 use observe::Observation;
 pub use observe::{InstallEvent, InstallOutcome, InstallRetry, InstallState, InstallTerminal};
 pub(in crate::desktop) use preparation::{Preparation, prepare_shared};

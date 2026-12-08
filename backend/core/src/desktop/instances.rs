@@ -313,13 +313,14 @@ impl DesktopInstances {
         version_id: &str,
         folder: &ProfileFolderName,
         cause: Option<&EventMetadata>,
+        pack_lock: Option<&axlauncher_domain::pack::PackLock>,
     ) -> Result<PathBuf, InstanceWriteError<ProfileWriteError>> {
         let started = Instant::now();
         let result = (|| {
             let instance = InstanceId::from_profile(profile.id());
             let commits = self.begin_change(CommitSelection::MayChange)?;
             let directory = staged
-                .publish_named(profile, version_id, folder)
+                .publish_named(profile, version_id, folder, pack_lock)
                 .map_err(InstanceWriteError::Write)?;
             commits.publish_caused(
                 Some(instance.expect("validated profile UUID")),

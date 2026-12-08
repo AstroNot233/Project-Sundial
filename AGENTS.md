@@ -61,10 +61,12 @@ because gpui-kit tracks Zed's `crates/gpui`.
 **Launcher data.** Axolotl reads and writes its own managed launcher schema.
 The modpack plugin may read a user-selected MultiMC instance export ZIP as a
 distribution input. Converting installed foreign instances, launcher settings
-or custom launch components belongs in an independent tool. An unknown instance
-`schema_version` must yield `DiscoveryError::UnsupportedSchema`. The
-[path policy](tests/tests/external_formats.rs) and
-[profile tests](tests/backend/owners/state/src/profile.rs) cover these boundaries.
+or custom launch components belongs in an independent tool. An unknown profile
+`schema_version` must yield `DiscoveryError::UnsupportedSchema`. Native instance
+discovery records an unsupported sidecar schema as `SettingsState::Unsupported`.
+See the [path policy](tests/tests/external_formats.rs),
+[profile tests](tests/backend/owners/state/src/profile.rs) and
+[native sidecar tests](tests/backend/owners/minecraft_instances/src/sidecar.rs).
 For Minecraft's own manifests, [game format notes](docs/game-format-changes.md)
 explain which fields select each launch path.
 

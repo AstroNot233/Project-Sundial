@@ -21,7 +21,7 @@ use futures::{StreamExt, stream};
 use super::{ManualFilePrompt, ModpackPackState, blocking};
 use crate::desktop::{
     downloads::{StageKind, TaskStages},
-    installation::{MinecraftPackSource, StagedMinecraftPack},
+    installation::StagedMinecraftPack,
     instances::DesktopInstances,
 };
 
@@ -44,7 +44,7 @@ impl StagedPack {
     pub(super) fn new(
         plan: InstallPlan,
         data: &DataDir,
-        minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
+        minecraft: Option<(MinecraftRoot, String)>,
         stages: TaskStages,
     ) -> Result<Self, String> {
         let remaining = (0..plan.downloads().len()).collect();
@@ -244,7 +244,7 @@ impl StagedPack {
         let profile = Profile::new(self.plan.name(), Some(game.clone()));
         let stage = self.staging.profile()?;
         instances
-            .publish_staged(stage, profile, version, folder, Some(cause))
+            .publish_staged(stage, profile, version, folder, Some(cause), None)
             .map_err(|error| error.to_string())
     }
 }

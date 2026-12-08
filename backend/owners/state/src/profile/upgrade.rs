@@ -51,7 +51,6 @@ impl StagedProfile {
         let mut copy = Profile::new(name, Some(game));
         copy.instance.icon.clone_from(&expected.instance.icon);
         copy.memory = expected.memory;
-        copy.source.clone_from(&expected.source);
         Ok((
             copy,
             InstanceUpgradeSnapshot {
@@ -204,9 +203,10 @@ fn restore_backup<T>(
     Err(error)
 }
 
-fn exclusions(root: &Path) -> [PathBuf; 3] {
+fn exclusions(root: &Path) -> [PathBuf; 4] {
     [
         DirectoryDocument::Profile.path(root),
+        ManagedFile::InstancePackLock.path(root),
         ManagedFile::InstanceContentCache.path(root),
         ManagedFile::InstanceContentStaging.path(root),
     ]

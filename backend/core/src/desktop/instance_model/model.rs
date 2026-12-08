@@ -169,7 +169,7 @@ impl Instance {
                     entry.content(&self.tree),
                     game,
                     entry.game().uses_optifine(),
-                    entry.settings().source().is_some(),
+                    entry.settings()?.pack().is_some(),
                 ))
             }
         }
@@ -181,7 +181,9 @@ impl Instance {
                 .profile
                 .game()
                 .map(|game| GameDescriptor::profile(game, entry.profile.memory())),
-            InstanceData::Minecraft(entry) => Some(GameDescriptor::minecraft(entry)),
+            InstanceData::Minecraft(entry) => {
+                Some(GameDescriptor::minecraft(entry, entry.settings()?.memory()))
+            }
         }
     }
 }
@@ -235,7 +237,7 @@ impl<'a> InstanceLocation<'a> {
     pub fn minecraft_isolated(&self) -> Option<bool> {
         match &self.instance.data {
             InstanceData::Profile(_) => None,
-            InstanceData::Minecraft(entry) => Some(entry.settings().isolated()),
+            InstanceData::Minecraft(entry) => entry.settings().map(minecraft::Settings::isolated),
         }
     }
 }
@@ -261,9 +263,9 @@ impl<'a> GameDescriptor<'a> {
         }
     }
 
-    fn minecraft(entry: &'a minecraft::Instance) -> Self {
+    fn minecraft(entry: &'a minecraft::Instance, memory: Option<MaximumHeap>) -> Self {
         Self {
-            memory: entry.settings().memory(),
+            memory,
             base: entry.game().minecraft(),
             version: Some(entry.folder()),
             loader: entry.game().loader().map(|loader| LoaderDescriptor {

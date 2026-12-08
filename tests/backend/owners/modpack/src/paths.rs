@@ -26,6 +26,9 @@ fn reserved_destinations_are_refused_at_the_root() {
     assert!(validate(".AXL-RUNTIME/config").is_err());
     assert!(validate("config/.AXL-RUNTIME").is_ok());
     assert!(validate(".axlcache").is_err());
+    assert!(validate(".AXLPACK").is_err());
+    assert!(validate(".axlpack/config").is_err());
+    assert!(validate("config/.axlpack").is_ok());
     assert!(validate(".AXLCACHE/config").is_err());
     assert!(validate("config/.axlcache").is_ok());
     assert!(validate(".AXL-STAGING/mods/file.jar").is_err());

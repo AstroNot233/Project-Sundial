@@ -5,6 +5,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axlauncher_domain::pack::{PackLink, PackLock};
 use axlauncher_minecraft_instances::StagedInstance;
 use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::{GameDir, GameLayout, ManagedFile};
@@ -16,22 +17,14 @@ use crate::desktop::instances::{
 
 use super::*;
 
-pub use axlauncher_minecraft_instances::Source as MinecraftPackSource;
-
 /// A pack's files can be staged before the installer touches the shared game tree.
 pub struct StagedMinecraftPack {
     target: NativeStage,
 }
 
 impl StagedMinecraftPack {
-    pub fn new(
-        data: &DataDir,
-        root: &MinecraftRoot,
-        name: &str,
-        source: MinecraftPackSource,
-    ) -> Result<Self, String> {
+    pub fn new(data: &DataDir, root: &MinecraftRoot, name: &str) -> Result<Self, String> {
         let target = NativeStage::new(data, root, name)?;
-        target.set_source(source)?;
         Ok(Self { target })
     }
 
@@ -64,14 +57,21 @@ impl StagedMinecraftPack {
         events: &DesktopEvents,
         target: &InstallTarget,
         cause: &axlauncher_event::EventMetadata,
+        pack: Option<(&PackLink, &PackLock)>,
     ) -> Result<PathBuf, String> {
-        let staged = self.target;
+        let mut staged = self.target;
         let instances = staged.instances(data, events);
         let commit = instances
             .begin_change(CommitSelection::MayChange)
             .map_err(|error| error.to_string())?;
         let _lock = staged.lock(data)?;
         let instance = staged.instance();
+        if let Some((link, lock)) = pack {
+            staged
+                .stage
+                .set_pack(link, lock)
+                .map_err(|error| error.to_string())?;
+        }
         let path = staged.publish(data, target.0.game_version(), target.is_loader(), None)?;
         commit.publish_caused(
             Some(instance),
@@ -114,12 +114,6 @@ impl NativeStage {
 
     fn directory(&self) -> &Path {
         &self.directory
-    }
-
-    fn set_source(&self, source: MinecraftPackSource) -> Result<(), String> {
-        self.stage
-            .set_source(source)
-            .map_err(|error| error.to_string())
     }
 
     fn check_pack_path(&self, relative: &str) -> std::io::Result<()> {

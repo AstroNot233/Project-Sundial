@@ -155,6 +155,7 @@ fn create_profiles(instances: &DesktopInstances) -> (PathBuf, Profile) {
             "1.21.11",
             &folder,
             None,
+            None,
         )
         .unwrap();
     let failed = StagedProfile::new(instances.data.path(DataPath::Profiles)).unwrap();
@@ -165,7 +166,8 @@ fn create_profiles(instances: &DesktopInstances) -> (PathBuf, Profile) {
                 Profile::new("Conflict", Some(game)),
                 "1.21.11",
                 &folder,
-                None
+                None,
+                None,
             )
             .is_err()
     );

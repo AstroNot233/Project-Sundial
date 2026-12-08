@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use axlauncher_domain::pack::{PackLink, PackLock};
 use axlauncher_storage::{
     GameDir, GameLayout, ManagedFile, MinecraftStaging, VersionPath, is_real_directory,
     move_instance_folder, write_atomic,
@@ -60,8 +61,13 @@ impl StagedInstance {
         Ok(destination)
     }
 
-    pub fn set_source(&self, source: crate::Source) -> io::Result<()> {
-        crate::sidecar::set_source(&self.directory(), source)
+    /// Records the link and lock inside the private, isolated version stage.
+    pub fn set_pack(
+        &mut self,
+        link: &PackLink,
+        lock: &PackLock,
+    ) -> Result<(), crate::SidecarError> {
+        crate::sidecar::set_staged_pack(&self.directory(), link, lock)
     }
 
     pub fn accepts_pack_path(&self, relative: &str) -> bool {

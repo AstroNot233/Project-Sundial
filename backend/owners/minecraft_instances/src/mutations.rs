@@ -11,7 +11,7 @@ use axlauncher_storage::{
 use same_file::is_same_file;
 use serde::Deserialize;
 
-use crate::{SettingChange, check_writable_tree, sidecar};
+use crate::{SettingChange, SidecarError, check_writable_tree, sidecar};
 
 mod rename;
 
@@ -70,8 +70,8 @@ impl<'a> FolderEdits<'a> {
         remove_folder(&self.directory)
     }
 
-    pub fn configure(&self, change: SettingChange) -> io::Result<()> {
-        sidecar::change(&self.directory, change)
+    pub fn configure(&self, change: SettingChange) -> Result<(), SidecarError> {
+        sidecar::change(self.game, &self.directory, change)
     }
 }
 
@@ -81,7 +81,7 @@ pub fn record_playtime(game: &GameDir, folder: &str, duration: Duration) -> io::
     let directory = version_directory(game, folder)?;
     let _writer =
         ContentWriterLock::for_minecraft(game.root(), &directory).map_err(io::Error::other)?;
-    sidecar::record_playtime(&directory, duration)
+    sidecar::record_playtime(game, &directory, duration).map_err(io::Error::from)
 }
 
 fn version_directory(game: &GameDir, folder: &str) -> io::Result<PathBuf> {

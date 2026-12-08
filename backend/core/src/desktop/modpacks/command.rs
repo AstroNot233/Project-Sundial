@@ -19,7 +19,6 @@ use super::{
 };
 use crate::desktop::data::DataRoot;
 use crate::desktop::downloads::{DownloadCenter, StageKind};
-use crate::desktop::installation::MinecraftPackSource;
 use crate::desktop::settings::DownloadOptions;
 
 #[derive(Clone)]
@@ -165,7 +164,7 @@ impl ModpackHandler {
                 let pack = pack.shared_pack();
                 let owner = super::install::begin_task(&self.downloads, &folder)?;
                 let plan = plan_pack(&pack, &selected, automatic, &context, &owner).await?;
-                let destination = minecraft.map(|root| (root, folder, minecraft_source(&pack)));
+                let destination = minecraft.map(|root| (root, folder));
                 PendingInstall::new(data, name.clone(), plan, destination, owner).await?
             }
             Source::Resume {
@@ -216,15 +215,6 @@ async fn plan_pack(
     };
     stage.done();
     Ok(plan)
-}
-
-fn minecraft_source(pack: &axlauncher_modpack::Pack) -> MinecraftPackSource {
-    MinecraftPackSource {
-        provider: pack.source().label().to_owned(),
-        project_id: None,
-        version_id: pack.version().to_owned(),
-        file_name: pack.file_name().map(str::to_owned),
-    }
 }
 
 impl Handler<ModpackCommand> for ModpackHandler {

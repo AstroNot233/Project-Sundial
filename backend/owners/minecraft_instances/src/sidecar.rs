@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 use axlauncher_domain::memory::MaximumHeap;
-use axlauncher_storage::{AtomicFile, ManagedFile, is_real_directory};
+use axlauncher_domain::pack::{PackLink, PackLock};
+use axlauncher_storage::{AtomicFile, GameAccess, GameDir, ManagedFile, is_real_directory};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -30,7 +32,8 @@ pub struct Settings {
     isolated: bool,
     memory: Option<MaximumHeap>,
     playtime: Playtime,
-    source: Option<Source>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pack: Option<Box<PackLink>>,
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
 }
@@ -42,7 +45,7 @@ impl Default for Settings {
             isolated: true,
             memory: None,
             playtime: Playtime::default(),
-            source: None,
+            pack: None,
             extra: BTreeMap::new(),
         }
     }
@@ -61,8 +64,8 @@ impl Settings {
         &self.playtime
     }
 
-    pub fn source(&self) -> Option<&Source> {
-        self.source.as_ref()
+    pub fn pack(&self) -> Option<&PackLink> {
+        self.pack.as_deref()
     }
 }
 
@@ -75,62 +78,127 @@ pub struct Playtime {
     pub last_played_at: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Source {
-    pub provider: String,
-    pub project_id: Option<String>,
-    pub version_id: String,
-    pub file_name: Option<String>,
+/// Why the launcher could not read or update native instance settings.
+#[derive(Debug)]
+pub enum SidecarError {
+    UnsupportedSchema { found: Option<u64> },
+    Invalid { path: PathBuf, reason: String },
+    Io(io::Error),
+    Linked,
 }
 
-pub(super) fn read(directory: &Path) -> io::Result<Settings> {
+impl fmt::Display for SidecarError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedSchema { found: Some(found) } => {
+                write!(formatter, "Unsupported sidecar schema {found}")
+            }
+            Self::UnsupportedSchema { found: None } => {
+                formatter.write_str("Missing or invalid sidecar schema version")
+            }
+            Self::Invalid { path, reason } => write!(formatter, "{}: {reason}", path.display()),
+            Self::Io(error) => error.fmt(formatter),
+            Self::Linked => {
+                formatter.write_str("Unlink the modpack before turning off instance isolation.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SidecarError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for SidecarError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<SidecarError> for io::Error {
+    fn from(error: SidecarError) -> Self {
+        match error {
+            SidecarError::Io(source) => source,
+            SidecarError::Linked => Self::other(error),
+            _ => Self::new(io::ErrorKind::InvalidData, error),
+        }
+    }
+}
+
+pub(super) fn read(directory: &Path) -> Result<Settings, SidecarError> {
     let path = ManagedFile::MinecraftInstanceSettings.path(directory);
     let Some(bytes) = read_sidecar(&path)? else {
         return Ok(Settings::default());
     };
-    let error = |reason: &dyn std::fmt::Display| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{}: {reason}", path.display()),
-        )
-    };
-    let value: Value = serde_json::from_slice(&bytes).map_err(|cause| error(&cause))?;
-    if let Some(schema) = value.get("schema_version")
-        && schema.as_u64() != Some(u64::from(SCHEMA_VERSION))
-    {
-        return Err(error(&format_args!("Unsupported sidecar schema {schema}")));
+    let value: Value = serde_json::from_slice(&bytes).map_err(|cause| invalid(&path, cause))?;
+    let found = value.get("schema_version").and_then(Value::as_u64);
+    if found != Some(u64::from(SCHEMA_VERSION)) {
+        return Err(SidecarError::UnsupportedSchema { found });
     }
-    serde_json::from_value(value).map_err(|cause| error(&cause))
+    let settings: Settings =
+        serde_json::from_value(value).map_err(|cause| invalid(&path, cause))?;
+    if let Some(pack) = settings.pack() {
+        pack.validate().map_err(|reason| invalid(&path, reason))?;
+        if !settings.isolated() {
+            return Err(invalid(&path, "a linked instance must be isolated"));
+        }
+    }
+    Ok(settings)
 }
 
-fn read_sidecar(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+fn invalid(path: &Path, reason: impl fmt::Display) -> SidecarError {
+    SidecarError::Invalid {
+        path: path.to_owned(),
+        reason: reason.to_string(),
+    }
+}
+
+fn read_sidecar(path: &Path) -> Result<Option<Vec<u8>>, SidecarError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid(path, "the sidecar path must have a parent"))?;
     match parent.symlink_metadata() {
         Ok(metadata) if is_real_directory(&metadata) => (),
-        Ok(_) => return Err(io::ErrorKind::NotADirectory.into()),
+        Ok(_) => {
+            return Err(invalid(
+                path,
+                "the sidecar directory must be a real directory",
+            ));
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     }
     match path.symlink_metadata() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-        Ok(metadata) if metadata.is_file() => fs::read(path).map(Some),
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{} is not a regular sidecar file.", path.display()),
-        )),
+        Err(error) => Err(error.into()),
+        Ok(metadata) if metadata.is_file() => Ok(Some(fs::read(path)?)),
+        Ok(_) => Err(invalid(path, "the sidecar must be a regular file")),
     }
 }
 
-pub(super) fn change(directory: &Path, change: SettingChange) -> io::Result<()> {
+pub(super) fn change(
+    game: &GameDir,
+    directory: &Path,
+    change: SettingChange,
+) -> Result<(), SidecarError> {
+    let _writer = lock_settings(game, directory)?;
     let mut settings = read(directory)?;
     match change {
+        SettingChange::Isolation(false) if settings.pack.is_some() => {
+            return Err(SidecarError::Linked);
+        }
         SettingChange::Isolation(value) => settings.isolated = value,
         SettingChange::Heap { expected, value } => {
             if settings.memory != expected {
                 return Err(io::Error::other(
                     "The instance heap changed. Reopen the editor to continue.",
-                ));
+                )
+                .into());
             }
             settings.memory = value;
         }
@@ -138,7 +206,12 @@ pub(super) fn change(directory: &Path, change: SettingChange) -> io::Result<()> 
     write(directory, &settings)
 }
 
-pub(super) fn record_playtime(directory: &Path, duration: Duration) -> io::Result<()> {
+pub(super) fn record_playtime(
+    game: &GameDir,
+    directory: &Path,
+    duration: Duration,
+) -> Result<(), SidecarError> {
+    let _writer = lock_settings(game, directory)?;
     let mut settings = read(directory)?;
     let playtime = &mut settings.playtime;
     playtime.total_seconds = playtime.total_seconds.saturating_add(duration.as_secs());
@@ -150,17 +223,54 @@ pub(super) fn record_playtime(directory: &Path, duration: Duration) -> io::Resul
     write(directory, &settings)
 }
 
-fn write(directory: &Path, settings: &Settings) -> io::Result<()> {
-    let path = ManagedFile::MinecraftInstanceSettings.path(directory);
-    let mut staging = AtomicFile::new(&path)?;
-    staging
-        .file()
-        .write_all(&serde_json::to_vec_pretty(settings)?)?;
-    staging.commit(&path)
+fn lock_settings(game: &GameDir, directory: &Path) -> io::Result<fs::File> {
+    game.lock(GameAccess::WriteInstanceSettings(directory))
+        .map_err(io::Error::other)
 }
 
-pub(super) fn set_source(directory: &Path, source: Source) -> io::Result<()> {
-    let mut settings = read(directory)?;
-    settings.source = Some(source);
+fn write(directory: &Path, settings: &Settings) -> Result<(), SidecarError> {
+    let path = ManagedFile::MinecraftInstanceSettings.path(directory);
+    write_document(&path, settings)
+}
+
+pub(super) fn set_staged_pack(
+    directory: &Path,
+    link: &PackLink,
+    lock: &PackLock,
+) -> Result<(), SidecarError> {
+    let path = ManagedFile::MinecraftPackLock.path(directory);
+    link.validate().map_err(|reason| invalid(&path, reason))?;
+    lock.validate().map_err(|reason| invalid(&path, reason))?;
+    let sidecar = ManagedFile::MinecraftInstanceSettings.path(directory);
+    if read_sidecar(&sidecar)?.is_some() {
+        return Err(invalid(&sidecar, "the private stage already has a sidecar"));
+    }
+    let settings = Settings {
+        pack: Some(Box::new(link.clone())),
+        ..Settings::default()
+    };
+    write_document(&path, lock)?;
     write(directory, &settings)
 }
+
+pub(super) fn read_pack_lock(directory: &Path) -> Result<Option<PackLock>, SidecarError> {
+    if read(directory)?.pack().is_none() {
+        return Ok(None);
+    }
+    let path = ManagedFile::MinecraftPackLock.path(directory);
+    let bytes = read_sidecar(&path)?.ok_or_else(|| invalid(&path, "the pack lock is missing"))?;
+    let lock: PackLock = serde_json::from_slice(&bytes).map_err(|cause| invalid(&path, cause))?;
+    lock.validate().map_err(|reason| invalid(&path, reason))?;
+    Ok(Some(lock))
+}
+
+fn write_document(path: &Path, document: &impl Serialize) -> Result<(), SidecarError> {
+    let bytes = serde_json::to_vec_pretty(document).map_err(|cause| invalid(path, cause))?;
+    let mut staging = AtomicFile::new(path)?;
+    staging.file().write_all(&bytes)?;
+    Ok(staging.commit(path)?)
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/backend/owners/minecraft_instances/src/sidecar.rs"]
+mod tests;

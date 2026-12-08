@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
-use axlauncher_domain::{is_visible_instance_name, memory::MaximumHeap};
+use axlauncher_domain::{is_visible_instance_name, memory::MaximumHeap, pack::PackLink};
 use axlauncher_storage::DirectoryDocument;
 
 use resources::relative_path;
@@ -23,6 +23,7 @@ mod discovery;
 mod folders;
 mod game;
 mod installation;
+mod pack;
 mod resource_directory;
 mod resources;
 mod staged;
@@ -44,6 +45,7 @@ pub use discovery::{DiscoveredProfile, DiscoveryError, ProfileDiscovery, discove
 pub use folders::{ProfileFolderName, delete_folder, open_folder};
 pub use game::{Game, Loader};
 pub use installation::{mark_failed, mark_installed};
+pub use pack::{read_pack_lock, unlink_pack};
 pub use resource_directory::{ContentDestination, ContentFileError, ContentFileStamp};
 pub use resources::{
     Resource, ResourceKind, ToggleState, content_kind, count_enabled_mods, data_pack_worlds,
@@ -76,7 +78,7 @@ pub struct Profile {
     pub install: Install,
     #[serde(default)]
     pub playtime: Playtime,
-    pub source: Option<Source>,
+    pack: Option<Box<PackLink>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -112,15 +114,6 @@ pub struct Playtime {
     pub total_seconds: u64,
     pub session_count: u64,
     pub last_played_at: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[non_exhaustive]
-pub struct Source {
-    pub provider: String,
-    pub project_id: String,
-    pub version_id: String,
-    pub file_name: Option<String>,
 }
 
 /// A missing marker means the directory is not an `.axlprofile` instance.
@@ -192,6 +185,9 @@ fn validate(profile: &Profile) -> Result<(), String> {
     if let Some(game) = &profile.game {
         validate_game(game)?;
     }
+    if let Some(pack) = &profile.pack {
+        pack.validate()?;
+    }
     Ok(())
 }
 
@@ -242,7 +238,7 @@ impl Profile {
             memory: None,
             install: Install::default(),
             playtime: Playtime::default(),
-            source: None,
+            pack: None,
         }
     }
 
@@ -256,6 +252,15 @@ impl Profile {
 
     pub fn memory(&self) -> Option<MaximumHeap> {
         self.memory
+    }
+
+    pub fn pack(&self) -> Option<&PackLink> {
+        self.pack.as_deref()
+    }
+
+    pub fn with_pack(mut self, pack: PackLink) -> Self {
+        self.pack = Some(Box::new(pack));
+        self
     }
 }
 

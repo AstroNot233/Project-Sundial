@@ -1002,6 +1002,7 @@ name = "axlauncher_modpack"
 version = "0.1.0"
 dependencies = [
  "axlauncher_attributes",
+ "axlauncher_domain",
  "axlauncher_download_spi",
  "axlauncher_spi",
  "futures",

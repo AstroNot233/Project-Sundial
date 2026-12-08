@@ -90,6 +90,7 @@ pub enum ManagedFile<'name> {
     SettingsQuarantine(usize),
     InstanceContentCache,
     InstanceContentStaging,
+    InstancePackLock,
     ContentChangeJournal,
     InstanceRuntime,
     StagedInstance,
@@ -104,6 +105,7 @@ pub enum ManagedFile<'name> {
     MinecraftVanillaInput,
     MinecraftLoaderInput,
     MinecraftInstanceSettings,
+    MinecraftPackLock,
     MinecraftProcessorIncomplete,
     MinecraftContentCache,
     MinecraftContentStaging,
@@ -140,6 +142,7 @@ impl ManagedFile<'_> {
             }
             Self::InstanceContentCache => directory.join(".axlcache"),
             Self::InstanceContentStaging => directory.join(".axl-staging"),
+            Self::InstancePackLock => directory.join(".axlpack"),
             Self::ContentChangeJournal => directory.join("changes.json"),
             Self::InstanceRuntime => directory.join(".axl-runtime"),
             Self::StagedInstance => directory.join(crate::instance_paths::STAGED_INSTANCE),
@@ -158,6 +161,7 @@ impl ManagedFile<'_> {
             Self::MinecraftVanillaInput => minecraft::inputs(directory).join("vanilla.json"),
             Self::MinecraftLoaderInput => minecraft::inputs(directory).join("loader.json"),
             Self::MinecraftInstanceSettings => minecraft::private_path(directory, "instance.json"),
+            Self::MinecraftPackLock => minecraft::private_path(directory, "pack-lock.json"),
             Self::MinecraftProcessorIncomplete => {
                 minecraft::private_path(directory, "processors-incomplete")
             }

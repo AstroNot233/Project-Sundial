@@ -132,7 +132,11 @@ fn discovery_reports_broken_documents_and_never_rewrites_an_unknown_schema() {
     assert_eq!(entries.len(), 2);
     assert!(entries[0].issues()[0].contains("Unsupported sidecar schema 9"));
     assert!(entries[1].issues()[0].contains("cannot parse"));
-    assert!(entries[0].settings().isolated());
+    assert!(matches!(
+        entries[0].settings_state(),
+        SettingsState::Unsupported { found: Some(9) }
+    ));
+    assert!(entries[0].settings().is_none());
     assert_eq!(fs::read(sidecar).unwrap(), original);
 }
 

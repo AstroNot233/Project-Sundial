@@ -6,7 +6,7 @@ use axlauncher_state::MinecraftRoot;
 use axlauncher_state::profile::StagedProfile;
 use axlauncher_storage::{DataDir, DataPath};
 
-use crate::desktop::installation::{MinecraftPackSource, StagedMinecraftPack};
+use crate::desktop::installation::StagedMinecraftPack;
 
 pub(super) struct Staging {
     directory: PathBuf,
@@ -21,11 +21,11 @@ enum Stage {
 impl Staging {
     pub(super) fn new(
         data: &DataDir,
-        minecraft: Option<(MinecraftRoot, String, MinecraftPackSource)>,
+        minecraft: Option<(MinecraftRoot, String)>,
     ) -> Result<Self, String> {
         let (directory, stage) = match minecraft {
-            Some((root, name, source)) => {
-                let stage = StagedMinecraftPack::new(data, &root, &name, source)?;
+            Some((root, name)) => {
+                let stage = StagedMinecraftPack::new(data, &root, &name)?;
                 (
                     stage.directory().to_owned(),
                     Stage::Minecraft(Arc::new(stage)),

@@ -96,7 +96,10 @@ async fn commit_prepared(
     let result = tokio::task::spawn_blocking(move || {
         let publication = prepared.publish(
             |data| DesktopInstances::new(data, &events),
-            |pack, data, target| pack.publish(data, &events, target, &metadata).map(|_| ()),
+            |pack, data, target| {
+                pack.publish(data, &events, target, &metadata, None)
+                    .map(|_| ())
+            },
             &metadata,
         );
         finish(publication, &suspended, &events)

@@ -4,11 +4,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use axlauncher_domain::pack::PackLock;
 use axlauncher_storage::{move_instance_folder, stage_instance};
 
 use super::{
-    ContentStage, Profile, ProfileFolderName, ProfileWriteError, installation::set_ready, save,
-    validate,
+    ContentStage, Profile, ProfileFolderName, ProfileWriteError, installation::set_ready,
+    pack::write_staged_lock, save, validate,
 };
 
 /// A new instance that becomes discoverable only when it is published.
@@ -38,9 +39,10 @@ impl StagedProfile {
         self,
         profile: Profile,
         version_id: &str,
+        pack_lock: Option<&PackLock>,
     ) -> Result<PathBuf, ProfileWriteError> {
         let destination = self.instances().join(profile.id());
-        self.publish(profile, version_id, destination)
+        self.publish(profile, version_id, destination, pack_lock)
     }
 
     /// Publishes to the chosen folder and keeps staging intact if publishing fails.
@@ -49,9 +51,10 @@ impl StagedProfile {
         profile: Profile,
         version_id: &str,
         folder: &ProfileFolderName,
+        pack_lock: Option<&PackLock>,
     ) -> Result<PathBuf, ProfileWriteError> {
         let destination = folder.path_in(self.instances());
-        self.publish(profile, version_id, destination)
+        self.publish(profile, version_id, destination, pack_lock)
     }
 
     fn instances(&self) -> &Path {
@@ -66,6 +69,7 @@ impl StagedProfile {
         mut profile: Profile,
         version_id: &str,
         destination: PathBuf,
+        pack_lock: Option<&PackLock>,
     ) -> Result<PathBuf, ProfileWriteError> {
         if !set_ready(&mut profile, version_id) {
             return Err(ProfileWriteError::Invalid {
@@ -73,6 +77,7 @@ impl StagedProfile {
             });
         }
         validate(&profile).map_err(|reason| ProfileWriteError::Invalid { reason })?;
+        write_staged_lock(&self.directory, &profile, pack_lock)?;
         save(&self.directory, &profile)?;
         move_instance_folder(&self.directory, &destination).map_err(|source| {
             ProfileWriteError::Write {

@@ -200,7 +200,7 @@ queueing and transfer.
 | `axlauncher_ui` | [ui](../../frontend/ui/src/lib.rs) | Palette, theme installation and component re-exports. |
 | `axlauncher_content_render` | [content-render](../../frontend/content-render/src/lib.rs) | UI library for native Markdown and HTML rendering, with shared link and image handling. It uses `axlauncher_ui` for rendering and an injected asynchronous image transport. Callers can supply a document base URL. Each document owns up to 128 image requests, charges its 128 MiB pixel budget during decoding, and releases its image assets on destruction. The library bounds concurrent loads and decodes. HTTP access stays with `network`. |
 | `axlauncher_frontend` | [frontend](../../frontend/app/src/lib.rs) | Root view, interaction state, windows and UI task lifecycle. |
-| `axlauncher_modpack` | [modpack](../../backend/owners/modpack/src/lib.rs) | Pure readers for modpack distribution inputs, plus file selection and override planning. It may depend on provider contracts, never their implementations. Core owns acquisition, staging and publication. |
+| `axlauncher_modpack` | [modpack](../../backend/owners/modpack/src/lib.rs) | Pure readers for modpack distribution inputs, plus file selection and override planning. It uses provider contracts and pure pack types from domain. Core owns acquisition, staging and publication. |
 | `axlauncher_mmc_convert` | [mmc-convert](../../tools/mmc-convert/src/main.rs) | Standalone conversion of selected MultiMC exports into native, isolated profiles. It uses the archive reader and backend owners directly, without Core, the desktop scheduler or the event bus. |
 | `axlauncher_platform_windows` | [Windows](../../host/windows/src/main.rs) | Windows executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
 | `axlauncher_platform_linux` | [Linux](../../host/linux/src/main.rs) | Linux executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
@@ -241,6 +241,8 @@ queueing and transfer.
 3. Core systems normally depend only on domain and the SPI crates they use.
    Any crate that owns a compatibility branch may depend on `axlauncher_attributes` for compile-time marker macros; `axlauncher_attributes` itself has no dependencies.
    Launcher SPI uses domain and network SPI; download SPI uses network SPI.
+   Modpack, State and Minecraft instances share the pack values and relative-path
+   validation in `axlauncher_domain::pack`.
    Instance content uses launcher SPI, download SPI and the content index, with Core supplying the desktop adapters.
    App-facing code accesses the contracts through `core`, without an edge to
    another provider implementation.

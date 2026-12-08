@@ -21,7 +21,7 @@ use super::ContentError;
 pub struct ContentInstance {
     directory: PathBuf,
     owner: Owner,
-    modpack: bool,
+    linked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,19 +40,19 @@ impl ContentInstance {
         Self::profile_entry(
             entry.directory.clone(),
             entry.profile.id().to_owned(),
-            entry.profile.source.is_some(),
+            entry.profile.pack().is_some(),
         )
     }
 
     pub(in crate::desktop::events::content) fn profile_entry(
         directory: PathBuf,
         id: String,
-        modpack: bool,
+        linked: bool,
     ) -> Self {
         Self {
             directory,
             owner: Owner::Profile(id),
-            modpack,
+            linked,
         }
     }
 
@@ -62,7 +62,7 @@ impl ContentInstance {
         content: ContentLocation,
         game: Option<GameTarget>,
         optifine: bool,
-        modpack: bool,
+        linked: bool,
     ) -> Self {
         Self {
             directory,
@@ -72,7 +72,7 @@ impl ContentInstance {
                 game,
                 optifine,
             },
-            modpack,
+            linked,
         }
     }
 
@@ -93,7 +93,7 @@ impl ContentInstance {
     }
 
     pub fn is_modpack(&self) -> bool {
-        self.modpack
+        self.linked
     }
 
     pub(super) fn game_directory(&self) -> &Path {

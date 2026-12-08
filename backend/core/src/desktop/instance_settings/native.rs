@@ -87,7 +87,7 @@ impl Target {
                 expected,
                 value: memory,
             })
-            .map_err(EditError::Native)?;
+            .map_err(|error| EditError::Native(error.into()))?;
         if memory != expected {
             commits.publish(Some(self.event_id()), InstanceChange::HeapChanged(memory));
         }
@@ -110,7 +110,7 @@ impl Target {
         let edits = self.edits()?;
         edits
             .configure(SettingChange::Isolation(isolated))
-            .map_err(EditError::Native)?;
+            .map_err(|error| EditError::Native(error.into()))?;
         commits.publish(
             Some(self.event_id()),
             InstanceChange::IsolationChanged(isolated),

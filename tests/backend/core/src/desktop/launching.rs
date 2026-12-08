@@ -167,7 +167,7 @@ fn a_converted_profile_keeps_its_isolated_runtime_after_publication() {
     assert!(profile::discover(instances).instances.is_empty());
 
     let directory = staged
-        .publish_installed(Profile::new("Converted", Some(game)), version)
+        .publish_installed(Profile::new("Converted", Some(game)), version, None)
         .unwrap();
     let discovered = profile::discover(instances);
     let entry = &discovered.instances[0];

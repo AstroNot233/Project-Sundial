@@ -12,6 +12,7 @@ license.workspace = true
 
 [dependencies]
 axlauncher_attributes = { workspace = true }
+axlauncher_domain = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_spi = { workspace = true }
 futures = { workspace = true }
