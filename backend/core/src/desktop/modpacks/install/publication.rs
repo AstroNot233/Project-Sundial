@@ -23,6 +23,54 @@ pub(in crate::desktop::modpacks) enum Publication {
 }
 
 impl PreparedInstall {
+    pub(in crate::desktop::modpacks) fn is_upgrade(&self) -> bool {
+        self.pending.is_upgrade()
+    }
+
+    pub(in crate::desktop::modpacks) fn publish_upgrade(
+        self,
+        events: &crate::desktop::events::DesktopEvents,
+    ) -> Publication {
+        let Self { pending, error, .. } = self;
+        let task = pending.owner.stages();
+        if task.cancellation().is_cancelled() {
+            return pending.cancel();
+        }
+        let (None, true, Some(version), Some(upgrade), Some(link)) = (
+            &error,
+            pending.pack.is_ready(),
+            &pending.version,
+            &pending.upgrade,
+            &pending.link,
+        ) else {
+            return pending.suspend(error);
+        };
+        let input = super::super::upgrade::PublicationInput {
+            data: &pending.data,
+            events,
+            pack: &pending.pack,
+            link,
+            game: &pending.game,
+            version,
+            task: &task,
+        };
+        let (outcome, terminal) = match super::super::upgrade::publish(input, upgrade) {
+            Ok(terminal) => (TaskOutcome::Completed, terminal),
+            Err(_) if task.cancellation().is_cancelled() => return pending.cancel(),
+            Err(ModpackInstallError::UpgradeDrift) => {
+                (TaskOutcome::Failed, ModpackTerminalOutcome::UpgradeDrift)
+            }
+            Err(error) => (
+                TaskOutcome::Failed,
+                ModpackTerminalOutcome::Failed {
+                    reason: error.to_string(),
+                },
+            ),
+        };
+        pending.owner.finish(outcome);
+        Publication::Settled(terminal)
+    }
+
     pub(in crate::desktop::modpacks) fn publish(
         self,
         bind_instances: impl FnOnce(DataDir) -> DesktopInstances,

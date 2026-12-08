@@ -100,6 +100,7 @@ impl RootView {
             instance_subscriptions: instances::InstanceBindings::default(),
             java: init.java,
             modpack_attempts: init.modpack_attempts,
+            pack_checks: std::collections::HashMap::new(),
             download_sources: init.download_sources,
             #[cfg(feature = "dev-tools")]
             inspection: instances::launch::Inspection::default(),

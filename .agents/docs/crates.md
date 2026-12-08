@@ -438,9 +438,10 @@ Each modpack attempt reserves one reliable terminal in the system scope
 before admission. The pipeline projects the latest progress in the attempt's
 installation scope and resolves the private reply after terminal delivery.
 The finalizer promotes a complete pack under the owning root's commit order
-and publishes the versioned instance creation there. Core keeps suspended
-staging private. The reply carries the manual prompts and an opaque,
-single-use resume token. Provider URLs are not event payloads.
+and publishes the versioned instance creation or upgrade there. Core keeps
+suspended staging private. The reply carries the options, manual prompts or
+upgrade review and an opaque, single-use resume token. Provider URLs are not
+event payloads.
 
 Each launch attempt reserves a launch scope and one terminal identity before
 the front end subscribes. The attempt publishes `Requested`, `Prepared`,

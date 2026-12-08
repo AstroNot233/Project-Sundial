@@ -79,6 +79,8 @@ pub(crate) struct RootView {
     instance_subscriptions: instances::InstanceBindings,
     java: Entity<java::JavaPanel>,
     modpack_attempts: Entity<ModpackAttempts>,
+    pack_checks:
+        HashMap<axlauncher_core::desktop::instance_model::InstanceId, discover_modpacks::PackCheck>,
     downloads: Entity<downloads::DownloadsPanel>,
     #[cfg(feature = "dev-tools")]
     download_debug: Entity<download_debug::DownloadDebug>,

@@ -243,6 +243,11 @@ fn task_status(attempt: &Attempt, cx: &App) -> (ProgressState, NoteTone, String)
                 .clone()
                 .unwrap_or_else(|| tr(cx, "modpacks.progress.failed").into()),
         ),
+        Phase::Review { .. } => (
+            ProgressState::Determinate(last),
+            NoteTone::Accent,
+            tr(cx, "downloads.review-status").into(),
+        ),
         Phase::Finished(outcome) => finished_status(outcome, last, cx),
     }
 }
@@ -306,6 +311,7 @@ fn task_action(
             cx,
         )
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(DiscoverEvent::DismissAttempt(key)))),
+        Phase::Review { .. } => return axlauncher_ui::div().into_any_element(),
     }
     .into_any_element()
 }

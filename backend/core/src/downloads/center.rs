@@ -84,7 +84,8 @@ impl DownloadCenter {
         };
         if !matches!(
             task.state,
-            TaskState::Running | TaskState::NeedsAction(NeedsAction::ChooseOptions { .. })
+            TaskState::Running
+                | TaskState::NeedsAction(NeedsAction::ChooseOptions { .. } | NeedsAction::Review)
         ) || !task.cancellation.try_cancel()
         {
             return false;

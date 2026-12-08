@@ -63,6 +63,7 @@ pub enum InstallPurpose {
 pub enum DownloadTaskKind {
     Install { purpose: InstallPurpose },
     Modpack,
+    ModpackUpgrade,
     ContentInstall,
     ContentSwitch,
     ContentUpgrade,
@@ -113,6 +114,7 @@ impl TaskState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeedsAction {
     ChooseOptions { count: usize },
+    Review,
     ManualFiles { count: usize },
     Retry,
 }

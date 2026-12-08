@@ -7,12 +7,12 @@ use axlauncher_core::desktop::{
     downloads::TaskId,
     modpacks::{
         ModpackCancellation, ModpackInstallError, ModpackInstallResult, ModpackOptionView,
-        ModpackResume, ModpackTerminalOutcome,
+        ModpackResume, ModpackTerminalOutcome, PackUpgradeReview,
     },
 };
 use axlauncher_ui::{App, AppContext, Entity, Task};
 
-use super::{DiscoverPack, ManualDownloads};
+use super::{DiscoverPack, ManualDownloads, UpgradeAttempt};
 use crate::modpacks::Progress;
 
 pub(crate) struct Attempt {
@@ -21,6 +21,7 @@ pub(crate) struct Attempt {
     pub(crate) phase: Phase,
     pub(crate) discover: Option<DiscoverPack>,
     pub(crate) import_name: Option<String>,
+    pub(crate) upgrade: Option<UpgradeAttempt>,
     pub(crate) last_percent: Option<f32>,
     pub(super) _watcher: Task<()>,
 }
@@ -44,6 +45,10 @@ pub(crate) enum Phase {
         resume: ModpackResume,
         error: Option<String>,
     },
+    Review {
+        resume: ModpackResume,
+        review: PackUpgradeReview,
+    },
     Finished(ModpackTerminalOutcome),
 }
 
@@ -53,6 +58,7 @@ impl Attempt {
             .as_ref()
             .map(|origin| origin.name.as_str())
             .or(self.import_name.as_deref())
+            .or_else(|| self.upgrade.as_ref().map(|origin| origin.name.as_str()))
     }
     #[cfg(test)]
     pub(crate) fn progress(&self) -> Option<Progress> {
@@ -73,6 +79,7 @@ impl Attempt {
         match &self.phase {
             Phase::NeedsFiles { resume, .. }
             | Phase::Retry { resume, .. }
+            | Phase::Review { resume, .. }
             | Phase::NeedsOptions { resume, .. } => Some(resume),
             _ => None,
         }
@@ -88,32 +95,33 @@ impl Attempt {
         result: Result<ModpackInstallResult, ModpackInstallError>,
         app: &mut App,
     ) -> ModpackTerminalOutcome {
-        let (outcome, resume, files, options) = match result {
-            Ok(result) => {
-                let outcome = result.outcome().clone();
-                let options = result.options().to_vec();
-                let (resume, files) = result.into_resume();
-                (outcome, resume, files, options)
-            }
-            Err(error) => (
-                ModpackTerminalOutcome::Failed {
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                let outcome = ModpackTerminalOutcome::Failed {
                     reason: error.to_string(),
-                },
-                None,
-                Vec::new(),
-                Vec::new(),
-            ),
+                };
+                self.phase = Phase::Finished(outcome.clone());
+                return outcome;
+            }
         };
+        let outcome = result.outcome().clone();
+        let options = result.options().to_vec();
+        let selected = result.preselected().clone();
+        let review = result.review().cloned();
+        let (resume, files) = result.into_resume();
         let previous = std::mem::replace(&mut self.phase, Phase::Finished(outcome.clone()));
         let Some(resume) = resume else {
             return outcome;
         };
         self.task = Some(resume.task_id());
-        self.phase = if matches!(outcome, ModpackTerminalOutcome::NeedsOptions { .. }) {
+        self.phase = if let Some(review) = review {
+            Phase::Review { resume, review }
+        } else if matches!(outcome, ModpackTerminalOutcome::NeedsOptions { .. }) {
             Phase::NeedsOptions {
                 resume,
                 options,
-                selected: BTreeSet::new(),
+                selected,
             }
         } else if files.is_empty() {
             let error = match &outcome {

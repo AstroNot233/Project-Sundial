@@ -9,8 +9,8 @@ use std::{
 use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::DataDir;
 
-use super::{CatalogPack, ModpackInspectView, ModpackResume};
-use crate::desktop::{data::DataRoot, settings::DownloadOptions};
+use super::{CatalogPack, ModpackInspectView, ModpackResume, PackUpdate, ReviewDecision};
+use crate::desktop::{content::ContentInstance, data::DataRoot, settings::DownloadOptions};
 
 #[derive(Clone)]
 pub(super) enum Source {
@@ -27,6 +27,11 @@ pub(super) enum Source {
         automatic: bool,
         minecraft: Option<MinecraftRoot>,
     },
+    Upgrade {
+        data: DataDir,
+        instance: ContentInstance,
+        update: Box<PackUpdate>,
+    },
     Resume {
         resume: ModpackResume,
         choice: ResumeChoice,
@@ -37,6 +42,8 @@ pub(super) enum Source {
 pub(super) enum ResumeChoice {
     Files { skip_manual: bool },
     Options(BTreeSet<String>),
+    Review(ReviewDecision),
+    EditUpgradeOptions,
 }
 
 /// Inputs for a fresh or resumed attempt, with no backend execution handles.
@@ -49,6 +56,66 @@ pub struct ModpackRequest {
 }
 
 impl ModpackRequest {
+    /// Editing options keeps the acquired archive and invalidates the current review.
+    pub fn edit_upgrade_options(
+        resume: ModpackResume,
+        folder: String,
+        options: DownloadOptions,
+    ) -> Self {
+        Self {
+            source: Source::Resume {
+                resume,
+                choice: ResumeChoice::EditUpgradeOptions,
+            },
+            folder,
+            options,
+            local: BTreeMap::new(),
+        }
+    }
+
+    /// Starts a reviewed in-place update of a linked workspace profile.
+    pub fn upgrade(
+        data: DataRoot,
+        instance: ContentInstance,
+        update: PackUpdate,
+        options: DownloadOptions,
+    ) -> Self {
+        let folder = instance
+            .directory()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        Self {
+            source: Source::Upgrade {
+                data: data.0,
+                instance,
+                update: Box::new(update),
+            },
+            folder,
+            options,
+            local: BTreeMap::new(),
+        }
+    }
+
+    /// Applies decisions to the exact review that produced this resume token.
+    pub fn confirm_review(
+        resume: ModpackResume,
+        decision: ReviewDecision,
+        folder: String,
+        options: DownloadOptions,
+    ) -> Self {
+        Self {
+            source: Source::Resume {
+                resume,
+                choice: ResumeChoice::Review(decision),
+            },
+            folder,
+            options,
+            local: BTreeMap::new(),
+        }
+    }
+
     pub fn catalog(
         data: DataRoot,
         pack: CatalogPack,

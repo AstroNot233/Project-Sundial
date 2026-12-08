@@ -11,11 +11,11 @@ use axlauncher_state::profile::{read, read_pack_lock};
 use axlauncher_storage::ScratchSpace;
 
 use super::*;
-use crate::desktop::downloads::{NeedsAction, TaskState};
+use crate::desktop::downloads::{DownloadTaskKind, NeedsAction, TaskState};
 use crate::desktop::modpacks::{
     archive::PackArchive,
     finalize::finish_options,
-    install::begin_task,
+    install::begin_pack_task,
     options::{AwaitingOptions, CatalogInstall, option_labels},
 };
 
@@ -99,20 +99,28 @@ fn abandoning_or_cancelling_an_options_pause_releases_its_archive() {
 }
 
 fn waiting_pack(fixture: &Fixture) -> (AwaitingOptions, PathBuf) {
+    waiting_pack_for(fixture, DownloadTaskKind::Modpack, VERSION)
+}
+
+pub(super) fn waiting_pack_for(
+    fixture: &Fixture,
+    kind: DownloadTaskKind,
+    minecraft: &str,
+) -> (AwaitingOptions, PathBuf) {
     let temporary = fixture.data.scratch(ScratchSpace::Task).unwrap();
     let scratch = temporary.path().to_owned();
     let name = "fixture.mrpack";
     zip(
         &scratch.join(name),
         "modrinth.index.json",
-        r#"{
+        &r#"{
         "formatVersion":1, "game":"minecraft", "name":"Fixture", "versionId":"1",
         "dependencies":{"minecraft":"1.20.1"}, "files":[{
             "path":"mods/optional.jar", "env":{"client":"optional","server":"unsupported"},
             "fileSize":3, "downloads":["https://cdn.modrinth.com/optional.jar"],
             "hashes":{"sha1":"a9993e364706816aba3e25717850c26c9cd0d89d",
             "sha512":"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"}
-        }] }"#,
+        }] }"#.replace(VERSION, minecraft),
     );
     let archive = PackArchive::inspect_saved(temporary, name).unwrap();
     let options = block_on(option_labels(archive.pack()));
@@ -124,7 +132,7 @@ fn waiting_pack(fixture: &Fixture) -> (AwaitingOptions, PathBuf) {
         archive_sha1: "a".repeat(40),
         options: BTreeSet::new(),
     };
-    let owner = begin_task(&fixture.events.download_center(), "Fixture").unwrap();
+    let owner = begin_pack_task(&fixture.events.download_center(), "Fixture", kind).unwrap();
     (
         AwaitingOptions {
             catalog: CatalogInstall { link, archive },
@@ -133,6 +141,7 @@ fn waiting_pack(fixture: &Fixture) -> (AwaitingOptions, PathBuf) {
             automatic: true,
             owner,
             options,
+            upgrade: None,
         },
         scratch,
     )

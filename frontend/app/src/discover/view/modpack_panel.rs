@@ -4,6 +4,7 @@
 use axlauncher_core::desktop::content_catalog::{
     ProjectKind, ProjectSummary, ReleaseChannel, VersionSummary,
 };
+use axlauncher_core::desktop::instance_model::InstanceId;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, Anchor, AnyElement, App, Context, DesignIcon, Disableable, Div, ElementId, Icon,
@@ -16,7 +17,7 @@ use axlauncher_ui::{
 use crate::i18n::{interpolate, tr};
 use crate::modpacks::{mib_number, options_list::check_state};
 
-use super::super::{Discover, instance::loader_label, project_icon::icon_image};
+use super::super::{Discover, DiscoverEvent, instance::loader_label, project_icon::icon_image};
 
 #[path = "modpack_panel/list.rs"]
 mod list;
@@ -115,13 +116,15 @@ impl Discover {
         cart_pack_summary(icon, pack.name.clone(), meta, Some(clear), cx)
     }
 
-    fn installed_pack(&self, cx: &App) -> Option<Div> {
+    fn installed_pack(&self, cx: &Context<'_, Self>) -> Option<Div> {
         let chosen = self.modpack.chosen.as_ref()?;
         let mut links = self.modpack.linked.iter().filter(|pack| {
             pack.provider == chosen.provider && pack.project_id == chosen.project_id
         });
         let first = links.next()?;
-        let count = links.count() + 1;
+        let (count, upgrade) = links.fold((1, first.upgrade), |(count, upgrade), entry| {
+            (count + 1, upgrade.or(entry.upgrade))
+        });
         let label = if count == 1 {
             interpolate(
                 tr(cx, "modpack-panel.installed"),
@@ -133,12 +136,18 @@ impl Discover {
                 &[("count", &count.to_string())],
             )
         };
-        Some(cart_note(
-            label,
-            NoteTone::Accent,
-            Some(Icon::new(IconName::Info)),
-            cx,
-        ))
+        Some(
+            v_flex()
+                .gap_2()
+                .items_start()
+                .child(cart_note(
+                    label,
+                    NoteTone::Accent,
+                    Some(Icon::new(IconName::Info)),
+                    cx,
+                ))
+                .children(upgrade.map(|id| upgrade_instance_button(id, cx))),
+        )
     }
 
     pub(super) fn version_error(&self, error: &str, cx: &Context<'_, Self>) -> AnyElement {
@@ -323,6 +332,12 @@ impl Discover {
             }))
             .into_any_element()
     }
+}
+
+fn upgrade_instance_button(id: InstanceId, cx: &Context<'_, Discover>) -> axlauncher_ui::Button {
+    compact_secondary_button("modpack-panel-update-instance", false, cx)
+        .label(tr(cx, "modpack-panel.update-instance"))
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(DiscoverEvent::UpgradeInstance(id))))
 }
 
 pub(super) fn channel_label(channel: Option<ReleaseChannel>, cx: &App) -> Option<&'static str> {

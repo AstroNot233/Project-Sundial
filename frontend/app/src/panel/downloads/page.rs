@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use axlauncher_core::desktop::downloads::{
-    self, DownloadCenter, DownloadTasksChanged, NeedsAction, TaskId, TaskSnapshot, TaskState,
+    self, DownloadCenter, DownloadTaskKind, DownloadTasksChanged, NeedsAction, TaskId,
+    TaskSnapshot, TaskState,
 };
 use axlauncher_core::desktop::events::{DesktopEvents, EventScope, EventView};
 use axlauncher_ui::prelude::*;
@@ -31,6 +32,7 @@ pub(super) enum ManualAction {
     Skip(TaskId),
     Abandon(TaskId),
     ChooseOptions(TaskId),
+    Review(TaskId),
     OpenManual(TaskId),
     Retry(TaskId),
 }
@@ -246,7 +248,7 @@ impl DownloadsPanel {
         let TaskState::NeedsAction(action) = task.state() else {
             return vec![cancel_button(id, panel, cx)];
         };
-        let options = task_actions(action, id);
+        let options = task_actions(action, id, task.kind());
         options
             .into_iter()
             .map(|(name, label, action)| manual_button(name, label, action, panel.clone(), cx))
@@ -257,6 +259,7 @@ impl DownloadsPanel {
 fn task_actions(
     action: NeedsAction,
     id: TaskId,
+    kind: DownloadTaskKind,
 ) -> Vec<(&'static str, &'static str, ManualAction)> {
     let mut actions = match action {
         NeedsAction::ChooseOptions { .. } => vec![(
@@ -264,16 +267,18 @@ fn task_actions(
             "downloads.choose-options",
             ManualAction::ChooseOptions(id),
         )],
-        NeedsAction::ManualFiles { .. } => vec![
-            (
-                "resolve",
-                "modpack-attempt.resolve",
-                ManualAction::OpenManual(id),
-            ),
-            ("skip", "downloads.skip", ManualAction::Skip(id)),
-        ],
+        NeedsAction::Review => vec![("review", "downloads.review", ManualAction::Review(id))],
+        NeedsAction::ManualFiles { .. } => vec![(
+            "resolve",
+            "modpack-attempt.resolve",
+            ManualAction::OpenManual(id),
+        )],
         NeedsAction::Retry => vec![("retry", "modpacks.retry", ManualAction::Retry(id))],
     };
+    if matches!(action, NeedsAction::ManualFiles { .. }) && kind != DownloadTaskKind::ModpackUpgrade
+    {
+        actions.push(("skip", "downloads.skip", ManualAction::Skip(id)));
+    }
     actions.push(("abandon", "downloads.abandon", ManualAction::Abandon(id)));
     actions
 }

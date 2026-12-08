@@ -39,6 +39,7 @@ pub(super) struct PendingInstall {
     native_name: Option<ProfileFolderName>,
     game_attempted: bool,
     workspace: Option<std::fs::File>,
+    upgrade: Option<Box<super::upgrade::AcceptedUpgrade>>,
 }
 
 pub(super) struct PreparedInstall {
@@ -55,11 +56,18 @@ impl PendingInstall {
         minecraft: Option<(MinecraftRoot, String)>,
         owner: TaskOwner,
     ) -> Result<Self, ModpackInstallError> {
-        let mut game = Game::new(plan.game().minecraft());
-        if let Some((kind, version)) = plan.game().loader() {
-            game = game.with_loader(kind.as_str(), Some(version.to_owned()));
-        }
-        blocking(move || create_pending(data, folder, game, plan, minecraft, owner)).await?
+        blocking(move || create_pending(data, folder, plan, minecraft, owner, None)).await?
+    }
+
+    pub(super) async fn new_upgrade(
+        data: DataDir,
+        folder: ProfileFolderName,
+        plan: InstallPlan,
+        owner: TaskOwner,
+        upgrade: super::upgrade::AcceptedUpgrade,
+    ) -> Result<Self, ModpackInstallError> {
+        blocking(move || create_pending(data, folder, plan, None, owner, Some(Box::new(upgrade))))
+            .await?
     }
 
     pub(super) fn resume(&mut self, skip_manual: bool) {
@@ -75,6 +83,10 @@ impl PendingInstall {
 
     pub(super) fn task_cancellation(&self) -> InstallCancellation {
         self.owner.cancellation()
+    }
+
+    pub(super) fn is_upgrade(&self) -> bool {
+        self.upgrade.is_some()
     }
 
     pub(super) fn set_catalog(&mut self, catalog: CatalogInstall) {
@@ -186,6 +198,9 @@ impl PendingInstall {
         &self,
         folder: &ProfileFolderName,
     ) -> Result<Option<String>, SchedulerError> {
+        if self.is_upgrade() {
+            return Ok(None);
+        }
         if let Some(name) = &self.native_name {
             return Ok(
                 (name != folder).then(|| "The staged Minecraft folder cannot be changed.".into())
@@ -223,16 +238,17 @@ async fn await_preparation<Files, Game>(
 fn create_pending(
     data: DataDir,
     folder: ProfileFolderName,
-    game: Game,
     plan: InstallPlan,
     minecraft: Option<(MinecraftRoot, String)>,
     owner: TaskOwner,
+    upgrade: Option<Box<super::upgrade::AcceptedUpgrade>>,
 ) -> Result<PendingInstall, ModpackInstallError> {
     let workspace = lock_active_workspace(&data).map_err(ModpackInstallError::Preparation)?;
-    if minecraft.is_none() {
+    if minecraft.is_none() && upgrade.is_none() {
         folder.check_available(data.path(DataPath::Profiles))?;
     }
     let native_name = minecraft.is_some().then_some(folder);
+    let game = super::upgrade::game_for(&plan);
     let pack = StagedPack::new(plan, &data, minecraft, owner.stages())
         .map_err(ModpackInstallError::Preparation)?;
     Ok(PendingInstall {
@@ -246,6 +262,7 @@ fn create_pending(
         native_name,
         game_attempted: false,
         workspace,
+        upgrade,
     })
 }
 
@@ -267,6 +284,14 @@ pub(super) fn begin_task(
     downloads: &DownloadCenter,
     name: &str,
 ) -> Result<TaskOwner, ModpackInstallError> {
+    begin_pack_task(downloads, name, DownloadTaskKind::Modpack)
+}
+
+pub(super) fn begin_pack_task(
+    downloads: &DownloadCenter,
+    name: &str,
+    kind: DownloadTaskKind,
+) -> Result<TaskOwner, ModpackInstallError> {
     let mut planned = vec![
         StageKind::PackArchive,
         StageKind::ResolvePack,
@@ -278,5 +303,5 @@ pub(super) fn begin_task(
         StageKind::Overrides,
         StageKind::Publish,
     ]);
-    Ok(downloads.begin(DownloadTaskKind::Modpack, name, &planned)?)
+    Ok(downloads.begin(kind, name, &planned)?)
 }

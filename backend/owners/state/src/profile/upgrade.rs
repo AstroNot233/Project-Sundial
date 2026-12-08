@@ -23,6 +23,9 @@ use super::{
     save,
 };
 
+mod pack;
+pub use pack::upgrade_pack_file;
+
 /// The source data read into private staging.
 pub struct InstanceUpgradeSnapshot {
     directory: PathBuf,
@@ -233,7 +236,10 @@ fn check_source(source: &Path, expected: &Profile) -> io::Result<()> {
 }
 
 fn changed_source() -> io::Error {
-    io::Error::other("The source profile changed. Preview the upgrade again.")
+    io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "The source profile changed. Preview the upgrade again.",
+    )
 }
 
 #[cfg(test)]

@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 
 use axlauncher_core::desktop::{
-    instance_model::InstanceRoot, instance_settings::validate_folder_name, settings::MinecraftRoot,
+    instance_model::{InstanceId, InstanceRoot},
+    instance_settings::validate_folder_name,
+    settings::MinecraftRoot,
 };
 use axlauncher_ui::{
     App, AppContext, Context, Entity, EventEmitter, InputEvent, InputState, ScrollHandle, Window,
@@ -31,6 +33,7 @@ pub(crate) enum DiscoverEvent {
     RetryAttempt(AttemptKey),
     DismissAttempt(AttemptKey),
     OpenManualFiles(AttemptKey),
+    UpgradeInstance(InstanceId),
 }
 
 impl EventEmitter<DiscoverEvent> for Discover {}
@@ -46,6 +49,7 @@ pub(crate) struct LinkedPack {
     pub(crate) project_id: String,
     pub(crate) name: String,
     pub(crate) version_label: String,
+    pub(crate) upgrade: Option<InstanceId>,
 }
 
 pub(super) struct ModpackForm {
@@ -291,15 +295,6 @@ impl Discover {
             picker.set_selected_value(&Some(ProjectKind::Modpack), window, cx)
         });
         self.load_pack_versions(None, window, cx);
-    }
-
-    pub(super) fn is_pack_version_selected(&self, id: &str) -> bool {
-        self.modpack.version.as_deref() == Some(id)
-    }
-
-    pub(super) fn select_pack_version(&mut self, version: String, cx: &mut Context<'_, Self>) {
-        self.modpack.version = Some(version);
-        cx.notify();
     }
 
     pub(super) fn select_pack_destination(

@@ -12,12 +12,15 @@ pub use download::Download;
 mod modrinth;
 mod multimc;
 mod paths;
+mod plan;
+use plan::BundledFiles;
+pub use plan::InstallPlan;
+pub mod upgrade;
 pub use multimc::MultiMcExport;
 
 use std::collections::BTreeSet;
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 use axlauncher_download_spi::PackOrigins;
 use axlauncher_spi::LoaderKind;
@@ -303,81 +306,6 @@ impl Pack {
                 .binary_search_by(|(path, _)| path.as_str().cmp(file.path()))
                 .is_err()
         });
-    }
-}
-
-/// The common input to installation, backed by the inspected archive.
-pub struct InstallPlan {
-    name: String,
-    game: GameRequirements,
-    bundled: BundledFiles,
-    downloads: PlannedDownloads,
-}
-
-#[derive(Clone)]
-struct BundledFiles {
-    entries: Arc<[(String, Entry)]>,
-    archive: Arc<Mutex<Archive>>,
-}
-
-impl BundledFiles {
-    fn new(entries: Vec<(String, Entry)>, archive: Archive) -> Self {
-        Self {
-            entries: entries.into(),
-            archive: Arc::new(Mutex::new(archive)),
-        }
-    }
-}
-
-impl InstallPlan {
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn game(&self) -> &GameRequirements {
-        &self.game
-    }
-
-    pub fn downloads(&self) -> &[Download] {
-        &self.downloads.files
-    }
-
-    pub fn bundled_paths(&self) -> impl Iterator<Item = &str> {
-        self.bundled.entries.iter().map(|(path, _)| path.as_str())
-    }
-
-    /// Data packs stored at the game root may still need to be enabled in a world.
-    pub fn has_root_data_packs(&self) -> bool {
-        self.downloads
-            .files
-            .iter()
-            .any(|file| file.path().starts_with("datapacks/"))
-            || self
-                .bundled
-                .entries
-                .iter()
-                .any(|(path, _)| path.starts_with("datapacks/"))
-    }
-
-    /// A transport can apply the reader's redirect policy without inspecting the source.
-    pub fn download_origins(&self) -> PackOrigins {
-        self.downloads.origins
-    }
-
-    /// Bundled payloads stream through a host-supplied writer at their final relative paths.
-    pub fn write_bundled_files(
-        &self,
-        mut write: impl FnMut(&str, &mut dyn Read) -> io::Result<()>,
-    ) -> Result<(), PackError> {
-        let mut archive = self
-            .bundled
-            .archive
-            .lock()
-            .map_err(|_| io::Error::other("archive lock poisoned"))?;
-        for (path, entry) in &*self.bundled.entries {
-            archive.stream(*entry, |input| write(path, input))?;
-        }
-        Ok(())
     }
 }
 

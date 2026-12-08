@@ -64,6 +64,10 @@ impl VersionFile {
         self.source.is_some()
     }
 
+    pub(in crate::desktop) fn has_sha1(&self) -> bool {
+        self.source.as_ref().is_some_and(|file| file.sha1.is_some())
+    }
+
     /// A provider filename is offered only when it can be used as a single filename.
     pub fn suggested_name(&self) -> Option<&str> {
         let name = self.name();

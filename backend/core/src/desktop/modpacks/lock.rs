@@ -3,7 +3,7 @@
 
 use std::{io, path::Path};
 
-use axlauncher_content_index::hash_file;
+use axlauncher_content_index::{hash_file, hash_reader};
 use axlauncher_domain::pack::{LockedFile, PackLock, PackPath};
 use axlauncher_modpack::{Download, InstallPlan};
 use axlauncher_worker::Cancellation;
@@ -28,12 +28,53 @@ pub(super) fn build_lock(
     Ok(lock)
 }
 
-fn register(lock: &mut PackLock, path: &str, file: LockedFile) -> Result<(), String> {
+pub(super) fn candidate_lock(
+    plan: &InstallPlan,
+    cancelled: &impl Fn() -> bool,
+) -> Result<PackLock, String> {
+    let mut lock = PackLock::default();
+    for file in plan.downloads() {
+        register(
+            &mut lock,
+            file.path(),
+            LockedFile {
+                sha1: file.sha1().unwrap_or_default().to_ascii_lowercase(),
+                size: file.size_hint().unwrap_or_default(),
+                origin: file.origin().cloned(),
+                option: file.option().map(str::to_owned),
+                preserved: enabled_path(file.path())?.is_preserved(),
+            },
+        )?;
+    }
+    plan.write_bundled_files(|path, input| {
+        let (sha1, size) = hash_reader(input, cancelled).map_err(io::Error::other)?;
+        register(
+            &mut lock,
+            path,
+            LockedFile {
+                sha1,
+                size,
+                origin: None,
+                option: None,
+                preserved: enabled_path(path).map_err(io::Error::other)?.is_preserved(),
+            },
+        )
+        .map_err(io::Error::other)
+    })
+    .map_err(|error| error.to_string())?;
+    Ok(lock)
+}
+
+pub(super) fn enabled_path(path: &str) -> Result<PackPath, String> {
     let enabled = path.strip_suffix(".disabled").unwrap_or(path);
-    let key = PackPath::parse(enabled).map_err(|error| error.to_string())?;
+    PackPath::parse(enabled).map_err(|error| error.to_string())
+}
+
+fn register(lock: &mut PackLock, path: &str, file: LockedFile) -> Result<(), String> {
+    let key = enabled_path(path)?;
     if lock.files.insert(key, file).is_some() {
         return Err(format!(
-            "The pack contains conflicting enabled and disabled files for {enabled}."
+            "The pack contains conflicting enabled and disabled files for {path}."
         ));
     }
     Ok(())
@@ -75,15 +116,10 @@ fn locked_file(
         size: metadata.len(),
         origin: download.and_then(Download::origin).cloned(),
         option: download.and_then(Download::option).map(str::to_owned),
-        preserved: preserved(path),
+        preserved: PackPath::parse(path)
+            .map_err(|error| error.to_string())?
+            .is_preserved(),
     }))
-}
-
-fn preserved(path: &str) -> bool {
-    let root = path.split('/').next().unwrap_or_default();
-    ["saves", "options.txt", "servers.dat"]
-        .into_iter()
-        .any(|name| root.eq_ignore_ascii_case(name))
 }
 
 #[cfg(test)]

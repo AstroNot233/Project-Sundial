@@ -13,18 +13,25 @@ mod identify;
 mod install;
 mod lock;
 mod options;
+mod progress;
 mod request;
 mod suspended;
 mod types;
+mod updates;
+mod upgrade;
 
 pub use catalog::CatalogPack;
 pub use facade::{ModpackClient, ModpackInspectReply, ModpackInstallReply};
+pub use progress::{ModpackGameStage, ModpackGameState, ModpackPackState, ModpackProgressEvent};
 pub use request::ModpackRequest;
 pub use types::{
-    ManualFilePrompt, ModpackCancellation, ModpackGameStage, ModpackGameState, ModpackInspectError,
-    ModpackInspectView, ModpackInstallError, ModpackInstallResult, ModpackInstallTerminal,
-    ModpackOptionView, ModpackPackState, ModpackProgressEvent, ModpackResume,
-    ModpackTerminalOutcome,
+    ManualFilePrompt, ModpackCancellation, ModpackInspectError, ModpackInspectView,
+    ModpackInstallError, ModpackInstallResult, ModpackInstallTerminal, ModpackOptionView,
+    ModpackResume, ModpackTerminalOutcome,
+};
+pub use updates::PackUpdate;
+pub use upgrade::{
+    PackGameChange, PackReviewGroup, PackReviewRow, PackUpgradeReview, ReviewDecision,
 };
 
 async fn blocking<T: Send + 'static>(

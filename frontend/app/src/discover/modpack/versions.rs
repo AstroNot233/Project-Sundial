@@ -11,6 +11,19 @@ use axlauncher_ui::{Context, Window};
 const MODPACK_VERSIONS: UiKey = "discover.modpack-versions";
 
 impl Discover {
+    pub(in crate::discover) fn is_pack_version_selected(&self, id: &str) -> bool {
+        self.modpack.version.as_deref() == Some(id)
+    }
+
+    pub(in crate::discover) fn select_pack_version(
+        &mut self,
+        version: String,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.modpack.version = Some(version);
+        cx.notify();
+    }
+
     pub(in crate::discover) fn load_pack_versions(
         &mut self,
         cursor: Option<PageCursor>,

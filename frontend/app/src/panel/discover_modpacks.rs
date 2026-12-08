@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use axlauncher_core::desktop::{
     content_catalog::Provider,
     instance_model::{Instance, InstanceId, InstanceRoot},
-    modpacks::{CatalogPack, ModpackRequest, ModpackTerminalOutcome},
+    modpacks::{CatalogPack, ModpackClient, ModpackRequest, ModpackTerminalOutcome},
     settings::{MinecraftRoot, SettingsSnapshot},
 };
 use axlauncher_ui::{
@@ -21,6 +21,8 @@ use crate::modpacks::attempts::{AttemptEvent, AttemptKey, ModpackAttempts};
 use super::RootView;
 
 mod dialogs;
+mod updates;
+pub(super) use updates::PackCheck;
 
 type TakenFolders = Vec<(InstanceRoot, BTreeSet<String>)>;
 
@@ -82,6 +84,10 @@ impl RootView {
             DiscoverEvent::DismissAttempt(key) => {
                 attempts.update(cx, |attempts, cx| attempts.dismiss(*key, cx))
             }
+            DiscoverEvent::UpgradeInstance(id) => {
+                self.show_instance_content(*id, window, cx);
+                self.check_pack_update(*id, window, cx);
+            }
         }
     }
 
@@ -128,10 +134,26 @@ impl RootView {
         let AttemptEvent::Finished(key, outcome) = event else {
             return;
         };
-        let Some(name) = source.read(cx).get(*key).and_then(|attempt| attempt.name()) else {
+        cx.notify();
+        let Some(attempt) = source.read(cx).get(*key) else {
             return;
         };
-        let Some((tone, message)) = attempt_notice(outcome, name, cx) else {
+        if let Some(origin) = &attempt.upgrade
+            && matches!(
+                outcome,
+                ModpackTerminalOutcome::UpgradeDrift | ModpackTerminalOutcome::Upgraded { .. }
+            )
+        {
+            self.pack_checks.remove(&origin.instance);
+        }
+        let Some(name) = attempt.name() else {
+            return;
+        };
+        let version = attempt
+            .upgrade
+            .as_ref()
+            .map_or("", |origin| origin.version.as_str());
+        let Some((tone, message)) = attempt_notice(outcome, name, version, cx) else {
             return;
         };
         let toast = quiet_toast(tone, message, cx);
@@ -143,6 +165,14 @@ impl RootView {
                 "modpack-toast-options",
                 tr(cx, "downloads.choose-options"),
                 move |window, cx| open_options(&root, key, window, cx),
+            ),
+            ModpackTerminalOutcome::NeedsReview => quiet_toast_action(
+                toast,
+                "modpack-toast-review",
+                tr(cx, "downloads.review"),
+                move |window, cx| {
+                    update_root(&root, cx, |view, cx| view.open_pack_review(key, window, cx))
+                },
             ),
             ModpackTerminalOutcome::Installed { instance, .. } => quiet_toast_action(
                 toast,
@@ -175,6 +205,7 @@ fn linked_pack(entry: &Instance) -> Option<LinkedPack> {
         project_id: link.project.id().to_owned(),
         name: entry.name().to_owned(),
         version_label: link.version_label.clone(),
+        upgrade: ModpackClient::can_check_update(entry).then(|| entry.id()),
     })
 }
 
@@ -205,6 +236,7 @@ fn folder_name(entry: &Instance) -> Option<String> {
 fn attempt_notice(
     outcome: &ModpackTerminalOutcome,
     name: &str,
+    version: &str,
     cx: &App,
 ) -> Option<(NotificationType, String)> {
     let (tone, key_name, count) = match outcome {
@@ -224,9 +256,33 @@ fn attempt_notice(
         ModpackTerminalOutcome::Installed { .. } => {
             (NotificationType::Success, "modpack-toast.installed", None)
         }
-        ModpackTerminalOutcome::Failed { .. } => {
-            (NotificationType::Error, "modpack-toast.failed", None)
+        ModpackTerminalOutcome::NeedsReview => {
+            (NotificationType::Info, "modpack-toast.needs-review", None)
         }
+        ModpackTerminalOutcome::Upgraded {
+            backup_cleanup_failed: false,
+            ..
+        } => (NotificationType::Success, "modpack-toast.upgraded", None),
+        ModpackTerminalOutcome::Upgraded {
+            backup_cleanup_failed: true,
+            ..
+        } => (
+            NotificationType::Warning,
+            "modpack-toast.backup-cleanup-failed",
+            None,
+        ),
+        ModpackTerminalOutcome::UpgradeDrift => {
+            (NotificationType::Error, "modpack-toast.upgrade-drift", None)
+        }
+        ModpackTerminalOutcome::Failed { .. } => (
+            NotificationType::Error,
+            if version.is_empty() {
+                "modpack-toast.failed"
+            } else {
+                "modpack-toast.upgrade-failed"
+            },
+            None,
+        ),
         ModpackTerminalOutcome::Cancelled => return None,
     };
     let reason = match outcome {
@@ -237,6 +293,7 @@ fn attempt_notice(
         tr(cx, key_name),
         &[
             ("name", name),
+            ("version", version),
             ("count", count.as_deref().unwrap_or_default()),
             ("reason", reason),
         ],
@@ -244,7 +301,7 @@ fn attempt_notice(
     Some((tone, message))
 }
 
-fn update_root(
+pub(super) fn update_root(
     root: &WeakEntity<RootView>,
     cx: &mut App,
     apply: impl FnOnce(&mut RootView, &mut Context<'_, RootView>),

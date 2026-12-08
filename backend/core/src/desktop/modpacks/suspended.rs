@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::ModpackResume;
 use super::install::PendingInstall;
 use super::options::AwaitingOptions;
+use super::{request::ResumeChoice, upgrade::AwaitingReview};
 use crate::desktop::events::DesktopEvents;
 
 #[derive(Clone, Default)]
@@ -15,6 +16,7 @@ pub(super) struct Suspended(Arc<Mutex<HashMap<Uuid, SuspendedAttempt>>>);
 pub(super) enum SuspendedAttempt {
     Files(Box<PendingInstall>),
     Options(Box<AwaitingOptions>),
+    Review(Box<AwaitingReview>),
 }
 
 impl From<PendingInstall> for SuspendedAttempt {
@@ -24,10 +26,18 @@ impl From<PendingInstall> for SuspendedAttempt {
 }
 
 impl SuspendedAttempt {
-    fn identity(&self) -> (crate::desktop::downloads::TaskId, bool) {
+    fn identity(&self) -> (crate::desktop::downloads::TaskId, bool, bool) {
         match self {
-            Self::Files(pending) => pending.identity(),
-            Self::Options(pending) => (pending.owner.id(), pending.minecraft.is_some()),
+            Self::Files(pending) => {
+                let (task, minecraft) = pending.identity();
+                (task, minecraft, pending.is_upgrade())
+            }
+            Self::Options(pending) => (
+                pending.owner.id(),
+                pending.minecraft.is_some(),
+                pending.upgrade.is_some(),
+            ),
+            Self::Review(pending) => (pending.waiting.owner.id(), false, true),
         }
     }
 
@@ -35,6 +45,7 @@ impl SuspendedAttempt {
         match self {
             Self::Files(pending) => pending.task_cancellation(),
             Self::Options(pending) => pending.owner.cancellation(),
+            Self::Review(pending) => pending.waiting.owner.cancellation(),
         }
     }
 }
@@ -46,7 +57,7 @@ impl Suspended {
         events: &DesktopEvents,
     ) -> ModpackResume {
         let pending = pending.into();
-        let (task, minecraft) = pending.identity();
+        let (task, minecraft, upgrade) = pending.identity();
         let cancellation = pending.cancellation();
         let key = Uuid::new_v4();
         let (lease, released) = oneshot::channel();
@@ -60,6 +71,7 @@ impl Suspended {
             _lease: Arc::new(lease),
             minecraft,
             task,
+            upgrade,
         }
     }
 
@@ -83,10 +95,24 @@ impl Suspended {
         }
     }
 
-    pub(super) fn take(&self, resume: &ModpackResume, options: bool) -> Option<SuspendedAttempt> {
+    pub(super) fn take(
+        &self,
+        resume: &ModpackResume,
+        choice: &ResumeChoice,
+    ) -> Option<SuspendedAttempt> {
         let mut attempts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_options = matches!(attempts.get(&resume.key)?, SuspendedAttempt::Options(_));
-        if options != is_options {
+        let valid = match (attempts.get(&resume.key)?, choice) {
+            (SuspendedAttempt::Options(_), ResumeChoice::Options(_))
+            | (
+                SuspendedAttempt::Review(_),
+                ResumeChoice::Review(_) | ResumeChoice::EditUpgradeOptions,
+            ) => true,
+            (SuspendedAttempt::Files(pending), ResumeChoice::Files { skip_manual }) => {
+                !skip_manual || !pending.is_upgrade()
+            }
+            _ => false,
+        };
+        if !valid {
             return None;
         }
         attempts.remove(&resume.key)

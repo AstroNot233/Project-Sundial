@@ -230,9 +230,16 @@ impl StagedPack {
         self.staging.into_minecraft()
     }
 
-    #[cfg(test)]
     pub(super) fn staging_directory(&self) -> &Path {
         self.staging.directory()
+    }
+
+    pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.plan
+            .downloads()
+            .iter()
+            .map(Download::path)
+            .chain(self.plan.bundled_paths())
     }
 
     pub(super) fn publish(

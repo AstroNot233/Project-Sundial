@@ -16,6 +16,7 @@ use super::{
     ModpackCancellation, ModpackInspectError, ModpackInspectView, ModpackInstallError,
     ModpackInstallResult, ModpackRequest, blocking,
 };
+use crate::desktop::content::ContentClient;
 use crate::desktop::events::DesktopEvents;
 
 pub type ModpackInspectReply = Reply<ModpackInspectView, ModpackInspectError>;
@@ -39,7 +40,11 @@ impl ModpackClient {
         let pipeline = events.command_pipeline(
             ModpackFinalizer::new(events.clone(), suspended.clone()),
             INSTALL_HANDLER,
-            ModpackHandler::new(suspended, events.download_center()),
+            ModpackHandler::new(
+                suspended,
+                events.download_center(),
+                ContentClient::new(events),
+            ),
         );
         Self {
             events: events.clone(),
@@ -78,6 +83,22 @@ impl ModpackClient {
             ),
             cancellation.signal.clone(),
         )
+    }
+
+    /// The installed release determines the least stable channel this query considers.
+    pub fn check_update(
+        &self,
+        data: crate::desktop::data::DataRoot,
+        source: crate::desktop::content::ContentInstance,
+    ) -> Reply<Option<super::PackUpdate>, ModpackInstallError> {
+        super::updates::check(&self.events, data, source)
+    }
+
+    /// Identifies instances supported by the in-place modpack updater.
+    pub fn can_check_update(instance: &crate::desktop::instance_model::Instance) -> bool {
+        instance
+            .profile()
+            .is_some_and(|profile| super::upgrade::linked_profile(profile).is_ok())
     }
 }
 

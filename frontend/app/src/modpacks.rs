@@ -5,5 +5,6 @@ pub(crate) mod attempts;
 pub(crate) mod destination;
 pub(crate) mod import;
 mod parts;
+pub(crate) mod review;
 
 pub(crate) use parts::{ManualDownloads, Progress, mib_number, options_list};

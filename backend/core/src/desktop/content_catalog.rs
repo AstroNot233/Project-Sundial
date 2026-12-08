@@ -295,7 +295,7 @@ pub(super) fn read_lookup(
     .map_err(|error| error.to_string())?
 }
 
-async fn read_provider(
+pub(super) async fn read_provider(
     paths: Option<&DataRoot>,
     provider: Provider,
     query: Query,

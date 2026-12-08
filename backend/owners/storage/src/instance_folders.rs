@@ -115,7 +115,8 @@ impl InstanceFolderSnapshot {
         if self.0 == current.0 {
             Ok(())
         } else {
-            Err(io::Error::other(
+            Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
                 "The instance files changed while preparing the upgrade. Try again.",
             ))
         }
@@ -249,10 +250,13 @@ fn read_instance_file(
     let before = file_stamp(&before)?;
     let after = file_stamp(&input.metadata()?)?;
     if copied != before.size || before != after {
-        return Err(io::Error::other(format!(
-            "The instance file {} changed while copying.",
-            name.display()
-        )));
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            format!(
+                "The instance file {} changed while copying.",
+                name.display()
+            ),
+        ));
     }
     output.set_permissions(portable_file_permissions(permissions))?;
     Ok(after)

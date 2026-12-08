@@ -108,6 +108,7 @@ impl RootView {
                             .children(self.pack_actions(entry, cx)),
                     ),
             )
+            .children(self.pack_update_strip(entry, cx))
             .child(tabs)
     }
 

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_domain::pack::PackLink;
 use axlauncher_modpack::Pack;
-use axlauncher_scheduler_backend::CommandContext;
+use axlauncher_scheduler_backend::{CommandContext, SchedulerError};
 use axlauncher_state::{MinecraftRoot, profile::ProfileFolderName};
 use axlauncher_storage::DataDir;
 
@@ -13,7 +13,15 @@ use super::{
     ModpackInstallError, ModpackOptionView, ModpackProgressEvent, archive::PackArchive,
     command::plan_pack, install::PendingInstall, types::selected_options,
 };
-use crate::desktop::{curseforge::DesktopCurseForge, downloads::TaskOwner};
+use super::{
+    archive,
+    catalog::{self, CatalogPack},
+    command::progress,
+};
+use crate::desktop::{
+    curseforge::DesktopCurseForge,
+    downloads::{StageKind, TaskOwner},
+};
 
 pub(super) struct CatalogInstall {
     pub(super) link: PackLink,
@@ -27,6 +35,7 @@ pub(super) struct AwaitingOptions {
     pub(super) automatic: bool,
     pub(super) owner: TaskOwner,
     pub(super) options: Vec<ModpackOptionView>,
+    pub(super) upgrade: Option<super::upgrade::UpgradeTarget>,
 }
 
 impl AwaitingOptions {
@@ -35,16 +44,22 @@ impl AwaitingOptions {
         folder: ProfileFolderName,
         choices: BTreeSet<String>,
         context: &CommandContext<ModpackProgressEvent>,
-    ) -> Result<PendingInstall, ModpackInstallError> {
+        content: &crate::desktop::content::ContentClient,
+    ) -> Result<super::command::Planned, ModpackInstallError> {
         let pack = self.catalog.archive.pack();
         let selected = selected_options(pack, &choices)?;
         self.owner.resume();
         let plan = plan_pack(pack, &selected, self.automatic, context, &self.owner).await?;
+        self.catalog.link.options = choices;
+        if let Some(target) = self.upgrade.take() {
+            return super::upgrade::prepare_review(self, plan, target, content, context)
+                .await
+                .map(|review| super::command::Planned::Review(Box::new(review)));
+        }
         let mut pending =
             PendingInstall::new(self.data, folder, plan, self.minecraft, self.owner).await?;
-        self.catalog.link.options = choices;
         pending.set_catalog(self.catalog);
-        Ok(pending)
+        Ok(super::command::Planned::Install(Box::new(pending)))
     }
 }
 
@@ -84,4 +99,61 @@ async fn load_labels(projects: Vec<u32>) -> BTreeMap<u32, String> {
             BTreeMap::new()
         }
     }
+}
+
+pub(super) fn fetch_catalog<'a>(
+    data: DataDir,
+    pack: &'a CatalogPack,
+    automatic: bool,
+    minecraft: Option<(MinecraftRoot, String)>,
+    owner: TaskOwner,
+    context: &'a CommandContext<ModpackProgressEvent>,
+) -> futures::future::BoxFuture<'a, Result<AwaitingOptions, ModpackInstallError>> {
+    Box::pin(async move {
+        let stage = owner.stages().stage(StageKind::PackArchive);
+        stage.start();
+        context.report(progress(&owner));
+        let task = owner.cancellation();
+        let source = tokio::select! {
+            biased;
+            () = context.cancellation().cancelled() => {
+                task.cancel();
+                return Err(SchedulerError::Cancelled.into());
+            }
+            () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
+            source = catalog::resolve(&data, pack, &task) => source.map_err(ModpackInstallError::Preparation)?,
+        };
+        let archive = archive::acquire(&data, &source, &owner, context).await?;
+        stage.done();
+        Ok(AwaitingOptions {
+            catalog: CatalogInstall {
+                link: source.link,
+                archive,
+            },
+            data,
+            minecraft,
+            automatic,
+            owner,
+            options: Vec::new(),
+            upgrade: None,
+        })
+    })
+}
+
+pub(super) fn awaiting_labels<'a>(
+    waiting: &'a AwaitingOptions,
+    context: &'a CommandContext<ModpackProgressEvent>,
+) -> futures::future::BoxFuture<'a, Result<Vec<super::ModpackOptionView>, ModpackInstallError>> {
+    Box::pin(async move {
+        let task = waiting.owner.cancellation();
+        tokio::select! {
+            biased;
+            () = context.cancellation().cancelled() => {
+                task.cancel();
+                Err(SchedulerError::Cancelled.into())
+            }
+            () = task.cancelled() => Err(SchedulerError::Cancelled.into()),
+            result = option_labels(waiting.catalog.archive.pack()) => Ok(result),
+        }
+    })
 }

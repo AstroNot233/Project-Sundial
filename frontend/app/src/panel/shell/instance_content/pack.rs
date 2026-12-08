@@ -8,16 +8,19 @@ use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceId},
     instance_settings::{InstanceTarget, submit_unlink_pack},
     instances::InstanceCommandError,
+    modpacks::ModpackClient,
 };
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    Anchor, AnyElement, App, ConfirmationKind, Context, DesignIcon, Div, IconName,
-    NotificationType, QuietMenuItem, TagKind, WeakEntity, Window, WindowExt, filled_icon_button,
-    h_flex, list_meta, open_quiet_confirmation, quiet_dropdown, quiet_toast, tag,
+    Anchor, AnyElement, App, Button, ConfirmationKind, Context, DesignIcon, Div, Icon, IconName,
+    NoteTone, NotificationType, QuietMenuItem, TagKind, WeakEntity, Window, WindowExt, cart_note,
+    compact_secondary_button, filled_icon_button, h_flex, list_meta, open_quiet_confirmation, px,
+    quiet_dropdown, quiet_toast, tag, tonal_button,
 };
 
 use crate::discover::provider_label;
 use crate::i18n::{interpolate, tr};
+use crate::panel::discover_modpacks::{PackCheck, update_root};
 
 use super::RootView;
 
@@ -49,6 +52,9 @@ impl RootView {
     ) -> Option<AnyElement> {
         entry.pack_link()?;
         let id = entry.id();
+        let can_check = ModpackClient::can_check_update(entry);
+        let checking = matches!(self.pack_checks.get(&id), Some(PackCheck::Checking(_)))
+            || self.upgrade_pending(id, cx);
         let view = cx.entity().downgrade();
         let trigger = filled_icon_button(
             "instance-more",
@@ -62,6 +68,10 @@ impl RootView {
             Anchor::TopRight,
             false,
             move |menu, _, cx| {
+                let menu = match can_check {
+                    true => menu.item(check_item(view.clone(), id, checking, cx)),
+                    false => menu,
+                };
                 let view = view.clone();
                 menu.item(
                     QuietMenuItem::new(tr(cx, "modpack-link.unlink"))
@@ -71,6 +81,58 @@ impl RootView {
                 )
             },
         ))
+    }
+
+    pub(super) fn pack_update_strip(
+        &self,
+        entry: &Instance,
+        cx: &Context<'_, Self>,
+    ) -> Option<Div> {
+        let link = entry.pack_link()?;
+        let id = entry.id();
+        let (label, tone, icon, action) = match self.pack_checks.get(&id)? {
+            PackCheck::Checking(_) => (
+                tr(cx, "modpack-link.checking").to_owned(),
+                NoteTone::Muted,
+                IconName::RefreshCw,
+                None,
+            ),
+            PackCheck::UpToDate => (
+                tr(cx, "modpack-link.up-to-date").to_owned(),
+                NoteTone::Success,
+                IconName::CircleCheck,
+                None,
+            ),
+            PackCheck::Available(update) => {
+                let button = update_button(id, self.upgrade_pending(id, cx), cx);
+                let label = interpolate(
+                    tr(cx, "modpack-link.available"),
+                    &[
+                        ("new", &update.version().number),
+                        ("current", &link.version_label),
+                    ],
+                );
+                (label, NoteTone::Accent, IconName::Info, Some(button))
+            }
+            PackCheck::Failed(error) => {
+                let button = recheck_button(id, cx);
+                (
+                    interpolate(tr(cx, "modpack-link.check-failed"), &[("error", error)]),
+                    NoteTone::Danger,
+                    IconName::TriangleAlert,
+                    Some(button),
+                )
+            }
+        };
+        Some(
+            h_flex()
+                .w_full()
+                .gap_2()
+                .items_center()
+                .py(px(6.))
+                .child(cart_note(label, tone, Some(Icon::new(icon)), cx))
+                .children(action),
+        )
     }
 
     fn request_unlink(&self, id: InstanceId, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -97,6 +159,37 @@ impl RootView {
             cx,
         );
     }
+}
+
+fn check_item(
+    view: WeakEntity<RootView>,
+    id: InstanceId,
+    checking: bool,
+    cx: &App,
+) -> QuietMenuItem {
+    QuietMenuItem::new(tr(cx, "modpack-link.check"))
+        .icon(IconName::RefreshCw)
+        .disabled(checking)
+        .on_click(move |window, cx| {
+            update_root(&view, cx, |view, cx| view.check_pack_update(id, window, cx))
+        })
+}
+
+fn update_button(id: InstanceId, pending: bool, cx: &Context<'_, RootView>) -> Button {
+    let label = if pending {
+        "modpack-link.updating"
+    } else {
+        "modpack-link.update"
+    };
+    tonal_button("instance-pack-update", pending, cx)
+        .label(tr(cx, label))
+        .on_click(cx.listener(move |view, _, _, cx| view.request_pack_upgrade(id, cx)))
+}
+
+fn recheck_button(id: InstanceId, cx: &Context<'_, RootView>) -> Button {
+    compact_secondary_button("instance-pack-recheck", false, cx)
+        .label(tr(cx, "modpack-panel.retry"))
+        .on_click(cx.listener(move |view, _, window, cx| view.check_pack_update(id, window, cx)))
 }
 
 const UNLINK_PACK: axlauncher_scheduler::UiKey = "instance-unlink-pack";

@@ -26,8 +26,13 @@ use crate::ui_scheduler::submit_latest_window_reply;
 const INSPECT_LOCAL: UiKey = "inspect-local-modpack";
 
 impl RootView {
-    pub(in crate::panel) fn sync_modpack_root(&self, same_data: bool, cx: &mut Context<'_, Self>) {
+    pub(in crate::panel) fn sync_modpack_root(
+        &mut self,
+        same_data: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
         if !same_data {
+            self.pack_checks.clear();
             self.modpack_attempts.update(cx, ModpackAttempts::clear);
         }
     }
@@ -133,6 +138,7 @@ impl RootView {
         let (ManualAction::Skip(id)
         | ManualAction::Abandon(id)
         | ManualAction::ChooseOptions(id)
+        | ManualAction::Review(id)
         | ManualAction::OpenManual(id)
         | ManualAction::Retry(id)) = *action;
         let Some(key) = self.modpack_attempts.read(cx).by_task(id) else {
@@ -146,12 +152,18 @@ impl RootView {
             self.open_pack_files(key, window, cx);
             return;
         }
+        if matches!(action, ManualAction::Review(_)) {
+            self.open_pack_review(key, window, cx);
+            return;
+        }
         self.modpack_attempts
             .update(cx, |attempts, cx| match *action {
                 ManualAction::Skip(_) => attempts.skip_files(key, options, &self.events, cx),
                 ManualAction::Abandon(_) => attempts.abandon(key, cx),
                 ManualAction::Retry(_) => attempts.continue_files(key, options, &self.events, cx),
-                ManualAction::ChooseOptions(_) | ManualAction::OpenManual(_) => (),
+                ManualAction::ChooseOptions(_)
+                | ManualAction::OpenManual(_)
+                | ManualAction::Review(_) => (),
             });
     }
 }

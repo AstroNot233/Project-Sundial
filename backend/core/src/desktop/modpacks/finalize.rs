@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use axlauncher_event::{
     Delivery, EventEnvelope, EventMetadata, EventScope, Reservation, ReserveError,
 };
@@ -96,8 +98,12 @@ async fn commit_prepared(
 ) -> Result<ModpackInstallResult, ModpackInstallError> {
     let result = tokio::task::spawn_blocking(move || {
         let prepared = match prepared {
+            Prepared::Install(install) if install.is_upgrade() => {
+                return finish(install.publish_upgrade(&events), &suspended, &events);
+            }
             Prepared::Install(install) => install,
             Prepared::Options(waiting) => return finish_options(waiting, &suspended, &events),
+            Prepared::Review(waiting) => return finish_review(waiting, &suspended, &events),
         };
         let publication = prepared.publish(
             |data| DesktopInstances::new(data, &events),
@@ -122,7 +128,16 @@ pub(super) fn finish_options(
     suspended: &Suspended,
     events: &DesktopEvents,
 ) -> ModpackInstallResult {
-    let options = std::mem::take(&mut waiting.options);
+    let options = if waiting.upgrade.is_some() {
+        waiting.options.clone()
+    } else {
+        std::mem::take(&mut waiting.options)
+    };
+    let preselected = options
+        .iter()
+        .filter(|option| waiting.catalog.link.options.contains(option.id()))
+        .map(|option| option.id().to_owned())
+        .collect();
     let count = options.len();
     if !waiting
         .owner
@@ -137,8 +152,25 @@ pub(super) fn finish_options(
         },
         manual_files: Vec::new(),
         options,
+        preselected,
+        review: None,
         resume: Some(suspended.keep(SuspendedAttempt::Options(waiting), events)),
     }
+}
+
+fn finish_review(
+    waiting: Box<super::upgrade::AwaitingReview>,
+    suspended: &Suspended,
+    events: &DesktopEvents,
+) -> ModpackInstallResult {
+    if !waiting.waiting.owner.needs_action(NeedsAction::Review) {
+        waiting.waiting.owner.finish(TaskOutcome::Cancelled);
+        return settled(ModpackTerminalOutcome::Cancelled);
+    }
+    let mut result = settled(ModpackTerminalOutcome::NeedsReview);
+    result.review = Some(waiting.review.clone());
+    result.resume = Some(suspended.keep(SuspendedAttempt::Review(waiting), events));
+    result
 }
 
 fn finish(
@@ -161,6 +193,8 @@ fn finish(
             },
             manual_files,
             options: Vec::new(),
+            preselected: BTreeSet::new(),
+            review: None,
             resume: Some(suspended.keep(*pending, events)),
         },
     }
@@ -171,6 +205,8 @@ fn settled(outcome: ModpackTerminalOutcome) -> ModpackInstallResult {
         terminal: ModpackInstallTerminal { outcome },
         manual_files: Vec::new(),
         options: Vec::new(),
+        preselected: BTreeSet::new(),
+        review: None,
         resume: None,
     }
 }
@@ -180,6 +216,7 @@ fn settled_error(error: ModpackInstallError) -> ModpackInstallResult {
         ModpackInstallError::Scheduler(SchedulerError::Cancelled) => {
             ModpackTerminalOutcome::Cancelled
         }
+        ModpackInstallError::UpgradeDrift => ModpackTerminalOutcome::UpgradeDrift,
         error => ModpackTerminalOutcome::Failed {
             reason: error.to_string(),
         },

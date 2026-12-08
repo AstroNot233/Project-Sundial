@@ -21,6 +21,7 @@ in `state` for Java preferences.
 | Managed Java runtimes | `meta/runtimes` under the workspace | `DataDir::path(DataPath::JavaVersions)` |
 | Minecraft instance content | `AXLauncher/content-cache` and `AXLauncher/content-staging` under the physical game directory | `minecraft_instances::ContentLocation` and `ManagedFile` |
 | Modpack file ownership | `.axlpack` in a workspace profile or `AXLauncher/pack-lock.json` in an isolated Minecraft version | `ManagedFile::InstancePackLock` and `ManagedFile::MinecraftPackLock` |
+| User files displaced by a modpack upgrade | `.axl-pack-backup` inside the upgraded profile | `ManagedFile::InstancePackBackup` |
 | Content replacement backup | `<old name>.axl-old` beside the old mod | `ManagedFile::ReplacedContent` |
 | Content project icons | An index-specific directory under `content-icon` in the machine cache | `DataDir::path(DataPath::ContentIcons)` |
 | Launcher cache | `AXLauncher` under the platform cache | `DataDir::path(DataPath::Cache)` |

@@ -42,6 +42,7 @@ impl TaskCard {
             TaskState::Failed => "downloads.failed",
             TaskState::Cancelled => "downloads.cancelled",
             TaskState::NeedsAction(NeedsAction::Retry) => "downloads.retry",
+            TaskState::NeedsAction(NeedsAction::Review) => "downloads.review-status",
             TaskState::NeedsAction(NeedsAction::ChooseOptions { count }) => {
                 return interpolate(
                     tr(cx, "downloads.choose-options-status"),
@@ -219,6 +220,7 @@ fn kind_key(kind: DownloadTaskKind) -> &'static str {
             InstallPurpose::NewInstance => "downloads.kind.new-instance",
         },
         DownloadTaskKind::Modpack => "downloads.kind.modpack",
+        DownloadTaskKind::ModpackUpgrade => "downloads.kind.modpack-upgrade",
         DownloadTaskKind::ContentSwitch => "downloads.kind.switch",
         DownloadTaskKind::ContentInstall => "downloads.kind.content-install",
         DownloadTaskKind::ContentUpgrade => "downloads.kind.upgrade",

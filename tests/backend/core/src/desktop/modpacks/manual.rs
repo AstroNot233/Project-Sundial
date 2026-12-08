@@ -1,4 +1,4 @@
-use crate::desktop::modpacks::ModpackResume;
+use crate::desktop::modpacks::{ModpackResume, install::begin_task};
 use axlauncher_modpack::PlanOptions;
 use axlauncher_spi::curseforge::{CatalogError, File, FileHash, Links, Mod, ModpackCatalog};
 
@@ -91,8 +91,7 @@ async fn restricted_attempt(fixture: &Fixture) -> ModpackResume {
         ProfileFolderName::new("Manual").unwrap(),
         plan,
         None,
-        super::super::super::install::begin_task(&fixture.events.download_center(), "Fixture")
-            .unwrap(),
+        begin_task(&fixture.events.download_center(), "Fixture").unwrap(),
     )
     .await
     .unwrap();
@@ -198,4 +197,57 @@ async fn skipping_manual_files_completes_the_same_download_task() {
     assert_eq!(tasks[0].id(), task_id);
     assert_eq!(tasks[0].state(), TaskState::Completed);
     assert!(!fixture.profiles().join("Manual/mods/example.jar").exists());
+}
+
+#[tokio::test]
+async fn a_folder_conflict_keeps_staged_files_for_the_next_attempt() {
+    let fixture = Fixture::new(game_ready);
+    let pack = fixture.pack().shared_pack();
+    let plan = block_on(pack.plan(
+        &BTreeSet::new(),
+        axlauncher_modpack::PlanOptions::default(),
+        &crate::desktop::curseforge::DesktopCurseForge,
+    ))
+    .unwrap();
+    let mut pending = PendingInstall::new(
+        fixture.data.clone(),
+        ProfileFolderName::new("Recovered").unwrap(),
+        plan,
+        None,
+        begin_task(&fixture.events.download_center(), "Fixture").unwrap(),
+    )
+    .await
+    .unwrap();
+    fs::write(pending.seed_prepared_game(VERSION).join("kept"), b"staged").unwrap();
+    let resume = fixture.suspended.keep(pending, &fixture.events);
+    fs::create_dir(fixture.profiles().join("Blocked")).unwrap();
+    let result = fixture.attempt(ModpackRequest::resume(
+        resume,
+        "Blocked".into(),
+        options(),
+        BTreeMap::new(),
+    ));
+    assert!(matches!(
+        result.outcome(),
+        ModpackTerminalOutcome::NeedsFiles {
+            manual_files: 0,
+            error: Some(_)
+        }
+    ));
+    let resume = result.into_resume().0.unwrap();
+    let result = fixture.attempt(ModpackRequest::resume(
+        resume,
+        "Recovered".into(),
+        options(),
+        BTreeMap::new(),
+    ));
+    assert!(matches!(
+        result.outcome(),
+        ModpackTerminalOutcome::Installed { .. }
+    ));
+    assert_eq!(
+        fs::read(fixture.profiles().join("Recovered/kept")).unwrap(),
+        b"staged"
+    );
+    assert_eq!(discover(fixture.profiles()).instances.len(), 1);
 }

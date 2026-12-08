@@ -7,7 +7,8 @@ use axlauncher_core::desktop::{
     content_catalog::Provider,
     downloads::TaskId,
     events::DesktopEvents,
-    modpacks::{ModpackClient, ModpackRequest, ModpackTerminalOutcome},
+    instance_model::InstanceId,
+    modpacks::{ModpackClient, ModpackRequest, ModpackTerminalOutcome, ReviewDecision},
     settings::DownloadOptions,
 };
 use axlauncher_ui::{Context, EventEmitter};
@@ -36,6 +37,13 @@ pub(crate) struct DiscoverPack {
     pub(crate) name: String,
     pub(crate) version_label: String,
     pub(crate) icon_url: Option<String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct UpgradeAttempt {
+    pub(crate) instance: InstanceId,
+    pub(crate) name: String,
+    pub(crate) version: String,
 }
 
 pub(crate) enum AttemptEvent {
@@ -120,6 +128,43 @@ impl ModpackAttempts {
             attempt.import_name = Some(name);
         }
         key
+    }
+
+    pub(crate) fn submit_upgrade(
+        &mut self,
+        origin: UpgradeAttempt,
+        request: ModpackRequest,
+        events: &DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let key = self.submit(request, events, cx);
+        if let Some(attempt) = self.attempts.get_mut(&key) {
+            attempt.upgrade = Some(origin);
+        }
+    }
+
+    pub(crate) fn reviewing(
+        &mut self,
+        key: AttemptKey,
+        decision: Option<ReviewDecision>,
+        options: DownloadOptions,
+        events: &DesktopEvents,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(attempt) = self.get(key) else {
+            return;
+        };
+        let Phase::Review { resume, .. } = &attempt.phase else {
+            return;
+        };
+        let folder = attempt.folder.clone();
+        let request = match decision {
+            Some(decision) => {
+                ModpackRequest::confirm_review(resume.clone(), decision, folder, options)
+            }
+            None => ModpackRequest::edit_upgrade_options(resume.clone(), folder, options),
+        };
+        self.restart(key, request, events, cx);
     }
 
     pub(crate) fn set_options(
@@ -227,7 +272,11 @@ impl ModpackAttempts {
         let Some(resume) = attempt.resume().cloned() else {
             return;
         };
-        if matches!(attempt.phase, Phase::NeedsOptions { .. }) {
+        if matches!(
+            attempt.phase,
+            Phase::NeedsOptions { .. } | Phase::Review { .. }
+        ) || (skip_manual && resume.is_upgrade())
+        {
             return;
         }
         let folder = attempt.folder.clone();
@@ -263,6 +312,7 @@ impl ModpackAttempts {
         );
         attempt.discover = previous.discover.clone();
         attempt.import_name = previous.import_name.clone();
+        attempt.upgrade = previous.upgrade.clone();
         attempt.last_percent = previous.last_percent;
         self.attempts.insert(key, attempt);
         self.changed(key, cx);

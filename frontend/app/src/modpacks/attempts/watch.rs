@@ -34,6 +34,7 @@ impl ModpackAttempts {
             task,
             discover: None,
             import_name: None,
+            upgrade: None,
             last_percent: None,
             phase: Phase::Running {
                 cancellation,

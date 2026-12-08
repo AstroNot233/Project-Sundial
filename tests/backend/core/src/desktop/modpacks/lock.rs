@@ -21,10 +21,6 @@ fn locks_record_verified_downloads_and_hash_bundled_files() {
             .values()
             .all(|file| file.sha1 == "a9993e364706816aba3e25717850c26c9cd0d89d" && file.size == 3)
     );
-    assert!(preserved("saves/world/level.dat"));
-    assert!(preserved("options.txt"));
-    assert!(preserved("servers.dat"));
-    assert!(!preserved("config/options.txt"));
     cancel.cancel();
     assert!(build_lock(&plan, destination, &cancel).is_err());
 }

@@ -107,6 +107,14 @@ impl PackPath {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Player data that a pack upgrade keeps once it exists.
+    pub fn is_preserved(&self) -> bool {
+        let root = self.0.split('/').next().unwrap_or_default();
+        ["saves", "options.txt", "servers.dat"]
+            .into_iter()
+            .any(|name| root.eq_ignore_ascii_case(name))
+    }
 }
 
 impl TryFrom<String> for PackPath {
@@ -135,6 +143,7 @@ fn validate_path(path: &str) -> Result<(), PackPathError> {
     const RESERVED_ROOTS: &[&str] = &[
         ".axlprofile",
         ".axlpack",
+        ".axl-pack-backup",
         ".axl-runtime",
         ".axlcache",
         ".axl-staging",

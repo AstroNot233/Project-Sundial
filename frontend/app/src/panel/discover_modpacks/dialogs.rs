@@ -16,6 +16,7 @@ use crate::modpacks::ManualDownloads;
 use crate::modpacks::{
     attempts::{AttemptKey, ModpackAttempts, Phase},
     options_list::{ToggleOption, option_rows, options_header},
+    review::{ReviewAction, open_review},
 };
 
 use super::{RootView, update_root};
@@ -24,25 +25,65 @@ use super::{RootView, update_root};
 const OPTIONS_HEIGHT: axlauncher_ui::Pixels = px(360.);
 
 impl RootView {
+    pub(in crate::panel) fn open_pack_review(
+        &self,
+        key: AttemptKey,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(attempt) = self.modpack_attempts.read(cx).get(key) else {
+            return;
+        };
+        let Phase::Review { review, .. } = &attempt.phase else {
+            return;
+        };
+        let root = cx.entity().downgrade();
+        let apply = Rc::new(move |action, cx: &mut App| apply_review(&root, key, action, cx));
+        open_review(
+            attempt.name().unwrap_or_default().to_owned(),
+            review.clone(),
+            apply,
+            window,
+            cx,
+        );
+    }
+
+    fn handle_pack_review(
+        &self,
+        key: AttemptKey,
+        action: ReviewAction,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let options = SettingsSnapshot::download_options(self.settings.as_ref());
+        self.modpack_attempts
+            .update(cx, |attempts, cx| match action {
+                ReviewAction::Cancel => attempts.abandon(key, cx),
+                ReviewAction::EditOptions => {
+                    attempts.reviewing(key, None, options, &self.events, cx)
+                }
+                ReviewAction::Confirm(decision) => {
+                    attempts.reviewing(key, Some(decision), options, &self.events, cx)
+                }
+            });
+    }
+
     pub(in crate::panel) fn open_pack_files(
         &self,
         key: AttemptKey,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(manual) = self
-            .modpack_attempts
-            .read(cx)
-            .get(key)
-            .and_then(|attempt| attempt.manual())
-            .cloned()
-        else {
+        let Some(attempt) = self.modpack_attempts.read(cx).get(key) else {
             return;
         };
+        let Some(manual) = attempt.manual().cloned() else {
+            return;
+        };
+        let can_skip = attempt.upgrade.is_none();
         let root = cx.entity().downgrade();
         let update = move |action, cx: &mut App| update_pack_files(&root, key, action, cx);
         open_quiet_dialog(window, cx, move |dialog, _, cx| {
-            files_dialog(dialog, &manual, update.clone(), cx)
+            files_dialog(dialog, &manual, can_skip, update.clone(), cx)
         });
     }
 
@@ -86,6 +127,12 @@ impl RootView {
     }
 }
 
+fn apply_review(root: &WeakEntity<RootView>, key: AttemptKey, action: ReviewAction, cx: &mut App) {
+    update_root(root, cx, |view, cx| {
+        view.handle_pack_review(key, action, cx)
+    });
+}
+
 fn update_pack_files(
     root: &WeakEntity<RootView>,
     key: AttemptKey,
@@ -98,6 +145,7 @@ fn update_pack_files(
 fn files_dialog(
     dialog: Dialog,
     manual: &Entity<ManualDownloads>,
+    can_skip: bool,
     update: impl Fn(FileAction, &mut App) + Clone + 'static,
     cx: &mut App,
 ) -> Dialog {
@@ -127,12 +175,11 @@ fn files_dialog(
         )
         .footer(
             DialogFooter::new()
-                .child(manual_confirmation(
-                    FileAction::Skip,
-                    picking,
-                    update.clone(),
-                    cx,
-                ))
+                .children(
+                    can_skip.then(|| {
+                        manual_confirmation(FileAction::Skip, picking, update.clone(), cx)
+                    }),
+                )
                 .child(manual_confirmation(
                     FileAction::Abandon,
                     picking,
@@ -160,10 +207,7 @@ fn options_dialog(
     else {
         return dialog;
     };
-    let name = attempt
-        .discover
-        .as_ref()
-        .map_or("", |origin| origin.name.as_str());
+    let name = attempt.name().unwrap_or_default();
     let description = interpolate(
         tr(cx, "modpack-options.dialog-description"),
         &[("name", name), ("count", &options.len().to_string())],
