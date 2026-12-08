@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::desktop::{content_catalog::ProjectSummary, settings::LauncherLanguage};
+use axlauncher_core::desktop::content_catalog::ProjectSummary;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{ActiveTheme, App, IntoElement, Label, v_flex};
 
-use super::muted;
-use crate::i18n::language;
+use super::{super::project_labels::primary_name, muted};
 
 pub(super) fn project_heading(project: &ProjectSummary, cx: &App) -> impl IntoElement + use<> {
     let identity = project.slug.as_ref().map_or_else(
@@ -39,13 +38,4 @@ fn bilingual_name(project: &ProjectSummary, cx: &App) -> Option<Label> {
             .text_sm()
             .text_color(cx.theme().muted_foreground)
     })
-}
-
-/// The project name in the launcher language, when the index knows one.
-pub(in crate::discover) fn primary_name<'a>(project: &'a ProjectSummary, cx: &App) -> &'a str {
-    match language(cx) {
-        LauncherLanguage::English => project.name_en.as_deref(),
-        LauncherLanguage::SimplifiedChinese => project.name_zh.as_deref(),
-    }
-    .unwrap_or(&project.name)
 }

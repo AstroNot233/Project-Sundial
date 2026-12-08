@@ -13,34 +13,25 @@
 //! Swapping the component system later means rewriting this crate alone.
 
 mod asset_source;
-mod breadcrumb;
-mod button;
 mod card;
 mod cart;
 mod controls;
 mod feedback;
 mod home;
-mod indicators;
 mod list;
-mod loader;
+mod list_content;
 mod menu;
 mod overlays;
 mod palette;
-mod select;
+mod palette_colors;
 mod shell;
-mod tabs;
-mod toggle;
 mod tokens;
-mod toolbar;
-mod tooltip;
 
 // Enable the styled components' support for Base's observed elements in tests.
 #[cfg(feature = "test-support")]
 use gpui_component as _;
 
-pub use asset_source::{DesignIcon, LauncherAssets};
-pub use breadcrumb::{breadcrumb, breadcrumb_item};
-pub use button::Button;
+pub use asset_source::{DesignIcon, LauncherAssets, LoaderMark, loader_mark};
 pub use card::{
     card_art, card_body, card_footer, card_loader, gallery_badge, gallery_body, gallery_cover,
     gallery_favorite, instance_card, new_instance_card,
@@ -51,40 +42,36 @@ pub use cart::{
     cart_remove_button, cart_row, cart_row_name, cart_row_text, cart_section,
 };
 pub use controls::{
-    active_filter_button, active_select, add_button, compact_secondary_button, compact_select,
-    filled_icon_button, filter_button, glass_button, launch_button, outlined_button, play_button,
-    prepend_icon_button, primary_button, search_input, secondary_button, square_icon_button,
-    text_input, tonal_button,
+    Button, CheckboxState, QuietSwitch, Select, SelectEvent, SelectState, active_filter_button,
+    active_select, add_button, compact_secondary_button, compact_select, filled_icon_button,
+    filter_button, glass_button, launch_button, outlined_button, play_button, prepend_icon_button,
+    primary_button, quiet_checkbox, quiet_row_checkbox, quiet_tooltip, search_input,
+    secondary_button, square_icon_button, text_input, tonal_button,
 };
 pub use feedback::{ProgressState, QuietProgress, quiet_progress, quiet_toast};
 pub use home::{
     home_account, home_dock, home_dock_actions, home_stat, home_stats, home_version_block,
     home_version_loader,
 };
-pub use indicators::{TagKind, category_chip, edge_tabs, navigation_rail, navigation_tile, tag};
 pub use list::{
-    ListColumn, ListRowKind, ListSort, list_action_spacer, list_actions, list_art, list_badge,
-    list_cell, list_description, list_game_version, list_group_header, list_group_toggle,
-    list_header, list_header_cell, list_icon_button, list_loader, list_meta, list_meta_line,
-    list_primary, list_row, list_section_label, list_stat, list_stat_line, list_title,
-    list_update_icon, list_version,
+    ListColumn, ListRowKind, ListSort, list_action_spacer, list_actions, list_art, list_cell,
+    list_group_header, list_group_toggle, list_header, list_header_cell, list_icon_button,
+    list_primary, list_row, list_section_label, list_update_icon,
 };
-pub use loader::{LoaderMark, loader_mark};
+pub use list_content::{
+    list_badge, list_description, list_game_version, list_loader, list_meta, list_meta_line,
+    list_stat, list_stat_line, list_title, list_version,
+};
 pub use menu::{
     QuietFilterItem, QuietFilterMenu, QuietMenu, QuietMenuItem, quiet_dropdown,
     quiet_filter_dropdown,
 };
-pub use overlays::{
-    ConfirmationKind, open_quiet_confirmation, open_quiet_dialog, quiet_popover, quiet_tooltip,
-};
+pub use overlays::{ConfirmationKind, open_quiet_confirmation, open_quiet_dialog, quiet_popover};
 pub use palette::Palette;
-pub use select::{Select, SelectEvent, SelectState};
-pub use shell::{shell_title_bar, shell_window_options};
-pub use tabs::QuietTabs;
-pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox, quiet_row_checkbox};
-pub use toolbar::{
-    detail_header_surface, detail_header_title, detail_toolbar_surface, toolbar_divider,
-    toolbar_surface,
+pub use shell::{
+    QuietTabs, TagKind, breadcrumb, breadcrumb_item, category_chip, detail_header_surface,
+    detail_header_title, detail_toolbar_surface, edge_tabs, navigation_rail, navigation_tile,
+    shell_title_bar, shell_window_options, tag, toolbar_divider, toolbar_surface,
 };
 
 #[cfg(feature = "test-support")]

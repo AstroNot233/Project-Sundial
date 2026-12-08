@@ -10,11 +10,11 @@ use gpui_kit::component::{
     button::{Button as KitButton, ButtonRounded, ButtonVariant, ButtonVariants},
 };
 
+use super::tooltip::{HoverTooltipSpec, extract_layout_participation, hover_tooltip_host};
 use crate::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, Interactivity,
     IntoElement, ParentElement, Pixels, RenderOnce, SharedString, StyleRefinement, Styled, Window,
     div, h_flex, px,
-    tooltip::{HoverTooltipSpec, extract_layout_participation, hover_tooltip_host},
 };
 
 /// Launcher button control backed by GPUI Kit with toggleable, centered hover tooltips.
@@ -389,5 +389,5 @@ impl RenderOnce for Button {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/frontend/ui/src/button.rs"]
+#[path = "../../../../tests/frontend/ui/src/controls/button.rs"]
 mod tests;

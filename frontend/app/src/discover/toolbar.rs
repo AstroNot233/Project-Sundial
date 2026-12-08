@@ -13,7 +13,7 @@ use axlauncher_ui::{
     search_input, secondary_button, toolbar_divider, toolbar_surface,
 };
 
-use super::super::{Discover, MODES, Mode, PROVIDERS, Provider, SearchSort, sort_options, tr};
+use super::{Discover, MODES, Mode, PROVIDERS, Provider, SearchSort, sort_options, tr};
 
 /// Horizontal inset of the catalog toolbar.
 const TOOLBAR_INSET: axlauncher_ui::Pixels = axlauncher_ui::px(24.);
@@ -78,10 +78,11 @@ impl Discover {
                 .on_click(cx.listener(|view, _, _, cx| view.cancel(cx)))
         });
         let modes = self.instance_search().is_none().then(|| self.mode_tabs(cx));
+        let show_divider = cancel.is_some() && modes.is_some();
         h_flex()
             .gap_3()
             .children(cancel)
-            .when(cancel_and_modes(self), |row| row.child(toolbar_divider(cx)))
+            .when(show_divider, |row| row.child(toolbar_divider(cx)))
             .children(modes)
             .into_any_element()
     }
@@ -164,10 +165,6 @@ impl Discover {
             (Mode::Match, Provider::CurseForge) => "discover.fingerprint",
         }
     }
-}
-
-fn cancel_and_modes(view: &Discover) -> bool {
-    view.request.is_some() && view.instance_search().is_none()
 }
 
 fn provider_label(provider: Provider) -> &'static str {

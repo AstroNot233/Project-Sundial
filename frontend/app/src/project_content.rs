@@ -1,12 +1,30 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_content_render::{ContentRenderer, ImageFetchError};
+use axlauncher_content_render::{ContentDocument, ContentRenderer, ContentType, ImageFetchError};
 use axlauncher_core::desktop::content::OperationError;
-use axlauncher_core::desktop::content_catalog::images::project_image;
+use axlauncher_core::desktop::content_catalog::{
+    Description, DescriptionFormat, images::project_image,
+};
+use axlauncher_ui::App;
 
 pub(crate) fn renderer() -> ContentRenderer {
     ContentRenderer::new(fetch_image)
+}
+
+pub(crate) fn document(
+    renderer: &ContentRenderer,
+    description: Description,
+    cx: &mut App,
+) -> Option<ContentDocument> {
+    if description.source.trim().is_empty() {
+        return None;
+    }
+    let kind = match description.format {
+        DescriptionFormat::Markdown => ContentType::Markdown,
+        DescriptionFormat::Html => ContentType::Html,
+    };
+    Some(renderer.document(kind, &description.source, description.base_url, cx))
 }
 
 async fn fetch_image(url: String) -> Result<Vec<u8>, ImageFetchError> {

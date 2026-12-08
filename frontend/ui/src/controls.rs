@@ -4,6 +4,19 @@
 //! Axolotl presentations of native Kit controls. Callers retain the component's
 //! normal events, accessibility, and state ownership.
 
+mod button;
+mod input;
+mod select;
+mod toggle;
+mod tooltip;
+
+pub use button::Button;
+pub(crate) use input::menu_search_box;
+pub use input::{search_input, text_input};
+pub use select::{Select, SelectEvent, SelectState};
+pub use toggle::{CheckboxState, QuietSwitch, quiet_checkbox, quiet_row_checkbox};
+pub use tooltip::quiet_tooltip;
+
 use gpui_kit::{
     base::LogicalStyledExt,
     component::{Colorize, Selectable, button::ButtonCustomVariant},
@@ -11,9 +24,8 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveTheme, App, Button, ButtonVariants, Disableable, ElementId, Entity, Icon, IconName,
-    Input, InputState, Palette, Pixels, Select, SelectDelegate, SelectItem, SelectState,
-    SharedString, Sizable, Size, Styled, px, rgb, rgba, tokens,
+    ActiveTheme, App, ButtonVariants, Disableable, ElementId, Entity, Icon, IconName, Palette,
+    Pixels, SelectDelegate, SelectItem, SharedString, Sizable, Size, Styled, px, rgb, rgba, tokens,
 };
 
 const LAUNCH_ICON: Pixels = px(14.);
@@ -263,51 +275,6 @@ fn shape_action(button: Button, disabled: bool, cx: &App) -> Button {
         .pe(tokens::BUTTON_END, cx)
         .rounded(tokens::CONTROL_RADIUS)
         .font_weight(tokens::ACTION_WEIGHT)
-}
-
-/// Builds a recessed single-line field around an existing editor state.
-pub fn text_input(state: &Entity<InputState>, disabled: bool, cx: &App) -> Input {
-    let colors = Palette::current(cx).colors();
-    let input = Styled::h(Input::new(state).disabled(disabled), tokens::CONTROL_HEIGHT)
-        .ps(tokens::INPUT_START, cx)
-        .pe(tokens::INPUT_END, cx)
-        .gap(tokens::INPUT_GAP)
-        .rounded(tokens::CONTROL_RADIUS)
-        .text_size(tokens::CONTROL_TEXT)
-        .line_height(tokens::CONTROL_LINE)
-        .font_weight(tokens::INPUT_WEIGHT)
-        .border_color(cx.theme().transparent);
-    if disabled {
-        input
-    } else {
-        input
-            .bg(colors.recessed())
-            .shadow(colors.recessed_elevation())
-    }
-}
-
-/// Builds a search field with a leading search icon and the toolbar or compact height.
-pub fn search_input(state: &Entity<InputState>, compact: bool, disabled: bool, cx: &App) -> Input {
-    let (height, text, icon) = if compact {
-        (
-            tokens::COMPACT_BUTTON_HEIGHT,
-            tokens::SELECT_TEXT,
-            tokens::MENU_SEARCH_ICON_SIZE,
-        )
-    } else {
-        (
-            tokens::CONTROL_HEIGHT,
-            tokens::CONTROL_TEXT,
-            tokens::MENU_ICON_SIZE,
-        )
-    };
-    Styled::h(text_input(state, disabled, cx), height)
-        .text_size(text)
-        .prefix(
-            Icon::new(IconName::Search)
-                .size(icon)
-                .text_color(cx.theme().muted_foreground),
-        )
 }
 
 /// Builds a compact picker trigger; the caller controls its width and menu state.

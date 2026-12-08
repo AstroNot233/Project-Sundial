@@ -54,6 +54,19 @@ impl AnchoredHost {
         }
     }
 
+    fn layout(&self) -> (bool, Option<Bounds<Pixels>>, FocusHandle, Option<AnyView>) {
+        (
+            self.open,
+            self.bounds,
+            self.content_focus.clone(),
+            self.content.as_ref().map(|opened| opened.view.clone()),
+        )
+    }
+
+    fn record_anchor(host: &Entity<Self>, bounds: Bounds<Pixels>, cx: &mut App) {
+        host.update(cx, |host, _| host.bounds = Some(bounds));
+    }
+
     fn open_popup(
         &mut self,
         factory: Option<&ViewFactory>,
@@ -205,7 +218,7 @@ impl RenderOnce for AnchoredPopup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state_id = ElementId::Name(format!("quiet-anchored-host:{:?}", self.id).into());
         let host = window.use_keyed_state(state_id, cx, |_, cx| AnchoredHost::new(cx));
-        let (open, bounds, content_focus, view) = read_host(&host, cx);
+        let (open, bounds, content_focus, view) = host.read(cx).layout();
         if open && bounds.is_none() {
             window.request_animation_frame();
         }
@@ -232,19 +245,6 @@ impl RenderOnce for AnchoredPopup {
     }
 }
 
-fn read_host(
-    host: &Entity<AnchoredHost>,
-    cx: &App,
-) -> (bool, Option<Bounds<Pixels>>, FocusHandle, Option<AnyView>) {
-    let state = host.read(cx);
-    (
-        state.open,
-        state.bounds,
-        state.content_focus.clone(),
-        state.content.as_ref().map(|opened| opened.view.clone()),
-    )
-}
-
 fn wrap_trigger(
     id: ElementId,
     trigger: Button,
@@ -262,9 +262,7 @@ fn wrap_trigger(
     div()
         .id(trigger_id)
         .key_context("Popover")
-        .on_prepaint(move |bounds, _, cx| {
-            bounds_host.update(cx, |host, _| host.bounds = Some(bounds));
-        })
+        .on_prepaint(move |bounds, _, cx| AnchoredHost::record_anchor(&bounds_host, bounds, cx))
         .on_action(move |_: &Confirm, window, cx| {
             key_host.update(cx, |host, cx| {
                 host.toggle_by_key(key_factory.as_ref(), window, cx);

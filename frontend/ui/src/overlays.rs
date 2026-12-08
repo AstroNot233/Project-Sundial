@@ -6,11 +6,11 @@
 use gpui_kit::component::dialog::Dialog;
 use gpui_kit::prelude::FluentBuilder;
 
+use crate::palette::{overlay_border, overlay_surface};
 use crate::{
-    ActiveTheme, Anchor, AnyElement, AnyView, App, Button, ButtonVariants, DialogEntrance,
-    DialogFooter, Disableable, ElementId, Hsla, Icon, IconName, IntoElement, Palette,
-    ParentElement, SharedString, Styled, Tooltip, Window, WindowExt, div, primary_button, px, rgb,
-    secondary_button, tokens,
+    ActiveTheme, Anchor, AnyElement, App, Button, ButtonVariants, DialogEntrance, DialogFooter,
+    Disableable, ElementId, Hsla, Icon, IconName, IntoElement, Palette, ParentElement,
+    SharedString, Styled, Window, WindowExt, div, primary_button, rgb, secondary_button, tokens,
 };
 
 /// Opens a centered dialog. Kit handles Escape, backdrop dismissal and focus restoration.
@@ -26,7 +26,7 @@ pub fn open_quiet_dialog(
             .width(tokens::DIALOG_WIDTH)
             .entrance(DialogEntrance::Fade)
             .p_5()
-            .bg(surface(cx))
+            .bg(overlay_surface(cx))
             .border_color(overlay_border(cx))
             .rounded(tokens::DIALOG_RADIUS);
         build(dialog, window, cx)
@@ -83,7 +83,7 @@ pub fn open_quiet_confirmation(
             .keyboard(!destructive)
             .on_ok(|_, _, _| false)
             .p_5()
-            .bg(surface(cx))
+            .bg(overlay_surface(cx))
             .border_color(overlay_border(cx))
             .rounded(tokens::DIALOG_RADIUS)
             .when(destructive, |dialog| dialog.icon(danger_icon()))
@@ -113,19 +113,6 @@ fn danger_icon() -> impl IntoElement {
         .child(Icon::new(IconName::TriangleAlert).text_color(red))
 }
 
-pub(super) fn surface(cx: &App) -> Hsla {
-    rgb(Palette::current(cx).colors().surface).into()
-}
-
-pub(super) fn overlay_border(cx: &App) -> Hsla {
-    let ink = if cx.theme().is_dark() {
-        0xFFFFFF
-    } else {
-        0x000000
-    };
-    Hsla::from(rgb(ink)).opacity(0.12)
-}
-
 /// Builds an anchored surface for controls that operate directly in the popup.
 /// Pass a stable ID and a button without an independent click handler.
 pub fn quiet_popover(
@@ -148,21 +135,4 @@ pub fn quiet_popover(
         .child(content)
         .into_any_element();
     crate::menu::anchored_element_popup(id.into(), trigger, Anchor::TopLeft, true, surface)
-}
-
-/// Builds a tooltip for text truncation or other non-button triggers.
-/// Icon buttons can use Kit's managed `tooltip` and `tooltip_placement` builders.
-pub fn quiet_tooltip(label: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> AnyView {
-    Tooltip::new(label.into())
-        .m_0()
-        .justify_center()
-        .bg(surface(cx))
-        .border_color(overlay_border(cx))
-        .px(px(10.))
-        .py(px(6.))
-        .max_w(px(280.))
-        .rounded(px(6.))
-        .text_xs()
-        .text_center()
-        .build(window, cx)
 }

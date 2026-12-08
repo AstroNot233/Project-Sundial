@@ -8,15 +8,16 @@ use axlauncher_content_render::ContentImages;
 use axlauncher_core::desktop::content_catalog::{ProjectSummary, Provider};
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
-    Context, DesignIcon, ElementId, IntoElement, ListRowKind, TagKind, Window, h_flex,
+    App, Context, DesignIcon, ElementId, IntoElement, ListRowKind, TagKind, Window, h_flex,
     list_description, list_meta, list_meta_line, list_primary, list_row, list_stat, list_stat_line,
     list_title, tag,
 };
 
-use super::super::Discover;
 use super::super::project_icon::project_icon;
-use super::facts::{category_labels, compact_count, updated_ago};
-use super::primary_name;
+use super::super::{
+    Discover,
+    project_labels::{category_labels, compact_count, primary_name, updated_ago},
+};
 use crate::i18n::tr;
 
 impl Discover {
@@ -67,52 +68,45 @@ impl Discover {
                 .when(!project.summary.is_empty(), |primary| {
                     primary.child(list_description(project.summary.clone(), cx))
                 })
-                .child(facts_line(index, project, cx)),
+                .child(Self::facts_line(index, project, cx)),
         )
     }
-}
 
-/// The category tags on the left and the download and update statistics on the right.
-fn facts_line(
-    index: usize,
-    project: &ProjectSummary,
-    cx: &Context<'_, Discover>,
-) -> impl IntoElement + use<> {
-    let tags = category_labels(&project.categories, cx)
-        .into_iter()
-        .enumerate()
-        .map(|(position, label)| {
-            let tone = if position == 0 {
-                TagKind::Primary
-            } else {
-                TagKind::Neutral
-            };
-            tag(
-                ("catalog-project-category", index * 8 + position),
-                tone,
-                label,
+    /// The category tags on the left and the download and update statistics on the right.
+    fn facts_line(index: usize, project: &ProjectSummary, cx: &App) -> impl IntoElement + use<> {
+        let tones = std::iter::once(TagKind::Primary).chain(std::iter::repeat(TagKind::Neutral));
+        let tags = category_labels(&project.categories, cx)
+            .into_iter()
+            .zip(tones)
+            .enumerate()
+            .map(|(position, (label, tone))| {
+                tag(
+                    ("catalog-project-category", index * 8 + position),
+                    tone,
+                    label,
+                    cx,
+                )
+            });
+        let downloads = project.downloads.map(|count| {
+            list_stat(
+                DesignIcon::Download,
+                compact_count(count),
+                tr(cx, "discover.downloads"),
                 cx,
             )
         });
-    let downloads = project.downloads.map(|count| {
-        list_stat(
-            DesignIcon::Download,
-            compact_count(count),
-            tr(cx, "discover.downloads"),
-            cx,
-        )
-    });
-    let updated = project
-        .updated
-        .as_deref()
-        .and_then(|updated| updated_ago(updated, cx))
-        .map(|age| list_meta(Some(DesignIcon::Clock.into()), age, cx));
-    h_flex()
-        .w_full()
-        .justify_between()
-        .gap_3()
-        .child(list_meta_line().children(tags))
-        .child(list_stat_line().children(downloads).children(updated))
+        let updated = project
+            .updated
+            .as_deref()
+            .and_then(|updated| updated_ago(updated, cx))
+            .map(|age| list_meta(Some(DesignIcon::Clock.into()), age, cx));
+        h_flex()
+            .w_full()
+            .justify_between()
+            .gap_3()
+            .child(list_meta_line().children(tags))
+            .child(list_stat_line().children(downloads).children(updated))
+    }
 }
 
 fn provider_name(provider: Provider) -> &'static str {

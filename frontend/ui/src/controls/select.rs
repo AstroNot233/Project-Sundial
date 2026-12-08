@@ -39,9 +39,14 @@ where
 {
     id: ElementId,
     state: Entity<SelectState<D>>,
+    accessibility_label: Option<SharedString>,
+    presentation: SelectPresentation,
+    _marker: PhantomData<D>,
+}
+
+struct SelectPresentation {
     disabled: bool,
     active: bool,
-    accessibility_label: Option<SharedString>,
     placeholder: Option<SharedString>,
     search_placeholder: Option<SharedString>,
     title_prefix: Option<SharedString>,
@@ -49,7 +54,22 @@ where
     menu_max_h: Length,
     icon: Option<Icon>,
     style: StyleRefinement,
-    _marker: PhantomData<D>,
+}
+
+impl Default for SelectPresentation {
+    fn default() -> Self {
+        Self {
+            disabled: false,
+            active: false,
+            placeholder: None,
+            search_placeholder: None,
+            title_prefix: None,
+            menu_width: Length::Auto,
+            menu_max_h: rems(20.).into(),
+            icon: None,
+            style: StyleRefinement::default(),
+        }
+    }
 }
 
 impl<D> Select<D>
@@ -62,16 +82,8 @@ where
         Self {
             id: ("select", state.entity_id()).into(),
             state: state.clone(),
-            disabled: false,
-            active: false,
             accessibility_label: None,
-            placeholder: None,
-            search_placeholder: None,
-            title_prefix: None,
-            menu_width: Length::Auto,
-            menu_max_h: rems(20.).into(),
-            icon: None,
-            style: StyleRefinement::default(),
+            presentation: SelectPresentation::default(),
             _marker: PhantomData,
         }
     }
@@ -90,48 +102,48 @@ where
 
     /// Placeholder text rendered when no item is selected.
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.placeholder = Some(placeholder.into());
+        self.presentation.placeholder = Some(placeholder.into());
         self
     }
 
     /// Placeholder text inside the menu's search field when searchable.
     pub fn search_placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.search_placeholder = Some(placeholder.into());
+        self.presentation.search_placeholder = Some(placeholder.into());
         self
     }
 
     /// Prefix prepended before the active selection title in the trigger.
     pub fn title_prefix(mut self, prefix: impl Into<SharedString>) -> Self {
-        self.title_prefix = Some(prefix.into());
+        self.presentation.title_prefix = Some(prefix.into());
         self
     }
 
     /// Minimum or fixed width of the floating dropdown surface.
     pub fn menu_width(mut self, width: impl Into<Length>) -> Self {
-        self.menu_width = width.into();
+        self.presentation.menu_width = width.into();
         self
     }
 
     /// Maximum height of the scrollable option list.
     pub fn menu_max_h(mut self, max_h: impl Into<Length>) -> Self {
-        self.menu_max_h = max_h.into();
+        self.presentation.menu_max_h = max_h.into();
         self
     }
 
     /// Disables trigger interaction and menu opening.
     pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+        self.presentation.disabled = disabled;
         self
     }
 
     /// Custom trailing icon replacing the default chevron.
     pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
-        self.icon = Some(icon.into());
+        self.presentation.icon = Some(icon.into());
         self
     }
 
     pub(crate) fn active(mut self, active: bool) -> Self {
-        self.active = active;
+        self.presentation.active = active;
         self
     }
 }
@@ -152,7 +164,7 @@ where
     <D::Item as SelectItem>::Value: PartialEq + Clone,
 {
     fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
+        &mut self.presentation.style
     }
 }
 
@@ -162,17 +174,9 @@ where
     <D::Item as SelectItem>::Value: PartialEq + Clone,
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.presentation.disabled;
         self.state.update(cx, |state, cx| {
-            state.disabled = self.disabled;
-            state.active = self.active;
-            state.placeholder = self.placeholder;
-            state.search_placeholder = self.search_placeholder;
-            state.title_prefix = self.title_prefix;
-            state.menu_width = self.menu_width;
-            state.menu_max_h = self.menu_max_h;
-            state.icon = self.icon;
-            state.trigger_style = self.style;
-            state.update_search_placeholder(window, cx);
+            state.apply_presentation(self.presentation, window, cx);
         });
 
         let read = self.state.read(cx);
@@ -186,7 +190,7 @@ where
 
         BaseSelect::new(self.id)
             .open(is_open)
-            .disabled(self.disabled)
+            .disabled(disabled)
             .when_some(self.accessibility_label, |el, label| {
                 el.accessibility_label(label)
             })

@@ -35,7 +35,6 @@ mod discovery;
 pub(super) use discovery::InstancesState;
 mod changes;
 mod content;
-use content::OpenInstanceContent;
 mod content_index;
 pub(super) use content_index::{
     BrowseContent, ContentFeedback, ContentIndexDebug, OpenContentProject, discover_project,
@@ -325,11 +324,7 @@ impl RootView {
         .map_err(|error| error.to_string())?
     }
 
-    pub(super) fn render_instances(
-        &self,
-        open: OpenInstanceContent,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
+    pub(super) fn render_instances(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;
         let has_entries = self.instances.entries().next().is_some();
@@ -368,7 +363,7 @@ impl RootView {
                     .when(has_entries, |column| {
                         column.child(self.render_view_switch(cx))
                     })
-                    .child(self.render_library(open, cx)),
+                    .child(self.render_library(cx)),
             )
             .into_any_element()
     }

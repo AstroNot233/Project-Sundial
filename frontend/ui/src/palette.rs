@@ -3,7 +3,7 @@
 
 use std::{borrow::Cow, rc::Rc};
 
-use crate::{ActiveTheme, App, kit, tokens};
+use crate::{ActiveTheme, App, Hsla, kit, palette_colors, rgb, tokens};
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 
 /// Axolotl's desktop appearance modes.
@@ -57,10 +57,10 @@ impl Palette {
         }
     }
 
-    pub(super) fn colors(self) -> &'static tokens::Colors {
+    pub(super) fn colors(self) -> &'static palette_colors::Colors {
         match self {
-            Self::Dark => &tokens::DARK,
-            Self::Light => &tokens::LIGHT,
+            Self::Dark => &palette_colors::DARK,
+            Self::Light => &palette_colors::LIGHT,
         }
     }
 
@@ -120,6 +120,19 @@ impl Palette {
         config.colors.accent_foreground = Some(colors.foreground.into());
         config
     }
+}
+
+pub(crate) fn overlay_surface(cx: &App) -> Hsla {
+    rgb(Palette::current(cx).colors().surface).into()
+}
+
+pub(crate) fn overlay_border(cx: &App) -> Hsla {
+    let ink = if cx.theme().is_dark() {
+        0xFFFFFF
+    } else {
+        0x000000
+    };
+    Hsla::from(rgb(ink)).opacity(0.12)
 }
 
 #[cfg(test)]

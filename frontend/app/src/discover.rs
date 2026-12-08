@@ -3,11 +3,11 @@
 
 //! Request and result state for the Discover page.
 
-use axlauncher_content_render::{ContentDocument, ContentImages, ContentRenderer, ContentType};
+use axlauncher_content_render::{ContentDocument, ContentImages, ContentRenderer};
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content_catalog::{
-    Description, DescriptionFormat, LocalSuggestion, Lookup, Page, PageCursor, ProjectDetails,
-    ProjectKind, ProjectSummary, Provider, Query, SearchSort, VersionSummary,
+    LocalSuggestion, Lookup, Page, PageCursor, ProjectDetails, ProjectKind, ProjectSummary,
+    Provider, Query, SearchSort, VersionSummary,
 };
 use axlauncher_core::desktop::discovery::{LookupError, lookup, suggest};
 use axlauncher_core::desktop::events::DesktopEvents;
@@ -20,11 +20,14 @@ use crate::i18n::tr;
 use crate::project_content;
 use crate::ui_scheduler::{submit_latest_window_reply, ui_scheduler};
 
+mod cart_panel;
 mod download;
 mod instance;
 mod kind_picker;
 pub(crate) use instance::{InstanceChoice, InstanceSearch};
 mod project_icon;
+mod project_labels;
+mod toolbar;
 mod view;
 
 const LOOKUP: UiKey = "discover.lookup";
@@ -370,31 +373,13 @@ impl Discover {
         self.tab = ProjectTab::Description;
         let description = details
             .description
-            .map(|description| self.document(description, cx));
+            .map(|description| project_content::document(&self.renderer, description, cx));
         self.output = Some(Output::Project(Box::new(ProjectOutput {
             project: details.project,
             description,
             versions: details.versions,
             paged: false,
         })));
-    }
-
-    fn document(
-        &self,
-        description: Description,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<ContentDocument> {
-        if description.source.trim().is_empty() {
-            return None;
-        }
-        let kind = match description.format {
-            DescriptionFormat::Markdown => ContentType::Markdown,
-            DescriptionFormat::Html => ContentType::Html,
-        };
-        Some(
-            self.renderer
-                .document(kind, &description.source, description.base_url, cx),
-        )
     }
 
     fn project(&mut self, key: String, window: &Window, cx: &mut Context<'_, Self>) {

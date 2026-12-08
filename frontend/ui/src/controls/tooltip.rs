@@ -15,10 +15,12 @@ use crate::gpui::{
     Style,
 };
 use crate::{
-    ActiveTheme as _, AnyElement, App, Bounds, Context, ElementId, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Pixels, Placement, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Task, Window, deferred, div, px,
-    relative,
+    ActiveTheme as _, AnyElement, AnyView, App, Bounds, Context, ElementId,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Placement,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Task, Tooltip,
+    Window, deferred, div,
+    palette::{overlay_border, overlay_surface},
+    px, relative,
 };
 
 const TOOLTIP_GAP: Pixels = px(6.);
@@ -289,10 +291,10 @@ fn render_tooltip_bubble(label: SharedString, cx: &App) -> impl crate::IntoEleme
             div()
                 .id("quiet-tooltip-bubble")
                 .test_support()
-                .bg(crate::overlays::surface(cx))
+                .bg(overlay_surface(cx))
                 .text_color(cx.theme().popover_foreground)
                 .border_1()
-                .border_color(crate::overlays::overlay_border(cx))
+                .border_color(overlay_border(cx))
                 .shadow_md()
                 .rounded(px(6.))
                 .px(px(10.))
@@ -302,4 +304,21 @@ fn render_tooltip_bubble(label: SharedString, cx: &App) -> impl crate::IntoEleme
                 .text_center()
                 .child(label),
         )
+}
+
+/// Builds a tooltip for text truncation or other non-button triggers.
+/// Icon buttons can use Kit's managed `tooltip` and `tooltip_placement` builders.
+pub fn quiet_tooltip(label: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> AnyView {
+    Tooltip::new(label.into())
+        .m_0()
+        .justify_center()
+        .bg(overlay_surface(cx))
+        .border_color(overlay_border(cx))
+        .px(px(10.))
+        .py(px(6.))
+        .max_w(px(280.))
+        .rounded(px(6.))
+        .text_xs()
+        .text_center()
+        .build(window, cx)
 }

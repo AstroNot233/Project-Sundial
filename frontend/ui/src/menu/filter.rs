@@ -5,12 +5,7 @@
 
 use std::rc::Rc;
 
-use crate::{
-    Anchor, AnyElement, App, AppContext, Button, Disableable, ElementId, InteractiveElement,
-    IntoElement, SharedString, Window,
-};
-
-use super::{anchored::anchored_view_popup, filter_view::QuietFilterView};
+use crate::{App, ElementId, SharedString, Window};
 
 pub(super) type ApplyHandler = Rc<dyn Fn(&[bool], &mut Window, &mut App)>;
 pub(super) type CountLabel = Rc<dyn Fn(usize) -> SharedString>;
@@ -92,25 +87,4 @@ impl QuietFilterMenu {
         self.on_apply = Some(Rc::new(handler));
         self
     }
-}
-
-/// Attaches an Ardot `Menu/Filter` dropdown to a button trigger.
-pub fn quiet_filter_dropdown(
-    mut trigger: Button,
-    anchor: Anchor,
-    disabled: bool,
-    build: impl Fn(&mut Window, &App) -> QuietFilterMenu + 'static,
-) -> AnyElement {
-    if disabled {
-        return trigger.disabled(true).into_any_element();
-    }
-    let id = trigger
-        .interactivity()
-        .element_id
-        .clone()
-        .unwrap_or_else(|| ElementId::Name("quiet-filter-dropdown".into()));
-    anchored_view_popup(id, trigger, anchor, true, move |window, cx| {
-        let config = build(window, cx);
-        cx.new(|cx| QuietFilterView::new(config, cx))
-    })
 }
