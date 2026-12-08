@@ -167,27 +167,25 @@ fn candidate_is_computed_from_the_installed_hash_and_channel() {
     );
     clock.0.store(NOW + 7 * DAY, Ordering::Relaxed);
     let stale = &index.describe(&[old], Some(&target)).unwrap()[0];
-    assert!(stale.project_stale && stale.update_stale && stale.update.is_some());
+    assert!(stale.project_stale && stale.update_stale);
+    assert_eq!(stale.project, entries[0].project);
+    assert_eq!(stale.latest, entries[0].latest);
+    assert_eq!(stale.update, entries[0].update);
 }
 
 #[test]
-fn negative_lookups_expire_with_seeded_jitter() {
+fn expired_lookup_misses_remain_visible_until_replaced() {
     let (_root, index, clock) = fixture();
     let index = index.session().unwrap();
     let hash = hash('d');
-    index
-        .store(
-            &[],
-            &[],
-            &[Lookup {
-                sha1: hash.clone(),
-                platform: PLATFORM,
-                version: None,
-            }],
-            &[],
-        )
-        .unwrap();
+    let misses = [PLATFORM, Platform::CurseForge].map(|platform| Lookup {
+        sha1: hash.clone(),
+        platform,
+        version: None,
+    });
+    index.store(&[], &[], &misses, &[]).unwrap();
     let hashes = std::slice::from_ref(&hash);
+    assert!(index.describe(hashes, None).unwrap()[0].unmatched);
     assert!(
         index
             .lookup_needs(hashes, PLATFORM, Freshen::Expired)
@@ -200,16 +198,35 @@ fn negative_lookups_expire_with_seeded_jitter() {
     );
     let expires: i64 = index
         .connection
-        .query_row("SELECT expires_at FROM file_lookup", [], |row| row.get(0))
+        .query_row("SELECT MIN(expires_at) FROM file_lookup", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert!((NOW + 2 * DAY * 9 / 10..=NOW + 2 * DAY).contains(&expires));
-    clock.0.store(expires, Ordering::Relaxed);
-    assert_eq!(
-        index
-            .lookup_needs(hashes, PLATFORM, Freshen::Expired)
-            .unwrap(),
-        hashes
-    );
+    clock.0.store(NOW + 2 * DAY, Ordering::Relaxed);
+    for platform in [PLATFORM, Platform::CurseForge] {
+        assert_eq!(
+            index
+                .lookup_needs(hashes, platform, Freshen::Expired)
+                .unwrap(),
+            hashes
+        );
+        assert_eq!(index.lookup_misses(hashes, platform).unwrap(), hashes);
+    }
+    assert!(index.describe(hashes, None).unwrap()[0].unmatched);
+
+    let version = version("recognized", 10, hash.clone());
+    let matched = Lookup {
+        sha1: hash.clone(),
+        platform: PLATFORM,
+        version: Some(version.reference.clone()),
+    };
+    index
+        .store(std::slice::from_ref(&version), &[], &[matched], &[])
+        .unwrap();
+    let current = index.describe(hashes, None).unwrap().remove(0);
+    assert!(!current.unmatched);
+    assert_eq!(current.installed, Some(version));
 }
 
 #[test]

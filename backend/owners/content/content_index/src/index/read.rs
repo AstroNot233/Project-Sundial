@@ -64,20 +64,17 @@ impl IndexSession<'_> {
         Ok(hash.and_then(|hash| hash.parse().ok()))
     }
 
+    /// Cached misses remain readable until a successful lookup replaces them.
     pub fn lookup_misses(
         &self,
         hashes: &[Sha1],
         platform: Platform,
     ) -> Result<Vec<Sha1>, IndexError> {
         let connection = &self.connection;
-        let now = self.now();
         let mut misses = Vec::new();
         for hash in hashes {
             let row = lookup(connection, hash, platform)?;
-            misses.extend(
-                row.filter(|row| lookup_missed(row, now))
-                    .map(|_| hash.clone()),
-            );
+            misses.extend(row.filter(lookup_missed).map(|_| hash.clone()));
         }
         Ok(misses)
     }
@@ -249,7 +246,7 @@ fn describe(
         ..Description::default()
     };
     let Some((platform, reference)) = lookups.preferred() else {
-        description.unmatched = lookups.unmatched(now);
+        description.unmatched = lookups.unmatched();
         return Ok(description);
     };
     let Some(version) = version(connection, Some(reference))? else {
@@ -314,14 +311,9 @@ impl ProviderLookups {
             .map(|reference| (Platform::CurseForge, reference))
     }
 
-    fn unmatched(&self, now: i64) -> bool {
-        self.modrinth
-            .as_ref()
-            .is_some_and(|row| lookup_missed(row, now))
-            && self
-                .curseforge
-                .as_ref()
-                .is_some_and(|row| lookup_missed(row, now))
+    fn unmatched(&self) -> bool {
+        self.modrinth.as_ref().is_some_and(lookup_missed)
+            && self.curseforge.as_ref().is_some_and(lookup_missed)
     }
 }
 
@@ -334,8 +326,8 @@ fn provider_lookups(connection: &Connection, hash: &Sha1) -> rusqlite::Result<Pr
     })
 }
 
-fn lookup_missed(row: &LookupRow, now: i64) -> bool {
-    matches!(row, (None, Some(expires)) if *expires > now)
+fn lookup_missed(row: &LookupRow) -> bool {
+    row.0.is_none()
 }
 
 fn lookup_fresh(row: Option<&LookupRow>, mode: Freshen, now: i64) -> bool {
