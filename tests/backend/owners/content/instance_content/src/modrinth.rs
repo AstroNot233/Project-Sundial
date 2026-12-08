@@ -26,6 +26,58 @@ const TEAM: &str = "AABBCCEE";
 const GROUP: &str = "AABBCCFF";
 const WRONG_HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+#[tokio::test]
+async fn curseforge_identification_finishes_when_modrinth_is_offline() {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let index = ContentIndex::new(&data);
+    let path = root.path().join("example.jar");
+    std::fs::write(&path, b"abc").unwrap();
+    let hash: Sha1 = "a9993e364706816aba3e25717850c26c9cd0d89d".parse().unwrap();
+    let stamp = axlauncher_content_index::FileStamp {
+        size: 3,
+        mtime_ns: axlauncher_content_index::unix_nanos(
+            path.metadata().unwrap().modified().unwrap(),
+        )
+        .unwrap(),
+    };
+    let local = LocalHash::new(
+        hash.clone(),
+        axlauncher_domain::ResourceKind::Mod,
+        path,
+        Some(stamp),
+        None,
+    );
+    let modern = Fake {
+        lookup_error: Mutex::new(Some(CatalogError::Transport)),
+        ..Fake::default()
+    };
+    let forge = crate::curseforge::TestCurseForge::default();
+    let result = crate::identify_archives(
+        &index,
+        vec![local],
+        Some(&modern),
+        Some(&forge),
+        std::time::Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(result, (RemoteCoverage::Offline, RemoteCoverage::Complete));
+    let session = index.session().unwrap();
+    let hashes = std::slice::from_ref(&hash);
+    assert_eq!(
+        session
+            .lookup_needs(hashes, MODRINTH, Freshen::Expired)
+            .unwrap(),
+        hashes
+    );
+    assert!(
+        session
+            .lookup_needs(hashes, Platform::CurseForge, Freshen::Expired)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[derive(Default)]
 struct Fake {
     matched: Option<Sha1>,

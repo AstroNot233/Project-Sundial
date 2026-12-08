@@ -16,7 +16,7 @@ const FINGERPRINT: u32 = 1_621_425_345;
 const OTHER_HASH: &str = "a000000000000000000000000000000000000000";
 
 #[derive(Default)]
-struct Fake {
+pub(crate) struct Fake {
     failure: Option<CatalogError>,
     calls: AtomicUsize,
     matches_pack: bool,
@@ -163,7 +163,7 @@ async fn curseforge_only_packs_get_project_metadata_without_mod_updates() {
         true,
         crate::UpdateState::Unchecked,
     )];
-    crate::ContentEntry::read_metadata(&mut entries, &index, Some(&target));
+    crate::ContentEntry::read_metadata(&mut entries, &index, Some(&target), true);
     assert_eq!(
         entries[0].catalog_details().project_name,
         Some("Example data pack")

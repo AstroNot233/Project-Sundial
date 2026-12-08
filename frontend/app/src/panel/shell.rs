@@ -167,12 +167,19 @@ impl RootView {
             self.downloads
                 .update(cx, |view, cx| view.set_visible(page == Page::Downloads, cx));
         }
+        let page_changed = self.page != page;
+        let content_was_open = self.content_surface_is_open();
+        let discover_changed =
+            page_changed && (self.page == Page::Discover || page == Page::Discover);
         self.page = page;
-        if page == Page::Discover {
+        if discover_changed {
             self.discover.update(cx, |view, cx| view.open_catalog(cx));
         }
-        if self.content_surface_is_open() {
-            self.sync_content_index(window, cx);
+        match (self.content_surface_is_open(), page_changed) {
+            (true, true) => self.open_content_index(window, cx),
+            (true, false) => self.sync_content_index(window, cx),
+            (false, _) if content_was_open => self.close_content_index(cx),
+            _ => (),
         }
         cx.notify();
     }
@@ -183,6 +190,10 @@ impl RootView {
     }
 
     fn instance_window_activation(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.page == Page::Discover && window.is_window_active() {
+            self.discover
+                .update(cx, |view, cx| view.load_instance_inventory(cx));
+        }
         if self.page == Page::Instances && window.is_window_active() {
             self.check_instance_directories(cx);
         }

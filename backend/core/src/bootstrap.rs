@@ -22,6 +22,9 @@ use super::modpacks::ModpackClient;
 use super::settings::{SettingsClient, SettingsOriginView, SettingsSnapshot, WorkspaceAction};
 use super::workspace_relocation::WorkspaceRelocationClient;
 
+#[path = "desktop/bootstrap/maintenance.rs"]
+mod maintenance;
+
 /// Settings, paths and the event context resolved before the window opens.
 pub struct StartupState {
     pub paths: Option<DataRoot>,
@@ -323,6 +326,10 @@ fn finish_startup(
         .or(paths)
         .map(|paths| SettingsClient::new(paths, &events));
     activate_network_settings(&events, &state, None);
+    let content = content_client(&events);
+    if let Some(paths) = &state.paths {
+        content.start_maintenance(paths.0.clone(), maintenance::instances);
+    }
     let instances = discover_roots(
         state.paths.as_ref().map(|data| &data.0),
         SettingsSnapshot::instance_roots(state.settings.as_ref()),
@@ -343,7 +350,6 @@ fn finish_startup(
     lifecycle.observe(Stage::Accounts, account);
     lifecycle.observe(Stage::ContentProviders, StageStatus::Deferred);
     let modpacks = modpack_client(&events);
-    let content = content_client(&events);
     StartupSnapshot {
         state,
         instances,

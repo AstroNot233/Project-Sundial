@@ -12,6 +12,7 @@ fn revision_list(revision: u64) -> ReadResult {
         entries: Vec::new(),
         refresh: None,
         revision,
+        needs_refresh: false,
     })
 }
 

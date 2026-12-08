@@ -30,7 +30,7 @@ pub use listing::{
     required_by,
 };
 pub use project::{ProjectRefresh, refresh_with_ports};
-pub use resolve::{ResolveContext, ResolveProgress, resolve};
+pub use resolve::{ResolveContext, ResolveProgress, identify_archives, resolve};
 
 type ProjectReplacement = (
     axlauncher_content_index::ProjectRecord,

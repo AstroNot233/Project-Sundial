@@ -51,6 +51,7 @@ impl ContentTasks {
         let ticket = RefreshTicket {
             terminal: terminal.id(),
         };
+        state.interrupt_maintenance();
         let stop = self.shutdown.child_token();
         state
             .projects

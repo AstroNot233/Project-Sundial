@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::desktop::content::VersionRef;
 use axlauncher_instance_content::ports::{
     ByHash, CurseForgeCatalog, FingerprintMatches, ModrinthCatalog,
 };
@@ -182,7 +183,6 @@ async fn a_manually_added_archive_is_identified_before_dependency_planning() {
         &ContentDestination::Mods,
         |hashes| async move {
             assert_eq!(hashes.len(), 1);
-            assert!(hashes[0].is_mod());
             cache_identified_archive(&index, record, hash);
             Ok(())
         },
@@ -211,6 +211,107 @@ async fn a_manually_added_archive_is_identified_before_dependency_planning() {
         result.satisfied()[0].path.as_str(),
         "mods/manually-added.jar"
     );
+}
+
+#[tokio::test]
+async fn discover_reads_enabled_projects_from_the_live_install_destination() {
+    use crate::desktop::content::ContentClient;
+    use crate::desktop::events::DesktopEvents;
+    use axlauncher_storage::{DataPath, ManagedFile};
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let profiles = data.path(DataPath::Profiles);
+    profile::create(
+        profiles,
+        "Mods",
+        profile::Game::new("1.21.11").with_loader("fabric", None),
+    )
+    .unwrap();
+    let instance = ContentInstance::new(&profile::discover(profiles).instances.remove(0));
+    let mods = ManagedFile::InstanceMods.path(instance.game_directory());
+    std::fs::create_dir_all(&mods).unwrap();
+    let archive = mods.join("added-outside-launcher.jar");
+    std::fs::write(&archive, b"abc").unwrap();
+    let candidate = fixture(instance.clone(), &["example"]).await;
+    let record = &candidate.downloads()[0].record;
+    let forge = seed_discover_identities(&data, record);
+
+    let bus = axlauncher_event::EventBus::new(axlauncher_event::BusConfig::default()).unwrap();
+    let events = DesktopEvents::with_bus(bus, &tokio::runtime::Handle::current());
+    let service = ContentClient::new(&events).bind(data);
+    let installed = service
+        .installed_projects(&instance, ContentDestination::Mods, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(installed.contains(&record.project));
+    assert!(installed.contains(&forge));
+    assert!(!installed.has_unchecked_files(Platform::CurseForge));
+    assert_unchanged_focus_skips_the_inspection(&service, &instance, installed).await;
+    assert!(
+        !service
+            .installed_projects(&instance, ContentDestination::ResourcePacks, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .contains(&record.project)
+    );
+    std::fs::rename(&archive, archive.with_extension("jar.disabled")).unwrap();
+    assert!(
+        !service
+            .installed_projects(&instance, ContentDestination::Mods, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .contains(&record.project)
+    );
+}
+
+async fn assert_unchanged_focus_skips_the_inspection(
+    service: &DesktopContent,
+    instance: &ContentInstance,
+    installed: crate::desktop::content::InstalledProjects,
+) {
+    let _writer = service
+        .tasks
+        .admit_operation(instance.game_directory())
+        .unwrap();
+    let focused = service
+        .installed_projects(
+            instance,
+            ContentDestination::Mods,
+            Some(Arc::new(installed)),
+        )
+        .await
+        .unwrap();
+    assert!(focused.is_none());
+}
+
+fn seed_discover_identities(
+    data: &DataDir,
+    record: &axlauncher_content_index::VersionRecord,
+) -> ProjectRef {
+    let index = ContentIndex::new(data);
+    let hash = record.primary_sha1.clone().unwrap();
+    cache_identified_archive(&index, record, hash.clone());
+    let mut forge = record.clone();
+    // Ambiguous historical pairs must not hide a direct match for the current file.
+    for id in [18, 19] {
+        forge.reference = VersionRef::new(Platform::CurseForge, id);
+        forge.project = ProjectRef::new(Platform::CurseForge, id);
+        let lookup = axlauncher_content_index::Lookup {
+            sha1: hash.clone(),
+            platform: Platform::CurseForge,
+            version: Some(forge.reference.clone()),
+        };
+        index
+            .session()
+            .unwrap()
+            .store(std::slice::from_ref(&forge), &[], &[lookup], &[])
+            .unwrap();
+    }
+    forge.project
 }
 
 fn cache_identified_archive(

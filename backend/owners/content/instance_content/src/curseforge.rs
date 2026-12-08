@@ -481,3 +481,6 @@ fn channel(release_type: Option<FileReleaseType>) -> Option<Channel> {
 #[cfg(test)]
 #[path = "../../../../../tests/backend/owners/content/instance_content/src/curseforge.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::Fake as TestCurseForge;

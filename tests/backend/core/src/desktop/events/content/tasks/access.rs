@@ -4,6 +4,23 @@
 use super::*;
 
 #[test]
+fn an_installation_check_and_a_mutation_cannot_overlap_in_one_directory() {
+    let tasks = ContentTasks::new();
+    let directory = Path::new("game");
+    let check = tasks.hold_inspection(directory).unwrap();
+    assert!(matches!(
+        tasks.admit_operation(directory),
+        Err(OperationError::Busy)
+    ));
+    drop(check);
+    let operation = tasks.admit_operation(directory).unwrap();
+    assert!(tasks.hold_inspection(directory).is_err());
+    assert!(tasks.hold_inspection(Path::new("other")).is_ok());
+    drop(operation);
+    assert!(tasks.hold_inspection(directory).is_ok());
+}
+
+#[test]
 fn operation_preparation_allows_launch_and_the_write_phase_excludes_it() {
     let tasks = ContentTasks::new();
     let path = Path::new("instance");

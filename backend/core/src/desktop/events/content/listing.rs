@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::BTreeSet, io, path::PathBuf};
+use std::{io, path::PathBuf};
 
 use axlauncher_content_index::{Cache, CacheRow, ContentIndex, ContentPath, Target};
 use axlauncher_domain::pack::PackLock;
@@ -12,8 +12,8 @@ use axlauncher_storage::DataDir;
 use crate::desktop::content_catalog::SearchTarget;
 
 use super::{
-    ContentEntry, ContentError, ContentInstance, DesktopContent, ProjectRef, RefreshTicket,
-    UpdateState, runtime,
+    ContentEntry, ContentError, ContentInstance, DesktopContent, RefreshTicket, UpdateState,
+    runtime,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,23 +21,10 @@ pub struct ContentList {
     pub entries: Vec<ContentEntry>,
     pub refresh: Option<RefreshTicket>,
     pub revision: u64,
+    pub needs_refresh: bool,
 }
 
 impl DesktopContent {
-    /// Enabled catalog projects and their known counterparts for instance Discover.
-    pub async fn installed_projects(
-        &self,
-        instance: &ContentInstance,
-    ) -> Result<BTreeSet<ProjectRef>, ContentError> {
-        let list = self.list(instance).await?;
-        let data = self.data.clone();
-        runtime()
-            .ok_or(ContentError::Runtime)?
-            .spawn_blocking(move || installed_projects(&data, list))
-            .await
-            .map_err(|_| ContentError::Runtime)
-    }
-
     /// The supported catalog filters for an instance, including installed shader loaders.
     pub async fn browse_targets(
         &self,
@@ -108,30 +95,6 @@ impl DesktopContent {
     }
 }
 
-fn installed_projects(data: &DataDir, list: ContentList) -> BTreeSet<ProjectRef> {
-    let mut installed: BTreeSet<_> = list
-        .entries
-        .iter()
-        .filter(|entry| entry.enabled)
-        .flat_map(|entry| entry.identities().cloned())
-        .collect();
-    let pairs = match super::equivalences::project_pairs(data) {
-        Ok(pairs) => pairs,
-        Err(error) => {
-            tracing::warn!(%error, "could not load installed content counterparts");
-            return installed;
-        }
-    };
-    for (left, right) in pairs {
-        if installed.contains(&left) {
-            installed.insert(right);
-        } else if installed.contains(&right) {
-            installed.insert(left);
-        }
-    }
-    installed
-}
-
 pub(super) fn with_metadata(
     mut list: ContentList,
     data: &DataDir,
@@ -143,17 +106,22 @@ pub(super) fn with_metadata(
         Ok(None) => (),
         Err(error) => tracing::warn!(%error, "could not read the instance pack lock"),
     }
-    ContentEntry::read_metadata(&mut list.entries, &ContentIndex::new(data), target.as_ref());
+    list.needs_refresh |= ContentEntry::read_metadata(
+        &mut list.entries,
+        &ContentIndex::new(data),
+        target.as_ref(),
+        crate::desktop::curseforge::DesktopCurseForge.is_configured(),
+    );
     list
 }
 
 pub(super) fn cached_entries(
     instance: &ContentInstance,
+    cache: &Cache,
 ) -> Result<Vec<ContentEntry>, ContentError> {
     let target = instance.target()?;
-    let cache = instance.read_cache()?;
     let update = local_update_state(target.as_ref());
-    let mut entries = cached_content(&cache)
+    let mut entries = cached_content(cache)
         .map(|(path, row, kind, enabled)| {
             ContentEntry::local(
                 path.as_str(),

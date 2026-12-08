@@ -121,6 +121,8 @@ pub struct Description {
     pub identities: Vec<ProjectRef>,
     pub platform: Option<Platform>,
     pub unmatched: bool,
+    pub modrinth_lookup_needed: bool,
+    pub curseforge_lookup_needed: bool,
     pub installed: Option<VersionRecord>,
     pub project: Option<ProjectRecord>,
     pub project_stale: bool,
@@ -128,4 +130,18 @@ pub struct Description {
     pub update_checked: bool,
     pub update_stale: bool,
     pub update: Option<VersionRecord>,
+}
+
+impl Description {
+    /// Expiration and missing provider responses both warrant a normal refresh.
+    pub fn needs_refresh(&self, curseforge_configured: bool, check_updates: bool) -> bool {
+        self.modrinth_lookup_needed
+            || (curseforge_configured && self.curseforge_lookup_needed)
+            || self.platform.is_some_and(|platform| {
+                (platform == Platform::Modrinth || curseforge_configured)
+                    && (self.project.is_none()
+                        || self.project_stale
+                        || (check_updates && (!self.update_checked || self.update_stale)))
+            })
+    }
 }

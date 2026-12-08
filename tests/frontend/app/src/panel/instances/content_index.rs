@@ -5,6 +5,8 @@ use super::*;
 use crate::panel::RootView;
 use axlauncher_core::desktop::content::ContentList;
 
+#[path = "content_index/auto_refresh.rs"]
+mod auto_refresh;
 #[path = "content_index/terminal.rs"]
 mod terminal;
 
@@ -77,6 +79,7 @@ fn a_burst_queues_one_list_at_the_newest_revision() {
         entries: Vec::new(),
         refresh: None,
         revision: 6,
+        needs_refresh: false,
     };
     assert!(!revision.accepts(first, &list));
     assert_eq!(revision.next(), Some(7));
@@ -97,6 +100,7 @@ fn a_terminal_already_covered_by_the_list_needs_no_reload() {
         entries: Vec::new(),
         refresh: None,
         revision: 5,
+        needs_refresh: false,
     };
     assert!(revision.apply(reading, &list));
     assert_eq!(revision.next(), None);
@@ -116,6 +120,7 @@ fn resetting_the_selection_invalidates_in_flight_and_pending_reads() {
         entries: Vec::new(),
         refresh: None,
         revision: 1,
+        needs_refresh: false,
     };
     assert!(!revision.accepts(previous, &list));
     assert!(revision.accepts(current, &list));
@@ -160,6 +165,7 @@ fn verify_selection(panel: &mut ContentIndexDebug, cx: &mut Context<'_, ContentI
         entries: vec![fixture_row(1), pack],
         refresh: None,
         revision: 1,
+        needs_refresh: false,
     };
     let generation = panel.revision.request(1, false).unwrap();
     panel.apply_list(
@@ -196,7 +202,8 @@ fn assert_late_progress_does_not_replace_loaded_content(
     panel: &mut ContentIndexDebug,
     cx: &mut Context<'_, ContentIndexDebug>,
 ) {
-    use axlauncher_core::desktop::content::{ContentStage, RefreshKind};
+    use axlauncher_core::desktop::content::{ContentStage, RefreshKind, RefreshOutcome};
+    use axlauncher_core::desktop::events::EventView;
     use axlauncher_event::{EventEnvelope, EventOrigin};
 
     let scope = EventScope::System;
@@ -445,7 +452,7 @@ fn populated(
     .collect();
     view.set_inventory(Some(data.into()), choices, window, cx);
     assert!(view.scope.is_some());
-    assert_eq!(view.subscriptions.len(), 1);
+    assert_eq!(view.subscriptions.len(), 2);
     // The layout fixture owns its rows for the lifetime of the test window.
     view.list_task = None;
     view.entries = (0..49).map(fixture_row).collect::<Vec<_>>().into();

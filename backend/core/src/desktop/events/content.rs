@@ -45,13 +45,14 @@ pub use axlauncher_state::profile::ContentDestination;
 pub use instance::ContentInstance;
 pub use listing::ContentList;
 pub use observe::{
-    ContentOperationKind, ContentOperationTerminal, ContentRefreshEvent, ContentRefreshTerminal,
-    ContentStage, OperationOutcome, RefreshKind, RefreshOutcome,
+    ContentInventoryChanged, ContentMaintenanceCompleted, ContentOperationKind,
+    ContentOperationTerminal, ContentRefreshEvent, ContentRefreshTerminal, ContentStage,
+    OperationOutcome, RefreshKind, RefreshOutcome,
 };
 pub use operations::{
     BackupOutcome, ContentClient, ContentInstallReport, ContentOperation, ContentOutput,
-    ContentPlan, ContentRemoval, PlanNote, PlanNoteKind, RemovalItem, RemovalOutcome,
-    RemovalReport, RemovedContent, Suggestion, Unresolved, UnresolvedReason,
+    ContentPlan, ContentRemoval, InstalledProjects, PlanNote, PlanNoteKind, RemovalItem,
+    RemovalOutcome, RemovalReport, RemovedContent, Suggestion, Unresolved, UnresolvedReason,
 };
 pub use selection::ContentSelection;
 pub(in crate::desktop) use tasks::{ContentTasks, DirectoryHold};
@@ -235,7 +236,7 @@ impl DesktopContent {
             .force_project(&self.bus, &self.data, instance, project)
     }
 
-    /// The running snapshot or persisted inventory, read without remote requests.
+    /// The published inventory and current cache freshness, read without remote requests.
     pub async fn list(&self, instance: &ContentInstance) -> Result<ContentList, ContentError> {
         if !instance.belongs_to(&self.data) {
             return Err(ContentError::InstanceChanged);

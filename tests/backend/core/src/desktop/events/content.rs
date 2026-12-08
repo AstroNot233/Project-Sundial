@@ -19,6 +19,8 @@ use crate::desktop::events::DesktopLifecycle;
 use axlauncher_storage::DataPath;
 use std::path::Path;
 
+#[path = "content/freshness.rs"]
+mod freshness;
 #[path = "content/packs.rs"]
 mod packs;
 
@@ -145,6 +147,12 @@ fn running_inventory_and_coalesced_refreshes_share_one_terminal() {
     let lifecycle = DesktopLifecycle::start().unwrap();
     let events = lifecycle.events();
     let content = crate::desktop::bootstrap::content_client(&events).bind(data);
+    let empty = runtime()
+        .unwrap()
+        .block_on(content.list(&instance))
+        .unwrap();
+    assert!(empty.entries.is_empty());
+    assert!(empty.needs_refresh);
     let (_terminal, terminal) = terminals(&events);
     let (_progress, progress, finish) = pause_finishing(&events, content.scope(&instance));
     let ticket = content.refresh(&instance, RefreshMode::Normal).unwrap();
@@ -181,6 +189,7 @@ fn running_inventory_and_coalesced_refreshes_share_one_terminal() {
         .unwrap();
     assert_eq!(saved.entries, list.entries);
     assert_eq!(saved.refresh, None);
+    assert!(saved.needs_refresh);
 }
 
 #[test]

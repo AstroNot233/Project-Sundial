@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ContentEntry, ContentError, ContentInstance, ContentStage, RefreshMode, RefreshOutcome,
-    RemoteCoverage, UpdateState, adapters, listing::local_update_state,
+    RemoteCoverage, adapters, listing::local_update_state,
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
@@ -27,7 +27,7 @@ const INDEXED_KINDS: [ResourceKind; 4] = [
     ResourceKind::DataPack,
 ];
 
-type Sample = Option<(Vec<ContentEntry>, usize, usize)>;
+type Sample = (usize, usize, usize);
 
 enum Request {
     Refresh(RefreshMode),
@@ -62,7 +62,6 @@ impl Request {
 struct Round {
     cache: Cache,
     inventory: Inventory,
-    update: UpdateState,
     target: Option<Target>,
     resolved: usize,
 }
@@ -74,10 +73,10 @@ pub(super) async fn run(
     mode: RefreshMode,
     mut publish: impl FnMut(ContentStage, Sample) + Send,
 ) -> RefreshOutcome {
-    publish(ContentStage::Scanning, None);
+    publish(ContentStage::Scanning, (0, 0, 0));
     match refresh(data, instance, stop, Request::Refresh(mode), &mut publish).await {
         Ok(_) if stop.is_cancelled() => RefreshOutcome::Canceled,
-        Ok(coverage) => RefreshOutcome::Completed(coverage),
+        Ok((coverage, _)) => RefreshOutcome::Completed(coverage),
         Err(error) => RefreshOutcome::Failed(error.into()),
     }
 }
@@ -88,7 +87,7 @@ async fn refresh(
     stop: &CancellationToken,
     request: Request,
     publish: &mut (impl FnMut(ContentStage, Sample) + Send),
-) -> Result<RemoteCoverage, ContentError> {
+) -> Result<(RemoteCoverage, Round), ContentError> {
     let target = instance.clone();
     let (mut round, queue) = tokio::task::spawn_blocking(move || Round::scan(&target))
         .await
@@ -109,18 +108,28 @@ async fn refresh(
         .hash(instance.game_directory(), queue, &mut work, publish)
         .await?;
     drop(work);
-    let cache = round.stage_cache();
-    let target = instance.clone();
-    let save = tokio::task::spawn_blocking(move || cache.save(&target));
     while let Some(sample) = progress.recv().await {
         round.publish_resolved(sample, publish);
     }
-    publish(ContentStage::Finishing, round.sample());
-    save.await.map_err(|_| ContentError::Runtime)??;
-    match remote {
-        Some(remote) => Ok(remote.await.unwrap_or(RemoteCoverage::Offline)),
-        None => Ok(RemoteCoverage::Offline),
+    let coverage = match remote {
+        Some(remote) => remote.await.unwrap_or(RemoteCoverage::Offline),
+        None => RemoteCoverage::Offline,
+    };
+    if stop.is_cancelled() {
+        return Ok((coverage, round));
     }
+    let cache = round.stage_cache();
+    let (instance, stop) = (instance.clone(), stop.clone());
+    tokio::task::spawn_blocking(move || {
+        if stop.is_cancelled() {
+            return Ok(());
+        }
+        cache.save(&instance)
+    })
+    .await
+    .map_err(|_| ContentError::Runtime)??;
+    publish(ContentStage::Finishing, round.sample());
+    Ok((coverage, round))
 }
 
 struct HashWork<'a> {
@@ -150,27 +159,54 @@ pub(super) fn sync_inventory(instance: &ContentInstance) -> Result<(), ContentEr
     round.stage_cache().save(instance)
 }
 
+/// Validates only one batch from an existing inventory, without scanning the instance.
+pub(super) fn cached_hashes(
+    instance: &ContentInstance,
+    offset: usize,
+    limit: usize,
+) -> Result<(Option<Target>, Vec<LocalHash>, bool), ContentError> {
+    let target = instance.target()?;
+    let directory = instance.game_directory();
+    let cache = instance.read_cache()?;
+    let mut entries = super::listing::cached_content(&cache)
+        .filter(|(_, row, _, _)| row.sha1.is_some())
+        .skip(offset);
+    let files = entries
+        .by_ref()
+        .take(limit)
+        .filter_map(|(path, _, kind, enabled)| {
+            let file = profile::content_file_location(directory, Some(path.as_str())).ok()?;
+            let modified = file.symlink_metadata().ok()?;
+            let scan = ScanFile::new(
+                path.clone(),
+                modified.len(),
+                modified.modified().ok().and_then(unix_nanos),
+                None,
+            );
+            scan.cached_hash(&cache)?;
+            Some((scan, kind, enabled))
+        });
+    let (inventory, _) = Inventory::from_scan(&cache, files);
+    let hashes = inventory.cached_hashes(directory).collect();
+    Ok((target, hashes, entries.next().is_some()))
+}
+
 /// Reads a current, hashed inventory for a target-version preview.
 pub(super) async fn upgrade_entries(
     data: &DataDir,
     instance: &ContentInstance,
     target: Option<Target>,
 ) -> Result<(Vec<ContentEntry>, RemoteCoverage), ContentError> {
-    let mut entries = Vec::new();
     let stop = CancellationToken::new();
-    let coverage = refresh(
+    let (coverage, round) = refresh(
         data,
         instance,
         &stop,
         Request::Preview(target),
-        &mut |_, sample| {
-            if let Some((sample, _, _)) = sample {
-                entries = sample;
-            }
-        },
+        &mut |_, _| {},
     )
     .await?;
-    Ok((entries, coverage))
+    Ok((round.preview_entries(), coverage))
 }
 
 impl Round {
@@ -179,12 +215,10 @@ impl Round {
         let files = scan_files(instance.game_directory())?;
         let cache = instance.read_cache()?;
         let (inventory, queue) = Inventory::from_scan(&cache, files);
-        let update = local_update_state(target.as_ref());
         Ok((
             Self {
                 cache,
                 inventory,
-                update,
                 target,
                 resolved: 0,
             },
@@ -194,6 +228,11 @@ impl Round {
 
     fn target(&self) -> Option<Target> {
         self.target.clone()
+    }
+
+    fn preview_entries(&self) -> Vec<ContentEntry> {
+        let update = local_update_state(self.target.as_ref());
+        self.inventory.entries(&update)
     }
 
     fn send_cached(&self, directory: &Path, work: &HashWork<'_>) {
@@ -256,8 +295,8 @@ impl Round {
     }
 
     fn sample(&self) -> Sample {
-        let (entries, hashed) = self.inventory.sample(&self.update);
-        Some((entries, hashed, self.resolved))
+        let (files, hashed) = self.inventory.counts();
+        (files, hashed, self.resolved)
     }
 
     fn stage_cache(&mut self) -> CacheWrite {
@@ -292,6 +331,16 @@ fn scan_files(directory: &Path) -> io::Result<Vec<(ScanFile, ResourceKind, bool)
         );
     }
     Ok(files)
+}
+
+/// Compares paths and stamps without hashing files on every list open.
+pub(super) fn inventory_changed(instance: &ContentInstance, cache: &Cache) -> io::Result<bool> {
+    let files = scan_files(instance.game_directory())?;
+    Ok(files.len() != cache.entries().count()
+        || files.into_iter().any(|(file, _, _)| {
+            let (path, _, stamp) = file.into_parts();
+            cache.get(&path).is_none_or(|row| stamp != Some(row.stamp))
+        }))
 }
 
 pub(super) fn scan_file(resource: Resource) -> Option<(ScanFile, ResourceKind, bool)> {

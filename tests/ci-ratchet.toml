@@ -5,7 +5,7 @@
 # Never edit a number by hand without the matching code change.
 schema_version = 1
 counter_version = 15
-measured_at = "babe17b02731f55c347589554be68e607d5ca521"
+measured_at = "f766437e3ac7465ac3a87d272d1ad8c7227fd015"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 14
@@ -25,16 +25,16 @@ workspace_lint_allows = 1
 cargo_lint_inheritance_exceptions = 0
 deny_exceptions = 1
 prod_unwrap = 16
-prod_expect = 202
+prod_expect = 200
 prod_panic = 1
 prod_todo = 0
 prod_unimplemented = 0
-panic_family_total = 219
+panic_family_total = 217
 prod_unreachable = 4
 ignored_tests = 24
 todo_markers = 0
 files_at_or_above_400 = 53
-files_at_or_above_450 = 24
+files_at_or_above_450 = 23
 files_at_or_above_480 = 10
 files_over_500 = 0
 duplicate_crate_names = 114
@@ -45,10 +45,10 @@ ts_ignore = 0
 ts_any = 0
 
 # --- floor: must stay >= baseline ---
-rust_test_count = 1523
+rust_test_count = 1534
 node_test_count = 203
 policy_test_count = 93
-frontend_test_count = 114
+frontend_test_count = 115
 ui_component_test_count = 44
 
 # --- coverage: disabled until the first measured run ---

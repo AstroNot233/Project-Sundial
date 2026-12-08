@@ -64,24 +64,6 @@ impl IndexSession<'_> {
         Ok(hash.and_then(|hash| hash.parse().ok()))
     }
 
-    pub fn lookup_misses(
-        &self,
-        hashes: &[Sha1],
-        platform: Platform,
-    ) -> Result<Vec<Sha1>, IndexError> {
-        let connection = &self.connection;
-        let now = self.now();
-        let mut misses = Vec::new();
-        for hash in hashes {
-            let row = lookup(connection, hash, platform)?;
-            misses.extend(
-                row.filter(|row| lookup_missed(row, now))
-                    .map(|_| hash.clone()),
-            );
-        }
-        Ok(misses)
-    }
-
     pub fn lookup_needs(
         &self,
         hashes: &[Sha1],
@@ -246,10 +228,12 @@ fn describe(
     let lookups = provider_lookups(connection, sha1)?;
     let mut description = Description {
         identities: super::equivalences::identities(connection, sha1)?,
+        modrinth_lookup_needed: !lookup_fresh(lookups.modrinth.as_ref(), Freshen::Expired, now),
+        curseforge_lookup_needed: !lookup_fresh(lookups.curseforge.as_ref(), Freshen::Expired, now),
         ..Description::default()
     };
     let Some((platform, reference)) = lookups.preferred() else {
-        description.unmatched = lookups.unmatched(now);
+        description.unmatched = lookups.unmatched();
         return Ok(description);
     };
     let Some(version) = version(connection, Some(reference))? else {
@@ -314,14 +298,9 @@ impl ProviderLookups {
             .map(|reference| (Platform::CurseForge, reference))
     }
 
-    fn unmatched(&self, now: i64) -> bool {
-        self.modrinth
-            .as_ref()
-            .is_some_and(|row| lookup_missed(row, now))
-            && self
-                .curseforge
-                .as_ref()
-                .is_some_and(|row| lookup_missed(row, now))
+    fn unmatched(&self) -> bool {
+        self.modrinth.as_ref().is_some_and(lookup_missed)
+            && self.curseforge.as_ref().is_some_and(lookup_missed)
     }
 }
 
@@ -334,8 +313,8 @@ fn provider_lookups(connection: &Connection, hash: &Sha1) -> rusqlite::Result<Pr
     })
 }
 
-fn lookup_missed(row: &LookupRow, now: i64) -> bool {
-    matches!(row, (None, Some(expires)) if *expires > now)
+fn lookup_missed(row: &LookupRow) -> bool {
+    row.0.is_none()
 }
 
 fn lookup_fresh(row: Option<&LookupRow>, mode: Freshen, now: i64) -> bool {

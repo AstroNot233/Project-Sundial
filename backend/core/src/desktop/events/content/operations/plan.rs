@@ -152,6 +152,7 @@ impl DesktopContent {
         if !instance.belongs_to(&self.data) {
             return Err(ContentError::InstanceChanged);
         }
+        let _foreground = self.tasks.hold_inspection(instance.game_directory())?;
         let data = self.data.clone();
         let request = Review {
             instance: instance.clone(),
@@ -195,9 +196,15 @@ async fn review(data: DataDir, request: Review) -> Result<ContentPlan, ContentEr
     let client = modrinth.as_ref();
     let _lease = client.map(DesktopModrinth::hold);
     let modern = client.map(ModrinthPort);
+    let providers = request
+        .roots
+        .iter()
+        .chain(&request.accepted)
+        .filter_map(ProjectRef::platform)
+        .collect::<BTreeSet<_>>();
     let (basis, installed, equivalences) =
         inventory(&data, &request.instance, &request.destination, |hashes| {
-            identify_archives(&data, modern.as_ref(), hashes)
+            identify_archives(&data, modern.as_ref(), hashes, providers)
         })
         .await?;
     let resolved = plan::plan(
@@ -318,7 +325,7 @@ async fn inventory<F: Future<Output = Result<(), ContentError>>>(
 ) -> Result<(ContentBasis, InstalledSet, Vec<(ProjectRef, ProjectRef)>), ContentError> {
     let directory = instance.game_directory();
     let basis = content_basis(directory, destination).map_err(plan_error)?;
-    let inventory = scan_installed(instance, destination).await?;
+    let inventory = scan_installed(instance, destination, false).await?;
     let hashes: Vec<_> = inventory.iter().map(|file| file.sha1().clone()).collect();
     let index = ContentIndex::new(data);
     let mut matches = installed_matches(&index, &hashes)?;
@@ -344,14 +351,19 @@ async fn inventory<F: Future<Output = Result<(), ContentError>>>(
     Ok((basis, InstalledSet(installed), pairs))
 }
 
-async fn scan_installed(
+pub(super) async fn scan_installed(
     instance: &ContentInstance,
     destination: &ContentDestination,
+    enabled_only: bool,
 ) -> Result<Vec<ArchivedFile>, ContentError> {
     let directory = instance.game_directory();
     let cache = instance.read_cache()?;
     let files = scan_destination(directory, destination).map_err(plan_error)?;
-    read_archives(directory, &cache, files.into_iter().filter_map(scan_file))
+    let files = files
+        .into_iter()
+        .filter_map(scan_file)
+        .filter(|(_, _, enabled)| !enabled_only || *enabled);
+    read_archives(directory, &cache, files)
         .await
         .map_err(plan_error)
 }
@@ -378,6 +390,6 @@ fn installed_matches(
         .map_err(plan_error)
 }
 
-fn plan_error(error: impl std::fmt::Display) -> ContentError {
+pub(super) fn plan_error(error: impl std::fmt::Display) -> ContentError {
     ContentError::Plan(error.to_string())
 }

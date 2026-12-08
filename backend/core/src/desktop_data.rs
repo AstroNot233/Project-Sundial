@@ -1,6 +1,26 @@
-use std::path::Path;
+use std::{fs::File, path::Path};
 
-use axlauncher_storage::{DataDir, DataPath};
+use axlauncher_storage::{DataDir, DataPath, RunMode, WorkspaceAccess};
+
+/// Holds shared workspace access while an operation uses the saved location.
+pub(super) fn lock_active_workspace(data: &DataDir) -> Result<Option<File>, String> {
+    if data.mode() != RunMode::Installed {
+        return Ok(None);
+    }
+    let guard = axlauncher_storage::lock_workspace(data, WorkspaceAccess::Shared)
+        .map_err(|error| format!("Workspace is in use: {error}"))?;
+    let locations =
+        axlauncher_state::locations::load_locations(data).map_err(|error| error.to_string())?;
+    let active = locations
+        .workspace()
+        .unwrap_or(data.path(DataPath::DefaultWorkspace));
+    if active != data.path(DataPath::Workspace) {
+        return Err(
+            "The workspace has changed. Restart the launcher to use the new location.".into(),
+        );
+    }
+    Ok(Some(guard))
+}
 
 /// Game and optional loader choice submitted by the desktop creation form.
 #[derive(Clone)]

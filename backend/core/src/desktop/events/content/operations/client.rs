@@ -7,7 +7,7 @@ use axlauncher_event::EventBus;
 
 use crate::desktop::{data::DataRoot, events::DesktopEvents};
 
-use super::super::{ContentTasks, DesktopContent};
+use super::super::{ContentInstance, ContentTasks, DesktopContent};
 use super::{
     ContentPipeline,
     command::{CONTENT_HANDLER, ContentHandler},
@@ -47,5 +47,14 @@ impl ContentClient {
             pipeline: self.pipeline.clone(),
             plan_events: self.plan_events.clone(),
         }
+    }
+
+    pub(in crate::desktop) fn start_maintenance(
+        &self,
+        data: axlauncher_storage::DataDir,
+        discover: fn(&axlauncher_storage::DataDir) -> Vec<ContentInstance>,
+    ) {
+        self.tasks
+            .start_maintenance(self.bus.clone(), data, discover);
     }
 }

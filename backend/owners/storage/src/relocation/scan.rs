@@ -6,8 +6,12 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use cap_fs_ext::DirExt;
-use cap_std::{ambient_authority, fs::Dir};
+use axlauncher_storage_layout::{DirectoryDocument, ManagedFile, STAGING_PREFIX};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, OpenOptions},
+};
 
 use super::check_cancelled;
 use crate::instance_folders::{FileStamp, file_stamp};
@@ -120,7 +124,7 @@ fn scan_directory(
         let path = relative.join(&name);
         let metadata = directory.symlink_metadata(&name)?;
         let kind = metadata.file_type();
-        if skipped(&relative, &name, &kind) {
+        if skipped(&directory, &relative, &name, &kind)? {
             continue;
         }
         if kind.is_dir() {
@@ -157,17 +161,61 @@ fn scan_directory(
     Ok(())
 }
 
-fn skipped(parent: &Path, name: &std::ffi::OsStr, kind: &cap_std::fs::FileType) -> bool {
+fn skipped(
+    directory: &Dir,
+    parent: &Path,
+    name: &std::ffi::OsStr,
+    kind: &cap_std::fs::FileType,
+) -> io::Result<bool> {
     let Some(name) = name.to_str() else {
-        return false;
+        return Ok(false);
     };
-    if parent == Path::new("profiles") {
-        return kind.is_file()
-            && (profile_lock_name(name)
-                || (name.starts_with(".staging-") && name.ends_with(".move-lock")))
-            || kind.is_dir() && name.starts_with(".staging-");
+    if parent != Path::new("profiles") {
+        return Ok(kind.is_file() && parent == Path::new("meta") && name == ".install.lock");
     }
-    kind.is_file() && parent == Path::new("meta") && name == ".install.lock"
+    if kind.is_file() && profile_lock_name(name) {
+        return Ok(true);
+    }
+    if !name.starts_with(STAGING_PREFIX) {
+        return Ok(false);
+    }
+    if kind.is_file() && name.ends_with(".move-lock") {
+        check_move_lock(directory, name)?;
+        return Ok(true);
+    }
+    if kind.is_dir() {
+        return private_staging(&directory.open_dir_nofollow(name)?);
+    }
+    Ok(false)
+}
+
+fn check_move_lock(directory: &Dir, name: &str) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let file = directory.open_with(name, &options)?.into_std();
+    file.try_lock_shared().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            "An instance folder is being moved. Retry workspace relocation after it finishes.",
+        ),
+        std::fs::TryLockError::Error(error) => error,
+    })
+}
+
+fn private_staging(directory: &Dir) -> io::Result<bool> {
+    let profile = DirectoryDocument::Profile.path(Path::new(""));
+    match directory.symlink_metadata(profile) {
+        // A recovered or ambiguous directory may contain the only copy of its saves.
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    let staged = ManagedFile::StagedInstance.path(Path::new(""));
+    match directory.symlink_metadata(staged) {
+        Ok(entry) => Ok(entry.is_dir()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn profile_lock_name(name: &str) -> bool {

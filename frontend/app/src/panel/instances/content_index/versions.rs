@@ -41,13 +41,13 @@ impl ContentIndexDebug {
         }
         let (service, instance) = (service.clone(), instance.clone());
         let selection = ContentSelection::from(entry);
-        let choose = Self::choose_version(cx.weak_entity(), instance.clone(), selection);
+        let choose = Self::choose_version(cx.weak_entity(), instance.clone(), selection.clone());
         let curseforge =
             details.project.and_then(|project| project.platform()) == Some(Platform::CurseForge);
         let source = Source {
             service,
             instance,
-            path: path.to_owned(),
+            selection,
         };
         let dialog = cx.new(|cx| Versions::new(source, choose, curseforge, window, cx));
         window.open_dialog(cx, move |surface, _, cx| {
@@ -100,7 +100,7 @@ fn show_locked_versions(name: String, window: &mut Window, cx: &mut App) {
 struct Source {
     service: DesktopContent,
     instance: ContentInstance,
-    path: String,
+    selection: ContentSelection,
 }
 
 struct Versions {
@@ -208,7 +208,7 @@ impl Versions {
         self.task = Some(cx.spawn(async move |dialog, cx| {
             let result = source
                 .service
-                .versions(&source.instance, &source.path, query)
+                .versions(&source.instance, &source.selection, query)
                 .await;
             let completed = (generation, append, result);
             let _ = dialog.update(cx, |dialog, cx| dialog.loaded(completed, cx));

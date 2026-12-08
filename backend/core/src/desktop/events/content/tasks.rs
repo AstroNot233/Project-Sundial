@@ -23,6 +23,7 @@ use super::{
 
 mod access;
 mod list_reads;
+mod maintenance;
 mod project_refresh;
 
 pub(in crate::desktop) use access::DirectoryHold;
@@ -47,6 +48,7 @@ struct State {
     refreshes: HashMap<PathBuf, Active>,
     projects: HashMap<PathBuf, HashMap<ProjectRef, ActiveProject>>,
     directories: HashMap<PathBuf, DirectoryAccess>,
+    maintenance: Option<CancellationToken>,
 }
 
 struct ActiveProject {
@@ -64,37 +66,15 @@ struct Active {
 pub(super) struct Slot {
     ticket: RefreshTicket,
     stop: CancellationToken,
-    snapshot: Mutex<Option<Arc<ContentList>>>,
 }
 
 impl Slot {
-    fn apply_sample(
-        &self,
-        update: Option<(Vec<super::ContentEntry>, usize, usize)>,
-        revision: u64,
-    ) -> (usize, usize, usize) {
-        let Some((entries, hashed, resolved)) = update else {
-            return (0, 0, 0);
-        };
-        let files = entries.len();
-        self.publish(ContentList {
-            entries,
-            refresh: Some(self.ticket()),
-            revision,
-        });
-        (files, hashed, resolved)
-    }
-
     pub(super) fn ticket(&self) -> RefreshTicket {
         self.ticket
     }
 
     pub(super) fn stop(&self) -> &CancellationToken {
         &self.stop
-    }
-
-    pub(super) fn publish(&self, list: ContentList) {
-        *self.snapshot.lock().expect("instance content snapshot") = Some(Arc::new(list));
     }
 }
 
@@ -132,27 +112,22 @@ impl ContentTasks {
         self.slot(instance).map(|slot| slot.ticket())
     }
 
-    pub(super) fn snapshot(&self, instance: &ContentInstance) -> Option<Arc<ContentList>> {
-        self.slot(instance)?
-            .snapshot
-            .lock()
-            .expect("instance content snapshot")
-            .clone()
-    }
-
     pub(super) fn list(&self, instance: &ContentInstance) -> Result<ContentList, ContentError> {
-        if let Some(snapshot) = self.snapshot(instance) {
-            return Ok(snapshot.as_ref().clone());
-        }
         let revision = self.revision();
-        let entries = cached_entries(instance)?;
-        if let Some(snapshot) = self.snapshot(instance) {
-            return Ok(snapshot.as_ref().clone());
-        }
+        let cache = instance.read_cache()?;
+        let entries = cached_entries(instance, &cache)?;
+        let needs_refresh = match round::inventory_changed(instance, &cache) {
+            Ok(changed) => changed,
+            Err(error) => {
+                tracing::debug!(%error, "could not compare the current content inventory with its cache");
+                false
+            }
+        };
         Ok(ContentList {
             entries,
             refresh: self.running(instance),
             revision,
+            needs_refresh,
         })
     }
 
@@ -201,10 +176,10 @@ impl ContentTasks {
         let ticket = RefreshTicket {
             terminal: terminal.id(),
         };
+        state.interrupt_maintenance();
         let slot = Arc::new(Slot {
             ticket,
             stop: self.shutdown.child_token(),
-            snapshot: Mutex::default(),
         });
         state.refreshes.insert(
             instance.game_directory().to_owned(),
@@ -342,9 +317,8 @@ impl Job {
             &self.instance,
             slot.stop(),
             mode,
-            |stage, update| {
+            |stage, (files, hashed, resolved)| {
                 let revision = tasks.next_revision();
-                let (files, hashed, resolved) = slot.apply_sample(update, revision);
                 observe.progress(stage, revision, files, hashed, resolved);
             },
         )

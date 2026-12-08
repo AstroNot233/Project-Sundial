@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use axlauncher_core::desktop::content::RefreshOutcome;
 use axlauncher_core::desktop::{bootstrap::content_client, events::DesktopLifecycle};
 use axlauncher_event::{EventEnvelope, EventOrigin};
 use axlauncher_ui::{WindowOptions, kit};
@@ -35,7 +36,7 @@ fn rebinding_a_refresh_terminal_before_the_old_task_runs_is_safe() {
     app.update(|cx| {
         panel.update(cx, |view, cx| {
             view.watch(ticket, cx);
-            view.bind(None, cx);
+            view.bind(None, false, cx);
             // The executor cannot poll the cancelled task between these calls.
             view.watch(ticket, cx);
         });

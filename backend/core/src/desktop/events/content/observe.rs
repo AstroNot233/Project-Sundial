@@ -31,6 +31,32 @@ pub struct ContentRefreshEvent {
     pub revision: u64,
 }
 
+/// Prompts open instance views to reread metadata after a maintenance batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContentMaintenanceCompleted(pub(super) u64);
+
+/// Invalidates destination reads after a content operation changes local files.
+#[derive(Clone, Copy)]
+pub struct ContentInventoryChanged;
+
+impl EventPayload for ContentInventoryChanged {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
+}
+
+impl ContentMaintenanceCompleted {
+    pub fn revision(&self) -> u64 {
+        self.0
+    }
+}
+
+impl EventPayload for ContentMaintenanceCompleted {
+    const CATEGORY: EventCategory = EventCategory::Instance;
+    const PHASE: LifecyclePhase = LifecyclePhase::Completed;
+    const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshOutcome {
     Completed(RemoteCoverage),

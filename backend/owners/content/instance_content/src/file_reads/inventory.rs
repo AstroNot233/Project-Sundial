@@ -133,9 +133,8 @@ impl Inventory {
         hash
     }
 
-    pub fn sample(&self, update: &UpdateState) -> (Vec<ContentEntry>, usize) {
-        let entries = self
-            .files
+    pub fn entries(&self, update: &UpdateState) -> Vec<ContentEntry> {
+        self.files
             .iter()
             .map(|(path, file)| {
                 ContentEntry::local(
@@ -147,8 +146,11 @@ impl Inventory {
                     update.clone(),
                 )
             })
-            .collect();
-        (entries, self.hashed)
+            .collect()
+    }
+
+    pub fn counts(&self) -> (usize, usize) {
+        (self.files.len(), self.hashed)
     }
 
     pub fn cache_rows(&self) -> (BTreeMap<ContentPath, CacheRow>, bool) {

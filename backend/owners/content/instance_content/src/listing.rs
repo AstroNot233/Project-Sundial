@@ -158,19 +158,26 @@ impl ContentEntry {
         }
     }
 
-    pub fn read_metadata(entries: &mut [Self], index: &ContentIndex, target: Option<&Target>) {
+    /// Keeps expired metadata visible and signals when the inventory needs a refresh.
+    pub fn read_metadata(
+        entries: &mut [Self],
+        index: &ContentIndex,
+        target: Option<&Target>,
+        curseforge_configured: bool,
+    ) -> bool {
         let hashes: Vec<_> = entries
             .iter()
             .filter_map(|entry| entry.sha1.clone())
             .collect();
+        let mut needs_refresh = entries.is_empty();
         if hashes.is_empty() {
-            return;
+            return needs_refresh;
         }
         let Ok(session) = index.session() else {
-            return;
+            return true;
         };
         let Ok(metadata) = session.describe(&hashes, target) else {
-            return;
+            return true;
         };
         let projects: Vec<_> = metadata
             .iter()
@@ -189,6 +196,8 @@ impl ContentEntry {
             .filter(|entry| entry.sha1.is_some())
             .zip(metadata)
         {
+            let check_updates = target.is_some() && entry.kind == ResourceKind::Mod;
+            needs_refresh |= description.needs_refresh(curseforge_configured, check_updates);
             entry.identify(description);
             entry.icon = entry
                 .project
@@ -196,28 +205,7 @@ impl ContentEntry {
                 .and_then(|project| icons.get(&project.reference).cloned());
         }
         apply_dependents(entries);
-    }
-
-    /// The selected file and enabled projects from a refresh snapshot.
-    pub fn version_selection(
-        index: &ContentIndex,
-        path: &str,
-        entries: &[Self],
-    ) -> Result<VersionSelection, VersionSelectionError> {
-        VersionSelection::read(
-            index,
-            path,
-            entries
-                .iter()
-                .filter(|entry| entry.kind == ResourceKind::Mod)
-                .map(|entry| {
-                    (
-                        entry.relative_path.as_str(),
-                        entry.sha1.as_ref(),
-                        entry.enabled,
-                    )
-                }),
-        )
+        needs_refresh
     }
 }
 

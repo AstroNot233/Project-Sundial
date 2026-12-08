@@ -35,7 +35,9 @@ pub use relocation::{
     check_workspace_destination_writable, cleanup_relocated_tree, finish_relocation_receipt,
     prepare_workspace, relocate_tree, workspace_destination, workspace_move_published,
 };
-pub use workspace_use::{WorkspaceAccess, lock_workspace, record_workspace_game};
+pub use workspace_use::{
+    WorkspaceAccess, lock_workspace, record_workspace_game, workspace_games_running,
+};
 
 /// Opens an existing file for sequential verification.
 pub fn open_for_read(path: &Path) -> io::Result<fs::File> {

@@ -11,8 +11,8 @@ use futures::future::BoxFuture;
 use crate::desktop::events::{DesktopEvents, fatal_delivery, publish_reserved};
 
 use super::super::{
-    ContentInstance, ContentOperationTerminal, ContentOutput, ContentTasks, DirectoryHold,
-    OperationError, OperationOutcome, RefreshMode, round,
+    ContentInstance, ContentInventoryChanged, ContentOperationTerminal, ContentOutput,
+    ContentTasks, DirectoryHold, OperationError, OperationOutcome, RefreshMode, round,
 };
 use super::{
     ContentWriter,
@@ -99,6 +99,13 @@ impl Finalizer<ContentCommand> for ContentFinalizer {
         let event = terminal.envelope(metadata.origin, payload, Some(metadata));
         let delivery = publish_reserved(terminal, event);
         drop(hold);
+        if matches!(outcome, OperationOutcome::Completed { succeeded, .. } if succeeded > 0) {
+            self.events.publish(EventEnvelope::new(
+                payload.subject,
+                metadata.origin,
+                ContentInventoryChanged,
+            ));
+        }
         self.follow_up(data, instance);
         (delivery, result)
     }

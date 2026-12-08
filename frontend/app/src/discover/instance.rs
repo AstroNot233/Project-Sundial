@@ -1,33 +1,39 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::BTreeSet, rc::Rc};
+use std::{rc::Rc, sync::Arc};
 
 use axlauncher_core::desktop::{
-    content::{ContentError, ContentInstance, DesktopContent, ProjectRef, ResourceKind},
+    content::{ContentError, ContentInstance, DesktopContent, InstalledProjects, ResourceKind},
     content_catalog::{ProjectKind, SearchTarget},
     instance_model::InstanceKey,
 };
 use axlauncher_scheduler::UiKey;
 use axlauncher_ui::{
-    Anchor, AnyElement, App, Context, DesignIcon, QuietMenu, QuietMenuItem, Window, filter_button,
-    quiet_dropdown,
+    Anchor, AnyElement, App, Context, DesignIcon, QuietMenu, QuietMenuItem, Task, Window,
+    filter_button, quiet_dropdown,
 };
 
-use crate::{content_cart::CartKey, i18n::tr, ui_scheduler::submit_latest_window_reply};
+use crate::{
+    content_cart::CartKey, event_subscriptions::PanelSubscriptions, i18n::tr,
+    ui_scheduler::submit_latest_window_reply,
+};
 
 use super::kind_picker::kind_label;
 use super::{Discover, Mode};
 
 pub(super) type IndexSelection = dyn Fn(&usize, &mut Window, &mut App);
 
+#[path = "instance/analysis.rs"]
+mod analysis;
 #[path = "instance/cart.rs"]
 mod cart;
 #[path = "instance/choices.rs"]
 mod choices;
+#[path = "instance/inventory.rs"]
+mod inventory;
 pub(crate) use choices::InstanceChoice;
 
-const INVENTORY: UiKey = "discover.instance-inventory";
 const TARGETS: UiKey = "discover.instance-targets";
 
 pub(crate) enum DiscoverContext {
@@ -42,8 +48,16 @@ pub(crate) struct InstanceSearch {
     targets: Vec<(ResourceKind, SearchTarget)>,
     selected: usize,
     service: DesktopContent,
-    installed: BTreeSet<ProjectRef>,
+    installed: InstallationCheck,
+    inventory_task: Option<Task<()>>,
+    inventory_events: PanelSubscriptions,
     filter_by_instance: bool,
+}
+
+enum InstallationCheck {
+    Checking,
+    Ready(Arc<InstalledProjects>),
+    Unavailable,
 }
 
 impl InstanceSearch {
@@ -60,7 +74,9 @@ impl InstanceSearch {
             targets: Vec::new(),
             selected: 0,
             service,
-            installed: BTreeSet::new(),
+            installed: InstallationCheck::Checking,
+            inventory_task: None,
+            inventory_events: PanelSubscriptions::default(),
             filter_by_instance: true,
         })
     }
@@ -75,16 +91,29 @@ impl InstanceSearch {
 }
 
 impl Discover {
+    /// The key of the install list the page currently adds to.
+    pub(in crate::discover) fn cart_key(&self) -> Option<CartKey> {
+        self.instance_search().and_then(InstanceSearch::cart_key)
+    }
+
     pub(crate) fn open_instance(
         &mut self,
-        source: InstanceSearch,
+        mut source: InstanceSearch,
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) {
         self.clear_results(cx);
         self.mode = Mode::Search;
+        source
+            .inventory_events
+            .rebind(source.service.scope(&source.instance));
+        source.inventory_events.subscribe_latest(
+            &self.events,
+            "discover-inventory-changed",
+            Self::inventory_changed,
+            cx,
+        );
         self.context = DiscoverContext::Instance(Box::new(source));
-        self.load_instance_inventory(window, cx);
         self.load_instance_targets(window, cx);
     }
 
@@ -173,6 +202,7 @@ impl Discover {
         match result {
             Ok(targets) if !targets.is_empty() => {
                 source.targets = targets;
+                self.load_instance_inventory(cx);
                 self.submit(window, cx);
             }
             Ok(_) => self.error = Some(tr(cx, "content-cart.target-unavailable").into()),
@@ -222,47 +252,15 @@ impl Discover {
         {
             return;
         }
+        let destination_changed = source.selected != *index;
         source.selected = *index;
         source.filter_by_instance = true;
+        if destination_changed {
+            self.invalidate_inventory(cx);
+        }
         self.mode = Mode::Search;
         self.clear_results(cx);
         self.submit(window, cx);
-    }
-
-    fn load_instance_inventory(&self, window: &Window, cx: &mut Context<'_, Self>) {
-        let Some(source) = self.instance_search() else {
-            return;
-        };
-        let (service, instance, key) = (
-            source.service.clone(),
-            source.instance.clone(),
-            source.key.clone(),
-        );
-        submit_latest_window_reply(
-            &self.inventory_scheduler,
-            INVENTORY,
-            async move { service.installed_projects(&instance).await },
-            move |view, result, _, _| view.apply_inventory(&key, result),
-            window,
-            cx,
-        );
-    }
-
-    fn apply_inventory(
-        &mut self,
-        key: &InstanceKey,
-        result: Result<BTreeSet<ProjectRef>, ContentError>,
-    ) {
-        let DiscoverContext::Instance(source) = &mut self.context else {
-            return;
-        };
-        if &source.key != key {
-            return;
-        }
-        match result {
-            Ok(installed) => source.installed = installed,
-            Err(error) => tracing::debug!(%error, "could not read installed content for Discover"),
-        }
     }
 }
 
