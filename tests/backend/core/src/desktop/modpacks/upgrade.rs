@@ -7,7 +7,7 @@ use axlauncher_state::profile::{
     DiscoveredProfile, Game, Profile, StagedProfile, read, read_pack_lock,
 };
 
-use super::options_tests::waiting_pack_for;
+use super::options_tests::waiting_pack_with_override;
 use super::*;
 use crate::desktop::{
     content::ContentInstance,
@@ -235,6 +235,14 @@ fn link_at(path: &Path) -> PackLink {
 }
 
 fn original(fixture: &Fixture, current: &[u8]) -> (DiscoveredProfile, PackLock) {
+    original_with_path(fixture, current, "marker")
+}
+
+fn original_with_path(
+    fixture: &Fixture,
+    current: &[u8],
+    path: &str,
+) -> (DiscoveredProfile, PackLock) {
     use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
     let link = PackLink {
         project: ProjectRef::new(Platform::Modrinth, "pack"),
@@ -245,13 +253,14 @@ fn original(fixture: &Fixture, current: &[u8]) -> (DiscoveredProfile, PackLock) 
         options: BTreeSet::from(["mods/optional.jar".to_owned()]),
     };
     let staged = StagedProfile::new(fixture.profiles()).unwrap();
-    let marker = staged.directory().join("marker");
+    let marker = staged.directory().join(path);
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
     fs::write(&marker, b"original").unwrap();
     let digest = hash_file(&marker, || false).unwrap();
     fs::write(marker, current).unwrap();
     let lock = PackLock {
         files: BTreeMap::from([(
-            PackPath::parse("marker").unwrap(),
+            PackPath::parse(path).unwrap(),
             LockedFile {
                 sha1: digest.sha1.to_string(),
                 size: digest.size,
@@ -282,8 +291,33 @@ fn review_for(
     entry: &DiscoveredProfile,
     minecraft: &str,
 ) -> ModpackInstallResult {
+    review_with_override(fixture, entry, minecraft, "marker")
+}
+
+fn review_with_override(
+    fixture: &Fixture,
+    entry: &DiscoveredProfile,
+    minecraft: &str,
+    path: &str,
+) -> ModpackInstallResult {
+    let (task, result) = prepare_upgrade(fixture, entry, minecraft, path);
+    assert_eq!(result.outcome(), &ModpackTerminalOutcome::NeedsReview);
+    assert_eq!(
+        task_state(fixture, task),
+        TaskState::NeedsAction(NeedsAction::Review)
+    );
+    result
+}
+
+fn prepare_upgrade(
+    fixture: &Fixture,
+    entry: &DiscoveredProfile,
+    minecraft: &str,
+    path: &str,
+) -> (TaskId, ModpackInstallResult) {
     use axlauncher_domain::content::{Platform, VersionRef};
-    let (mut waiting, _) = waiting_pack_for(fixture, DownloadTaskKind::ModpackUpgrade, minecraft);
+    let (mut waiting, _) =
+        waiting_pack_with_override(fixture, DownloadTaskKind::ModpackUpgrade, minecraft, path);
     waiting.catalog.link.version = VersionRef::new(Platform::Modrinth, "v2");
     waiting.catalog.link.version_label = "2".into();
     let installed = entry.profile.pack().unwrap().clone();
@@ -303,12 +337,7 @@ fn review_for(
         "Fixture".into(),
         options(),
     ));
-    assert_eq!(paused.outcome(), &ModpackTerminalOutcome::NeedsReview);
-    assert_eq!(
-        task_state(fixture, task),
-        TaskState::NeedsAction(NeedsAction::Review)
-    );
-    paused
+    (task, paused)
 }
 
 fn task_state(fixture: &Fixture, id: TaskId) -> TaskState {
@@ -322,3 +351,6 @@ fn task_state(fixture: &Fixture, id: TaskId) -> TaskState {
         .unwrap()
         .state()
 }
+
+#[path = "upgrade/layout.rs"]
+mod layout_tests;

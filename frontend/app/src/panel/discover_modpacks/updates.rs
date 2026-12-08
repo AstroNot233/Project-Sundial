@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use axlauncher_core::desktop::{
-    instance_model::InstanceId,
-    modpacks::{ModpackClient, ModpackInstallError, ModpackRequest, PackUpdate},
+    instance_model::{Instance, InstanceId},
+    modpacks::{ModpackClient, ModpackInstallError, ModpackRequest, PackLink, PackUpdate},
     settings::SettingsSnapshot,
 };
 use axlauncher_ui::{Context, Window};
@@ -15,6 +15,11 @@ use crate::ui_scheduler::submit_window_reply;
 
 use super::RootView;
 
+pub(in crate::panel) struct CheckedPack {
+    link: PackLink,
+    status: PackCheck,
+}
+
 pub(in crate::panel) enum PackCheck {
     Checking(Rc<()>),
     UpToDate,
@@ -23,15 +28,27 @@ pub(in crate::panel) enum PackCheck {
 }
 
 impl RootView {
+    pub(in crate::panel) fn pack_check(&self, entry: &Instance) -> Option<&PackCheck> {
+        let checked = self.pack_checks.get(&entry.id())?;
+        (entry.pack_link() == Some(&checked.link)).then_some(&checked.status)
+    }
+
+    pub(super) fn prune_pack_checks(&mut self) {
+        let instances = &self.instances;
+        self.pack_checks.retain(|id, checked| {
+            instances
+                .entries()
+                .any(|entry| entry.id() == *id && entry.pack_link() == Some(&checked.link))
+        });
+    }
+
     pub(in crate::panel) fn check_pack_update(
         &mut self,
         id: InstanceId,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if matches!(self.pack_checks.get(&id), Some(PackCheck::Checking(_)))
-            || self.upgrade_pending(id, cx)
-        {
+        if self.upgrade_pending(id, cx) {
             return;
         }
         let Some(entry) = self
@@ -40,6 +57,9 @@ impl RootView {
         else {
             return;
         };
+        if matches!(self.pack_check(entry), Some(PackCheck::Checking(_))) {
+            return;
+        }
         let (Some(paths), Some(instance), Some(link)) = (
             self.paths.clone(),
             entry.content_instance(),
@@ -48,8 +68,13 @@ impl RootView {
             return;
         };
         let marker = Rc::new(());
-        self.pack_checks
-            .insert(id, PackCheck::Checking(marker.clone()));
+        self.pack_checks.insert(
+            id,
+            CheckedPack {
+                link: link.clone(),
+                status: PackCheck::Checking(marker.clone()),
+            },
+        );
         let client = self.modpack_attempts.read(cx).inspector();
         let reply = client.check_update(paths, instance);
         submit_window_reply(
@@ -76,11 +101,15 @@ impl RootView {
         same_link: bool,
         result: Result<Option<PackUpdate>, ModpackInstallError>,
     ) {
-        if !matches!(self.pack_checks.get(&id), Some(PackCheck::Checking(current)) if Rc::ptr_eq(current, marker))
-        {
+        let Some(checked) = self.pack_checks.get_mut(&id) else {
+            return;
+        };
+        if !matches!(&checked.status, PackCheck::Checking(current) if Rc::ptr_eq(current, marker)) {
             return;
         }
-        if !same_link {
+        if !same_link
+            || matches!(&result, Ok(Some(update)) if !update.matches_installation(&checked.link))
+        {
             self.pack_checks.remove(&id);
             return;
         }
@@ -89,7 +118,7 @@ impl RootView {
             Ok(None) => PackCheck::UpToDate,
             Err(error) => PackCheck::Failed(error.to_string()),
         };
-        self.pack_checks.insert(id, status);
+        checked.status = status;
     }
 
     pub(in crate::panel) fn upgrade_pending(
@@ -114,11 +143,11 @@ impl RootView {
         if self.upgrade_pending(id, cx) {
             return;
         }
-        let Some(PackCheck::Available(update)) = self.pack_checks.get(&id) else {
-            return;
-        };
         let (Some(paths), Some(entry)) = (self.paths.clone(), self.content_instance_entry(id))
         else {
+            return;
+        };
+        let Some(PackCheck::Available(update)) = self.pack_check(entry) else {
             return;
         };
         let Some(instance) = entry.content_instance() else {

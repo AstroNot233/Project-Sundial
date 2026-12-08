@@ -8,14 +8,14 @@ use axlauncher_ui::ActiveTheme;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     AnyElement, App, CheckboxState, DesignIcon, Div, Icon, IntoElement, TagKind, Window, cart_art,
-    cart_list_title, cart_row, cart_row_name, cart_row_text, div, h_flex, px, quiet_row_checkbox,
+    cart_list_title, cart_row, cart_row_name, cart_row_text, div, h_flex, quiet_row_checkbox, rems,
     tag,
 };
 
 use crate::i18n::tr;
 
 /// The width occupied by the cart's remove action on other rows.
-const REMOVE_SLOT: axlauncher_ui::Pixels = px(24.);
+const REMOVE_SLOT: axlauncher_ui::Rems = rems(1.5);
 
 pub(crate) type ToggleOption = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
 

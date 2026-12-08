@@ -8,13 +8,13 @@ use std::{
 
 use axlauncher_content_index::{ContentIndex, hash_file};
 use axlauncher_domain::{
-    content::ProjectRef,
+    content::{Platform, ProjectRef},
     pack::{PackLock, PackPath},
 };
 use axlauncher_instance_content::operations::{InstanceUpgradeMod, InstanceUpgradeModAction};
 use axlauncher_modpack::upgrade::{DiskFile, FileAction, UpgradePlan};
 use axlauncher_state::profile::{self, ResourceKind};
-use axlauncher_storage::{DataDir, InstanceFiles};
+use axlauncher_storage::{DataDir, InstanceFileBlocker, InstanceFiles};
 
 use super::{ModpackInstallError, message};
 
@@ -22,6 +22,7 @@ type Projects = BTreeMap<PackPath, ProjectRef>;
 
 pub(super) struct Snapshot {
     files: BTreeMap<PackPath, DiskFile>,
+    blockers: Blockers,
     mods: Option<BTreeSet<PackPath>>,
 }
 
@@ -32,6 +33,7 @@ impl Snapshot {
         old: &PackLock,
         next: &PackLock,
         check_mods: bool,
+        cancel: &axlauncher_worker::Cancellation,
         cancelled: impl Fn() -> bool,
     ) -> Result<(Self, Projects), ModpackInstallError> {
         let resources = profile::scan_resources(dir)?;
@@ -46,10 +48,17 @@ impl Snapshot {
             .chain(next.files.keys())
             .chain(&indexed)
             .collect();
-        let files = read_paths(dir, paths, &cancelled)?;
-        let projects = identify(data, old, &indexed, &files)?;
+        let (files, blockers) = read_paths(dir, paths, &cancelled)?;
+        let projects = identify(data, old, next, &indexed, &files, cancel)?;
         let mods = check_mods.then(|| mod_paths(dir)).transpose()?;
-        Ok((Self { files, mods }, projects))
+        Ok((
+            Self {
+                files,
+                blockers,
+                mods,
+            },
+            projects,
+        ))
     }
 
     pub(super) fn files(&self) -> &BTreeMap<PackPath, DiskFile> {
@@ -58,7 +67,6 @@ impl Snapshot {
 
     pub(super) fn incompatible(
         &self,
-        old: &PackLock,
         plan: &UpgradePlan,
         mods: &[InstanceUpgradeMod],
     ) -> Result<Vec<String>, ModpackInstallError> {
@@ -74,15 +82,69 @@ impl Snapshot {
         let displaced: BTreeSet<_> = plan
             .rows
             .iter()
-            .filter(|row| row.action == FileAction::BackupUserThenInstall)
+            .filter(|row| {
+                !matches!(
+                    row.action,
+                    FileAction::Keep { .. } | FileAction::Conflict(_)
+                )
+            })
             .filter_map(|row| row.previous.as_ref())
             .collect();
         paths
             .into_iter()
             .zip(mods)
-            .filter(|(path, _)| !old.files.contains_key(path) && !displaced.contains(path))
+            .filter(|(path, _)| !displaced.contains(path))
             .filter_map(|(path, item)| incompatible_mod(&self.files, path, item).transpose())
             .collect()
+    }
+
+    pub(super) fn validate_layout(&self, plan: &UpgradePlan) -> Result<(), ModpackInstallError> {
+        let deleted: BTreeSet<_> = plan
+            .rows
+            .iter()
+            .filter(|row| row.action == FileAction::Delete)
+            .filter_map(|row| row.previous.as_ref())
+            .filter_map(|path| Some((path, self.files.get(path)?.disabled)))
+            .map(|(path, disabled)| {
+                actual_path(path, disabled).map(|path| path.as_str().to_owned())
+            })
+            .collect::<Result<_, _>>()?;
+        let installed = plan
+            .rows
+            .iter()
+            .filter(|row| !matches!(row.action, FileAction::Keep { .. }))
+            .filter_map(|row| row.next.as_ref());
+        let obstruction = installed
+            .filter_map(|path| self.blockers.get(path))
+            .flatten()
+            .find(|(path, blocker)| path.is_preserved() || !clears(blocker, &deleted));
+        if let Some((path, _)) = obstruction {
+            return Err(message(format!(
+                "Cannot install {} because it overlaps modified or unmanaged instance files.",
+                path.as_str()
+            )));
+        }
+        Ok(())
+    }
+
+    pub(super) fn clear_directory(
+        &self,
+        files: &InstanceFiles<'_>,
+        path: &PackPath,
+        actual: &PackPath,
+    ) -> std::io::Result<()> {
+        let directory =
+            self.blockers
+                .get(path)
+                .into_iter()
+                .flatten()
+                .any(|(candidate, blocker)| {
+                    candidate == actual && matches!(blocker, InstanceFileBlocker::Directory(_))
+                });
+        if directory {
+            files.remove_empty_tree(actual.as_str())?;
+        }
+        Ok(())
     }
 
     pub(super) fn verify(
@@ -102,9 +164,22 @@ impl Snapshot {
             return Err(ModpackInstallError::UpgradeDrift);
         }
         let paths: BTreeSet<_> = touched.chain(self.mods.iter().flatten()).collect();
-        paths
-            .into_iter()
-            .try_for_each(|path| verify_path(dir, path, self.files.get(path), &cancelled))
+        paths.into_iter().try_for_each(|path| {
+            verify_path(
+                dir,
+                path,
+                self.files.get(path),
+                self.blockers.get(path),
+                &cancelled,
+            )
+        })
+    }
+}
+
+fn clears(blocker: &InstanceFileBlocker, deleted: &BTreeSet<String>) -> bool {
+    match blocker {
+        InstanceFileBlocker::Ancestor(file) => deleted.contains(file),
+        InstanceFileBlocker::Directory(files) => files.iter().all(|file| deleted.contains(file)),
     }
 }
 
@@ -112,30 +187,39 @@ fn read_paths(
     dir: &Path,
     paths: BTreeSet<&PackPath>,
     cancelled: &impl Fn() -> bool,
-) -> Result<BTreeMap<PackPath, DiskFile>, ModpackInstallError> {
-    paths
-        .into_iter()
-        .filter_map(|path| {
-            read(dir, path, cancelled)
-                .map(|file| file.map(|file| (path.clone(), file)))
-                .transpose()
-        })
-        .collect()
+) -> Result<(BTreeMap<PackPath, DiskFile>, Blockers), ModpackInstallError> {
+    let mut files = BTreeMap::new();
+    let mut blockers = BTreeMap::new();
+    for path in paths {
+        let (file, blocked) = read(dir, path, cancelled)?;
+        if let Some(file) = file {
+            files.insert(path.clone(), file);
+        }
+        if !blocked.is_empty() {
+            blockers.insert(path.clone(), blocked);
+        }
+    }
+    Ok((files, blockers))
 }
+
+type PathBlockers = Vec<(PackPath, InstanceFileBlocker)>;
+type Blockers = BTreeMap<PackPath, PathBlockers>;
 
 fn verify_path(
     dir: &Path,
     path: &PackPath,
     expected: Option<&DiskFile>,
+    blockers: Option<&PathBlockers>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), ModpackInstallError> {
-    let current = read(dir, path, cancelled).map_err(|error| {
+    let (current, blocked) = read(dir, path, cancelled).map_err(|error| {
         tracing::debug!(path = path.as_str(), %error, "could not verify a reviewed pack path");
         ModpackInstallError::UpgradeDrift
     })?;
-    (current.as_ref() == expected)
-        .then_some(())
-        .ok_or(ModpackInstallError::UpgradeDrift)
+    (current.as_ref() == expected
+        && blocked.as_slice() == blockers.map(Vec::as_slice).unwrap_or_default())
+    .then_some(())
+    .ok_or(ModpackInstallError::UpgradeDrift)
 }
 
 fn incompatible_mod(
@@ -163,8 +247,10 @@ fn mod_paths(dir: &Path) -> Result<BTreeSet<PackPath>, ModpackInstallError> {
 fn identify(
     data: &DataDir,
     old: &PackLock,
+    next: &PackLock,
     indexed: &BTreeSet<PackPath>,
     files: &BTreeMap<PackPath, DiskFile>,
+    cancel: &axlauncher_worker::Cancellation,
 ) -> Result<Projects, ModpackInstallError> {
     let entries = indexed
         .iter()
@@ -179,10 +265,33 @@ fn identify(
         .session()
         .and_then(|session| session.installed_matches(&hashes))
         .map_err(message)?;
+    let query_modrinth = next.files.values().any(|file| {
+        file.origin
+            .as_ref()
+            .is_some_and(|(project, _)| project.platform() == Some(Platform::Modrinth))
+    });
+    let remote = if query_modrinth {
+        let unresolved = hashes
+            .iter()
+            .zip(&found)
+            .filter(|(_, found)| found.is_none())
+            .map(|(hash, _)| hash.as_str().to_owned())
+            .collect();
+        super::super::identify::files::resolve_on_worker(data.clone(), unresolved, cancel)?
+    } else {
+        super::super::identify::files::Origins::new()
+    };
     Ok(paths
         .into_iter()
-        .zip(found)
-        .filter_map(|(path, item)| Some((path.clone(), item?.project)))
+        .zip(hashes.into_iter().zip(found))
+        .filter_map(|(path, (hash, item))| {
+            let project = item.map(|item| item.project).or_else(|| {
+                remote
+                    .get(hash.as_str())
+                    .map(|(project, _)| project.clone())
+            })?;
+            Some((path.clone(), project))
+        })
         .collect())
 }
 
@@ -201,11 +310,12 @@ fn read(
     dir: &Path,
     path: &PackPath,
     cancelled: &impl Fn() -> bool,
-) -> Result<Option<DiskFile>, ModpackInstallError> {
+) -> Result<(Option<DiskFile>, PathBlockers), ModpackInstallError> {
     let files = InstanceFiles::new(dir);
-    let enabled = files.read(path.as_str())?;
+    let mut blockers = Vec::new();
+    let enabled = read_file(&files, path, &mut blockers)?;
     let disabled = match actual_path(path, true) {
-        Ok(path) => files.read(path.as_str())?,
+        Ok(path) => read_file(&files, &path, &mut blockers)?,
         Err(_) => None,
     };
     let (file, disabled) = match (enabled, disabled) {
@@ -217,7 +327,7 @@ fn read(
         }
         (Some(file), None) => (file, false),
         (None, Some(file)) => (file, true),
-        (None, None) => return Ok(None),
+        (None, None) => return Ok((None, blockers)),
     };
     let sha1 = if path.is_preserved() {
         String::new()
@@ -227,5 +337,17 @@ fn read(
             .sha1
             .to_string()
     };
-    Ok(Some(DiskFile { sha1, disabled }))
+    Ok((Some(DiskFile { sha1, disabled }), blockers))
+}
+
+fn read_file(
+    files: &InstanceFiles<'_>,
+    path: &PackPath,
+    blockers: &mut PathBlockers,
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    if let Some(blocker) = files.blocker(path.as_str())? {
+        blockers.push((path.clone(), blocker));
+        return Ok(None);
+    }
+    files.read(path.as_str())
 }

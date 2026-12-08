@@ -128,13 +128,20 @@ fn options() -> DownloadOptions {
 }
 
 fn zip(path: &Path, manifest: &str, content: &str) {
+    zip_with_override(path, manifest, content, "marker");
+}
+
+fn zip_with_override(path: &Path, manifest: &str, content: &str, override_path: &str) {
     let mut archive = zip::ZipWriter::new(File::create(path).unwrap());
     archive
         .start_file(manifest, zip::write::SimpleFileOptions::default())
         .unwrap();
     archive.write_all(content.as_bytes()).unwrap();
     archive
-        .start_file("overrides/marker", zip::write::SimpleFileOptions::default())
+        .start_file(
+            format!("overrides/{override_path}"),
+            zip::write::SimpleFileOptions::default(),
+        )
         .unwrap();
     archive.write_all(b"bundled").unwrap();
     archive.finish().unwrap();

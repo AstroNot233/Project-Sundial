@@ -28,9 +28,10 @@ impl PackArchive {
     pub(super) fn inspect_saved(
         directory: TempDir,
         name: &str,
+        platform: Platform,
     ) -> Result<Self, ModpackInstallError> {
         let path = directory.path().join(name);
-        inspect(Scratch::new(directory), &path, Some(Platform::Modrinth))
+        inspect(Scratch::new(directory), &path, Some(platform))
     }
 }
 

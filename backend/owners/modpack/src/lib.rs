@@ -138,6 +138,7 @@ pub struct OptionalFile {
     id: OptionId,
     label: String,
     curseforge_project: Option<u32>,
+    modrinth_sha1: Option<String>,
 }
 
 impl OptionalFile {
@@ -151,6 +152,10 @@ impl OptionalFile {
 
     pub fn curseforge_project(&self) -> Option<u32> {
         self.curseforge_project
+    }
+
+    pub fn modrinth_sha1(&self) -> Option<&str> {
+        self.modrinth_sha1.as_deref()
     }
 }
 

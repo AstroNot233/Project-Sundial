@@ -27,6 +27,7 @@ use snapshot::Snapshot;
 
 pub(super) use write::{PublicationInput, publish};
 
+#[derive(Clone)]
 pub(super) struct UpgradeTarget {
     pub(super) source: ContentInstance,
     pub(super) installed: PackLink,
@@ -131,6 +132,53 @@ pub(super) fn live_link(
         .map_err(message)
 }
 
+fn installed_lock(
+    content: &DesktopContent,
+    data: &axlauncher_storage::DataDir,
+    target: &UpgradeTarget,
+) -> Result<PackLock, ModpackInstallError> {
+    let _hold = content
+        .hold_upgrade_source(&target.source)
+        .map_err(message)?;
+    let source = ReviewedSource::capture(content, data, &target.source)?;
+    if source.link().map_err(message)? != &target.installed {
+        return Err(ModpackInstallError::UpgradeDrift);
+    }
+    source.lock(target.source.directory())
+}
+
+async fn installed_origins(
+    data: &axlauncher_storage::DataDir,
+    content: &DesktopContent,
+    target: &UpgradeTarget,
+    plan: &InstallPlan,
+    stop: &axlauncher_worker::Cancellation,
+) -> Result<super::identify::files::Origins, ModpackInstallError> {
+    if !plan.downloads().iter().any(|file| {
+        file.origin().is_some_and(|(project, _)| {
+            project.platform() == Some(axlauncher_domain::content::Platform::Modrinth)
+        })
+    }) {
+        return Ok(super::identify::files::Origins::new());
+    }
+    let old = with_installed_lock(data, content, target).await?;
+    let hashes = old
+        .files
+        .iter()
+        .filter(|(path, file)| file.origin.is_none() && path.as_str().starts_with("mods/"))
+        .map(|(_, file)| file.sha1.as_str());
+    super::identify::files::resolve(data, hashes, stop).await
+}
+
+pub(super) async fn with_installed_lock(
+    data: &axlauncher_storage::DataDir,
+    content: &DesktopContent,
+    target: &UpgradeTarget,
+) -> Result<PackLock, ModpackInstallError> {
+    let (data, content, target) = (data.clone(), content.clone(), target.clone());
+    super::blocking(move || installed_lock(&content, &data, &target)).await?
+}
+
 pub(super) struct AcceptedUpgrade {
     pub(super) reviewed: ReviewedUpgrade,
     pub(super) decision: ReviewDecision,
@@ -218,9 +266,17 @@ pub(super) async fn prepare_review(
     let signal = waiting.owner.cancellation();
     let command = context.cancellation().clone();
     let canceled = signal.clone();
+    let origins = installed_origins(&data, &content, &target, &plan, &signal).await?;
     let (plan, work) = blocking(move || {
         let stopped = || command.is_cancelled() || canceled.is_cancelled();
-        let result = review_target(&content, &data, target, &plan, stopped);
+        let result = review_target(
+            &content,
+            &data,
+            target,
+            &plan,
+            &origins,
+            (&canceled, stopped),
+        );
         (plan, result)
     })
     .await?;
@@ -247,7 +303,8 @@ fn review_target(
     data: &axlauncher_storage::DataDir,
     target: UpgradeTarget,
     plan: &InstallPlan,
-    stopped: impl Fn() -> bool,
+    origins: &super::identify::files::Origins,
+    (cancel, stopped): (&axlauncher_worker::Cancellation, impl Fn() -> bool),
 ) -> Result<(ReviewedUpgrade, Option<PackGameChange>), ModpackInstallError> {
     let next = super::lock::candidate_lock(plan, &stopped).map_err(message)?;
     let _hold = content
@@ -282,10 +339,21 @@ fn review_target(
     } else {
         Vec::new()
     };
-    let (disk, projects) =
-        Snapshot::capture(directory, data, &old, &next, game_change.is_some(), stopped)?;
-    let diff = axlauncher_modpack::upgrade::plan_upgrade(&old, &next, disk.files(), &projects);
-    let incompatible = disk.incompatible(&old, &diff, &mods)?;
+    let (disk, projects) = Snapshot::capture(
+        directory,
+        data,
+        &old,
+        &next,
+        game_change.is_some(),
+        cancel,
+        stopped,
+    )?;
+    let mut identified = old.clone();
+    super::identify::files::fill_missing(&mut identified, origins);
+    let diff =
+        axlauncher_modpack::upgrade::plan_upgrade(&identified, &next, disk.files(), &projects);
+    disk.validate_layout(&diff)?;
+    let incompatible = disk.incompatible(&diff, &mods)?;
     Ok((
         ReviewedUpgrade {
             target,

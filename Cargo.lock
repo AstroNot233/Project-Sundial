@@ -720,6 +720,7 @@ dependencies = [
  "axlauncher_storage",
  "axlauncher_worker",
  "futures",
+ "jiff",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

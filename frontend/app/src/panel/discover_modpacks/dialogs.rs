@@ -8,7 +8,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{ActiveTheme, Label};
 use axlauncher_ui::{
     App, ConfirmationKind, Context, Dialog, DialogFooter, Entity, WeakEntity, Window, WindowExt,
-    open_quiet_confirmation, open_quiet_dialog, primary_button, px, secondary_button, v_flex,
+    open_quiet_confirmation, open_quiet_dialog, primary_button, rems, secondary_button, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -22,7 +22,7 @@ use crate::modpacks::{
 use super::{RootView, update_root};
 
 /// The option list scrolls within the decision dialog at this height.
-const OPTIONS_HEIGHT: axlauncher_ui::Pixels = px(360.);
+const OPTIONS_HEIGHT: axlauncher_ui::Rems = rems(22.5);
 
 impl RootView {
     pub(in crate::panel) fn open_pack_review(

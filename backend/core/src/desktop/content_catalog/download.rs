@@ -29,7 +29,7 @@ pub struct VersionFile {
 }
 
 impl VersionFile {
-    pub(super) fn modrinth(file: axlauncher_spi::modrinth::VersionFile) -> Self {
+    pub(in crate::desktop) fn modrinth(file: axlauncher_spi::modrinth::VersionFile) -> Self {
         let source = DownloadSource::modrinth(&file);
         Self {
             name: file.filename,

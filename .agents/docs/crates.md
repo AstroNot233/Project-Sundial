@@ -434,14 +434,9 @@ queue records telemetry overload rejections. Admitted events keep their IDs
 across handler attempts. An attempt that ends without reporting an outcome
 publishes one failed terminal instead of losing the result.
 
-Each modpack attempt reserves one reliable terminal in the system scope
-before admission. The pipeline projects the latest progress in the attempt's
-installation scope and resolves the private reply after terminal delivery.
-The finalizer promotes a complete pack under the owning root's commit order
-and publishes the versioned instance creation or upgrade there. Core keeps
-suspended staging private. The reply carries the options, manual prompts or
-upgrade review and an opaque, single-use resume token. Provider URLs are not
-event payloads.
+Finalize modpack changes under the owning root’s commit order. Keep provider
+URLs and suspended staging out of events. Follow the
+[event model](../../docs/architecture/event-model.md) for command finalization.
 
 Each launch attempt reserves a launch scope and one terminal identity before
 the front end subscribes. The attempt publishes `Requested`, `Prepared`,

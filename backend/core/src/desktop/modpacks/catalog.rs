@@ -74,52 +74,57 @@ async fn modrinth(data: &DataDir, pack: &CatalogPack) -> Result<ArchiveSource, S
         .get_version(id)
         .await
         .map_err(|error| error.to_string())?;
-    let file = modrinth_archive(pack, &version)?;
+    let (file, source) = modrinth_archive(pack, &version)?;
     archive_source(
         pack,
         Platform::Modrinth,
         version.version_number.clone(),
         file.filename.clone(),
-        DownloadSource::modrinth(file),
+        Some(source),
     )
 }
 
 fn modrinth_archive<'a>(
     pack: &CatalogPack,
     version: &'a Version,
-) -> Result<&'a VersionFile, String> {
+) -> Result<(&'a VersionFile, DownloadSource), String> {
     if version.project_id != pack.project_id || version.id != pack.version_id {
         return Err(
             "The Modrinth release does not belong to the selected project and version.".into(),
         );
     }
-    let mut archives = version.files.iter().filter(|file| {
-        file.filename
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mrpack"))
+    let mut archives = version.files.iter().filter_map(|file| {
+        if !archive_extension(Provider::Modrinth, &file.filename) {
+            return None;
+        }
+        let source =
+            DownloadSource::modrinth(file).filter(|source| source.verified_sha1().is_some())?;
+        Some((file, source))
     });
     let first = archives
         .next()
-        .ok_or("The selected release has no .mrpack archive.")?;
-    Ok(if first.primary {
+        .ok_or("The selected release has no verified .mrpack archive.")?;
+    Ok(if first.0.primary {
         first
     } else {
-        archives.find(|file| file.primary).unwrap_or(first)
+        archives.find(|(file, _)| file.primary).unwrap_or(first)
     })
 }
 
 pub(super) fn has_archive(provider: Provider, release: &VersionSummary) -> bool {
+    release
+        .files
+        .iter()
+        .any(|file| file.has_sha1() && archive_extension(provider, file.name()))
+}
+
+fn archive_extension(provider: Provider, name: &str) -> bool {
     let extension = match provider {
         Provider::Modrinth => "mrpack",
         Provider::CurseForge => "zip",
     };
-    release.files.iter().any(|file| {
-        file.has_sha1()
-            && file
-                .name()
-                .rsplit_once('.')
-                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(extension))
-    })
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(extension))
 }
 
 async fn curseforge(pack: &CatalogPack) -> Result<ArchiveSource, String> {

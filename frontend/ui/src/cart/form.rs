@@ -9,13 +9,13 @@ use super::{
 };
 use crate::{
     ActiveTheme, App, Button, Div, ElementId, Hsla, Icon, IconName, IntoElement, Palette,
-    ParentElement, SharedString, Styled, cart_caption, div, h_flex, px, rgb, secondary_button,
+    ParentElement, SharedString, Styled, cart_caption, div, h_flex, rems, rgb, secondary_button,
     tokens::{self, list},
     v_flex,
 };
 
-const FIELD_GAP: crate::Pixels = px(8.);
-const VALUE_WIDTH: crate::Pixels = px(150.);
+const FIELD_GAP: crate::Rems = rems(0.5);
+const VALUE_WIDTH: crate::Rems = rems(9.375);
 
 /// Stacks a caption over one form control at the available panel width.
 pub fn cart_field(label: impl Into<SharedString>, control: impl IntoElement, cx: &App) -> Div {

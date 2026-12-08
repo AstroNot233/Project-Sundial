@@ -27,7 +27,7 @@ fn register_path<'a>(
     seen: &mut BTreeMap<String, (&'a str, bool)>,
     path: &'a str,
 ) -> Result<(), PackError> {
-    let normalized: String = path.to_lowercase().nfc().collect();
+    let normalized = path_key(path);
     let ends = path.match_indices('/').chain([(path.len(), "")]);
     let normalized_ends = normalized
         .match_indices('/')
@@ -44,6 +44,10 @@ fn register_path<'a>(
         }
     }
     Ok(())
+}
+
+pub(crate) fn path_key(path: &str) -> String {
+    path.to_lowercase().nfc().collect()
 }
 
 pub(super) fn validate_version(version: &str) -> Result<(), PackError> {

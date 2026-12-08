@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use axlauncher_domain::content::{ProjectRef, VersionRef};
 use axlauncher_download_spi::PackOrigins;
 
 use super::{
@@ -37,6 +38,21 @@ impl BundledFiles {
 }
 
 impl InstallPlan {
+    /// Records a catalog identity for each verified manifest hash it recognizes.
+    pub fn identify_downloads(
+        &mut self,
+        identify: impl Fn(&str) -> Option<(ProjectRef, VersionRef)>,
+    ) {
+        for file in self
+            .downloads
+            .files
+            .iter_mut()
+            .filter(|file| file.origin.is_none())
+        {
+            file.origin = file.sha1().and_then(&identify);
+        }
+    }
+
     /// Keeps only the files an upgrade needs to acquire or extract.
     pub fn retain(&mut self, mut include: impl FnMut(&str) -> bool) {
         self.downloads.files.retain(|file| include(file.path()));

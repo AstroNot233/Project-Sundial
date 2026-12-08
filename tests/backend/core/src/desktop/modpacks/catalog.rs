@@ -7,7 +7,7 @@ use super::*;
 
 #[test]
 fn modrinth_prefers_the_primary_archive_and_checks_both_ids() {
-    let release = Version {
+    let mut release = Version {
         id: "v1".into(),
         project_id: "pack".into(),
         name: "Example".into(),
@@ -36,8 +36,17 @@ fn modrinth_prefers_the_primary_archive_and_checks_both_ids() {
         preselected: None,
     };
     assert_eq!(
-        modrinth_archive(&pack, &release).unwrap().filename,
+        modrinth_archive(&pack, &release).unwrap().0.filename,
         "primary.mrpack"
+    );
+    release
+        .files
+        .iter_mut()
+        .filter(|file| file.primary)
+        .for_each(|file| file.hashes.sha1 = None);
+    assert_eq!(
+        modrinth_archive(&pack, &release).unwrap().0.filename,
+        "first.mrpack"
     );
     pack.project_id = "different".into();
     assert!(modrinth_archive(&pack, &release).is_err());
@@ -80,12 +89,12 @@ fn curseforge_needs_an_available_client_file_from_the_selected_pack() {
 fn file(name: &str, primary: bool) -> VersionFile {
     VersionFile {
         filename: name.into(),
-        url: String::new(),
+        url: format!("https://cdn.modrinth.com/data/pack/versions/v1/{name}"),
         size: 3,
         primary,
         file_type: None,
         hashes: VersionHashes {
-            sha1: None,
+            sha1: Some("a".repeat(40)),
             sha512: None,
         },
     }

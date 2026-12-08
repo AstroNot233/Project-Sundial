@@ -17,7 +17,7 @@ use super::{CatalogForm, CatalogProject, error_note};
 use crate::i18n::{interpolate, tr};
 
 /// Keeps the version list usable inside a compact desktop window.
-const VERSION_MENU_HEIGHT: axlauncher_ui::Pixels = axlauncher_ui::px(360.);
+const VERSION_MENU_HEIGHT: axlauncher_ui::Rems = axlauncher_ui::rems(22.5);
 
 pub(super) struct Versions {
     entries: Vec<VersionSummary>,
@@ -165,7 +165,7 @@ impl CatalogForm {
                 let menu = menu
                     .searchable(tr(cx, "modpack-install.search-versions"), window, cx)
                     .scrollable(true)
-                    .max_h(VERSION_MENU_HEIGHT);
+                    .max_h(VERSION_MENU_HEIGHT.to_pixels(window.rem_size()));
                 version_items(menu, &choices, selected.as_deref(), &view)
             },
         )

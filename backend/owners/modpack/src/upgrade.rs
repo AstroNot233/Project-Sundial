@@ -137,13 +137,22 @@ fn previous_paths(
     new: &PackLock,
     disk: &BTreeMap<PackPath, DiskFile>,
 ) -> BTreeMap<PackPath, PackPath> {
-    let old_projects = unique_projects(unpaired_projects(old, new));
-    let new_projects = unique_projects(unpaired_projects(new, old));
-    let direct = new
+    let old_paths: BTreeMap<_, _> = old
         .files
         .keys()
-        .filter(|path| old.files.contains_key(*path))
-        .map(|path| (path.clone(), path.clone()));
+        .map(|path| (path_key(path), path))
+        .collect();
+    let mut pairs: BTreeMap<_, _> = new
+        .files
+        .keys()
+        .filter_map(|path| {
+            let previous = old_paths.get(&path_key(path))?;
+            Some((path.clone(), (*previous).clone()))
+        })
+        .collect();
+    let used: BTreeSet<_> = pairs.values().collect();
+    let old_projects = unique_projects(unpaired_projects(old, |path| !used.contains(path)));
+    let new_projects = unique_projects(unpaired_projects(new, |path| !pairs.contains_key(path)));
     let moved = new_projects.into_iter().filter_map(|(project, path)| {
         let path = path.filter(|path| !disk.contains_key(*path))?;
         Some((
@@ -151,16 +160,22 @@ fn previous_paths(
             old_projects.get(project).copied().flatten()?.clone(),
         ))
     });
-    direct.chain(moved).collect()
+    let moved: Vec<_> = moved.collect();
+    pairs.extend(moved);
+    pairs
+}
+
+fn path_key(path: &PackPath) -> String {
+    crate::paths::path_key(path.as_str())
 }
 
 fn unpaired_projects<'a>(
     pack: &'a PackLock,
-    other: &'a PackLock,
+    unpaired: impl Fn(&PackPath) -> bool + 'a,
 ) -> impl Iterator<Item = (&'a PackPath, &'a ProjectRef)> {
     pack.files
         .iter()
-        .filter(|(path, _)| !other.files.contains_key(*path))
+        .filter(move |(path, _)| unpaired(path))
         .filter_map(|(path, file)| Some((path, &file.origin.as_ref()?.0)))
 }
 

@@ -88,13 +88,19 @@ impl InstallPreparation {
             update.version().number.as_str(),
             DownloadTaskKind::ModpackUpgrade,
         )?;
-        let mut waiting =
-            fetch_catalog(data, &update.catalog(), true, None, owner, &self.context).await?;
-        waiting.catalog.link.options = update.installed.options.clone();
-        waiting.upgrade = Some(super::upgrade::UpgradeTarget {
+        let catalog = update.catalog();
+        let target = super::upgrade::UpgradeTarget {
             source,
             installed: update.installed,
-        });
+        };
+        let content = self
+            .content
+            .bind(crate::desktop::data::DataRoot(data.clone()));
+        let old = super::upgrade::with_installed_lock(&data, &content, &target).await?;
+        let mut waiting = fetch_catalog(data, &catalog, true, None, owner, &self.context).await?;
+        waiting.catalog.link.options =
+            super::options::upgrade_defaults(&waiting, &target.installed, &old).await?;
+        waiting.upgrade = Some(target);
         self.choose(waiting, None).await
     }
 
@@ -292,7 +298,7 @@ async fn prepare_local(
     let archive = pack.local.clone();
     let pack = pack.shared_pack();
     owner.stages().stage(StageKind::PackArchive).skip();
-    let plan = plan_pack(&pack, &choices, automatic, context, &owner).await?;
+    let mut plan = plan_pack(&pack, &choices, automatic, context, &owner).await?;
     let task = owner.cancellation();
     let link = tokio::select! {
         biased;
@@ -303,6 +309,9 @@ async fn prepare_local(
         () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
         link = super::identify::find_link(data.clone(), archive, selected, task.clone()) => link,
     };
+    if link.is_some() {
+        super::identify::files::identify_plan(&data, &mut plan, &task).await?;
+    }
     let mut pending = PendingInstall::new(data, folder, plan, destination, owner).await?;
     pending.set_link(link);
     Ok(pending)

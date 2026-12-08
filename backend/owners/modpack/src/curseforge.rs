@@ -195,6 +195,7 @@ impl PinnedFile {
                 self.project_id, self.file_id
             ),
             curseforge_project: Some(self.project_id),
+            modrinth_sha1: None,
         })
     }
 }

@@ -49,7 +49,9 @@ impl AwaitingOptions {
         let pack = self.catalog.archive.pack();
         let selected = selected_options(pack, &choices)?;
         self.owner.resume();
-        let plan = plan_pack(pack, &selected, self.automatic, context, &self.owner).await?;
+        let mut plan = plan_pack(pack, &selected, self.automatic, context, &self.owner).await?;
+        super::identify::files::identify_plan(&self.data, &mut plan, &self.owner.cancellation())
+            .await?;
         self.catalog.link.options = choices;
         if let Some(target) = self.upgrade.take() {
             return super::upgrade::prepare_review(self, plan, target, content, context)
@@ -83,6 +85,80 @@ pub(super) async fn option_labels(pack: &Pack) -> Vec<ModpackOptionView> {
             }
         })
         .collect()
+}
+
+pub(super) async fn upgrade_defaults(
+    waiting: &AwaitingOptions,
+    installed: &PackLink,
+    old: &axlauncher_domain::pack::PackLock,
+) -> Result<BTreeSet<String>, ModpackInstallError> {
+    use super::identify::files::resolve;
+    let options = waiting.catalog.archive.pack().optional_files();
+    let exact: BTreeSet<_> = options
+        .iter()
+        .map(|option| option.id().key())
+        .filter(|key| installed.options.contains(*key))
+        .map(str::to_owned)
+        .collect();
+    let remaining: BTreeSet<_> = installed.options.difference(&exact).cloned().collect();
+    if remaining.is_empty() || options.is_empty() {
+        return Ok(exact);
+    }
+    let inputs = old.files.values().filter(|file| {
+        file.option
+            .as_deref()
+            .is_some_and(|key| remaining.contains(key))
+    });
+    let hashes = inputs
+        .clone()
+        .filter(|file| {
+            file.origin.is_none()
+                && installed.project.platform()
+                    == Some(axlauncher_domain::content::Platform::Modrinth)
+        })
+        .map(|file| file.sha1.as_str())
+        .chain(options.iter().filter_map(|option| option.modrinth_sha1()));
+    let origins = resolve(&waiting.data, hashes, &waiting.owner.cancellation()).await?;
+    let selected = inputs.filter_map(|file| {
+        file.origin
+            .as_ref()
+            .or_else(|| origins.get(&file.sha1.to_ascii_lowercase()))
+            .map(|(project, _)| project.clone())
+    });
+    Ok(carry_selections(exact, options, selected, &origins))
+}
+
+fn carry_selections(
+    mut exact: BTreeSet<String>,
+    options: &[axlauncher_modpack::OptionalFile],
+    selected: impl Iterator<Item = axlauncher_domain::content::ProjectRef>,
+    origins: &super::identify::files::Origins,
+) -> BTreeSet<String> {
+    use axlauncher_domain::content::{Platform, ProjectRef};
+    let mut by_project = BTreeMap::new();
+    for (project, id) in options.iter().filter_map(|option| {
+        let project = option
+            .curseforge_project()
+            .map(|id| ProjectRef::new(Platform::CurseForge, id))
+            .or_else(|| {
+                option
+                    .modrinth_sha1()
+                    .and_then(|hash| origins.get(hash))
+                    .map(|(project, _)| project.clone())
+            })?;
+        Some((project, option.id().key()))
+    }) {
+        by_project
+            .entry(project)
+            .and_modify(|key| *key = None)
+            .or_insert(Some(id));
+    }
+    exact.extend(
+        selected
+            .filter_map(|project| by_project.get(&project).copied().flatten())
+            .map(str::to_owned),
+    );
+    exact
 }
 
 async fn load_labels(projects: Vec<u32>) -> BTreeMap<u32, String> {

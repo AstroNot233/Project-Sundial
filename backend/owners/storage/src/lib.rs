@@ -23,7 +23,7 @@ pub use folders::{
 };
 mod instance_files;
 mod instance_folders;
-pub use instance_files::InstanceFiles;
+pub use instance_files::{InstanceFileBlocker, InstanceFiles};
 mod relocation;
 mod workspace_use;
 pub use instance_folders::{

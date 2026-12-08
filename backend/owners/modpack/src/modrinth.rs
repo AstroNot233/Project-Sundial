@@ -138,6 +138,7 @@ fn optional_files(downloads: &[(Download, bool)]) -> Vec<OptionalFile> {
             id: OptionId(file.path().to_owned()),
             label: file.path().to_owned(),
             curseforge_project: None,
+            modrinth_sha1: file.sha1().map(str::to_ascii_lowercase),
         })
         .collect()
 }

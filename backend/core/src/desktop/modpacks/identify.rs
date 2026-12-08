@@ -24,6 +24,8 @@ use axlauncher_worker::{Cancellation, modrinth::DesktopModrinth};
 use super::{ModpackInspectView, blocking};
 use crate::desktop::{content_catalog::ProjectKind, curseforge::DesktopCurseForge};
 
+pub(super) mod files;
+
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone)]

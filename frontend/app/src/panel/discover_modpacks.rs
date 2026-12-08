@@ -26,10 +26,11 @@ use super::RootView;
 mod catalog;
 mod dialogs;
 mod updates;
-pub(super) use updates::PackCheck;
+pub(super) use updates::{CheckedPack, PackCheck};
 
 impl RootView {
-    pub(super) fn sync_modpack_context(&self, cx: &mut Context<'_, Self>) {
+    pub(super) fn sync_modpack_context(&mut self, cx: &mut Context<'_, Self>) {
+        self.prune_pack_checks();
         let linked = self.instances.entries().filter_map(linked_pack).collect();
         self.discover
             .update(cx, |view, cx| view.set_linked_packs(linked, cx));

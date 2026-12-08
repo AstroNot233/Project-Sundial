@@ -20,6 +20,7 @@ mod types;
 mod updates;
 mod upgrade;
 
+pub use axlauncher_domain::pack::PackLink;
 pub use catalog::CatalogPack;
 pub use facade::{ModpackClient, ModpackInspectReply, ModpackInstallReply};
 pub use progress::{ModpackGameStage, ModpackGameState, ModpackPackState, ModpackProgressEvent};

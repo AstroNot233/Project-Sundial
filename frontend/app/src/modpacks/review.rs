@@ -11,7 +11,7 @@ use axlauncher_ui::{
     AnyElement, App, CheckboxState, Context, DialogFooter, Div, ElementId, Icon, IconName,
     IntoElement, NoteTone, QuietTabs, Render, TagKind, Window, WindowExt, cart_list_title,
     cart_note, cart_row, cart_row_name, cart_row_text, compact_secondary_button, h_flex,
-    open_quiet_dialog, primary_button, px, quiet_checkbox, secondary_button, tag, v_flex,
+    open_quiet_dialog, primary_button, quiet_checkbox, rems, secondary_button, tag, v_flex,
 };
 
 use super::options_list::{check_state, option_rows};
@@ -108,7 +108,7 @@ impl Render for ReviewDialog {
             .child(
                 v_flex()
                     .id("modpack-upgrade-rows")
-                    .max_h(px(360.))
+                    .max_h(rems(22.5))
                     .overflow_y_scroll()
                     .children(groups)
                     .child(cart_note(
@@ -171,7 +171,7 @@ impl ReviewDialog {
 
     fn group(&self, label: &'static str, rows: Vec<&PackReviewRow>, cx: &Context<'_, Self>) -> Div {
         let heading = h_flex()
-            .h(px(32.))
+            .h_8()
             .gap_2()
             .child(cart_list_title(tr(cx, label), cx))
             .child(tag(

@@ -14,7 +14,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     Anchor, AnyElement, App, Button, ConfirmationKind, Context, DesignIcon, Div, Icon, IconName,
     NoteTone, NotificationType, QuietMenuItem, TagKind, WeakEntity, Window, WindowExt, cart_note,
-    compact_secondary_button, filled_icon_button, h_flex, list_meta, open_quiet_confirmation, px,
+    compact_secondary_button, filled_icon_button, h_flex, list_meta, open_quiet_confirmation,
     quiet_dropdown, quiet_toast, tag, tonal_button,
 };
 
@@ -53,7 +53,7 @@ impl RootView {
         entry.pack_link()?;
         let id = entry.id();
         let can_check = ModpackClient::can_check_update(entry);
-        let checking = matches!(self.pack_checks.get(&id), Some(PackCheck::Checking(_)))
+        let checking = matches!(self.pack_check(entry), Some(PackCheck::Checking(_)))
             || self.upgrade_pending(id, cx);
         let view = cx.entity().downgrade();
         let trigger = filled_icon_button(
@@ -90,7 +90,7 @@ impl RootView {
     ) -> Option<Div> {
         let link = entry.pack_link()?;
         let id = entry.id();
-        let (label, tone, icon, action) = match self.pack_checks.get(&id)? {
+        let (label, tone, icon, action) = match self.pack_check(entry)? {
             PackCheck::Checking(_) => (
                 tr(cx, "modpack-link.checking").to_owned(),
                 NoteTone::Muted,
@@ -129,7 +129,7 @@ impl RootView {
                 .w_full()
                 .gap_2()
                 .items_center()
-                .py(px(6.))
+                .py_1p5()
                 .child(cart_note(label, tone, Some(Icon::new(icon)), cx))
                 .children(action),
         )

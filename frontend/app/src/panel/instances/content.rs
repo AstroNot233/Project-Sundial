@@ -11,7 +11,7 @@ use super::super::RootView;
 
 impl RootView {
     /// Hands Discover the instances its install list can target.
-    pub(in crate::panel) fn sync_content_destinations(&self, cx: &mut Context<'_, Self>) {
+    pub(in crate::panel) fn sync_content_destinations(&mut self, cx: &mut Context<'_, Self>) {
         self.sync_modpack_context(cx);
         let choices = self
             .instances

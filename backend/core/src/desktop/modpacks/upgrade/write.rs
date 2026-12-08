@@ -137,10 +137,16 @@ fn verify_source(
 }
 
 fn remove_backup(instances: &DesktopInstances, backup: &std::path::Path) -> bool {
-    let Some(id) = backup.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    match instances.delete(backup, id) {
+    let result = profile::read(backup)
+        .map_err(|error| error.to_string())
+        .and_then(|backup_profile| {
+            let backup_profile =
+                backup_profile.ok_or("The previous modpack profile is missing.")?;
+            instances
+                .delete(backup, backup_profile.id())
+                .map_err(|error| error.to_string())
+        });
+    match result {
         Ok(_) => true,
         Err(error) => {
             tracing::warn!(%error, "could not remove the previous modpack version");
@@ -160,7 +166,10 @@ pub(super) fn apply(
     let files = inputs(input.pack)?;
     let staged = InstanceFiles::new(directory);
     let mut lock = PackLock::default();
-    for row in &reviewed.diff.rows {
+    let rows = &reviewed.diff.rows;
+    let deletions = rows.iter().filter(|row| row.action == FileAction::Delete);
+    let remaining = rows.iter().filter(|row| row.action != FileAction::Delete);
+    for row in deletions.chain(remaining) {
         if cancel.is_cancelled() {
             return Err(SchedulerError::Cancelled.into());
         }
@@ -176,12 +185,23 @@ pub(super) fn apply(
         }
     }
     for path in &reviewed.incompatible {
-        if !accepted.decision.keeps_incompatible(path) {
+        if !accepted.decision.keeps_incompatible(path) && !replaced_conflict(accepted, path) {
             let next = actual_path(&PackPath::parse(path).map_err(message)?, true)?;
             staged.rename(path, next.as_str())?;
         }
     }
     Ok(lock)
+}
+
+fn replaced_conflict(accepted: &AcceptedUpgrade, path: &str) -> bool {
+    accepted.decision.uses_pack(path)
+        && accepted.reviewed.diff.rows.iter().any(|row| {
+            matches!(row.action, FileAction::Conflict(_))
+                && row
+                    .previous
+                    .as_ref()
+                    .is_some_and(|before| before.as_str() == path)
+        })
 }
 
 fn inputs(pack: &StagedPack) -> Result<BTreeMap<PackPath, (PathBuf, bool)>, ModpackInstallError> {
@@ -258,6 +278,10 @@ impl<'a> Edit<'a> {
             path,
             before.map_or(*packaged_disabled, |(_, disabled)| disabled),
         )?;
+        self.accepted
+            .reviewed
+            .disk
+            .clear_directory(self.staged, path, &target)?;
         match (&row.action, before) {
             (FileAction::BackupUserThenInstall, Some((previous, disabled))) => {
                 let previous = editable(previous, disabled)?;
@@ -267,12 +291,22 @@ impl<'a> Edit<'a> {
             (_, Some((previous, disabled))) => {
                 let previous = editable(previous, disabled)?;
                 editable(path, false)?;
-                self.staged
-                    .replace(previous.as_str(), target.as_str(), verified)?;
+                self.replace(&previous, &target, verified)?;
             }
             (_, None) => self.staged.install(target.as_str(), verified)?,
         }
         Ok((path, locked))
+    }
+
+    fn replace(&self, previous: &PackPath, target: &PackPath, verified: &Path) -> io::Result<()> {
+        if previous == target {
+            return self
+                .staged
+                .replace(previous.as_str(), target.as_str(), verified);
+        }
+        // The staged copy is disposable. Vacate an alias before writing its new name.
+        self.staged.remove(previous.as_str())?;
+        self.staged.install(target.as_str(), verified)
     }
 }
 
