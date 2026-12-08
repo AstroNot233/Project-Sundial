@@ -162,10 +162,10 @@ fn skipped(parent: &Path, name: &std::ffi::OsStr, kind: &cap_std::fs::FileType) 
         return false;
     };
     if parent == Path::new("profiles") {
+        // A profile restored from trash can still have its .staging-* holding name.
         return kind.is_file()
             && (profile_lock_name(name)
-                || (name.starts_with(".staging-") && name.ends_with(".move-lock")))
-            || kind.is_dir() && name.starts_with(".staging-");
+                || (name.starts_with(".staging-") && name.ends_with(".move-lock")));
     }
     kind.is_file() && parent == Path::new("meta") && name == ".install.lock"
 }
