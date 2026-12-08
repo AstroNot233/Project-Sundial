@@ -233,9 +233,7 @@ impl<'a> Edit<'a> {
             return self.keep_missing(row).map(Some);
         }
         if matches!(row.action, FileAction::Conflict(_)) && !use_pack {
-            return Ok(previous
-                .filter(|_| row.next.is_some())
-                .and_then(|path| Some((path, reviewed.old.files.get(path)?.clone()))));
+            return self.keep_local_edit(row);
         }
         let before = previous.and_then(|path| Some((path, reviewed.disk.present_mode(path)?)));
         match row.action {
@@ -249,6 +247,26 @@ impl<'a> Edit<'a> {
                 .install(row, before)
                 .map(|(path, file)| Some((path, file.clone()))),
         }
+    }
+
+    fn keep_local_edit(
+        &self,
+        row: &'a UpgradeRow,
+    ) -> Result<Option<(&'a PackPath, LockedFile)>, ModpackInstallError> {
+        let Some(target) = row.next.as_ref() else {
+            return Ok(None);
+        };
+        let previous = row.previous.as_ref().ok_or_else(invalid_plan)?;
+        let reviewed = &self.accepted.reviewed;
+        let mut file = reviewed
+            .old
+            .files
+            .get(previous)
+            .cloned()
+            .ok_or_else(invalid_plan)?;
+        let target = reviewed.next.files.get(target).ok_or_else(invalid_plan)?;
+        file.option.clone_from(&target.option);
+        Ok(Some((previous, file)))
     }
 
     fn keep_missing(

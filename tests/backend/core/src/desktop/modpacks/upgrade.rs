@@ -245,13 +245,17 @@ fn original_with_path(
     path: &str,
 ) -> (DiscoveredProfile, PackLock) {
     use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
+    let option = path.starts_with("mods/optional").then(|| path.to_owned());
+    let option_id = option
+        .clone()
+        .unwrap_or_else(|| "mods/optional.jar".to_owned());
     let link = PackLink {
         project: ProjectRef::new(Platform::Modrinth, "pack"),
         version: VersionRef::new(Platform::Modrinth, "v1"),
         version_label: "1".into(),
         file_name: "fixture.mrpack".into(),
         archive_sha1: "1".repeat(40),
-        options: BTreeSet::from(["mods/optional.jar".to_owned()]),
+        options: BTreeSet::from([option_id]),
     };
     let staged = StagedProfile::new(fixture.profiles()).unwrap();
     let marker = staged.directory().join(path);
@@ -271,7 +275,7 @@ fn original_with_path(
                         VersionRef::new(Platform::Modrinth, "optional-old"),
                     )
                 }),
-                option: (path == "mods/optional.jar").then(|| path.to_owned()),
+                option,
                 preserved: false,
             },
         )]),
@@ -342,7 +346,9 @@ fn prepare_selected_upgrade(
     };
     waiting.catalog.link.version = VersionRef::new(Platform::Modrinth, format!("v{release}"));
     waiting.catalog.link.version_label = release.into();
-    waiting.catalog.link.options = installed.options.clone();
+    let lock = read_pack_lock(&entry.directory).unwrap().unwrap();
+    let defaults = crate::desktop::modpacks::options::upgrade_defaults(&waiting, &installed, &lock);
+    waiting.catalog.link.options = crate::desktop::on_worker(defaults).unwrap().unwrap();
     waiting.upgrade = Some(UpgradeTarget {
         source: ContentInstance::new(entry),
         installed,

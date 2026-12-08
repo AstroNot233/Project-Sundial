@@ -128,3 +128,62 @@ fn modrinth_hash_identity_pairs_a_renamed_disabled_mod_before_acquisition() {
                 && row.previous() == Some("mods/optional-old.jar"))
     );
 }
+
+#[test]
+fn keeping_a_local_edit_carries_its_optional_selection_to_the_next_release() {
+    use super::super::options_tests::waiting_pack_with_paths;
+    use crate::desktop::modpacks::options::upgrade_defaults;
+
+    let fixture = Fixture::new(game_ready);
+    let previous = "mods/optional-old.jar";
+    let chosen = "mods/optional.jar";
+    let next = "mods/optional-next.jar";
+    let (entry, original) = original_with_path(&fixture, b"modified", previous);
+    let (_, result) = prepare_selected_upgrade(
+        &fixture,
+        &entry,
+        VERSION,
+        "marker",
+        BTreeSet::from([chosen.to_owned()]),
+    );
+    assert!(
+        result
+            .review()
+            .unwrap()
+            .rows()
+            .iter()
+            .any(|row| row.group() == PackReviewGroup::Conflict && row.path() == previous)
+    );
+    let (resume, _) = result.into_resume();
+    let updated = fixture.attempt(confirm(resume.unwrap(), ReviewDecision::default()));
+    assert!(
+        matches!(updated.outcome(), ModpackTerminalOutcome::Upgraded { .. }),
+        "{:?}",
+        updated.outcome()
+    );
+    let path = PackPath::parse(previous).unwrap();
+    let lock = read_pack_lock(&entry.directory).unwrap().unwrap();
+    let kept = lock.files.get(&path).unwrap();
+    let before = original.files.get(&path).unwrap();
+    assert_eq!(kept.sha1, before.sha1);
+    assert_eq!(kept.origin, before.origin);
+    assert_eq!(kept.option.as_deref(), Some(chosen));
+    assert_eq!(
+        fs::read(entry.directory.join(previous)).unwrap(),
+        b"modified"
+    );
+    assert!(!entry.directory.join(chosen).exists());
+
+    let installed = link_at(&entry.directory);
+    let (waiting, _) = waiting_pack_with_paths(
+        &fixture,
+        DownloadTaskKind::ModpackUpgrade,
+        VERSION,
+        "marker",
+        next,
+    );
+    let preselected = crate::desktop::on_worker(upgrade_defaults(&waiting, &installed, &lock))
+        .unwrap()
+        .unwrap();
+    assert_eq!(preselected, BTreeSet::from([next.to_owned()]));
+}

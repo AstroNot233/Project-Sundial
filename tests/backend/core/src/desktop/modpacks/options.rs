@@ -117,6 +117,16 @@ pub(super) fn waiting_pack_with_override(
     minecraft: &str,
     override_path: &str,
 ) -> (AwaitingOptions, PathBuf) {
+    waiting_pack_with_paths(fixture, kind, minecraft, override_path, "mods/optional.jar")
+}
+
+pub(super) fn waiting_pack_with_paths(
+    fixture: &Fixture,
+    kind: DownloadTaskKind,
+    minecraft: &str,
+    override_path: &str,
+    optional_path: &str,
+) -> (AwaitingOptions, PathBuf) {
     let temporary = fixture.data.scratch(ScratchSpace::Task).unwrap();
     let scratch = temporary.path().to_owned();
     let name = "fixture.mrpack";
@@ -130,7 +140,7 @@ pub(super) fn waiting_pack_with_override(
             "fileSize":3, "downloads":["https://cdn.modrinth.com/optional.jar"],
             "hashes":{"sha1":"a9993e364706816aba3e25717850c26c9cd0d89d",
             "sha512":"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"}
-        }] }"#.replace(VERSION, minecraft),
+        }] }"#.replace(VERSION, minecraft).replace("mods/optional.jar", optional_path),
         override_path,
     );
     seed_optional_identity(&fixture.data);
