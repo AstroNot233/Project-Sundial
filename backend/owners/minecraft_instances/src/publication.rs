@@ -4,23 +4,32 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use axlauncher_domain::pack::{PackLink, PackLock};
 use axlauncher_storage::{
     GameDir, GameLayout, ManagedFile, MinecraftStaging, VersionPath, is_real_directory,
     move_instance_folder, write_atomic,
 };
 
-mod merge;
-
 /// A version directory prepared on the registered root's filesystem.
 pub struct StagedInstance {
-    game: GameDir,
+    pub(super) game: GameDir,
     staging: MinecraftStaging,
-    name: String,
+    pub(super) name: String,
+    upgrade: bool,
 }
 
 impl StagedInstance {
     /// Reserves a private stage independently of the shared game files.
     pub fn new(game: GameDir, name: &str) -> io::Result<Self> {
+        Self::create(game, name, false)
+    }
+
+    /// Reserves a private stage for an existing linked native version.
+    pub fn for_upgrade(game: GameDir, name: &str) -> io::Result<Self> {
+        Self::create(game, name, true)
+    }
+
+    fn create(game: GameDir, name: &str, upgrade: bool) -> io::Result<Self> {
         if !axlauncher_domain::is_version_id(name) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -28,12 +37,13 @@ impl StagedInstance {
             ));
         }
         check_writable_tree(&game)?;
-        require_vacant(&game.versions().join(name))?;
+        check_destination(&game, name, upgrade)?;
         let staging = MinecraftStaging::new(game.root(), name)?;
         Ok(Self {
             game,
             staging,
             name: name.to_owned(),
+            upgrade,
         })
     }
 
@@ -43,7 +53,11 @@ impl StagedInstance {
 
     pub fn check_destination(&self) -> io::Result<()> {
         check_writable_tree(&self.game)?;
-        require_vacant(&self.game.versions().join(&self.name))
+        check_destination(&self.game, &self.name, self.upgrade)
+    }
+
+    pub(super) fn is_upgrade(&self) -> bool {
+        self.upgrade
     }
 
     pub fn directory(&self) -> PathBuf {
@@ -52,6 +66,9 @@ impl StagedInstance {
 
     /// The completed instance becomes discoverable with one no-replace move.
     pub fn publish(self, base: &str) -> io::Result<PathBuf> {
+        if self.upgrade {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         self.check_destination()?;
         let destination = self.game.versions().join(&self.name);
         self.write_document(base)?;
@@ -60,32 +77,20 @@ impl StagedInstance {
         Ok(destination)
     }
 
-    pub fn set_source(&self, source: crate::Source) -> io::Result<()> {
-        crate::sidecar::set_source(&self.directory(), source)
+    /// Records the link and lock inside the private, isolated version stage.
+    pub fn set_pack(
+        &mut self,
+        link: &PackLink,
+        lock: &PackLock,
+    ) -> Result<(), crate::SidecarError> {
+        crate::sidecar::set_staged_pack(&self.directory(), link, lock)
     }
 
     pub fn accepts_pack_path(&self, relative: &str) -> bool {
-        let Some(first) = relative.split('/').next() else {
-            return false;
-        };
-        let first = first.to_lowercase();
-        let reserved = [
-            VersionPath::Document,
-            VersionPath::ClientJar,
-            VersionPath::LocalNatives,
-        ];
-        let mut reserved = reserved
-            .map(|kind| self.game.version_path(&self.name, kind))
-            .into_iter()
-            .chain([ManagedFile::MinecraftPrivate.path(&self.directory())]);
-        reserved.all(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.to_lowercase() != first)
-        })
+        accepts_pack_path(&self.game, &self.name, relative)
     }
 
-    fn write_document(&self, base: &str) -> io::Result<()> {
+    pub(super) fn write_document(&self, base: &str) -> io::Result<()> {
         let files = self.staging();
         let jar = ManagedFile::MinecraftStagedClient(&self.name).path(files);
         if !jar.symlink_metadata()?.is_file() {
@@ -96,12 +101,51 @@ impl StagedInstance {
         }
         let vanilla = fs::read(ManagedFile::MinecraftVanillaInput.path(files))?;
         let loader = optional_read(&ManagedFile::MinecraftLoaderInput.path(files))?;
-        let document = merge::version_document(&vanilla, loader.as_deref(), &self.name, base)
-            .map_err(io::Error::other)?;
+        let document = crate::version_document::version_document(
+            &vanilla,
+            loader.as_deref(),
+            &self.name,
+            base,
+        )
+        .map_err(io::Error::other)?;
         write_atomic(
             &ManagedFile::MinecraftStagedVersion(&self.name).path(files),
             &document,
         )
+    }
+}
+
+pub(super) fn accepts_pack_path(game: &GameDir, name: &str, relative: &str) -> bool {
+    let Some(first) = relative.split('/').next() else {
+        return false;
+    };
+    let first = first.to_lowercase();
+    let reserved = [
+        VersionPath::Document,
+        VersionPath::ClientJar,
+        VersionPath::LocalNatives,
+    ];
+    let mut reserved = reserved
+        .map(|kind| game.version_path(name, kind))
+        .into_iter()
+        .chain([ManagedFile::MinecraftPrivate.path(game.versions())]);
+    reserved.all(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.to_lowercase() != first)
+    })
+}
+
+fn check_destination(game: &GameDir, name: &str, upgrade: bool) -> io::Result<()> {
+    if upgrade {
+        let directory = crate::version_directory(game, name)?;
+        let settings = crate::sidecar::read(&directory)?;
+        if !settings.isolated() || settings.pack().is_none() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(())
+    } else {
+        require_vacant(&game.versions().join(name))
     }
 }
 

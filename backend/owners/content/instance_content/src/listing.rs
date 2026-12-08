@@ -4,59 +4,13 @@
 use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::PackOwnership;
 use axlauncher_content_index::{
-    Channel, ContentIndex, Dependency, DependencyKind, Description, IndexError, ProjectRecord,
-    Sha1, Target, VersionRecord,
+    ContentIndex, DependencyKind, Description, IndexError, Sha1, Target,
 };
 use axlauncher_domain::ResourceKind;
 
-/// Project identity and presentation fields for instance content.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ProjectSummary {
-    pub reference: ProjectRef,
-    pub slug: String,
-    pub name: String,
-    pub authors: Vec<String>,
-}
-
-impl From<&ProjectRecord> for ProjectSummary {
-    fn from(record: &ProjectRecord) -> Self {
-        Self {
-            reference: record.reference.clone(),
-            slug: record.slug.clone(),
-            name: record.name.clone(),
-            authors: record.authors.clone(),
-        }
-    }
-}
-
-/// Version identity and compatibility fields for instance content.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct VersionSummary {
-    pub reference: VersionRef,
-    pub label: String,
-    pub channel: Channel,
-    pub published_at: i64,
-    pub loaders: Vec<String>,
-    pub game_versions: Vec<String>,
-    pub dependencies: Vec<Dependency>,
-}
-
-impl From<&VersionRecord> for VersionSummary {
-    fn from(record: &VersionRecord) -> Self {
-        Self {
-            reference: record.reference.clone(),
-            label: record.label.clone(),
-            channel: record.channel,
-            published_at: record.published_at,
-            loaders: record.loaders.clone(),
-            game_versions: record.game_versions.clone(),
-            dependencies: record.dependencies.clone(),
-        }
-    }
-}
+use crate::{ProjectSummary, VersionSummary};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentState {
@@ -90,6 +44,7 @@ pub struct ContentEntry {
     pub sha1: Option<Sha1>,
     pub state: ContentState,
     pub update: UpdateState,
+    pub pack: PackOwnership,
     pub project: Option<ProjectSummary>,
     pub version: Option<VersionSummary>,
     pub latest: Option<VersionSummary>,
@@ -112,6 +67,10 @@ pub struct CatalogDetails<'a> {
 }
 
 impl ContentEntry {
+    pub fn is_pack_locked(&self) -> bool {
+        self.pack.is_locked()
+    }
+
     pub(crate) fn enabled_sha1(&self) -> Option<&Sha1> {
         self.sha1.as_ref().filter(|_| self.enabled)
     }
@@ -153,6 +112,7 @@ impl ContentEntry {
             size_bytes,
             sha1,
             state,
+            pack: PackOwnership::User,
             update: if kind == ResourceKind::Mod {
                 update
             } else {
@@ -186,7 +146,7 @@ impl ContentEntry {
         self.project = description.project.as_ref().map(ProjectSummary::from);
         self.latest = description.latest.as_ref().map(VersionSummary::from);
         self.project_stale = description.project_stale;
-        if self.kind == ResourceKind::Mod && description.update_checked {
+        if self.kind == ResourceKind::Mod && description.update_checked && !self.pack.is_locked() {
             let stale = description.update_stale;
             self.update = match description.update {
                 Some(version) => UpdateState::Available {
@@ -381,3 +341,16 @@ fn apply_dependents(entries: &mut [ContentEntry]) {
 #[cfg(test)]
 #[path = "../../../../../tests/backend/owners/content/instance_content/src/listing.rs"]
 mod tests;
+
+impl ContentEntry {
+    pub fn apply_pack_lock(
+        &mut self,
+        lock: Option<&axlauncher_domain::pack::PackLock>,
+        enabled_path: &str,
+    ) {
+        self.pack = PackOwnership::from_lock(lock, enabled_path, self.sha1.as_ref());
+        if self.pack.is_locked() {
+            self.update = UpdateState::NotApplicable;
+        }
+    }
+}

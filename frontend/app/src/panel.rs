@@ -13,7 +13,7 @@ use axlauncher_core::desktop::accounts::SignInProxy;
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::content::ContentClient;
 use axlauncher_core::desktop::events::{DesktopEvents, EventOrigin, EventScope};
-use axlauncher_core::desktop::instance_model::InstanceId;
+use axlauncher_core::desktop::instance_model::{Instance, InstanceId};
 use axlauncher_core::desktop::settings::{
     SettingsClient, SettingsCommandError, SettingsReply, SettingsSnapshot, ThemeChoice,
     fallen_proxy,
@@ -28,7 +28,7 @@ use crate::discover::Discover;
 use crate::event_subscriptions::PanelSubscriptions;
 use crate::installations::Installation;
 use crate::launches::Launch;
-use crate::modpacks::ModpackImport;
+use crate::modpacks::attempts::ModpackAttempts;
 use crate::ui_scheduler::{submit_window_reply, ui_scheduler};
 
 pub(crate) mod accounts;
@@ -39,6 +39,7 @@ mod construction;
 #[cfg(feature = "dev-tools")]
 #[path = "dev_tools/content_debug.rs"]
 mod content_debug;
+mod discover_modpacks;
 #[cfg(feature = "dev-tools")]
 #[path = "dev_tools/download_debug.rs"]
 mod download_debug;
@@ -78,7 +79,11 @@ pub(crate) struct RootView {
     instance_operations: instances::InstanceOperations,
     instance_subscriptions: instances::InstanceBindings,
     java: Entity<java::JavaPanel>,
-    modpack: Entity<ModpackImport>,
+    modpack_attempts: Entity<ModpackAttempts>,
+    pack_checks: HashMap<
+        axlauncher_core::desktop::instance_model::InstanceId,
+        discover_modpacks::CheckedPack,
+    >,
     downloads: Entity<downloads::DownloadsPanel>,
     #[cfg(feature = "dev-tools")]
     download_debug: Entity<download_debug::DownloadDebug>,
@@ -239,6 +244,67 @@ impl RootView {
         }
     }
 
+    fn registered_pack_roots(&self) -> Vec<axlauncher_core::desktop::settings::MinecraftRoot> {
+        self.settings
+            .as_ref()
+            .map(|settings| settings.minecraft_roots().cloned().collect::<Vec<_>>())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn pack_destinations(
+        &self,
+    ) -> (
+        Vec<axlauncher_core::desktop::settings::MinecraftRoot>,
+        crate::modpacks::install_folder::TakenFolders,
+    ) {
+        let roots = self.registered_pack_roots();
+        let folders =
+            std::iter::once(axlauncher_core::desktop::instance_model::InstanceRoot::Workspace)
+                .chain(
+                    roots
+                        .iter()
+                        .cloned()
+                        .map(axlauncher_core::desktop::instance_model::InstanceRoot::Minecraft),
+                )
+                .map(|root| {
+                    let folders = self
+                        .instances
+                        .entries()
+                        .filter(|entry| entry.location().belongs_to(&root))
+                        .filter_map(discover_modpacks::folder_name)
+                        .collect::<std::collections::BTreeSet<_>>();
+                    (root, folders)
+                })
+                .collect();
+        (roots, folders)
+    }
+
+    pub(in crate::panel) fn prune_pack_checks(&mut self) {
+        let instances = &self.instances;
+        self.pack_checks.retain(|id, checked| {
+            instances
+                .entries()
+                .any(|entry| entry.id() == *id && entry.pack_link() == Some(&checked.link))
+        });
+    }
+
+    fn sync_modpack_context(&mut self, cx: &mut Context<'_, Self>) {
+        self.prune_pack_checks();
+        let linked = self
+            .instances
+            .entries()
+            .filter_map(discover_modpacks::linked_pack)
+            .collect();
+        self.discover
+            .update(cx, |view, cx| view.set_linked_packs(linked, cx));
+    }
+
+    fn content_instance_entry(&self, id: InstanceId) -> Option<&Instance> {
+        self.instances
+            .entries()
+            .find(|instance| instance.id() == id)
+    }
+
     fn show_instance_content(
         &mut self,
         id: InstanceId,
@@ -267,6 +333,19 @@ impl RootView {
                 .settings
                 .as_ref()
                 .is_none_or(SettingsSnapshot::is_read_only)
+    }
+
+    fn apply_settings_reply(
+        &mut self,
+        commit: Option<
+            &axlauncher_core::desktop::events::EventView<
+                axlauncher_core::desktop::settings::SettingsCommitted,
+            >,
+        >,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.apply_settings_commit(commit, window, cx);
     }
 
     fn submit_settings(

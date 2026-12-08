@@ -59,7 +59,7 @@ fn publication_keeps_vanilla_bytes_for_an_unchanged_release_name() {
 fn a_named_vanilla_document_changes_only_the_id() {
     let mut expected: Value = serde_json::from_slice(VANILLA).unwrap();
     expected["id"] = json!("Custom");
-    let result = merge::version_document(VANILLA, None, "Custom", BASE).unwrap();
+    let result = crate::version_document::version_document(VANILLA, None, "Custom", BASE).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&result).unwrap(), expected);
 }
 
@@ -88,7 +88,8 @@ fn a_loader_merge_preserves_custom_fields_and_game_arguments() {
         "extra":{"loader":4,"scalar":true},
         "libraries":[{"name":"org.lwjgl:lwjgl:3.3.0"}]
     }"#;
-    let bytes = merge::version_document(vanilla, Some(loader), "Custom", BASE).unwrap();
+    let bytes =
+        crate::version_document::version_document(vanilla, Some(loader), "Custom", BASE).unwrap();
     let document: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(document["id"], "Custom");
     assert_eq!(document["clientVersion"], BASE);

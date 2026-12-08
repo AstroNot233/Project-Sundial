@@ -22,7 +22,7 @@ fn pressing_enter_on_an_empty_project_input_shows_validation() {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Discover::new(None, lifecycle.events(), window, cx)),
+            |window, cx| test_discover(lifecycle.events(), window, cx),
         )
         .unwrap()
     });
@@ -124,7 +124,7 @@ fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
     let (handle, discover) = app.update(|cx| {
         kit::init(cx);
         kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Discover::new(None, lifecycle.events(), window, cx))
+            test_discover(lifecycle.events(), window, cx)
         })
         .unwrap()
     });
@@ -146,4 +146,12 @@ fn content_type_picker_resets_a_curseforge_only_selection_on_modrinth() {
         window.draw(cx).clear(cx);
     });
     app.quit();
+}
+
+pub(super) fn test_discover(
+    events: DesktopEvents,
+    window: &mut Window,
+    cx: &mut axlauncher_ui::App,
+) -> Entity<Discover> {
+    cx.new(|cx| Discover::new(None, events, window, cx))
 }

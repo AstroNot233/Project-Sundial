@@ -23,14 +23,18 @@ pub enum CatalogDownloadError {
 #[derive(Clone)]
 pub struct VersionFile {
     name: String,
+    size: u64,
+    primary: bool,
     source: Option<DownloadSource>,
 }
 
 impl VersionFile {
-    pub(super) fn modrinth(file: axlauncher_spi::modrinth::VersionFile) -> Self {
+    pub(in crate::desktop) fn modrinth(file: axlauncher_spi::modrinth::VersionFile) -> Self {
         let source = DownloadSource::modrinth(&file);
         Self {
             name: file.filename,
+            size: file.size,
+            primary: file.primary,
             source,
         }
     }
@@ -38,6 +42,8 @@ impl VersionFile {
     pub(super) fn curseforge(file: &super::super::curseforge::File) -> Self {
         Self {
             name: file.file_name.clone(),
+            size: file.file_length,
+            primary: true,
             source: DownloadSource::curseforge(file),
         }
     }
@@ -46,8 +52,23 @@ impl VersionFile {
         &self.name
     }
 
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    pub fn is_primary(&self) -> bool {
+        self.primary
+    }
+
     pub fn download_available(&self) -> bool {
         self.source.is_some()
+    }
+
+    pub(in crate::desktop) fn has_sha1(&self) -> bool {
+        self.source
+            .as_ref()
+            .and_then(DownloadSource::verified_sha1)
+            .is_some()
     }
 
     /// A provider filename is offered only when it can be used as a single filename.

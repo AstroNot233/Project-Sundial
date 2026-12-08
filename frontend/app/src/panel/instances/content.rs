@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_core::desktop::instance_model::{Instance, InstanceId};
+use axlauncher_core::desktop::instance_model::Instance;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{Button, Context, Disableable, Input, IntoElement, Label, Sizable, h_flex};
 
@@ -11,7 +11,8 @@ use super::super::RootView;
 
 impl RootView {
     /// Hands Discover the instances its install list can target.
-    pub(in crate::panel) fn sync_content_destinations(&self, cx: &mut Context<'_, Self>) {
+    pub(in crate::panel) fn sync_content_destinations(&mut self, cx: &mut Context<'_, Self>) {
+        self.sync_modpack_context(cx);
         let choices = self
             .instances
             .entries()
@@ -24,12 +25,6 @@ impl RootView {
         self.discover.update(cx, |view, cx| {
             view.set_instance_choices(choices, service, cx)
         });
-    }
-
-    pub(in crate::panel) fn content_instance_entry(&self, id: InstanceId) -> Option<&Instance> {
-        self.instances
-            .entries()
-            .find(|instance| instance.id() == id)
     }
 
     pub(super) fn instance_content_button(

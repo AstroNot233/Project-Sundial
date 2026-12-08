@@ -13,6 +13,8 @@ use axlauncher_core::desktop::content_catalog::{Page, ProjectSummary};
 
 use super::{Discover, Output, PageCursor, ProjectOutput, ProjectTab, tr};
 
+#[path = "view/modpacks.rs"]
+mod modpacks;
 #[path = "view/project.rs"]
 mod project;
 #[path = "view/results.rs"]
@@ -25,13 +27,14 @@ use versions::file_id;
 
 impl Render for Discover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let cart = (!self.modpack_view(cx)).then(|| self.render_cart_panel(window, cx));
         h_flex()
             .id("discover")
             .size_full()
             .min_h_0()
             .items_start()
             .child(self.render_catalog(window, cx))
-            .child(self.render_cart_panel(window, cx))
+            .children(cart)
     }
 }
 
@@ -192,7 +195,10 @@ impl Discover {
         v_flex()
             .gap_3()
             .child(project_heading(&project.project, cx))
-            .children(self.cart_button(&project.project, cx))
+            .children(
+                self.project_modpack_action(&project.project, cx)
+                    .or_else(|| self.cart_button(&project.project, cx)),
+            )
             .child(tabs)
             .child(body)
             .into_any_element()

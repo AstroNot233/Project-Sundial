@@ -198,7 +198,7 @@ impl ContentIndexDebug {
         cx.notify();
     }
 
-    fn watch(&mut self, ticket: RefreshTicket, cx: &mut Context<'_, Self>) {
+    pub(super) fn watch(&mut self, ticket: RefreshTicket, cx: &mut Context<'_, Self>) {
         if self
             .terminal_watch
             .as_ref()
@@ -289,8 +289,13 @@ impl ContentIndexDebug {
         ticket: RefreshTicket,
         event: Option<EventView<ContentRefreshTerminal>>,
     ) {
-        if let Some(event) = event {
-            let _ = panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx));
+        let Some(event) = event else {
+            return;
+        };
+        if let Err(error) =
+            panel.update(cx, |panel, cx| panel.settled(ticket, *event.payload(), cx))
+        {
+            tracing::debug!(%error, "content refresh settled after the panel closed");
         }
     }
 }

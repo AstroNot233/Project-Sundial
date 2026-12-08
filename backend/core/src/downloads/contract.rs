@@ -63,6 +63,7 @@ pub enum InstallPurpose {
 pub enum DownloadTaskKind {
     Install { purpose: InstallPurpose },
     Modpack,
+    ModpackUpgrade,
     ContentInstall,
     ContentSwitch,
     ContentUpgrade,
@@ -72,6 +73,7 @@ pub enum DownloadTaskKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StageKind {
+    PackArchive,
     ResolvePack,
     PackFiles,
     ManualFiles,
@@ -111,6 +113,8 @@ impl TaskState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeedsAction {
+    ChooseOptions { count: usize },
+    Review,
     ManualFiles { count: usize },
     Retry,
 }

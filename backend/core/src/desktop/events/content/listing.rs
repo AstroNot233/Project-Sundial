@@ -4,6 +4,8 @@
 use std::{io, path::PathBuf};
 
 use axlauncher_content_index::{Cache, CacheRow, ContentIndex, ContentPath, Target};
+use axlauncher_domain::pack::PackLock;
+use axlauncher_instance_content::PackOwnership;
 use axlauncher_state::profile::{self, ResourceKind};
 use axlauncher_storage::DataDir;
 
@@ -99,6 +101,11 @@ pub(super) fn with_metadata(
     instance: &ContentInstance,
 ) -> ContentList {
     let target = instance.target().ok().flatten();
+    match instance.read_pack_lock() {
+        Ok(Some(lock)) => apply_pack_lock(&mut list.entries, &lock),
+        Ok(None) => (),
+        Err(error) => tracing::warn!(%error, "could not read the instance pack lock"),
+    }
     list.needs_refresh = ContentEntry::read_metadata(
         &mut list.entries,
         &ContentIndex::new(data),
@@ -114,7 +121,7 @@ pub(super) fn cached_entries(
     let target = instance.target()?;
     let cache = instance.read_cache()?;
     let update = local_update_state(target.as_ref());
-    Ok(cached_content(&cache)
+    let mut entries = cached_content(&cache)
         .map(|(path, row, kind, enabled)| {
             ContentEntry::local(
                 path.as_str(),
@@ -125,7 +132,32 @@ pub(super) fn cached_entries(
                 update.clone(),
             )
         })
-        .collect())
+        .collect::<Vec<_>>();
+    if let Some(lock) = instance.read_pack_lock()? {
+        apply_pack_lock(&mut entries, &lock);
+    }
+    Ok(entries)
+}
+
+fn apply_pack_lock(entries: &mut [ContentEntry], lock: &PackLock) {
+    for entry in entries {
+        let path = enabled_path(entry.kind(), &entry.relative_path).into_owned();
+        entry.apply_pack_lock(Some(lock), &path);
+    }
+}
+
+pub(super) fn is_pack_owned(lock: Option<&PackLock>, relative: &str) -> bool {
+    let Some(kind) = profile::content_kind(relative) else {
+        return false;
+    };
+    PackOwnership::from_lock(lock, &enabled_path(kind, relative), None).is_locked()
+}
+
+fn enabled_path(kind: ResourceKind, relative: &str) -> std::borrow::Cow<'_, str> {
+    match profile::toggle_state(kind, relative) {
+        Some(toggle) if !toggle.enabled => std::borrow::Cow::Owned(toggle.counterpart),
+        _ => std::borrow::Cow::Borrowed(relative),
+    }
 }
 
 pub(super) fn cached_content(

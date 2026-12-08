@@ -8,6 +8,7 @@ use super::{seed::seed_installed, transfers::StagedModFile};
 use crate::desktop::content::{ContentTasks, ProjectRef, SwitchOutcome, VersionRef};
 use axlauncher_content_index::{Cache, IndexError, IndexSession, VersionRecord};
 use axlauncher_domain::is_portable_directory_name;
+use axlauncher_domain::pack::PackLock;
 use axlauncher_download_spi::FileDownloader;
 use axlauncher_instance_content::{
     VersionSummary, missing_required,
@@ -45,7 +46,14 @@ impl Installed {
         session: Result<&IndexSession<'_>, &IndexError>,
         cache: &Cache,
         selection: ContentSelection,
+        pack_lock: Option<&PackLock>,
     ) -> Result<Self, SwitchOutcome> {
+        if crate::desktop::events::content::listing::is_pack_owned(
+            pack_lock,
+            &selection.relative_path,
+        ) {
+            return Err(SwitchOutcome::PackOwned);
+        }
         let stamp = selection.stamp(cache).ok_or(SwitchOutcome::Changed)?;
         let sha1 = selection.sha1.as_ref().ok_or(SwitchOutcome::Changed)?;
         let record = session
@@ -94,10 +102,14 @@ impl StagedReplacement {
             staged: self.file.path(),
             new_file_name: &self.new_name,
         };
-        let replaced = instance
-            .files(data)
-            .and_then(|files| files.replace(request))
-            .map_err(SwitchOutcome::from_file)?;
+        let files = instance.files(data).map_err(SwitchOutcome::from_file)?;
+        let lock = instance
+            .read_pack_lock()
+            .map_err(|error| SwitchOutcome::Failed(error.to_string()))?;
+        if crate::desktop::events::content::listing::is_pack_owned(lock.as_ref(), &self.old_path) {
+            return Err(SwitchOutcome::PackOwned);
+        }
+        let replaced = files.replace(request).map_err(SwitchOutcome::from_file)?;
         seed_installed(data, [(self.record, self.source)]);
         Ok((replaced, self.missing_required))
     }

@@ -50,6 +50,9 @@ impl From<Button> for AnyElement {
 }
 
 impl Button {
+    pub(crate) fn into_kit(self) -> KitButton {
+        self.content.apply(self.inner)
+    }
     /// New button identified by `id`, with hover tooltips enabled by default when configured.
     pub fn new(id: impl Into<ElementId>) -> Self {
         let id = id.into();

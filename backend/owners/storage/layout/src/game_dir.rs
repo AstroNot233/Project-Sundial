@@ -19,6 +19,7 @@ pub enum GameAccess<'id> {
     PlayContent(&'id Path),
     EditVersion(&'id str),
     EditContent(&'id Path),
+    WriteInstanceSettings(&'id Path),
     ExtractNatives(&'id str),
 }
 
@@ -177,6 +178,9 @@ impl GameDir {
             }
             GameAccess::EditContent(directory) => {
                 return file_lock::lock_content_game(self.root(), directory, Mode::TryExclusive);
+            }
+            GameAccess::WriteInstanceSettings(directory) => {
+                return file_lock::lock_minecraft_settings(self.root(), directory);
             }
             GameAccess::Install => (self.install_lock_path(), Mode::TryExclusive),
             GameAccess::Launch => (self.install_lock_path(), Mode::TryShared),

@@ -14,14 +14,14 @@ use axlauncher_state::profile::{Game, ProfileFolderName, StagedProfile, discover
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::{
-    Cancellation, ManualFilePrompt, ModpackPackState, StagedPack, download_remaining,
-    supply_manual_files, test_zip as zip,
+    Cancellation, ManualFilePrompt, ModpackPackState, StagedPack, supply_manual_files,
+    test_zip as zip,
 };
 use crate::desktop::curseforge::DesktopCurseForge;
 use crate::desktop::instances::DesktopInstances;
 use crate::desktop::modpacks::ModpackProgressEvent;
 
-pub(super) fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
+pub(in crate::desktop::modpacks) fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
     let archive = root.join("fixture.mrpack");
     let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
     zip.start_file(
@@ -57,7 +57,6 @@ pub(super) fn fixture(root: &Path, files: &[(&str, u64)]) -> InstallPlan {
 
 #[tokio::test]
 async fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
-    use crate::desktop::installation::MinecraftPackSource;
     use crate::desktop::{bootstrap::load_startup_with_events, settings::SettingsRequest};
     use axlauncher_storage::{GameDir, GameLayout};
 
@@ -77,17 +76,11 @@ async fn native_pack_overrides_stay_in_the_private_stage_until_installation() {
     .unwrap();
     let settings = committed.payload().snapshot();
     let root = settings.minecraft_roots().next().unwrap();
-    let source = MinecraftPackSource {
-        provider: "Modrinth".into(),
-        project_id: None,
-        version_id: "1".into(),
-        file_name: Some("fixture.mrpack".into()),
-    };
     let owner = test_owner();
     let pack = StagedPack::new(
         plan,
         &data,
-        Some((root.clone(), "Fixture".into(), source)),
+        Some((root.clone(), "Fixture".into())),
         owner.stages(),
     )
     .unwrap();
@@ -166,15 +159,15 @@ fn publishing_to_a_new_folder_keeps_the_pack_name_and_preserves_conflicting_dire
 
     assert!(folder.check_available(instances).is_err());
     assert!(
-        pack.publish(&desktop, &game, "1.20.1", &folder, cause.metadata())
+        pack.publish(&desktop, &game, "1.20.1", &folder, cause.metadata(), None)
             .is_err()
     );
     assert_eq!(fs::read_dir(&collision).unwrap().count(), 0);
     assert!(discover(instances).instances.is_empty());
 
     let folder = ProfileFolderName::new("My modpack save").unwrap();
-    let directory = pack
-        .publish(&desktop, &game, "1.20.1", &folder, cause.metadata())
+    let (directory, _) = pack
+        .publish(&desktop, &game, "1.20.1", &folder, cause.metadata(), None)
         .unwrap();
     assert_eq!(directory, instances.join("My modpack save"));
     assert_eq!(
@@ -233,8 +226,7 @@ fn retry_only_requests_failed_pack_downloads() {
         unreachable: Some("first.jar"),
         calls: RefCell::default(),
     };
-    let result = futures::executor::block_on(download_remaining(
-        &mut pack,
+    let result = futures::executor::block_on(pack.download_remaining(
         &axlauncher_download_engine::Direct(&first),
         1,
         &cancellation,
@@ -250,8 +242,7 @@ fn retry_only_requests_failed_pack_downloads() {
         unreachable: None,
         calls: RefCell::default(),
     };
-    futures::executor::block_on(download_remaining(
-        &mut pack,
+    futures::executor::block_on(pack.download_remaining(
         &axlauncher_download_engine::Direct(&retry),
         1,
         &cancellation,
@@ -283,8 +274,7 @@ fn downloads_largest_first_and_reports_processed_bytes() {
         calls: RefCell::default(),
     };
     let states = RefCell::new(Vec::new());
-    let result = futures::executor::block_on(download_remaining(
-        &mut pack,
+    let result = futures::executor::block_on(pack.download_remaining(
         &axlauncher_download_engine::Direct(&server),
         1,
         &cancellation,
@@ -332,8 +322,7 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
         calls: RefCell::default(),
     };
     let states = RefCell::new(Vec::new());
-    let result = futures::executor::block_on(download_remaining(
-        &mut pack,
+    let result = futures::executor::block_on(pack.download_remaining(
         &axlauncher_download_engine::Direct(&server),
         1,
         &cancellation,
@@ -383,8 +372,7 @@ fn cancellation_stops_pending_pack_downloads() {
     let mut pack = StagedPack::new(plan, &data, None, owner.stages()).unwrap();
     let cancellation = Cancellation::default();
     cancellation.cancel();
-    let result = futures::executor::block_on(download_remaining(
-        &mut pack,
+    let result = futures::executor::block_on(pack.download_remaining(
         &BlockingDownloader,
         1,
         &cancellation,

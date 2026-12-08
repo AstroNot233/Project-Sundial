@@ -96,6 +96,8 @@ pub(super) struct ProfileRequested {
     pub(super) root: Option<MinecraftRoot>,
 }
 
+pub(super) struct BrowseCreationDirectory;
+
 pub(super) struct ProfileCreation {
     name: Entity<InputState>,
     minecraft: Entity<Picker>,
@@ -108,6 +110,7 @@ pub(super) struct ProfileCreation {
     minecraft_catalog: Option<MinecraftCatalog>,
     loader_catalog: LoaderCatalog,
     destination: Destination,
+    directory_editing: bool,
     install_progress: Option<InstallState>,
     enabled: bool,
     upgrading: bool,
@@ -116,6 +119,7 @@ pub(super) struct ProfileCreation {
 }
 
 impl EventEmitter<ProfileRequested> for ProfileCreation {}
+impl EventEmitter<BrowseCreationDirectory> for ProfileCreation {}
 
 impl ProfileCreation {
     pub(super) fn new(
@@ -169,6 +173,7 @@ impl ProfileCreation {
             minecraft_catalog: None,
             loader_catalog: LoaderCatalog::default(),
             destination,
+            directory_editing: false,
             install_progress: None,
             enabled,
             upgrading: false,
@@ -214,6 +219,10 @@ impl ProfileCreation {
         }
     }
 
+    fn select_directory(&self, root: &MinecraftRoot, window: &mut Window, cx: &mut App) -> bool {
+        self.destination.select(root, window, cx)
+    }
+
     fn loader_kind(&self, cx: &App) -> Option<LoaderKind> {
         LoaderKind::parse(self.loader.read(cx).selected_value()?.as_ref())
     }
@@ -244,6 +253,7 @@ impl ProfileCreation {
     fn submit(&self, cx: &mut Context<'_, Self>) {
         if self.enabled
             && self.install_progress.is_none()
+            && !self.directory_editing
             && let Some((name, game)) = self.profile(cx)
         {
             cx.emit(ProfileRequested {
@@ -279,6 +289,7 @@ impl ProfileCreation {
         });
         self.refresh_minecraft_labels(language, window, cx);
         self.refresh_loader_build_labels(language, window, cx);
+        self.destination.refresh_labels(window, cx);
     }
 
     fn refresh_loader_build_labels(

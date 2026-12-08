@@ -36,10 +36,14 @@ impl Discover {
             provider_name(self.provider),
             cx,
         ));
-        let action = self.cart_button(project, cx).unwrap_or_else(|| {
-            self.project_button("catalog-search-project", &project.id, &project.id, cx)
-                .into_any_element()
-        });
+        let action = self
+            .project_modpack_button(project, cx)
+            .map(IntoElement::into_any_element)
+            .or_else(|| self.cart_button(project, cx))
+            .unwrap_or_else(|| {
+                self.project_button("catalog-search-project", &project.id, &project.id, cx)
+                    .into_any_element()
+            });
         let heading = h_flex()
             .w_full()
             .min_w_0()

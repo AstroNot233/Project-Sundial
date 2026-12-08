@@ -3,7 +3,7 @@
 
 use axlauncher_download_spi::{DownloadFailure, DownloadMode, ExtraDigest};
 
-use super::tests::fixture;
+use super::super::tests::fixture;
 use super::*;
 
 struct ModpackLane;

@@ -38,7 +38,7 @@ use super::downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskOwner, Task
 pub(super) use stages::GAME_STAGES;
 use stages::InstallStages;
 
-pub use minecraft::{MinecraftPackSource, StagedMinecraftPack};
+pub use minecraft::StagedMinecraftPack;
 use observe::Observation;
 pub use observe::{InstallEvent, InstallOutcome, InstallRetry, InstallState, InstallTerminal};
 pub(in crate::desktop) use preparation::{Preparation, prepare_shared};
@@ -55,19 +55,19 @@ impl InstallTarget {
     }
 
     pub fn for_profile(instance: &Instance) -> Option<Self> {
-        Self::for_game(instance.profile()?.game()?)
+        instance.profile()?.map_game(Self::for_game).flatten()
     }
 
     pub fn profile_version_recorded(instance: &Instance) -> bool {
         instance
             .profile()
-            .and_then(|profile| profile.game())
-            .is_some_and(|game| game.version_id.is_some())
+            .and_then(|profile| profile.map_game(|game| game.version_id.is_some()))
+            .unwrap_or_default()
     }
 
     pub fn for_instance(instance: &Instance) -> Option<Self> {
         if let Some(profile) = instance.profile() {
-            return Self::for_game(profile.game()?);
+            return profile.map_game(Self::for_game).flatten();
         }
         let game = instance.game()?;
         let base = game.base().or_else(|| game.version())?;

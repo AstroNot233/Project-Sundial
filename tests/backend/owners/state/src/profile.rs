@@ -209,9 +209,9 @@ fn saving_a_profile_drops_obsolete_content_and_keeps_pack_origin() {
     body["game"] = serde_json::json!({"minecraft":"26.2","version_id":"26.2-0.19.5","loader":{"kind":"fabric","version":"0.19.5"}});
     body["install"] = serde_json::json!({"status":"ready"});
     body["playtime"] = serde_json::json!({"total_seconds":18342,"session_count":12});
-    body["source"] = serde_json::json!({
-        "provider": "modrinth", "project_id": "project", "version_id": "version",
-        "file_name": "example.mrpack"
+    body["pack"] = serde_json::json!({
+        "project": "modrinth:project", "version": "modrinth:version", "version_label": "1.0",
+        "file_name": "example.mrpack", "archive_sha1": "a".repeat(40), "options": []
     });
     body["content"] =
         serde_json::json!({"files": {"../example.jar": {"size_bytes": 3, "hashes": {}}}});
@@ -228,14 +228,14 @@ fn saving_a_profile_drops_obsolete_content_and_keeps_pack_origin() {
         profile.game().unwrap().version_id.as_deref(),
         Some("26.2-0.19.5")
     );
-    assert_eq!(profile.source.as_ref().unwrap().project_id, "project");
+    assert_eq!(profile.pack().unwrap().project.id(), "project");
 
     save(temp.path(), &profile).unwrap();
 
     let raw = fs::read(DirectoryDocument::Profile.path(temp.path())).unwrap();
     let written: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     assert!(written.get("content").is_none());
-    assert_eq!(written["source"], body["source"]);
+    assert_eq!(written["pack"], body["pack"]);
 }
 
 #[test]

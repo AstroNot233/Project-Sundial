@@ -17,7 +17,6 @@ use super::{
     ContentDestination, ContentFileError, Game, Profile, StagedProfile,
     content_files::promote,
     folders::{current_directory, restore_after_move_failure},
-    installation::set_ready,
     read, read_marker,
     resource_directory::ResourceDirectory,
     save,
@@ -31,6 +30,16 @@ pub struct InstanceUpgradeSnapshot {
 }
 
 impl StagedProfile {
+    /// Records the new pack lock before the upgraded profile becomes visible.
+    pub fn stage_upgrade_pack_lock(
+        &self,
+        profile: &Profile,
+        lock: &axlauncher_domain::pack::PackLock,
+    ) -> io::Result<()> {
+        super::pack::write_staged_lock(self.directory(), profile, Some(lock))
+            .map_err(io::Error::other)
+    }
+
     /// Captures the selected profile and its data while the owner holds the source idle.
     pub fn copy_for_upgrade(
         &self,
@@ -49,9 +58,7 @@ impl StagedProfile {
         let marker = original_marker(&source, expected)?;
         seed_profile_marker(self.directory(), &marker)?;
         let mut copy = Profile::new(name, Some(game));
-        copy.instance.icon.clone_from(&expected.instance.icon);
-        copy.memory = expected.memory;
-        copy.source.clone_from(&expected.source);
+        copy.copy_preferences_from(expected);
         Ok((
             copy,
             InstanceUpgradeSnapshot {
@@ -82,7 +89,7 @@ impl StagedProfile {
             version_id,
             &bytes,
         )?;
-        let backup = backup_profile(&snapshot.profile, backup_name)?;
+        let backup = snapshot.profile.backup_profile(backup_name)?;
         let (holding, _holding_lock) = reserve_instance_move(source)?;
         move_instance_folder(source, &holding)?;
         let backup_path = source.with_file_name(backup.id());
@@ -155,17 +162,11 @@ fn prepare_upgraded_profile(
     version_id: &str,
     marker: &[u8],
 ) -> io::Result<()> {
-    upgraded.id.clone_from(&original.id);
-    upgraded.instance.name.clone_from(&original.instance.name);
-    upgraded.playtime.clone_from(&original.playtime);
-    upgraded
-        .instance
-        .created_at
-        .clone_from(&original.instance.created_at);
-    if !set_ready(upgraded, version_id) {
+    upgraded.preserve_identity(original);
+    if !upgraded.set_ready(version_id) {
         return Err(io::Error::other("An upgrade must name a game."));
     }
-    super::validate(upgraded).map_err(io::Error::other)?;
+    upgraded.validate().map_err(io::Error::other)?;
     seed_profile_marker(directory, marker)?;
     save(directory, upgraded).map_err(io::Error::other)
 }
@@ -175,12 +176,28 @@ fn seed_profile_marker(directory: &Path, marker: &[u8]) -> io::Result<()> {
     write_atomic(&DirectoryDocument::Profile.path(directory), marker)
 }
 
-fn backup_profile(original: &Profile, name: String) -> io::Result<Profile> {
-    let mut backup = original.clone();
-    backup.id = uuid::Uuid::new_v4().to_string();
-    backup.instance.name = name;
-    super::validate(&backup).map_err(io::Error::other)?;
-    Ok(backup)
+impl Profile {
+    fn copy_preferences_from(&mut self, original: &Self) {
+        self.instance.icon.clone_from(&original.instance.icon);
+        self.memory = original.memory;
+    }
+
+    fn preserve_identity(&mut self, original: &Self) {
+        self.id.clone_from(&original.id);
+        self.instance.name.clone_from(&original.instance.name);
+        self.playtime.clone_from(&original.playtime);
+        self.instance
+            .created_at
+            .clone_from(&original.instance.created_at);
+    }
+
+    fn backup_profile(&self, name: String) -> io::Result<Self> {
+        let mut backup = self.clone();
+        backup.id = uuid::Uuid::new_v4().to_string();
+        backup.instance.name = name;
+        backup.validate().map_err(io::Error::other)?;
+        Ok(backup)
+    }
 }
 
 fn restore_backup<T>(
@@ -204,9 +221,10 @@ fn restore_backup<T>(
     Err(error)
 }
 
-fn exclusions(root: &Path) -> [PathBuf; 3] {
+fn exclusions(root: &Path) -> [PathBuf; 4] {
     [
         DirectoryDocument::Profile.path(root),
+        ManagedFile::InstancePackLock.path(root),
         ManagedFile::InstanceContentCache.path(root),
         ManagedFile::InstanceContentStaging.path(root),
     ]
@@ -233,7 +251,10 @@ fn check_source(source: &Path, expected: &Profile) -> io::Result<()> {
 }
 
 fn changed_source() -> io::Error {
-    io::Error::other("The source profile changed. Preview the upgrade again.")
+    io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "The source profile changed. Preview the upgrade again.",
+    )
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use axlauncher_content_names::NameIndex;
 use axlauncher_spi::modrinth::{
     CatalogError, Comparison, Facet, FacetField, HashAlgorithm, HashLookup, Project, ProjectHit,
     ProjectKey, ProjectVersions, Search, SearchResult, SearchSort as ModrinthSort, Version,
-    VersionFilters,
+    VersionFilters, VersionType,
 };
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
@@ -14,7 +14,8 @@ use url::Url;
 
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectKind, ProjectSummary, Query, SearchSort, SearchTarget, VersionFile, VersionSummary,
+    ProjectKind, ProjectSummary, Query, ReleaseChannel, SearchSort, SearchTarget, VersionFile,
+    VersionSummary,
 };
 
 const ALIAS_CHECK_CONCURRENCY: usize = 8;
@@ -354,11 +355,17 @@ async fn match_file(
 }
 
 fn version_summary(version: Version) -> VersionSummary {
+    let channel = match version.version_type {
+        VersionType::Release => ReleaseChannel::Release,
+        VersionType::Beta => ReleaseChannel::Beta,
+        VersionType::Alpha => ReleaseChannel::Alpha,
+    };
     VersionSummary {
         id: version.id,
         project_id: version.project_id,
         number: version.version_number,
         date: Some(version.date_published),
+        channel: Some(channel),
         game_versions: version.game_versions,
         loaders: version.loaders,
         files: version

@@ -333,7 +333,7 @@ impl Discover {
     }
 }
 
-fn loader_label(loader: &str) -> &str {
+pub(in crate::discover) fn loader_label(loader: &str) -> &str {
     match loader {
         "fabric" => "Fabric",
         "legacy-fabric" => "Legacy Fabric",

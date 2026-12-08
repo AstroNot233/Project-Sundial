@@ -6,17 +6,17 @@ use axlauncher_event::{
     CallbackOptions, EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope,
     LifecyclePhase,
 };
-use axlauncher_modpack::ModpackPlugin;
 use axlauncher_scheduler_backend::{Pipeline, Reply, SchedulerError};
 use uuid::Uuid;
 
-use super::command::{ModpackCommand, ModpackHandler, ModpackRequest};
+use super::command::{ModpackCommand, ModpackHandler};
 use super::finalize::ModpackFinalizer;
 use super::suspended::Suspended;
 use super::{
     ModpackCancellation, ModpackInspectError, ModpackInspectView, ModpackInstallError,
-    ModpackInstallResult, blocking,
+    ModpackInstallResult, ModpackRequest, blocking,
 };
+use crate::desktop::content::ContentClient;
 use crate::desktop::events::DesktopEvents;
 
 pub type ModpackInspectReply = Reply<ModpackInspectView, ModpackInspectError>;
@@ -35,12 +35,24 @@ pub struct ModpackClient {
 }
 
 impl ModpackClient {
+    /// A catalog version can be installed when its pack archive has a verification digest.
+    pub fn can_install_version(
+        provider: crate::desktop::content_catalog::Provider,
+        version: &crate::desktop::content_catalog::VersionSummary,
+    ) -> bool {
+        super::catalog::has_archive(provider, version)
+    }
+
     pub(crate) fn new(events: &DesktopEvents) -> Self {
         let suspended = Suspended::default();
         let pipeline = events.command_pipeline(
             ModpackFinalizer::new(events.clone(), suspended.clone()),
             INSTALL_HANDLER,
-            ModpackHandler::new(suspended, events.download_center()),
+            ModpackHandler::new(
+                suspended,
+                events.download_center(),
+                ContentClient::new(events),
+            ),
         );
         Self {
             events: events.clone(),
@@ -56,9 +68,8 @@ impl ModpackClient {
             Inspect(path),
         );
         self.events.query(query, INSPECT_QUERY, |query| async move {
-            blocking(move || ModpackPlugin::builtin().inspect(&query.0))
+            blocking(move || super::identify::inspect(query.0))
                 .await?
-                .map(ModpackInspectView::new)
                 .map_err(|error| ModpackInspectError(error.to_string()))
         })
     }
@@ -80,6 +91,23 @@ impl ModpackClient {
             ),
             cancellation.signal.clone(),
         )
+    }
+
+    /// The installed release determines the least stable channel this query considers.
+    pub fn check_update(
+        &self,
+        data: crate::desktop::data::DataRoot,
+        source: crate::desktop::content::ContentInstance,
+    ) -> Reply<Option<super::PackUpdate>, ModpackInstallError> {
+        super::updates::check(&self.events, data, source)
+    }
+
+    /// Identifies instances supported by the in-place modpack updater.
+    pub fn can_check_update(instance: &crate::desktop::instance_model::Instance) -> bool {
+        if let Some(profile) = instance.profile() {
+            return super::upgrade::linked_profile(profile).is_ok();
+        }
+        instance.pack_link().is_some() && instance.game().and_then(|game| game.base()).is_some()
     }
 }
 

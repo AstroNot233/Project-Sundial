@@ -1,7 +1,51 @@
+use axlauncher_content_index::{Channel, Dependency, ProjectRecord, VersionRecord};
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+
+#[test]
+fn pack_owned_paths_keep_their_lock_after_local_modification() {
+    use axlauncher_domain::pack::{LockedFile, PackLock, PackPath};
+    let sha1 = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    let lock = PackLock {
+        files: BTreeMap::from([(
+            PackPath::parse("mods/pack.jar").unwrap(),
+            LockedFile {
+                sha1: sha1.into(),
+                size: 3,
+                origin: None,
+                option: None,
+                preserved: false,
+            },
+        )]),
+    };
+    let mut entry = ContentEntry::local(
+        "mods/pack.jar.disabled",
+        ResourceKind::Mod,
+        3,
+        Some(sha1.parse().unwrap()),
+        false,
+        UpdateState::Unchecked,
+    );
+    entry.apply_pack_lock(Some(&lock), "mods/pack.jar");
+    assert_eq!(entry.pack, PackOwnership::Pack);
+    assert_eq!(entry.update, UpdateState::NotApplicable);
+    entry.sha1 = Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".parse().unwrap());
+    entry.apply_pack_lock(Some(&lock), "mods/pack.jar");
+    assert_eq!(entry.pack, PackOwnership::Modified);
+    assert!(entry.pack.is_locked());
+    entry.identify(Description {
+        update_checked: true,
+        update: Some(version("new", "2.0")),
+        ..Description::default()
+    });
+    assert_eq!(entry.update, UpdateState::NotApplicable);
+    assert_eq!(
+        PackOwnership::from_lock(Some(&lock), "mods/user.jar", None),
+        PackOwnership::User
+    );
+}
 
 fn project() -> ProjectRecord {
     ProjectRecord {

@@ -39,7 +39,7 @@ fn the_upgraded_copy_keeps_worlds_and_settings_and_publishes_a_new_identity() {
         .unwrap();
     staged.disable_upgrade_mod("mods/old.jar").unwrap();
     assert_eq!(super::super::discover(profiles).instances.len(), 1);
-    let upgraded = staged.publish_installed(profile, "1.21.1").unwrap();
+    let upgraded = staged.publish_installed(profile, "1.21.1", None).unwrap();
 
     let profile = read(&upgraded).unwrap().unwrap();
     assert_ne!(profile.id(), original.id());
@@ -209,7 +209,7 @@ fn upgraded_copy_preserves_script_access_permissions() {
             Game::new("1.21.1"),
         )
         .unwrap();
-    let upgraded = staged.publish_installed(profile, "1.21.1").unwrap();
+    let upgraded = staged.publish_installed(profile, "1.21.1", None).unwrap();
     let mode = fs::metadata(upgraded.join("launch.sh"))
         .unwrap()
         .permissions()

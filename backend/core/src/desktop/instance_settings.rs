@@ -30,7 +30,9 @@ pub use axlauncher_worker::instance_settings::InstanceHeap;
 
 mod facade;
 mod native;
-pub use facade::{submit_deletion, submit_heap, submit_isolation, submit_rename};
+pub use facade::{
+    submit_deletion, submit_heap, submit_isolation, submit_rename, submit_unlink_pack,
+};
 
 /// Cancels a pending desktop edit without granting the caller commit access.
 #[derive(Clone, Default)]
@@ -102,7 +104,7 @@ impl InstanceTarget {
             directory: directory.to_path_buf(),
             id: profile.id().to_owned(),
             heap: profile.memory(),
-            name: profile.instance.name.clone(),
+            name: profile.name().to_owned(),
             data_root: data.identity().to_owned(),
             profile_root: data.path(DataPath::Profiles).to_owned(),
             native: None,
@@ -208,6 +210,7 @@ pub enum EditError {
     InvalidHeap,
     InvalidName,
     ChangedScope,
+    Linked,
     ContentBusy(std::io::Error),
     Admission(ReserveError),
     Settings(SettingsError),
@@ -231,6 +234,9 @@ impl fmt::Display for EditError {
                 formatter,
                 "This instance changed. Reopen the editor to continue."
             ),
+            Self::Linked => {
+                formatter.write_str("Unlink the modpack before turning off instance isolation.")
+            }
             Self::Settings(error) => error.fmt(formatter),
             Self::Admission(error) => error.fmt(formatter),
             Self::ContentBusy(error) => error.fmt(formatter),

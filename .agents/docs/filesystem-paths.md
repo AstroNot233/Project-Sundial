@@ -20,6 +20,9 @@ in `state` for Java preferences.
 | Bundled content names | `content-names.sqlite3` under the machine cache | `DataDir::document(Document::ContentNamesIndex)` |
 | Managed Java runtimes | `meta/runtimes` under the workspace | `DataDir::path(DataPath::JavaVersions)` |
 | Minecraft instance content | `AXLauncher/content-cache` and `AXLauncher/content-staging` under the physical game directory | `minecraft_instances::ContentLocation` and `ManagedFile` |
+| Modpack file ownership | `.axlpack` in a workspace profile or `AXLauncher/pack-lock.json` in an isolated Minecraft version | `ManagedFile::InstancePackLock` and `ManagedFile::MinecraftPackLock` |
+| User files displaced by a modpack upgrade | `.axl-pack-backup` inside the upgraded instance | `ManagedFile::InstancePackBackup` |
+| Native pack upgrade payload | `pack-payload` inside the private native version stage | `ManagedFile::MinecraftUpgradePayload` |
 | Content replacement backup | `<old name>.axl-old` beside the old mod | `ManagedFile::ReplacedContent` |
 | Content project icons | An index-specific directory under `content-icon` in the machine cache | `DataDir::path(DataPath::ContentIcons)` |
 | Launcher cache | `AXLauncher` under the platform cache | `DataDir::path(DataPath::Cache)` |
@@ -113,6 +116,9 @@ The account document follows the active configuration root.
   lives under the root's `AXLauncher/locks/` and is keyed by the physical game
   directory. The launch holds shared game-use access for the same directory
   until the child exits. A moved version folder carries no open lock file.
+- Use `GameAccess::WriteInstanceSettings` for native sidecar read-modify-write
+  operations. The lock remains in the registered root's `AXLauncher/locks/`
+  directory when a version folder moves.
 - Create disposable scratch space through storage. Keep atomic writes,
   download staging, and profile publication beside the destination when they
   rely on a rename. The application scratch root is not a substitute for

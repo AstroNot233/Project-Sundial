@@ -81,11 +81,12 @@ read model of user-visible tasks. The Downloads page reads its snapshots and sen
 | GameFiles | `Progress::CheckingFiles` | `Progress::Downloading { total }` |
 | JavaRuntime | `Progress::Java` | `Progress::RuntimeFiles { total }` |
 | LoaderProcessors | `Progress::Processors` | none |
+| PackArchive | modpack service | the selected catalog file |
 | PackFiles, ManualFiles, Overrides | modpack service | the install plan |
 | ContentFiles | content, catalog and diagnostic flows | the request |
 | Publish | the owner's final commit | none |
 
-A modpack task in the manual-files stage needs action. The Downloads page can
-abandon it, which cancels the task, or skip the missing manual files, which
-resumes the install without them. Both requests go to the modpack view that
-owns the pending install.
+A modpack task can wait for optional choices or for manual files. The
+Downloads page routes actions by task ID to the session's modpack attempt
+registry. Skipping resumes without the missing files. Abandoning releases
+the staging lease and cancels the task.

@@ -7,17 +7,22 @@
 
 mod archive;
 mod curseforge;
+mod download;
+pub use download::Download;
 mod modrinth;
 mod multimc;
 mod paths;
+mod plan;
+use plan::BundledFiles;
+pub use plan::InstallPlan;
+pub mod upgrade;
 pub use multimc::MultiMcExport;
 
 use std::collections::BTreeSet;
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
-use axlauncher_download_spi::{ExtraDigest, PackOrigins};
+use axlauncher_download_spi::PackOrigins;
 use axlauncher_spi::LoaderKind;
 use axlauncher_spi::curseforge::{CatalogError, ModpackCatalog};
 
@@ -132,6 +137,8 @@ impl std::borrow::Borrow<str> for OptionId {
 pub struct OptionalFile {
     id: OptionId,
     label: String,
+    curseforge_project: Option<u32>,
+    modrinth_sha1: Option<String>,
 }
 
 impl OptionalFile {
@@ -141,6 +148,14 @@ impl OptionalFile {
 
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    pub fn curseforge_project(&self) -> Option<u32> {
+        self.curseforge_project
+    }
+
+    pub fn modrinth_sha1(&self) -> Option<&str> {
+        self.modrinth_sha1.as_deref()
     }
 }
 
@@ -299,129 +314,6 @@ impl Pack {
     }
 }
 
-/// The common input to installation, backed by the inspected archive.
-pub struct InstallPlan {
-    name: String,
-    game: GameRequirements,
-    bundled: BundledFiles,
-    downloads: PlannedDownloads,
-}
-
-#[derive(Clone)]
-struct BundledFiles {
-    entries: Arc<[(String, Entry)]>,
-    archive: Arc<Mutex<Archive>>,
-}
-
-impl BundledFiles {
-    fn new(entries: Vec<(String, Entry)>, archive: Archive) -> Self {
-        Self {
-            entries: entries.into(),
-            archive: Arc::new(Mutex::new(archive)),
-        }
-    }
-}
-
-impl InstallPlan {
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn game(&self) -> &GameRequirements {
-        &self.game
-    }
-
-    pub fn downloads(&self) -> &[Download] {
-        &self.downloads.files
-    }
-
-    /// Data packs stored at the game root may still need to be enabled in a world.
-    pub fn has_root_data_packs(&self) -> bool {
-        self.downloads
-            .files
-            .iter()
-            .any(|file| file.path().starts_with("datapacks/"))
-            || self
-                .bundled
-                .entries
-                .iter()
-                .any(|(path, _)| path.starts_with("datapacks/"))
-    }
-
-    /// A transport can apply the reader's redirect policy without inspecting the source.
-    pub fn download_origins(&self) -> PackOrigins {
-        self.downloads.origins
-    }
-
-    /// Bundled payloads stream through a host-supplied writer at their final relative paths.
-    pub fn write_bundled_files(
-        &self,
-        mut write: impl FnMut(&str, &mut dyn Read) -> io::Result<()>,
-    ) -> Result<(), PackError> {
-        let mut archive = self
-            .bundled
-            .archive
-            .lock()
-            .map_err(|_| io::Error::other("archive lock poisoned"))?;
-        for (path, entry) in &*self.bundled.entries {
-            archive.stream(*entry, |input| write(path, input))?;
-        }
-        Ok(())
-    }
-}
-
-/// One pinned client file with alternate sources and required integrity checks.
-#[axlauncher_attributes::compat_scope]
-#[derive(Clone)]
-pub struct Download {
-    path: String,
-    urls: Vec<String>,
-    size_hint: Option<u64>,
-    sha1: Option<String>,
-    sha512: Option<[u8; 64]>,
-    #[compat(
-        reason = "Older CurseForge API file records omit SHA-1 hashes and only publish MD5 digests",
-        remove_when = "All supported CurseForge modpack file records provide SHA-1 hashes"
-    )]
-    md5: Option<[u8; 16]>,
-    manual_url: Option<String>,
-}
-
-impl Download {
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
-    pub fn urls(&self) -> &[String] {
-        &self.urls
-    }
-
-    /// The manifest's estimate, used to schedule transfers.
-    pub fn size_hint(&self) -> Option<u64> {
-        self.size_hint
-    }
-
-    pub fn sha1(&self) -> Option<&str> {
-        self.sha1.as_deref()
-    }
-
-    pub fn extra_digest(&self) -> Option<ExtraDigest> {
-        self.sha512
-            .map(ExtraDigest::sha512)
-            .or_else(|| self.md5.map(ExtraDigest::Md5))
-    }
-
-    /// An official page where a user can obtain an unavailable download.
-    pub fn manual_url(&self) -> Option<&str> {
-        self.manual_url.as_deref()
-    }
-
-    /// Extra digests complement the transfer engine's SHA-1 check.
-    pub fn verify(&self, input: impl Read) -> io::Result<()> {
-        self.extra_digest()
-            .map_or(Ok(()), |digest| digest.verify(input))
-    }
-}
 #[cfg(test)]
 use sha2 as test_sha2;
 #[cfg(test)]

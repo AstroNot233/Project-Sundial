@@ -109,9 +109,8 @@ pub fn discover(profiles: &Path) -> ProfileDiscovery {
     }
     result.instances.sort_by(|a, b| {
         a.profile
-            .instance
-            .name
-            .cmp(&b.profile.instance.name)
+            .name()
+            .cmp(b.profile.name())
             .then_with(|| a.directory.cmp(&b.directory))
     });
     report_duplicate_ids(&result.instances, &mut result.issues);

@@ -11,7 +11,7 @@ use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     ActiveTheme, App, Button, Checkbox, Context, Disableable, ElementId, Entity, InputEvent,
     InputState, IntoElement, Label, Render, Sizable, Task, WeakEntity, Window, WindowExt, h_flex,
-    text_input, v_flex,
+    open_quiet_dialog, text_input, v_flex,
 };
 
 use crate::i18n::{interpolate, tr};
@@ -35,7 +35,10 @@ impl ContentIndexDebug {
         };
         let details = entry.catalog_details();
         let name = details.project_name.unwrap_or(path).to_owned();
-        let modpack = self.modpack;
+        if entry.is_pack_locked() {
+            show_locked_versions(name, window, cx);
+            return;
+        }
         let (service, instance) = (service.clone(), instance.clone());
         let selection = ContentSelection::from(entry);
         let choose = Self::choose_version(cx.weak_entity(), instance.clone(), selection);
@@ -46,7 +49,7 @@ impl ContentIndexDebug {
             instance,
             path: path.to_owned(),
         };
-        let dialog = cx.new(|cx| Versions::new(source, choose, modpack, curseforge, window, cx));
+        let dialog = cx.new(|cx| Versions::new(source, choose, curseforge, window, cx));
         window.open_dialog(cx, move |surface, _, cx| {
             let title = interpolate(
                 tr(cx, "content-index.versions-title"),
@@ -81,6 +84,18 @@ impl ContentIndexDebug {
     }
 }
 
+fn show_locked_versions(name: String, window: &mut Window, cx: &mut App) {
+    open_quiet_dialog(window, cx, move |surface, _, cx| {
+        let title = interpolate(
+            tr(cx, "content-index.versions-title"),
+            &[("project", &name)],
+        );
+        surface
+            .title(title)
+            .child(Label::new(tr(cx, "content-index.pack-locked")))
+    });
+}
+
 #[derive(Clone)]
 struct Source {
     service: DesktopContent,
@@ -91,7 +106,6 @@ struct Source {
 struct Versions {
     source: Source,
     choose: Rc<Choose>,
-    modpack: bool,
     state: State,
     all: bool,
     filter: Option<Entity<InputState>>,
@@ -112,7 +126,6 @@ impl Versions {
     fn new(
         source: Source,
         choose: Rc<Choose>,
-        modpack: bool,
         curseforge: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -124,7 +137,6 @@ impl Versions {
         let mut this = Self {
             source,
             choose,
-            modpack,
             state: State::Loading,
             all: false,
             filter,
@@ -290,11 +302,6 @@ impl Render for Versions {
                     .checked(self.all)
                     .on_click(cx.listener(|dialog, checked, _, cx| dialog.load(*checked, cx))),
             )
-            .children(self.modpack.then(|| {
-                Label::new(tr(cx, "content-index.modpack-warning"))
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-            }))
             .children(self.filter_control(cx))
             .child(self.body(cx))
     }

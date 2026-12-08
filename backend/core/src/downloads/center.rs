@@ -14,8 +14,8 @@ use tokio::{runtime::Handle, sync::watch};
 use uuid::Uuid;
 
 use super::downloads::{
-    DownloadTaskKind, DownloadTasksChanged, DownloadsClosed, StageKind, StageSnapshot, StageState,
-    TaskId, TaskOutcome, TaskSnapshot, TaskState,
+    DownloadTaskKind, DownloadTasksChanged, DownloadsClosed, NeedsAction, StageKind, StageSnapshot,
+    StageState, TaskId, TaskOutcome, TaskSnapshot, TaskState,
 };
 
 const FINISHED_LIMIT: usize = 100;
@@ -82,7 +82,12 @@ impl DownloadCenter {
         let Some(task) = state.tasks.get(&id) else {
             return false;
         };
-        if task.state != TaskState::Running || !task.cancellation.try_cancel() {
+        if !matches!(
+            task.state,
+            TaskState::Running
+                | TaskState::NeedsAction(NeedsAction::ChooseOptions { .. } | NeedsAction::Review)
+        ) || !task.cancellation.try_cancel()
+        {
             return false;
         }
         self.0.changed(&mut state);

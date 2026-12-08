@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use axlauncher_content_index::{Cache, Target};
+use axlauncher_domain::pack::PackLock;
 use axlauncher_instance_content::targets::{self, GameTarget};
 use axlauncher_minecraft_instances::ContentLocation;
 use axlauncher_state::profile::{
@@ -21,7 +22,7 @@ use super::ContentError;
 pub struct ContentInstance {
     directory: PathBuf,
     owner: Owner,
-    modpack: bool,
+    linked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,23 +37,53 @@ enum Owner {
 }
 
 impl ContentInstance {
+    pub(in crate::desktop) fn native_pack_source(
+        &self,
+        data: &DataDir,
+    ) -> Result<
+        Option<(
+            axlauncher_state::MinecraftRoot,
+            axlauncher_minecraft_instances::NativePackSource,
+        )>,
+        ContentError,
+    > {
+        let Owner::Minecraft { root, content, .. } = &self.owner else {
+            return Ok(None);
+        };
+        let locations =
+            axlauncher_state::locations::load_locations(data).map_err(io::Error::other)?;
+        let registered = locations
+            .minecraft_roots()
+            .find(|entry| entry.id() == *root && entry.path() == content.root())
+            .cloned()
+            .ok_or(ContentError::InstanceChanged)?;
+        Ok(Some((registered, content.pack_source()?)))
+    }
+
+    pub(in crate::desktop) fn accepts_pack_path(&self, path: &str) -> bool {
+        match &self.owner {
+            Owner::Profile(_) => true,
+            Owner::Minecraft { content, .. } => content.accepts_pack_path(path),
+        }
+    }
+
     pub fn new(entry: &DiscoveredProfile) -> Self {
         Self::profile_entry(
             entry.directory.clone(),
             entry.profile.id().to_owned(),
-            entry.profile.source.is_some(),
+            entry.profile.is_linked(),
         )
     }
 
     pub(in crate::desktop::events::content) fn profile_entry(
         directory: PathBuf,
         id: String,
-        modpack: bool,
+        linked: bool,
     ) -> Self {
         Self {
             directory,
             owner: Owner::Profile(id),
-            modpack,
+            linked,
         }
     }
 
@@ -62,7 +93,7 @@ impl ContentInstance {
         content: ContentLocation,
         game: Option<GameTarget>,
         optifine: bool,
-        modpack: bool,
+        linked: bool,
     ) -> Self {
         Self {
             directory,
@@ -72,7 +103,7 @@ impl ContentInstance {
                 game,
                 optifine,
             },
-            modpack,
+            linked,
         }
     }
 
@@ -93,7 +124,17 @@ impl ContentInstance {
     }
 
     pub fn is_modpack(&self) -> bool {
-        self.modpack
+        self.linked
+    }
+
+    pub(super) fn read_pack_lock(&self) -> Result<Option<PackLock>, ContentError> {
+        match &self.owner {
+            Owner::Profile(id) => {
+                self.profile(id)?;
+                Ok(profile::read_pack_lock(&self.directory)?)
+            }
+            Owner::Minecraft { content, .. } => Ok(content.read_pack_lock()?),
+        }
     }
 
     pub(super) fn game_directory(&self) -> &Path {
@@ -295,7 +336,7 @@ fn cache_lock_error(error: axlauncher_storage::LockError) -> ContentError {
 }
 
 fn profile_target(profile: &Profile) -> Option<GameTarget> {
-    let game = profile.game()?;
+    let game = profile.map_game(|game| game)?;
     Some(GameTarget {
         minecraft: game.minecraft.clone(),
         loader: game.loader.as_ref().map(|loader| loader.kind.clone()),

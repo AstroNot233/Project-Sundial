@@ -14,7 +14,7 @@ fn separate_metadata_labels_have_distinct_accessibility_ids() {
     let (handle, _) = app.update(|cx| {
         kit::init(cx);
         kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Discover::new(None, lifecycle.events(), window, cx))
+            super::super::tests::test_discover(lifecycle.events(), window, cx)
         })
         .unwrap()
     });
@@ -35,4 +35,57 @@ fn separate_metadata_labels_have_distinct_accessibility_ids() {
         assert_ne!(file_id("client.jar", 0), file_id("client.jar", 1));
     });
     app.quit();
+}
+
+#[test]
+fn browsing_modpacks_hides_the_cart_in_both_themes_and_languages() {
+    use axlauncher_core::desktop::{content_catalog::ProjectKind, settings::LauncherLanguage};
+    use axlauncher_ui::{Palette, accessibility_snapshots};
+
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let app = TestAppContext::single();
+    let (handle, discover) = app.update(|cx| {
+        kit::init(cx);
+        Palette::Dark.install(cx);
+        kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            super::super::tests::test_discover(lifecycle.events(), window, cx)
+        })
+        .unwrap()
+    });
+    let mut window = VisualTestContext::from_window(handle, &app);
+    window.update(|window, cx| {
+        assert_cart(window, cx, true);
+        let picker = discover.read(cx).kind_picker.clone();
+        picker.update(cx, |picker, cx| {
+            picker.set_selected_value(&Some(ProjectKind::Modpack), window, cx)
+        });
+    });
+    let modes = [
+        (Palette::Dark, LauncherLanguage::English),
+        (Palette::Light, LauncherLanguage::SimplifiedChinese),
+    ];
+    for (palette, language) in modes {
+        window.update(|window, cx| {
+            palette.install(cx);
+            crate::i18n::set_language(language, cx);
+            assert_cart(window, cx, false);
+        });
+    }
+    app.quit();
+
+    fn assert_cart(window: &mut Window, cx: &mut App, visible: bool) {
+        window.draw(cx).clear(cx);
+        let cart = ElementId::from("content-cart-review-pending");
+        let old_pack_cart = ElementId::from("modpack-panel-install");
+        let snapshots = accessibility_snapshots(window);
+        assert_eq!(
+            snapshots.iter().any(|entry| entry.path().contains(&cart)),
+            visible
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|entry| entry.path().contains(&old_pack_cart))
+        );
+    }
 }

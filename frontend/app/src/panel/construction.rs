@@ -24,7 +24,7 @@ impl RootView {
         let profile_creation = Self::new_profile_creation(&loaded, events.clone(), window, cx);
         let (theme, language) = environment::settings_appearance(loaded.settings.as_ref());
         let game_language = Self::new_game_language_field(language, window, cx);
-        let modpack = Self::new_modpack_import(modpacks, ui.clone(), &loaded, window, cx);
+        let modpack_attempts = cx.new(|_| ModpackAttempts::new(modpacks));
         let download_sources = Self::new_download_sources(loaded.settings.as_ref(), window, cx);
         let accounts =
             Self::new_accounts(&loaded, player_input.clone(), events.clone(), window, cx);
@@ -44,7 +44,7 @@ impl RootView {
                 profile_creation,
                 theme,
                 game_language,
-                modpack,
+                modpack_attempts,
                 download_sources,
                 accounts,
                 java,
@@ -57,6 +57,7 @@ impl RootView {
             cx,
         );
         view.initialize_events(cx);
+        view.sync_modpack_context(cx);
         view.observe_instance_window(window, cx);
         view
     }
@@ -68,7 +69,7 @@ impl RootView {
         Self {
             page: shell::Page::Home,
             downloads: Self::new_downloads(&init.events, window, cx),
-            discover: Self::new_discover(&loaded, &init.events, window, cx),
+            discover: Self::new_discover(&loaded, &init.events, &init.modpack_attempts, window, cx),
             #[cfg(feature = "dev-tools")]
             download_debug: init.download_debug,
             #[cfg(feature = "dev-tools")]
@@ -98,7 +99,8 @@ impl RootView {
             instance_operations: instances::InstanceOperations::default(),
             instance_subscriptions: instances::InstanceBindings::default(),
             java: init.java,
-            modpack: init.modpack,
+            modpack_attempts: init.modpack_attempts,
+            pack_checks: std::collections::HashMap::new(),
             download_sources: init.download_sources,
             #[cfg(feature = "dev-tools")]
             inspection: instances::launch::Inspection::default(),
@@ -117,10 +119,16 @@ impl RootView {
     fn new_discover(
         loaded: &Loaded,
         events: &DesktopEvents,
+        attempts: &Entity<ModpackAttempts>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Entity<Discover> {
-        cx.new(|cx| Discover::new(loaded.paths.clone(), events.clone(), window, cx))
+        let discover = cx.new(|cx| Discover::new(loaded.paths.clone(), events.clone(), window, cx));
+        cx.subscribe_in(&discover, window, Self::discover_pack_event)
+            .detach();
+        cx.subscribe_in(attempts, window, Self::discover_attempt_event)
+            .detach();
+        discover
     }
 
     fn new_download_limits(
@@ -183,6 +191,8 @@ impl RootView {
             form.configure_roots(loaded.settings.as_ref(), window, cx)
         });
         cx.subscribe(&form, Self::create_profile).detach();
+        cx.subscribe_in(&form, window, Self::browse_creation_directory)
+            .detach();
         form
     }
 

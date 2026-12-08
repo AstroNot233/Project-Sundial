@@ -19,6 +19,8 @@ pub enum InstanceCommandError {
     Scheduler(#[from] SchedulerError),
     #[error("{0}")]
     Edit(String),
+    #[error("This instance is linked to a modpack. Unlink it before turning off isolation.")]
+    Linked,
 }
 
 /// The reliable terminal for an admitted instance tree command.

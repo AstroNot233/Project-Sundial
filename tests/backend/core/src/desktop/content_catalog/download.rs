@@ -30,6 +30,8 @@ fn curseforge_accepts_mediafilez_for_downloads_over_https() {
 async fn modrinth_download_passes_provider_digests_and_the_selected_destination() {
     let file = VersionFile::modrinth(modrinth_file(MODRINTH_URL));
     assert_eq!(file.suggested_name(), Some("client.jar"));
+    assert_eq!(file.size(), 3);
+    assert!(file.is_primary());
     assert!(file.download_available());
     let source = file.source.unwrap();
     assert!(source.origins == PackOrigins::Modrinth);

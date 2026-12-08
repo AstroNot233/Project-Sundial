@@ -25,12 +25,20 @@ use crate::desktop::{
     settings::{DownloadOptions, SettingsSnapshot},
 };
 
+#[path = "catalog_admission.rs"]
+mod catalog_admission;
 #[path = "inspect.rs"]
 mod inspect;
 #[path = "manual.rs"]
 mod manual;
 #[path = "native.rs"]
 mod native;
+#[path = "upgrade/native.rs"]
+mod native_upgrade_tests;
+#[path = "options.rs"]
+mod options_tests;
+#[path = "upgrade.rs"]
+mod upgrade_tests;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 const VERSION: &str = "1.20.1";
@@ -51,7 +59,9 @@ impl Fixture {
         let lifecycle = DesktopLifecycle::start().unwrap();
         let events = lifecycle.events();
         let suspended = Suspended::default();
-        let mut handler = ModpackHandler::new(suspended.clone(), events.download_center());
+        let downloads = events.download_center();
+        let content = ContentClient::new(&events);
+        let mut handler = ModpackHandler::new(suspended.clone(), downloads, content);
         handler.prepare_game = game;
         let pipeline = events.command_pipeline(
             ModpackFinalizer::new(events.clone(), suspended.clone()),
@@ -118,13 +128,20 @@ fn options() -> DownloadOptions {
 }
 
 fn zip(path: &Path, manifest: &str, content: &str) {
+    zip_with_override(path, manifest, content, "marker");
+}
+
+fn zip_with_override(path: &Path, manifest: &str, content: &str, override_path: &str) {
     let mut archive = zip::ZipWriter::new(File::create(path).unwrap());
     archive
         .start_file(manifest, zip::write::SimpleFileOptions::default())
         .unwrap();
     archive.write_all(content.as_bytes()).unwrap();
     archive
-        .start_file("overrides/marker", zip::write::SimpleFileOptions::default())
+        .start_file(
+            format!("overrides/{override_path}"),
+            zip::write::SimpleFileOptions::default(),
+        )
         .unwrap();
     archive.write_all(b"bundled").unwrap();
     archive.finish().unwrap();
@@ -229,12 +246,13 @@ fn successful_install_promotes_bundled_files_and_versions_the_correlated_profile
             .submit(fixture.request(BTreeSet::new()), &mut cancellation),
     )
     .unwrap();
-    assert_eq!(
+    assert!(matches!(
         result.outcome(),
-        &ModpackTerminalOutcome::Installed {
-            root_data_packs: false
+        ModpackTerminalOutcome::Installed {
+            root_data_packs: false,
+            ..
         }
-    );
+    ));
     let terminal = terminals.try_recv().unwrap();
     let (commit, change) = commits.recv_timeout(DEADLINE).unwrap();
     assert_eq!(change, InstanceChange::Created(InstanceCreation::Modpack));
@@ -271,10 +289,15 @@ fn cancel_during_game_preparation_keeps_staging_private_and_settles_once() {
     let reply = fixture
         .client
         .submit(fixture.request(BTreeSet::new()), &mut cancellation);
+    let mut task = None;
     loop {
         let event = progresses.recv_timeout(DEADLINE).unwrap();
         assert_eq!(event.metadata().state_version, None);
+        if let Some(observed) = event.payload().task {
+            assert_eq!(*task.get_or_insert(observed), observed);
+        }
         if event.payload().game != ModpackGameState::Pending {
+            assert_eq!(event.payload().task, task);
             assert_eq!(
                 event.payload().game,
                 ModpackGameState::Preparing(ModpackGameStage::Version)
@@ -282,6 +305,16 @@ fn cancel_during_game_preparation_keeps_staging_private_and_settles_once() {
             break;
         }
     }
+    assert_eq!(
+        task,
+        fixture
+            .events
+            .download_center()
+            .snapshot()
+            .1
+            .first()
+            .map(|task| task.id())
+    );
     assert!(discover(fixture.profiles()).instances.is_empty());
     cancellation.cancel();
     assert_eq!(
@@ -323,57 +356,4 @@ fn an_already_cancelled_command_still_delivers_one_terminal() {
     );
     assert!(terminals.try_recv().is_err());
     assert!(discover(fixture.profiles()).instances.is_empty());
-}
-
-#[tokio::test]
-async fn a_folder_conflict_keeps_staged_files_for_the_next_attempt() {
-    let fixture = Fixture::new(game_ready);
-    let pack = fixture.pack().shared_pack();
-    let plan = block_on(pack.plan(
-        &BTreeSet::new(),
-        axlauncher_modpack::PlanOptions::default(),
-        &crate::desktop::curseforge::DesktopCurseForge,
-    ))
-    .unwrap();
-    let mut pending = PendingInstall::new(
-        fixture.data.clone(),
-        ProfileFolderName::new("Recovered").unwrap(),
-        plan,
-        None,
-        super::super::install::begin_task(&fixture.events.download_center(), "Fixture").unwrap(),
-    )
-    .await
-    .unwrap();
-    fs::write(pending.seed_prepared_game(VERSION).join("kept"), b"staged").unwrap();
-    let resume = fixture.suspended.keep(pending, &fixture.events);
-    fs::create_dir(fixture.profiles().join("Blocked")).unwrap();
-    let result = fixture.attempt(ModpackRequest::resume(
-        resume,
-        "Blocked".into(),
-        options(),
-        BTreeMap::new(),
-    ));
-    assert!(matches!(
-        result.outcome(),
-        ModpackTerminalOutcome::NeedsFiles {
-            manual_files: 0,
-            error: Some(_)
-        }
-    ));
-    let resume = result.into_resume().0.unwrap();
-    let result = fixture.attempt(ModpackRequest::resume(
-        resume,
-        "Recovered".into(),
-        options(),
-        BTreeMap::new(),
-    ));
-    assert!(matches!(
-        result.outcome(),
-        ModpackTerminalOutcome::Installed { .. }
-    ));
-    assert_eq!(
-        fs::read(fixture.profiles().join("Recovered/kept")).unwrap(),
-        b"staged"
-    );
-    assert_eq!(discover(fixture.profiles()).instances.len(), 1);
 }

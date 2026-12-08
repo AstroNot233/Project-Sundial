@@ -44,7 +44,6 @@ struct Choice {
     directory: PathBuf,
     instance: ContentInstance,
     files_busy: bool,
-    modpack: bool,
 }
 
 enum PanelError {
@@ -75,7 +74,6 @@ impl Choice {
         Some(Self {
             label: entry.name().to_owned().into(),
             directory: entry.location().directory().to_path_buf(),
-            modpack: instance.is_modpack(),
             instance,
             files_busy,
         })
@@ -114,7 +112,6 @@ pub(in crate::panel) struct ContentIndexDebug {
     selected: selection::Selection,
     working: bool,
     files_busy: bool,
-    modpack: bool,
     table_scroll: UniformListScrollHandle,
     error: Option<PanelError>,
     revision: Revision,
@@ -157,7 +154,6 @@ impl ContentIndexDebug {
             selected: selection::Selection::default(),
             working: false,
             files_busy: false,
-            modpack: false,
             table_scroll: UniformListScrollHandle::default(),
             error: None,
             revision: Revision::default(),
@@ -227,7 +223,6 @@ impl ContentIndexDebug {
 
     fn bind(&mut self, choice: Option<Choice>, same_data: bool, cx: &mut Context<'_, Self>) {
         self.files_busy = choice.as_ref().is_some_and(|choice| choice.files_busy);
-        self.modpack = choice.as_ref().is_some_and(|choice| choice.modpack);
         let instance = choice.map(|choice| choice.instance);
         if same_data && self.instance == instance {
             self.follow_running(cx);

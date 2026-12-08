@@ -6,6 +6,7 @@
 pub mod content;
 pub mod maven;
 pub mod memory;
+pub mod pack;
 
 /// The kind of local Minecraft resource represented by an inventory entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -45,10 +46,14 @@ pub fn is_portable_directory_name(name: &str) -> bool {
         .next()
         .unwrap_or_default()
         .trim_end_matches(' ');
-    !matches!(
+    !is_windows_device(stem)
+}
+
+fn is_windows_device(stem: &str) -> bool {
+    matches!(
         stem.to_ascii_uppercase().as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) && !is_numbered_device(stem)
+    ) || is_numbered_device(stem)
 }
 
 fn is_numbered_device(stem: &str) -> bool {

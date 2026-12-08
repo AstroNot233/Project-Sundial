@@ -7,6 +7,8 @@ use axlauncher_core::desktop::content::ContentList;
 
 #[path = "content_index/auto_refresh.rs"]
 mod auto_refresh;
+#[path = "content_index/terminal.rs"]
+mod terminal;
 
 #[test]
 fn project_references_open_their_provider_with_the_id() {
