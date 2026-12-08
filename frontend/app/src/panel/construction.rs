@@ -191,6 +191,8 @@ impl RootView {
             form.configure_roots(loaded.settings.as_ref(), window, cx)
         });
         cx.subscribe(&form, Self::create_profile).detach();
+        cx.subscribe_in(&form, window, Self::browse_creation_directory)
+            .detach();
         form
     }
 

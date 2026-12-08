@@ -402,6 +402,7 @@
   "instances.create.minecraft.search": "Search versions or types",
   "instances.create.name": "Instance name",
   "instances.create.destination": "Install in",
+  "instances.create.directory-unavailable": "Minecraft directories cannot be added while settings are read-only.",
   "instances.create.loader.unsupported": "This loader is unavailable for installation.",
   "instances.create.status.empty": "No versions available",
   "instances.create.status.failed": "Versions unavailable",

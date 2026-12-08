@@ -402,6 +402,7 @@
   "instances.create.minecraft.search": "搜索版本或类型",
   "instances.create.name": "实例名称",
   "instances.create.destination": "安装位置",
+  "instances.create.directory-unavailable": "设置为只读时无法添加 Minecraft 目录。",
   "instances.create.loader.unsupported": "暂不支持安装此加载器。",
   "instances.create.status.empty": "没有可用版本",
   "instances.create.status.failed": "无法获取版本",

@@ -151,6 +151,8 @@ impl RootView {
             self.instance_subscriptions.clear();
             self.last_settings_commit = None;
             self.root_editing = false;
+            self.profile_creation
+                .update(cx, |form, cx| form.set_directory_editing(false, cx));
         }
         self.paths = loaded.paths;
         self.settings_client = settings_client;

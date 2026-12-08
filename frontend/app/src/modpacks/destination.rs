@@ -56,14 +56,12 @@ impl Destination {
         }
     }
 
-    pub(crate) fn render(&self, disabled: bool, cx: &App) -> AnyElement {
-        self.control(disabled, cx).into_any_element()
+    pub(crate) fn render(&self, id: impl Into<ElementId>, disabled: bool, cx: &App) -> AnyElement {
+        self.control(disabled, cx).id(id).into_any_element()
     }
 
     pub(super) fn render_catalog(&self, id: impl Into<ElementId>, cx: &App) -> AnyElement {
-        self.control(!self.has_minecraft(), cx)
-            .id(id)
-            .into_any_element()
+        self.render(id, !self.has_minecraft(), cx)
     }
 
     fn control(&self, disabled: bool, cx: &App) -> Select<SearchableVec<Choice>> {
@@ -82,6 +80,22 @@ impl Destination {
             .iter()
             .find(|root| selected.as_ref() == root.id().to_string())
             .cloned()
+    }
+
+    pub(crate) fn select(&self, root: &MinecraftRoot, window: &mut Window, cx: &mut App) -> bool {
+        if !self.roots.contains(root) {
+            return false;
+        }
+        self.picker.update(cx, |picker, cx| {
+            picker.set_selected_value(&SharedString::from(root.id().to_string()), window, cx)
+        });
+        true
+    }
+
+    pub(crate) fn refresh_labels(&self, window: &mut Window, cx: &mut App) {
+        self.picker.update(cx, |picker, cx| {
+            picker.set_items(choices(&self.roots, cx), window, cx);
+        });
     }
 
     pub(crate) fn configure(
