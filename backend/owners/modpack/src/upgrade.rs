@@ -34,6 +34,7 @@ pub enum Resolution {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileAction {
     Keep { carry_disabled: bool },
+    KeepMissing,
     Replace { carry_disabled: bool },
     Delete,
     Install,
@@ -201,7 +202,7 @@ fn plan_existing(
 ) -> Option<UpgradeRow> {
     let current = disk.get(previous);
     let action = match current {
-        None if next.option.is_some() && !next.preserved => return None,
+        None if next.option.is_some() && !next.preserved => FileAction::KeepMissing,
         None => FileAction::ReinstallMissing,
         Some(file) if old.preserved || next.preserved => {
             return Some(row(

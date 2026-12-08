@@ -1,3 +1,4 @@
+use axlauncher_content_index::{Channel, Dependency, ProjectRecord, VersionRecord};
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 

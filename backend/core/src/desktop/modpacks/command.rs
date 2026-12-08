@@ -3,7 +3,6 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 
 use axlauncher_event::{EventCategory, EventEnvelope, EventMetadata, EventPayload, LifecyclePhase};
-use axlauncher_modpack::PlanOptions;
 use axlauncher_scheduler_backend::{
     Command, CommandContext, Handler, HandlerOutcome, SchedulerError,
 };
@@ -13,7 +12,7 @@ use axlauncher_storage::DataDir;
 
 use super::catalog::CatalogPack;
 use super::install::{PendingInstall, PreparedInstall, begin_pack_task, begin_task};
-use super::options::{AwaitingOptions, awaiting_labels, fetch_catalog};
+use super::options::{AwaitingOptions, awaiting_labels, fetch_catalog, plan_pack};
 use super::request::{ModpackRequest, ResumeChoice, Source};
 use super::suspended::{Suspended, SuspendedAttempt};
 use super::{ModpackInstallError, ModpackInstallResult, ModpackProgressEvent, ModpackResume};
@@ -89,7 +88,7 @@ impl InstallPreparation {
             DownloadTaskKind::ModpackUpgrade,
         )?;
         let catalog = update.catalog();
-        let target = super::upgrade::UpgradeTarget {
+        let target = super::request::UpgradeTarget {
             source,
             installed: update.installed,
         };
@@ -105,9 +104,10 @@ impl InstallPreparation {
     }
 
     async fn finish(self, pending: PendingInstall) -> Result<Prepared, ModpackInstallError> {
+        let folder = self.folder;
         pending
             .prepare(
-                self.folder,
+                folder.clone(),
                 self.options,
                 self.local,
                 self.metadata,
@@ -115,7 +115,13 @@ impl InstallPreparation {
                 self.run_game,
             )
             .await
-            .map(|install| Prepared::Install(Box::new(install)))
+            .map(|(pending, error)| {
+                Prepared::Install(Box::new(PreparedInstall {
+                    pending,
+                    folder,
+                    error,
+                }))
+            })
     }
 
     async fn choose(
@@ -127,15 +133,37 @@ impl InstallPreparation {
             waiting.options = awaiting_labels(&waiting, &self.context).await?;
             return Ok(Prepared::Options(Box::new(waiting)));
         }
-        let planned = waiting
-            .plan(
-                self.folder.clone(),
-                selected.unwrap_or_default(),
-                &self.context,
-                &self.content,
-            )
-            .await?;
+        let planned = self.plan(waiting, selected.unwrap_or_default()).await?;
         self.finish_plan(planned).await
+    }
+
+    async fn plan(
+        &self,
+        mut waiting: AwaitingOptions,
+        selected: BTreeSet<String>,
+    ) -> Result<Planned, ModpackInstallError> {
+        let plan = waiting.plan(selected, &self.context).await?;
+        if let Some(target) = waiting.upgrade.take() {
+            return super::upgrade::prepare_review(
+                waiting,
+                plan,
+                target,
+                &self.content,
+                &self.context,
+            )
+            .await
+            .map(|review| Planned::Review(Box::new(review)));
+        }
+        let mut pending = PendingInstall::new(
+            waiting.data,
+            self.folder.clone(),
+            plan,
+            waiting.minecraft,
+            (waiting.owner, None),
+        )
+        .await?;
+        pending.set_catalog(waiting.catalog);
+        Ok(Planned::Install(Box::new(pending)))
     }
 
     async fn finish_plan(self, planned: Planned) -> Result<Prepared, ModpackInstallError> {
@@ -270,14 +298,21 @@ impl ModpackHandler {
                 Ok(Planned::Install(pending))
             }
             (Some(SuspendedAttempt::Options(waiting)), ResumeChoice::Options(selected)) => {
-                waiting
-                    .plan(folder, selected, &preparation.context, &self.content)
-                    .await
+                preparation.plan(*waiting, selected).await
             }
-            (Some(SuspendedAttempt::Review(waiting)), ResumeChoice::Review(decision)) => waiting
-                .accept(decision, folder)
-                .await
-                .map(|pending| Planned::Install(Box::new(pending))),
+            (Some(SuspendedAttempt::Review(waiting)), ResumeChoice::Review(decision)) => {
+                let (waiting, plan, approved) = waiting.approve(decision);
+                let mut pending = PendingInstall::new_upgrade(
+                    waiting.data,
+                    folder,
+                    plan,
+                    waiting.owner,
+                    approved,
+                )
+                .await?;
+                pending.set_catalog(waiting.catalog);
+                Ok(Planned::Install(Box::new(pending)))
+            }
             (Some(SuspendedAttempt::Review(waiting)), ResumeChoice::EditUpgradeOptions) => {
                 Ok(Planned::Options(Box::new(waiting.edit_options())))
             }
@@ -312,44 +347,7 @@ async fn prepare_local(
     if link.is_some() {
         super::identify::files::identify_plan(&data, &mut plan, &task).await?;
     }
-    let mut pending = PendingInstall::new(data, folder, plan, destination, owner).await?;
-    pending.set_link(link);
-    Ok(pending)
-}
-
-pub(super) fn progress(owner: &TaskOwner) -> ModpackProgressEvent {
-    ModpackProgressEvent {
-        task: Some(owner.id()),
-        ..ModpackProgressEvent::default()
-    }
-}
-
-pub(super) fn plan_pack<'a>(
-    pack: &'a axlauncher_modpack::Pack,
-    selected: &'a BTreeSet<axlauncher_modpack::OptionId>,
-    automatic: bool,
-    context: &'a CommandContext<ModpackProgressEvent>,
-    owner: &'a TaskOwner,
-) -> futures::future::BoxFuture<'a, Result<axlauncher_modpack::InstallPlan, ModpackInstallError>> {
-    Box::pin(async move {
-        let policy = PlanOptions::default().with_auto_download_restricted(automatic);
-        let stage = owner.stages().stage(StageKind::ResolvePack);
-        stage.start();
-        context.report(progress(owner));
-        let task = owner.cancellation();
-        let plan = tokio::select! {
-            biased;
-            () = context.cancellation().cancelled() => {
-                task.cancel();
-                return Err(SchedulerError::Cancelled.into());
-            }
-            () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
-            result = pack.plan(selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
-                result.map_err(|error| ModpackInstallError::Preparation(error.to_string()))?,
-        };
-        stage.done();
-        Ok(plan)
-    })
+    PendingInstall::new(data, folder, plan, destination, (owner, link)).await
 }
 
 impl Handler<ModpackCommand> for ModpackHandler {

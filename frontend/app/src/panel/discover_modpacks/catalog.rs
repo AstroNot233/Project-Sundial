@@ -13,6 +13,7 @@ use axlauncher_ui::{App, Context, NotificationType, WeakEntity, Window, WindowEx
 
 use super::RootView;
 use crate::i18n::{interpolate, tr};
+use crate::modpacks::attempts::AttemptOrigin;
 use crate::modpacks::{
     catalog_install::{CatalogInstall, CatalogProject, InstallLocation, open_catalog_install},
     install_folder::{self, TakenFolders},
@@ -32,7 +33,7 @@ impl RootView {
         let root = cx.entity().downgrade();
         let captured = paths.clone();
         let submit = Rc::new(move |request, window: &mut Window, cx: &mut App| {
-            submit_catalog_dialog(&root, &captured, request, window, cx)
+            Self::submit_catalog_dialog(&root, &captured, request, window, cx)
         });
         open_catalog_install(
             project,
@@ -105,22 +106,27 @@ impl RootView {
         );
         let message = interpolate(tr(cx, "modpack-toast.started"), &[("name", &pack.name)]);
         self.modpack_attempts.update(cx, |attempts, cx| {
-            attempts.submit_catalog(pack, request, &self.events, cx)
+            attempts.submit(
+                Some(AttemptOrigin::Catalog(pack)),
+                request,
+                &self.events,
+                cx,
+            )
         });
         window.push_notification(quiet_toast(NotificationType::Info, message, cx), cx);
         Ok(())
     }
-}
 
-fn submit_catalog_dialog(
-    root: &WeakEntity<RootView>,
-    paths: &DataRoot,
-    request: CatalogInstall,
-    window: &mut Window,
-    cx: &mut App,
-) -> Result<(), String> {
-    root.update(cx, |view, cx| {
-        view.install_catalog_pack(paths, request, window, cx)
-    })
-    .map_err(|error| error.to_string())?
+    fn submit_catalog_dialog(
+        root: &WeakEntity<Self>,
+        paths: &DataRoot,
+        request: CatalogInstall,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        root.update(cx, |view, cx| {
+            view.install_catalog_pack(paths, request, window, cx)
+        })
+        .map_err(|error| error.to_string())?
+    }
 }

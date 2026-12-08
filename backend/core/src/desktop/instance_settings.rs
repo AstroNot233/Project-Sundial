@@ -104,7 +104,7 @@ impl InstanceTarget {
             directory: directory.to_path_buf(),
             id: profile.id().to_owned(),
             heap: profile.memory(),
-            name: profile.instance.name.clone(),
+            name: profile.name().to_owned(),
             data_root: data.identity().to_owned(),
             profile_root: data.path(DataPath::Profiles).to_owned(),
             native: None,

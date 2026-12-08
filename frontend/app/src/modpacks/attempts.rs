@@ -39,6 +39,20 @@ pub(crate) struct UpgradeAttempt {
     pub(crate) version: String,
 }
 
+pub(crate) enum AttemptOrigin {
+    Catalog(DiscoverPack),
+    Local(String),
+    Upgrade(UpgradeAttempt),
+}
+
+pub(crate) enum AttemptAction {
+    ContinueFiles,
+    SkipFiles,
+    ContinueOptions,
+    Review(Option<ReviewDecision>),
+    Abandon,
+}
+
 pub(crate) enum AttemptEvent {
     Changed(AttemptKey),
     Finished(AttemptKey, ModpackTerminalOutcome),
@@ -67,13 +81,20 @@ impl ModpackAttempts {
 
     pub(crate) fn submit(
         &mut self,
+        origin: Option<AttemptOrigin>,
         request: ModpackRequest,
         events: &DesktopEvents,
         cx: &mut Context<'_, Self>,
     ) -> AttemptKey {
         self.next_key += 1;
         let key = AttemptKey(self.next_key);
-        let attempt = self.start(key, request, events, (None, None), cx);
+        let mut attempt = self.start(key, request, events, (None, None), cx);
+        match origin {
+            Some(AttemptOrigin::Catalog(origin)) => attempt.discover = Some(origin),
+            Some(AttemptOrigin::Local(name)) => attempt.import_name = Some(name),
+            Some(AttemptOrigin::Upgrade(origin)) => attempt.upgrade = Some(origin),
+            None => (),
+        }
         self.attempts.insert(key, attempt);
         self.changed(key, cx);
         key
@@ -112,48 +133,24 @@ impl ModpackAttempts {
             .map(|(&key, attempt)| (key, attempt))
     }
 
-    pub(crate) fn submit_catalog(
+    pub(crate) fn act(
         &mut self,
-        origin: DiscoverPack,
-        request: ModpackRequest,
-        events: &DesktopEvents,
-        cx: &mut Context<'_, Self>,
-    ) -> AttemptKey {
-        let key = self.submit(request, events, cx);
-        if let Some(attempt) = self.attempts.get_mut(&key) {
-            attempt.discover = Some(origin);
-        }
-        key
-    }
-
-    pub(crate) fn submit_local(
-        &mut self,
-        name: String,
-        request: ModpackRequest,
-        events: &DesktopEvents,
-        cx: &mut Context<'_, Self>,
-    ) -> AttemptKey {
-        let key = self.submit(request, events, cx);
-        if let Some(attempt) = self.attempts.get_mut(&key) {
-            attempt.import_name = Some(name);
-        }
-        key
-    }
-
-    pub(crate) fn submit_upgrade(
-        &mut self,
-        origin: UpgradeAttempt,
-        request: ModpackRequest,
+        key: AttemptKey,
+        action: AttemptAction,
+        options: DownloadOptions,
         events: &DesktopEvents,
         cx: &mut Context<'_, Self>,
     ) {
-        let key = self.submit(request, events, cx);
-        if let Some(attempt) = self.attempts.get_mut(&key) {
-            attempt.upgrade = Some(origin);
+        match action {
+            AttemptAction::ContinueFiles => self.resume(key, options, events, false, cx),
+            AttemptAction::SkipFiles => self.resume(key, options, events, true, cx),
+            AttemptAction::ContinueOptions => self.continue_options(key, options, events, cx),
+            AttemptAction::Review(decision) => self.reviewing(key, decision, options, events, cx),
+            AttemptAction::Abandon => self.abandon(key, cx),
         }
     }
 
-    pub(crate) fn reviewing(
+    fn reviewing(
         &mut self,
         key: AttemptKey,
         decision: Option<ReviewDecision>,
@@ -223,7 +220,7 @@ impl ModpackAttempts {
         self.set_options(key, selected, cx);
     }
 
-    pub(crate) fn continue_options(
+    fn continue_options(
         &mut self,
         key: AttemptKey,
         options: DownloadOptions,
@@ -246,26 +243,6 @@ impl ModpackAttempts {
             options,
         );
         self.restart(key, request, events, cx);
-    }
-
-    pub(crate) fn continue_files(
-        &mut self,
-        key: AttemptKey,
-        options: DownloadOptions,
-        events: &DesktopEvents,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.resume(key, options, events, false, cx);
-    }
-
-    pub(crate) fn skip_files(
-        &mut self,
-        key: AttemptKey,
-        options: DownloadOptions,
-        events: &DesktopEvents,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.resume(key, options, events, true, cx);
     }
 
     fn resume(
@@ -327,7 +304,7 @@ impl ModpackAttempts {
         self.changed(key, cx);
     }
 
-    pub(crate) fn abandon(&mut self, key: AttemptKey, cx: &mut Context<'_, Self>) {
+    fn abandon(&mut self, key: AttemptKey, cx: &mut Context<'_, Self>) {
         if self
             .get(key)
             .is_some_and(|attempt| attempt.resume().is_some() && !attempt.picking(cx))

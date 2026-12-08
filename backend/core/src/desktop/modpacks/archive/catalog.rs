@@ -29,12 +29,12 @@ pub struct CatalogPack {
     pub preselected: Option<BTreeSet<String>>,
 }
 
-pub(super) struct ArchiveSource {
-    pub(super) link: PackLink,
-    pub(super) file: DownloadSource,
+pub(in crate::desktop::modpacks) struct ArchiveSource {
+    pub(in crate::desktop::modpacks) link: PackLink,
+    pub(in crate::desktop::modpacks) file: DownloadSource,
 }
 
-pub(super) fn resolve<'a>(
+pub(in crate::desktop::modpacks) fn resolve<'a>(
     data: &'a DataDir,
     pack: &'a CatalogPack,
     signal: &'a axlauncher_worker::Cancellation,
@@ -52,7 +52,7 @@ async fn resolve_modrinth(
     pack: CatalogPack,
     signal: axlauncher_worker::Cancellation,
 ) -> Result<ArchiveSource, String> {
-    super::blocking(move || {
+    super::super::blocking(move || {
         crate::desktop::on_worker(async {
             tokio::select! {
                 biased;
@@ -111,7 +111,10 @@ fn modrinth_archive<'a>(
     })
 }
 
-pub(super) fn has_archive(provider: Provider, release: &VersionSummary) -> bool {
+pub(in crate::desktop::modpacks) fn has_archive(
+    provider: Provider,
+    release: &VersionSummary,
+) -> bool {
     release
         .files
         .iter()
@@ -197,5 +200,32 @@ fn archive_source(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/core/src/desktop/modpacks/catalog.rs"]
+#[path = "../../../../../../tests/backend/core/src/desktop/modpacks/archive/catalog.rs"]
 mod tests;
+
+/// A newer catalog release alongside the exact installed link checked for it.
+#[derive(Clone)]
+pub struct PackUpdate {
+    pub(in crate::desktop::modpacks) installed: PackLink,
+    pub(in crate::desktop::modpacks) provider: Provider,
+    pub(in crate::desktop::modpacks) release: VersionSummary,
+}
+
+impl PackUpdate {
+    pub fn matches_installation(&self, installed: &PackLink) -> bool {
+        &self.installed == installed
+    }
+
+    pub fn version(&self) -> &VersionSummary {
+        &self.release
+    }
+
+    pub(in crate::desktop::modpacks) fn catalog(&self) -> CatalogPack {
+        CatalogPack {
+            provider: self.provider,
+            project_id: self.release.project_id.clone(),
+            version_id: self.release.id.clone(),
+            preselected: None,
+        }
+    }
+}

@@ -224,7 +224,7 @@ fn actions(
         })
     });
     let update = match update {
-        _ if entry.pack.is_locked() => lock_indicator(&entry.relative_path, cx).into_any_element(),
+        _ if entry.is_pack_locked() => lock_indicator(&entry.relative_path, cx).into_any_element(),
         Some(label) => update_indicator(&entry.relative_path, label, cx).into_any_element(),
         None => list_action_spacer().into_any_element(),
     };
@@ -263,7 +263,7 @@ pub(super) fn row_menu(
     let path = entry.relative_path.clone();
     let is_mod = entry.kind() == ResourceKind::Mod;
     let enabled = !entry.enabled;
-    let versions = entry.catalog_details().project.is_some() && !busy && !entry.pack.is_locked();
+    let versions = entry.catalog_details().project.is_some() && !busy && !entry.is_pack_locked();
     let trigger = list_icon_button(
         ElementId::Name(format!("content-actions:{path}").into()),
         KIND,

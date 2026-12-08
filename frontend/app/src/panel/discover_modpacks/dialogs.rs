@@ -14,12 +14,12 @@ use axlauncher_ui::{
 use crate::i18n::{interpolate, tr};
 use crate::modpacks::ManualDownloads;
 use crate::modpacks::{
-    attempts::{AttemptKey, ModpackAttempts, Phase},
+    attempts::{AttemptAction, AttemptKey, ModpackAttempts, Phase},
     options_list::{ToggleOption, option_rows, options_header},
     review::{ReviewAction, open_review},
 };
 
-use super::{RootView, update_root};
+use super::RootView;
 
 /// The option list scrolls within the decision dialog at this height.
 const OPTIONS_HEIGHT: axlauncher_ui::Rems = rems(22.5);
@@ -38,7 +38,7 @@ impl RootView {
             return;
         };
         let root = cx.entity().downgrade();
-        let apply = Rc::new(move |action, cx: &mut App| apply_review(&root, key, action, cx));
+        let apply = Rc::new(move |action, cx: &mut App| Self::apply_review(&root, key, action, cx));
         open_review(
             attempt.name().unwrap_or_default().to_owned(),
             review.clone(),
@@ -54,17 +54,12 @@ impl RootView {
         action: ReviewAction,
         cx: &mut Context<'_, Self>,
     ) {
-        let options = SettingsSnapshot::download_options(self.settings.as_ref());
-        self.modpack_attempts
-            .update(cx, |attempts, cx| match action {
-                ReviewAction::Cancel => attempts.abandon(key, cx),
-                ReviewAction::EditOptions => {
-                    attempts.reviewing(key, None, options, &self.events, cx)
-                }
-                ReviewAction::Confirm(decision) => {
-                    attempts.reviewing(key, Some(decision), options, &self.events, cx)
-                }
-            });
+        let action = match action {
+            ReviewAction::Cancel => AttemptAction::Abandon,
+            ReviewAction::EditOptions => AttemptAction::Review(None),
+            ReviewAction::Confirm(decision) => AttemptAction::Review(Some(decision)),
+        };
+        self.act_on_pack(key, action, cx);
     }
 
     pub(in crate::panel) fn open_pack_files(
@@ -81,20 +76,19 @@ impl RootView {
         };
         let can_skip = attempt.upgrade.is_none();
         let root = cx.entity().downgrade();
-        let update = move |action, cx: &mut App| update_pack_files(&root, key, action, cx);
+        let update = move |action, cx: &mut App| Self::update_pack_files(&root, key, action, cx);
         open_quiet_dialog(window, cx, move |dialog, _, cx| {
             files_dialog(dialog, &manual, can_skip, update.clone(), cx)
         });
     }
 
     fn handle_pack_files(&self, key: AttemptKey, action: FileAction, cx: &mut Context<'_, Self>) {
-        let options = SettingsSnapshot::download_options(self.settings.as_ref());
-        self.modpack_attempts
-            .update(cx, |attempts, cx| match action {
-                FileAction::Continue => attempts.continue_files(key, options, &self.events, cx),
-                FileAction::Skip => attempts.skip_files(key, options, &self.events, cx),
-                FileAction::Abandon => attempts.abandon(key, cx),
-            });
+        let action = match action {
+            FileAction::Continue => AttemptAction::ContinueFiles,
+            FileAction::Skip => AttemptAction::SkipFiles,
+            FileAction::Abandon => AttemptAction::Abandon,
+        };
+        self.act_on_pack(key, action, cx);
     }
     pub(in crate::panel) fn open_pack_options(
         &self,
@@ -113,31 +107,84 @@ impl RootView {
         let attempts = self.modpack_attempts.clone();
         let root = cx.entity().downgrade();
         open_quiet_dialog(window, cx, move |dialog, window, cx| {
-            options_dialog(dialog, &attempts, &root, key, window, cx)
+            Self::options_dialog(dialog, &attempts, &root, key, window, cx)
         });
     }
 
-    pub(super) fn continue_pack_options(&self, key: AttemptKey, cx: &mut Context<'_, Self>) {
+    fn act_on_pack(&self, key: AttemptKey, action: AttemptAction, cx: &mut Context<'_, Self>) {
         let options = SettingsSnapshot::download_options(self.settings.as_ref());
         self.modpack_attempts.update(cx, |attempts, cx| {
-            attempts.continue_options(key, options, &self.events, cx)
+            attempts.act(key, action, options, &self.events, cx)
         });
     }
-}
 
-fn apply_review(root: &WeakEntity<RootView>, key: AttemptKey, action: ReviewAction, cx: &mut App) {
-    update_root(root, cx, |view, cx| {
-        view.handle_pack_review(key, action, cx)
-    });
-}
+    fn apply_review(root: &WeakEntity<Self>, key: AttemptKey, action: ReviewAction, cx: &mut App) {
+        Self::update_root(root, cx, |view, cx| {
+            view.handle_pack_review(key, action, cx)
+        });
+    }
 
-fn update_pack_files(
-    root: &WeakEntity<RootView>,
-    key: AttemptKey,
-    action: FileAction,
-    cx: &mut App,
-) {
-    update_root(root, cx, |view, cx| view.handle_pack_files(key, action, cx));
+    fn update_pack_files(
+        root: &WeakEntity<Self>,
+        key: AttemptKey,
+        action: FileAction,
+        cx: &mut App,
+    ) {
+        Self::update_root(root, cx, |view, cx| view.handle_pack_files(key, action, cx));
+    }
+
+    fn continue_pack_options(
+        root: &WeakEntity<Self>,
+        key: AttemptKey,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::update_root(root, cx, |view, cx| {
+            view.act_on_pack(key, AttemptAction::ContinueOptions, cx)
+        });
+        window.close_dialog(cx);
+    }
+
+    fn options_dialog(
+        dialog: Dialog,
+        attempts: &Entity<ModpackAttempts>,
+        root: &WeakEntity<Self>,
+        key: AttemptKey,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Dialog {
+        let Some(attempt) = attempts.read(cx).get(key) else {
+            return dialog;
+        };
+        let Phase::NeedsOptions {
+            options, selected, ..
+        } = &attempt.phase
+        else {
+            return dialog;
+        };
+        let name = attempt.name().unwrap_or_default();
+        let description = interpolate(
+            tr(cx, "modpack-options.dialog-description"),
+            &[("name", name), ("count", &options.len().to_string())],
+        );
+        let label = interpolate(
+            tr(cx, "modpack-options.continue"),
+            &[("count", &selected.len().to_string())],
+        );
+        let body = option_body(attempts, key, window, cx);
+        let root = root.clone();
+        let later = secondary_button("modpack-options-later", false, cx)
+            .label(tr(cx, "modpack-options.later"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let confirm = primary_button("modpack-options-confirm", false, cx)
+            .label(label)
+            .on_click(move |_, window, cx| Self::continue_pack_options(&root, key, window, cx));
+        dialog
+            .title(tr(cx, "modpack-options.dialog-title"))
+            .child(dialog_description(description, cx))
+            .child(body)
+            .footer(DialogFooter::new().child(later).child(confirm))
+    }
 }
 
 fn files_dialog(
@@ -186,50 +233,6 @@ fn files_dialog(
                 ))
                 .child(confirm),
         )
-}
-
-fn options_dialog(
-    dialog: Dialog,
-    attempts: &Entity<ModpackAttempts>,
-    root: &WeakEntity<RootView>,
-    key: AttemptKey,
-    window: &mut Window,
-    cx: &mut App,
-) -> Dialog {
-    let Some(attempt) = attempts.read(cx).get(key) else {
-        return dialog;
-    };
-    let Phase::NeedsOptions {
-        options, selected, ..
-    } = &attempt.phase
-    else {
-        return dialog;
-    };
-    let name = attempt.name().unwrap_or_default();
-    let description = interpolate(
-        tr(cx, "modpack-options.dialog-description"),
-        &[("name", name), ("count", &options.len().to_string())],
-    );
-    let label = interpolate(
-        tr(cx, "modpack-options.continue"),
-        &[("count", &selected.len().to_string())],
-    );
-    let body = option_body(attempts, key, window, cx);
-    let root = root.clone();
-    let later = secondary_button("modpack-options-later", false, cx)
-        .label(tr(cx, "modpack-options.later"))
-        .on_click(|_, window, cx| window.close_dialog(cx));
-    let confirm = primary_button("modpack-options-confirm", false, cx)
-        .label(label)
-        .on_click(move |_, window, cx| {
-            update_root(&root, cx, |view, cx| view.continue_pack_options(key, cx));
-            window.close_dialog(cx);
-        });
-    dialog
-        .title(tr(cx, "modpack-options.dialog-title"))
-        .child(dialog_description(description, cx))
-        .child(body)
-        .footer(DialogFooter::new().child(later).child(confirm))
 }
 
 fn dialog_description(

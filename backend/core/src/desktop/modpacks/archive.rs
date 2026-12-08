@@ -9,9 +9,15 @@ use axlauncher_scheduler_backend::{CommandContext, SchedulerError};
 use axlauncher_storage::{DataDir, ScratchSpace};
 use tempfile::TempDir;
 
-use super::catalog::ArchiveSource;
+pub(super) mod catalog;
 use super::{ModpackInstallError, ModpackPackState, ModpackProgressEvent, blocking};
 use crate::desktop::downloads::{StageKind, TaskOwner};
+use catalog::ArchiveSource;
+
+pub(super) struct CatalogInstall {
+    pub(super) link: axlauncher_domain::pack::PackLink,
+    pub(super) archive: PackArchive,
+}
 
 /// The inspected pack drops before its private download directory is removed.
 pub(super) struct PackArchive {

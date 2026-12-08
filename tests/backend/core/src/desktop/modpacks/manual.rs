@@ -91,7 +91,10 @@ async fn restricted_attempt(fixture: &Fixture) -> ModpackResume {
         ProfileFolderName::new("Manual").unwrap(),
         plan,
         None,
-        begin_task(&fixture.events.download_center(), "Fixture").unwrap(),
+        (
+            begin_task(&fixture.events.download_center(), "Fixture").unwrap(),
+            None,
+        ),
     )
     .await
     .unwrap();
@@ -214,7 +217,10 @@ async fn a_folder_conflict_keeps_staged_files_for_the_next_attempt() {
         ProfileFolderName::new("Recovered").unwrap(),
         plan,
         None,
-        begin_task(&fixture.events.download_center(), "Fixture").unwrap(),
+        (
+            begin_task(&fixture.events.download_center(), "Fixture").unwrap(),
+            None,
+        ),
     )
     .await
     .unwrap();

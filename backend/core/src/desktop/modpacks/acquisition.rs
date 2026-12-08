@@ -24,12 +24,12 @@ use crate::desktop::{
     instances::DesktopInstances,
 };
 
+pub(super) mod lock;
 mod manual;
 mod staging;
 mod transfer;
 use manual::{offer_manual, supply_manual_files};
 use staging::Staging;
-use transfer::download_remaining;
 
 pub(super) struct StagedPack {
     plan: InstallPlan,
@@ -174,8 +174,7 @@ impl StagedPack {
                 .pack_downloader(&self.data, self.plan.download_origins())
                 .with_cancellation(signal.clone());
             let _lease = downloads.hold();
-            let transfers =
-                download_remaining(&mut self, &downloads, concurrency, &signal, &report);
+            let transfers = self.download_remaining(&downloads, concurrency, &signal, &report);
             let error = crate::desktop::on_worker(transfers)
                 .map_err(|error| error.to_string())
                 .and_then(|result| result)

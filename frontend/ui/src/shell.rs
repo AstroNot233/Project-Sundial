@@ -15,11 +15,16 @@
 //!   controls.
 
 mod breadcrumb;
+mod home;
 mod indicators;
 mod tabs;
 mod toolbar;
 
 pub use breadcrumb::{breadcrumb, breadcrumb_item};
+pub use home::{
+    home_account, home_dock, home_dock_actions, home_stat, home_stats, home_version_block,
+    home_version_loader,
+};
 pub use indicators::{TagKind, category_chip, edge_tabs, navigation_rail, navigation_tile, tag};
 pub use tabs::QuietTabs;
 pub use toolbar::{

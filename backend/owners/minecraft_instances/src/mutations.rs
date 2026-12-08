@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::version_directory;
 use std::time::Duration;
 use std::{fs, io, path::PathBuf};
 
@@ -86,15 +87,6 @@ pub fn record_playtime(game: &GameDir, folder: &str, duration: Duration) -> io::
     let _writer =
         ContentWriterLock::for_minecraft(game.root(), &directory).map_err(io::Error::other)?;
     sidecar::record_playtime(game, &directory, duration).map_err(io::Error::from)
-}
-
-pub(super) fn version_directory(game: &GameDir, folder: &str) -> io::Result<PathBuf> {
-    check_folder(folder)?;
-    let directory = game.versions().join(folder);
-    if !is_real_directory(&directory.symlink_metadata()?) {
-        return Err(io::ErrorKind::NotADirectory.into());
-    }
-    Ok(directory)
 }
 
 fn check_folder(folder: &str) -> io::Result<()> {

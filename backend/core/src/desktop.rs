@@ -35,11 +35,13 @@ pub mod installation;
 mod instance_identity;
 #[path = "desktop/instance_model/model.rs"]
 pub mod instance_model;
+mod instance_pack;
 #[path = "desktop/instance_settings/tree_commands.rs"]
 mod instance_pipeline;
 #[path = "desktop/instance_settings/selection.rs"]
 mod instance_selection;
 pub mod instance_settings;
+mod instance_snapshot;
 pub mod instances;
 pub mod java;
 pub mod launching;

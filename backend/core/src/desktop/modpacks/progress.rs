@@ -86,3 +86,10 @@ impl EventPayload for ModpackProgressEvent {
     const PHASE: LifecyclePhase = LifecyclePhase::Progress;
     const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
+
+pub(super) fn progress(owner: &crate::desktop::downloads::TaskOwner) -> ModpackProgressEvent {
+    ModpackProgressEvent {
+        task: Some(owner.id()),
+        ..ModpackProgressEvent::default()
+    }
+}

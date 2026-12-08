@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn locks_record_verified_downloads_and_hash_bundled_files() {
     let root = tempfile::tempdir().unwrap();
-    let plan = super::super::acquisition::tests::fixture(root.path(), &[("example.jar", 3)]);
+    let plan = super::super::tests::fixture(root.path(), &[("example.jar", 3)]);
     let staging = tempfile::tempdir().unwrap();
     let destination = staging.path();
     std::fs::create_dir_all(destination.join("mods")).unwrap();

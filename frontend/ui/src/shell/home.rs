@@ -215,5 +215,5 @@ pub fn home_version_block(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/frontend/ui/src/home.rs"]
+#[path = "../../../../tests/frontend/ui/src/shell/home.rs"]
 mod tests;

@@ -91,7 +91,7 @@ impl DesktopInstanceUpgrade {
 
     /// Only workspace instances with a shared game runtime support upgrades.
     pub fn source_game(instance: &Instance) -> Option<GameSelection> {
-        let game = instance.profile()?.game()?;
+        let game = instance.profile()?.map_game(|game| game)?;
         (!game.is_runtime_isolated()).then(|| game.clone().into())
     }
 
@@ -106,7 +106,7 @@ impl DesktopInstanceUpgrade {
         let content = &self.content;
         let _hold = content.hold_upgrade_source(&source).map_err(message)?;
         let expected = content.upgrade_source_profile(&source).map_err(message)?;
-        if expected.pack().is_some() {
+        if expected.is_linked() {
             return Err("Unlink the modpack before changing the Minecraft version.".into());
         }
         validate_target(&expected, &target)?;
@@ -268,7 +268,7 @@ impl DesktopInstanceUpgrade {
 
 fn validate_target(profile: &Profile, game: &Game) -> Result<InstallTarget, String> {
     let source = profile
-        .game()
+        .map_game(|game| game)
         .ok_or_else(|| "The instance has no Minecraft version.".to_owned())?;
     if source.is_runtime_isolated() {
         return Err("Instances with an isolated game runtime cannot be upgraded yet.".into());

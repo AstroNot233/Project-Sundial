@@ -100,7 +100,10 @@ fn missing_required_files_are_reinstalled_and_missing_optionals_stay_removed() {
     );
     let mut optional = pin("b");
     optional.option = Some("optional".into());
-    assert_eq!(single(Some(optional.clone()), Some(optional), None), None);
+    assert_eq!(
+        single(Some(optional.clone()), Some(optional), None),
+        Some(FileAction::KeepMissing)
+    );
 }
 
 #[test]

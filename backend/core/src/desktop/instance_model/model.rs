@@ -17,9 +17,7 @@ use uuid::Uuid;
 
 use crate::desktop::events::DesktopEvents;
 
-#[path = "snapshot.rs"]
-mod snapshot;
-pub use snapshot::InstanceDirectorySnapshot;
+pub use super::instance_snapshot::InstanceDirectorySnapshot;
 
 pub use crate::desktop::instance_identity::{InstanceId, InstanceKey};
 
@@ -82,17 +80,13 @@ enum InstanceData {
 impl Instance {
     pub fn pack_link(&self) -> Option<&axlauncher_domain::pack::PackLink> {
         match &self.data {
-            InstanceData::Profile(entry) => entry.profile.pack(),
+            InstanceData::Profile(entry) => entry.profile.map_pack(|link| link),
             InstanceData::Minecraft(entry) => entry.settings()?.pack(),
         }
     }
     pub(in crate::desktop) fn workspace(data: &DataDir, entry: DiscoveredProfile) -> Option<Self> {
         let id = Uuid::try_parse(entry.profile.id()).ok()?;
-        let tree = if entry
-            .profile
-            .game()
-            .is_some_and(profile::Game::is_runtime_isolated)
-        {
+        let tree = if entry.profile.map_game(profile::Game::is_runtime_isolated) == Some(true) {
             GameDir::new(
                 ManagedFile::InstanceRuntime.path(&entry.directory),
                 GameLayout::Axolotl,
@@ -130,7 +124,7 @@ impl Instance {
 
     pub fn name(&self) -> &str {
         match &self.data {
-            InstanceData::Profile(entry) => &entry.profile.instance.name,
+            InstanceData::Profile(entry) => entry.profile.name(),
             InstanceData::Minecraft(entry) => entry.folder(),
         }
     }
@@ -185,8 +179,7 @@ impl Instance {
         match &self.data {
             InstanceData::Profile(entry) => entry
                 .profile
-                .game()
-                .map(|game| GameDescriptor::profile(game, entry.profile.memory())),
+                .map_game(|game| GameDescriptor::profile(game, entry.profile.memory())),
             InstanceData::Minecraft(entry) => {
                 Some(GameDescriptor::minecraft(entry, entry.settings()?.memory()))
             }

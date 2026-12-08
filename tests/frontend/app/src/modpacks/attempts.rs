@@ -125,8 +125,9 @@ fn skip_and_abandon_use_the_selected_download_task() {
             assert_eq!(attempts.by_task(second_task), Some(second));
             attempts.dismiss(second, cx);
             assert_eq!(attempts.by_task(second_task), Some(second));
-            attempts.skip_files(
+            attempts.act(
                 first,
+                AttemptAction::SkipFiles,
                 SettingsSnapshot::download_options(None),
                 &fixture.events,
                 cx,
@@ -222,7 +223,7 @@ impl Fixture {
             None,
         );
         let submit = |attempts: &mut ModpackAttempts, cx: &mut Context<'_, ModpackAttempts>| {
-            attempts.submit(request, &self.events, cx)
+            attempts.submit(None, request, &self.events, cx)
         };
         self.app.update(|cx| self.attempts.update(cx, submit))
     }

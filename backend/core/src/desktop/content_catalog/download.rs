@@ -65,7 +65,10 @@ impl VersionFile {
     }
 
     pub(in crate::desktop) fn has_sha1(&self) -> bool {
-        self.source.as_ref().is_some_and(|file| file.sha1.is_some())
+        self.source
+            .as_ref()
+            .and_then(DownloadSource::verified_sha1)
+            .is_some()
     }
 
     /// A provider filename is offered only when it can be used as a single filename.

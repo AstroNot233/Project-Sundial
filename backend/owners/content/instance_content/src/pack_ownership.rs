@@ -30,12 +30,3 @@ impl PackOwnership {
         self != Self::User
     }
 }
-
-impl super::ContentEntry {
-    pub fn apply_pack_lock(&mut self, lock: Option<&PackLock>, enabled_path: &str) {
-        self.pack = PackOwnership::from_lock(lock, enabled_path, self.sha1.as_ref());
-        if self.pack.is_locked() {
-            self.update = super::UpdateState::NotApplicable;
-        }
-    }
-}

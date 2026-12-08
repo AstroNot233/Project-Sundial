@@ -72,25 +72,25 @@ pub struct NativePackUpgrade<'a> {
     _edits: FolderEdits<'a>,
 }
 
-impl StagedInstance {
+impl<'a> NativePackUpgrade<'a> {
     /// Copies the current version under its install, version and content locks.
-    pub fn copy_for_pack_upgrade<'a>(
-        &'a self,
+    pub fn prepare(
+        stage: &'a StagedInstance,
         expected: &'a NativePackSource,
     ) -> io::Result<NativePackUpgrade<'a>> {
-        if !self.is_upgrade() || self.game.versions().join(&self.name) != expected.directory {
+        if !stage.is_upgrade() || stage.game.versions().join(&stage.name) != expected.directory {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let edits = FolderEdits::new(&self.game, &self.name)?;
-        verify_source(self, expected)?;
-        reject_dependents(&self.game, &self.name)?;
+        let edits = FolderEdits::new(&stage.game, &stage.name)?;
+        verify_source(&stage.game, &stage.name, expected)?;
+        reject_dependents(&stage.game, &stage.name)?;
         let tree = copy_instance_folder(
             &expected.directory,
-            &self.directory(),
-            &exclusions(&self.game, &self.name, &expected.directory),
+            &stage.directory(),
+            &exclusions(&stage.game, &stage.name, &expected.directory),
         )?;
         Ok(NativePackUpgrade {
-            stage: self,
+            stage,
             expected,
             tree,
             _edits: edits,
@@ -120,7 +120,7 @@ impl NativePackUpgrade<'_> {
         }
         sidecar::upgrade_staged_pack(&stage.directory(), link, lock)?;
         stage.write_document(game)?;
-        verify_source(stage, self.expected)?;
+        verify_source(&stage.game, &stage.name, self.expected)?;
         self.tree
             .check(source, &exclusions(&stage.game, &stage.name, source))?;
         if !begin_commit() {
@@ -179,8 +179,8 @@ fn exclusions(game: &GameDir, folder: &str, directory: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
-fn verify_source(stage: &StagedInstance, expected: &NativePackSource) -> io::Result<()> {
-    let current = NativePackSource::read(&stage.game, &stage.name, expected.directory.clone())?;
+fn verify_source(game: &GameDir, name: &str, expected: &NativePackSource) -> io::Result<()> {
+    let current = NativePackSource::read(game, name, expected.directory.clone())?;
     if current != *expected {
         return Err(source_changed());
     }
@@ -188,7 +188,7 @@ fn verify_source(stage: &StagedInstance, expected: &NativePackSource) -> io::Res
         .lock
         .files
         .keys()
-        .any(|path| !accepts_pack_path(&stage.game, &stage.name, path.as_str()))
+        .any(|path| !accepts_pack_path(game, name, path.as_str()))
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

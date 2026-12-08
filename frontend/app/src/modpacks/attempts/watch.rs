@@ -26,7 +26,7 @@ impl ModpackAttempts {
         let updates = subscribe_latest(events, cancellation.scope(), "modpack-install-progress");
         let reply = self.client.submit(request, &mut cancellation);
         let watcher = cx.spawn(async move |attempts, cx| {
-            watch(attempts, key, updates, reply, cx).await;
+            Self::watch(attempts, key, updates, reply, cx).await;
         });
         Attempt {
             folder,
@@ -57,56 +57,58 @@ impl ModpackAttempts {
         attempt.task = Some(task);
         self.changed(key, cx);
     }
-}
 
-async fn watch(
-    attempts: WeakEntity<ModpackAttempts>,
-    key: AttemptKey,
-    mut updates: LatestSubscription<EventView<ModpackProgressEvent>>,
-    mut reply: ModpackInstallReply,
-    cx: &mut AsyncApp,
-) {
-    let result = loop {
-        tokio::select! {
-            biased;
-            result = &mut reply => break result,
-            changed = updates.changed() => {
-                if !changed {
-                    break reply.await;
-                }
-                if !apply_sample(&attempts, key, updates.latest(), cx) {
-                    return;
+    async fn watch(
+        attempts: WeakEntity<Self>,
+        key: AttemptKey,
+        mut updates: LatestSubscription<EventView<ModpackProgressEvent>>,
+        mut reply: ModpackInstallReply,
+        cx: &mut AsyncApp,
+    ) {
+        let result = loop {
+            tokio::select! {
+                biased;
+                result = &mut reply => break result,
+                changed = updates.changed() => {
+                    if !changed {
+                        break reply.await;
+                    }
+                    if !Self::apply_sample(&attempts, key, updates.latest(), cx) {
+                        return;
+                    }
                 }
             }
+        };
+        if !Self::apply_sample(&attempts, key, updates.try_latest(), cx) {
+            return;
         }
-    };
-    if !apply_sample(&attempts, key, updates.try_latest(), cx) {
-        return;
+        if attempts
+            .update(cx, |attempts, cx| {
+                let outcome = attempts
+                    .attempts
+                    .get_mut(&key)
+                    .map(|attempt| attempt.settle(result, cx));
+                outcome.map(|outcome| attempts.finished(key, outcome, cx))
+            })
+            .is_err()
+        {
+            tracing::debug!(?key, "modpack command settled after its registry closed");
+        }
     }
-    if attempts
-        .update(cx, |attempts, cx| {
-            if let Some(attempt) = attempts.attempts.get_mut(&key) {
-                let outcome = attempt.settle(result, cx);
-                attempts.finished(key, outcome, cx);
-            }
-        })
-        .is_err()
-    {
-        tracing::debug!(?key, "modpack command settled after its registry closed");
-    }
-}
 
-fn apply_sample(
-    attempts: &WeakEntity<ModpackAttempts>,
-    key: AttemptKey,
-    event: Option<EventView<ModpackProgressEvent>>,
-    cx: &mut AsyncApp,
-) -> bool {
-    event.is_none_or(|event| {
+    fn apply_sample(
+        attempts: &WeakEntity<Self>,
+        key: AttemptKey,
+        event: Option<EventView<ModpackProgressEvent>>,
+        cx: &mut AsyncApp,
+    ) -> bool {
+        let Some(event) = event else {
+            return true;
+        };
         attempts
             .update(cx, |attempts, cx| {
                 attempts.apply_progress(key, *event.payload(), cx)
             })
             .is_ok()
-    })
+    }
 }

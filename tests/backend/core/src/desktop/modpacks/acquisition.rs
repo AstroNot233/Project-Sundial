@@ -14,8 +14,8 @@ use axlauncher_state::profile::{Game, ProfileFolderName, StagedProfile, discover
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::{
-    Cancellation, ManualFilePrompt, ModpackPackState, StagedPack, download_remaining,
-    supply_manual_files, test_zip as zip,
+    Cancellation, ManualFilePrompt, ModpackPackState, StagedPack, supply_manual_files,
+    test_zip as zip,
 };
 use crate::desktop::curseforge::DesktopCurseForge;
 use crate::desktop::instances::DesktopInstances;
@@ -226,8 +226,7 @@ fn retry_only_requests_failed_pack_downloads() {
         unreachable: Some("first.jar"),
         calls: RefCell::default(),
     };
-    let result = futures::executor::block_on(download_remaining(
-        &mut pack,
+    let result = futures::executor::block_on(pack.download_remaining(
         &axlauncher_download_engine::Direct(&first),
         1,
         &cancellation,
@@ -243,8 +242,7 @@ fn retry_only_requests_failed_pack_downloads() {
         unreachable: None,
         calls: RefCell::default(),
     };
-    futures::executor::block_on(download_remaining(
-        &mut pack,
+    futures::executor::block_on(pack.download_remaining(
         &axlauncher_download_engine::Direct(&retry),
         1,
         &cancellation,
@@ -276,8 +274,7 @@ fn downloads_largest_first_and_reports_processed_bytes() {
         calls: RefCell::default(),
     };
     let states = RefCell::new(Vec::new());
-    let result = futures::executor::block_on(download_remaining(
-        &mut pack,
+    let result = futures::executor::block_on(pack.download_remaining(
         &axlauncher_download_engine::Direct(&server),
         1,
         &cancellation,
@@ -325,8 +322,7 @@ fn processed_bytes_include_failed_downloads_with_known_sizes() {
         calls: RefCell::default(),
     };
     let states = RefCell::new(Vec::new());
-    let result = futures::executor::block_on(download_remaining(
-        &mut pack,
+    let result = futures::executor::block_on(pack.download_remaining(
         &axlauncher_download_engine::Direct(&server),
         1,
         &cancellation,
@@ -376,8 +372,7 @@ fn cancellation_stops_pending_pack_downloads() {
     let mut pack = StagedPack::new(plan, &data, None, owner.stages()).unwrap();
     let cancellation = Cancellation::default();
     cancellation.cancel();
-    let result = futures::executor::block_on(download_remaining(
-        &mut pack,
+    let result = futures::executor::block_on(pack.download_remaining(
         &BlockingDownloader,
         1,
         &cancellation,

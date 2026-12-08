@@ -20,7 +20,7 @@ use axlauncher_ui::{
 
 use crate::discover::provider_label;
 use crate::i18n::{interpolate, tr};
-use crate::panel::discover_modpacks::{PackCheck, update_root};
+use crate::panel::discover_modpacks::PackCheck;
 
 use super::RootView;
 
@@ -69,7 +69,7 @@ impl RootView {
             false,
             move |menu, _, cx| {
                 let menu = match can_check {
-                    true => menu.item(check_item(view.clone(), id, checking, cx)),
+                    true => menu.item(Self::check_item(view.clone(), id, checking, cx)),
                     false => menu,
                 };
                 let view = view.clone();
@@ -77,7 +77,7 @@ impl RootView {
                     QuietMenuItem::new(tr(cx, "modpack-link.unlink"))
                         .icon(DesignIcon::Unlink)
                         .danger(true)
-                        .on_click(move |window, cx| confirm_unlink(&view, id, window, cx)),
+                        .on_click(move |window, cx| Self::confirm_unlink(&view, id, window, cx)),
                 )
             },
         ))
@@ -104,7 +104,7 @@ impl RootView {
                 None,
             ),
             PackCheck::Available(update) => {
-                let button = update_button(id, self.upgrade_pending(id, cx), cx);
+                let button = Self::update_button(id, self.upgrade_pending(id, cx), cx);
                 let label = interpolate(
                     tr(cx, "modpack-link.available"),
                     &[
@@ -115,7 +115,7 @@ impl RootView {
                 (label, NoteTone::Accent, IconName::Info, Some(button))
             }
             PackCheck::Failed(error) => {
-                let button = recheck_button(id, cx);
+                let button = Self::recheck_button(id, cx);
                 (
                     interpolate(tr(cx, "modpack-link.check-failed"), &[("error", error)]),
                     NoteTone::Danger,
@@ -159,70 +159,70 @@ impl RootView {
             cx,
         );
     }
-}
 
-fn check_item(
-    view: WeakEntity<RootView>,
-    id: InstanceId,
-    checking: bool,
-    cx: &App,
-) -> QuietMenuItem {
-    QuietMenuItem::new(tr(cx, "modpack-link.check"))
-        .icon(IconName::RefreshCw)
-        .disabled(checking)
-        .on_click(move |window, cx| {
-            update_root(&view, cx, |view, cx| view.check_pack_update(id, window, cx))
-        })
-}
+    fn check_item(
+        view: WeakEntity<Self>,
+        id: InstanceId,
+        checking: bool,
+        cx: &App,
+    ) -> QuietMenuItem {
+        QuietMenuItem::new(tr(cx, "modpack-link.check"))
+            .icon(IconName::RefreshCw)
+            .disabled(checking)
+            .on_click(move |window, cx| {
+                Self::update_root(&view, cx, |view, cx| view.check_pack_update(id, window, cx))
+            })
+    }
 
-fn update_button(id: InstanceId, pending: bool, cx: &Context<'_, RootView>) -> Button {
-    let label = if pending {
-        "modpack-link.updating"
-    } else {
-        "modpack-link.update"
-    };
-    tonal_button("instance-pack-update", pending, cx)
-        .label(tr(cx, label))
-        .on_click(cx.listener(move |view, _, _, cx| view.request_pack_upgrade(id, cx)))
-}
+    fn update_button(id: InstanceId, pending: bool, cx: &Context<'_, Self>) -> Button {
+        let label = if pending {
+            "modpack-link.updating"
+        } else {
+            "modpack-link.update"
+        };
+        tonal_button("instance-pack-update", pending, cx)
+            .label(tr(cx, label))
+            .on_click(cx.listener(move |view, _, _, cx| view.request_pack_upgrade(id, cx)))
+    }
 
-fn recheck_button(id: InstanceId, cx: &Context<'_, RootView>) -> Button {
-    compact_secondary_button("instance-pack-recheck", false, cx)
-        .label(tr(cx, "modpack-panel.retry"))
-        .on_click(cx.listener(move |view, _, window, cx| view.check_pack_update(id, window, cx)))
+    fn recheck_button(id: InstanceId, cx: &Context<'_, Self>) -> Button {
+        compact_secondary_button("instance-pack-recheck", false, cx)
+            .label(tr(cx, "modpack-panel.retry"))
+            .on_click(
+                cx.listener(move |view, _, window, cx| view.check_pack_update(id, window, cx)),
+            )
+    }
+
+    fn confirm_unlink(view: &WeakEntity<Self>, id: InstanceId, window: &mut Window, cx: &mut App) {
+        let Some(root) = view.upgrade() else {
+            return;
+        };
+        let Some(entry) = root.read(cx).content_instance_entry(id) else {
+            return;
+        };
+        let title = interpolate(
+            tr(cx, "modpack-link.unlink-title"),
+            &[("name", entry.name())],
+        );
+        let view = view.clone();
+        open_quiet_confirmation(
+            window,
+            cx,
+            ConfirmationKind::Destructive,
+            title,
+            tr(cx, "modpack-link.unlink-description"),
+            (
+                tr(cx, "modpacks.cancel"),
+                tr(cx, "modpack-link.unlink-confirm"),
+            ),
+            move |window, cx| {
+                Self::update_root(&view, cx, |view, cx| view.request_unlink(id, window, cx));
+            },
+        );
+    }
 }
 
 const UNLINK_PACK: axlauncher_scheduler::UiKey = "instance-unlink-pack";
-
-fn confirm_unlink(view: &WeakEntity<RootView>, id: InstanceId, window: &mut Window, cx: &mut App) {
-    let Some(root) = view.upgrade() else {
-        return;
-    };
-    let Some(entry) = root.read(cx).content_instance_entry(id) else {
-        return;
-    };
-    let title = interpolate(
-        tr(cx, "modpack-link.unlink-title"),
-        &[("name", entry.name())],
-    );
-    let view = view.clone();
-    open_quiet_confirmation(
-        window,
-        cx,
-        ConfirmationKind::Destructive,
-        title,
-        tr(cx, "modpack-link.unlink-description"),
-        (
-            tr(cx, "modpacks.cancel"),
-            tr(cx, "modpack-link.unlink-confirm"),
-        ),
-        move |window, cx| {
-            if let Err(error) = view.update(cx, |view, cx| view.request_unlink(id, window, cx)) {
-                tracing::debug!(%error, "modpack unlink confirmation arrived after the root view closed");
-            }
-        },
-    );
-}
 
 fn report_unlink(
     name: &str,

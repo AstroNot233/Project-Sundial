@@ -35,7 +35,7 @@ impl ContentIndexDebug {
         };
         let details = entry.catalog_details();
         let name = details.project_name.unwrap_or(path).to_owned();
-        if entry.pack.is_locked() {
+        if entry.is_pack_locked() {
             show_locked_versions(name, window, cx);
             return;
         }

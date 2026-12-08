@@ -5,7 +5,7 @@ use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use axlauncher_content_index::{fingerprint_file, hash_file};
@@ -21,25 +21,15 @@ use axlauncher_spi::{
 use axlauncher_storage::DataDir;
 use axlauncher_worker::{Cancellation, modrinth::DesktopModrinth};
 
-use super::{ModpackInspectView, blocking};
+use super::{
+    ModpackInspectView, blocking,
+    types::{ArchiveStamp, LocalArchive},
+};
 use crate::desktop::{content_catalog::ProjectKind, curseforge::DesktopCurseForge};
 
 pub(super) mod files;
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
-
-#[derive(Clone)]
-pub(super) struct LocalArchive {
-    path: PathBuf,
-    original: ArchiveStamp,
-    source: PackSource,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ArchiveStamp {
-    size: u64,
-    modified: SystemTime,
-}
 
 fn stamp(path: &Path) -> Option<ArchiveStamp> {
     let metadata = fs::metadata(path).ok()?;

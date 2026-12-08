@@ -10,8 +10,6 @@ use axlauncher_storage::{
     move_instance_folder, write_atomic,
 };
 
-mod merge;
-
 /// A version directory prepared on the registered root's filesystem.
 pub struct StagedInstance {
     pub(super) game: GameDir,
@@ -103,8 +101,13 @@ impl StagedInstance {
         }
         let vanilla = fs::read(ManagedFile::MinecraftVanillaInput.path(files))?;
         let loader = optional_read(&ManagedFile::MinecraftLoaderInput.path(files))?;
-        let document = merge::version_document(&vanilla, loader.as_deref(), &self.name, base)
-            .map_err(io::Error::other)?;
+        let document = crate::version_document::version_document(
+            &vanilla,
+            loader.as_deref(),
+            &self.name,
+            base,
+        )
+        .map_err(io::Error::other)?;
         write_atomic(
             &ManagedFile::MinecraftStagedVersion(&self.name).path(files),
             &document,
@@ -135,7 +138,7 @@ pub(super) fn accepts_pack_path(game: &GameDir, name: &str, relative: &str) -> b
 
 fn check_destination(game: &GameDir, name: &str, upgrade: bool) -> io::Result<()> {
     if upgrade {
-        let directory = crate::mutations::version_directory(game, name)?;
+        let directory = crate::version_directory(game, name)?;
         let settings = crate::sidecar::read(&directory)?;
         if !settings.isolated() || settings.pack().is_none() {
             return Err(io::ErrorKind::InvalidInput.into());

@@ -61,8 +61,19 @@ impl Snapshot {
         ))
     }
 
-    pub(super) fn files(&self) -> &BTreeMap<PackPath, DiskFile> {
-        &self.files
+    pub(super) fn compare(
+        &self,
+        old: &PackLock,
+        new: &PackLock,
+        projects: &Projects,
+    ) -> Result<UpgradePlan, ModpackInstallError> {
+        let plan = axlauncher_modpack::upgrade::plan_upgrade(old, new, &self.files, projects);
+        self.validate_layout(&plan)?;
+        Ok(plan)
+    }
+
+    pub(super) fn present_mode(&self, path: &PackPath) -> Option<bool> {
+        self.files.get(path).map(|file| file.disabled)
     }
 
     pub(super) fn incompatible(
@@ -98,7 +109,7 @@ impl Snapshot {
             .collect()
     }
 
-    pub(super) fn validate_layout(&self, plan: &UpgradePlan) -> Result<(), ModpackInstallError> {
+    fn validate_layout(&self, plan: &UpgradePlan) -> Result<(), ModpackInstallError> {
         let deleted: BTreeSet<_> = plan
             .rows
             .iter()
@@ -112,7 +123,12 @@ impl Snapshot {
         let installed = plan
             .rows
             .iter()
-            .filter(|row| !matches!(row.action, FileAction::Keep { .. }))
+            .filter(|row| {
+                !matches!(
+                    row.action,
+                    FileAction::Keep { .. } | FileAction::KeepMissing
+                )
+            })
             .filter_map(|row| row.next.as_ref());
         let obstruction = installed
             .filter_map(|path| self.blockers.get(path))

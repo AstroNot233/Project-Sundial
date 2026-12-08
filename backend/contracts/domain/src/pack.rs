@@ -166,6 +166,10 @@ fn valid_segment(segment: &str) -> bool {
     if segment.len() > MAX_SEGMENT_LENGTH || !crate::is_portable_directory_name(segment) {
         return false;
     }
+    !is_reserved_pack_device(segment)
+}
+
+fn is_reserved_pack_device(segment: &str) -> bool {
     let stem = segment
         .split('.')
         .next()
@@ -173,7 +177,7 @@ fn valid_segment(segment: &str) -> bool {
         .trim_end()
         .to_ascii_uppercase();
     // Pack paths also reserve port zero and device stems before Unicode whitespace.
-    !matches!(stem.as_str(), "COM0" | "LPT0") && !crate::is_windows_device(&stem)
+    matches!(stem.as_str(), "COM0" | "LPT0") || crate::is_windows_device(&stem)
 }
 
 #[cfg(test)]

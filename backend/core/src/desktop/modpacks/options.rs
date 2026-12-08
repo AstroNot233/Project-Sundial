@@ -4,29 +4,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_domain::pack::PackLink;
-use axlauncher_modpack::Pack;
+use axlauncher_modpack::{Pack, PlanOptions};
 use axlauncher_scheduler_backend::{CommandContext, SchedulerError};
-use axlauncher_state::{MinecraftRoot, profile::ProfileFolderName};
+use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::DataDir;
 
 use super::{
-    ModpackInstallError, ModpackOptionView, ModpackProgressEvent, archive::PackArchive,
-    command::plan_pack, install::PendingInstall, types::selected_options,
+    ModpackInstallError, ModpackOptionView, ModpackProgressEvent, archive::CatalogInstall,
+    types::selected_options,
 };
 use super::{
     archive,
     catalog::{self, CatalogPack},
-    command::progress,
+    progress::progress,
 };
 use crate::desktop::{
     curseforge::DesktopCurseForge,
     downloads::{StageKind, TaskOwner},
 };
-
-pub(super) struct CatalogInstall {
-    pub(super) link: PackLink,
-    pub(super) archive: PackArchive,
-}
 
 pub(super) struct AwaitingOptions {
     pub(super) catalog: CatalogInstall,
@@ -35,17 +30,15 @@ pub(super) struct AwaitingOptions {
     pub(super) automatic: bool,
     pub(super) owner: TaskOwner,
     pub(super) options: Vec<ModpackOptionView>,
-    pub(super) upgrade: Option<super::upgrade::UpgradeTarget>,
+    pub(super) upgrade: Option<super::request::UpgradeTarget>,
 }
 
 impl AwaitingOptions {
     pub(super) async fn plan(
-        mut self,
-        folder: ProfileFolderName,
+        &mut self,
         choices: BTreeSet<String>,
         context: &CommandContext<ModpackProgressEvent>,
-        content: &crate::desktop::content::ContentClient,
-    ) -> Result<super::command::Planned, ModpackInstallError> {
+    ) -> Result<axlauncher_modpack::InstallPlan, ModpackInstallError> {
         let pack = self.catalog.archive.pack();
         let selected = selected_options(pack, &choices)?;
         self.owner.resume();
@@ -53,15 +46,7 @@ impl AwaitingOptions {
         super::identify::files::identify_plan(&self.data, &mut plan, &self.owner.cancellation())
             .await?;
         self.catalog.link.options = choices;
-        if let Some(target) = self.upgrade.take() {
-            return super::upgrade::prepare_review(self, plan, target, content, context)
-                .await
-                .map(|review| super::command::Planned::Review(Box::new(review)));
-        }
-        let mut pending =
-            PendingInstall::new(self.data, folder, plan, self.minecraft, self.owner).await?;
-        pending.set_catalog(self.catalog);
-        Ok(super::command::Planned::Install(Box::new(pending)))
+        Ok(plan)
     }
 }
 
@@ -231,5 +216,33 @@ pub(super) fn awaiting_labels<'a>(
             () = task.cancelled() => Err(SchedulerError::Cancelled.into()),
             result = option_labels(waiting.catalog.archive.pack()) => Ok(result),
         }
+    })
+}
+
+pub(super) fn plan_pack<'a>(
+    pack: &'a axlauncher_modpack::Pack,
+    selected: &'a BTreeSet<axlauncher_modpack::OptionId>,
+    automatic: bool,
+    context: &'a CommandContext<ModpackProgressEvent>,
+    owner: &'a TaskOwner,
+) -> futures::future::BoxFuture<'a, Result<axlauncher_modpack::InstallPlan, ModpackInstallError>> {
+    Box::pin(async move {
+        let policy = PlanOptions::default().with_auto_download_restricted(automatic);
+        let stage = owner.stages().stage(StageKind::ResolvePack);
+        stage.start();
+        context.report(progress(owner));
+        let task = owner.cancellation();
+        let plan = tokio::select! {
+            biased;
+            () = context.cancellation().cancelled() => {
+                task.cancel();
+                return Err(SchedulerError::Cancelled.into());
+            }
+            () = task.cancelled() => return Err(SchedulerError::Cancelled.into()),
+            result = pack.plan(selected, policy, &crate::desktop::curseforge::DesktopCurseForge) =>
+                result.map_err(|error| ModpackInstallError::Preparation(error.to_string()))?,
+        };
+        stage.done();
+        Ok(plan)
     })
 }

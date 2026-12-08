@@ -14,9 +14,10 @@ use crate::modpacks::attempts::{Phase, UpgradeAttempt};
 use crate::ui_scheduler::submit_window_reply;
 
 use super::RootView;
+use crate::modpacks::attempts::AttemptOrigin;
 
 pub(in crate::panel) struct CheckedPack {
-    link: PackLink,
+    pub(in crate::panel) link: PackLink,
     status: PackCheck,
 }
 
@@ -31,15 +32,6 @@ impl RootView {
     pub(in crate::panel) fn pack_check(&self, entry: &Instance) -> Option<&PackCheck> {
         let checked = self.pack_checks.get(&entry.id())?;
         (entry.pack_link() == Some(&checked.link)).then_some(&checked.status)
-    }
-
-    pub(super) fn prune_pack_checks(&mut self) {
-        let instances = &self.instances;
-        self.pack_checks.retain(|id, checked| {
-            instances
-                .entries()
-                .any(|entry| entry.id() == *id && entry.pack_link() == Some(&checked.link))
-        });
     }
 
     pub(in crate::panel) fn check_pack_update(
@@ -161,7 +153,12 @@ impl RootView {
         let options = SettingsSnapshot::download_options(self.settings.as_ref());
         let request = ModpackRequest::upgrade(paths, instance, (**update).clone(), options);
         self.modpack_attempts.update(cx, |attempts, cx| {
-            attempts.submit_upgrade(origin, request, &self.events, cx)
+            attempts.submit(
+                Some(AttemptOrigin::Upgrade(origin)),
+                request,
+                &self.events,
+                cx,
+            )
         });
         cx.notify();
     }

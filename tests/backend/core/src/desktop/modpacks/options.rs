@@ -14,10 +14,10 @@ use axlauncher_storage::ScratchSpace;
 use super::*;
 use crate::desktop::downloads::{DownloadTaskKind, NeedsAction, TaskState};
 use crate::desktop::modpacks::{
-    archive::PackArchive,
+    archive::{CatalogInstall, PackArchive},
     finalize::finish_options,
     install::begin_pack_task,
-    options::{AwaitingOptions, CatalogInstall, option_labels, upgrade_defaults},
+    options::{AwaitingOptions, option_labels, upgrade_defaults},
 };
 
 #[test]

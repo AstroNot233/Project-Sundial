@@ -3,7 +3,7 @@
 
 use gpui_kit::base::LogicalStyledExt;
 
-use super::{
+use crate::cart::{
     ROW_VERSION_LINE, ROW_VERSION_TEXT, SELECTOR_HEIGHT, SELECTOR_INSET, SELECTOR_RADIUS,
     selector_body,
 };

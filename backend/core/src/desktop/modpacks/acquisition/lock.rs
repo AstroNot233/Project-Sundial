@@ -8,7 +8,7 @@ use axlauncher_domain::pack::{LockedFile, PackLock, PackPath};
 use axlauncher_modpack::{Download, InstallPlan};
 use axlauncher_worker::Cancellation;
 
-pub(super) fn build_lock(
+pub(in crate::desktop::modpacks) fn build_lock(
     plan: &InstallPlan,
     staging: &Path,
     cancel: &Cancellation,
@@ -28,7 +28,7 @@ pub(super) fn build_lock(
     Ok(lock)
 }
 
-pub(super) fn candidate_lock(
+pub(in crate::desktop::modpacks) fn candidate_lock(
     plan: &InstallPlan,
     cancelled: &impl Fn() -> bool,
 ) -> Result<PackLock, String> {
@@ -65,7 +65,7 @@ pub(super) fn candidate_lock(
     Ok(lock)
 }
 
-pub(super) fn enabled_path(path: &str) -> Result<PackPath, String> {
+pub(in crate::desktop::modpacks) fn enabled_path(path: &str) -> Result<PackPath, String> {
     let enabled = path.strip_suffix(".disabled").unwrap_or(path);
     PackPath::parse(enabled).map_err(|error| error.to_string())
 }
@@ -123,5 +123,5 @@ fn locked_file(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/core/src/desktop/modpacks/lock.rs"]
+#[path = "../../../../../../tests/backend/core/src/desktop/modpacks/acquisition/lock.rs"]
 mod tests;

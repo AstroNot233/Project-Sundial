@@ -102,16 +102,16 @@ impl Discover {
                 .gap_2()
                 .flex_wrap()
                 .child(list_meta(Some(DesignIcon::Package.into()), label, cx))
-                .children(upgrade.map(|id| upgrade_button(id, cx)))
+                .children(upgrade.map(|id| Self::upgrade_button(id, cx)))
                 .into_any_element(),
         )
     }
-}
 
-fn upgrade_button(id: InstanceId, cx: &Context<'_, Discover>) -> Button {
-    compact_secondary_button("modpack-update-instance", false, cx)
-        .label(tr(cx, "modpack-panel.update-instance"))
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(DiscoverEvent::UpgradeInstance(id))))
+    fn upgrade_button(id: InstanceId, cx: &Context<'_, Self>) -> Button {
+        compact_secondary_button("modpack-update-instance", false, cx)
+            .label(tr(cx, "modpack-panel.update-instance"))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(DiscoverEvent::UpgradeInstance(id))))
+    }
 }
 
 pub(super) fn channel_label(channel: Option<ReleaseChannel>, cx: &App) -> Option<&'static str> {

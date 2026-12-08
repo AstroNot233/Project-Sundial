@@ -10,7 +10,10 @@ use axlauncher_state::{
     profile::{self, Game, Profile},
 };
 
-use super::{ModpackInstallError, ModpackProgressEvent, blocking, options::AwaitingOptions};
+use super::{
+    ModpackInstallError, ModpackProgressEvent, PackGameChange, PackUpgradeReview, ReviewDecision,
+    blocking, options::AwaitingOptions, request::UpgradeTarget,
+};
 use crate::desktop::{
     content::{ContentClient, ContentInstance, DesktopContent},
     data::DataRoot,
@@ -20,30 +23,22 @@ mod native;
 mod review;
 mod snapshot;
 mod write;
-pub use review::{
-    PackGameChange, PackReviewGroup, PackReviewRow, PackUpgradeReview, ReviewDecision,
-};
 use snapshot::Snapshot;
 
-pub(super) use write::{PublicationInput, publish};
+pub(super) use write::PublicationInput;
 
-#[derive(Clone)]
-pub(super) struct UpgradeTarget {
-    pub(super) source: ContentInstance,
-    pub(super) installed: PackLink,
-}
-
-impl UpgradeTarget {
-    pub(super) fn is_native(&self) -> bool {
-        matches!(
-            self.source.key(),
-            Some(crate::desktop::instance_model::InstanceKey::Minecraft { .. })
-        )
+pub(super) fn publish(
+    input: PublicationInput<'_>,
+    accepted: &AcceptedUpgrade,
+) -> Result<super::ModpackTerminalOutcome, ModpackInstallError> {
+    match &accepted.reviewed.source {
+        ReviewedSource::Workspace(profile) => write::publish_workspace(input, accepted, profile),
+        ReviewedSource::Native { root, record } => native::publish(input, accepted, root, record),
     }
 }
 
 pub(super) struct AwaitingReview {
-    pub(super) waiting: AwaitingOptions,
+    waiting: AwaitingOptions,
     pub(super) plan: InstallPlan,
     pub(super) approved: ReviewedUpgrade,
     pub(super) review: PackUpgradeReview,
@@ -96,7 +91,7 @@ impl ReviewedSource {
 
     fn game(&self) -> Option<Game> {
         match self {
-            Self::Workspace(profile) => profile.game().cloned(),
+            Self::Workspace(profile) => profile.map_game(Clone::clone),
             Self::Native { record, .. } => {
                 let game = record.game();
                 let base = Game::new(game.minecraft()?);
@@ -201,6 +196,23 @@ impl AcceptedUpgrade {
 }
 
 impl AwaitingReview {
+    pub(super) fn task_id(&self) -> crate::desktop::downloads::TaskId {
+        self.waiting.owner.id()
+    }
+
+    pub(super) fn cancellation(&self) -> axlauncher_worker::Cancellation {
+        self.waiting.owner.cancellation()
+    }
+
+    pub(super) fn wait_for_review(self) -> Option<Self> {
+        use crate::desktop::downloads::{NeedsAction, TaskOutcome};
+        if self.waiting.owner.needs_action(NeedsAction::Review) {
+            return Some(self);
+        }
+        self.waiting.owner.finish(TaskOutcome::Cancelled);
+        None
+    }
+
     pub(super) fn is_native(&self) -> bool {
         self.approved.target.is_native()
     }
@@ -210,40 +222,29 @@ impl AwaitingReview {
         self.waiting
     }
 
-    pub(super) async fn accept(
+    pub(super) fn approve(
         mut self,
         decision: ReviewDecision,
-        folder: axlauncher_state::profile::ProfileFolderName,
-    ) -> Result<super::install::PendingInstall, ModpackInstallError> {
+    ) -> (AwaitingOptions, InstallPlan, AcceptedUpgrade) {
         let resolutions = decision.resolutions();
         let required = self.approved.diff.required_files(&resolutions);
         self.plan.retain(|path| {
             super::lock::enabled_path(path).is_ok_and(|path| required.contains(&path))
         });
         self.waiting.owner.resume();
-        let mut pending = super::install::PendingInstall::new_upgrade(
-            self.waiting.data,
-            folder,
+        (
+            self.waiting,
             self.plan,
-            self.waiting.owner,
             AcceptedUpgrade {
                 reviewed: self.approved,
                 decision,
             },
         )
-        .await?;
-        pending.set_catalog(self.waiting.catalog);
-        Ok(pending)
     }
 }
 
 pub(super) fn linked_profile(profile: &Profile) -> Result<&PackLink, String> {
-    if profile.game().is_none_or(Game::is_runtime_isolated) {
-        return Err("Only workspace instances with a shared runtime can update a modpack.".into());
-    }
-    profile
-        .pack()
-        .ok_or_else(|| "The instance is no longer linked to a modpack.".into())
+    profile.link_for_shared_runtime().map_err(str::to_owned)
 }
 
 pub(super) fn game_for(plan: &InstallPlan) -> Game {
@@ -330,7 +331,7 @@ fn review_target(
     let previous = source
         .game()
         .ok_or_else(|| message("The installed Minecraft version could not be identified."))?;
-    let game_change = review::game_change(&previous, &game);
+    let game_change = super::types::review::game_change(&previous, &game);
     let mods = if game_change.is_some() {
         crate::desktop::on_worker(content.plan_upgrade_mods(&target.source, &game))
             .map_err(message)?
@@ -350,9 +351,7 @@ fn review_target(
     )?;
     let mut identified = old.clone();
     super::identify::files::fill_missing(&mut identified, origins);
-    let diff =
-        axlauncher_modpack::upgrade::plan_upgrade(&identified, &next, disk.files(), &projects);
-    disk.validate_layout(&diff)?;
+    let diff = disk.compare(&identified, &next, &projects)?;
     let incompatible = disk.incompatible(&diff, &mods)?;
     Ok((
         ReviewedUpgrade {

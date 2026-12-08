@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use axlauncher_minecraft_instances::NativePackSource;
+use axlauncher_minecraft_instances::{NativePackSource, NativePackUpgrade};
 use axlauncher_scheduler_backend::SchedulerError;
 use axlauncher_state::MinecraftRoot;
 
@@ -45,7 +45,7 @@ pub(super) fn publish(
     let commits = instances
         .begin_change(CommitSelection::Preserve)
         .map_err(message)?;
-    let upgrade = staged.copy_for_pack_upgrade(expected).map_err(drift)?;
+    let upgrade = NativePackUpgrade::prepare(staged, expected).map_err(drift)?;
     let directory = staged.directory();
     let cancel = input.task.cancellation();
     reviewed

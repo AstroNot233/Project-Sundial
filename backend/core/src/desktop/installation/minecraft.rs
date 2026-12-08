@@ -42,7 +42,7 @@ impl StagedMinecraftPack {
     }
 
     pub(in crate::desktop) fn upgrade_payload(&self) -> PathBuf {
-        ManagedFile::MinecraftUpgradePayload.path(self.target.stage.staging())
+        self.target.upgrade_payload()
     }
 
     pub(in crate::desktop) fn upgrade_stage(
@@ -50,9 +50,7 @@ impl StagedMinecraftPack {
         data: &DataDir,
         target: &InstallTarget,
     ) -> Result<&StagedInstance, String> {
-        require_registration(data, &self.target.root)?;
-        self.target.check_inputs(target.is_loader())?;
-        Ok(&self.target.stage)
+        self.target.upgrade_for(data, target.is_loader())
     }
 
     pub fn directory(&self) -> &Path {
@@ -94,10 +92,7 @@ impl StagedMinecraftPack {
         let _lock = staged.lock(data)?;
         let instance = staged.instance();
         if let Some((link, lock)) = pack {
-            staged
-                .stage
-                .set_pack(link, lock)
-                .map_err(|error| error.to_string())?;
+            staged.set_pack(link, lock)?;
         }
         let path = staged.publish(data, target.0.game_version(), target.is_loader(), None)?;
         commit.publish_caused(
@@ -119,6 +114,22 @@ struct NativeStage {
 }
 
 impl NativeStage {
+    fn upgrade_payload(&self) -> PathBuf {
+        ManagedFile::MinecraftUpgradePayload.path(self.stage.staging())
+    }
+
+    fn upgrade_for(&self, data: &DataDir, loader: bool) -> Result<&StagedInstance, String> {
+        require_registration(data, &self.root)?;
+        self.check_inputs(loader)?;
+        Ok(&self.stage)
+    }
+
+    fn set_pack(&mut self, link: &PackLink, lock: &PackLock) -> Result<(), String> {
+        self.stage
+            .set_pack(link, lock)
+            .map_err(|error| error.to_string())
+    }
+
     fn new(
         data: &DataDir,
         root: &MinecraftRoot,

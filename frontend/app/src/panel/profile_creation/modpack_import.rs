@@ -16,6 +16,7 @@ use axlauncher_ui::{
 
 use crate::file_picker::choose_file;
 use crate::i18n::{interpolate, tr};
+use crate::modpacks::attempts::{AttemptAction, AttemptOrigin};
 use crate::modpacks::{
     attempts::ModpackAttempts,
     import::{ImportRequest, open_import},
@@ -90,7 +91,7 @@ impl RootView {
         let view = cx.entity().downgrade();
         let data = data.clone();
         let submit = Rc::new(move |request, window: &mut Window, cx: &mut App| {
-            submit_local(&view, &data, request, window, cx)
+            Self::submit_local(&view, &data, request, window, cx)
         });
         open_import(pack, roots, folders, submit, window, cx);
     }
@@ -120,7 +121,12 @@ impl RootView {
             import.destination,
         );
         self.modpack_attempts.update(cx, |attempts, cx| {
-            attempts.submit_local(name.clone(), request, &self.events, cx)
+            attempts.submit(
+                Some(AttemptOrigin::Local(name.clone())),
+                request,
+                &self.events,
+                cx,
+            )
         });
         let message = interpolate(tr(cx, "modpack-toast.started"), &[("name", &name)]);
         window.push_notification(quiet_toast(NotificationType::Info, message, cx), cx);
@@ -158,13 +164,33 @@ impl RootView {
         }
         self.modpack_attempts
             .update(cx, |attempts, cx| match *action {
-                ManualAction::Skip(_) => attempts.skip_files(key, options, &self.events, cx),
-                ManualAction::Abandon(_) => attempts.abandon(key, cx),
-                ManualAction::Retry(_) => attempts.continue_files(key, options, &self.events, cx),
+                ManualAction::Skip(_) => {
+                    attempts.act(key, AttemptAction::SkipFiles, options, &self.events, cx)
+                }
+                ManualAction::Abandon(_) => {
+                    attempts.act(key, AttemptAction::Abandon, options, &self.events, cx)
+                }
+                ManualAction::Retry(_) => {
+                    attempts.act(key, AttemptAction::ContinueFiles, options, &self.events, cx)
+                }
                 ManualAction::ChooseOptions(_)
                 | ManualAction::OpenManual(_)
                 | ManualAction::Review(_) => (),
             });
+    }
+
+    fn submit_local(
+        view: &WeakEntity<Self>,
+        data: &DataRoot,
+        request: ImportRequest,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Err(error) = view.update(cx, |view, cx| {
+            view.install_local_pack(data, request, window, cx)
+        }) {
+            tracing::debug!(%error, "modpack import arrived after the root view closed");
+        }
     }
 }
 
@@ -180,18 +206,4 @@ async fn inspect_selection(
         .await
         .map(Some)
         .map_err(|error| error.to_string())
-}
-
-fn submit_local(
-    view: &WeakEntity<RootView>,
-    data: &DataRoot,
-    request: ImportRequest,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let Err(error) = view.update(cx, |view, cx| {
-        view.install_local_pack(data, request, window, cx)
-    }) {
-        tracing::debug!(%error, "modpack import arrived after the root view closed");
-    }
 }

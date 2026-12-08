@@ -71,7 +71,7 @@ impl ContentInstance {
         Self::profile_entry(
             entry.directory.clone(),
             entry.profile.id().to_owned(),
-            entry.profile.pack().is_some(),
+            entry.profile.is_linked(),
         )
     }
 
@@ -336,7 +336,7 @@ fn cache_lock_error(error: axlauncher_storage::LockError) -> ContentError {
 }
 
 fn profile_target(profile: &Profile) -> Option<GameTarget> {
-    let game = profile.game()?;
+    let game = profile.map_game(|game| game)?;
     Some(GameTarget {
         minecraft: game.minecraft.clone(),
         loader: game.loader.as_ref().map(|loader| loader.kind.clone()),

@@ -6,11 +6,27 @@ use std::{
     path::PathBuf,
 };
 
+use axlauncher_domain::pack::PackLink;
 use axlauncher_state::MinecraftRoot;
 use axlauncher_storage::DataDir;
 
 use super::{CatalogPack, ModpackInspectView, ModpackResume, PackUpdate, ReviewDecision};
 use crate::desktop::{content::ContentInstance, data::DataRoot, settings::DownloadOptions};
+
+#[derive(Clone)]
+pub(super) struct UpgradeTarget {
+    pub(super) source: ContentInstance,
+    pub(super) installed: PackLink,
+}
+
+impl UpgradeTarget {
+    pub(super) fn is_native(&self) -> bool {
+        matches!(
+            self.source.key(),
+            Some(crate::desktop::instance_model::InstanceKey::Minecraft { .. })
+        )
+    }
+}
 
 #[derive(Clone)]
 pub(super) enum Source {

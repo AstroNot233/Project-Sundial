@@ -24,8 +24,7 @@ use crate::desktop::{
 };
 
 use super::{
-    AcceptedUpgrade, ModpackInstallError, ReviewedSource, ReviewedUpgrade, message,
-    snapshot::actual_path,
+    AcceptedUpgrade, ModpackInstallError, ReviewedUpgrade, message, snapshot::actual_path,
 };
 use crate::desktop::modpacks::{
     ModpackTerminalOutcome, acquisition::StagedPack, lock::enabled_path,
@@ -41,19 +40,7 @@ pub(in crate::desktop::modpacks) struct PublicationInput<'a> {
     pub(in crate::desktop::modpacks) task: &'a TaskStages,
 }
 
-pub(in crate::desktop::modpacks) fn publish(
-    input: PublicationInput<'_>,
-    accepted: &AcceptedUpgrade,
-) -> Result<ModpackTerminalOutcome, ModpackInstallError> {
-    match &accepted.reviewed.source {
-        ReviewedSource::Workspace(profile) => publish_workspace(input, accepted, profile),
-        ReviewedSource::Native { root, record } => {
-            super::native::publish(input, accepted, root, record)
-        }
-    }
-}
-
-fn publish_workspace(
+pub(super) fn publish_workspace(
     input: PublicationInput<'_>,
     accepted: &AcceptedUpgrade,
     expected: &Profile,
@@ -71,13 +58,13 @@ fn publish_workspace(
         return Err(ModpackInstallError::UpgradeDrift);
     }
     let staged = StagedProfile::new(input.data.path(DataPath::Profiles))?;
-    let name = &expected.instance.name;
+    let name = expected.name();
     let (profile, snapshot) = staged
         .copy_for_upgrade(
             input.data,
             source.directory(),
             expected,
-            name.clone(),
+            name.to_owned(),
             input.game.clone(),
         )
         .map_err(drift)?;
@@ -181,7 +168,7 @@ pub(super) fn apply(
             release: &input.link.archive_sha1,
         };
         if let Some((path, file)) = edit.apply(row)? {
-            lock.files.insert(path.clone(), file.clone());
+            lock.files.insert(path.clone(), file);
         }
     }
     for path in &reviewed.incompatible {
@@ -231,20 +218,26 @@ impl<'a> Edit<'a> {
     fn apply(
         &self,
         row: &'a UpgradeRow,
-    ) -> Result<Option<(&'a PackPath, &'a LockedFile)>, ModpackInstallError> {
+    ) -> Result<Option<(&'a PackPath, LockedFile)>, ModpackInstallError> {
         let reviewed = &self.accepted.reviewed;
         let previous = row.previous.as_ref();
         let use_pack = previous.is_some_and(|path| self.accepted.decision.uses_pack(path.as_str()));
         if matches!(row.action, FileAction::Keep { .. }) {
-            return Ok(row.next.as_ref().and_then(|path| self.unchanged(path)));
+            return Ok(row
+                .next
+                .as_ref()
+                .and_then(|path| self.unchanged(path))
+                .map(|(path, file)| (path, file.clone())));
+        }
+        if row.action == FileAction::KeepMissing {
+            return self.keep_missing(row).map(Some);
         }
         if matches!(row.action, FileAction::Conflict(_)) && !use_pack {
             return Ok(previous
                 .filter(|_| row.next.is_some())
-                .and_then(|path| Some((path, reviewed.old.files.get(path)?))));
+                .and_then(|path| Some((path, reviewed.old.files.get(path)?.clone()))));
         }
-        let before =
-            previous.and_then(|path| Some((path, reviewed.disk.files().get(path)?.disabled)));
+        let before = previous.and_then(|path| Some((path, reviewed.disk.present_mode(path)?)));
         match row.action {
             FileAction::Delete | FileAction::Conflict(Conflict::ModifiedRemoved) => {
                 let (path, disabled) = before.ok_or_else(invalid_plan)?;
@@ -252,8 +245,34 @@ impl<'a> Edit<'a> {
                 self.staged.remove(path.as_str())?;
                 Ok(None)
             }
-            _ => self.install(row, before).map(Some),
+            _ => self
+                .install(row, before)
+                .map(|(path, file)| Some((path, file.clone()))),
         }
+    }
+
+    fn keep_missing(
+        &self,
+        row: &'a UpgradeRow,
+    ) -> Result<(&'a PackPath, LockedFile), ModpackInstallError> {
+        let path = row.next.as_ref().ok_or_else(invalid_plan)?;
+        let reviewed = &self.accepted.reviewed;
+        let mut file = reviewed
+            .next
+            .files
+            .get(path)
+            .cloned()
+            .ok_or_else(invalid_plan)?;
+        if file.sha1.is_empty() {
+            let previous = row
+                .previous
+                .as_ref()
+                .and_then(|path| reviewed.old.files.get(path))
+                .ok_or_else(invalid_plan)?;
+            // An unfetched MD5-only release has no SHA-1 to replace the last verified digest.
+            file.sha1.clone_from(&previous.sha1);
+        }
+        Ok((path, file))
     }
 
     fn unchanged(&self, path: &'a PackPath) -> Option<(&'a PackPath, &'a LockedFile)> {

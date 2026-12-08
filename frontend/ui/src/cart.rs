@@ -14,20 +14,14 @@ use crate::{
     v_flex,
 };
 
-mod form;
-pub use form::{
-    NoteTone, cart_field, cart_field_trigger, cart_hint, cart_note, cart_pack_summary,
-    cart_row_status,
-};
-
 const PANEL_WIDTH: crate::Pixels = px(300.);
 const SECTION_TOP: crate::Pixels = px(16.);
 const SECTION_INSET: crate::Pixels = px(16.);
 const SECTION_BOTTOM: crate::Pixels = px(14.);
 const SECTION_GAP: crate::Pixels = px(12.);
-const SELECTOR_HEIGHT: crate::Pixels = px(60.);
-const SELECTOR_RADIUS: crate::Pixels = px(12.);
-const SELECTOR_INSET: crate::Pixels = px(10.);
+pub(super) const SELECTOR_HEIGHT: crate::Pixels = px(60.);
+pub(super) const SELECTOR_RADIUS: crate::Pixels = px(12.);
+pub(super) const SELECTOR_INSET: crate::Pixels = px(10.);
 const SELECTOR_ART: crate::Pixels = px(40.);
 const HEADER_HEIGHT: crate::Pixels = px(44.);
 const ROW_HEIGHT: crate::Pixels = px(52.);
@@ -39,8 +33,8 @@ const ROW_ART: crate::Pixels = px(32.);
 const ROW_ART_RADIUS: crate::Pixels = px(8.);
 const ROW_NAME_TEXT: crate::Pixels = px(13.);
 const ROW_NAME_LINE: crate::Pixels = px(18.);
-const ROW_VERSION_TEXT: crate::Pixels = px(11.);
-const ROW_VERSION_LINE: crate::Pixels = px(14.);
+pub(super) const ROW_VERSION_TEXT: crate::Pixels = px(11.);
+pub(super) const ROW_VERSION_LINE: crate::Pixels = px(14.);
 const REMOVE_SIZE: crate::Pixels = px(24.);
 const REMOVE_RADIUS: crate::Pixels = px(7.);
 const REMOVE_ICON: crate::Pixels = px(14.);
@@ -142,7 +136,7 @@ pub fn cart_instance_selector(
         ))
 }
 
-fn selector_body(
+pub(super) fn selector_body(
     art: impl crate::IntoElement,
     name: impl Into<SharedString>,
     meta: impl crate::IntoElement,

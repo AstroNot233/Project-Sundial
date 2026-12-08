@@ -13,7 +13,7 @@ use super::{
 
 /// Reads the lock only while the profile names a pack.
 pub fn read_pack_lock(directory: &Path) -> Result<Option<PackLock>, DiscoveryError> {
-    if !read(directory)?.is_some_and(|profile| profile.pack.is_some()) {
+    if !read(directory)?.is_some_and(|profile| profile.is_linked()) {
         return Ok(None);
     }
     let path = ManagedFile::InstancePackLock.path(directory);
@@ -45,18 +45,15 @@ pub fn unlink_pack(
         directory,
         expected_id,
         begin_commit,
-        EditFinalization::RemovePackLock,
+        EditFinalization::AfterCommit(Box::new(|| remove_lock(directory))),
         |profile, document| {
-            profile.pack = None;
-            if let Some(fields) = document.as_object_mut() {
-                fields.remove("pack");
-            }
+            profile.unlink(document);
             Ok(())
         },
     )
 }
 
-pub(super) fn remove_lock(directory: &Path) -> Result<(), ProfileUpdateError> {
+fn remove_lock(directory: &Path) -> Result<(), ProfileUpdateError> {
     let path = ManagedFile::InstancePackLock.path(directory);
     remove_file(&path).map_err(|source| ProfileUpdateError::PackLockCleanup { path, source })
 }
@@ -67,7 +64,7 @@ pub(super) fn write_staged_lock(
     lock: Option<&PackLock>,
 ) -> Result<(), ProfileWriteError> {
     let path = ManagedFile::InstancePackLock.path(directory);
-    let result = match (profile.pack.is_some(), lock) {
+    let result = match (profile.is_linked(), lock) {
         (true, Some(lock)) => {
             lock.validate()
                 .map_err(|reason| ProfileWriteError::Invalid {

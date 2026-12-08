@@ -147,7 +147,7 @@ fn select_upgrade(
     let entry = entries
         .get(selection.relative_path.as_str())
         .ok_or(SwitchOutcome::Changed)?;
-    if entry.pack.is_locked()
+    if entry.is_pack_locked()
         || crate::desktop::events::content::listing::is_pack_owned(
             pack_lock,
             &selection.relative_path,

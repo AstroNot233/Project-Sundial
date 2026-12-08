@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::BTreeSet;
-
 use axlauncher_core::desktop::{
     content_catalog::Provider,
-    instance_model::{Instance, InstanceId, InstanceRoot},
+    instance_model::{Instance, InstanceId},
     modpacks::{ModpackClient, ModpackTerminalOutcome},
-    settings::MinecraftRoot,
 };
 use axlauncher_ui::{
     App, Context, Entity, NotificationType, WeakEntity, Window, WindowExt, quiet_toast,
@@ -16,10 +13,7 @@ use axlauncher_ui::{
 
 use crate::discover::{Discover, DiscoverEvent, LinkedPack};
 use crate::i18n::{interpolate, tr};
-use crate::modpacks::{
-    attempts::{AttemptEvent, AttemptKey, ModpackAttempts},
-    install_folder::TakenFolders,
-};
+use crate::modpacks::attempts::{AttemptEvent, AttemptKey, ModpackAttempts};
 
 use super::RootView;
 
@@ -29,37 +23,6 @@ mod updates;
 pub(super) use updates::{CheckedPack, PackCheck};
 
 impl RootView {
-    pub(super) fn sync_modpack_context(&mut self, cx: &mut Context<'_, Self>) {
-        self.prune_pack_checks();
-        let linked = self.instances.entries().filter_map(linked_pack).collect();
-        self.discover
-            .update(cx, |view, cx| view.set_linked_packs(linked, cx));
-    }
-
-    fn registered_pack_roots(&self) -> Vec<MinecraftRoot> {
-        self.settings
-            .as_ref()
-            .map(|settings| settings.minecraft_roots().cloned().collect::<Vec<_>>())
-            .unwrap_or_default()
-    }
-
-    pub(super) fn pack_destinations(&self) -> (Vec<MinecraftRoot>, TakenFolders) {
-        let roots = self.registered_pack_roots();
-        let folders = std::iter::once(InstanceRoot::Workspace)
-            .chain(roots.iter().cloned().map(InstanceRoot::Minecraft))
-            .map(|root| {
-                let folders = self
-                    .instances
-                    .entries()
-                    .filter(|entry| entry.location().belongs_to(&root))
-                    .filter_map(folder_name)
-                    .collect::<BTreeSet<_>>();
-                (root, folders)
-            })
-            .collect();
-        (roots, folders)
-    }
-
     pub(super) fn discover_pack_event(
         &mut self,
         _: &Entity<Discover>,
@@ -121,58 +84,83 @@ impl RootView {
         let Some(notice) = notice else {
             return;
         };
-        show_attempt_toast(outcome, notice, cx.entity().downgrade(), *key, window, cx);
+        Self::show_attempt_toast(outcome, notice, cx.entity().downgrade(), *key, window, cx);
+    }
+
+    fn show_attempt_toast(
+        outcome: &ModpackTerminalOutcome,
+        (tone, message): (NotificationType, String),
+        root: WeakEntity<Self>,
+        key: AttemptKey,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let toast = quiet_toast(tone, message, cx);
+        let toast = match *outcome {
+            ModpackTerminalOutcome::NeedsOptions { .. } => quiet_toast_action(
+                toast,
+                "modpack-toast-options",
+                tr(cx, "downloads.choose-options"),
+                move |window, cx| Self::open_options(&root, key, window, cx),
+            ),
+            ModpackTerminalOutcome::NeedsReview => quiet_toast_action(
+                toast,
+                "modpack-toast-review",
+                tr(cx, "downloads.review"),
+                move |window, cx| {
+                    Self::update_root(&root, cx, |view, cx| view.open_pack_review(key, window, cx))
+                },
+            ),
+            ModpackTerminalOutcome::Installed { instance, .. } => quiet_toast_action(
+                toast,
+                "modpack-toast-open",
+                tr(cx, "modpack-toast.open-instance"),
+                move |window, cx| Self::open_instance(&root, instance, window, cx),
+            ),
+            ModpackTerminalOutcome::NeedsFiles {
+                manual_files: 1.., ..
+            } => quiet_toast_action(
+                toast,
+                "modpack-toast-files",
+                tr(cx, "modpack-attempt.resolve"),
+                move |window, cx| Self::open_files(&root, key, window, cx),
+            ),
+            _ => toast,
+        };
+        window.push_notification(toast, cx);
+    }
+
+    fn open_files(root: &WeakEntity<Self>, key: AttemptKey, window: &mut Window, cx: &mut App) {
+        Self::update_root(root, cx, |view, cx| view.open_pack_files(key, window, cx));
+    }
+
+    fn open_options(root: &WeakEntity<Self>, key: AttemptKey, window: &mut Window, cx: &mut App) {
+        Self::update_root(root, cx, |view, cx| view.open_pack_options(key, window, cx));
+    }
+
+    fn open_instance(
+        root: &WeakEntity<Self>,
+        instance: InstanceId,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::update_root(root, cx, |view, cx| {
+            view.show_instance_content(instance, window, cx)
+        });
+    }
+
+    pub(in crate::panel) fn update_root(
+        root: &WeakEntity<Self>,
+        cx: &mut App,
+        apply: impl FnOnce(&mut Self, &mut Context<'_, Self>),
+    ) {
+        if let Err(error) = root.update(cx, apply) {
+            tracing::debug!(%error, "modpack action arrived after the root view closed");
+        }
     }
 }
 
-fn show_attempt_toast(
-    outcome: &ModpackTerminalOutcome,
-    (tone, message): (NotificationType, String),
-    root: WeakEntity<RootView>,
-    key: AttemptKey,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let toast = quiet_toast(tone, message, cx);
-    let toast = match *outcome {
-        ModpackTerminalOutcome::NeedsOptions { .. } => quiet_toast_action(
-            toast,
-            "modpack-toast-options",
-            tr(cx, "downloads.choose-options"),
-            move |window, cx| open_options(&root, key, window, cx),
-        ),
-        ModpackTerminalOutcome::NeedsReview => quiet_toast_action(
-            toast,
-            "modpack-toast-review",
-            tr(cx, "downloads.review"),
-            move |window, cx| {
-                update_root(&root, cx, |view, cx| view.open_pack_review(key, window, cx))
-            },
-        ),
-        ModpackTerminalOutcome::Installed { instance, .. } => quiet_toast_action(
-            toast,
-            "modpack-toast-open",
-            tr(cx, "modpack-toast.open-instance"),
-            move |window, cx| open_instance(&root, instance, window, cx),
-        ),
-        ModpackTerminalOutcome::NeedsFiles {
-            manual_files: 1.., ..
-        } => quiet_toast_action(
-            toast,
-            "modpack-toast-files",
-            tr(cx, "modpack-attempt.resolve"),
-            move |window, cx| open_files(&root, key, window, cx),
-        ),
-        _ => toast,
-    };
-    window.push_notification(toast, cx);
-}
-
-fn open_files(root: &WeakEntity<RootView>, key: AttemptKey, window: &mut Window, cx: &mut App) {
-    update_root(root, cx, |view, cx| view.open_pack_files(key, window, cx));
-}
-
-fn linked_pack(entry: &Instance) -> Option<LinkedPack> {
+pub(super) fn linked_pack(entry: &Instance) -> Option<LinkedPack> {
     let link = entry.pack_link()?;
     Some(LinkedPack {
         provider: Provider::from(link.project.platform()?),
@@ -183,22 +171,7 @@ fn linked_pack(entry: &Instance) -> Option<LinkedPack> {
     })
 }
 
-fn open_options(root: &WeakEntity<RootView>, key: AttemptKey, window: &mut Window, cx: &mut App) {
-    update_root(root, cx, |view, cx| view.open_pack_options(key, window, cx));
-}
-
-fn open_instance(
-    root: &WeakEntity<RootView>,
-    instance: InstanceId,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    update_root(root, cx, |view, cx| {
-        view.show_instance_content(instance, window, cx)
-    });
-}
-
-fn folder_name(entry: &Instance) -> Option<String> {
+pub(super) fn folder_name(entry: &Instance) -> Option<String> {
     entry
         .location()
         .directory()
@@ -292,14 +265,4 @@ fn notice_kind(
         ModpackTerminalOutcome::Cancelled => return None,
     };
     Some((tone, key_name, count))
-}
-
-pub(super) fn update_root(
-    root: &WeakEntity<RootView>,
-    cx: &mut App,
-    apply: impl FnOnce(&mut RootView, &mut Context<'_, RootView>),
-) {
-    if let Err(error) = root.update(cx, apply) {
-        tracing::debug!(%error, "modpack action arrived after the root view closed");
-    }
 }

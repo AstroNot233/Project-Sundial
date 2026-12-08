@@ -10,76 +10,92 @@ use futures::{StreamExt, stream};
 
 use super::{ManualFilePrompt, ModpackPackState, StagedPack, offer_manual};
 
-pub(super) async fn download_remaining(
-    pack: &mut StagedPack,
-    downloader: &impl FileDownloader,
-    concurrency: usize,
-    cancellation: &Cancellation,
-    report: &impl Fn(ModpackPackState),
-) -> Result<(), String> {
-    let mut remaining = std::mem::take(&mut pack.remaining);
-    let total = remaining.len();
-    let limit = std::num::NonZeroUsize::new(concurrency)
-        .map_or(DEFAULT_CONCURRENCY, std::num::NonZeroUsize::get);
-    if cancellation.is_cancelled() {
-        return Err("Modpack installation cancelled.".to_owned());
-    }
-    let directory = pack.staging.directory();
-    let files = pack.plan.downloads();
-    let size = |index: usize| files[index].size_hint().unwrap_or(0);
-    remaining.sort_by_key(|&index| Reverse(size(index)));
-    let total_bytes = remaining
-        .iter()
-        .copied()
-        .map(size)
-        .fold(0u64, u64::saturating_add);
-    let mut jobs = stream::iter(remaining.into_iter().map(|index| async move {
-        let result = if cancellation.is_cancelled() {
-            Err("Modpack installation cancelled.".to_owned())
-        } else {
-            acquire(downloader, directory, &files[index]).await
-        };
-        (index, result)
-    }))
-    .buffer_unordered(limit);
-    let report_progress = |processed, done_bytes| {
-        report(ModpackPackState::Downloading {
-            processed,
-            total,
-            done_bytes,
-            total_bytes,
-        })
-    };
-    report_progress(0, 0);
-    let mut done_bytes = 0u64;
-    let mut processed = 0;
-    let mut failure = None;
-    while let Some((index, result)) = jobs.next().await {
+impl StagedPack {
+    pub(super) async fn download_remaining(
+        &mut self,
+        downloader: &impl FileDownloader,
+        concurrency: usize,
+        cancellation: &Cancellation,
+        report: &impl Fn(ModpackPackState),
+    ) -> Result<(), String> {
+        let mut remaining = std::mem::take(&mut self.remaining);
+        let total = remaining.len();
+        let limit = std::num::NonZeroUsize::new(concurrency)
+            .map_or(DEFAULT_CONCURRENCY, std::num::NonZeroUsize::get);
         if cancellation.is_cancelled() {
-            continue;
+            return Err("Modpack installation cancelled.".to_owned());
         }
-        match result {
-            Ok(file) => pack.manual.extend(file),
-            Err(error) => {
-                pack.remaining.push(index);
-                failure.get_or_insert(error);
-            }
+        let directory = self.staging.directory();
+        let files = self.plan.downloads();
+        let size = |index: usize| files[index].size_hint().unwrap_or(0);
+        remaining.sort_by_key(|&index| Reverse(size(index)));
+        let total_bytes = remaining
+            .iter()
+            .copied()
+            .map(size)
+            .fold(0u64, u64::saturating_add);
+        let mut jobs = stream::iter(remaining.into_iter().map(|index| async move {
+            let result = acquire(downloader, directory, &files[index], cancellation).await;
+            (index, result)
+        }))
+        .buffer_unordered(limit);
+        let report_progress = |processed, done_bytes| {
+            report(ModpackPackState::Downloading {
+                processed,
+                total,
+                done_bytes,
+                total_bytes,
+            })
+        };
+        report_progress(0, 0);
+        let mut done_bytes = 0u64;
+        let mut processed = 0;
+        let mut failure = None;
+        while let Some((index, result)) = jobs.next().await.filter(|_| !cancellation.is_cancelled())
+        {
+            record_transfer(
+                index,
+                result,
+                (&mut self.manual, &mut self.remaining, &mut failure),
+            );
+            processed += 1;
+            done_bytes = done_bytes.saturating_add(size(index));
+            report_progress(processed, done_bytes);
         }
-        processed += 1;
-        done_bytes = done_bytes.saturating_add(size(index));
-        report_progress(processed, done_bytes);
+        if cancellation.is_cancelled() {
+            return Err("Modpack installation cancelled.".to_owned());
+        }
+        failure.map_or(Ok(()), Err)
     }
-    if cancellation.is_cancelled() {
-        return Err("Modpack installation cancelled.".to_owned());
+}
+
+fn record_transfer(
+    index: usize,
+    result: Result<Option<ManualFilePrompt>, String>,
+    (manual, remaining, failure): (
+        &mut Vec<ManualFilePrompt>,
+        &mut Vec<usize>,
+        &mut Option<String>,
+    ),
+) {
+    match result {
+        Ok(file) => manual.extend(file),
+        Err(error) => {
+            remaining.push(index);
+            failure.get_or_insert(error);
+        }
     }
-    failure.map_or(Ok(()), Err)
 }
 
 async fn acquire(
     downloader: &impl FileDownloader,
     directory: &Path,
     file: &Download,
+    cancellation: &Cancellation,
 ) -> Result<Option<ManualFilePrompt>, String> {
+    if cancellation.is_cancelled() {
+        return Err("Modpack installation cancelled.".into());
+    }
     let destination = directory.join(file.path());
     if file.urls().is_empty() {
         return offer_manual(file, None);

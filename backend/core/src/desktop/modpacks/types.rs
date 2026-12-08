@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::num::NonZeroU16;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::desktop::downloads::{DownloadsClosed, TaskId};
@@ -16,7 +17,7 @@ use axlauncher_scheduler_backend::{Cancellation, SchedulerError};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::identify::LocalArchive;
+pub(super) mod review;
 
 /// A selectable file in an inspected pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,19 @@ impl ModpackOptionView {
     pub fn is_curseforge(&self) -> bool {
         self.curseforge
     }
+}
+
+#[derive(Clone)]
+pub(super) struct LocalArchive {
+    pub(super) path: PathBuf,
+    pub(super) original: ArchiveStamp,
+    pub(super) source: PackSource,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ArchiveStamp {
+    pub(super) size: u64,
+    pub(super) modified: std::time::SystemTime,
 }
 
 /// The read-only preview of one inspected pack.
@@ -209,7 +223,7 @@ pub struct ModpackInstallResult {
     pub(super) manual_files: Vec<ManualFilePrompt>,
     pub(super) options: Vec<ModpackOptionView>,
     pub(super) preselected: BTreeSet<String>,
-    pub(super) review: Option<super::PackUpgradeReview>,
+    pub(super) review: Option<review::PackUpgradeReview>,
     pub(super) resume: Option<ModpackResume>,
 }
 
@@ -254,7 +268,7 @@ impl ModpackInstallResult {
         &self.preselected
     }
 
-    pub fn review(&self) -> Option<&super::PackUpgradeReview> {
+    pub fn review(&self) -> Option<&review::PackUpgradeReview> {
         self.review.as_ref()
     }
 }

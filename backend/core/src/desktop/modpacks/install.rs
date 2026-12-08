@@ -13,8 +13,7 @@ use axlauncher_state::profile::{Game, ProfileFolderName};
 use axlauncher_storage::{DataDir, DataPath};
 
 use super::acquisition::StagedPack;
-use super::archive::PackArchive;
-use super::options::CatalogInstall;
+use super::archive::{CatalogInstall, PackArchive};
 use super::{
     ManualFilePrompt, ModpackInstallError, ModpackPackState, ModpackProgressEvent, blocking,
 };
@@ -54,9 +53,10 @@ impl PendingInstall {
         folder: ProfileFolderName,
         plan: InstallPlan,
         minecraft: Option<(MinecraftRoot, String)>,
-        owner: TaskOwner,
+        (owner, link): (TaskOwner, Option<PackLink>),
     ) -> Result<Self, ModpackInstallError> {
-        blocking(move || create_pending(data, folder, plan, minecraft, owner, None)).await?
+        blocking(move || Self::create_pending(data, folder, plan, minecraft, (owner, link), None))
+            .await?
     }
 
     pub(super) async fn new_upgrade(
@@ -67,12 +67,12 @@ impl PendingInstall {
         upgrade: super::upgrade::AcceptedUpgrade,
     ) -> Result<Self, ModpackInstallError> {
         blocking(move || {
-            create_pending(
+            Self::create_pending(
                 data,
                 folder,
                 plan,
                 upgrade.native(),
-                owner,
+                (owner, None),
                 Some(Box::new(upgrade)),
             )
         })
@@ -103,10 +103,6 @@ impl PendingInstall {
         self.archive = Some(catalog.archive);
     }
 
-    pub(super) fn set_link(&mut self, link: Option<PackLink>) {
-        self.link = link;
-    }
-
     #[cfg(test)]
     pub(super) fn seed_prepared_game(&mut self, version: &str) -> &std::path::Path {
         self.version = Some(version.into());
@@ -121,7 +117,7 @@ impl PendingInstall {
         metadata: EventMetadata,
         context: CommandContext<ModpackProgressEvent>,
         run_game: PrepareGame,
-    ) -> Result<PreparedInstall, ModpackInstallError> {
+    ) -> Result<(Self, Option<String>), ModpackInstallError> {
         if self.workspace.is_none() {
             let data = self.data.clone();
             self.workspace = blocking(move || lock_active_workspace(&data))
@@ -129,20 +125,10 @@ impl PendingInstall {
                 .map_err(ModpackInstallError::Preparation)?;
         }
         if let Some(error) = self.folder_error(&folder).await? {
-            return Ok(PreparedInstall {
-                pending: self,
-                folder,
-                error: Some(error),
-            });
+            return Ok((self, Some(error)));
         }
-        let (pending, error) = self
-            .prepare_work(options, local, metadata, context, run_game)
-            .await?;
-        Ok(PreparedInstall {
-            pending,
-            folder,
-            error,
-        })
+        self.prepare_work(options, local, metadata, context, run_game)
+            .await
     }
 
     async fn prepare_work(
@@ -193,7 +179,7 @@ impl PendingInstall {
             return Err(SchedulerError::Cancelled.into());
         }
         let (pack, pack_error) = files?;
-        let (version, error) = preparation_result(game_version, pack_error);
+        let (version, error) = Self::preparation_result(game_version, pack_error);
         if error.is_none() && version.is_some() && pack.is_ready() {
             report_pack(ModpackPackState::Publishing);
         }
@@ -244,53 +230,55 @@ async fn await_preparation<Files, Game>(
     }
 }
 
-fn create_pending(
-    data: DataDir,
-    folder: ProfileFolderName,
-    plan: InstallPlan,
-    minecraft: Option<(MinecraftRoot, String)>,
-    owner: TaskOwner,
-    upgrade: Option<Box<super::upgrade::AcceptedUpgrade>>,
-) -> Result<PendingInstall, ModpackInstallError> {
-    let workspace = lock_active_workspace(&data).map_err(ModpackInstallError::Preparation)?;
-    if minecraft.is_none() && upgrade.is_none() {
-        folder.check_available(data.path(DataPath::Profiles))?;
+impl PendingInstall {
+    fn create_pending(
+        data: DataDir,
+        folder: ProfileFolderName,
+        plan: InstallPlan,
+        minecraft: Option<(MinecraftRoot, String)>,
+        (owner, link): (TaskOwner, Option<PackLink>),
+        upgrade: Option<Box<super::upgrade::AcceptedUpgrade>>,
+    ) -> Result<Self, ModpackInstallError> {
+        let workspace = lock_active_workspace(&data).map_err(ModpackInstallError::Preparation)?;
+        if minecraft.is_none() && upgrade.is_none() {
+            folder.check_available(data.path(DataPath::Profiles))?;
+        }
+        let native_name = minecraft.is_some().then_some(folder);
+        let game = super::upgrade::game_for(&plan);
+        let stage_pack = if upgrade.is_some() {
+            StagedPack::upgrade
+        } else {
+            StagedPack::new
+        };
+        let pack = stage_pack(plan, &data, minecraft, owner.stages())
+            .map_err(ModpackInstallError::Preparation)?;
+        Ok(Self {
+            owner,
+            pack,
+            link,
+            archive: None,
+            data,
+            game,
+            version: None,
+            native_name,
+            game_attempted: false,
+            workspace,
+            upgrade,
+        })
     }
-    let native_name = minecraft.is_some().then_some(folder);
-    let game = super::upgrade::game_for(&plan);
-    let stage_pack = if upgrade.is_some() {
-        StagedPack::upgrade
-    } else {
-        StagedPack::new
-    };
-    let pack = stage_pack(plan, &data, minecraft, owner.stages())
-        .map_err(ModpackInstallError::Preparation)?;
-    Ok(PendingInstall {
-        owner,
-        pack,
-        link: None,
-        archive: None,
-        data,
-        game,
-        version: None,
-        native_name,
-        game_attempted: false,
-        workspace,
-        upgrade,
-    })
-}
 
-fn preparation_result(
-    game: Result<String, String>,
-    pack_error: Option<String>,
-) -> (Option<String>, Option<String>) {
-    match (game, pack_error) {
-        (Ok(version), files) => (Some(version), files),
-        (Err(game), Some(files)) => (
-            None,
-            Some(format!("{files}\nCould not prepare Minecraft. {game}")),
-        ),
-        (Err(game), None) => (None, Some(format!("Could not prepare Minecraft. {game}"))),
+    fn preparation_result(
+        game: Result<String, String>,
+        pack_error: Option<String>,
+    ) -> (Option<String>, Option<String>) {
+        match (game, pack_error) {
+            (Ok(version), files) => (Some(version), files),
+            (Err(game), Some(files)) => (
+                None,
+                Some(format!("{files}\nCould not prepare Minecraft. {game}")),
+            ),
+            (Err(game), None) => (None, Some(format!("Could not prepare Minecraft. {game}"))),
+        }
     }
 }
 

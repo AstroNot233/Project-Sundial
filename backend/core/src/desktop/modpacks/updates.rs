@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::PackUpdate;
 use std::num::NonZeroU16;
 use std::time::Duration;
 
@@ -20,34 +21,7 @@ use crate::desktop::{
     on_worker,
 };
 
-use super::{CatalogPack, ModpackInstallError, blocking, catalog::has_archive};
-
-/// A newer catalog release alongside the exact installed link checked for it.
-#[derive(Clone)]
-pub struct PackUpdate {
-    pub(super) installed: PackLink,
-    provider: Provider,
-    release: VersionSummary,
-}
-
-impl PackUpdate {
-    pub fn matches_installation(&self, installed: &PackLink) -> bool {
-        &self.installed == installed
-    }
-
-    pub fn version(&self) -> &VersionSummary {
-        &self.release
-    }
-
-    pub(super) fn catalog(&self) -> CatalogPack {
-        CatalogPack {
-            provider: self.provider,
-            project_id: self.release.project_id.clone(),
-            version_id: self.release.id.clone(),
-            preselected: None,
-        }
-    }
-}
+use super::{ModpackInstallError, blocking, catalog::has_archive};
 
 #[derive(Clone)]
 struct Check(ContentInstance);

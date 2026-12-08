@@ -8,8 +8,7 @@ use axlauncher_domain::pack::PackLock;
 use axlauncher_storage::{move_instance_folder, stage_instance};
 
 use super::{
-    ContentStage, Profile, ProfileFolderName, ProfileWriteError, installation::set_ready,
-    pack::write_staged_lock, save, validate,
+    ContentStage, Profile, ProfileFolderName, ProfileWriteError, pack::write_staged_lock, save,
 };
 
 /// A new instance that becomes discoverable only when it is published.
@@ -71,12 +70,14 @@ impl StagedProfile {
         destination: PathBuf,
         pack_lock: Option<&PackLock>,
     ) -> Result<PathBuf, ProfileWriteError> {
-        if !set_ready(&mut profile, version_id) {
+        if !profile.set_ready(version_id) {
             return Err(ProfileWriteError::Invalid {
                 reason: "an installed profile must name a game".into(),
             });
         }
-        validate(&profile).map_err(|reason| ProfileWriteError::Invalid { reason })?;
+        profile
+            .validate()
+            .map_err(|reason| ProfileWriteError::Invalid { reason })?;
         write_staged_lock(&self.directory, &profile, pack_lock)?;
         save(&self.directory, &profile)?;
         move_instance_folder(&self.directory, &destination).map_err(|source| {

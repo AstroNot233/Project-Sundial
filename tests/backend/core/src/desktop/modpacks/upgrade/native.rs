@@ -17,7 +17,7 @@ use super::{
 use crate::desktop::{
     downloads::{DownloadTaskKind, NeedsAction, TaskState},
     instance_model::{Instance, InstanceRoot, discover_root},
-    modpacks::{PackReviewGroup, ReviewDecision, finalize::finish_options, upgrade::UpgradeTarget},
+    modpacks::{PackReviewGroup, ReviewDecision, finalize::finish_options, request::UpgradeTarget},
 };
 
 const NEW_GAME: &str = "1.21.1";

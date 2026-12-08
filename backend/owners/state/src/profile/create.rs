@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{Game, Profile, ProfileWriteError, save, validate};
+use super::{Game, Profile, ProfileWriteError, save};
 
 /// A new managed profile under its UUID, independent of its display name.
 ///
@@ -13,7 +13,9 @@ use super::{Game, Profile, ProfileWriteError, save, validate};
 pub fn create(instances: &Path, name: &str, mut game: Game) -> Result<PathBuf, ProfileWriteError> {
     game.minecraft = game.minecraft.trim().to_owned();
     let profile = Profile::new(name.trim(), Some(game));
-    validate(&profile).map_err(|reason| ProfileWriteError::Invalid { reason })?;
+    profile
+        .validate()
+        .map_err(|reason| ProfileWriteError::Invalid { reason })?;
 
     let directory = instances.join(profile.id());
     fs::create_dir_all(instances).map_err(|source| ProfileWriteError::Write {

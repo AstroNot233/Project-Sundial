@@ -6,7 +6,10 @@ use std::path::Path;
 use axlauncher_state::profile::{self, ProfileUpdateError};
 use axlauncher_storage::DataPath;
 
-use super::{CommitSelection, DesktopInstances, InstanceChange, InstanceId, InstanceWriteError};
+use super::{
+    instance_model::InstanceId,
+    instances::{CommitSelection, DesktopInstances, InstanceChange, InstanceWriteError},
+};
 
 impl DesktopInstances {
     /// Removes the pack association and broadcasts the resulting profile snapshot.

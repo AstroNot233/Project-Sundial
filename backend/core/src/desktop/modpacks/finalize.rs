@@ -163,18 +163,17 @@ fn finish_review(
     suspended: &Suspended,
     events: &DesktopEvents,
 ) -> ModpackInstallResult {
-    if !waiting.waiting.owner.needs_action(NeedsAction::Review) {
-        waiting.waiting.owner.finish(TaskOutcome::Cancelled);
+    let Some(waiting) = waiting.wait_for_review() else {
         return settled(ModpackTerminalOutcome::Cancelled);
-    }
+    };
     let mut result = settled(ModpackTerminalOutcome::NeedsReview);
     result.review = Some(waiting.review.clone());
-    result.resume = Some(suspended.keep(SuspendedAttempt::Review(waiting), events));
+    result.resume = Some(suspended.keep(SuspendedAttempt::Review(Box::new(waiting)), events));
     result
 }
 
 fn finish(
-    publication: Publication,
+    publication: Publication<Box<super::install::PendingInstall>>,
     suspended: &Suspended,
     events: &DesktopEvents,
 ) -> ModpackInstallResult {

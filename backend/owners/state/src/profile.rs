@@ -157,38 +157,10 @@ fn parse_marker(path: &Path, bytes: &[u8]) -> Result<Profile, DiscoveryError> {
         });
     }
     let mut profile: Profile = serde_json::from_slice(bytes).map_err(parse_error)?;
-    validate(&profile).map_err(|reason| invalid(path, reason))?;
-    profile.id.make_ascii_lowercase();
+    profile
+        .normalize()
+        .map_err(|reason| invalid(path, reason))?;
     Ok(profile)
-}
-
-fn validate(profile: &Profile) -> Result<(), String> {
-    let parts = profile.id.split('-');
-    if !parts.clone().map(str::len).eq([8, 4, 4, 4, 12])
-        || !parts
-            .flat_map(str::bytes)
-            .all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err("id must be a UUID".into());
-    }
-    if !is_visible_instance_name(&profile.instance.name) {
-        return Err("instance name must be visible text".into());
-    }
-    if profile
-        .instance
-        .icon
-        .as_deref()
-        .is_some_and(|path| !relative_path(path))
-    {
-        return Err("icon path must be relative to the instance".into());
-    }
-    if let Some(game) = &profile.game {
-        validate_game(game)?;
-    }
-    if let Some(pack) = &profile.pack {
-        pack.validate()?;
-    }
-    Ok(())
 }
 
 fn validate_game(game: &Game) -> Result<(), String> {
@@ -219,6 +191,56 @@ pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
 }
 
 impl Profile {
+    fn normalize(&mut self) -> Result<(), String> {
+        self.validate()?;
+        self.id.make_ascii_lowercase();
+        Ok(())
+    }
+
+    pub fn name(&self) -> &str {
+        self.instance.name.as_str()
+    }
+
+    fn unlink(&mut self, document: &mut serde_json::Value) {
+        self.pack = None;
+        if let Some(fields) = document.as_object_mut() {
+            fields.remove("pack");
+        }
+    }
+
+    pub fn is_linked(&self) -> bool {
+        self.pack.is_some()
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let parts = self.id.split('-');
+        if !parts.clone().map(str::len).eq([8, 4, 4, 4, 12])
+            || !parts
+                .flat_map(str::bytes)
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err("id must be a UUID".into());
+        }
+        if !is_visible_instance_name(&self.instance.name) {
+            return Err("instance name must be visible text".into());
+        }
+        if self
+            .instance
+            .icon
+            .as_deref()
+            .is_some_and(|path| !relative_path(path))
+        {
+            return Err("icon path must be relative to the instance".into());
+        }
+        if let Some(game) = &self.game {
+            validate_game(game)?;
+        }
+        if let Some(pack) = &self.pack {
+            pack.validate()?;
+        }
+        Ok(())
+    }
+
     /// A fresh profile: a new UUID, current schema, nothing installed yet.
     ///
     /// The id is generated rather than derived from the directory, so moving a
@@ -248,6 +270,23 @@ impl Profile {
 
     pub fn game(&self) -> Option<&Game> {
         self.game.as_ref()
+    }
+
+    pub fn map_game<'a, T>(&'a self, read: impl FnOnce(&'a Game) -> T) -> Option<T> {
+        self.game.as_ref().map(read)
+    }
+
+    pub fn link_for_shared_runtime(&self) -> Result<&PackLink, &'static str> {
+        if self.game.as_ref().is_none_or(Game::is_runtime_isolated) {
+            return Err("Only workspace instances with a shared runtime can update a modpack.");
+        }
+        self.pack
+            .as_deref()
+            .ok_or("The instance is no longer linked to a modpack.")
+    }
+
+    pub fn map_pack<'a, T>(&'a self, read: impl FnOnce(&'a PackLink) -> T) -> Option<T> {
+        self.pack.as_deref().map(read)
     }
 
     pub fn memory(&self) -> Option<MaximumHeap> {

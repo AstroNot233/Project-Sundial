@@ -38,10 +38,10 @@ impl SuspendedAttempt {
                     || pending
                         .upgrade
                         .as_ref()
-                        .is_some_and(super::upgrade::UpgradeTarget::is_native),
+                        .is_some_and(super::request::UpgradeTarget::is_native),
                 pending.upgrade.is_some(),
             ),
-            Self::Review(pending) => (pending.waiting.owner.id(), pending.is_native(), true),
+            Self::Review(pending) => (pending.task_id(), pending.is_native(), true),
         }
     }
 
@@ -49,7 +49,7 @@ impl SuspendedAttempt {
         match self {
             Self::Files(pending) => pending.task_cancellation(),
             Self::Options(pending) => pending.owner.cancellation(),
-            Self::Review(pending) => pending.waiting.owner.cancellation(),
+            Self::Review(pending) => pending.cancellation(),
         }
     }
 }

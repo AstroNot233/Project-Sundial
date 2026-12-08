@@ -5,13 +5,13 @@
 //!
 mod acquisition;
 mod archive;
-mod catalog;
+use archive::catalog;
 mod command;
 mod facade;
 mod finalize;
 mod identify;
 mod install;
-mod lock;
+use acquisition::lock;
 mod options;
 mod progress;
 mod request;
@@ -22,17 +22,17 @@ mod upgrade;
 
 pub use axlauncher_domain::pack::PackLink;
 pub use catalog::CatalogPack;
+pub use catalog::PackUpdate;
 pub use facade::{ModpackClient, ModpackInspectReply, ModpackInstallReply};
 pub use progress::{ModpackGameStage, ModpackGameState, ModpackPackState, ModpackProgressEvent};
 pub use request::ModpackRequest;
+pub use types::review::{
+    PackGameChange, PackReviewGroup, PackReviewRow, PackUpgradeReview, ReviewDecision,
+};
 pub use types::{
     ManualFilePrompt, ModpackCancellation, ModpackInspectError, ModpackInspectView,
     ModpackInstallError, ModpackInstallResult, ModpackInstallTerminal, ModpackOptionView,
     ModpackResume, ModpackTerminalOutcome,
-};
-pub use updates::PackUpdate;
-pub use upgrade::{
-    PackGameChange, PackReviewGroup, PackReviewRow, PackUpgradeReview, ReviewDecision,
 };
 
 async fn blocking<T: Send + 'static>(

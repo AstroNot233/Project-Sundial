@@ -150,7 +150,7 @@ impl RootView {
                     .as_ref()
                     .and_then(|event| event.payload().snapshot().minecraft_roots().last())
                     .cloned();
-                self.apply_settings_commit(commit.as_ref(), window, cx);
+                self.apply_settings_reply(commit.as_ref(), window, cx);
                 root
             }
             Err(error) => {

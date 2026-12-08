@@ -14,7 +14,7 @@ use crate::desktop::{
     downloads::{DownloadTaskKind, NeedsAction, TaskId, TaskState},
     modpacks::{
         ModpackResume, PackReviewGroup, ReviewDecision, finalize::finish_options,
-        upgrade::UpgradeTarget,
+        request::UpgradeTarget,
     },
 };
 
@@ -68,6 +68,7 @@ fn updating_keeps_the_old_link_and_lock_on_the_backup() {
 
 #[test]
 fn discarding_backup_recycles_it_and_default_conflict_choice_keeps_the_edit() {
+    axlauncher_observability::init(axlauncher_observability::LogConfig::ci()).unwrap();
     let fixture = Fixture::new(game_ready);
     let (entry, lock) = original(&fixture, b"modified");
     let review = review(&fixture, &entry);
@@ -264,8 +265,13 @@ fn original_with_path(
             LockedFile {
                 sha1: digest.sha1.to_string(),
                 size: digest.size,
-                origin: None,
-                option: None,
+                origin: path.starts_with("mods/optional").then(|| {
+                    (
+                        ProjectRef::new(Platform::Modrinth, "optional-project"),
+                        VersionRef::new(Platform::Modrinth, "optional-old"),
+                    )
+                }),
+                option: (path == "mods/optional.jar").then(|| path.to_owned()),
                 preserved: false,
             },
         )]),
@@ -315,12 +321,27 @@ fn prepare_upgrade(
     minecraft: &str,
     path: &str,
 ) -> (TaskId, ModpackInstallResult) {
+    prepare_selected_upgrade(fixture, entry, minecraft, path, BTreeSet::new())
+}
+
+fn prepare_selected_upgrade(
+    fixture: &Fixture,
+    entry: &DiscoveredProfile,
+    minecraft: &str,
+    path: &str,
+    selected: BTreeSet<String>,
+) -> (TaskId, ModpackInstallResult) {
     use axlauncher_domain::content::{Platform, VersionRef};
     let (mut waiting, _) =
         waiting_pack_with_override(fixture, DownloadTaskKind::ModpackUpgrade, minecraft, path);
-    waiting.catalog.link.version = VersionRef::new(Platform::Modrinth, "v2");
-    waiting.catalog.link.version_label = "2".into();
     let installed = entry.profile.pack().unwrap().clone();
+    let release = if installed.version.id() == "v2" {
+        "3"
+    } else {
+        "2"
+    };
+    waiting.catalog.link.version = VersionRef::new(Platform::Modrinth, format!("v{release}"));
+    waiting.catalog.link.version_label = release.into();
     waiting.catalog.link.options = installed.options.clone();
     waiting.upgrade = Some(UpgradeTarget {
         source: ContentInstance::new(entry),
@@ -333,7 +354,7 @@ fn prepare_upgrade(
     let task = resume.task_id();
     let paused = fixture.attempt(ModpackRequest::choose_options(
         resume,
-        BTreeSet::new(),
+        selected,
         "Fixture".into(),
         options(),
     ));

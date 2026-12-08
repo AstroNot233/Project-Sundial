@@ -13,7 +13,7 @@ fn link_and_original_version_survive_a_failure_at_the_final_move() {
     let fixture = Fixture::new();
     let stage = fixture.stage();
     let expected = fixture.source();
-    let upgrade = stage.copy_for_pack_upgrade(&expected).unwrap();
+    let upgrade = NativePackUpgrade::prepare(&stage, &expected).unwrap();
     let result = upgrade.publish("1.21.1", &linked("next"), &PackLock::default(), || {
         fs::rename(stage.directory(), stage.staging().join("unpublishable")).unwrap();
         true
@@ -38,7 +38,7 @@ fn a_cancelled_native_commit_leaves_the_old_version_in_place() {
     let fixture = Fixture::new();
     let stage = fixture.stage();
     let expected = fixture.source();
-    let upgrade = stage.copy_for_pack_upgrade(&expected).unwrap();
+    let upgrade = NativePackUpgrade::prepare(&stage, &expected).unwrap();
     assert!(
         upgrade
             .publish("1.21.1", &linked("next"), &PackLock::default(), || false)
@@ -60,7 +60,7 @@ fn native_upgrade_refuses_to_change_a_version_that_other_versions_reference() {
         br#"{"id":"Dependent","inheritsFrom":"Linked"}"#,
     )
     .unwrap();
-    assert!(stage.copy_for_pack_upgrade(&fixture.source()).is_err());
+    assert!(NativePackUpgrade::prepare(&stage, &fixture.source()).is_err());
     assert_eq!(fixture.source().game().minecraft(), Some("1.20.1"));
 }
 
