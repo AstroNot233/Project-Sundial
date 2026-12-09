@@ -6,9 +6,9 @@ use crate::i18n::tr;
 use axlauncher_core::desktop::diagnostics::{self, RunReport};
 use axlauncher_core::desktop::launching::GameTermination;
 use axlauncher_ui::{
-    App, AppContext, AsyncApp, DialogFooter, Label, NotificationType, ParentElement,
-    ScrollableElement, Styled, Window, WindowExt, open_quiet_dialog, primary_button, quiet_toast,
-    secondary_button, v_flex,
+    App, AppContext, AsyncApp, DialogFooter, ElementId, InteractiveElement, Label,
+    NotificationType, ParentElement, ScrollableElement, Styled, Window, WindowExt,
+    open_quiet_dialog, primary_button, quiet_toast, secondary_button, v_flex,
 };
 use std::fmt::Display;
 use std::future::Future;
@@ -147,8 +147,8 @@ fn notify_export_result(
 fn findings(report: &RunReport, cx: &App) -> impl axlauncher_ui::IntoElement {
     let mut content = v_flex().gap_2();
     if let Some(primary) = &report.analysis().primary {
-        content = append_finding(
-            content,
+        content = content.child(finding_section(
+            primary.id,
             primary.title_key,
             primary.body_key,
             &primary.actions,
@@ -157,13 +157,13 @@ fn findings(report: &RunReport, cx: &App) -> impl axlauncher_ui::IntoElement {
             }),
             true,
             cx,
-        );
+        ));
     } else {
         content = append_unrecognized(content, report, cx);
     }
     for finding in &report.analysis().secondary {
-        content = append_finding(
-            content,
+        content = content.child(finding_section(
+            finding.id,
             finding.title_key,
             finding.body_key,
             &finding.actions,
@@ -172,12 +172,15 @@ fn findings(report: &RunReport, cx: &App) -> impl axlauncher_ui::IntoElement {
             }),
             false,
             cx,
-        );
+        ));
     }
-    for notice in report.notices() {
-        content = content.child(Label::new(notice.clone()).text_sm());
-    }
-    content.overflow_y_scrollbar().max_h_96()
+    content
+        .children(diagnostic_lines(
+            "crash-notice",
+            report.notices().iter().cloned(),
+        ))
+        .overflow_y_scrollbar()
+        .max_h_96()
 }
 
 fn append_unrecognized(
@@ -189,38 +192,51 @@ fn append_unrecognized(
     let Some(unrecognized) = &report.analysis().unrecognized else {
         return content;
     };
-    content.children(
-        unrecognized
-            .terminal_exception
-            .iter()
-            .chain(&unrecognized.suspected_mods)
-            .map(|text| Label::new(text.clone()).text_sm()),
-    )
+    content
+        .children(unrecognized.terminal_exception.iter().map(|text| {
+            Label::new(text.clone())
+                .id("crash-terminal-exception")
+                .text_sm()
+        }))
+        .children(diagnostic_lines(
+            "crash-suspected-mod",
+            unrecognized.suspected_mods.iter().cloned(),
+        ))
 }
 
-fn append_finding(
-    mut content: axlauncher_ui::Div,
+fn finding_section(
+    id: &'static str,
     title_key: &'static str,
     body_key: &'static str,
     actions: &[String],
     evidence: impl Iterator<Item = String>,
     primary: bool,
     cx: &App,
-) -> axlauncher_ui::Div {
-    let title = Label::new(tr(cx, title_key));
-    content = if primary {
-        content.child(title.text_lg())
-    } else {
-        content.child(title)
-    };
-    content = content.child(Label::new(tr(cx, body_key)));
-    for action in actions.iter().filter_map(|action| action_label(action, cx)) {
-        content = content.child(Label::new(action).text_sm());
-    }
-    for evidence in evidence {
-        content = content.child(Label::new(evidence).text_sm());
-    }
-    content
+) -> axlauncher_ui::Stateful<axlauncher_ui::Div> {
+    let title = Label::new(tr(cx, title_key)).id("crash-finding-title");
+    let title = if primary { title.text_lg() } else { title };
+    v_flex()
+        .id(id)
+        .gap_2()
+        .child(title)
+        .child(Label::new(tr(cx, body_key)).id("crash-finding-body"))
+        .children(diagnostic_lines(
+            "crash-action",
+            actions.iter().filter_map(|action| action_label(action, cx)),
+        ))
+        .children(diagnostic_lines("crash-evidence", evidence))
+}
+
+fn diagnostic_lines(
+    kind: &'static str,
+    lines: impl Iterator<Item = String>,
+) -> impl Iterator<Item = Label> {
+    // Each report's lines keep their order for the lifetime of the dialog.
+    lines.enumerate().map(move |(index, text)| {
+        Label::new(text)
+            .id(ElementId::named_usize(kind, index))
+            .text_sm()
+    })
 }
 
 fn action_label(action: &str, cx: &App) -> Option<String> {
@@ -241,3 +257,7 @@ fn action_label(action: &str, cx: &App) -> Option<String> {
 fn terminal_title(termination: GameTermination, cx: &App) -> &'static str {
     tr(cx, terminal_title_key(termination))
 }
+
+#[cfg(test)]
+#[path = "../../../../../../tests/frontend/app/src/panel/instances/crash_dialog/view.rs"]
+mod tests;
