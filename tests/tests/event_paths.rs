@@ -70,7 +70,10 @@ fn launch_state_comes_from_the_event_stream() {
     assert!(LAUNCHES.contains("LaunchEvent"));
     assert!(LAUNCHES.contains("LaunchTerminal"));
     assert!(!LAUNCHES.contains("watch::channel"));
-    assert!(ACTIONS.contains("apply_launch_terminal"));
+    assert!(
+        include_str!("../../frontend/app/src/panel/instances/launch_session.rs")
+            .contains("apply_launch_terminal")
+    );
     assert!(!ACTIONS.contains("finish_launch"));
     assert!(!ACTIONS.contains("refresh_java_after_install"));
 }

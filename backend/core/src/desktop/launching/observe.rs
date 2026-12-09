@@ -21,6 +21,7 @@ pub enum LaunchState {
     Prepared,
     Starting,
     Running,
+    Ready,
 }
 
 /// The reason a launch attempt ended, without credentials or session data.
@@ -35,6 +36,9 @@ pub enum LaunchFailureKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchOutcome {
     Exited,
+    Stopped,
+    StartupFailed(super::StartupFailure),
+    Crashed(super::CrashKind),
     Failed(LaunchFailureKind),
     Canceled,
 }
@@ -57,6 +61,8 @@ pub(super) fn failure_details(failure: &LaunchFailure) -> (LaunchOutcome, Option
             LaunchOutcome::Failed(LaunchFailureKind::Other),
             Some(reason.clone()),
         ),
+        LaunchFailure::StartupFailed(kind) => (LaunchOutcome::StartupFailed(*kind), None),
+        LaunchFailure::Crashed(kind) => (LaunchOutcome::Crashed(*kind), None),
         LaunchFailure::Canceled => (LaunchOutcome::Canceled, None),
     }
 }
@@ -65,6 +71,8 @@ pub(super) fn failure_details(failure: &LaunchFailure) -> (LaunchOutcome, Option
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchEvent {
     pub state: LaunchState,
+    pub window_shown: bool,
+    pub slow_start: bool,
 }
 
 /// The one reliable terminal event for a launch attempt.
@@ -73,9 +81,13 @@ pub struct LaunchTerminal {
     attempt: EventScope,
     outcome: LaunchOutcome,
     reason: Option<String>,
+    exit: Option<super::ExitStatusFacts>,
 }
 
 impl LaunchTerminal {
+    pub fn exit(&self) -> Option<super::ExitStatusFacts> {
+        self.exit
+    }
     pub const fn attempt(&self) -> EventScope {
         self.attempt
     }
@@ -101,13 +113,19 @@ impl EventPayload for LaunchTerminal {
     const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
+struct ProgressState {
+    event: LaunchEvent,
+    started: Instant,
+}
+
 pub(super) struct Observation {
     events: DesktopEvents,
     initial: EventMetadata,
     terminal: Option<Reservation>,
     finished: Arc<AtomicBool>,
     delivered: Arc<Mutex<Option<Delivery>>>,
-    last: LaunchState,
+    last: Arc<Mutex<ProgressState>>,
+    exit: Option<super::ExitStatusFacts>,
     started: Instant,
 }
 
@@ -118,6 +136,8 @@ impl Observation {
             EventOrigin::User,
             LaunchEvent {
                 state: LaunchState::Requested,
+                window_shown: false,
+                slow_start: false,
             },
         );
         let initial = *first.metadata();
@@ -129,7 +149,15 @@ impl Observation {
             terminal: Some(terminal),
             finished: Arc::new(AtomicBool::new(false)),
             delivered: Arc::new(Mutex::new(delivery)),
-            last: LaunchState::Requested,
+            last: Arc::new(Mutex::new(ProgressState {
+                event: LaunchEvent {
+                    state: LaunchState::Requested,
+                    window_shown: false,
+                    slow_start: false,
+                },
+                started: Instant::now(),
+            })),
+            exit: None,
             started: Instant::now(),
         }
     }
@@ -153,27 +181,50 @@ impl Observation {
             .id()
     }
 
-    pub(super) fn advance(&mut self, state: LaunchState) {
-        if self.finished.load(Ordering::Acquire) || rank(state) <= rank(self.last) {
-            return;
-        }
-        self.last = state;
-        let delivery = self.events.publish(self.event(state));
-        *self.delivered.lock().expect("launch delivery") = delivery;
+    pub(super) fn set_exit(&mut self, exit: super::ExitStatusFacts) {
+        self.exit = Some(exit);
     }
 
-    /// Runs after the child process actually starts.
-    pub(super) fn running_notice(&self) -> impl Fn() + Send + Sync + 'static {
+    pub(super) fn advance(&mut self, state: LaunchState) {
+        self.notice(Some(state), None);
+    }
+
+    fn notice(&self, state: Option<LaunchState>, signal: Option<axlauncher_spi::GameSignal>) {
+        publish_progress(
+            &self.events,
+            &self.initial,
+            &self.finished,
+            &self.delivered,
+            &self.last,
+            state,
+            signal,
+        );
+    }
+
+    pub(super) fn game_notice(
+        &self,
+    ) -> impl Fn(Option<axlauncher_spi::GameSignal>) + Send + Sync + 'static {
         let events = self.events.clone();
         let initial = self.initial;
         let finished = Arc::clone(&self.finished);
         let delivered = Arc::clone(&self.delivered);
-        move || publish_running(&events, &initial, &finished, &delivered)
+        let snapshot = Arc::clone(&self.last);
+        move |signal| {
+            publish_progress(
+                &events,
+                &initial,
+                &finished,
+                &delivered,
+                &snapshot,
+                signal.is_none().then_some(LaunchState::Running),
+                signal,
+            )
+        }
     }
 
     #[cfg(test)]
     pub(super) fn finish(mut self, outcome: LaunchOutcome, reason: Option<String>) {
-        self.finished.store(true, Ordering::Release);
+        drop(self.close_progress());
         self.publish_terminal(outcome, reason);
     }
 
@@ -182,12 +233,26 @@ impl Observation {
         outcome: LaunchOutcome,
         reason: Option<String>,
     ) {
-        let delivery = self.delivered.lock().expect("launch delivery").take();
-        if let Some(delivery) = delivery {
-            let _ = delivery.wait().await;
+        let delivery = self.close_progress();
+        if let Some(delivery) = delivery
+            && let Err(error) = delivery.wait().await
+        {
+            tracing::warn!(?error, "launch progress dispatch failed");
         }
-        self.finished.store(true, Ordering::Release);
+        drop(self.close_progress());
         self.publish_terminal(outcome, reason);
+    }
+
+    fn close_progress(&self) -> Option<Delivery> {
+        let _snapshot = self
+            .last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.finished.store(true, Ordering::Release);
+        self.delivered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     fn publish_terminal(&mut self, outcome: LaunchOutcome, reason: Option<String>) {
@@ -197,6 +262,9 @@ impl Observation {
         let metrics = self.events.metrics();
         metrics
             .counter(match outcome {
+                LaunchOutcome::Stopped => metric::LAUNCH_STOPPED,
+                LaunchOutcome::StartupFailed(_) => metric::LAUNCH_STARTUP_FAILED,
+                LaunchOutcome::Crashed(_) => metric::LAUNCH_CRASHED,
                 LaunchOutcome::Exited => metric::LAUNCH_EXITED,
                 LaunchOutcome::Failed(_) => metric::LAUNCH_FAILED,
                 LaunchOutcome::Canceled => metric::LAUNCH_CANCELLED,
@@ -211,19 +279,11 @@ impl Observation {
                 attempt: self.initial.scope,
                 outcome,
                 reason,
+                exit: self.exit,
             },
             Some(&self.initial),
         );
         publish_reserved(terminal, event);
-    }
-
-    fn event(&self, state: LaunchState) -> EventEnvelope<LaunchEvent> {
-        EventEnvelope::caused_by(
-            self.initial.scope,
-            EventOrigin::System,
-            LaunchEvent { state },
-            &self.initial,
-        )
     }
 }
 
@@ -245,27 +305,55 @@ const fn rank(state: LaunchState) -> u8 {
         LaunchState::Prepared => 1,
         LaunchState::Starting => 2,
         LaunchState::Running => 3,
+        LaunchState::Ready => 4,
     }
 }
 
-fn publish_running(
+fn publish_progress(
     events: &DesktopEvents,
     initial: &EventMetadata,
     finished: &AtomicBool,
     delivered: &Mutex<Option<Delivery>>,
+    snapshot: &Mutex<ProgressState>,
+    state: Option<LaunchState>,
+    signal: Option<axlauncher_spi::GameSignal>,
 ) {
+    let mut snapshot = snapshot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if finished.load(Ordering::Acquire) {
         return;
+    }
+    let previous = snapshot.event;
+    if let Some(state) = state
+        && rank(state) > rank(snapshot.event.state)
+    {
+        snapshot.event.state = state;
+    }
+    match signal {
+        Some(axlauncher_spi::GameSignal::Ready) => snapshot.event.state = LaunchState::Ready,
+        Some(axlauncher_spi::GameSignal::WindowShown) => snapshot.event.window_shown = true,
+        Some(axlauncher_spi::GameSignal::SlowStart) => snapshot.event.slow_start = true,
+        None => {}
+    }
+    if previous == snapshot.event {
+        return;
+    }
+    if previous.state != LaunchState::Ready && snapshot.event.state == LaunchState::Ready {
+        events
+            .metrics()
+            .histogram(metric::LAUNCH_READY_DURATION)
+            .observe(snapshot.started.elapsed());
     }
     let delivery = events.publish(EventEnvelope::caused_by(
         initial.scope,
         EventOrigin::System,
-        LaunchEvent {
-            state: LaunchState::Running,
-        },
+        snapshot.event,
         initial,
     ));
-    *delivered.lock().expect("launch delivery") = delivery;
+    *delivered
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = delivery;
 }
 
 #[cfg(test)]

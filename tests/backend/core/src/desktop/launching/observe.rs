@@ -101,8 +101,8 @@ async fn launch_states_follow_the_process_and_terminal_stays_unique() {
     let mut attempt = Observation::new(&events, scope, terminal);
     attempt.advance(LaunchState::Prepared);
     attempt.advance(LaunchState::Starting);
-    let started = attempt.running_notice();
-    started();
+    let started = attempt.game_notice();
+    started(None);
     attempt.finish(LaunchOutcome::Exited, None);
     bus.shutdown().await;
     let history = history.lock().unwrap();
@@ -134,12 +134,12 @@ async fn a_late_running_notice_cannot_follow_the_terminal() {
     let (_states, _terminal) = handlers(&bus, scope, &history);
     let terminal = events.try_reserve(EventScope::System).unwrap();
     let attempt = Observation::new(&events, scope, terminal);
-    let late = attempt.running_notice();
+    let late = attempt.game_notice();
     attempt.finish(
         LaunchOutcome::Failed(LaunchFailureKind::Other),
         Some("start failure".into()),
     );
-    late();
+    late(None);
     bus.shutdown().await;
     let history = history.lock().unwrap();
     assert!(!history.states.contains(&LaunchState::Running));
@@ -205,6 +205,7 @@ fn launch_payloads_carry_no_session_credentials() {
         attempt: EventScope::Launch(Uuid::new_v4()),
         outcome: LaunchOutcome::Exited,
         reason: None,
+        exit: None,
     };
     assert!(!format!("{terminal:?}").contains("accessToken"));
     assert!(!format!("{terminal:?}").contains("session"));
@@ -272,7 +273,7 @@ async fn terminal_waits_for_the_running_transition_to_dispatch() {
     let mut attempt = Observation::new(&events, scope, terminal);
     attempt.advance(LaunchState::Prepared);
     attempt.advance(LaunchState::Starting);
-    attempt.running_notice()();
+    attempt.game_notice()(None);
     attempt
         .finish_after_dispatch(LaunchOutcome::Exited, None)
         .await;

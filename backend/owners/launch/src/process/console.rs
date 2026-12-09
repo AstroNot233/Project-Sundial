@@ -1,8 +1,68 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::{
+    exit::ExitFacts,
+    lines::LineFramer,
+    markers::{ConsoleFact, ConsoleScanner},
+};
+use axlauncher_spi::{GameObserver, GameSignal};
 use std::io::{self, Read, Write};
+use std::sync::Arc;
 use std::sync::Mutex;
+
+pub(super) struct Tee {
+    pub facts: Arc<Mutex<ExitFacts>>,
+    pub observer: Arc<dyn GameObserver>,
+    framer: LineFramer,
+    scanner: ConsoleScanner,
+}
+
+impl Tee {
+    pub(super) fn new(facts: Arc<Mutex<ExitFacts>>, observer: Arc<dyn GameObserver>) -> Self {
+        Self {
+            facts,
+            observer,
+            framer: LineFramer::default(),
+            scanner: ConsoleScanner::default(),
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8], finished: bool) {
+        let mut observe =
+            |line: &str| observe_line(line, &mut self.scanner, &self.facts, self.observer.as_ref());
+        self.framer.feed(bytes, &mut observe);
+        if finished {
+            self.framer.finish(observe);
+        }
+    }
+}
+
+fn observe_line(
+    line: &str,
+    scanner: &mut ConsoleScanner,
+    shared: &Mutex<ExitFacts>,
+    observer: &dyn GameObserver,
+) {
+    let Some(fact) = scanner.observe(line) else {
+        return;
+    };
+    let mut facts = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match fact {
+        ConsoleFact::Report => facts.report = true,
+        ConsoleFact::Unsaved => facts.unsaved = true,
+        ConsoleFact::JvmInit => facts.jvm_init = true,
+        ConsoleFact::Native => facts.native = true,
+        ConsoleFact::Stopping => facts.stopping = true,
+        ConsoleFact::Ready if !facts.ready => {
+            facts.ready = true;
+            observer.signal(GameSignal::Ready);
+        }
+        ConsoleFact::Ready => {}
+    }
+}
 
 const CHUNK_SIZE: usize = 8192;
 const REDACTED: &[u8] = b"[redacted]";
@@ -12,6 +72,7 @@ pub(super) fn copy(
     mut stream: impl Read,
     sink: &Mutex<impl Write>,
     token: Option<&str>,
+    mut tee: Option<Tee>,
 ) -> io::Result<()> {
     let token = token
         .filter(|token| !token.is_empty())
@@ -20,6 +81,9 @@ pub(super) fn copy(
     let mut pending = Vec::with_capacity(CHUNK_SIZE + token.len());
     loop {
         let count = stream.read(&mut buffer)?;
+        if let Some(tee) = &mut tee {
+            tee.feed(&buffer[..count], count == 0);
+        }
         pending.extend_from_slice(&buffer[..count]);
         let mut sink = sink.lock().expect("console log lock");
         let written = write_chunk(&pending, token, count == 0, &mut *sink)?;

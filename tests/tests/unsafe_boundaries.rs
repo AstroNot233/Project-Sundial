@@ -112,6 +112,15 @@ impl Boundary<'_> {
             ) | (
                 "backend/workers/host/src/process/windows.rs",
                 Some("new" | "attach" | "terminate" | "empty")
+            ) | (
+                "backend/owners/launch/src/process/tree/windows.rs",
+                Some("new" | "attach" | "terminate" | "process_ids")
+            ) | (
+                "backend/owners/game_window/src/windows.rs",
+                Some("visible_windows" | "collect" | "describe" | "request_close")
+            ) | (
+                "backend/owners/game_window/src/macos.rs",
+                Some("visible_windows")
             )
         )
     }

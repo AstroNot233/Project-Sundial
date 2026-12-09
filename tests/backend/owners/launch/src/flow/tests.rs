@@ -186,6 +186,7 @@ impl Fixture {
 
     fn request_with_java(&self, java_preference: Option<PathBuf>) -> LaunchRequest {
         LaunchRequest {
+            game_marker: None,
             game_root: GameDir::new(self.game_root(), GameLayout::Axolotl),
             instance_directory: self.instance_directory(),
             version_id: VERSION_ID.to_owned(),
@@ -272,12 +273,24 @@ impl Recorder {
 }
 
 impl Launcher for Recorder {
-    async fn launch(&self, command: LaunchCommand) -> Result<(), LaunchError> {
+    async fn launch(
+        &self,
+        launch: axlauncher_spi::GameLaunch<'_>,
+    ) -> Result<axlauncher_spi::GameRun, LaunchError> {
+        let command = launch.command;
         self.commands
             .lock()
             .expect("recorded commands")
             .push(command);
-        Ok(())
+        Ok(axlauncher_spi::GameRun {
+            termination: axlauncher_spi::GameTermination::Exited,
+            exit: axlauncher_spi::ExitStatusFacts {
+                code: Some(0),
+                signal: None,
+            },
+            ready: true,
+            console_log: PathBuf::new(),
+        })
     }
 }
 
@@ -285,7 +298,10 @@ impl Launcher for Recorder {
 struct Refusing;
 
 impl Launcher for Refusing {
-    async fn launch(&self, _command: LaunchCommand) -> Result<(), LaunchError> {
+    async fn launch(
+        &self,
+        _launch: axlauncher_spi::GameLaunch<'_>,
+    ) -> Result<axlauncher_spi::GameRun, LaunchError> {
         Err(LaunchError::NotFound("no such executable".to_owned()))
     }
 }
@@ -387,3 +403,6 @@ fn a_launcher_failure_reports_the_program_and_its_own_error() {
         other => panic!("unexpected error: {other:?}"),
     }
 }
+
+#[path = "marker_tests.rs"]
+mod marker_tests;

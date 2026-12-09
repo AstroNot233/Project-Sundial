@@ -3,6 +3,10 @@
 
 //! Desktop application facades and process bootstrap for the independent host.
 
+#[cfg(test)]
+#[path = "../../../tests/support/marked_child.rs"]
+mod marked_child;
+
 pub mod desktop;
 pub mod host_bootstrap;
 mod launch_accounts;

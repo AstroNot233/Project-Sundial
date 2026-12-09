@@ -140,6 +140,8 @@ fn build_command(
         launcher_name: "Axolotl Launcher".into(),
         launcher_version: "0.1.0".into(),
         version_name: None,
+        game_marker: None,
+        java_major: None,
     };
 
     plan::build(

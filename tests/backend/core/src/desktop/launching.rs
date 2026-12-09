@@ -12,6 +12,7 @@ use super::*;
 use crate::desktop::accounts::AccountKey;
 use crate::desktop::events::DesktopLifecycle;
 use crate::desktop::settings::SettingsSnapshot;
+use std::sync::Arc;
 
 fn launch_profile(
     data: &DataDir,
@@ -258,10 +259,8 @@ fn cancelling_before_the_child_starts_keeps_one_canceled_terminal() {
             ),
         )
         .unwrap();
-    let cancellation = LaunchCancellation::default();
-    cancellation.cancel();
+    attempt.control().stop();
     let failure = attempt
-        .with_cancellation(cancellation)
         .run(
             Player::Offline(Session::offline("Player")),
             SettingsSnapshot::download_options(None),

@@ -21,6 +21,8 @@ use crate::version::{Library, Version};
 /// Where a version's files live, and the values only the launcher can supply.
 #[derive(Debug, Clone)]
 pub struct Layout {
+    pub game_marker: Option<String>,
+    pub java_major: Option<u32>,
     /// The directory holding `versions/`, `libraries/` and `assets/`.
     pub game_root: GameDir,
     /// The instance's own directory, which the game writes its files into.
@@ -268,6 +270,8 @@ pub fn build(
         append_fallen_proxy_arguments(&mut args, host.as_str());
     }
     args.extend(version.logging_argument(&layout.game_root));
+    args.extend(layout.game_marker.clone());
+    args.extend(console_encoding(layout.java_major));
     args.push(version.main_class.clone());
 
     let modern = arguments::resolved(&arguments.game, target, &values);
@@ -419,3 +423,28 @@ pub fn on_classpath(library: &Library) -> bool {
 #[cfg(test)]
 #[path = "../../../../tests/backend/owners/launch/src/plan/tests.rs"]
 mod tests;
+
+fn console_encoding(major: Option<u32>) -> Vec<String> {
+    let mut arguments = Vec::new();
+    if major.is_none_or(|major| major >= 19) {
+        arguments.extend([
+            "-Dstdout.encoding=UTF-8".to_owned(),
+            "-Dstderr.encoding=UTF-8".to_owned(),
+        ]);
+    }
+    if major.is_none_or(|major| major < 19) {
+        arguments.extend(older_console_encoding());
+    }
+    arguments
+}
+
+#[compat(
+    reason = "Java 18 and older read sun.stdout.encoding",
+    remove_when = "Java 18 runtimes are dropped"
+)]
+fn older_console_encoding() -> [String; 2] {
+    [
+        "-Dsun.stdout.encoding=UTF-8".to_owned(),
+        "-Dsun.stderr.encoding=UTF-8".to_owned(),
+    ]
+}

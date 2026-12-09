@@ -188,6 +188,7 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
                 | "axlauncher_state"
                 | "axlauncher_launch"
         ),
+        "axlauncher_game_window" => owner == "axlauncher_launch",
         "axlauncher_launch" => {
             matches!(owner, "axlauncher_install" | "axlauncher_install_runtime")
         }
@@ -220,6 +221,7 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
 fn resource_owners(dependency: &str) -> Option<&'static [&'static str]> {
     match dependency {
         "axlauncher_event" => None,
+        "x11rb" => Some(&["axlauncher_game_window"]),
         "reqwest" => Some(&["axlauncher_network"]),
         "libloading" => Some(&["axlauncher_worker"]),
         "keyring" | "sysinfo" | "windows-registry" => Some(&["axlauncher_storage"]),

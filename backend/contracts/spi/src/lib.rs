@@ -102,19 +102,11 @@ impl std::fmt::Display for InstallError {
 
 impl std::error::Error for InstallError {}
 
-/// Starts a prepared process and reports when it exits.
-pub trait Launcher {
-    fn launch(&self, command: LaunchCommand) -> impl Future<Output = Result<(), LaunchError>>;
-
-    /// The console output of this launch may contain the supplied session token.
-    fn launch_redacting(
-        &self,
-        command: LaunchCommand,
-        _token: Option<&str>,
-    ) -> impl Future<Output = Result<(), LaunchError>> {
-        self.launch(command)
-    }
-}
+mod game;
+pub use game::{
+    CrashKind, ExitStatusFacts, GameLaunch, GameObserver, GameRun, GameSignal, GameTermination,
+    Launcher, StartupFailure, StopSignal,
+};
 
 /// Which of the platform's Java executables to run.
 ///
@@ -179,10 +171,6 @@ impl std::fmt::Debug for LaunchCommand {
 pub enum LaunchError {
     /// The program could not be started, with the reason the platform gave.
     NotFound(String),
-    /// The game ran and exited non-zero; `None` means it was killed.
-    Exited { code: Option<i32> },
-    /// The child exited after console output was captured to a launch-specific file.
-    ExitedWithLog { code: Option<i32>, log: PathBuf },
     /// The process ran, but its console output could not be fully captured.
     ConsoleOutput(String),
 }
@@ -191,14 +179,6 @@ impl std::fmt::Display for LaunchError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound(reason) => write!(formatter, "cannot start the program: {reason}"),
-            Self::Exited { code: Some(code) } => write!(formatter, "exited with code {code}"),
-            Self::Exited { code: None } => write!(formatter, "was terminated without an exit code"),
-            Self::ExitedWithLog { code, log } => write!(
-                formatter,
-                "{}. See {}",
-                Self::Exited { code: *code },
-                log.display()
-            ),
             Self::ConsoleOutput(reason) => {
                 write!(formatter, "could not capture console output: {reason}")
             }

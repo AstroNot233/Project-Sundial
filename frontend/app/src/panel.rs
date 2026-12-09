@@ -107,6 +107,7 @@ pub(crate) struct RootView {
     activity: activity::ActivityLog,
     account_events: PanelSubscriptions,
     install_watchers: HashMap<PathBuf, Task<()>>,
+    launch_controls: HashMap<PathBuf, axlauncher_core::desktop::launching::LaunchControl>,
     launch_watchers: HashMap<PathBuf, Task<()>>,
 }
 

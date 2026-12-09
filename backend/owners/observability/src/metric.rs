@@ -38,9 +38,13 @@ pub const INSTALL_CANCELLED: &str = "install.cancelled";
 pub const INSTALL_DURATION: &str = "install.duration";
 
 pub const LAUNCH_STARTED: &str = "launch.started";
+pub const LAUNCH_STOPPED: &str = "launch.stopped";
+pub const LAUNCH_STARTUP_FAILED: &str = "launch.startup_failed";
+pub const LAUNCH_CRASHED: &str = "launch.crashed";
 pub const LAUNCH_EXITED: &str = "launch.exited";
 pub const LAUNCH_FAILED: &str = "launch.failed";
 pub const LAUNCH_CANCELLED: &str = "launch.cancelled";
+pub const LAUNCH_READY_DURATION: &str = "launch.ready_duration";
 pub const LAUNCH_DURATION: &str = "launch.duration";
 
 pub const ACCOUNT_REQUESTS: &str = "account.requests";

@@ -10,14 +10,13 @@ use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::{
     installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal},
     instance_model::Instance,
-    launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
 };
 use axlauncher_ui::{AsyncApp, Context, WeakEntity};
 
 use crate::installations::{self, InstallDestination, InstallObservation, Installation};
 use crate::launches::{self, Launch};
 
-use super::{InstanceOperation, RootView};
+use super::{InstanceOperation, RootView, RowAction};
 
 impl RootView {
     pub(super) fn install_profile(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
@@ -361,136 +360,23 @@ impl RootView {
                 return;
             }
         };
+        self.launch_controls
+            .insert(directory.to_owned(), launch.control.clone());
         self.launch_watchers.retain(|_, task| !task.is_ready());
         let watcher = cx.spawn(async move |view, cx| Self::watch_launch(launch, view, cx).await);
         self.launch_watchers.insert(directory.to_owned(), watcher);
     }
-
-    /// Follows a started launch until it settles, reporting as the row expects.
-    async fn watch_launch(launch: launches::LaunchTask, view: WeakEntity<Self>, cx: &mut AsyncApp) {
-        let status = |state| match state {
-            LaunchState::Requested | LaunchState::Prepared | LaunchState::Starting => {
-                Launch::Starting
-            }
-            LaunchState::Running => Launch::Running,
-        };
-
-        let launches::LaunchTask {
-            game_root,
-            directory,
-            version,
-            mut updates,
-            terminal: (_terminal_registration, mut terminal),
-        } = launch;
-        loop {
-            tokio::select! {
-                changed = updates.changed() => {
-                    if !changed {
-                        return;
-                    }
-                    let Some(event) = updates.latest() else {
-                        continue;
-                    };
-                    let launch = status(event.payload().state);
-                    if view
-                        .update(cx, |view, cx| {
-                            view.set_launch(&directory, &version, launch, cx)
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
-                }
-                event = terminal.recv() => {
-                    let Some(event) = event else {
-                        return;
-                    };
-                    if let Some(event) = updates.try_latest() {
-                        let _ = view.update(cx, |view, cx| {
-                            view.set_launch(
-                                &directory,
-                                &version,
-                                status(event.payload().state),
-                                cx,
-                            )
-                        });
-                    }
-                    let _ = view.update(cx, |view, cx| {
-                        view.apply_launch_terminal(&game_root, &directory, &version, event, cx)
-                    });
-                    return;
-                }
-            }
-        }
-    }
-
-    fn apply_launch_terminal(
-        &mut self,
-        root: &Path,
-        directory: &Path,
-        version: &str,
-        terminal: axlauncher_core::desktop::events::EventView<LaunchTerminal>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let launch = match terminal.payload().outcome() {
-            LaunchOutcome::Exited => Launch::Exited,
-            LaunchOutcome::Canceled => Launch::Canceled,
-            LaunchOutcome::Failed(LaunchFailureKind::NeedsInstall) => {
-                self.clear_completed_installation(root, directory);
-                Launch::NeedsInstall(
-                    terminal
-                        .payload()
-                        .reason()
-                        .unwrap_or("Install game files to continue.")
-                        .to_owned(),
-                )
-            }
-            LaunchOutcome::Failed(LaunchFailureKind::JavaRequired(required)) => {
-                Launch::Failed(format!(
-                    "Java {required} is required. Add a Java {required} installation or install the managed runtime."
-                ))
-            }
-            LaunchOutcome::Failed(_) => Launch::Failed(
-                terminal
-                    .payload()
-                    .reason()
-                    .unwrap_or("The game could not start.")
-                    .to_owned(),
-            ),
-        };
-        self.set_launch(directory, version, launch, cx);
-    }
-
-    pub(crate) fn set_launch(
+    pub(super) fn handle_row_action(
         &mut self,
         directory: &Path,
-        version: &str,
-        launch: Launch,
+        action: RowAction,
         cx: &mut Context<'_, Self>,
     ) {
-        #[cfg(feature = "dev-tools")]
-        self.activity.record_launch(directory, version, &launch);
-        self.launches
-            .insert(directory.to_path_buf(), (version.to_owned(), launch));
-        self.sync_content_busy(cx);
-        cx.notify();
-    }
-
-    /// Forgets a completed install for the profile at `directory`, so a launch
-    /// that found files missing offers Install again.
-    pub(crate) fn clear_completed_installation(&mut self, root: &Path, directory: &Path) {
-        let Some(key) = self
-            .instances
-            .find(directory)
-            .and_then(InstallTarget::for_instance)
-            .map(|target| target.key())
-        else {
-            return;
-        };
-        if let Some(states) = self.installations.get_mut(root)
-            && matches!(states.get(&key), Some(Installation::Complete))
-        {
-            states.remove(&key);
+        match action {
+            RowAction::Select => self.select_instance(directory.to_path_buf(), cx),
+            RowAction::Stop => self.stop(directory, cx),
+            RowAction::Launch => self.launch(directory, cx),
+            RowAction::Install => self.install_profile(directory, cx),
         }
     }
 }

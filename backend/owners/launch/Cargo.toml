@@ -13,13 +13,24 @@ license.workspace = true
 [dependencies]
 axlauncher_attributes = { workspace = true }
 axlauncher_domain = { workspace = true }
+axlauncher_game_window = { workspace = true }
 axlauncher_network_spi = { workspace = true }
 axlauncher_spi = { workspace = true }
 axlauncher_storage = { workspace = true }
 dunce = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tracing = { workspace = true }
 zip = { workspace = true, features = ["default"] }
+
+[dev-dependencies]
+uuid = { workspace = true }
+
+[target."cfg(unix)".dependencies]
+rustix = { workspace = true, features = ["process"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
 
 [lints]
 workspace = true

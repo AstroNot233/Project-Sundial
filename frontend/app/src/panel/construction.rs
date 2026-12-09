@@ -112,6 +112,7 @@ impl RootView {
             activity: activity::ActivityLog::new(),
             account_events: PanelSubscriptions::default(),
             install_watchers: HashMap::new(),
+            launch_controls: HashMap::new(),
             launch_watchers: HashMap::new(),
         }
     }

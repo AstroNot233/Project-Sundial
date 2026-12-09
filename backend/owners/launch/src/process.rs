@@ -13,106 +13,181 @@
 //! it performs on send is the only thing the future needs.
 
 use std::future::Future;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
 
-use axlauncher_spi::{LaunchCommand, LaunchError};
+use axlauncher_spi::{
+    ExitStatusFacts, GameLaunch, GameObserver, GameRun, LaunchCommand, LaunchError, StopSignal,
+};
 use axlauncher_storage::sanitize_child_environment;
 
 use crate::platform;
 
 mod console;
+mod exit;
+mod lines;
+mod markers;
+mod supervise;
+mod tree;
 
-/// Starts `command` and waits for it on a worker thread.
-pub(crate) fn run(
-    command: LaunchCommand,
-    token: Option<String>,
-    started: impl Fn(u32) -> io::Result<()> + Send + 'static,
-) -> impl Future<Output = Result<(), LaunchError>> {
+/// Supervises a game on a dedicated thread and wakes its asynchronous caller.
+pub(crate) fn run(launch: GameLaunch<'_>) -> impl Future<Output = Result<GameRun, LaunchError>> {
     let slot = Arc::new(Slot::default());
-
+    let token = launch.console_secret.map(str::to_owned);
+    let command = launch.command;
+    let observer = launch.observer;
+    let stop = launch.stop;
     std::thread::spawn({
         let slot = Arc::clone(&slot);
-        move || {
-            let outcome = wait(&command, token.as_deref(), &started);
-            slot.complete(outcome);
-        }
+        move || slot.complete(wait(&command, token.as_deref(), observer, stop))
     });
-
     Awaiting { slot }
 }
 
 fn wait(
     command: &LaunchCommand,
     token: Option<&str>,
-    started: &impl Fn(u32) -> io::Result<()>,
-) -> Result<(), LaunchError> {
+    observer: Arc<dyn GameObserver>,
+    stop: StopSignal,
+) -> Result<GameRun, LaunchError> {
     let mut log = axlauncher_storage::open_instance_console_log(&command.working_directory)
         .map_err(|error| {
             LaunchError::NotFound(format!("cannot open the instance console log: {error}"))
         })?;
+    let mut tree = tree::Tree::new().map_err(console_error)?;
     let mut child = build(command)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| LaunchError::NotFound(error.to_string()))?;
     log.disable_cleanup(true);
-    register_child(&mut child, started)?;
-    let status = capture(&mut child, log.as_file_mut(), token)?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err(LaunchError::ExitedWithLog {
-            code: status.code(),
-            log: log.path().to_path_buf(),
-        })
+    if let Err(error) = tree.attach(&child) {
+        tracing::warn!(%error, "game tree assignment failed");
     }
-}
-
-fn register_child(
-    child: &mut std::process::Child,
-    started: &impl Fn(u32) -> io::Result<()>,
-) -> Result<(), LaunchError> {
-    let Err(error) = started(child.id()) else {
-        return Ok(());
+    observer.spawned(child.id());
+    let facts = Arc::new(Mutex::new(exit::ExitFacts::default()));
+    let status = capture(
+        &mut child,
+        log.as_file_mut(),
+        token,
+        &tree,
+        &facts,
+        observer,
+        &stop,
+    )?;
+    let mut facts = facts
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(unix)]
+    let signal = {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
     };
-    if matches!(child.try_wait(), Ok(Some(_))) {
-        return Ok(());
-    }
-    let cleanup = child.kill().and_then(|()| child.wait());
-    Err(LaunchError::NotFound(format!(
-        "Could not record the running game: {error}. Child cleanup: {cleanup:?}",
-    )))
+    #[cfg(windows)]
+    let signal = None;
+    facts.status = ExitStatusFacts {
+        code: status.code(),
+        signal,
+    };
+    facts.stop_requested |= stop.is_requested();
+    Ok(GameRun {
+        termination: exit::classify(&facts),
+        exit: facts.status,
+        ready: facts.ready,
+        console_log: log.path().to_path_buf(),
+    })
 }
 
 fn capture(
     child: &mut std::process::Child,
     log: &mut std::fs::File,
     token: Option<&str>,
+    tree: &tree::Tree,
+    facts: &Arc<Mutex<exit::ExitFacts>>,
+    observer: Arc<dyn GameObserver>,
+    stop: &StopSignal,
 ) -> Result<std::process::ExitStatus, LaunchError> {
-    let stdout = child.stdout.take().expect("piped stdout");
-    let stderr = child.stderr.take().expect("piped stderr");
-    let sink = Mutex::new(BufWriter::new(log));
-    let status = std::thread::scope(|scope| {
-        let output = scope.spawn(|| console::copy(stdout, &sink, token));
-        let errors = scope.spawn(|| console::copy(stderr, &sink, token));
-        let status = child.wait();
-        output.join().expect("console output worker")?;
-        errors.join().expect("console error worker")?;
-        status
-    })
-    .map_err(console_error)?;
-    sink.into_inner()
-        .expect("console log lock")
-        .flush()
-        .map_err(console_error)?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| console_error(io::Error::other("missing stdout pipe")))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| console_error(io::Error::other("missing stderr pipe")))?;
+    let sink = Arc::new(Mutex::new(BufWriter::new(
+        log.try_clone().map_err(console_error)?,
+    )));
+    let (completed, readers) = mpsc::channel();
+    spawn_reader(
+        stdout,
+        Arc::clone(&sink),
+        token,
+        completed.clone(),
+        console::Tee::new(Arc::clone(facts), Arc::clone(&observer)),
+    );
+    spawn_reader(
+        stderr,
+        sink,
+        token,
+        completed,
+        console::Tee::new(Arc::clone(facts), Arc::clone(&observer)),
+    );
+    let mut supervisor = supervise::Supervisor::new();
+    let status = loop {
+        if let Some(status) = tree
+            .poll_exit(child, stop.is_requested())
+            .map_err(console_error)?
+        {
+            break status;
+        }
+        if let Err(error) = supervisor.tick(tree, child, facts, observer.as_ref(), stop) {
+            tracing::warn!(%error, "game supervision operation failed");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    drain_readers(readers)?;
     Ok(status)
 }
 
+fn drain_readers(readers: mpsc::Receiver<io::Result<()>>) -> Result<(), LaunchError> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    for _ in 0..2 {
+        match readers.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(result) => result.map_err(console_error)?,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                tracing::warn!("game console pipes remained open after process exit");
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(console_error(io::Error::other(
+                    "console reader ended without reporting",
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn spawn_reader(
+    stream: impl io::Read + Send + 'static,
+    sink: Arc<Mutex<BufWriter<std::fs::File>>>,
+    token: Option<&str>,
+    completed: mpsc::Sender<io::Result<()>>,
+    tee: console::Tee,
+) {
+    let token = token.map(str::to_owned);
+    std::thread::spawn(move || {
+        let result = console::copy(stream, sink.as_ref(), token.as_deref(), Some(tee));
+        if let Err(error) = completed.send(result) {
+            tracing::debug!(%error, "game console completion receiver closed");
+        }
+    });
+}
 fn console_error(error: io::Error) -> LaunchError {
     LaunchError::ConsoleOutput(error.to_string())
 }
@@ -149,13 +224,13 @@ struct Slot {
 
 #[derive(Default)]
 struct SlotState {
-    outcome: Option<Result<(), LaunchError>>,
+    outcome: Option<Result<GameRun, LaunchError>>,
     waker: Option<Waker>,
 }
 
 impl Slot {
     /// Stores `outcome` and wakes a waiting task, if any.
-    fn complete(&self, outcome: Result<(), LaunchError>) {
+    fn complete(&self, outcome: Result<GameRun, LaunchError>) {
         let waker = {
             let mut state = self.state.lock().expect("slot state");
             state.outcome = Some(outcome);
@@ -167,7 +242,7 @@ impl Slot {
     }
 
     /// Takes the outcome, or registers `waker` for the completion.
-    fn poll(&self, waker: &Waker) -> Poll<Result<(), LaunchError>> {
+    fn poll(&self, waker: &Waker) -> Poll<Result<GameRun, LaunchError>> {
         let mut state = self.state.lock().expect("slot state");
         if let Some(outcome) = state.outcome.take() {
             return Poll::Ready(outcome);
@@ -182,7 +257,7 @@ struct Awaiting {
 }
 
 impl Future for Awaiting {
-    type Output = Result<(), LaunchError>;
+    type Output = Result<GameRun, LaunchError>;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
         self.slot.poll(context.waker())

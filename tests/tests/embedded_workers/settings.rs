@@ -437,5 +437,10 @@ fn assert_launch_starts(job: LaunchJob, session: Session, events: &DesktopEvents
         SettingsSnapshot::download_options(None),
     );
     assert!(received.recv_timeout(DEADLINE).is_ok(), "{outcome:?}");
-    assert!(matches!(outcome, Err(LaunchFailure::Failed(_))));
+    assert!(matches!(
+        outcome,
+        Err(LaunchFailure::StartupFailed(
+            axlauncher_core::desktop::launching::StartupFailure::ExitedBeforeReady
+        ))
+    ));
 }

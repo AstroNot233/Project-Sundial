@@ -1,38 +1,46 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::fs::File;
-use std::io;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use axlauncher_spi::{GameObserver, GameSignal};
+use std::{
+    fs::File,
+    sync::{Arc, Mutex, OnceLock},
+    time::Instant,
+};
 
-use axlauncher_launch::ProcessLauncher;
-use axlauncher_spi::Launcher;
-use axlauncher_storage::{DataDir, record_workspace_game};
-
-fn record_game(data: &DataDir, workspace: Option<&File>, id: u32) -> io::Result<()> {
-    if workspace.is_some() {
-        record_workspace_game(data, id)?;
-    }
-    Ok(())
+/// The game-tree lock ends at spawn while the workspace lock follows the run.
+pub(super) fn observer(
+    game: File,
+    notice: impl Fn(Option<GameSignal>) + Send + Sync + 'static,
+) -> (Arc<dyn GameObserver>, Arc<OnceLock<Instant>>) {
+    let started = Arc::new(OnceLock::new());
+    (
+        Arc::new(CoreObserver {
+            game: Mutex::new(Some(game)),
+            started: Arc::clone(&started),
+            notice,
+        }),
+        started,
+    )
 }
 
-/// The game-tree lock ends at process startup and the workspace lock follows the child.
-pub(super) fn reporting_launcher(
-    data: DataDir,
-    workspace: Option<File>,
-    game: File,
-    running: impl Fn() + Send + Sync + 'static,
-) -> (impl Launcher + Send + Sync, Arc<OnceLock<Instant>>) {
-    let game = Mutex::new(Some(game));
-    let started = Arc::new(OnceLock::new());
-    let process_started = Arc::clone(&started);
-    let launcher = ProcessLauncher::reporting(move |id| {
-        record_game(&data, workspace.as_ref(), id)?;
-        drop(game.lock().expect("launch guard").take());
-        process_started.get_or_init(Instant::now);
-        running();
-        Ok(())
-    });
-    (launcher, started)
+struct CoreObserver<F> {
+    game: Mutex<Option<File>>,
+    started: Arc<OnceLock<Instant>>,
+    notice: F,
+}
+impl<F: Fn(Option<GameSignal>) + Send + Sync> GameObserver for CoreObserver<F> {
+    fn spawned(&self, _pid: u32) {
+        drop(
+            self.game
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
+        self.started.get_or_init(Instant::now);
+        (self.notice)(None);
+    }
+    fn signal(&self, signal: GameSignal) {
+        (self.notice)(Some(signal));
+    }
 }

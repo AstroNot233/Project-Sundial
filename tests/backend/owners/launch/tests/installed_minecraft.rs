@@ -166,6 +166,7 @@ fn put(path: &Path, bytes: &[u8]) {
 
 fn request(game: &GameDir) -> LaunchRequest {
     LaunchRequest {
+        game_marker: None,
         game_root: game.clone(),
         instance_directory: game.versions().join(NAME),
         version_id: NAME.to_owned(),
@@ -193,8 +194,19 @@ impl Java for LocalJava {
 struct RecordingLauncher;
 
 impl Launcher for RecordingLauncher {
-    async fn launch(&self, _: LaunchCommand) -> Result<(), LaunchError> {
-        Ok(())
+    async fn launch(
+        &self,
+        _: axlauncher_spi::GameLaunch<'_>,
+    ) -> Result<axlauncher_spi::GameRun, LaunchError> {
+        Ok(axlauncher_spi::GameRun {
+            termination: axlauncher_spi::GameTermination::Exited,
+            exit: axlauncher_spi::ExitStatusFacts {
+                code: Some(0),
+                signal: None,
+            },
+            ready: true,
+            console_log: PathBuf::new(),
+        })
     }
 }
 

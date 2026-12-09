@@ -26,6 +26,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Mod loader metadata services | `loader` lists versions and resolves profiles or installer locations through an injected `Network`. It reads downloaded installer bytes. | `loader::provider` supplies the `ModLoader` implementation. `install_runtime` downloads installers using their published SHA-1 when available and places the resulting profile. |
 | Minecraft version naming | `mc_version` classifies Mojang catalog entries and matches the Maven versions published for each Forge or NeoForge game line. It has no I/O. | Call `core::mc_version::classify_java` for catalog classification. The loader uses `MavenTarget` for listings and pinned Maven coordinates. `is_path_safe_version` validates pins used in profile URLs. Standalone tools may explicitly wrap `BuiltinJavaVersionParser` with the SPI fallback; the launcher installs no fallback parser. |
 | Native Minecraft instances | `minecraft_instances` validates registered roots, reads instances in the version tree, identifies games and loaders, and owns staged publication, native folder edits, content locations and the sidecar schema. State stores root registrations. | Core combines native discovery with State's profiles through `desktop::instance_model`. Desktop services dispatch native installation, edits and content access to the owning crate. The instances crate uses Storage for paths, Launch for version documents and inheritance, and the Maven rules in `mc_version` for Forge and NeoForge identification. |
+| Game windows | `game_window` owns enumeration and close requests for game-owned top-level windows. | Call through the launch watchdog. |
 | Game version documents, classpath, JARs and natives | `launch` reads version files and JARs, evaluates launch rules and extracts natives. | Use `flow::launch` for prepared installations. Installation planning reuses `version::Version`, the library model and `rules::Target` to decide what to download. |
 | Installation processors | `install_runtime` starts and waits for Java processors. | The host holds the storage-owned game lock through process-tree exit and relayed download completion. Storage records unfinished processor passes per resolved version; local launch readiness rejects them. |
 | Java runtimes and game processes | `java_discovery` enumerates system-wide candidates from storage's roots and registry results. `launch` validates paths, selects Java and provides `ProcessLauncher`. `state` owns the Java catalog. | Use `core::desktop::java` to list or discover runtimes. Resolve a runtime through `Java::executable`. Pass the prepared `LaunchCommand` to `Launcher::launch`. |
@@ -194,6 +195,7 @@ queueing and transfer.
 | `axlauncher_worker` | [worker](../../backend/workers/host/src/lib.rs) | Verified native loading, request framing, and shared process lifetime. |
 | `axlauncher_install` | [install](../../backend/owners/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
 | `axlauncher_install_runtime` | [installation](../../backend/workers/installation/src/lib.rs) | Game file preparation, loader installer download and placement, Java provisioning and processor execution. It relays file writes to the shared desktop download service; it does not link the download engine. |
+| `axlauncher_game_window` | [game_window](../../backend/owners/game_window/src/lib.rs) | Native game-window enumeration and close requests used by launch. |
 | `axlauncher_launch` | [launch](../../backend/owners/launch/src/lib.rs) | Building and executing a command from prepared files. JAR extraction uses the crate-local `NativeReader` interface. |
 | `axlauncher_core` | [core](../../backend/core/src/lib.rs) | Typed desktop facades and the host bootstrap port. Delegates operations to owners without re-exporting their crates. |
 | `axlauncher_host` | [host](../../host/entry/src/lib.rs) | Process bootstrap for platform shells; starts Core and the frontend and takes embedded worker images directly from `axlauncher_worker`. |
@@ -295,7 +297,7 @@ queueing and transfer.
 `unsafe_code` is denied throughout the workspace. The only exceptions are the
 verified image loader, the versioned account, download, Java discovery,
 settings, installation and Modrinth C ABI exports, and the installation worker's
-platform-specific process-tree containment; a policy test checks each exact
+platform-specific process-tree containment, game process-tree containment in launch, and native game-window enumeration and close requests in game_window; a policy test checks each exact
 file and function. Account workers remain live for in-flight work,
 a pending profile selection, or sessions that have no recoverable credential
 in the system store. Otherwise the last request closes the child and releases
@@ -440,9 +442,11 @@ URLs and suspended staging out of events. Follow the
 
 Each launch attempt reserves a launch scope and one terminal identity before
 the front end subscribes. The attempt publishes `Requested`, `Prepared`,
-`Starting` and `Running` only after the corresponding transition, then exactly
-one terminal `Exited`, `Failed` or `Canceled` outcome after the child process
-has exited. A failure before process start publishes the terminal outcome with
+`Starting`, `Running` and `Ready` only after the corresponding transition.
+Cumulative snapshots retain window visibility and slow-start flags. The terminal
+is exactly one of `Exited`, `Stopped`, `StartupFailed`, `Crashed`, `Failed` or
+`Canceled`. A launcher stop records intent before interrupting the process tree
+and always yields `Stopped` after spawn. Post-spawn terminals follow child exit. A failure before process start publishes the terminal outcome with
 its safe classification; a dropped attempt cannot leave the view waiting.
 Launch payloads carry only the attempt identity, state and a bounded failure
 reason, never a session or account credential. The post-launch account refresh

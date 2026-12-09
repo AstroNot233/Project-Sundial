@@ -68,7 +68,7 @@ impl Message {
                 &[
                     ("directory", directory),
                     ("version", version),
-                    ("status", status.message(language(cx))),
+                    ("status", &status.message(language(cx))),
                 ],
             ),
         }
@@ -121,9 +121,17 @@ impl ActivityLog {
         status: &Launch,
     ) {
         let level = match status {
-            Launch::Starting | Launch::Running | Launch::Canceled => Level::Info,
-            Launch::Exited => Level::Success,
-            Launch::NeedsInstall(_) | Launch::Failed(_) => Level::Error,
+            Launch::Starting
+            | Launch::Running
+            | Launch::Ready { .. }
+            | Launch::SlowStart { .. }
+            | Launch::Stopping
+            | Launch::Canceled => Level::Info,
+            Launch::Exited | Launch::Stopped => Level::Success,
+            Launch::NeedsInstall(_)
+            | Launch::Failed(_)
+            | Launch::StartupFailed { .. }
+            | Launch::Crashed { .. } => Level::Error,
         };
         self.push(
             level,

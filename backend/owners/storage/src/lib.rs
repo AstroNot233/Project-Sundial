@@ -3,6 +3,10 @@
 
 //! Filesystem and cache primitives.
 
+#[cfg(test)]
+#[path = "../../../../tests/support/marked_child.rs"]
+mod marked_child;
+
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -24,7 +28,9 @@ pub use folders::{
 mod instance_files;
 mod instance_folders;
 pub use instance_files::{InstanceFileBlocker, InstanceFiles};
+mod game_marker;
 mod relocation;
+pub use game_marker::{GameMarker, workspace_games_running};
 mod workspace_use;
 pub use instance_folders::{
     InstanceFolderSnapshot, MinecraftStaging, copy_instance_folder, instance_move_is_active,
@@ -35,9 +41,7 @@ pub use relocation::{
     check_workspace_destination_writable, cleanup_relocated_tree, finish_relocation_receipt,
     prepare_workspace, relocate_tree, workspace_destination, workspace_move_published,
 };
-pub use workspace_use::{
-    WorkspaceAccess, lock_workspace, record_workspace_game, workspace_games_running,
-};
+pub use workspace_use::{WorkspaceAccess, lock_workspace};
 
 /// Opens an existing file for sequential verification.
 pub fn open_for_read(path: &Path) -> io::Result<fs::File> {

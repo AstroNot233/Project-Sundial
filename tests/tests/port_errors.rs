@@ -48,12 +48,6 @@ fn a_port_error_reads_as_a_sentence() {
     let retryable = axlauncher_network_spi::FetchError::Retryable("timed out".into());
     assert!(retryable.to_string().contains("timed out"));
 
-    let exited = axlauncher_spi::LaunchError::Exited { code: Some(3) };
-    assert!(exited.to_string().contains('3'));
-
-    let killed = axlauncher_spi::LaunchError::Exited { code: None };
-    assert!(killed.to_string().contains("terminated"));
-
     let missing = axlauncher_spi::LaunchError::NotFound("no such file".into());
     assert!(missing.to_string().contains("no such file"));
 }

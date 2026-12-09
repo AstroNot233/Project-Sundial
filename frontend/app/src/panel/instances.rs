@@ -32,6 +32,7 @@ use super::{
 
 mod actions;
 mod discovery;
+mod launch_session;
 pub(super) use discovery::InstancesState;
 mod changes;
 mod content;
@@ -374,27 +375,5 @@ impl RootView {
     ) -> impl Fn(RowAction, &mut App) + Clone + 'static {
         let view = cx.weak_entity();
         move |action, cx| Self::dispatch_row_action(&view, &directory, action, cx)
-    }
-
-    fn dispatch_row_action(
-        view: &WeakEntity<Self>,
-        directory: &Path,
-        action: RowAction,
-        cx: &mut App,
-    ) {
-        let _ = view.update(cx, |view, cx| view.handle_row_action(directory, action, cx));
-    }
-
-    fn handle_row_action(
-        &mut self,
-        directory: &Path,
-        action: RowAction,
-        cx: &mut Context<'_, Self>,
-    ) {
-        match action {
-            RowAction::Select => self.select_instance(directory.to_path_buf(), cx),
-            RowAction::Launch => self.launch(directory, cx),
-            RowAction::Install => self.install_profile(directory, cx),
-        }
     }
 }

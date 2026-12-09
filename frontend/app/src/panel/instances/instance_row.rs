@@ -10,9 +10,9 @@ use axlauncher_core::desktop::{installation::InstallTarget, instance_model::Inst
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, Button, ButtonVariants, DesignIcon, Disableable, Div, ElementId, IconName,
-    InteractiveElement, ListRowKind, Stateful, compact_secondary_button, h_flex, list_actions,
-    list_art, list_game_version, list_icon_button, list_loader, list_meta, list_meta_line,
-    list_primary, list_row, list_title,
+    InteractiveElement, ListRowKind, Stateful, WeakEntity, compact_secondary_button, h_flex,
+    list_actions, list_art, list_game_version, list_icon_button, list_loader, list_meta,
+    list_meta_line, list_primary, list_row, list_title,
 };
 
 use crate::i18n::{language, tr};
@@ -23,6 +23,7 @@ pub(super) enum RowAction {
     Select,
     Install,
     Launch,
+    Stop,
 }
 
 #[derive(Clone, Copy)]
@@ -261,6 +262,7 @@ fn instance_actions(
         .children(launchable.then(|| {
             launch_button(
                 directory,
+                launch,
                 busy || availability.launch_pending,
                 on_action,
                 cx,
@@ -308,14 +310,14 @@ fn action_message(
     cx: &App,
 ) -> Option<String> {
     match (installation, launch) {
-        (_, Some(status)) if status.is_active() => Some(status.message(language(cx)).to_owned()),
+        (_, Some(status)) if status.is_active() => Some(status.message(language(cx)).into_owned()),
         (Some(status @ (Installation::Running(_) | Installation::Failed(_))), _) => {
             Some(status.message(cx))
         }
         (Some(Installation::Complete), Some(Launch::NeedsInstall(_))) => {
             Some(Installation::Complete.message(cx))
         }
-        (_, Some(status)) => Some(status.message(language(cx)).to_owned()),
+        (_, Some(status)) => Some(status.message(language(cx)).into_owned()),
         (installation, None) => installation.map(|status| status.message(cx)),
     }
 }
@@ -333,15 +335,48 @@ fn install_label(slot: Option<&Installation>, recorded: bool, cx: &App) -> Optio
 
 fn launch_button(
     directory: &Path,
+    launch: Option<&Launch>,
     busy: bool,
     on_action: impl Fn(RowAction, &mut App) + 'static,
     cx: &App,
 ) -> Button {
+    let active = launch.is_some_and(Launch::is_active);
     compact_secondary_button(
         ElementId::Name(format!("launch:{}", directory.display()).into()),
-        busy,
+        if launch.is_some_and(Launch::is_active) {
+            matches!(launch, Some(Launch::Stopping))
+        } else {
+            busy
+        },
         cx,
     )
-    .label(tr(cx, "instances.launch"))
-    .on_click(move |_, _, cx| on_action(RowAction::Launch, cx))
+    .label(tr(
+        cx,
+        if launch.is_some_and(Launch::is_active) {
+            "launch.stop"
+        } else {
+            "instances.launch"
+        },
+    ))
+    .on_click(move |_, _, cx| {
+        on_action(
+            if active {
+                RowAction::Stop
+            } else {
+                RowAction::Launch
+            },
+            cx,
+        )
+    })
+}
+
+impl super::RootView {
+    pub(super) fn dispatch_row_action(
+        view: &WeakEntity<Self>,
+        directory: &Path,
+        action: RowAction,
+        cx: &mut App,
+    ) {
+        let _ = view.update(cx, |view, cx| view.handle_row_action(directory, action, cx));
+    }
 }

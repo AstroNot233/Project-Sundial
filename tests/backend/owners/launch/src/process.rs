@@ -9,6 +9,9 @@ use super::*;
 use crate::TestTempDir as TempDir;
 use std::path::PathBuf;
 
+#[path = "process/control_tests.rs"]
+mod control_tests;
+
 /// Runs `future` to completion on this thread, parking between polls.
 fn block_on<F: Future>(future: F) -> F::Output {
     let waker = current_thread_waker();
@@ -46,23 +49,24 @@ fn exit_command(code: i32, directory: &std::path::Path) -> LaunchCommand {
 #[test]
 fn a_successful_command_finishes() {
     let directory = TempDir::new();
-    let (sender, started) = std::sync::mpsc::channel();
+    let result = block_on(run(GameLaunch::new(exit_command(0, directory.path())))).unwrap();
     assert_eq!(
-        block_on(run(exit_command(0, directory.path()), None, move |id| {
-            sender.send(id).unwrap();
-            Ok(())
-        })),
-        Ok(())
+        result.termination,
+        axlauncher_spi::GameTermination::StartupFailed(
+            axlauncher_spi::StartupFailure::ExitedBeforeReady
+        )
     );
-    assert_ne!(started.try_recv().unwrap(), 0);
 }
 
 #[test]
 fn a_non_zero_exit_reports_its_code() {
     let directory = TempDir::new();
     assert!(matches!(
-        block_on(run(exit_command(7, directory.path()), None, |_| Ok(()))),
-        Err(LaunchError::ExitedWithLog { code: Some(7), .. })
+        block_on(run(GameLaunch::new(exit_command(7, directory.path())))),
+        Ok(GameRun {
+            exit: ExitStatusFacts { code: Some(7), .. },
+            ..
+        })
     ));
 }
 
@@ -80,9 +84,7 @@ fn a_missing_program_is_not_found() {
     };
 
     assert!(matches!(
-        block_on(run(command, None, |_| panic!(
-            "missing program did not start"
-        ))),
+        block_on(run(GameLaunch::new(command))),
         Err(LaunchError::NotFound(_))
     ));
     assert_eq!(
@@ -107,8 +109,12 @@ fn launch_captures_both_process_streams_without_changing_game_logs() {
     #[cfg(not(windows))]
     let script = "echo game-stdout:test-secret; echo jvm-stderr:test-secret >&2; exit 7";
     command.args[1] = script.to_owned();
-    let first = run(command.clone(), Some("test-secret".to_owned()), |_| Ok(()));
-    let second = run(command, Some("test-secret".to_owned()), |_| Ok(()));
+    let mut first = GameLaunch::new(command.clone());
+    first.console_secret = Some("test-secret");
+    let mut second = GameLaunch::new(command);
+    second.console_secret = Some("test-secret");
+    let first = run(first);
+    let second = run(second);
     let first = check_capture(block_on(first));
     let second = check_capture(block_on(second));
     assert_ne!(first, second);
@@ -122,10 +128,8 @@ fn launch_captures_both_process_streams_without_changing_game_logs() {
     );
 }
 
-fn check_capture(result: Result<(), LaunchError>) -> PathBuf {
-    let LaunchError::ExitedWithLog { code: Some(7), log } = result.unwrap_err() else {
-        panic!("expected a logged exit")
-    };
+fn check_capture(result: Result<GameRun, LaunchError>) -> PathBuf {
+    let log = result.unwrap().console_log;
     let captured = std::fs::read_to_string(&log).unwrap();
     assert!(captured.contains("game-stdout:[redacted]"));
     assert!(captured.contains("jvm-stderr:[redacted]"));
@@ -136,10 +140,13 @@ fn check_capture(result: Result<(), LaunchError>) -> PathBuf {
 #[test]
 fn a_completed_slot_returns_without_waiting() {
     let slot = Slot::default();
-    slot.complete(Ok(()));
+    slot.complete(Err(LaunchError::ConsoleOutput("test".into())));
 
     let waker = current_thread_waker();
-    assert_eq!(slot.poll(&waker), Poll::Ready(Ok(())));
+    assert_eq!(
+        slot.poll(&waker),
+        Poll::Ready(Err(LaunchError::ConsoleOutput("test".into())))
+    );
 }
 
 #[test]
@@ -148,8 +155,11 @@ fn an_empty_slot_registers_the_waker() {
     let waker = current_thread_waker();
 
     assert!(slot.poll(&waker).is_pending());
-    slot.complete(Ok(()));
-    assert_eq!(slot.poll(&waker), Poll::Ready(Ok(())));
+    slot.complete(Err(LaunchError::ConsoleOutput("test".into())));
+    assert_eq!(
+        slot.poll(&waker),
+        Poll::Ready(Err(LaunchError::ConsoleOutput("test".into())))
+    );
 }
 
 /// A waker that unparks the thread it was built on.

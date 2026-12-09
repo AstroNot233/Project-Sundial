@@ -803,6 +803,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "axlauncher_game_window"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_attributes",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "rustix 1.1.6",
+ "windows-sys 0.61.2",
+ "x11rb",
+]
+
+[[package]]
 name = "axlauncher_host"
 version = "0.1.0"
 dependencies = [
@@ -919,12 +931,17 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_attributes",
  "axlauncher_domain",
+ "axlauncher_game_window",
  "axlauncher_network_spi",
  "axlauncher_spi",
  "axlauncher_storage",
  "dunce",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

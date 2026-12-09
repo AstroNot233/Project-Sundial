@@ -200,6 +200,8 @@ fn layout(root: &Path) -> Layout {
         launcher_name: "Axolotl Launcher".into(),
         launcher_version: "0.1.0".into(),
         version_name: None,
+        game_marker: None,
+        java_major: None,
     }
 }
 
@@ -462,3 +464,6 @@ fn the_logging_configuration_is_named_on_the_jvm_command_line() {
         command.args
     );
 }
+
+#[path = "marker_tests.rs"]
+mod marker_tests;

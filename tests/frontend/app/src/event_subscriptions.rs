@@ -327,6 +327,7 @@ fn a_launch_terminal_keeps_its_own_reliable_channel() {
         })
         .unwrap();
     let launches::LaunchTask {
+        control: _,
         mut updates,
         terminal: (_registration, mut terminal),
         ..

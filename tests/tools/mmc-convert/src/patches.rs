@@ -178,6 +178,8 @@ fn assert_launch_layout(directory: &Path, root: &Path, version: &Version) {
         launcher_name: "Axolotl".into(),
         launcher_version: "test".into(),
         version_name: None,
+        game_marker: None,
+        java_major: None,
     };
     let command = plan::build(
         Path::new("java"),

@@ -49,44 +49,11 @@ use axlauncher_spi::Launcher;
 pub struct ProcessLauncher;
 
 impl Launcher for ProcessLauncher {
-    async fn launch(&self, command: LaunchCommand) -> Result<(), LaunchError> {
-        process::run(command, None, |_| Ok(())).await
-    }
-
-    async fn launch_redacting(
+    async fn launch(
         &self,
-        command: LaunchCommand,
-        token: Option<&str>,
-    ) -> Result<(), LaunchError> {
-        process::run(command, token.map(str::to_owned), |_| Ok(())).await
-    }
-}
-
-impl ProcessLauncher {
-    /// A process provider that reports when the child has actually started.
-    pub fn reporting(
-        started: impl Fn(u32) -> std::io::Result<()> + Send + Sync + 'static,
-    ) -> impl Launcher + Send + Sync {
-        ReportingProcessLauncher(std::sync::Arc::new(started))
-    }
-}
-
-struct ReportingProcessLauncher<F>(std::sync::Arc<F>);
-
-impl<F: Fn(u32) -> std::io::Result<()> + Send + Sync + 'static> Launcher
-    for ReportingProcessLauncher<F>
-{
-    async fn launch(&self, command: LaunchCommand) -> Result<(), LaunchError> {
-        self.launch_redacting(command, None).await
-    }
-
-    async fn launch_redacting(
-        &self,
-        command: LaunchCommand,
-        token: Option<&str>,
-    ) -> Result<(), LaunchError> {
-        let started = self.0.clone();
-        process::run(command, token.map(str::to_owned), move |id| started(id)).await
+        launch: axlauncher_spi::GameLaunch<'_>,
+    ) -> Result<axlauncher_spi::GameRun, LaunchError> {
+        process::run(launch).await
     }
 }
 
