@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::{Bounds, WindowBounds, size};
+#[cfg(feature = "test-support")]
+use crate::{Modifiers, Pixels, Role, kit::VisualTestContext};
 
 #[test]
 fn shell_options_keep_the_window_name_and_hand_the_bar_to_the_app() {
@@ -47,61 +49,68 @@ fn caption_buttons_are_nearly_square_on_the_44px_bar() {
 struct FullscreenFixture;
 
 #[cfg(feature = "test-support")]
+const CLOSE_WINDOW: &str = "Close Window";
+#[cfg(feature = "test-support")]
+const EXIT_FULL_SCREEN: &str = "Exit Full Screen";
+
+#[cfg(feature = "test-support")]
 impl crate::Render for FullscreenFixture {
     fn render(
         &mut self,
         window: &mut Window,
-        _: &mut crate::Context<'_, Self>,
+        cx: &mut crate::Context<'_, Self>,
     ) -> impl IntoElement {
-        div().children(macos_fullscreen_controls(
-            window,
-            "Close Window",
-            "Exit Full Screen",
-        ))
+        shell_title_bar("Axolotl", CLOSE_WINDOW, EXIT_FULL_SCREEN, window, cx)
     }
 }
 
 #[cfg(feature = "test-support")]
 #[test]
-fn macos_fullscreen_buttons_exit_fullscreen_and_close_the_window() -> crate::kit::Result<()> {
-    use crate::kit::{AppContext, TestAppContext, VisualTestContext};
+fn shell_title_bar_shows_functional_fullscreen_controls_only_on_macos() -> crate::kit::Result<()> {
+    use crate::kit::{AppContext, TestAppContext};
 
     let app = TestAppContext::single();
     let (handle, _) = app.update(|cx| {
         crate::Palette::Dark.install(cx);
-        crate::kit::open_window(WindowOptions::default(), cx, |_, cx| {
-            cx.new(|_| FullscreenFixture)
-        })
+        let options = shell_window_options("Axolotl", WindowOptions::default());
+        crate::kit::open_window(options, cx, |_, cx| cx.new(|_| FullscreenFixture))
     })?;
     let mut window = VisualTestContext::from_window(handle, &app);
-    window.update(|window, cx| {
-        assert!(macos_fullscreen_controls(window, "Close Window", "Exit Full Screen").is_none());
-        window.toggle_fullscreen();
-        window.draw(cx).clear(cx);
-    });
-    click_fullscreen_button(&mut window, "Exit Full Screen");
-    window.update(|window, cx| {
-        assert!(!window.is_fullscreen());
-        window.toggle_fullscreen();
-        window.draw(cx).clear(cx);
-    });
-    click_fullscreen_button(&mut window, "Close Window");
-    app.update(|cx| assert!(cx.windows().is_empty()));
+    assert_eq!(fullscreen_button_bounds(&mut window), [None, None]);
+
+    window.update(|window, _| window.toggle_fullscreen());
+    let [close, exit] = fullscreen_button_bounds(&mut window);
+    if cfg!(target_os = "macos") {
+        let close = close.expect("the title bar offers Close Window");
+        let exit = exit.expect("the title bar offers Exit Full Screen");
+        assert!(close.left() >= TRAFFIC_LIGHT_INSET && exit.left() >= TRAFFIC_LIGHT_INSET);
+
+        window.simulate_click(exit.center(), Modifiers::default());
+        window.update(|window, _| assert!(!window.is_fullscreen()));
+        assert_eq!(fullscreen_button_bounds(&mut window), [None, None]);
+
+        window.update(|window, _| window.toggle_fullscreen());
+        let [close, _] = fullscreen_button_bounds(&mut window);
+        let close = close.expect("the title bar restores Close Window on reentry");
+        window.simulate_click(close.center(), Modifiers::default());
+        app.update(|cx| assert!(cx.windows().is_empty()));
+    } else {
+        assert_eq!([close, exit], [None, None]);
+    }
     app.quit();
     Ok(())
 }
 
 #[cfg(feature = "test-support")]
-fn click_fullscreen_button(window: &mut crate::kit::VisualTestContext, label: &str) {
-    let position = window.update(|window, _| {
-        crate::accessibility_snapshots(window)
-            .iter()
-            .find(|button| {
-                button.role() == Some(crate::Role::Button) && button.label() == Some(label)
-            })
-            .expect("visible fullscreen button")
-            .bounds()
-            .center()
-    });
-    window.simulate_click(position, crate::Modifiers::default());
+fn fullscreen_button_bounds(window: &mut VisualTestContext) -> [Option<Bounds<Pixels>>; 2] {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let buttons = crate::accessibility_snapshots(window);
+        [CLOSE_WINDOW, EXIT_FULL_SCREEN].map(|label| {
+            buttons
+                .iter()
+                .find(|button| button.role() == Some(Role::Button) && button.label() == Some(label))
+                .map(crate::kit::base::test_support::ElementSnapshot::bounds)
+        })
+    })
 }

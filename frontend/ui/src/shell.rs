@@ -104,10 +104,14 @@ pub fn shell_title_bar(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let fullscreen_controls = cfg!(target_os = "macos")
-        .then(|| macos_fullscreen_controls(window, close_label, exit_fullscreen_label))
-        .flatten();
-    let uses_traffic_lights = cfg!(target_os = "macos") && fullscreen_controls.is_none();
+    let is_macos = cfg!(target_os = "macos");
+    let macos_fullscreen = is_macos && window.is_fullscreen();
+    // AppKit can reveal its traffic lights even while the window is in fullscreen.
+    let start_inset = if is_macos {
+        TRAFFIC_LIGHT_INSET
+    } else {
+        TITLE_BAR_START
+    };
     let dragging = window.use_keyed_state("shell-title-bar-drag", cx, |_, _| false);
     // A client-decorated Linux window rounds its corners; the bar must follow them.
     let radii = gpui_kit::component::window_corner_radii(window, cx);
@@ -120,47 +124,48 @@ pub fn shell_title_bar(
         .flex_shrink_0()
         .justify_between()
         .bg(cx.theme().title_bar)
+        .pl(start_inset)
         // Windows handles a double click on the drag area itself.
-        .when(uses_traffic_lights, |bar| {
-            bar.pl(TRAFFIC_LIGHT_INSET)
-                .on_double_click(|_, window, _| window.titlebar_double_click())
+        .when(is_macos && !macos_fullscreen, |bar| {
+            bar.on_double_click(|_, window, _| window.titlebar_double_click())
         })
-        .when(!uses_traffic_lights, |bar| bar.pl(TITLE_BAR_START))
         .when(cfg!(target_os = "linux"), |bar| {
             bar.on_double_click(|_, window, _| window.zoom_window())
         })
-        .children(fullscreen_controls)
+        .when(macos_fullscreen, |bar| {
+            bar.child(macos_fullscreen_controls(
+                close_label,
+                exit_fullscreen_label,
+            ))
+        })
         .child(drag_region(brand, &dragging, window, cx))
         .children(window_controls(window, cx))
 }
 
 fn macos_fullscreen_controls(
-    window: &Window,
     close_label: &'static str,
     exit_fullscreen_label: &'static str,
-) -> Option<Div> {
-    window.is_fullscreen().then(|| {
-        h_flex()
-            .flex_shrink_0()
-            .gap_1()
-            .mr_3()
-            .child(
-                Button::new("shell-close")
-                    .ghost()
-                    .icon(IconName::WindowClose)
-                    .accessibility_label(close_label)
-                    .tooltip(close_label)
-                    .on_click(|_, window, _| window.remove_window()),
-            )
-            .child(
-                Button::new("shell-exit-fullscreen")
-                    .ghost()
-                    .icon(IconName::WindowRestore)
-                    .accessibility_label(exit_fullscreen_label)
-                    .tooltip(exit_fullscreen_label)
-                    .on_click(|_, window, _| window.toggle_fullscreen()),
-            )
-    })
+) -> Div {
+    h_flex()
+        .flex_shrink_0()
+        .gap_1()
+        .mr_3()
+        .child(
+            Button::new("shell-close")
+                .ghost()
+                .icon(IconName::WindowClose)
+                .accessibility_label(close_label)
+                .tooltip(close_label)
+                .on_click(|_, window, _| window.remove_window()),
+        )
+        .child(
+            Button::new("shell-exit-fullscreen")
+                .ghost()
+                .icon(IconName::WindowRestore)
+                .accessibility_label(exit_fullscreen_label)
+                .tooltip(exit_fullscreen_label)
+                .on_click(|_, window, _| window.toggle_fullscreen()),
+        )
 }
 
 /// The bar's empty area: it moves the window and, on Linux, opens the window menu.
