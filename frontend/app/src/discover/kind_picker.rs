@@ -43,14 +43,15 @@ impl Discover {
 
     pub(crate) fn refresh_kind_picker(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let options = kind_options(self.provider, cx);
+        let fallback = (self.provider == Provider::BbsMc).then_some(ProjectKind::Modpack);
+        let selected = self.kind(cx);
+        let selected = options
+            .iter()
+            .find(|option| option.0 == selected)
+            .map_or(fallback, |option| option.0);
         self.kind_picker.update(cx, |picker, cx| {
             picker.set_items(options, window, cx);
-        });
-        if self.kind_picker.read(cx).selected_value().is_some() {
-            return;
-        }
-        self.kind_picker.update(cx, |picker, cx| {
-            picker.set_selected_value(&None, window, cx)
+            picker.set_selected_value(&selected, window, cx);
         });
     }
 
@@ -80,6 +81,12 @@ impl Discover {
 }
 
 fn kind_options(provider: Provider, cx: &App) -> Vec<KindOption> {
+    if provider == Provider::BbsMc {
+        return vec![KindOption(
+            Some(ProjectKind::Modpack),
+            kind_label(ProjectKind::Modpack, cx),
+        )];
+    }
     std::iter::once(KindOption(None, tr(cx, "discover.kind.all")))
         .chain(
             ProjectKind::for_provider(provider)

@@ -44,6 +44,9 @@ pub(in crate::desktop::modpacks) fn resolve<'a>(
             Box::pin(resolve_modrinth(data.clone(), pack.clone(), signal.clone()))
         }
         Provider::CurseForge => Box::pin(curseforge(pack)),
+        Provider::BbsMc => {
+            Box::pin(async { Err("Download the BBSMC archive from a cloud drive first.".into()) })
+        }
     }
 }
 
@@ -125,6 +128,7 @@ fn archive_extension(provider: Provider, name: &str) -> bool {
     let extension = match provider {
         Provider::Modrinth => "mrpack",
         Provider::CurseForge => "zip",
+        Provider::BbsMc => return false,
     };
     name.rsplit_once('.')
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(extension))

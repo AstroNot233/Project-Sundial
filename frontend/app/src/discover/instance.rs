@@ -99,11 +99,14 @@ impl Discover {
     pub(crate) fn open_instance(
         &mut self,
         mut source: InstanceSearch,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         self.clear_results(cx);
         self.mode = Mode::Search;
+        if self.provider.platform().is_none() {
+            self.set_provider(super::Provider::Modrinth, window, cx);
+        }
         source
             .inventory_events
             .rebind(source.service.scope(&source.instance));

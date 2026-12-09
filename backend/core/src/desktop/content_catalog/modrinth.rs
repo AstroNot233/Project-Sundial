@@ -5,7 +5,7 @@ use axlauncher_content_names::NameIndex;
 use axlauncher_spi::modrinth::{
     CatalogError, Comparison, Facet, FacetField, HashAlgorithm, HashLookup, Project, ProjectHit,
     ProjectKey, ProjectVersions, Search, SearchResult, SearchSort as ModrinthSort, Version,
-    VersionFilters, VersionType,
+    VersionFilters,
 };
 use axlauncher_storage::DataDir;
 use axlauncher_worker::modrinth::DesktopModrinth;
@@ -14,8 +14,7 @@ use url::Url;
 
 use super::{
     Cursor, Description, DescriptionFormat, Lookup, PAGE_SIZE, Page, PageCursor, ProjectDetails,
-    ProjectKind, ProjectSummary, Query, ReleaseChannel, SearchSort, SearchTarget, VersionFile,
-    VersionSummary,
+    ProjectKind, ProjectSummary, Query, SearchSort, SearchTarget, VersionFile, VersionSummary,
 };
 
 const ALIAS_CHECK_CONCURRENCY: usize = 8;
@@ -96,7 +95,7 @@ async fn search(
     })
 }
 
-fn search_request(
+pub(super) fn search_request(
     term: String,
     kind: Option<ProjectKind>,
     sort: Option<SearchSort>,
@@ -141,7 +140,7 @@ fn equals(field: FacetField, value: &str) -> Facet {
     }
 }
 
-fn project_hit(hit: ProjectHit) -> ProjectSummary {
+pub(super) fn project_hit(hit: ProjectHit) -> ProjectSummary {
     let kinds = hit_project_types(&hit)
         .iter()
         .filter_map(|value| ProjectKind::from_modrinth(value))
@@ -245,7 +244,7 @@ fn version_matches_target(version: &Version, target: &SearchTarget) -> bool {
             .any(|loader| target.loaders().contains(loader))
 }
 
-fn project_summary(project: Project) -> ProjectSummary {
+pub(super) fn project_summary(project: Project) -> ProjectSummary {
     ProjectSummary {
         id: project.id,
         slug: Some(project.slug),
@@ -355,17 +354,12 @@ async fn match_file(
 }
 
 fn version_summary(version: Version) -> VersionSummary {
-    let channel = match version.version_type {
-        VersionType::Release => ReleaseChannel::Release,
-        VersionType::Beta => ReleaseChannel::Beta,
-        VersionType::Alpha => ReleaseChannel::Alpha,
-    };
     VersionSummary {
         id: version.id,
         project_id: version.project_id,
         number: version.version_number,
         date: Some(version.date_published),
-        channel: Some(channel),
+        channel: Some(version.version_type.into()),
         game_versions: version.game_versions,
         loaders: version.loaders,
         files: version
@@ -373,6 +367,7 @@ fn version_summary(version: Version) -> VersionSummary {
             .into_iter()
             .map(VersionFile::modrinth)
             .collect(),
+        cloud_downloads: Vec::new(),
     }
 }
 

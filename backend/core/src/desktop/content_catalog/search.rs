@@ -32,7 +32,9 @@ where
     LF: Future<Output = Result<Vec<LocalProject>, E>>,
     E: std::fmt::Display,
 {
-    let platform = platform(provider);
+    let platform = provider
+        .platform()
+        .ok_or("This catalog has no local name index.")?;
     let first_page = cursor.is_none();
     let mut excluded = cursor
         .as_ref()
@@ -134,10 +136,8 @@ fn compare_local(
 }
 
 pub(super) fn describe(names: &NameIndex, provider: Provider, result: &mut Lookup) {
-    let platform = platform(provider);
-    match result {
-        Lookup::Project(details) => describe_project(names, platform, &mut details.project),
-        Lookup::Search { .. } | Lookup::Versions(_) | Lookup::Matches(_) => {}
+    if let (Some(platform), Lookup::Project(details)) = (provider.platform(), result) {
+        describe_project(names, platform, &mut details.project);
     }
 }
 
@@ -154,13 +154,6 @@ fn describe_project(names: &NameIndex, platform: Platform, project: &mut Project
     if let Some(bilingual) = names.names(&reference) {
         project.name_zh = bilingual.zh().map(str::to_owned);
         project.name_en = bilingual.en().map(str::to_owned);
-    }
-}
-
-fn platform(provider: Provider) -> Platform {
-    match provider {
-        Provider::Modrinth => Platform::Modrinth,
-        Provider::CurseForge => Platform::CurseForge,
     }
 }
 

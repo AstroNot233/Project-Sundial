@@ -36,7 +36,7 @@ pub(crate) use toolbar::provider_label;
 
 const LOOKUP: UiKey = "discover.lookup";
 const SUGGESTIONS: UiKey = "discover.suggestions";
-const PROVIDERS: [Provider; 2] = [Provider::Modrinth, Provider::CurseForge];
+const PROVIDERS: [Provider; 3] = [Provider::Modrinth, Provider::CurseForge, Provider::BbsMc];
 const MODES: [Mode; 3] = [Mode::Search, Mode::Project, Mode::Match];
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -150,12 +150,16 @@ impl Discover {
     fn select_provider(&mut self, index: &usize, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(&provider) = PROVIDERS
             .get(*index)
-            .filter(|&&provider| provider != self.provider)
+            .filter(|&&provider| provider != self.provider && self.supports_provider(provider))
         else {
             return;
         };
         self.set_provider(provider, window, cx);
         self.clear_results(cx);
+        if provider == Provider::BbsMc {
+            self.mode = Mode::Search;
+            self.submit(window, cx);
+        }
     }
 
     fn set_provider(
@@ -175,10 +179,22 @@ impl Discover {
     }
 
     fn select_mode(&mut self, index: &usize, _: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Some(&mode) = MODES.get(*index).filter(|&&mode| mode != self.mode) {
+        if let Some(&mode) = self.modes().get(*index).filter(|&&mode| mode != self.mode) {
             self.mode = mode;
             self.clear_results(cx);
         }
+    }
+
+    fn modes(&self) -> &[Mode] {
+        if self.provider == Provider::BbsMc {
+            &MODES[..2]
+        } else {
+            &MODES
+        }
+    }
+
+    fn supports_provider(&self, provider: Provider) -> bool {
+        self.instance_search().is_none() || provider.platform().is_some()
     }
 
     fn select_sort(&mut self, index: &usize, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -223,7 +239,8 @@ impl Discover {
     }
 
     fn schedule_suggestions(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
-        if self.mode != Mode::Search || self.request.is_some() {
+        if self.mode != Mode::Search || self.request.is_some() || self.provider.platform().is_none()
+        {
             return;
         }
         let query = self.input.read(cx).value();

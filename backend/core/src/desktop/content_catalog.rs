@@ -10,6 +10,7 @@ use url::Url;
 use super::data::DataRoot;
 use super::on_worker;
 
+mod bbsmc;
 mod curseforge;
 pub mod desktop_service;
 mod download;
@@ -18,6 +19,7 @@ mod kind;
 mod modrinth;
 mod search;
 
+pub use axlauncher_content_catalog::bbsmc::{CloudDownload, CloudDrive};
 pub use download::{CatalogDownloadError, VersionFile};
 pub use kind::ProjectKind;
 
@@ -28,6 +30,19 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(25);
 pub enum Provider {
     Modrinth,
     CurseForge,
+    BbsMc,
+}
+
+impl Provider {
+    /// Only providers that support instance content have an installed platform identity.
+    pub fn platform(self) -> Option<axlauncher_domain::content::Platform> {
+        use axlauncher_domain::content::Platform;
+        match self {
+            Self::Modrinth => Some(Platform::Modrinth),
+            Self::CurseForge => Some(Platform::CurseForge),
+            Self::BbsMc => None,
+        }
+    }
 }
 
 impl From<axlauncher_domain::content::Platform> for Provider {
@@ -97,12 +112,11 @@ pub(super) fn suggestions(
     if term.trim().is_empty() || term.len() > 512 {
         return Vec::new();
     }
-    let Some(names) = cached_names(paths) else {
+    let Some(platform) = provider.platform() else {
         return Vec::new();
     };
-    let platform = match provider {
-        Provider::Modrinth => axlauncher_domain::content::Platform::Modrinth,
-        Provider::CurseForge => axlauncher_domain::content::Platform::CurseForge,
+    let Some(names) = cached_names(paths) else {
+        return Vec::new();
     };
     names
         .suggest(term, Some(platform), limit)
@@ -138,12 +152,12 @@ pub enum SearchSort {
 }
 
 impl SearchSort {
-    /// Download count is available in both catalogs.
+    /// Download count is available in every catalog.
     pub fn is_supported_by(self, provider: Provider) -> bool {
         matches!(
             (self, provider),
             (Self::Downloads, _)
-                | (Self::Relevance, Provider::Modrinth)
+                | (Self::Relevance, Provider::Modrinth | Provider::BbsMc)
                 | (Self::Featured, Provider::CurseForge)
         )
     }
@@ -153,12 +167,14 @@ impl SearchSort {
 pub enum MatchInputError {
     Sha1,
     Fingerprint,
+    Unsupported,
 }
 
 impl Query {
     /// Validates the provider's file identifier before starting a lookup.
     pub fn match_file(provider: Provider, value: &str) -> Result<Self, MatchInputError> {
         match provider {
+            Provider::BbsMc => return Err(MatchInputError::Unsupported),
             Provider::Modrinth if !axlauncher_spi::modrinth::HashAlgorithm::Sha1.accepts(value) => {
                 return Err(MatchInputError::Sha1);
             }
@@ -198,6 +214,7 @@ impl PageCursor {
 enum Cursor {
     Modrinth(u32),
     CurseForge(super::curseforge::PageRequest),
+    BbsMc(u32),
 }
 
 pub enum Lookup {
@@ -263,6 +280,17 @@ pub enum ReleaseChannel {
     Alpha,
 }
 
+impl From<axlauncher_spi::modrinth::VersionType> for ReleaseChannel {
+    fn from(channel: axlauncher_spi::modrinth::VersionType) -> Self {
+        use axlauncher_spi::modrinth::VersionType;
+        match channel {
+            VersionType::Release => Self::Release,
+            VersionType::Beta => Self::Beta,
+            VersionType::Alpha => Self::Alpha,
+        }
+    }
+}
+
 #[non_exhaustive]
 #[derive(Clone)]
 pub struct VersionSummary {
@@ -274,6 +302,14 @@ pub struct VersionSummary {
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub files: Vec<VersionFile>,
+    pub(super) cloud_downloads: Vec<CloudDownload>,
+}
+
+impl VersionSummary {
+    /// Cloud drive shares for a manually downloaded version.
+    pub fn cloud_downloads(&self) -> &[CloudDownload] {
+        &self.cloud_downloads
+    }
 }
 
 pub(super) fn read_lookup(
@@ -300,12 +336,13 @@ pub(super) async fn read_provider(
     provider: Provider,
     query: Query,
 ) -> Result<Lookup, String> {
-    let names = cached_names(paths);
+    let names = provider.platform().and_then(|_| cached_names(paths));
     let empty = NameIndex::default();
     let names = names.as_deref().unwrap_or(&empty);
     let mut result = match provider {
         Provider::Modrinth => modrinth::query(paths.map(|paths| &paths.0), names, query).await,
         Provider::CurseForge => curseforge::query(names, query).await,
+        Provider::BbsMc => return bbsmc::query(query).await,
     }?;
     search::describe(names, provider, &mut result);
     Ok(result)

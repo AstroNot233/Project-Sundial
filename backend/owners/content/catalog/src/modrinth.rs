@@ -15,6 +15,16 @@ const USER_AGENT: &str = concat!(
     " (https://github.com/Axolotl-Launcher/Project-Sundial)"
 );
 
+pub(crate) fn v2_search_url(origin: &Url, search: Search) -> Result<Url, CatalogError> {
+    let operation = Operation::Search(search);
+    operation.validate()?;
+    let (url, _, method) = routes::lookup(origin, &operation)?.into_parts();
+    match method {
+        axlauncher_network::metadata::MetadataMethod::Get => Ok(url),
+        _ => Err(CatalogError::InvalidRequest),
+    }
+}
+
 /// Uses a bounded, credential-free HTTP client for typed catalog lookups.
 pub struct Catalog {
     origin: Url,

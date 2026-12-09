@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use axlauncher_core::desktop::{
-    content::{ContentInstallReport, OperationError, Platform, ProjectRef, ResourceKind},
-    content_catalog::{ProjectKind, ProjectSummary, Provider},
+    content::{ContentInstallReport, OperationError, ProjectRef, ResourceKind},
+    content_catalog::{ProjectKind, ProjectSummary},
 };
 use axlauncher_ui::{
     AnyElement, App, Context, Disableable, ElementId, IntoElement, WeakEntity, Window, add_button,
@@ -101,10 +101,7 @@ impl Discover {
     }
 
     fn project_reference(&self, id: &str) -> Option<ProjectRef> {
-        let platform = match self.provider {
-            Provider::Modrinth => Platform::Modrinth,
-            Provider::CurseForge => Platform::CurseForge,
-        };
+        let platform = self.provider.platform()?;
         ProjectRef::parse(&format!("{platform}:{id}"))
     }
 

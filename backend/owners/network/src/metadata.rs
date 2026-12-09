@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use axlauncher_observability::{Metrics, metric, redact_url};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use tracing::Instrument;
 use url::Url;
 
@@ -93,15 +93,31 @@ impl MetadataHttp {
                 .header(CONTENT_TYPE, "application/json")
                 .body(body),
         };
-        let response = request
-            .header(ACCEPT, accept)
-            .send()
+        let response = send_catalog_request(request.header(ACCEPT, accept))
             .await
             .map_err(request_error)?;
         let status = response.status();
         let cooldown = cooldown_seconds(status, response.headers());
         Ok((cooldown, metadata(response).await))
     }
+}
+
+/// Retries a metadata read once if the connection fails before a response arrives.
+pub(super) async fn send_catalog_request(request: RequestBuilder) -> reqwest::Result<Response> {
+    let (client, request) = request.build_split();
+    let request = request?;
+    let retry = match *request.method() {
+        Method::GET | Method::HEAD => request.try_clone(),
+        _ => None,
+    };
+    let result = client.execute(request).await;
+    if let (Some(retry), Err(error)) = (retry, &result)
+        && error.is_request()
+        && !error.is_timeout()
+    {
+        return client.execute(retry).await;
+    }
+    result
 }
 
 async fn metadata(response: Response) -> Result<MetadataResponse, MetadataError> {
@@ -169,3 +185,7 @@ async fn read_body(mut response: Response) -> Result<Vec<u8>, MetadataError> {
     }
     Ok(body)
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/backend/owners/network/src/metadata.rs"]
+mod tests;

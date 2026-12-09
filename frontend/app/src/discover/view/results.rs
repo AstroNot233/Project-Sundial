@@ -5,7 +5,7 @@
 //! category tags and catalog statistics, with the install list action.
 
 use axlauncher_content_render::ContentImages;
-use axlauncher_core::desktop::content_catalog::{ProjectSummary, Provider};
+use axlauncher_core::desktop::content_catalog::ProjectSummary;
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, Context, DesignIcon, ElementId, IntoElement, ListRowKind, TagKind, Window, h_flex,
@@ -17,6 +17,7 @@ use super::super::project_icon::project_icon;
 use super::super::{
     Discover,
     project_labels::{category_labels, compact_count, primary_name, updated_ago},
+    provider_label,
 };
 use crate::i18n::tr;
 
@@ -33,7 +34,7 @@ impl Discover {
         let title = list_title(kind, primary_name(project, cx).to_owned(), false, cx).child(tag(
             ("catalog-project-source", index),
             TagKind::Source,
-            provider_name(self.provider),
+            provider_label(self.provider),
             cx,
         ));
         let action = self
@@ -110,12 +111,5 @@ impl Discover {
             .gap_3()
             .child(list_meta_line().children(tags))
             .child(list_stat_line().children(downloads).children(updated))
-    }
-}
-
-fn provider_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Modrinth => "Modrinth",
-        Provider::CurseForge => "CurseForge",
     }
 }

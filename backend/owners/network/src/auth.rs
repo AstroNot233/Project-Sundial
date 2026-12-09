@@ -77,11 +77,12 @@ impl AuthHttp {
             Some(key) => builder.header("x-api-key", api_key_header(key.expose_secret())?),
             None => builder,
         };
-        read_response(
-            builder.send().await.map_err(request_error)?,
-            api_key.is_some(),
-        )
-        .await
+        let response = if api_key.is_some() {
+            super::metadata::send_catalog_request(builder).await
+        } else {
+            builder.send().await
+        };
+        read_response(response.map_err(request_error)?, api_key.is_some()).await
     }
 }
 
