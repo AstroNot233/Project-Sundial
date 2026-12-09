@@ -670,6 +670,8 @@
   "settings.workspace.switch-pending": "Uses {destination} after the next restart. The current workspace stays at {current}.",
   "settings.workspace.cleanup-pending": "The new workspace is active. Cleanup of {current} will retry on the next start.",
   "settings.workspace.cancel-change": "Cancel workspace change",
+  "window.close": "Close Window",
+  "window.exit-fullscreen": "Exit Full Screen",
   "workspace-relocation.title": "Preparing workspace",
   "workspace-relocation.preparing": "Checking the workspace…",
   "workspace-relocation.scanning": "Scanning files…",

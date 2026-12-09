@@ -332,7 +332,13 @@ impl Render for RootView {
             .rounded_bl(radii.bottom_left)
             .rounded_br(radii.bottom_right)
             .bg(cx.theme().title_bar)
-            .child(shell_title_bar(axlauncher_core::BRAND_NAME, window, cx))
+            .child(shell_title_bar(
+                axlauncher_core::BRAND_NAME,
+                tr(cx, "window.close"),
+                tr(cx, "window.exit-fullscreen"),
+                window,
+                cx,
+            ))
             .child(
                 h_flex()
                     .flex_1()

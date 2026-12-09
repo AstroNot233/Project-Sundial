@@ -108,6 +108,7 @@ pub fn run(
 
     kit::application()
         .with_assets(axlauncher_ui::LauncherAssets)
+        .with_quit_mode(kit::QuitMode::LastWindowClosed)
         .run(move |cx| {
             let stopping = Rc::clone(&running);
             let quit_flush = Rc::clone(&flush_logs);
