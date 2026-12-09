@@ -10,7 +10,7 @@ use axlauncher_core::desktop::{installation::InstallTarget, instance_model::Inst
 use axlauncher_ui::prelude::*;
 use axlauncher_ui::{
     App, Button, ButtonVariants, DesignIcon, Disableable, Div, ElementId, IconName,
-    InteractiveElement, ListRowKind, Stateful, WeakEntity, compact_secondary_button, h_flex,
+    InteractiveElement, ListRowKind, Stateful, Window, compact_secondary_button, h_flex,
     list_actions, list_art, list_game_version, list_icon_button, list_loader, list_meta,
     list_meta_line, list_primary, list_row, list_title,
 };
@@ -19,11 +19,13 @@ use crate::i18n::{language, tr};
 use crate::installations::Installation;
 use crate::launches::Launch;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowAction {
     Select,
     Install,
     Launch,
     Stop,
+    Details,
 }
 
 #[derive(Clone, Copy)]
@@ -38,6 +40,7 @@ struct ActionState<'a> {
     install: Option<Option<&'a Installation>>,
     launch: Option<&'a Launch>,
     launchable: bool,
+    has_report: bool,
     availability: Availability,
     /// Whether this profile recorded its own version id. A shared install slot
     /// can be Complete from another profile, and this one still needs the
@@ -52,6 +55,7 @@ pub(super) struct RowState<'a> {
     pub(super) selected: bool,
     pub(super) installations: Option<&'a HashMap<String, Installation>>,
     pub(super) launch: Option<&'a (String, Launch)>,
+    pub(super) has_report: bool,
     pub(super) availability: Availability,
 }
 
@@ -59,7 +63,7 @@ pub(super) fn row(
     instance: &Instance,
     state: RowState<'_>,
     cx: &App,
-    on_action: impl Fn(RowAction, &mut App) + Clone + 'static,
+    on_action: impl Fn(RowAction, &mut Window, &mut App) + Clone + 'static,
 ) -> Stateful<Div> {
     let kind = ListRowKind::Instance;
     let action = row_actions(instance, &state, cx, on_action.clone());
@@ -72,7 +76,7 @@ pub(super) fn row(
         state.selected,
         cx,
     )
-    .on_click(move |_, _, cx| select(RowAction::Select, cx))
+    .on_click(move |_, window, cx| select(RowAction::Select, window, cx))
     .child(list_art(kind, cx).child(DesignIcon::Box))
     .child(description(instance, action.message, cx))
     .child({
@@ -131,7 +135,7 @@ fn row_actions(
     instance: &Instance,
     state: &RowState<'_>,
     cx: &App,
-    on_action: impl Fn(RowAction, &mut App) + Clone + 'static,
+    on_action: impl Fn(RowAction, &mut Window, &mut App) + Clone + 'static,
 ) -> RowActions {
     let Some(game) = instance.game() else {
         return RowActions {
@@ -165,6 +169,7 @@ fn row_actions(
             install,
             launch,
             launchable: version.is_some(),
+            has_report: state.has_report,
             availability: state.availability,
             repair: instance.profile_id().is_none(),
             recorded: instance.profile_id().is_none()
@@ -179,7 +184,7 @@ fn select_button(
     instance: &Instance,
     selected: bool,
     cx: &App,
-    on_action: impl Fn(RowAction, &mut App) + 'static,
+    on_action: impl Fn(RowAction, &mut Window, &mut App) + 'static,
 ) -> Button {
     let path = instance.location().directory();
     list_icon_button(
@@ -193,7 +198,7 @@ fn select_button(
         cx,
     )
     .toggled(selected)
-    .on_click(move |_, _, cx| on_action(RowAction::Select, cx))
+    .on_click(move |_, window, cx| on_action(RowAction::Select, window, cx))
 }
 
 fn description(instance: &Instance, message: Option<String>, cx: &App) -> Div {
@@ -223,13 +228,14 @@ fn description(instance: &Instance, message: Option<String>, cx: &App) -> Div {
 fn instance_actions(
     state: ActionState<'_>,
     cx: &App,
-    on_action: impl Fn(RowAction, &mut App) + Clone + 'static,
+    on_action: impl Fn(RowAction, &mut Window, &mut App) + Clone + 'static,
 ) -> RowActions {
     let ActionState {
         directory,
         install,
         launch,
         launchable,
+        has_report,
         availability,
         recorded,
         repair,
@@ -259,6 +265,14 @@ fn instance_actions(
     let buttons = h_flex()
         .gap_1()
         .children(install_button)
+        .children(has_report.then(|| {
+            let action = on_action.clone();
+            super::crash_dialog::details_button(
+                directory,
+                move |window, cx| action(RowAction::Details, window, cx),
+                cx,
+            )
+        }))
         .children(launchable.then(|| {
             launch_button(
                 directory,
@@ -281,7 +295,7 @@ fn install_control(
     repair: bool,
     busy: bool,
     cx: &App,
-    on_action: impl Fn(RowAction, &mut App) + 'static,
+    on_action: impl Fn(RowAction, &mut Window, &mut App) + 'static,
 ) -> Option<Button> {
     if repair && matches!(slot, Some(Installation::Running(_))) {
         return None;
@@ -299,7 +313,7 @@ fn install_control(
         .when(!repair, Button::primary)
         .disabled(busy)
         .label(label)
-        .on_click(move |_, _, cx| on_action(RowAction::Install, cx)),
+        .on_click(move |_, window, cx| on_action(RowAction::Install, window, cx)),
     )
 }
 
@@ -337,46 +351,34 @@ fn launch_button(
     directory: &Path,
     launch: Option<&Launch>,
     busy: bool,
-    on_action: impl Fn(RowAction, &mut App) + 'static,
+    on_action: impl Fn(RowAction, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Button {
-    let active = launch.is_some_and(Launch::is_active);
+    let action = launch_action(launch);
+    let disabled = match action {
+        RowAction::Stop => matches!(launch, Some(Launch::Stopping)),
+        _ => busy,
+    };
+    let key = match action {
+        RowAction::Stop => "launch.stop",
+        _ => "instances.launch",
+    };
     compact_secondary_button(
         ElementId::Name(format!("launch:{}", directory.display()).into()),
-        if launch.is_some_and(Launch::is_active) {
-            matches!(launch, Some(Launch::Stopping))
-        } else {
-            busy
-        },
+        disabled,
         cx,
     )
-    .label(tr(
-        cx,
-        if launch.is_some_and(Launch::is_active) {
-            "launch.stop"
-        } else {
-            "instances.launch"
-        },
-    ))
-    .on_click(move |_, _, cx| {
-        on_action(
-            if active {
-                RowAction::Stop
-            } else {
-                RowAction::Launch
-            },
-            cx,
-        )
-    })
+    .label(tr(cx, key))
+    .on_click(move |_, window, cx| on_action(action, window, cx))
 }
 
-impl super::RootView {
-    pub(super) fn dispatch_row_action(
-        view: &WeakEntity<Self>,
-        directory: &Path,
-        action: RowAction,
-        cx: &mut App,
-    ) {
-        let _ = view.update(cx, |view, cx| view.handle_row_action(directory, action, cx));
+fn launch_action(launch: Option<&Launch>) -> RowAction {
+    match launch {
+        Some(status) if status.is_active() => RowAction::Stop,
+        _ => RowAction::Launch,
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/frontend/app/src/panel/instances/instance_row.rs"]
+mod tests;

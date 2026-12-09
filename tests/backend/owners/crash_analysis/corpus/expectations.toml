@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[[case]]
+path = "codex/Fabric/fabric-missing-dependency-unversioned.log"
+primary = "fabric-dependencies"
+
+[[case]]
+path = "codex/Fabric/fabric-1-20-1-dependencies-wrong-version.log"
+secondary = ["fabric-dependencies", "incompatible-mods"]
+
+[[case]]
+path = "codex/Fabric/fabric-crash-report-client.log"
+report = true
+primary = "manual-debug-crash"
+
+[[case]]
+path = "codex/Forge/forge-1-20-1-mod-dependency-version.log"
+secondary = ["forge-dependencies"]
+
+[[case]]
+path = "codex/Forge/forge-1-20-1-duplicate-mods.log"
+secondary = ["duplicate-mods"]
+
+[[case]]
+path = "codex/Forge/forge-ticking-block-entity-crash-report-1-10-2.log"
+report = true
+primary = "block-crash"
+
+[[case]]
+path = "codex/Vanilla/vanilla-out-of-memory-error-26-3.log"
+secondary = ["out-of-memory"]
+
+[[case]]
+path = "normal/vanilla.log"
+
+[[case]]
+path = "normal/fabric.log"
+
+[[case]]
+path = "normal/forge.log"
+
+[[case]]
+path = "normal/neoforge.log"
+
+[[case]]
+path = "normal/large-modpack.log"

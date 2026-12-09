@@ -1,12 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{
-    exit::ExitFacts,
-    lines::LineFramer,
-    markers::{ConsoleFact, ConsoleScanner},
-};
-use axlauncher_spi::{GameObserver, GameSignal};
+use super::{exit::ExitFacts, lines::LineFramer, markers::ConsoleScanner};
+use axlauncher_spi::GameObserver;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -16,21 +12,34 @@ pub(super) struct Tee {
     pub observer: Arc<dyn GameObserver>,
     framer: LineFramer,
     scanner: ConsoleScanner,
+    stream: axlauncher_spi::game::Stream,
 }
 
 impl Tee {
-    pub(super) fn new(facts: Arc<Mutex<ExitFacts>>, observer: Arc<dyn GameObserver>) -> Self {
+    pub(super) fn new(
+        facts: Arc<Mutex<ExitFacts>>,
+        observer: Arc<dyn GameObserver>,
+        stream: axlauncher_spi::game::Stream,
+    ) -> Self {
         Self {
             facts,
             observer,
+            stream,
             framer: LineFramer::default(),
             scanner: ConsoleScanner::default(),
         }
     }
 
     fn feed(&mut self, bytes: &[u8], finished: bool) {
-        let mut observe =
-            |line: &str| observe_line(line, &mut self.scanner, &self.facts, self.observer.as_ref());
+        let mut observe = |line: &str| {
+            observe_line(
+                line,
+                &mut self.scanner,
+                &self.facts,
+                self.observer.as_ref(),
+                self.stream,
+            )
+        };
         self.framer.feed(bytes, &mut observe);
         if finished {
             self.framer.finish(observe);
@@ -43,24 +52,18 @@ fn observe_line(
     scanner: &mut ConsoleScanner,
     shared: &Mutex<ExitFacts>,
     observer: &dyn GameObserver,
+    stream: axlauncher_spi::game::Stream,
 ) {
-    let Some(fact) = scanner.observe(line) else {
-        return;
-    };
+    let fact = scanner.observe(line);
+    let record = scanner.record(line, stream);
     let mut facts = shared
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match fact {
-        ConsoleFact::Report => facts.report = true,
-        ConsoleFact::Unsaved => facts.unsaved = true,
-        ConsoleFact::JvmInit => facts.jvm_init = true,
-        ConsoleFact::Native => facts.native = true,
-        ConsoleFact::Stopping => facts.stopping = true,
-        ConsoleFact::Ready if !facts.ready => {
-            facts.ready = true;
-            observer.signal(GameSignal::Ready);
-        }
-        ConsoleFact::Ready => {}
+    if let Some(record) = record {
+        facts.record(record);
+    }
+    if let Some(fact) = fact {
+        facts.observe(fact, observer);
     }
 }
 
@@ -81,12 +84,16 @@ pub(super) fn copy(
     let mut pending = Vec::with_capacity(CHUNK_SIZE + token.len());
     loop {
         let count = stream.read(&mut buffer)?;
-        if let Some(tee) = &mut tee {
-            tee.feed(&buffer[..count], count == 0);
-        }
         pending.extend_from_slice(&buffer[..count]);
-        let mut sink = sink.lock().expect("console log lock");
-        let written = write_chunk(&pending, token, count == 0, &mut *sink)?;
+        let mut redacted = Vec::new();
+        let written = write_chunk(&pending, token, count == 0, &mut redacted)?;
+        if let Some(tee) = &mut tee {
+            tee.feed(&redacted, count == 0);
+        }
+        let mut sink = sink
+            .lock()
+            .map_err(|_| io::Error::other("console log lock poisoned"))?;
+        sink.write_all(&redacted)?;
         sink.flush()?;
         if count == 0 {
             return Ok(());

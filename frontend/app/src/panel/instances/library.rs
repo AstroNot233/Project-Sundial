@@ -175,7 +175,7 @@ impl RootView {
             cx,
         )
         .label(tr(cx, "instances.launch"))
-        .on_click(cx.listener(move |view, _, _, cx| view.launch(&directory, cx)))
+        .on_click(cx.listener(move |view, _, window, cx| view.launch(&directory, window, cx)))
     }
 
     pub(super) fn render_instance(
@@ -193,6 +193,7 @@ impl RootView {
                 selected,
                 installations: self.installations.get(entry.location().game_root()),
                 launch: self.launches.get(directory),
+                has_report: self.has_crash_report(directory),
                 availability: instance_row::Availability {
                     changing_folder: self.instance_folder_is_busy(directory),
                     launch_pending: self.account_selection_pending(cx)

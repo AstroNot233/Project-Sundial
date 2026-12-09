@@ -6,6 +6,14 @@
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Delete,
+}
 
 /// Sends requests whose status and response body the caller must interpret.
 pub trait AuthNetwork {
@@ -39,9 +47,13 @@ pub struct Request<'a> {
     pub url: &'a str,
     pub user_agent: &'a str,
     pub bearer: Option<&'a str>,
-    pub body: Option<Body>,
+    body: Option<Body>,
     api_key: Option<&'a ApiKey>,
     minecraft_service: bool,
+    delete: bool,
+    gzip: bool,
+    timeout: Option<Duration>,
+    response_limit: Option<usize>,
 }
 
 impl<'a> Request<'a> {
@@ -53,6 +65,10 @@ impl<'a> Request<'a> {
             body: None,
             api_key: None,
             minecraft_service: false,
+            delete: false,
+            gzip: false,
+            timeout: None,
+            response_limit: None,
         }
     }
 
@@ -66,9 +82,54 @@ impl<'a> Request<'a> {
         self
     }
 
-    /// A separate assignment lets static analysis track the URL independently.
-    pub fn set_api_key(&mut self, key: &'a ApiKey) {
+    pub fn body(&self) -> Option<&Body> {
+        self.body.as_ref()
+    }
+
+    pub fn into_body(self) -> Option<Body> {
+        self.body
+    }
+
+    pub fn delete(url: &'a str, user_agent: &'a str) -> Self {
+        Self {
+            delete: true,
+            ..Self::new(url, user_agent)
+        }
+    }
+    pub fn method(&self) -> Method {
+        if self.delete {
+            Method::Delete
+        } else if self.body.is_some() {
+            Method::Post
+        } else {
+            Method::Get
+        }
+    }
+    pub fn with_gzip(mut self) -> Self {
+        self.gzip = true;
+        self
+    }
+    pub fn is_gzip(&self) -> bool {
+        self.gzip
+    }
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+    pub fn timeout(&self) -> Option<Duration> {
+        self.timeout
+    }
+    pub fn with_response_limit(mut self, limit: usize) -> Self {
+        self.response_limit = Some(limit);
+        self
+    }
+    pub fn response_limit(&self) -> Option<usize> {
+        self.response_limit
+    }
+
+    pub fn with_api_key(mut self, key: &'a ApiKey) -> Self {
         self.api_key = Some(key);
+        self
     }
 
     pub fn api_key(&self) -> Option<&'a ApiKey> {
@@ -82,7 +143,11 @@ impl<'a> Request<'a> {
     }
 
     pub fn is_minecraft_service(&self) -> bool {
-        self.minecraft_service
+        self.minecraft_service && self.api_key.is_none() && !self.delete
+    }
+
+    pub fn is_json_post(&self) -> bool {
+        !self.delete && matches!(self.body, Some(Body::Json(_)))
     }
 }
 

@@ -105,11 +105,11 @@ pub(crate) fn start(
     cx: &mut impl AppContext,
 ) -> Result<LaunchTask, ReserveError> {
     let attempt = job.begin(events)?;
+    let scope = attempt.scope();
     let control = attempt.control();
     let game_root = attempt.game_root().to_path_buf();
     let version = attempt.version_id().to_owned();
-    let updates =
-        subscribe_latest::<LaunchEvent>(events, attempt.scope(), "instance-launch-progress");
+    let updates = subscribe_latest::<LaunchEvent>(events, scope, "instance-launch-progress");
     let terminal =
         subscribe_event::<LaunchTerminal>(events, attempt.terminal_id(), "instance-launch-settled");
     let task = cx.background_spawn(async move { attempt.run(player, options) });

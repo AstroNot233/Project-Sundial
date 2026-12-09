@@ -52,7 +52,7 @@ impl Supervisor {
         let ready = facts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .ready;
+            .is_ready();
         if stop.is_requested() {
             self.stop(tree, child, facts)?;
         }
@@ -94,14 +94,10 @@ impl Supervisor {
         if self.window_since.get_or_insert_with(Instant::now).elapsed() < WINDOW_SETTLE {
             return;
         }
-        let mut facts = facts
+        facts
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if facts.ready {
-            return;
-        }
-        facts.ready = true;
-        observer.signal(GameSignal::Ready);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .mark_ready(observer);
     }
 
     fn stop(
@@ -113,7 +109,7 @@ impl Supervisor {
         facts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .stop_requested = true;
+            .request_stop();
         if self.stopping.is_none() {
             self.stopping = Some(Instant::now());
             close_game_windows(tree, child)?;

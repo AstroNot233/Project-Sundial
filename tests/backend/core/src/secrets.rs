@@ -116,7 +116,7 @@ impl AuthNetwork for &MigrationHttp {
     async fn send(&self, request: Request<'_>) -> Result<Response, TransportError> {
         assert!(request.api_key() == Some(&self.resolved));
         self.requests.fetch_add(1, Ordering::Relaxed);
-        let resource = match (request.url, request.body) {
+        let resource = match (request.url, request.body()) {
             ("https://api.curseforge.com/v1/mods/24", None) => MOD.to_owned(),
             ("https://api.curseforge.com/v1/mods", Some(Body::Json(body))) => {
                 assert_eq!(body, r#"{"modIds":[24]}"#);

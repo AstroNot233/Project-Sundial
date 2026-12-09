@@ -102,7 +102,7 @@ impl std::fmt::Display for InstallError {
 
 impl std::error::Error for InstallError {}
 
-mod game;
+pub mod game;
 pub use game::{
     CrashKind, ExitStatusFacts, GameLaunch, GameObserver, GameRun, GameSignal, GameTermination,
     Launcher, StartupFailure, StopSignal,

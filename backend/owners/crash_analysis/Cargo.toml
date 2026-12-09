@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "axlauncher_crash_analysis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure parsing, diagnosis and redaction for Minecraft crashes."
+repository.workspace = true
+license.workspace = true
+
+[[test]]
+name = "corpus"
+path = "../../../tests/backend/owners/crash_analysis/tests/corpus.rs"
+
+[dependencies]
+axlauncher_mod_metadata = { workspace = true }
+axlauncher_spi = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

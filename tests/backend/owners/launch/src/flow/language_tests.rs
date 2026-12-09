@@ -23,6 +23,7 @@ impl Launcher for CheckOptions {
             },
             ready: true,
             console_log: PathBuf::new(),
+            artifacts: None,
         })
     }
 }

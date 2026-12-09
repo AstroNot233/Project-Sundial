@@ -9,7 +9,7 @@ use axlauncher_core::desktop::{
     installation::InstallTarget,
     launching::{LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal},
 };
-use axlauncher_ui::{AsyncApp, Context, WeakEntity};
+use axlauncher_ui::{AnyWindowHandle, AppContext, AsyncApp, Context, WeakEntity};
 
 use crate::installations::Installation;
 use crate::launches::{self, Launch};
@@ -31,6 +31,7 @@ impl RootView {
     pub(super) async fn watch_launch(
         launch: launches::LaunchTask,
         view: WeakEntity<Self>,
+        window: AnyWindowHandle,
         cx: &mut AsyncApp,
     ) {
         let launches::LaunchTask {
@@ -64,6 +65,7 @@ impl RootView {
                     let Some(event) = event else {
                         return;
                     };
+                    let report = event.payload().has_report().then_some(event.payload().attempt());
                     if let Some(event) = updates.try_latest() {
                         let _ = view.update(cx, |view, cx| {
                             view.set_launch(
@@ -74,9 +76,16 @@ impl RootView {
                             )
                         });
                     }
-                    let _ = view.update(cx, |view, cx| {
+                    if view.update(cx, |view, cx| {
                         view.apply_launch_terminal(&game_root, &directory, &version, event, cx)
-                    });
+                    }).is_ok()
+                        && let Some(report) = report
+                        && let Err(error) = cx.update_window(window, |_, window, cx| {
+                            super::crash_dialog::open_report(report, window, cx);
+                        })
+                    {
+                        tracing::debug!(%error, "Launch window closed before the crash report arrived");
+                    }
                     return;
                 }
             }
@@ -92,6 +101,12 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) {
         self.launch_controls.remove(directory);
+        if terminal.payload().has_report() {
+            self.crash_reports
+                .insert(directory.to_path_buf(), terminal.payload().attempt());
+        } else {
+            self.crash_reports.remove(directory);
+        }
         let launch = match terminal.payload().outcome() {
             LaunchOutcome::Stopped => Launch::Stopped,
             LaunchOutcome::StartupFailed(kind) => Launch::StartupFailed {

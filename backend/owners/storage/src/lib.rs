@@ -73,8 +73,10 @@ mod java_paths;
 #[cfg(windows)]
 pub use java_paths::WindowsJavaPaths;
 pub use java_paths::java_search_roots;
+mod host_identity;
 mod memory;
 pub use axlauncher_storage_layout::processor_marker;
+pub use host_identity::{HostIdentity, host_identity, processor_name};
 pub use memory::PhysicalMemory;
 mod worker_library;
 pub use worker_library::WorkerLibrary;

@@ -36,10 +36,10 @@ impl AuthNetwork for MockHttp {
         assert!(request.api_key() == Some(&self.key));
         assert!(request.bearer.is_none());
         assert!(request.user_agent.starts_with("Axolotl-Launcher/"));
-        if let Some(Body::Json(body)) = request.body {
-            assert_eq!(serde_json::from_str::<Value>(&body).ok(), expected.body);
+        if let Some(Body::Json(body)) = request.body() {
+            assert_eq!(serde_json::from_str::<Value>(body).ok(), expected.body);
         } else {
-            assert!(request.body.is_none() && expected.body.is_none());
+            assert!(request.body().is_none() && expected.body.is_none());
         }
         expected.response
     }

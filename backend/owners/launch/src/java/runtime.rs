@@ -18,6 +18,7 @@ pub struct JavaRuntime {
     full_version: String,
     version: JavaRelease,
     architecture: Option<String>,
+    vendor: Option<String>,
 }
 
 impl JavaRuntime {
@@ -55,6 +56,7 @@ impl JavaRuntime {
             full_version: full_version.to_owned(),
             version,
             architecture: property(&release, "OS_ARCH").map(str::to_owned),
+            vendor: property(&release, "IMPLEMENTOR").map(str::to_owned),
         })
     }
 
@@ -64,6 +66,10 @@ impl JavaRuntime {
 
     pub fn major(&self) -> u32 {
         self.version.major()
+    }
+
+    pub fn vendor(&self) -> Option<&str> {
+        self.vendor.as_deref()
     }
 
     pub fn full_version(&self) -> &str {

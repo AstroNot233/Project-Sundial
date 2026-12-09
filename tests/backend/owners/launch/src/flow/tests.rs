@@ -290,6 +290,7 @@ impl Launcher for Recorder {
             },
             ready: true,
             console_log: PathBuf::new(),
+            artifacts: None,
         })
     }
 }

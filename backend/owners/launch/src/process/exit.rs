@@ -1,18 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use axlauncher_spi::{CrashKind, ExitStatusFacts, GameTermination, StartupFailure};
+use super::markers::ConsoleFact;
+use axlauncher_spi::LaunchCommand;
+use axlauncher_spi::{
+    CrashKind, ExitStatusFacts, GameObserver, GameRun, GameSignal, GameTermination, StartupFailure,
+};
+use std::{path::Path, time::SystemTime};
 
 #[derive(Default)]
 pub(super) struct ExitFacts {
-    pub status: ExitStatusFacts,
-    pub stop_requested: bool,
-    pub ready: bool,
-    pub jvm_init: bool,
-    pub report: bool,
-    pub unsaved: bool,
-    pub native: bool,
-    pub stopping: bool,
+    status: ExitStatusFacts,
+    stop_requested: bool,
+    ready: bool,
+    jvm_init: bool,
+    report: bool,
+    unsaved: bool,
+    native: bool,
+    stopping: bool,
+    crash_report: Option<std::path::PathBuf>,
+    console: std::collections::VecDeque<axlauncher_spi::game::ConsoleRecord>,
+    console_bytes: usize,
 }
 
 pub(super) fn classify(facts: &ExitFacts) -> GameTermination {
@@ -78,3 +86,78 @@ fn native_status(status: ExitStatusFacts) -> bool {
 #[cfg(test)]
 #[path = "../../../../../tests/backend/owners/launch/src/process/exit.rs"]
 mod tests;
+
+const RING_LINES: usize = 4000;
+const RING_BYTES: usize = 2 * 1024 * 1024;
+
+impl ExitFacts {
+    pub(super) fn is_ready(&self) -> bool {
+        self.ready
+    }
+
+    pub(super) fn observe(&mut self, fact: ConsoleFact, observer: &dyn GameObserver) {
+        match fact {
+            ConsoleFact::Report(path) => {
+                self.report = true;
+                self.crash_report = Some(path);
+            }
+            ConsoleFact::Unsaved => self.unsaved = true,
+            ConsoleFact::JvmInit => self.jvm_init = true,
+            ConsoleFact::Native => self.native = true,
+            ConsoleFact::Stopping => self.stopping = true,
+            ConsoleFact::Ready => self.mark_ready(observer),
+        }
+    }
+
+    pub(super) fn mark_ready(&mut self, observer: &dyn GameObserver) {
+        if !self.ready {
+            self.ready = true;
+            observer.signal(GameSignal::Ready);
+        }
+    }
+
+    pub(super) fn request_stop(&mut self) {
+        self.stop_requested = true;
+    }
+
+    pub(super) fn finish(
+        &mut self,
+        status: ExitStatusFacts,
+        stopped: bool,
+        command: &LaunchCommand,
+        pid: u32,
+        started: SystemTime,
+        console_log: &Path,
+    ) -> GameRun {
+        self.status = status;
+        self.stop_requested |= stopped;
+        let termination = classify(self);
+        let artifacts = crate::artifacts::collect(
+            command,
+            pid,
+            started,
+            termination,
+            &mut self.console,
+            self.crash_report.as_deref(),
+            console_log,
+        );
+        GameRun {
+            termination,
+            artifacts,
+            exit: status,
+            ready: self.ready,
+            console_log: console_log.to_owned(),
+        }
+    }
+
+    pub(super) fn record(&mut self, record: axlauncher_spi::game::ConsoleRecord) {
+        self.console_bytes += record.text.len();
+        self.console.push_back(record);
+        while self.console.len() > RING_LINES || self.console_bytes > RING_BYTES {
+            self.console_bytes -= self
+                .console
+                .pop_front()
+                .map_or(0, |record| record.text.len());
+        }
+    }
+}

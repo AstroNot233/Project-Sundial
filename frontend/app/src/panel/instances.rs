@@ -31,6 +31,7 @@ use super::{
 };
 
 mod actions;
+pub(super) mod crash_dialog;
 mod discovery;
 mod launch_session;
 pub(super) use discovery::InstancesState;
@@ -372,8 +373,22 @@ impl RootView {
     fn row_listener(
         directory: PathBuf,
         cx: &Context<'_, Self>,
-    ) -> impl Fn(RowAction, &mut App) + Clone + 'static {
+    ) -> impl Fn(RowAction, &mut Window, &mut App) + Clone + 'static {
         let view = cx.weak_entity();
-        move |action, cx| Self::dispatch_row_action(&view, &directory, action, cx)
+        move |action, window, cx| Self::dispatch_row_action(&view, &directory, action, window, cx)
+    }
+
+    fn dispatch_row_action(
+        view: &WeakEntity<Self>,
+        directory: &Path,
+        action: RowAction,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Err(error) = view.update(cx, |view, cx| {
+            view.handle_row_action(directory, action, window, cx)
+        }) {
+            tracing::debug!(%error, "Instance view closed before its action ran");
+        }
     }
 }

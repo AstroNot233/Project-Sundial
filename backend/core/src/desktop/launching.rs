@@ -26,6 +26,8 @@ use super::{
     settings::{DownloadOptions, SettingsSnapshot},
 };
 
+pub mod diagnostics;
+pub mod log_share;
 mod observe;
 mod player;
 mod preflight;
@@ -34,7 +36,7 @@ mod processor_check;
 use player::resolve_session;
 use preflight::{heap_policy, preferred_game_language};
 
-pub use axlauncher_spi::{CrashKind, ExitStatusFacts, StartupFailure};
+pub use axlauncher_spi::{CrashKind, ExitStatusFacts, GameTermination, StartupFailure};
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
 pub use player::Player;
 #[cfg(feature = "dev-tools")]
@@ -132,7 +134,6 @@ impl LaunchJob {
     pub fn game_root(&self) -> &Path {
         self.request.game_root.root()
     }
-
     pub fn instance_directory(&self) -> &Path {
         &self.request.instance_directory
     }
@@ -371,14 +372,29 @@ impl LaunchAttempt {
         .await;
         self.job.record_playtime(&started);
         match result {
-            Ok(outcome) => self.complete_run(outcome.run).await,
+            Ok(outcome) => self.complete_run(outcome, session).await,
             Err(error) => self.fail(launch_error(error)).await,
         }
     }
 
-    async fn complete_run(&mut self, run: axlauncher_spi::GameRun) -> Result<(), LaunchFailure> {
+    async fn complete_run(
+        &mut self,
+        outcome: axlauncher_launch::LaunchOutcome,
+        session: &Session,
+    ) -> Result<(), LaunchFailure> {
+        let axlauncher_launch::LaunchOutcome { run, command, .. } = outcome;
         if let Some(observation) = self.observation.as_mut() {
-            observation.set_exit(run.exit);
+            let has_report = diagnostics::record(
+                observation.scope(),
+                self.job.version_id(),
+                &self.job.request.game_root,
+                &command,
+                &run,
+                session,
+            )
+            .inspect_err(|error| tracing::error!(%error, "game diagnosis could not be prepared"))
+            .unwrap_or(false);
+            observation.record_run(run.exit, has_report);
         }
         let outcome = match run.termination {
             axlauncher_spi::GameTermination::Exited => LaunchOutcome::Exited,

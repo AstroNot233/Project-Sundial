@@ -700,6 +700,7 @@ dependencies = [
  "axlauncher_content_catalog",
  "axlauncher_content_index",
  "axlauncher_content_names",
+ "axlauncher_crash_analysis",
  "axlauncher_domain",
  "axlauncher_download_engine",
  "axlauncher_download_spi",
@@ -708,8 +709,10 @@ dependencies = [
  "axlauncher_instance_content",
  "axlauncher_launch",
  "axlauncher_loader",
+ "axlauncher_log_share",
  "axlauncher_mc_version",
  "axlauncher_minecraft_instances",
+ "axlauncher_mod_metadata",
  "axlauncher_modpack",
  "axlauncher_network",
  "axlauncher_network_spi",
@@ -721,6 +724,7 @@ dependencies = [
  "axlauncher_worker",
  "futures",
  "jiff",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -729,6 +733,18 @@ dependencies = [
  "url",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "axlauncher_crash_analysis"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_mod_metadata",
+ "axlauncher_spi",
+ "regex",
+ "serde",
+ "serde_json",
+ "toml 1.2.2+spec-1.1.0",
 ]
 
 [[package]]
@@ -962,6 +978,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "axlauncher_log_share"
+version = "0.1.0"
+dependencies = [
+ "axlauncher_network_spi",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "axlauncher_mc_version"
 version = "0.1.0"
 dependencies = [
@@ -1012,8 +1039,12 @@ name = "axlauncher_mod_metadata"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "serde",
+ "serde_json",
  "sha1_smol",
  "sha2 0.11.3",
+ "toml 1.2.2+spec-1.1.0",
+ "zip",
 ]
 
 [[package]]
@@ -1053,6 +1084,7 @@ dependencies = [
  "axlauncher_network_spi",
  "axlauncher_observability",
  "bytes",
+ "flate2",
  "futures",
  "hex",
  "hickory-proto",
@@ -8894,6 +8926,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

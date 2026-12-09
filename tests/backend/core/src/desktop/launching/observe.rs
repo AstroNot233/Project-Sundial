@@ -206,6 +206,7 @@ fn launch_payloads_carry_no_session_credentials() {
         outcome: LaunchOutcome::Exited,
         reason: None,
         exit: None,
+        has_report: false,
     };
     assert!(!format!("{terminal:?}").contains("accessToken"));
     assert!(!format!("{terminal:?}").contains("session"));

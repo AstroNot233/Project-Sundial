@@ -27,7 +27,7 @@ impl RootView {
         let play = play_button("home-play", self.account_selection_pending(cx), cx)
             .label(tr(cx, "home.play"))
             .disabled(instance.game().and_then(|game| game.version()).is_none())
-            .on_click(cx.listener(move |view, _, _, cx| view.launch(&directory, cx)));
+            .on_click(cx.listener(move |view, _, window, cx| view.launch(&directory, window, cx)));
         v_flex()
             .gap_6()
             .child(

@@ -4,6 +4,7 @@
 //! Launching: arguments, Java runtime selection and process lifecycle.
 
 pub mod arguments;
+pub mod artifacts;
 pub mod chain;
 pub mod classpath;
 pub mod flow;

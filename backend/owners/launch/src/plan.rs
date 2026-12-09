@@ -83,6 +83,9 @@ impl YggdrasilAgent {
 }
 
 impl Session {
+    pub fn diagnostic_identity(&self) -> (&str, &str, Option<&str>) {
+        (&self.player_name, &self.uuid, self.xuid.as_deref())
+    }
     /// A session with no account behind it. The token is the placeholder the
     /// game accepts for offline play.
     pub fn offline(player_name: impl Into<String>) -> Self {
@@ -162,7 +165,7 @@ impl Session {
         self.user_type == "msa" || self.agent.is_some()
     }
 
-    pub(super) fn console_secret(&self) -> Option<&str> {
+    pub fn console_secret(&self) -> Option<&str> {
         (self.has_online_token() && !self.access_token.is_empty())
             .then_some(self.access_token.as_str())
     }

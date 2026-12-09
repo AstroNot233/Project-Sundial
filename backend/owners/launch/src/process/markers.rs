@@ -6,10 +6,13 @@ pub(super) struct ConsoleScanner {
     in_event: bool,
     in_cdata: bool,
     message: String,
+    level: Option<String>,
+    logger: Option<String>,
+    thread: Option<String>,
 }
 
 pub(super) enum ConsoleFact {
-    Report,
+    Report(std::path::PathBuf),
     Unsaved,
     JvmInit,
     Native,
@@ -24,7 +27,33 @@ const RESOURCES_READY: &str = "Reloading ResourceManager";
 
 impl ConsoleScanner {
     pub(super) fn observe(&mut self, line: &str) -> Option<ConsoleFact> {
+        if !self.in_event && line.trim_start().starts_with("<log4j:Event") {
+            self.level = attribute(line, "level");
+            self.logger = attribute(line, "logger");
+            self.thread = attribute(line, "thread");
+        }
         scan(self, line)
+    }
+    pub(super) fn record(
+        &self,
+        line: &str,
+        stream: axlauncher_spi::game::Stream,
+    ) -> Option<axlauncher_spi::game::ConsoleRecord> {
+        if self.in_event {
+            return None;
+        }
+        let xml = line.contains("</log4j:Event>");
+        Some(axlauncher_spi::game::ConsoleRecord {
+            stream,
+            level: xml.then(|| self.level.clone()).flatten(),
+            logger: xml.then(|| self.logger.clone()).flatten(),
+            thread: xml.then(|| self.thread.clone()).flatten(),
+            text: if xml {
+                self.message.clone()
+            } else {
+                line.to_owned()
+            },
+        })
     }
     fn append(&mut self, text: &str) {
         let available = MAX_MESSAGE.saturating_sub(self.message.len());
@@ -80,12 +109,19 @@ fn fragment<'a>(scanner: &mut ConsoleScanner, remaining: &'a str) -> (&'a str, b
     )
 }
 
+fn attribute(line: &str, name: &str) -> Option<String> {
+    line.split_once(&format!("{name}=\""))?
+        .1
+        .split_once('"')
+        .map(|(value, _)| value.chars().take(256).collect())
+}
+
 fn plain(line: &str) -> Option<ConsoleFact> {
     if line.contains("[CHAT]") {
         return None;
     }
-    if line.starts_with("#@!@# Game crashed! Crash report saved to: #@!@# ") {
-        return Some(ConsoleFact::Report);
+    if let Some(path) = line.strip_prefix("#@!@# Game crashed! Crash report saved to: #@!@# ") {
+        return Some(ConsoleFact::Report(std::path::PathBuf::from(path.trim())));
     }
     if line.starts_with("#@?@# Game crashed! Crash report could not be saved. #@?@#") {
         return Some(ConsoleFact::Unsaved);

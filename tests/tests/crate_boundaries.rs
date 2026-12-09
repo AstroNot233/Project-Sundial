@@ -188,6 +188,8 @@ fn implementation_edge(owner: &str, dependency: &str) -> bool {
                 | "axlauncher_state"
                 | "axlauncher_launch"
         ),
+        "axlauncher_crash_analysis" | "axlauncher_log_share" => false,
+        "axlauncher_mod_metadata" => owner == "axlauncher_crash_analysis",
         "axlauncher_game_window" => owner == "axlauncher_launch",
         "axlauncher_launch" => {
             matches!(owner, "axlauncher_install" | "axlauncher_install_runtime")

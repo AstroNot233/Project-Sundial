@@ -82,9 +82,13 @@ pub struct LaunchTerminal {
     outcome: LaunchOutcome,
     reason: Option<String>,
     exit: Option<super::ExitStatusFacts>,
+    has_report: bool,
 }
 
 impl LaunchTerminal {
+    pub fn has_report(&self) -> bool {
+        self.has_report
+    }
     pub fn exit(&self) -> Option<super::ExitStatusFacts> {
         self.exit
     }
@@ -118,6 +122,12 @@ struct ProgressState {
     started: Instant,
 }
 
+#[derive(Default)]
+struct RunSummary {
+    exit: Option<super::ExitStatusFacts>,
+    has_report: bool,
+}
+
 pub(super) struct Observation {
     events: DesktopEvents,
     initial: EventMetadata,
@@ -125,7 +135,7 @@ pub(super) struct Observation {
     finished: Arc<AtomicBool>,
     delivered: Arc<Mutex<Option<Delivery>>>,
     last: Arc<Mutex<ProgressState>>,
-    exit: Option<super::ExitStatusFacts>,
+    run: RunSummary,
     started: Instant,
 }
 
@@ -157,7 +167,7 @@ impl Observation {
                 },
                 started: Instant::now(),
             })),
-            exit: None,
+            run: RunSummary::default(),
             started: Instant::now(),
         }
     }
@@ -181,8 +191,11 @@ impl Observation {
             .id()
     }
 
-    pub(super) fn set_exit(&mut self, exit: super::ExitStatusFacts) {
-        self.exit = Some(exit);
+    pub(super) fn record_run(&mut self, exit: super::ExitStatusFacts, has_report: bool) {
+        self.run = RunSummary {
+            exit: Some(exit),
+            has_report,
+        };
     }
 
     pub(super) fn advance(&mut self, state: LaunchState) {
@@ -279,7 +292,8 @@ impl Observation {
                 attempt: self.initial.scope,
                 outcome,
                 reason,
-                exit: self.exit,
+                exit: self.run.exit,
+                has_report: self.run.has_report,
             },
             Some(&self.initial),
         );

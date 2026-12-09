@@ -23,7 +23,7 @@ fn crash_markers_inside_xml_and_plain_chat_are_ignored() {
     );
     assert!(matches!(
         scanner.observe("#@!@# Game crashed! Crash report saved to: #@!@# report"),
-        Some(ConsoleFact::Report)
+        Some(ConsoleFact::Report(_))
     ));
     assert!(scanner.observe("[CHAT] Sound engine started").is_none());
 }

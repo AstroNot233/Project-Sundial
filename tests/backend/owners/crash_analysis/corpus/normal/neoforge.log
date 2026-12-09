@@ -1,0 +1,4 @@
+[12:00:00] [main/INFO] [ModLauncher/CORE]: ModLauncher running: args [--launchTarget, neoforgeclient]
+[12:00:03] [modloading-worker-1/INFO] [NeoForge/LOADING]: NeoForge mod loading complete
+[12:00:06] [Render thread/INFO] [Minecraft/]: OpenGL version 4.6
+[12:00:10] [Render thread/INFO] [Minecraft/]: Reloading resource packs

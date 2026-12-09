@@ -10,7 +10,8 @@ use axlauncher_download_spi::{DownloadFailure, DownloadJob, ExtraDigest, FileDow
 use axlauncher_install::loader::check_instance_files;
 use axlauncher_launch::{GameLanguage, LaunchRequest, Target, chain, flow};
 use axlauncher_network_spi::{FetchError, Network};
-use axlauncher_spi::{Java, JavaMode, LaunchCommand, LaunchError, Launcher};
+use axlauncher_spi::Launcher;
+use axlauncher_spi::{Java, JavaMode, LaunchCommand, LaunchError};
 use axlauncher_storage::{AssetPath, GameDir, ManagedFile, VersionPath};
 use serde_json::json;
 
@@ -206,6 +207,7 @@ impl Launcher for RecordingLauncher {
             },
             ready: true,
             console_log: PathBuf::new(),
+            artifacts: None,
         })
     }
 }

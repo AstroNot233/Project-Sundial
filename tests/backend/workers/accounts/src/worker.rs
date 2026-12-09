@@ -15,10 +15,10 @@ struct SignInProvider;
 
 impl AuthNetwork for SignInProvider {
     async fn send(&self, request: Request<'_>) -> Result<Response, TransportError> {
-        let body = match request.body {
+        let body = match request.body() {
             None => json!({"meta": {}}),
             Some(Body::Json(payload)) => {
-                let payload: Value = serde_json::from_str(&payload).unwrap();
+                let payload: Value = serde_json::from_str(payload).unwrap();
                 json!({
                     "clientToken": payload["clientToken"],
                     "accessToken": "test-access-token",
@@ -39,7 +39,7 @@ struct PendingMetadata(Notify);
 impl AuthNetwork for PendingMetadata {
     async fn send(&self, request: Request<'_>) -> Result<Response, TransportError> {
         assert_eq!(request.url, ROOT);
-        assert!(request.body.is_none());
+        assert!(request.body().is_none());
         self.0.notify_one();
         pending().await
     }

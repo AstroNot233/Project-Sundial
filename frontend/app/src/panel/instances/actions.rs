@@ -11,7 +11,7 @@ use axlauncher_core::desktop::{
     installation::{InstallOutcome, InstallState, InstallTarget, InstallTerminal},
     instance_model::Instance,
 };
-use axlauncher_ui::{AsyncApp, Context, WeakEntity};
+use axlauncher_ui::{AsyncApp, Context, WeakEntity, Window};
 
 use crate::installations::{self, InstallDestination, InstallObservation, Installation};
 use crate::launches::{self, Launch};
@@ -305,7 +305,12 @@ impl RootView {
         cx.notify();
     }
 
-    pub(crate) fn launch(&mut self, directory: &Path, cx: &mut Context<'_, Self>) {
+    pub(crate) fn launch(
+        &mut self,
+        directory: &Path,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self
             .instance_operations
             .is(directory, InstanceOperation::Install)
@@ -342,6 +347,7 @@ impl RootView {
         {
             return;
         }
+        self.crash_reports.remove(directory);
         let player = self.accounts.read(cx).player(cx);
         self.set_launch(directory, job.version_id(), Launch::Starting, cx);
         let options = SettingsSnapshot::download_options(self.settings.as_ref());
@@ -363,19 +369,23 @@ impl RootView {
         self.launch_controls
             .insert(directory.to_owned(), launch.control.clone());
         self.launch_watchers.retain(|_, task| !task.is_ready());
-        let watcher = cx.spawn(async move |view, cx| Self::watch_launch(launch, view, cx).await);
+        let window = window.window_handle();
+        let watcher =
+            cx.spawn(async move |view, cx| Self::watch_launch(launch, view, window, cx).await);
         self.launch_watchers.insert(directory.to_owned(), watcher);
     }
     pub(super) fn handle_row_action(
         &mut self,
         directory: &Path,
         action: RowAction,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         match action {
             RowAction::Select => self.select_instance(directory.to_path_buf(), cx),
             RowAction::Stop => self.stop(directory, cx),
-            RowAction::Launch => self.launch(directory, cx),
+            RowAction::Launch => self.launch(directory, window, cx),
+            RowAction::Details => self.show_crash_report(directory, window, cx),
             RowAction::Install => self.install_profile(directory, cx),
         }
     }

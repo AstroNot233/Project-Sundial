@@ -29,6 +29,28 @@ use crate::version::{self, Version};
 /// corrupt document into an error instead of a stack exhausted mid-launch.
 const MAX_DEPTH: usize = 8;
 
+pub(crate) fn documents(game: &GameDir, id: &str) -> Result<Vec<(String, String)>, ChainError> {
+    let mut documents = Vec::new();
+    let mut next = Some(id.to_owned());
+    let mut visited = HashSet::new();
+    while let Some(id) = next {
+        if !visited.insert(id.clone()) {
+            return Err(ChainError::Cycle { id });
+        }
+        if visited.len() > MAX_DEPTH {
+            return Err(ChainError::TooDeep { id });
+        }
+        let document: serde_json::Value =
+            version::read_document(game, &id).map_err(|source| ChainError::Document { source })?;
+        next = document
+            .get("inheritsFrom")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        documents.push((id, document.to_string()));
+    }
+    Ok(documents)
+}
+
 /// Why a version could not be resolved against what it inherits from.
 #[derive(Debug)]
 pub enum ChainError {

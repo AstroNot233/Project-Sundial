@@ -20,9 +20,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
-use axlauncher_spi::{
-    ExitStatusFacts, GameLaunch, GameObserver, GameRun, LaunchCommand, LaunchError, StopSignal,
-};
+use axlauncher_spi::{ExitStatusFacts, GameLaunch, GameObserver, GameRun, StopSignal};
+use axlauncher_spi::{LaunchCommand, LaunchError};
 use axlauncher_storage::sanitize_child_environment;
 
 use crate::platform;
@@ -59,6 +58,7 @@ fn wait(
             LaunchError::NotFound(format!("cannot open the instance console log: {error}"))
         })?;
     let mut tree = tree::Tree::new().map_err(console_error)?;
+    let started = std::time::SystemTime::now();
     let mut child = build(command)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -89,17 +89,18 @@ fn wait(
     };
     #[cfg(windows)]
     let signal = None;
-    facts.status = ExitStatusFacts {
+    let status = ExitStatusFacts {
         code: status.code(),
         signal,
     };
-    facts.stop_requested |= stop.is_requested();
-    Ok(GameRun {
-        termination: exit::classify(&facts),
-        exit: facts.status,
-        ready: facts.ready,
-        console_log: log.path().to_path_buf(),
-    })
+    Ok(facts.finish(
+        status,
+        stop.is_requested(),
+        command,
+        child.id(),
+        started,
+        log.path(),
+    ))
 }
 
 fn capture(
@@ -128,14 +129,22 @@ fn capture(
         Arc::clone(&sink),
         token,
         completed.clone(),
-        console::Tee::new(Arc::clone(facts), Arc::clone(&observer)),
+        console::Tee::new(
+            Arc::clone(facts),
+            Arc::clone(&observer),
+            axlauncher_spi::game::Stream::Stdout,
+        ),
     );
     spawn_reader(
         stderr,
         sink,
         token,
         completed,
-        console::Tee::new(Arc::clone(facts), Arc::clone(&observer)),
+        console::Tee::new(
+            Arc::clone(facts),
+            Arc::clone(&observer),
+            axlauncher_spi::game::Stream::Stderr,
+        ),
     );
     let mut supervisor = supervise::Supervisor::new();
     let status = loop {

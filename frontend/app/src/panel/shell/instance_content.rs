@@ -119,7 +119,7 @@ impl RootView {
         let launchable = entry.game().and_then(|game| game.version()).is_some();
         play_button("instance-content-play", !launchable, cx)
             .label(tr(cx, "home.play"))
-            .on_click(cx.listener(move |view, _, _, cx| view.launch(&directory, cx)))
+            .on_click(cx.listener(move |view, _, window, cx| view.launch(&directory, window, cx)))
     }
 
     /// Opens Discover bound to the page's instance when the content tools ask for it.

@@ -1,0 +1,202 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+# Signal catalogue informed by PCL-CE (Apache-2.0). Original expressions and advice.
+
+[[rule]]
+id = "out-of-memory"
+scopes = ["terminal-exception", "exception-chain", "log-event-error"]
+pattern = "java\\.lang\\.OutOfMemoryError(?::\\s*(?P<detail>[^\\n]+))?"
+priority = 90
+confidence = "high"
+actions = ["raise-memory"]
+title_key = "crash.rule.out-of-memory.title"
+body_key = "crash.rule.out-of-memory.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "heap-reservation"
+scopes = ["jvm-stderr"]
+pattern = "Could not reserve enough space|Invalid maximum heap size|maximum heap size is too large"
+priority = 85
+confidence = "high"
+actions = ["review-memory"]
+title_key = "crash.rule.heap-reservation.title"
+body_key = "crash.rule.heap-reservation.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "java-version"
+scopes = ["terminal-exception", "exception-chain", "jvm-stderr", "log-event-error"]
+pattern = "UnsupportedClassVersionError|Unsupported class file major version|Unsupported major\\.minor version"
+priority = 90
+confidence = "high"
+actions = ["change-java"]
+title_key = "crash.rule.java-version.title"
+body_key = "crash.rule.java-version.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "java-module-access"
+scopes = ["terminal-exception", "exception-chain"]
+pattern = "InaccessibleObjectException|module java\\.base does not (?:export|open)|ClassLoader\\.defineClass"
+priority = 80
+confidence = "high"
+actions = ["change-java"]
+title_key = "crash.rule.java-module-access.title"
+body_key = "crash.rule.java-module-access.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "openj9"
+scopes = ["jvm-stderr"]
+pattern = "OpenJ9"
+priority = 40
+confidence = "high"
+actions = ["change-java"]
+title_key = "crash.rule.openj9.title"
+body_key = "crash.rule.openj9.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "fabric-dependencies"
+scopes = ["terminal-exception", "exception-chain", "log-event-error", "jvm-stderr"]
+pattern = "net\\.fabricmc\\.loader\\.[^\\s:]+\\.ModResolutionException|A potential solution has been determined\\b|(?m)^\\s*- Mod .+ requires (?:version|any version)"
+priority = 90
+confidence = "high"
+actions = ["review-mods"]
+title_key = "crash.rule.fabric-dependencies.title"
+body_key = "crash.rule.fabric-dependencies.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "forge-dependencies"
+scopes = ["terminal-exception", "exception-chain", "log-event-error", "report-details"]
+pattern = "Missing or unsupported mandatory dependencies:|Failure message: Mod .+ requires "
+priority = 90
+confidence = "high"
+actions = ["review-mods"]
+title_key = "crash.rule.forge-dependencies.title"
+body_key = "crash.rule.forge-dependencies.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "incompatible-mods"
+scopes = ["terminal-exception", "exception-chain", "log-event-error", "jvm-stderr"]
+pattern = "Incompatible mods found!|Some of your mods are incompatible with the game or each other!"
+priority = 85
+confidence = "high"
+actions = ["review-mods"]
+title_key = "crash.rule.incompatible-mods.title"
+body_key = "crash.rule.incompatible-mods.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "duplicate-mods"
+scopes = ["terminal-exception", "exception-chain", "log-event-error"]
+pattern = "DuplicateModsFoundException|Found (?:a )?duplicate mods?|ModResolutionException: Duplicate"
+priority = 95
+confidence = "high"
+actions = ["review-mods"]
+title_key = "crash.rule.duplicate-mods.title"
+body_key = "crash.rule.duplicate-mods.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "mixin"
+scopes = ["terminal-exception", "exception-chain", "log-event-error"]
+pattern = "MixinApplyError|MixinTransformerError|MixinPrepareError|mixin\\.injection\\.throwables\\."
+priority = 75
+confidence = "high"
+actions = ["review-mods"]
+title_key = "crash.rule.mixin.title"
+body_key = "crash.rule.mixin.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "mixin-tweaker"
+scopes = ["terminal-exception"]
+pattern = "MixinTweaker"
+priority = 78
+confidence = "high"
+actions = ["repair-installation"]
+title_key = "crash.rule.mixin-tweaker.title"
+body_key = "crash.rule.mixin-tweaker.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "forge-installation"
+scopes = ["jvm-stderr"]
+pattern = "Cannot find launch target fmlclient"
+priority = 85
+confidence = "high"
+actions = ["repair-installation"]
+title_key = "crash.rule.forge-installation.title"
+body_key = "crash.rule.forge-installation.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "graphics-driver"
+scopes = ["hs-err-frame"]
+pattern = "(?i)\\[(?:ig[^\\s]*|atio[^\\s]*|nvoglv[^\\s]*)"
+priority = 90
+confidence = "high"
+actions = ["update-driver"]
+title_key = "crash.rule.graphics-driver.title"
+body_key = "crash.rule.graphics-driver.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "opengl"
+scopes = ["terminal-exception"]
+pattern = "The driver does not appear to support OpenGL|Couldn.t set pixel format|Pixel format not accelerated|1282: Invalid operation"
+priority = 80
+confidence = "high"
+actions = ["update-driver"]
+title_key = "crash.rule.opengl.title"
+body_key = "crash.rule.opengl.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "signer-mismatch"
+scopes = ["terminal-exception"]
+pattern = "signer information does not match"
+priority = 85
+confidence = "high"
+actions = ["review-mods"]
+title_key = "crash.rule.signer-mismatch.title"
+body_key = "crash.rule.signer-mismatch.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "block-crash"
+scopes = ["report-details"]
+pattern = "Block location: World:"
+priority = 40
+confidence = "high"
+actions = ["review-world"]
+title_key = "crash.rule.block-crash.title"
+body_key = "crash.rule.block-crash.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "entity-crash"
+scopes = ["report-details"]
+pattern = "Entity.s Exact location:"
+priority = 40
+confidence = "high"
+actions = ["review-world"]
+title_key = "crash.rule.entity-crash.title"
+body_key = "crash.rule.entity-crash.body"
+source = "pcl-ce"
+
+[[rule]]
+id = "manual-debug-crash"
+scopes = ["terminal-exception", "report-details"]
+pattern = "Manually triggered debug crash"
+priority = 100
+confidence = "high"
+actions = ["none"]
+title_key = "crash.rule.manual-debug-crash.title"
+body_key = "crash.rule.manual-debug-crash.body"
+source = "pcl-ce"

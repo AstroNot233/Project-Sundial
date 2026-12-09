@@ -97,4 +97,30 @@ pub struct GameRun {
     pub exit: ExitStatusFacts,
     pub ready: bool,
     pub console_log: PathBuf,
+    pub artifacts: Option<RunArtifacts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stream {
+    Stdout,
+    Stderr,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsoleRecord {
+    pub stream: Stream,
+    pub level: Option<String>,
+    pub logger: Option<String>,
+    pub thread: Option<String>,
+    pub text: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunArtifacts {
+    pub console: Vec<ConsoleRecord>,
+    pub crash_report: Option<PathBuf>,
+    pub jvm_fatal_error: Option<PathBuf>,
+    pub latest_log: Option<PathBuf>,
+    pub debug_log: Option<PathBuf>,
+    pub console_log: PathBuf,
+    pub pid: u32,
+    pub started: std::time::SystemTime,
 }
