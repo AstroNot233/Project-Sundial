@@ -81,7 +81,7 @@ pub(crate) struct RootView {
     java: Entity<java::JavaPanel>,
     modpacks: ModpackClient,
     modpack_attempts: Entity<ModpackAttempts>,
-    exports: HashMap<InstanceId, instances::ExportRun>,
+    exports: HashMap<PathBuf, instances::ExportRun>,
     pack_checks: HashMap<
         axlauncher_core::desktop::instance_model::InstanceId,
         discover_modpacks::CheckedPack,
