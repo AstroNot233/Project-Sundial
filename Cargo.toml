@@ -34,7 +34,6 @@ members = [
   "backend/workers/download",
   "backend/workers/host",
   "backend/workers/installation",
-  "backend/workers/instance_settings",
   "backend/workers/java_discovery",
   "backend/workers/modrinth",
   "frontend/app",

@@ -198,7 +198,6 @@ queueing and transfer.
 | `axlauncher_accounts` | [accounts](../../backend/workers/accounts/src/lib.rs) | The account document, authentication and credential lifecycle. |
 | `axlauncher_download_engine` | [download_engine](../../backend/workers/download/src/lib.rs) | Execution and progress reporting for file downloads. |
 | `axlauncher_java_discovery` | [java_discovery](../../backend/workers/java_discovery/src/lib.rs) | On-demand, read-only system Java candidate enumeration in an embedded worker. |
-| `axlauncher_instance_settings` | [instance_settings](../../backend/workers/instance_settings/src/lib.rs) | Validation of heap and display name edits only; no document, path, or installer access. |
 | `axlauncher_modrinth` | [Modrinth worker adapter](../../backend/workers/modrinth/src/lib.rs) | Hosts the Modrinth catalog client, handles cancellation and relays results over the worker protocol. |
 | `axlauncher_worker` | [worker](../../backend/workers/host/src/lib.rs) | Verified native loading, request framing, and shared process lifetime. |
 | `axlauncher_install` | [install](../../backend/owners/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
@@ -212,9 +211,9 @@ queueing and transfer.
 | `axlauncher_frontend` | [frontend](../../frontend/app/src/lib.rs) | Root view, interaction state, windows and UI task lifecycle. |
 | `axlauncher_modpack` | [modpack](../../backend/owners/modpack/src/lib.rs) | Pure readers for modpack distribution inputs, plus file selection and override planning. It uses provider contracts and pure pack types from domain. Core owns acquisition, staging and publication. |
 | `axlauncher_mmc_convert` | [mmc-convert](../../tools/mmc-convert/src/main.rs) | Standalone conversion of selected MultiMC exports into native, isolated profiles. It uses the archive reader and backend owners directly, without Core, the desktop scheduler or the event bus. |
-| `axlauncher_platform_windows` | [Windows](../../host/windows/src/main.rs) | Windows executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
-| `axlauncher_platform_linux` | [Linux](../../host/linux/src/main.rs) | Linux executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
-| `axlauncher_platform_macos` | [macOS](../../host/macos/src/main.rs) | macOS executable shell. Embeds the six worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_windows` | [Windows](../../host/windows/src/main.rs) | Windows executable shell. Embeds the five worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_linux` | [Linux](../../host/linux/src/main.rs) | Linux executable shell. Embeds the five worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_macos` | [macOS](../../host/macos/src/main.rs) | macOS executable shell. Embeds the five worker images and delegates to `axlauncher_host::run`. |
 | `axlauncher_attributes` | [attributes](../../shared/attributes/src/lib.rs) | Zero-dependency compile-time `#[compat]` and `#[compat_scope]` proc-macro markers for tracked compatibility branches. |
 | `axlauncher_i18n` | [i18n](../../shared/i18n/src/lib.rs) | Embedded desktop translation catalogs, locale-tag lookup with source-catalog and key fallback, and interpolation. It has no launcher, settings, UI or GPUI dependency, so the package can move to its own repository unchanged. The frontend keeps the `LauncherLanguage` mapping, its active-language global and its window refresh. This is the one package whose tests live inside the crate (`src/tests.rs`) rather than under `tests/`, because a moved crate must still compile and test on its own; the move and its proof are recorded in the pull request that created it. |
 | `axlauncher_policy_tests` | [tests](../../tests/tests) | Repository policies, architecture checks and cross-crate SPI contract tests. |
@@ -271,11 +270,8 @@ queueing and transfer.
    Java discovery uses storage for system locations, launch for executable
    probes and validation, and the shared worker protocol for its only desktop
    interface. No production crate links to the Java discovery implementation.
-   The instance settings worker depends only on `axlauncher_worker` for the
-   private request and reply types and on `axlauncher_domain` for pure validation.
-   No production caller links to its implementation. Core and State resolve
-   effective settings directly; startup, listing, diagnostics and launch do
-   not request the settings service.
+   Core validates heap and display name edits in process with the
+   `axlauncher_domain` rules before State commits them.
    The Modrinth worker depends on `axlauncher_worker` for its versioned wire
    types and `axlauncher_content_catalog` for the catalog client. The catalog
    crate owns the Network dependency. No production crate links to the worker

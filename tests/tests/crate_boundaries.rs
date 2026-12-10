@@ -17,11 +17,10 @@ mod dev_tools;
 #[path = "event_paths/dependency_graph.rs"]
 mod event_graph;
 
-const WORKER_IMPLEMENTATIONS: [&str; 6] = [
+const WORKER_IMPLEMENTATIONS: [&str; 5] = [
     "axlauncher_accounts",
     "axlauncher_download_engine",
     "axlauncher_java_discovery",
-    "axlauncher_instance_settings",
     "axlauncher_install_runtime",
     "axlauncher_modrinth",
 ];
@@ -242,9 +241,6 @@ fn dependency_allowed(owner: &str, name: &str, directory: Option<&Path>) -> bool
             owner,
             "axlauncher_core" | "axlauncher_scheduler" | "axlauncher_scheduler_backend"
         );
-    }
-    if owner == "axlauncher_instance_settings" {
-        return matches!(name, "axlauncher_domain" | "axlauncher_worker");
     }
     if matches!(
         name,

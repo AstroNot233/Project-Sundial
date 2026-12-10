@@ -29,8 +29,6 @@ mod modrinth;
 mod native_minecraft;
 #[path = "embedded_workers/process_control.rs"]
 mod process_control;
-#[path = "embedded_workers/settings.rs"]
-mod settings;
 #[path = "../backend/workers/installation/tests/stand_in.rs"]
 mod stand_in;
 
@@ -68,7 +66,6 @@ impl Fixture {
                     image("AXLAUNCHER_DOWNLOAD_IMAGE"),
                     image("AXLAUNCHER_ACCOUNT_IMAGE"),
                     image("AXLAUNCHER_JAVA_DISCOVERY_IMAGE"),
-                    image("AXLAUNCHER_INSTANCE_SETTINGS_IMAGE"),
                     image("AXLAUNCHER_INSTALL_IMAGE"),
                     image("AXLAUNCHER_MODRINTH_IMAGE"),
                 )
@@ -152,7 +149,7 @@ async fn finish<Reply>(request: &mut Request<Reply>) -> Result<(), String> {
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn mismatched_worker_image_is_refused_and_removed() {
     let fixture = Fixture::new();
-    let wrong = Images::new(b"", b"not the embedded library", b"", b"", b"", b"");
+    let wrong = Images::new(b"", b"not the embedded library", b"", b"", b"");
     let worker = Service::<Reply>::for_executable(
         WorkerKind::Accounts,
         wrong.accounts,

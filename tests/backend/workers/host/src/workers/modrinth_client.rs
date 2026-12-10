@@ -5,7 +5,7 @@ use crate::Images;
 
 #[test]
 fn slots_share_only_a_matching_snapshot_and_never_start_during_registration() {
-    let image = Images::new(b"", b"", b"", b"", b"", b"").modrinth;
+    let image = Images::new(b"", b"", b"", b"", b"").modrinth;
     let workers = Workers::new(image, Err("unused executable".to_owned()));
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path().join("primary")).unwrap();

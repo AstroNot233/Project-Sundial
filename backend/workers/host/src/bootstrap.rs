@@ -8,15 +8,14 @@ use crate::account_client;
 use crate::accounts::Reply;
 use crate::client::Service;
 use crate::java_discovery;
+use crate::modrinth;
 use crate::native::{self, Image, WORKER_ARGUMENT};
-use crate::{instance_settings, modrinth, settings_client};
 
 #[derive(Clone, Copy)]
 pub struct Images {
     pub downloads: Image,
     pub accounts: Image,
     pub java_discovery: Image,
-    pub instance_settings: Image,
     pub install: Image,
     pub modrinth: Image,
 }
@@ -26,7 +25,6 @@ impl Images {
         downloads: &'static [u8],
         accounts: &'static [u8],
         java_discovery: &'static [u8],
-        instance_settings: &'static [u8],
         install: &'static [u8],
         modrinth: &'static [u8],
     ) -> Self {
@@ -34,7 +32,6 @@ impl Images {
             downloads: Image::new(WorkerLibrary::Downloads, downloads),
             accounts: Image::new(WorkerLibrary::Accounts, accounts),
             java_discovery: Image::new(WorkerLibrary::JavaDiscovery, java_discovery),
-            instance_settings: Image::new(WorkerLibrary::InstanceSettings, instance_settings),
             install: Image::new(WorkerLibrary::Install, install),
             modrinth: Image::new(WorkerLibrary::Modrinth, modrinth),
         }
@@ -55,7 +52,6 @@ impl Images {
     fn configure_services(self, executable: Result<PathBuf, String>) {
         crate::downloads::configure(self.downloads, executable.clone());
         java_discovery::configure(self.java_discovery, executable.clone());
-        settings_client::configure(self.instance_settings, executable.clone());
         account_client::configure(self.accounts, executable.clone());
         modrinth::configure(self.modrinth, executable.clone());
         crate::installer_client::configure(self.install, executable);
@@ -64,7 +60,6 @@ impl Images {
     /// Stops intake for every embedded worker without waiting for reaping.
     pub fn begin_shutdown() -> WorkerShutdown {
         let accounts = account_client::take_workers();
-        let settings = settings_client::take_workers();
         let catalogs = modrinth::take_workers();
         let installs = crate::installer_client::close();
         crate::downloads::close();
@@ -72,15 +67,11 @@ impl Images {
         for worker in &accounts {
             worker.close();
         }
-        for worker in &settings {
-            worker.close();
-        }
         for worker in &catalogs {
             worker.close();
         }
         WorkerShutdown {
             accounts,
-            settings,
             catalogs,
             installs,
         }
@@ -109,7 +100,6 @@ impl Images {
             self.downloads,
             self.accounts,
             self.java_discovery,
-            self.instance_settings,
             self.install,
             self.modrinth,
         ]
@@ -124,7 +114,6 @@ impl Images {
 /// Intake already stopped; waits for every process and its scratch files.
 pub struct WorkerShutdown {
     accounts: Vec<Arc<Service<Reply>>>,
-    settings: Vec<Arc<Service<instance_settings::Reply>>>,
     catalogs: Vec<Arc<Service<modrinth::Reply>>>,
     installs: crate::installer_client::InstallShutdown,
 }
@@ -132,9 +121,6 @@ pub struct WorkerShutdown {
 impl WorkerShutdown {
     pub fn reap(self) {
         for worker in self.accounts {
-            worker.close_and_wait();
-        }
-        for worker in self.settings {
             worker.close_and_wait();
         }
         for worker in self.catalogs {

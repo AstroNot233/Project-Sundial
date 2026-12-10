@@ -8,7 +8,6 @@ pub enum WorkerLibrary {
     Downloads,
     Accounts,
     JavaDiscovery,
-    InstanceSettings,
     Install,
     Modrinth,
 }
@@ -19,7 +18,6 @@ impl WorkerLibrary {
             Self::Downloads => "downloads",
             Self::Accounts => "accounts",
             Self::JavaDiscovery => "java-discovery",
-            Self::InstanceSettings => "instance-settings",
             Self::Install => "install",
             Self::Modrinth => "modrinth",
         }
@@ -30,7 +28,6 @@ impl WorkerLibrary {
             Self::Downloads => "downloads",
             Self::Accounts => "accounts",
             Self::JavaDiscovery => "java",
-            Self::InstanceSettings => "settings",
             Self::Install => "install",
             Self::Modrinth => "content",
         }

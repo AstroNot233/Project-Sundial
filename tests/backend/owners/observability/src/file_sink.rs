@@ -43,10 +43,6 @@ fn routing_covers_every_known_module_and_falls_back_to_app() {
     );
     assert_eq!(route_module("axlauncher_install_runtime::game"), "install");
     assert_eq!(route_module("axlauncher_java_discovery::scan"), "java");
-    assert_eq!(
-        route_module("axlauncher_instance_settings::heap"),
-        "settings"
-    );
     assert_eq!(route_module("axlauncher_content_index::index"), "content");
     assert_eq!(
         route_module("axlauncher_instance_content::identify"),

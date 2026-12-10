@@ -81,8 +81,6 @@ in
         --lib --crate-type cdylib
       cargo rustc --locked --offline --release -p axlauncher_java_discovery \
         --lib --crate-type cdylib
-      cargo rustc --locked --offline --release -p axlauncher_instance_settings \
-        --lib --crate-type cdylib
       cargo rustc --locked --offline --release -p axlauncher_install_runtime \
         --lib --crate-type cdylib
       cargo rustc --locked --offline --release -p axlauncher_modrinth \
@@ -92,7 +90,6 @@ in
         patchelf --set-rpath "" target/release/libaxlauncher_download_engine.so
         patchelf --set-rpath "" target/release/libaxlauncher_accounts.so
         patchelf --set-rpath "" target/release/libaxlauncher_java_discovery.so
-        patchelf --set-rpath "" target/release/libaxlauncher_instance_settings.so
         patchelf --set-rpath "" target/release/libaxlauncher_modrinth.so
       ''}
       patchelf --set-rpath "" target/release/libaxlauncher_install_runtime.so
@@ -100,14 +97,12 @@ in
       cp "$PWD/target/release/libaxlauncher_download_engine.so" "$PWD/libdownload.so"
       cp "$PWD/target/release/libaxlauncher_accounts.so" "$PWD/libaccounts.so"
       cp "$PWD/target/release/libaxlauncher_java_discovery.so" "$PWD/libjava-discovery.so"
-      cp "$PWD/target/release/libaxlauncher_instance_settings.so" "$PWD/libinstance-settings.so"
       cp "$PWD/target/release/libaxlauncher_install_runtime.so" "$PWD/libinstall.so"
       cp "$PWD/target/release/libaxlauncher_modrinth.so" "$PWD/libmodrinth.so"
 
       export AXLAUNCHER_DOWNLOAD_IMAGE="$PWD/libdownload.so"
       export AXLAUNCHER_ACCOUNT_IMAGE="$PWD/libaccounts.so"
       export AXLAUNCHER_JAVA_DISCOVERY_IMAGE="$PWD/libjava-discovery.so"
-      export AXLAUNCHER_INSTANCE_SETTINGS_IMAGE="$PWD/libinstance-settings.so"
       export AXLAUNCHER_INSTALL_IMAGE="$PWD/libinstall.so"
       export AXLAUNCHER_MODRINTH_IMAGE="$PWD/libmodrinth.so"
 

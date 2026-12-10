@@ -66,7 +66,6 @@ async function workerImages(profile: string): Promise<Record<string, string>> {
     AXLAUNCHER_DOWNLOAD_IMAGE: await library("axlauncher_download_engine", profile),
     AXLAUNCHER_ACCOUNT_IMAGE: await library("axlauncher_accounts", profile),
     AXLAUNCHER_JAVA_DISCOVERY_IMAGE: await library("axlauncher_java_discovery", profile),
-    AXLAUNCHER_INSTANCE_SETTINGS_IMAGE: await library("axlauncher_instance_settings", profile),
     AXLAUNCHER_INSTALL_IMAGE: await library("axlauncher_install_runtime", profile),
     AXLAUNCHER_MODRINTH_IMAGE: await library("axlauncher_modrinth", profile),
   };

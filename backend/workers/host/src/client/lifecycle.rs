@@ -8,17 +8,15 @@ pub enum WorkerKind {
     Downloads,
     Accounts,
     JavaDiscovery,
-    InstanceSettings,
     Install,
     Modrinth,
 }
 
 impl WorkerKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Downloads,
         Self::Accounts,
         Self::JavaDiscovery,
-        Self::InstanceSettings,
         Self::Install,
         Self::Modrinth,
     ];
@@ -28,7 +26,6 @@ impl WorkerKind {
             Self::Downloads => 1,
             Self::Accounts => 2,
             Self::JavaDiscovery => 3,
-            Self::InstanceSettings => 4,
             Self::Install => 5,
             Self::Modrinth => 6,
         }

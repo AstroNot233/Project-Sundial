@@ -923,14 +923,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axlauncher_instance_settings"
-version = "0.1.0"
-dependencies = [
- "axlauncher_domain",
- "axlauncher_worker",
-]
-
-[[package]]
 name = "axlauncher_java_discovery"
 version = "0.1.0"
 dependencies = [
