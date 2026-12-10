@@ -3,6 +3,8 @@
 
 //! The instance files one pack may carry.
 
+use std::collections::BTreeSet;
+
 use axlauncher_domain::pack::PackPath;
 use axlauncher_storage::InstanceTree;
 
@@ -12,10 +14,11 @@ pub(super) struct Candidate {
     pub(super) disabled: bool,
 }
 
-/// The files a pack carries and the entries a pack cannot name.
+/// The files a pack carries and the entries a pack cannot express.
 pub(super) struct Selection {
     pub(super) files: Vec<Candidate>,
     pub(super) skipped: usize,
+    pub(super) duplicates: usize,
 }
 
 const LAUNCHER_ROOTS: [&str; 12] = [
@@ -47,16 +50,30 @@ pub(super) fn candidates(tree: InstanceTree, include_player_data: bool) -> Selec
     let mut selection = Selection {
         files: Vec::with_capacity(tree.paths.len()),
         skipped: tree.skipped,
+        duplicates: 0,
     };
+    let mut parsed = Vec::with_capacity(tree.paths.len());
     for path in tree.paths {
         if excluded(&path, include_player_data) {
             continue;
         }
         let (enabled, disabled) = split_disabled(&path);
         match PackPath::parse(enabled) {
-            Ok(path) => selection.files.push(Candidate { path, disabled }),
+            Ok(path) => parsed.push(Candidate { path, disabled }),
             Err(_) => selection.skipped += 1,
         }
+    }
+    let enabled: BTreeSet<String> = parsed
+        .iter()
+        .filter(|candidate| !candidate.disabled)
+        .map(|candidate| candidate.path.as_str().to_owned())
+        .collect();
+    for candidate in parsed {
+        if candidate.disabled && enabled.contains(candidate.path.as_str()) {
+            selection.duplicates += 1;
+            continue;
+        }
+        selection.files.push(candidate);
     }
     selection
 }

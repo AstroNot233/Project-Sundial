@@ -214,6 +214,7 @@ fn run(
         .walk()
         .map_err(|error| ModpackExportError::Preparation(error.to_string()))?;
     let selection = scan::candidates(walked, request.include_player_data);
+    let mut warnings = selection_warnings(&selection);
     let total = selection.files.len();
     let needs = identify::Needs {
         modrinth: request.format == ModpackExportFormat::Modrinth,
@@ -232,8 +233,9 @@ fn run(
     let lock = axlauncher_state::profile::read_pack_lock(&directory)
         .ok()
         .flatten();
-    let (identities, mut warnings) =
+    let (identities, lookup_warnings) =
         identify::resolve(&data, needs, lock.as_ref(), &hashed, signal);
+    warnings.extend(lookup_warnings);
     let pack = assemble(request, &hashed, &identities, &mut warnings)?;
     reporter.sample(ModpackExportStage::Writing, 0, pack.files.len());
     let report = publish::write(
@@ -260,6 +262,23 @@ fn run(
         bytes: report.bytes,
         warnings,
     })
+}
+
+fn selection_warnings(selection: &scan::Selection) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if selection.skipped > 0 {
+        warnings.extend([format!(
+            "{} entries were skipped because a pack cannot name them",
+            selection.skipped
+        )]);
+    }
+    if selection.duplicates > 0 {
+        warnings.extend([format!(
+            "{} disabled copies were skipped because their enabled file is included",
+            selection.duplicates
+        )]);
+    }
+    warnings
 }
 
 fn verify_profile(directory: &Path, instance: &Instance) -> Result<(), ModpackExportError> {

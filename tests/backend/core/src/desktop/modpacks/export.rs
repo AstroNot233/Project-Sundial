@@ -180,6 +180,28 @@ fn player_data_is_written_only_when_requested() {
 }
 
 #[test]
+fn a_disabled_copy_of_an_included_file_is_skipped() {
+    let fixture = Fixture::new(&[
+        ("mods/a.jar", "a"),
+        ("mods/a.jar.disabled", "a"),
+        ("config/x.txt", "c"),
+    ]);
+    let result = fixture
+        .export(ModpackExportFormat::Modrinth, false)
+        .unwrap();
+    assert_eq!(result.bundled, 2);
+    let names = entries(&result.path);
+    assert!(names.contains(&"overrides/mods/a.jar".to_owned()));
+    assert!(!names.iter().any(|name| name.ends_with(".disabled")));
+    assert!(
+        result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("disabled"))
+    );
+}
+
+#[test]
 fn a_curseforge_export_writes_its_manifest() {
     let fixture = Fixture::new(&FILES);
     let destination = fixture.destination();
