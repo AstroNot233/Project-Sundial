@@ -11,7 +11,7 @@ use std::io;
 
 #[allow(
     unsafe_code,
-    reason = "CoreGraphics window dictionaries contain retained CFType values and the documented immutable CoreGraphics keys."
+    reason = "CoreGraphics supplies an array of CF objects and dictionaries with CFString keys and CF values; the lookup keys are immutable CoreGraphics statics."
 )]
 pub(super) fn visible_windows(pids: &[u32]) -> io::Result<WindowProbe> {
     let list = CGWindowListCopyWindowInfo(
@@ -25,11 +25,9 @@ pub(super) fn visible_windows(pids: &[u32]) -> io::Result<WindowProbe> {
         let Some(dictionary) = entry.downcast_ref::<CFDictionary>() else {
             continue;
         };
+        let dictionary = unsafe { dictionary.cast_unchecked::<CFString, CFType>() };
         let number = |key: &CFString| -> Option<i32> {
-            let value = unsafe { dictionary.value(std::ptr::from_ref(key).cast()) };
-            unsafe { value.cast::<CFType>().as_ref() }?
-                .downcast_ref::<CFNumber>()?
-                .as_i32()
+            dictionary.get(key)?.downcast_ref::<CFNumber>()?.as_i32()
         };
         let Some(pid) =
             number(unsafe { kCGWindowOwnerPID }).and_then(|pid| u32::try_from(pid).ok())
@@ -39,16 +37,16 @@ pub(super) fn visible_windows(pids: &[u32]) -> io::Result<WindowProbe> {
         if !matches_group(pid, pids) || number(unsafe { kCGWindowLayer }) != Some(0) {
             continue;
         }
-        let bounds = unsafe { dictionary.value(std::ptr::from_ref(kCGWindowBounds).cast()) };
-        let Some(bounds) = (unsafe { bounds.cast::<CFType>().as_ref() })
-            .and_then(|value| value.downcast_ref::<CFDictionary>())
-        else {
+        let Some(bounds) = dictionary.get(unsafe { kCGWindowBounds }) else {
             continue;
         };
+        let Some(bounds) = bounds.downcast_ref::<CFDictionary>() else {
+            continue;
+        };
+        let bounds = unsafe { bounds.cast_unchecked::<CFString, CFType>() };
         let dimension = |name: &str| -> Option<f64> {
-            let key = CFString::from_str(name);
-            let value = unsafe { bounds.value(std::ptr::from_ref(&*key).cast()) };
-            unsafe { value.cast::<CFType>().as_ref() }?
+            bounds
+                .get(&CFString::from_str(name))?
                 .downcast_ref::<CFNumber>()?
                 .as_f64()
         };

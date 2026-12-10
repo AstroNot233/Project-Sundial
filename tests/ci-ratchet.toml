@@ -5,7 +5,7 @@
 # Never edit a number by hand without the matching code change.
 schema_version = 1
 counter_version = 15
-measured_at = "a6e72441075561a53f507b7ea21d2bf0d4cd0061"
+measured_at = "09c3e3b8ab0f8a3ce52110c19c5d7f1c67dfdeed"
 
 # --- ceiling: must stay <= baseline ---
 allow_expect_total = 23
@@ -13,9 +13,9 @@ allow_expect_prod = 23
 allow_expect_test = 0
 expect_total = 0
 compat_branches = 132
-unsafe_code_tokens = 39
+unsafe_code_tokens = 36
 unsafe_attributes = 6
-unsafe_blocks = 33
+unsafe_blocks = 30
 unsafe_fn_impl_trait = 0
 unsafe_allowlist_entries = 24
 deslop_allow_entries = 0
