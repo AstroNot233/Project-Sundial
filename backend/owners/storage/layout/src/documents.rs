@@ -122,6 +122,12 @@ pub enum ManagedFile<'name> {
         extension: &'name str,
     },
     InstanceOptions,
+    InstanceCrashReports,
+    InstanceLatestLog,
+    InstanceDebugLog,
+    JvmFatalErrorLog {
+        pid: u32,
+    },
     InstanceMods,
     InstanceResourcePacks,
     InstanceShaderPacks,
@@ -136,6 +142,11 @@ pub enum ManagedFile<'name> {
 }
 
 impl ManagedFile<'_> {
+    /// Resolves the managed location relative to its owning directory.
+    pub fn relative_path(self) -> PathBuf {
+        self.path(Path::new(""))
+    }
+
     pub fn path(self, directory: &Path) -> PathBuf {
         match self {
             Self::SettingsQuarantine(0) => directory.join("settings.json.invalid"),
@@ -177,6 +188,10 @@ impl ManagedFile<'_> {
                 directory.join(format!("{digest}.{extension}"))
             }
             Self::InstanceOptions => directory.join("options.txt"),
+            Self::InstanceCrashReports => directory.join("crash-reports"),
+            Self::InstanceLatestLog => directory.join("logs/latest.log"),
+            Self::InstanceDebugLog => directory.join("logs/debug.log"),
+            Self::JvmFatalErrorLog { pid } => directory.join(format!("hs_err_pid{pid}.log")),
             Self::InstanceMods => directory.join("mods"),
             Self::InstanceResourcePacks => directory.join("resourcepacks"),
             Self::InstanceShaderPacks => directory.join("shaderpacks"),

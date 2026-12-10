@@ -105,7 +105,8 @@ fn a_busy_game_keeps_the_pending_move_and_the_original_workspace() {
         axlauncher_storage::WorkspaceAccess::Shared,
     )
     .unwrap();
-    axlauncher_storage::record_workspace_game(&fixture.data, std::process::id()).unwrap();
+    let marker = axlauncher_storage::GameMarker::new(&fixture.data, uuid::Uuid::new_v4());
+    let _child = crate::marked_child::MarkedChild::spawn(&marker.jvm_argument());
     drop(game);
     let mut lifecycle = DesktopLifecycle::start().unwrap();
     let startup = bootstrap::initialize(&mut lifecycle, Ok(fixture.data.clone()));

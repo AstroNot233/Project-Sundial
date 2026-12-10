@@ -53,6 +53,7 @@ impl std::fmt::Display for TaskId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallPurpose {
+    JavaRuntime,
     Profile,
     NewInstance,
     Repair,

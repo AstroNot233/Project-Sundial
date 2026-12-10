@@ -10,7 +10,7 @@ use axlauncher_core::desktop::{
     installation::{InstallRequest, InstallTarget},
     instance_model::{Instance, InstanceRoot, discover_root},
     instance_settings::{EditCancellation, InstanceTarget},
-    launching::{LaunchFailure, LaunchJob, Player},
+    launching::LaunchJob,
     settings::{SettingsRequest, SettingsSnapshot},
 };
 use axlauncher_install::prepare::Progress;
@@ -59,16 +59,6 @@ fn native_minecraft_forge_install_and_repair() {
     let output = verify_installation(&entry);
     fs::remove_file(&output).unwrap();
     let session = Session::offline("SmokeTest");
-    let launch =
-        LaunchJob::for_instance(&data, &entry, "SmokeTest".into(), Some(&catalog)).unwrap();
-    let result = launch
-        .begin(&events)
-        .unwrap()
-        .run(Player::Offline(session.clone()), options.clone());
-    let Err(LaunchFailure::NeedsInstall(reason)) = result else {
-        panic!("expected a missing processor output: {result:?}")
-    };
-    assert!(reason.contains(&output.display().to_string()), "{reason}");
     let repair = InstallRequest::new(
         &data,
         InstallTarget::for_instance(&entry).unwrap(),

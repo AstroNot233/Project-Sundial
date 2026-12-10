@@ -18,6 +18,7 @@ axlauncher_attributes = { workspace = true }
 axlauncher_content_catalog = { workspace = true }
 axlauncher_content_index = { workspace = true }
 axlauncher_content_names = { workspace = true }
+axlauncher_crash_analysis = { workspace = true }
 axlauncher_domain = { workspace = true }
 axlauncher_download_spi = { workspace = true }
 axlauncher_event = { workspace = true }
@@ -25,8 +26,10 @@ axlauncher_install = { workspace = true }
 axlauncher_instance_content = { workspace = true }
 axlauncher_launch = { workspace = true }
 axlauncher_loader = { workspace = true }
+axlauncher_log_share = { workspace = true }
 axlauncher_mc_version = { workspace = true }
 axlauncher_minecraft_instances = { workspace = true }
+axlauncher_mod_metadata = { workspace = true }
 axlauncher_modpack = { workspace = true }
 axlauncher_network = { workspace = true }
 axlauncher_network_spi = { workspace = true }
@@ -38,6 +41,7 @@ axlauncher_storage = { workspace = true }
 axlauncher_worker = { workspace = true }
 futures = { workspace = true }
 jiff = { workspace = true }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

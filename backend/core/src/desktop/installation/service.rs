@@ -5,15 +5,13 @@
 
 use std::fs::File;
 use std::path::Path;
-use std::sync::Arc;
 
 use axlauncher_event::{EventId, EventScope, Reservation, ReserveError};
 pub use axlauncher_install::prepare::Progress;
-use axlauncher_minecraft_instances::check_writable_tree;
 use axlauncher_observability::operation_span;
 use axlauncher_spi::LoaderKind;
 use axlauncher_state::profile::{self, Game};
-use axlauncher_storage::{DataDir, DataPath, GameAccess};
+use axlauncher_storage::{DataDir, DataPath};
 use axlauncher_worker::installation as worker;
 use uuid::Uuid;
 
@@ -33,6 +31,7 @@ mod observe;
 mod preparation;
 mod stages;
 mod upgrade;
+mod workspace;
 
 use super::downloads::{DownloadTaskKind, StageKind, TaskOutcome, TaskOwner, TaskStages};
 pub(super) use stages::GAME_STAGES;
@@ -50,19 +49,16 @@ pub use upgrade::{
 pub struct InstallTarget(worker::Target, Option<String>);
 
 impl InstallTarget {
+    pub(in crate::desktop) fn for_runtime(version: &str) -> Self {
+        Self(worker::Target::new(version.to_owned(), None), None)
+    }
+
     pub fn for_creation(game: &super::data::GameSelection) -> Option<Self> {
         Self::for_game(&game.0)
     }
 
     pub fn for_profile(instance: &Instance) -> Option<Self> {
         instance.profile()?.map_game(Self::for_game).flatten()
-    }
-
-    pub fn profile_version_recorded(instance: &Instance) -> bool {
-        instance
-            .profile()
-            .and_then(|profile| profile.map_game(|game| game.version_id.is_some()))
-            .unwrap_or_default()
     }
 
     pub fn for_instance(instance: &Instance) -> Option<Self> {
@@ -104,11 +100,6 @@ impl InstallTarget {
     }
 }
 
-/// An install slot for the front end, if the profile is installable.
-pub fn install_key(game: &Game) -> Option<String> {
-    Some(InstallTarget::for_game(game)?.key())
-}
-
 /// A desktop install attempt with the current paths and download policy.
 pub struct InstallRequest {
     data: DataDir,
@@ -119,7 +110,7 @@ pub struct InstallRequest {
     task: Option<TaskStages>,
     scope: EventScope,
     instance: Option<InstanceId>,
-    retry: bool,
+    cancellation: InstallCancellation,
 }
 
 impl InstallRequest {
@@ -148,12 +139,15 @@ impl InstallRequest {
             task: None,
             scope,
             instance: None,
-            retry: false,
+            cancellation: InstallCancellation::default(),
         })
     }
 
-    pub fn with_retry(mut self, retry: bool) -> Self {
-        self.retry = retry;
+    pub(in crate::desktop) fn with_cancellation(
+        mut self,
+        cancellation: InstallCancellation,
+    ) -> Self {
+        self.cancellation = cancellation;
         self
     }
 
@@ -204,18 +198,12 @@ impl InstallRequest {
         )
     }
 
-    /// Restores files in the instance's registered root from its installed version.
-    pub fn repair_minecraft(
-        self,
-        instance: &Instance,
-        report: impl FnMut(Progress),
-    ) -> Result<(), String> {
-        let setup = repair_command(&self, instance);
-        self.with_instance(Some(instance.id())).run(
-            InstallPurpose::Repair,
-            report,
-            |command| setup.map(|(job, lock)| command.with_minecraft(job, lock)),
-            |result, stages| result.and_then(|_| finish_repair(stages)),
+    pub(in crate::desktop) fn provision_java(self, major: u32) -> Result<(), String> {
+        self.run(
+            InstallPurpose::JavaRuntime,
+            drop,
+            |command| Ok(command.with_required_java(major)),
+            |result, stages| result.and_then(|_| finish_without_publish(stages)),
         )
     }
 
@@ -236,7 +224,7 @@ impl InstallRequest {
             terminal,
             purpose,
             self.instance,
-            self.retry,
+            false,
         );
         let _span = operation_span("install", observation.trace()).entered();
         let task = self.task.take();
@@ -270,8 +258,27 @@ impl InstallRequest {
         finish_install(purpose, installed, finish, stages, owner, observation)
     }
 
+    fn admit(
+        &self,
+        task: Option<TaskStages>,
+        purpose: InstallPurpose,
+    ) -> Result<(Option<File>, TaskStages, Option<TaskOwner>), String> {
+        let workspace = lock_active_workspace(&self.data)?;
+        let (stages, owner) = match task {
+            Some(stages) => (stages, None),
+            None => {
+                let owner = self.begin_task(purpose)?;
+                (owner.stages(), Some(owner))
+            }
+        };
+        Ok((workspace, stages, owner))
+    }
     fn begin_task(&self, purpose: InstallPurpose) -> Result<TaskOwner, String> {
-        let mut planned = GAME_STAGES.to_vec();
+        let mut planned = if purpose == InstallPurpose::JavaRuntime {
+            vec![StageKind::JavaRuntime]
+        } else {
+            GAME_STAGES.to_vec()
+        };
         if matches!(
             purpose,
             InstallPurpose::Profile | InstallPurpose::NewInstance
@@ -279,10 +286,12 @@ impl InstallRequest {
             planned.push(StageKind::Publish);
         }
         self.events
-            .begin_download(
+            .download_center()
+            .begin_cancellable(
                 DownloadTaskKind::Install { purpose },
                 &self.target.key(),
                 &planned,
+                self.cancellation.clone(),
             )
             .map_err(|error| error.to_string())
     }
@@ -329,7 +338,7 @@ impl InstallRequest {
     }
 }
 
-fn finish_repair(stages: &TaskStages) -> Result<(), String> {
+fn finish_without_publish(stages: &TaskStages) -> Result<(), String> {
     if stages.begin_commit() {
         Ok(())
     } else {
@@ -354,7 +363,7 @@ fn finish_install<T>(
     observation: Observation<'_>,
 ) -> Result<T, String> {
     let resolved = match purpose {
-        InstallPurpose::NewInstance | InstallPurpose::Repair => None,
+        InstallPurpose::NewInstance | InstallPurpose::Repair | InstallPurpose::JavaRuntime => None,
         _ => installed.as_ref().ok().cloned(),
     };
     let result = finish(installed, &stages);
@@ -371,39 +380,6 @@ fn finish_install<T>(
         owner.finish(task);
     }
     result
-}
-
-fn repair_command(
-    request: &InstallRequest,
-    instance: &Instance,
-) -> Result<(worker::MinecraftInstall, Arc<[File]>), String> {
-    if request.target.1.as_deref() != Some(instance.name()) {
-        return Err("The repair request does not match this Minecraft instance.".into());
-    }
-    let location = instance.location();
-    let root = location
-        .registered_root()
-        .ok_or("A Minecraft instance is required.")?;
-    let tree = location.tree();
-    let current = axlauncher_state::locations::load_locations(&request.data)
-        .map_err(|error| error.to_string())?;
-    if !current.minecraft_roots().any(|entry| entry == root) {
-        return Err("This Minecraft root is no longer registered.".into());
-    }
-    check_writable_tree(tree).map_err(|error| error.to_string())?;
-    let folder = instance.name();
-    let directory = location.working_directory();
-    let lock = |access| {
-        tree.lock(access)
-            .map_err(|error| format!("Cannot reserve this Minecraft instance for repair: {error}"))
-    };
-    let locks = Arc::new([
-        lock(GameAccess::Install)?,
-        lock(GameAccess::EditVersion(folder))?,
-        lock(GameAccess::EditContent(directory))?,
-    ]);
-    let job = worker::MinecraftInstall::repair(tree, folder.to_owned(), directory.to_path_buf());
-    Ok((job, locks))
 }
 
 fn finish_profile(

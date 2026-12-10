@@ -332,6 +332,34 @@ pub fn missing_flat_copies<'index>(
     })
 }
 
+/// Reconstructs the version's flat asset copies from its verified objects.
+#[axlauncher_attributes::compat(
+    reason = "Materialize flat virtual and resources asset trees for pre-1.7.3 Minecraft asset indexes",
+    remove_when = "Minecraft versions prior to 1.7.3 are dropped"
+)]
+pub fn materialise_flat(
+    game: &GameDir,
+    directory: &Path,
+    id: &str,
+    index: &AssetIndexDocument,
+) -> Vec<String> {
+    const MAX_FLAT_FAILURES: usize = 8;
+    let mut failures = Vec::new();
+    for (destination, hash) in missing_flat_copies(game, directory, id, index) {
+        let Some(source) = game.asset_object(hash) else {
+            continue;
+        };
+        let result = std::fs::read(source)
+            .and_then(|bytes| axlauncher_storage::write_atomic(&destination, &bytes));
+        if let Err(error) = result
+            && failures.len() < MAX_FLAT_FAILURES
+        {
+            failures.push(format!("{}: {error}", destination.display()));
+        }
+    }
+    failures
+}
+
 #[cfg(test)]
 #[path = "../../../../tests/backend/owners/install/src/assets/tests.rs"]
 mod tests;

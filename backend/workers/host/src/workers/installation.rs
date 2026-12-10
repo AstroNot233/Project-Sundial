@@ -96,6 +96,7 @@ pub struct Command {
     concurrency: usize,
     java: JavaPaths,
     minecraft: Option<MinecraftInstall>,
+    required_java: Option<u32>,
     #[serde(skip)]
     host_lock: Option<Arc<[fs::File]>>,
     #[serde(skip)]
@@ -177,6 +178,7 @@ impl Command {
             concurrency,
             java,
             minecraft: None,
+            required_java: None,
             host_lock: None,
             workspace_lock: None,
         }
@@ -186,6 +188,15 @@ impl Command {
         self.minecraft = Some(install);
         self.host_lock = Some(lock);
         self
+    }
+
+    pub fn with_required_java(mut self, major: u32) -> Self {
+        self.required_java = Some(major);
+        self
+    }
+
+    pub fn required_java(&self) -> Option<u32> {
+        self.required_java
     }
 
     /// Shares the workspace lock with the worker reaper and relayed writers.
@@ -237,6 +248,9 @@ impl Command {
     }
 
     fn lock_game(&self, data: &DataDir) -> Result<Arc<[fs::File]>, String> {
+        if self.required_java.is_some() {
+            return Ok(Arc::from([]));
+        }
         if let Some(lock) = &self.host_lock {
             return Ok(Arc::clone(lock));
         }

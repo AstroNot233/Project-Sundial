@@ -291,7 +291,9 @@ impl Install<'_> {
             .cancellable(self.prepare_repair(name, placement, target, java))
             .await?;
         let marker = ProcessorMarker::for_version(tree, name);
-        if !version.processors.is_empty() {
+        if version.processors.is_empty() {
+            self.ensure_java(name, &version, java).await?;
+        } else {
             marker.begin().map_err(|error| error.to_string())?;
             let client = tree.version_path(version.jar_id(), VersionPath::ClientJar);
             self.minecraft_processors(tree, target.game_version(), &version, &client, java)
@@ -312,6 +314,17 @@ impl Install<'_> {
         java: &SystemJava,
     ) -> Result<Version, String> {
         let tree = placement.tree;
+        if let Err(chain::ChainError::Document {
+            source: axlauncher_launch::version::VersionError::Read { path, source },
+        }) = chain::load_resolved(tree, name)
+            && source.kind() == std::io::ErrorKind::NotFound
+            && name != target.game_version()
+            && path == tree.version_path(target.game_version(), VersionPath::Document)
+        {
+            self.relay
+                .progress(axlauncher_install::prepare::Progress::Version);
+            vanilla::ensure_version(&self.network, tree, target.game_version()).await?;
+        }
         let mut version = chain::load_resolved(tree, name).map_err(|error| error.to_string())?;
         if let Some((kind, build)) = target.loader()
             && matches!(kind, LoaderKind::Forge | LoaderKind::NeoForge)

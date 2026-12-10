@@ -31,7 +31,9 @@ use super::{
 };
 
 mod actions;
+pub(super) mod crash_dialog;
 mod discovery;
+mod launch_session;
 pub(super) use discovery::InstancesState;
 mod changes;
 mod content;
@@ -49,7 +51,7 @@ pub(super) use library::LibraryView;
 mod rename;
 mod upgrade;
 
-use instance_row::RowAction;
+pub(super) use instance_row::RowAction;
 
 #[derive(Clone)]
 struct InstanceMemoryEdit {
@@ -62,7 +64,6 @@ pub(super) type InstanceBindings = HashMap<EventScope, changes::InstanceSubscrip
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InstanceOperation {
-    Install,
     Delete,
     Rename,
     Isolation,
@@ -92,7 +93,7 @@ impl InstanceOperations {
 mod tests;
 
 impl RootView {
-    fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
+    pub(super) fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
         self.java
             .read(cx)
             .write_pending(&super::java::preference_owner(instance))
@@ -191,7 +192,11 @@ impl RootView {
         cx.notify();
     }
 
-    pub(super) fn launch_job(&self, entry: &Instance, player_name: String) -> Option<LaunchJob> {
+    pub(in crate::panel) fn launch_job(
+        &self,
+        entry: &Instance,
+        player_name: String,
+    ) -> Option<LaunchJob> {
         LaunchJob::for_data_root(
             self.paths.as_ref()?,
             entry,
@@ -371,30 +376,22 @@ impl RootView {
     fn row_listener(
         directory: PathBuf,
         cx: &Context<'_, Self>,
-    ) -> impl Fn(RowAction, &mut App) + Clone + 'static {
+    ) -> impl Fn(RowAction, &mut Window, &mut App) + Clone + 'static {
         let view = cx.weak_entity();
-        move |action, cx| Self::dispatch_row_action(&view, &directory, action, cx)
+        move |action, window, cx| Self::dispatch_row_action(&view, &directory, action, window, cx)
     }
 
     fn dispatch_row_action(
         view: &WeakEntity<Self>,
         directory: &Path,
         action: RowAction,
+        window: &mut Window,
         cx: &mut App,
     ) {
-        let _ = view.update(cx, |view, cx| view.handle_row_action(directory, action, cx));
-    }
-
-    fn handle_row_action(
-        &mut self,
-        directory: &Path,
-        action: RowAction,
-        cx: &mut Context<'_, Self>,
-    ) {
-        match action {
-            RowAction::Select => self.select_instance(directory.to_path_buf(), cx),
-            RowAction::Launch => self.launch(directory, cx),
-            RowAction::Install => self.install_profile(directory, cx),
+        if let Err(error) = view.update(cx, |view, cx| {
+            view.handle_row_action(directory, action, window, cx)
+        }) {
+            tracing::debug!(%error, "Instance view closed before its action ran");
         }
     }
 }

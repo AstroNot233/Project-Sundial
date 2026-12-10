@@ -16,9 +16,12 @@ members = [
   "backend/owners/content/content_names",
   "backend/owners/content/instance_content",
   "backend/owners/content/mod_metadata",
+  "backend/owners/crash_analysis",
+  "backend/owners/game_window",
   "backend/owners/install",
   "backend/owners/launch",
   "backend/owners/loader",
+  "backend/owners/log_share",
   "backend/owners/mc_version",
   "backend/owners/minecraft_instances",
   "backend/owners/modpack",
@@ -62,10 +65,14 @@ license = "GPL-3.0-only"
 
 [workspace.dependencies]
 atomicwrites = "0.4.4"
+axlauncher_crash_analysis = { path = "backend/owners/crash_analysis" }
+axlauncher_game_window = { path = "backend/owners/game_window" }
+axlauncher_log_share = { path = "backend/owners/log_share" }
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
 dirs = "7"
 embed-resource = "3.0.12"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 # gpui-kit 0.10.0 一揽子锁定 GPUI 家族（gpui-pre 0.3.12 快照、gpui-base、
 # gpui-component 与 Lucide 资源），是 Zed crates/gpui 的长期跟进快照。
 # 升级时须整体升级 gpui-kit，不要单独改 gpui-pre。
@@ -76,13 +83,18 @@ html5ever = "0.40.1"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 markdown = "1.0.0"
 markup5ever_rcdom = "0.40.1"
+objc2-core-foundation = { version = "0.3.2", default-features = false }
+objc2-core-graphics = { version = "0.3.2", default-features = false }
 proc-macro2 = "1.0.107"
+regex = "1.13.2"
 rust-embed = { version = "8.14.0", features = ["debug-embed"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 syn = "3.0.10"
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 tracing = { version = "0.1.44", features = ["std"] }
 tracing-subscriber = { version = "0.3.20", features = ["ansi", "env-filter", "fmt", "json"] }
+x11rb = { version = "0.13.2", default-features = false }
 
 async-lock = "3.4.2"
 fastrand = "2.5.0"

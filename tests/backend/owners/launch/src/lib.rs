@@ -155,9 +155,9 @@ fn a_successful_command_returns_ok() {
     let temp = TempDir::new();
     let mut command = command_from(exit_script(SUCCESS_CODE));
     command.working_directory = temp.path().to_path_buf();
-    let result = finish(ProcessLauncher.launch(command));
+    let result = finish(ProcessLauncher.launch(axlauncher_spi::game::GameLaunch::new(command)));
 
-    assert_eq!(result, Ok(()));
+    assert_eq!(result.unwrap().exit.code, Some(0));
 }
 
 #[test]
@@ -165,12 +165,15 @@ fn a_non_zero_exit_reports_its_code() {
     let temp = TempDir::new();
     let mut command = command_from(exit_script(FAILURE_CODE));
     command.working_directory = temp.path().to_path_buf();
-    let result = finish(ProcessLauncher.launch(command));
+    let result = finish(ProcessLauncher.launch(axlauncher_spi::game::GameLaunch::new(command)));
 
     assert!(matches!(
         result,
-        Err(LaunchError::ExitedWithLog {
-            code: Some(FAILURE_CODE),
+        Ok(axlauncher_spi::game::GameRun {
+            exit: axlauncher_spi::game::ExitStatusFacts {
+                code: Some(FAILURE_CODE),
+                ..
+            },
             ..
         })
     ));
@@ -182,7 +185,7 @@ fn a_missing_program_is_not_found() {
     let mut command = command_from(("axlauncher-no-such-program".to_owned(), Vec::new()));
     command.working_directory = temp.path().to_path_buf();
 
-    let result = finish(ProcessLauncher.launch(command));
+    let result = finish(ProcessLauncher.launch(axlauncher_spi::game::GameLaunch::new(command)));
 
     assert!(matches!(result, Err(LaunchError::NotFound(_))));
 }

@@ -177,7 +177,7 @@ impl InstancesState {
         true
     }
 
-    pub(super) fn find(&self, directory: &Path) -> Option<&Instance> {
+    pub(in crate::panel) fn find(&self, directory: &Path) -> Option<&Instance> {
         self.entries()
             .find(|entry| entry.location().directory() == directory)
     }

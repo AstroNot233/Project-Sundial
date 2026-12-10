@@ -75,6 +75,22 @@ fn discovery_reads_inherited_and_flattened_versions_in_the_same_tree() {
 }
 
 #[test]
+fn a_fabric_instance_retains_the_parent_version_when_its_document_is_missing() {
+    let temp = tempfile::tempdir().unwrap();
+    let game = tree(&temp, "game");
+    document(
+        &game,
+        "fabric",
+        r#"{"id":"fabric","inheritsFrom":"1.20.1","libraries":[{"name":"net.fabricmc:fabric-loader:0.16.14"}]}"#,
+    );
+    let entries = instances(&game);
+    let entry = entries.first().unwrap();
+    assert_eq!(entry.game().minecraft(), Some("1.20.1"));
+    assert_eq!(entry.game().loader().unwrap().kind, LoaderKind::Fabric);
+    assert_eq!(entry.issues().len(), 1);
+}
+
+#[test]
 fn renamed_folders_use_their_own_jar_and_a_shared_instance_uses_the_root() {
     let temp = tempfile::tempdir().unwrap();
     let game = tree(&temp, "game");

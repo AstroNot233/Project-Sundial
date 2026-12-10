@@ -105,13 +105,13 @@ impl RootView {
             #[cfg(feature = "dev-tools")]
             inspection: instances::launch::Inspection::default(),
             memory_edits: memory_edits::MemoryEdits::default(),
-            installations: HashMap::new(),
             launches: HashMap::new(),
+            crash_reports: HashMap::new(),
             environment_feedback: environment::EnvironmentFeedback::default(),
             language_picker: Self::new_language_picker(window, cx),
             activity: activity::ActivityLog::new(),
             account_events: PanelSubscriptions::default(),
-            install_watchers: HashMap::new(),
+            launch_controls: HashMap::new(),
             launch_watchers: HashMap::new(),
         }
     }

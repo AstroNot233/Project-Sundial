@@ -234,3 +234,26 @@ fn local_index(
         std::fs::read(&path).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
     parse_local_index(game_root, index, &bytes).map_err(|error| error.to_string())
 }
+
+/// Prepares the instance-local asset copies after its shared game is installed.
+pub fn prepare_instance_assets(
+    game: &GameDir,
+    directory: &Path,
+    version: &str,
+) -> Result<(), String> {
+    let version = axlauncher_launch::chain::load_resolved(game, version)
+        .map_err(|error| error.to_string())?;
+    let Some(asset_index) = version.asset_index.as_ref() else {
+        return Ok(());
+    };
+    let index = local_index(game, Some(asset_index))?;
+    let failures = assets::materialise_flat(game, directory, &asset_index.id, &index);
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Could not prepare instance assets: {}",
+            failures.join("; ")
+        ))
+    }
+}

@@ -255,79 +255,8 @@ fn killing_an_install_worker_terminates_its_child_writer() {
     fixture.wait_for_cleanup();
 }
 
-#[test]
-#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
-fn desktop_install_events_follow_success_failure_and_cancellation() {
-    let fixture = Fixture::new();
-    fixture
-        .images
-        .configure_for_executable(fixture.source_executable.clone());
-    let lifecycle = DesktopLifecycle::start().unwrap();
-    let events = lifecycle.events();
-    let request = || {
-        InstallRequest::new(
-            &fixture.data,
-            InstallTarget::for_game(&Game::new(MINECRAFT)).unwrap(),
-            SettingsSnapshot::download_options(None),
-            &events,
-        )
-        .unwrap()
-    };
-
-    let lock = fixture.data.game().lock(GameAccess::Launch).unwrap();
-    let failed = request();
-    let (observer, terminal, mut observed) = observe_install(&events, &failed);
-    assert!(
-        failed
-            .install(fixture.root.path())
-            .unwrap_err()
-            .contains("Cannot lock shared game files")
-    );
-    assert_install_outcome(&mut observed, InstallOutcome::Failed);
-    drop((observer, terminal));
-    drop(lock);
-
-    let (url, _server) = local_file(false);
-    manifest(&fixture.data, &url);
-    let successful = request();
-    let (observer, terminal, mut observed) = observe_install(&events, &successful);
-    assert_eq!(successful.install(fixture.root.path()).unwrap(), None);
-    assert_install_outcome(&mut observed, InstallOutcome::Ready);
-    drop((observer, terminal));
-    fs::remove_file(
-        fixture
-            .data
-            .game()
-            .version_path(MINECRAFT, VersionPath::ClientJar),
-    )
-    .unwrap();
-
-    assert_cancelled_install(&fixture, &events, request());
-    fixture.wait_for_cleanup();
-}
-
-fn assert_cancelled_install(fixture: &Fixture, events: &DesktopEvents, request: InstallRequest) {
-    let (url, stalled) = local_file(true);
-    manifest(&fixture.data, &url);
-    let center = events.download_center();
-    let (_observer, _terminal, mut observed) = observe_install(events, &request);
-    let result = std::thread::scope(|scope| {
-        let installing = scope.spawn(move || request.install(fixture.root.path()));
-        stalled.ready.recv_timeout(DEADLINE).unwrap();
-        let (_, tasks) = center.snapshot();
-        let running = tasks.iter().find(|task| task.cancellable()).unwrap();
-        assert!(center.cancel(running.id()));
-        installing.join().unwrap()
-    });
-    assert_eq!(result.unwrap_err(), "Installation cancelled.");
-    assert_install_outcome(&mut observed, InstallOutcome::Canceled);
-    assert!(
-        center.snapshot().1.iter().any(|task| {
-            task.state() == axlauncher_core::desktop::downloads::TaskState::Cancelled
-        })
-    );
-    assert!(fixture.data.game().lock(GameAccess::Launch).is_ok());
-}
+#[path = "installation/launch.rs"]
+mod launch;
 
 struct InstallEvents(mpsc::Sender<InstallState>);
 

@@ -1,0 +1,5 @@
+[12:00:00] [main/INFO]: Loading Minecraft 1.20.1 with Forge 47.3.0
+[12:00:08] [main/INFO]: Found 286 mods, enabling parallel mod loading
+[12:00:12] [modloading-worker-1/INFO]: Mod "memory_tuning" recommends an available heap size of 8 GiB
+[12:00:14] [Render thread/INFO]: OpenGL version 4.6
+[12:00:25] [Render thread/INFO]: Reloaded 286 mods and resource packs

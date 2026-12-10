@@ -1,0 +1,13 @@
+---- Minecraft Crash Report ----
+
+Description: Ticking block entity
+
+java.lang.NullPointerException: Ticking block entity
+	at net.minecraft.world.World.updateEntities(World.java:100)
+
+-- Block entity being ticked --
+	Name: minecraft:furnace
+	Block location: World: (0,64,0), Chunk: (at 0,4,0 in 0,0), Region: (0,0)
+
+-- System Details --
+Minecraft Version: 1.10.2

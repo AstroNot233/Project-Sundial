@@ -18,6 +18,8 @@ let
       ../shared/i18n/locales
       # The names index build script embeds the schema and seed data.
       ../backend/owners/content/content_names/data
+      # Crash analysis embeds its diagnosis rules with include_str!.
+      ../backend/owners/crash_analysis/rules/common.toml
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml") ../.)
       (lib.fileset.fileFilter (file: file.hasExt "rs") ../.)
     ];

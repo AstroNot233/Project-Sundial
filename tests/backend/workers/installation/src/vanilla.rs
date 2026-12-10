@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use axlauncher_install::vanilla::{check_files, versions};
+use axlauncher_install::vanilla::{check_instance_files, versions};
 use axlauncher_network_spi::FetchError;
 use axlauncher_storage::GameLayout;
 
@@ -101,7 +101,7 @@ fn a_missing_version_downloads_its_manifest_and_client_and_can_be_retried_offlin
     let root = tempfile::tempdir().unwrap();
     let mut phases = Vec::new();
     let game = GameDir::new(root.path(), GameLayout::Axolotl);
-    assert!(check_files(&game, "26.3", &Target::host()).is_err());
+    assert!(check_instance_files(&game, game.root(), "26.3", &Target::host()).is_err());
     let installed = block_on(install(
         &NetworkFixture(MANIFEST_SHA1),
         &axlauncher_download_engine::Direct(&NetworkFixture(MANIFEST_SHA1)),
@@ -114,7 +114,7 @@ fn a_missing_version_downloads_its_manifest_and_client_and_can_be_retried_offlin
     .unwrap();
 
     assert!(installed.is_complete());
-    assert!(check_files(&game, "26.3", &Target::host()).is_ok());
+    assert!(check_instance_files(&game, game.root(), "26.3", &Target::host()).is_ok());
     assert_eq!(installed.written, 1);
     assert_eq!(
         fs::read(root.path().join("versions/26.3/26.3.json")).unwrap(),
@@ -190,7 +190,8 @@ fn a_catalog_pre_release_with_spaces_installs_and_passes_the_offline_check() {
         .unwrap(),
         b"abc"
     );
-    check_files(&game, PRE_RELEASE, &target).expect("launch preflight sees the installed version");
+    check_instance_files(&game, game.root(), PRE_RELEASE, &target)
+        .expect("launch preflight sees the installed version");
 }
 
 #[test]
@@ -240,7 +241,7 @@ fn offline_check_detects_a_missing_pre_1_6_resource_copy() {
     let target = Target::host();
     let game = GameDir::new(root, GameLayout::Axolotl);
     assert!(
-        check_files(&game, "b1.7.3", &target)
+        check_instance_files(&game, game.root(), "b1.7.3", &target)
             .unwrap_err()
             .contains("a.ogg")
     );
@@ -256,5 +257,5 @@ fn offline_check_detects_a_missing_pre_1_6_resource_copy() {
     .unwrap();
     assert!(repair.is_complete());
     assert_eq!(repair.requested, 0);
-    assert!(check_files(&game, "b1.7.3", &target).is_ok());
+    assert!(check_instance_files(&game, game.root(), "b1.7.3", &target).is_ok());
 }

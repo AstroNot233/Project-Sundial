@@ -11,7 +11,8 @@ use axlauncher_ui::{
     h_flex, instance_card, launch_button, list_meta, list_meta_line, list_title, v_flex,
 };
 
-use crate::i18n::tr;
+use crate::i18n::{language, tr};
+use crate::launches::Launch;
 
 use super::{RootView, instance_row};
 use crate::panel::java::InstancePicker;
@@ -121,7 +122,7 @@ impl RootView {
             .child(
                 card_body()
                     .child(card_art(cx).child(DesignIcon::Box))
-                    .child(card_heading(entry, cx)),
+                    .child(self.card_heading(entry, cx)),
             )
             .child(card_footer(cx).child(self.card_launch(entry, selected, cx)))
     }
@@ -134,7 +135,7 @@ impl RootView {
         let selected = self.instances.is_selected(entry.location().directory());
         let cover = gallery_cover(cx).child(gallery_badge(cx).child(DesignIcon::Box));
         self.library_card(entry, cx).child(cover).child(
-            gallery_body().child(card_heading(entry, cx)).child(
+            gallery_body().child(self.card_heading(entry, cx)).child(
                 h_flex()
                     .w_full()
                     .justify_end()
@@ -166,16 +167,44 @@ impl RootView {
         cx: &mut Context<'_, Self>,
     ) -> axlauncher_ui::Button {
         let directory = entry.location().directory().to_path_buf();
-        let launchable = entry.game().and_then(|game| game.version()).is_some();
+        let status = self.launches.get(&directory).map(|(_, status)| status);
+        let action = instance_row::launch_action(status);
+        let stopping = action == instance_row::RowAction::Stop;
+        let (label, disabled, icon) = if stopping {
+            (
+                "launch.stop",
+                matches!(status, Some(Launch::Stopping)),
+                IconName::Square,
+            )
+        } else {
+            (
+                "instances.launch",
+                self.launch_button_disabled(entry, cx),
+                IconName::Play,
+            )
+        };
         launch_button(
             ElementId::Name(format!("card-launch:{}", directory.display()).into()),
             selected,
             true,
-            !launchable,
+            disabled,
             cx,
         )
-        .label(tr(cx, "instances.launch"))
-        .on_click(cx.listener(move |view, _, _, cx| view.launch(&directory, cx)))
+        .icon(icon)
+        .label(tr(cx, label))
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.handle_row_action(&directory, action, window, cx)
+        }))
+    }
+
+    fn card_heading(&self, entry: &Instance, cx: &axlauncher_ui::App) -> axlauncher_ui::Div {
+        let directory = entry.location().directory();
+        let status = self.launches.get(directory).map(|(_, status)| status);
+        card_heading(entry, cx).children(
+            status
+                .filter(|status| status.is_active())
+                .map(|status| list_meta(None, status.message(language(cx)).into_owned(), cx)),
+        )
     }
 
     pub(super) fn render_instance(
@@ -191,8 +220,8 @@ impl RootView {
             instance_row::RowState {
                 index,
                 selected,
-                installations: self.installations.get(entry.location().game_root()),
                 launch: self.launches.get(directory),
+                has_report: self.has_crash_report(directory),
                 availability: instance_row::Availability {
                     changing_folder: self.instance_folder_is_busy(directory),
                     launch_pending: self.account_selection_pending(cx)

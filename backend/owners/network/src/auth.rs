@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use axlauncher_network_spi::ServiceHost;
-use axlauncher_network_spi::auth::{AuthNetwork, Body, Request, Response, TransportError};
+use axlauncher_network_spi::auth::{AuthNetwork, Body, Method, Request, Response, TransportError};
 use axlauncher_observability::{Metrics, metric, redact_url};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, RETRY_AFTER, USER_AGENT};
 use tracing::Instrument;
@@ -53,23 +53,29 @@ impl AuthHttp {
 
     async fn send_to(&self, url: &str, request: Request<'_>) -> Result<Response, TransportError> {
         let api_key = request.api_key();
-        let builder = match request.body {
-            Some(Body::Form(body)) => self
-                .client
-                .post(url)
-                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(body),
-            Some(Body::Json(body)) => self
-                .client
-                .post(url)
-                .header(CONTENT_TYPE, "application/json")
-                .body(body),
-            None => self.client.get(url),
+        let limit = request.response_limit().unwrap_or(if api_key.is_some() {
+            MAX_KEYED_BODY_BYTES
+        } else {
+            MAX_BODY_BYTES
+        });
+        let method = match request.method() {
+            Method::Get => reqwest::Method::GET,
+            Method::Post => reqwest::Method::POST,
+            Method::Delete => reqwest::Method::DELETE,
         };
+        let mut builder = self.client.request(method, url);
+        if let Some(timeout) = request.timeout() {
+            builder = builder.timeout(timeout);
+        }
+        let user_agent = request.user_agent;
+        let bearer = request.bearer;
+        if let Some(body) = request.into_body() {
+            builder = attach_body(builder, body)?;
+        }
         let builder = builder
             .header(ACCEPT, "application/json")
-            .header(USER_AGENT, request.user_agent);
-        let builder = match request.bearer {
+            .header(USER_AGENT, user_agent);
+        let builder = match bearer {
             Some(token) => builder.bearer_auth(token),
             None => builder,
         };
@@ -80,6 +86,7 @@ impl AuthHttp {
         read_response(
             builder.send().await.map_err(request_error)?,
             api_key.is_some(),
+            limit,
         )
         .await
     }
@@ -113,6 +120,33 @@ impl AuthHttp {
     }
 }
 
+fn attach_body(
+    builder: reqwest::RequestBuilder,
+    body: Body,
+) -> Result<reqwest::RequestBuilder, TransportError> {
+    Ok(match body {
+        Body::Form(text) => builder
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(text),
+        Body::Json(text) => builder.header(CONTENT_TYPE, "application/json").body(text),
+        Body::GzipJson(text) => builder
+            .header(CONTENT_TYPE, "application/json")
+            .header("Content-Encoding", "gzip")
+            .body(gzip_body(text.as_bytes())?),
+    })
+}
+
+fn gzip_body(body: &[u8]) -> Result<Vec<u8>, TransportError> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder
+        .write_all(body)
+        .map_err(|_| TransportError::InvalidResponse)?;
+    encoder
+        .finish()
+        .map_err(|_| TransportError::InvalidResponse)
+}
+
 fn api_key_header(key: &str) -> Result<HeaderValue, TransportError> {
     let mut value = HeaderValue::from_str(key).map_err(|_| TransportError::InvalidResponse)?;
     value.set_sensitive(true);
@@ -120,15 +154,15 @@ fn api_key_header(key: &str) -> Result<HeaderValue, TransportError> {
 }
 
 fn fallen_service_url(request: &Request<'_>, host: &ServiceHost) -> Option<Url> {
-    if !request.is_minecraft_service() || request.api_key().is_some() {
+    if !request.is_minecraft_service() {
         return None;
     }
     let mut url = Url::parse(request.url).ok()?;
-    let supported = matches!(
-        (url.path(), &request.body),
-        ("/launcher/login", Some(Body::Json(_)))
-            | ("/entitlements/license" | "/minecraft/profile", None)
-    );
+    let supported = match url.path() {
+        "/launcher/login" => request.is_json_post(),
+        "/entitlements/license" | "/minecraft/profile" => request.method() == Method::Get,
+        _ => false,
+    };
     if !supported
         || url.scheme() != "https"
         || url.host_str() != Some("api.minecraftservices.com")
@@ -154,18 +188,16 @@ fn request_error(error: reqwest::Error) -> TransportError {
 async fn read_response(
     mut response: reqwest::Response,
     keyed: bool,
+    limit: usize,
 ) -> Result<Response, TransportError> {
     let status = response.status();
     let mut reply = Response::new(status.as_u16(), Vec::new());
-    if keyed && !status.is_success() {
+    if !status.is_success() {
         reply.retry_after_seconds = retry_after_seconds(response.headers());
+    }
+    if keyed && !status.is_success() {
         return Ok(reply);
     }
-    let limit = if keyed {
-        MAX_KEYED_BODY_BYTES
-    } else {
-        MAX_BODY_BYTES
-    };
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)

@@ -41,7 +41,16 @@ impl DownloadCenter {
         label: &str,
         planned: &[StageKind],
     ) -> Result<TaskOwner, DownloadsClosed> {
-        let cancellation = Cancellation::default();
+        self.begin_cancellable(kind, label, planned, Cancellation::default())
+    }
+
+    pub(in crate::desktop) fn begin_cancellable(
+        &self,
+        kind: DownloadTaskKind,
+        label: &str,
+        planned: &[StageKind],
+        cancellation: Cancellation,
+    ) -> Result<TaskOwner, DownloadsClosed> {
         let id = self.0.insert(kind, label, planned, cancellation.clone())?;
         Ok(TaskOwner {
             task: TaskStages {

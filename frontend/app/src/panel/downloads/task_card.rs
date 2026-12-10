@@ -218,6 +218,7 @@ fn kind_key(kind: DownloadTaskKind) -> &'static str {
             InstallPurpose::Profile | InstallPurpose::GamePreparation => "downloads.kind.install",
             InstallPurpose::Repair => "downloads.kind.repair",
             InstallPurpose::NewInstance => "downloads.kind.new-instance",
+            InstallPurpose::JavaRuntime => "downloads.stage.java",
         },
         DownloadTaskKind::Modpack => "downloads.kind.modpack",
         DownloadTaskKind::ModpackUpgrade => "downloads.kind.modpack-upgrade",

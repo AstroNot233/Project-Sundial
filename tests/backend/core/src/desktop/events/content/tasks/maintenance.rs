@@ -29,14 +29,15 @@ fn game_launch_and_foreground_reads_preempt_background_work() {
 }
 
 #[tokio::test]
-async fn a_running_game_record_defers_maintenance_across_launcher_sessions() {
+async fn a_running_game_marker_defers_maintenance_across_launcher_sessions() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     assert!(games_idle(&data).await.unwrap());
     let _guard =
         axlauncher_storage::lock_workspace(&data, axlauncher_storage::WorkspaceAccess::Shared)
             .unwrap();
-    axlauncher_storage::record_workspace_game(&data, std::process::id()).unwrap();
+    let marker = axlauncher_storage::GameMarker::new(&data, uuid::Uuid::new_v4());
+    let _child = crate::marked_child::MarkedChild::spawn(&marker.jvm_argument());
     let instance = super::super::super::tests::fixture(&data);
     let mut queue = Queue::from([Position::new(instance.clone())]);
     let result = maintain_batch(

@@ -20,13 +20,16 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Embedded service libraries and processes | `worker` owns native loading, process and request lifetimes, and the local wire protocol. `storage` owns the scratch layout. | Host shells embed the worker artifacts and dispatch worker mode before GPUI. Desktop clients share the same process manager and never link to the implementations. |
 | Public Modrinth API | `content_catalog::modrinth` owns the fixed public routes and typed response decoding. The shared operations and value types live in `spi::modrinth`. | Use `core::desktop::discovery` for catalog lookups and `core::desktop::content` for instance content. Core calls the embedded adapter, which forwards validated operations to the catalog with bounded metadata transport. |
 | CurseForge catalog | `content_catalog::curseforge` owns the fixed API routes, query validation and batch policy. `network::auth` sends bounded authenticated requests. | Use `core::desktop::curseforge::DesktopCurseForge` for project and file metadata. The desktop adapter supplies the modpack planner's `ModpackCatalog` port through the same public lookup methods. |
-| Instance content cache and local file identification | `content_index` owns the inventory cache format, synchronization planning and file hashing for instance content. `mod_metadata` supplies pure SHA-1, SHA-512 and CurseForge-compatible MurmurHash2 functions. | Core uses `state::profile::scan_kind` for inventory and the index for file synchronization. `instance_content` uses the index for hashes and cached metadata. The desktop instance supplies the cache location. `content_index` uses `storage` for atomic publication and `mod_metadata` for digest algorithms. The desktop workflow rechecks the owning instance under the content writer lock before saving the index. |
+| Instance content cache and local file identification | `content_index` owns the inventory cache format, synchronization planning and file hashing for instance content. `mod_metadata` supplies pure SHA-1, SHA-512 and CurseForge-compatible MurmurHash2 functions, and reads loader manifests from caller-provided JAR bytes. | Core uses `state::profile::scan_kind` for inventory and the index for file synchronization. `instance_content` uses the index for hashes and cached metadata. The desktop instance supplies the cache location. `content_index` uses `storage` for atomic publication and `mod_metadata` for digest algorithms. The desktop workflow rechecks the owning instance under the content writer lock before saving the index. Crash analysis reads selected local mod manifests through `mod_metadata`. |
 | Instance content workflows | `instance_content` owns identification, update candidate and author rules, the content read model, resolution batching and version planning. It accesses catalogs and icons through injected ports. | Core's event-scoped content service supplies the ports over `DesktopModrinth`, `DesktopCurseForge` and `content_catalog::images`, runs remote work on a dedicated thread, sequences State inventory and writes, and publishes lifecycle events. |
 | CurseForge application secret | `core::secrets` resolves the launcher's `.env*`, process environment and optional build-time default. | Application wiring injects a typed key into the catalog for requests to `api.curseforge.com`. File downloads use the public CurseForge CDNs. Use `storage::sanitize_child_environment` for subprocess commands so they cannot inherit the runtime key. |
 | Mod loader metadata services | `loader` lists versions and resolves profiles or installer locations through an injected `Network`. It reads downloaded installer bytes. | `loader::provider` supplies the `ModLoader` implementation. `install_runtime` downloads installers using their published SHA-1 when available and places the resulting profile. |
 | Minecraft version naming | `mc_version` classifies Mojang catalog entries and matches the Maven versions published for each Forge or NeoForge game line. It has no I/O. | Call `core::mc_version::classify_java` for catalog classification. The loader uses `MavenTarget` for listings and pinned Maven coordinates. `is_path_safe_version` validates pins used in profile URLs. Standalone tools may explicitly wrap `BuiltinJavaVersionParser` with the SPI fallback; the launcher installs no fallback parser. |
 | Native Minecraft instances | `minecraft_instances` validates registered roots, reads instances in the version tree, identifies games and loaders, and owns staged publication, native folder edits, content locations and the sidecar schema. State stores root registrations. | Core combines native discovery with State's profiles through `desktop::instance_model`. Desktop services dispatch native installation, edits and content access to the owning crate. The instances crate uses Storage for paths, Launch for version documents and inheritance, and the Maven rules in `mc_version` for Forge and NeoForge identification. |
+| Game windows | `game_window` owns enumeration and close requests for game-owned top-level windows. | Call through the launch watchdog. |
 | Game version documents, classpath, JARs and natives | `launch` reads version files and JARs, evaluates launch rules and extracts natives. | Use `flow::launch` for prepared installations. Installation planning reuses `version::Version`, the library model and `rules::Target` to decide what to download. |
+| Run diagnostics and exported bundles | `crash_analysis` parses bounded run evidence, matches attributed rules, and redacts diagnostic text. `launch` collects only the current run's artifacts and writes ZIP bundles. `core::desktop::diagnostics` retains recent reports and exports them. | Use Core's desktop diagnostics facade. Analysis runs on the launch worker after an abnormal termination. |
+| Log sharing service | `log_share` owns fixed LogShare routes, request validation and response decoding. `network::auth` sends the requests. | Call through `core::desktop::log_share`, which prepares redacted previews and holds upload history in memory for the current session. |
 | Installation processors | `install_runtime` starts and waits for Java processors. | The host holds the storage-owned game lock through process-tree exit and relayed download completion. Storage records unfinished processor passes per resolved version; local launch readiness rejects them. |
 | Java runtimes and game processes | `java_discovery` enumerates system-wide candidates from storage's roots and registry results. `launch` validates paths, selects Java and provides `ProcessLauncher`. `state` owns the Java catalog. | Use `core::desktop::java` to list or discover runtimes. Resolve a runtime through `Java::executable`. Pass the prepared `LaunchCommand` to `Launcher::launch`. |
 | Event output | Core's desktop lifecycle implements the `spi::Telemetry` event sink. | Recording remains behind `Telemetry::record(Event)`. Command metrics belong to `observability`. |
@@ -54,6 +57,10 @@ catalogs, game installation and launch. It wires providers, applies settings,
 and sequences the owner calls, but does not implement loader protocols, file
 preparation, profile writes, or process execution. GPUI workers and channels,
 progress redraw throttling, and view state stay in `frontend`.
+
+New instances are published after game installation succeeds. A launch checks
+local readiness before spawning and reuses the desktop installation service to
+prepare missing files in the owning game tree.
 
 State persists the Java catalog in `settings/javas.json`, with per-major
 preferences and machine-local preferences keyed by portable profile ID. Managed
@@ -179,7 +186,9 @@ queueing and transfer.
 | `axlauncher_loader` | [loader](../../backend/owners/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Legacy Fabric, Quilt, Forge and NeoForge. |
 | `axlauncher_mc_version` | [mc_version](../../backend/owners/mc_version/src/lib.rs) | Pure version classification, build matching and ordering. It does not read foreign launcher data or decide how to install or launch a version. |
 | `axlauncher_minecraft_instances` | [instances](../../backend/owners/minecraft_instances/src/lib.rs) | Native root validation, discovery and Axolotl sidecars for Minecraft instances. |
-| `axlauncher_mod_metadata` | [mod_metadata](../../backend/owners/content/mod_metadata/src/lib.rs) | Mod loader types and pure processing of local mod bytes, including file digests and fingerprints. Game launch rules belong to launch. |
+| `axlauncher_mod_metadata` | [mod_metadata](../../backend/owners/content/mod_metadata/src/lib.rs) | Mod loader types and pure processing of local mod bytes, including file digests, fingerprints and manifest parsing. Game launch rules belong to launch. |
+| `axlauncher_crash_analysis` | [crash_analysis](../../backend/owners/crash_analysis/src/lib.rs) | Bounded parsing, local crash rules, evidence resolution and diagnostic redaction with no I/O. |
+| `axlauncher_log_share` | [log_share](../../backend/owners/log_share/src/lib.rs) | Validated LogShare request and response models over the authenticated network SPI. |
 | `axlauncher_observability` | [observability](../../backend/owners/observability/src/lib.rs) | Structured logs, trace context and spans, counters/gauges/histograms, secret redaction, lifecycle hooks and the process-local file sink plus retention cleaner for caller-supplied log roots. Low-level systems may use it without taking ownership of another resource. Core's desktop lifecycle adapts diagnostic records to `spi::Telemetry`. |
 | `axlauncher_event` | [event](../../backend/event/src/lib.rs) | In-process lifecycle dispatch with runtime-only scoped registration and no workspace dependencies. Application composition belongs to Core. |
 | `axlauncher_network` | [network](../../backend/owners/network/src/lib.rs) | HTTP transport, retry classification and the shared download digest check. |
@@ -194,6 +203,7 @@ queueing and transfer.
 | `axlauncher_worker` | [worker](../../backend/workers/host/src/lib.rs) | Verified native loading, request framing, and shared process lifetime. |
 | `axlauncher_install` | [install](../../backend/owners/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
 | `axlauncher_install_runtime` | [installation](../../backend/workers/installation/src/lib.rs) | Game file preparation, loader installer download and placement, Java provisioning and processor execution. It relays file writes to the shared desktop download service; it does not link the download engine. |
+| `axlauncher_game_window` | [game_window](../../backend/owners/game_window/src/lib.rs) | Native game-window enumeration and close requests used by launch. |
 | `axlauncher_launch` | [launch](../../backend/owners/launch/src/lib.rs) | Building and executing a command from prepared files. JAR extraction uses the crate-local `NativeReader` interface. |
 | `axlauncher_core` | [core](../../backend/core/src/lib.rs) | Typed desktop facades and the host bootstrap port. Delegates operations to owners without re-exporting their crates. |
 | `axlauncher_host` | [host](../../host/entry/src/lib.rs) | Process bootstrap for platform shells; starts Core and the frontend and takes embedded worker images directly from `axlauncher_worker`. |
@@ -295,7 +305,7 @@ queueing and transfer.
 `unsafe_code` is denied throughout the workspace. The only exceptions are the
 verified image loader, the versioned account, download, Java discovery,
 settings, installation and Modrinth C ABI exports, and the installation worker's
-platform-specific process-tree containment; a policy test checks each exact
+platform-specific process-tree containment, game process-tree containment in launch, and native game-window enumeration and close requests in game_window; a policy test checks each exact
 file and function. Account workers remain live for in-flight work,
 a pending profile selection, or sessions that have no recoverable credential
 in the system store. Otherwise the last request closes the child and releases
@@ -438,12 +448,9 @@ Finalize modpack changes under the owning root’s commit order. Keep provider
 URLs and suspended staging out of events. Follow the
 [event model](../../docs/architecture/event-model.md) for command finalization.
 
-Each launch attempt reserves a launch scope and one terminal identity before
-the front end subscribes. The attempt publishes `Requested`, `Prepared`,
-`Starting` and `Running` only after the corresponding transition, then exactly
-one terminal `Exited`, `Failed` or `Canceled` outcome after the child process
-has exited. A failure before process start publishes the terminal outcome with
-its safe classification; a dropped attempt cannot leave the view waiting.
+Reserve the launch scope and terminal identity before subscribing. Publish
+exactly one terminal outcome for every attempt, including failures before spawn
+and dropped attempts. For a spawned process, publish after observing exit.
 Launch payloads carry only the attempt identity, state and a bounded failure
 reason, never a session or account credential. The post-launch account refresh
 continues through `LaunchAccountSettled`; the view projects launch state from
