@@ -74,7 +74,7 @@ pub(in super::super) async fn stage_switch(
     if !installed.uses_platform_of(&version) {
         return Ok(Err(SwitchOutcome::Changed));
     }
-    let mut versions = fetch_versions(&data, std::slice::from_ref(&version)).await;
+    let mut versions = fetch_versions(std::slice::from_ref(&version)).await;
     let published = match versions.remove(&version) {
         Some(Ok(published)) => published,
         Some(Err(error)) => return Ok(Err(SwitchOutcome::Failed(error))),

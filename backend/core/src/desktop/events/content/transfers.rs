@@ -87,7 +87,7 @@ pub(in crate::desktop) async fn apply_upgrade_mods(
     let versions = tokio::select! {
         biased;
         () = cancel.cancelled() => return Err("Upgrade cancelled.".into()),
-        result = fetch_versions(data, &references) => result,
+        result = fetch_versions(&references) => result,
     };
     let modern = stage
         .pack_downloader(data, PackOrigins::Modrinth)

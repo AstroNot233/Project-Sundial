@@ -76,7 +76,6 @@ in
         # Install the probe after fixup so it keeps the exact bytes embedded
         # in the platform binary.
         install -Dm644 libaccounts.so "$workerProbe/accounts-image"
-        install -Dm644 libmodrinth.so "$workerProbe/libmodrinth.so"
         # The install hooks rewrite toolchain and vendored-source paths in the
         # platform binary, including the embedded worker bytes. Normalize the
         # standalone images the same way so the launcher can verify them byte

@@ -64,13 +64,13 @@ impl LifecycleObserver for Capture {
 fn closing_a_subscription_stops_host_observations() {
     let observed = Arc::new(Mutex::new(Vec::new()));
     let mut subscription = subscribe_lifecycle(Arc::new(Capture(observed.clone())));
-    publish_lifecycle(WorkerKind::Modrinth, 5, WorkerState::Ready);
+    publish_lifecycle(WorkerKind::Install, 5, WorkerState::Ready);
     subscription.close();
-    publish_lifecycle(WorkerKind::Modrinth, 5, WorkerState::Idle);
+    publish_lifecycle(WorkerKind::Install, 5, WorkerState::Idle);
     assert_eq!(
         *observed.lock().unwrap(),
         [WorkerLifecycle {
-            kind: WorkerKind::Modrinth,
+            kind: WorkerKind::Install,
             worker: 5,
             state: WorkerState::Ready,
         }]

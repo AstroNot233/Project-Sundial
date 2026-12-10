@@ -68,8 +68,7 @@ pub fn route_module(target: &str) -> &'static str {
         "axlauncher_content_catalog"
         | "axlauncher_content_index"
         | "axlauncher_instance_content"
-        | "axlauncher_mod_metadata"
-        | "axlauncher_modrinth" => "content",
+        | "axlauncher_mod_metadata" => "content",
         "axlauncher_network" | "axlauncher_network_spi" => "network",
         "axlauncher_worker" => "worker",
         _ => "app",

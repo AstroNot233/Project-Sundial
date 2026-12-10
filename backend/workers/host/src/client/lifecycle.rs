@@ -8,23 +8,16 @@ pub enum WorkerKind {
     Downloads,
     Accounts,
     Install,
-    Modrinth,
 }
 
 impl WorkerKind {
-    pub const ALL: [Self; 4] = [
-        Self::Downloads,
-        Self::Accounts,
-        Self::Install,
-        Self::Modrinth,
-    ];
+    pub const ALL: [Self; 3] = [Self::Downloads, Self::Accounts, Self::Install];
 
     pub const fn code(self) -> u64 {
         match self {
             Self::Downloads => 1,
             Self::Accounts => 2,
             Self::Install => 5,
-            Self::Modrinth => 6,
         }
     }
 }

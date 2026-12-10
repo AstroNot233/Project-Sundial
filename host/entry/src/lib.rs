@@ -19,7 +19,7 @@ use axlauncher_core::host_bootstrap::{self as bootstrap, DataDirectory};
 
 pub use axlauncher_worker::Images as WorkerImages;
 
-/// Embeds the four worker images in the calling platform binary.
+/// Embeds the three worker images in the calling platform binary.
 #[macro_export]
 macro_rules! worker_images {
     () => {
@@ -34,10 +34,6 @@ macro_rules! worker_images {
             )),
             include_bytes!(env!(
                 "AXLAUNCHER_INSTALL_IMAGE",
-                "Build the desktop launcher with pnpm build or pnpm dev."
-            )),
-            include_bytes!(env!(
-                "AXLAUNCHER_MODRINTH_IMAGE",
                 "Build the desktop launcher with pnpm build or pnpm dev."
             )),
         )
@@ -71,6 +67,7 @@ fn run_desktop(
     paths: io::Result<DataDirectory>,
 ) -> Result<(), DesktopEventStartupError> {
     images.configure();
+    axlauncher_core::desktop::system_access::enable();
     let (snapshot, lifecycle) = bootstrap::start(paths)?;
     let lifecycle = Rc::new(RefCell::new(lifecycle));
     let shutdown = Rc::new(Cell::new(None));

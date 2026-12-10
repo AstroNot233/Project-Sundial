@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Splits oversized Modrinth lookups into the API's batch limit.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use axlauncher_spi::modrinth::{
@@ -5,11 +10,10 @@ use axlauncher_spi::modrinth::{
     Member, Organization, Project, ProjectKey, TeamId, UpdateFilters, Version, VersionId,
 };
 
-use super::DesktopModrinth;
+use super::modrinth_service::DesktopModrinth;
 
 impl DesktopModrinth {
     pub async fn teams_batched(&self, ids: &[TeamId]) -> Result<Vec<Vec<Member>>, CatalogError> {
-        let _lease = self.hold();
         collect_batches(ids, async |batch| self.teams(batch).await).await
     }
 
@@ -17,7 +21,6 @@ impl DesktopModrinth {
         &self,
         keys: &[ProjectKey],
     ) -> Result<Vec<Organization>, CatalogError> {
-        let _lease = self.hold();
         collect_batches(keys, async |batch| self.get_organizations(batch).await).await
     }
 
@@ -26,7 +29,6 @@ impl DesktopModrinth {
         &self,
         keys: &[ProjectKey],
     ) -> Result<Vec<Project>, CatalogError> {
-        let _lease = self.hold();
         collect_batches(keys, async |batch| self.get_projects(batch).await).await
     }
 
@@ -35,7 +37,6 @@ impl DesktopModrinth {
         &self,
         ids: &[VersionId],
     ) -> Result<Vec<Version>, CatalogError> {
-        let _lease = self.hold();
         collect_batches(ids, async |batch| self.get_versions(batch).await).await
     }
 
@@ -110,7 +111,6 @@ impl DesktopModrinth {
         }) {
             return Err(CatalogError::InvalidRequest);
         }
-        let _lease = self.hold();
         collect_batches(updates, async |hashes| {
             self.individual_updates(IndividualUpdates { algorithm, hashes })
                 .await
@@ -127,7 +127,6 @@ impl DesktopModrinth {
         if hashes.iter().any(|hash| !algorithm.accepts(hash)) {
             return Err(CatalogError::InvalidRequest);
         }
-        let _lease = self.hold();
         collect_batches(hashes, async |hashes| {
             lookup(HashBatch { algorithm, hashes }).await
         })
@@ -152,5 +151,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/workers/host/src/workers/modrinth_batches.rs"]
+#[path = "../../../../../tests/backend/core/src/desktop/content_catalog/modrinth_batches.rs"]
 mod tests;

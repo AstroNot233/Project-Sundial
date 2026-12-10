@@ -21,8 +21,6 @@ mod installation;
 mod lifecycle;
 #[path = "embedded_workers/log_files.rs"]
 mod log_files;
-#[path = "embedded_workers/modrinth.rs"]
-mod modrinth;
 #[path = "embedded_workers/native_minecraft.rs"]
 mod native_minecraft;
 #[path = "embedded_workers/process_control.rs"]
@@ -64,7 +62,6 @@ impl Fixture {
                     image("AXLAUNCHER_DOWNLOAD_IMAGE"),
                     image("AXLAUNCHER_ACCOUNT_IMAGE"),
                     image("AXLAUNCHER_INSTALL_IMAGE"),
-                    image("AXLAUNCHER_MODRINTH_IMAGE"),
                 )
             }),
         }
@@ -146,7 +143,7 @@ async fn finish<Reply>(request: &mut Request<Reply>) -> Result<(), String> {
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn mismatched_worker_image_is_refused_and_removed() {
     let fixture = Fixture::new();
-    let wrong = Images::new(b"", b"not the embedded library", b"", b"");
+    let wrong = Images::new(b"", b"not the embedded library", b"");
     let worker = Service::<Reply>::for_executable(
         WorkerKind::Accounts,
         wrong.accounts,

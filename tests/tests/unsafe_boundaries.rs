@@ -18,10 +18,6 @@ const EXPORTS: &[(&str, &str)] = &[
         "backend/workers/installation/src/worker.rs",
         "axlauncher_install_v1",
     ),
-    (
-        "backend/workers/modrinth/src/worker.rs",
-        "axlauncher_modrinth_v1",
-    ),
 ];
 
 #[test]

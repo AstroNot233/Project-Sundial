@@ -18,8 +18,9 @@ use axlauncher_spi::{
     curseforge::{File, FileHash, MINECRAFT_GAME_ID},
     modrinth::{HashAlgorithm, HashLookup, ProjectKey},
 };
-use axlauncher_storage::DataDir;
-use axlauncher_worker::{Cancellation, modrinth::DesktopModrinth};
+use axlauncher_worker::Cancellation;
+
+use crate::desktop::modrinth::DesktopModrinth;
 
 use super::{
     ModpackInspectView, blocking,
@@ -53,7 +54,6 @@ pub(super) fn inspect(path: PathBuf) -> Result<ModpackInspectView, PackError> {
 }
 
 pub(super) async fn find_link(
-    data: DataDir,
     archive: Option<LocalArchive>,
     options: BTreeSet<String>,
     cancel: Cancellation,
@@ -62,7 +62,7 @@ pub(super) async fn find_link(
     if archive.source == PackSource::MultiMc {
         return None;
     }
-    let result = blocking(move || identify(data, archive, options, &cancel)).await;
+    let result = blocking(move || identify(archive, options, &cancel)).await;
     match result {
         Ok(Ok(link)) => link,
         Ok(Err(reason)) => {
@@ -77,7 +77,6 @@ pub(super) async fn find_link(
 }
 
 fn identify(
-    data: DataDir,
     archive: LocalArchive,
     options: BTreeSet<String>,
     cancel: &Cancellation,
@@ -91,7 +90,7 @@ fn identify(
     let cancelled = || cancel.is_cancelled();
     let query = async {
         match archive.source {
-            PackSource::Modrinth => match_modrinth(data, &sha1, hashed.size).await,
+            PackSource::Modrinth => match_modrinth(&sha1, hashed.size).await,
             PackSource::CurseForge => {
                 let fingerprint =
                     fingerprint_file(&archive.path, Some(hashed.filtered_length), cancelled)
@@ -146,14 +145,9 @@ impl ArchiveMatch {
     }
 }
 
-async fn match_modrinth(
-    data: DataDir,
-    sha1: &str,
-    size: u64,
-) -> Result<Option<ArchiveMatch>, String> {
+async fn match_modrinth(sha1: &str, size: u64) -> Result<Option<ArchiveMatch>, String> {
     use axlauncher_spi::modrinth::CatalogError;
-    let service = DesktopModrinth::new(data).map_err(|error| error.to_string())?;
-    let _lease = service.hold();
+    let service = DesktopModrinth;
     let version = service
         .version_by_hash(HashLookup {
             algorithm: HashAlgorithm::Sha1,

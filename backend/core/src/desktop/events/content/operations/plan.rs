@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use crate::desktop::modrinth::DesktopModrinth;
 use axlauncher_content_index::{ContentIndex, InstalledMatch, Sha1, Target};
 use axlauncher_event::{
     CallbackOptions, EventCategory, EventEnvelope, EventOrigin, EventPayload, EventScope,
@@ -24,7 +25,6 @@ use axlauncher_state::profile::{
     ContentBasis, ContentDestination, content_basis, scan_destination,
 };
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 use uuid::Uuid;
 
 use crate::desktop::curseforge::DesktopCurseForge;
@@ -188,13 +188,7 @@ async fn review(data: DataDir, request: Review) -> Result<ContentPlan, ContentEr
         .ok_or_else(|| {
             ContentError::Plan("the instance has no compatible content target".into())
         })?;
-    let modrinth = DesktopModrinth::new(data.clone())
-        .inspect_err(
-            |error| tracing::debug!(%error, "could not open Modrinth for content planning"),
-        )
-        .ok();
-    let client = modrinth.as_ref();
-    let _lease = client.map(DesktopModrinth::hold);
+    let client = Some(&DesktopModrinth);
     let modern = client.map(ModrinthPort);
     let providers = request
         .roots

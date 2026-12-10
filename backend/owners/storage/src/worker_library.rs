@@ -8,7 +8,6 @@ pub enum WorkerLibrary {
     Downloads,
     Accounts,
     Install,
-    Modrinth,
 }
 
 impl WorkerLibrary {
@@ -17,7 +16,6 @@ impl WorkerLibrary {
             Self::Downloads => "downloads",
             Self::Accounts => "accounts",
             Self::Install => "install",
-            Self::Modrinth => "modrinth",
         }
     }
 
@@ -26,7 +24,6 @@ impl WorkerLibrary {
             Self::Downloads => "downloads",
             Self::Accounts => "accounts",
             Self::Install => "install",
-            Self::Modrinth => "content",
         }
     }
 

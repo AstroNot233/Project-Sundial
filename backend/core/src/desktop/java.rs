@@ -7,12 +7,11 @@ use super::instances::CommitSelection;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use super::instance_model::{Instance, InstanceId, InstanceRoot};
 use axlauncher_event::ReserveError;
 use axlauncher_launch::{JavaRuntime, SystemJava};
-use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
+use axlauncher_observability::{Metrics, metric};
 use axlauncher_state::javas::{self, Javas, JavasError};
 use axlauncher_storage::{DataDir, DataPath, GameAccess, LockError};
 use axlauncher_worker::installation::JavaPaths;
@@ -24,11 +23,16 @@ use super::{
 
 #[path = "../desktop_java/commands.rs"]
 mod commands;
+#[path = "../desktop_java/discovery.rs"]
+mod discovery;
 #[path = "../desktop_java/portable.rs"]
 mod portable;
 #[path = "../desktop_java/runtime_view.rs"]
 mod runtime_view;
 pub use commands::{JavaOperation, JavaOperationError, JavaRequestSettled, submit};
+#[cfg(test)]
+use discovery::discover_with;
+pub use discovery::{discover, startup};
 pub(super) use portable::relocate_portable;
 pub use runtime_view::JavaRuntimeView;
 
@@ -224,60 +228,6 @@ fn inspect_registered(inspector: &SystemJava, saved: &Javas) -> Vec<JavaRuntime>
         .paths()
         .filter_map(|path| inspector.inspect_registered(path))
         .collect()
-}
-
-/// Loads the Java list at application startup, discovering only when it is empty.
-pub fn startup(data: &DataDir) -> Result<JavaCatalog, JavaCatalogError> {
-    discover_with(
-        data,
-        true,
-        axlauncher_java_discovery::scan,
-        SystemJava::from_environment,
-    )
-}
-
-/// Scans the machine and merges the results into the saved Java list.
-pub fn discover(data: &DataDir) -> Result<JavaCatalog, JavaCatalogError> {
-    discover_with(
-        data,
-        false,
-        axlauncher_java_discovery::scan,
-        SystemJava::from_environment,
-    )
-}
-
-fn discover_with(
-    data: &DataDir,
-    only_if_empty: bool,
-    scan: impl FnOnce() -> Vec<PathBuf>,
-    inspect: impl FnOnce() -> SystemJava,
-) -> Result<JavaCatalog, JavaCatalogError> {
-    let saved = javas::load(data)?;
-    if only_if_empty && !saved.is_empty() {
-        return Ok(catalog(data, saved));
-    }
-    let started = Instant::now();
-    let _span = operation_span("java.discovery", TraceContext::root()).entered();
-    let metrics = Metrics::global();
-    let candidates = scan();
-    metrics.counter(metric::JAVA_DISCOVERY_RUNS).inc();
-    metrics
-        .counter(metric::JAVA_DISCOVERY_CANDIDATES)
-        .add(candidates.len() as u64);
-    metrics
-        .histogram(metric::JAVA_DISCOVERY_DURATION)
-        .observe(started.elapsed());
-    let found = inspect()
-        .with_runtime_roots(vec![data.path(DataPath::JavaVersions).to_owned()])
-        .discover_with_candidates(candidates);
-    let inspector = inspector(data);
-    let saved = javas::update(data, |saved| {
-        if !only_if_empty || saved.is_empty() {
-            register(&inspector, saved, &found);
-        }
-        saved.clone()
-    })?;
-    Ok(catalog(data, saved))
 }
 
 fn register(inspector: &SystemJava, saved: &mut Javas, found: &[JavaRuntime]) {

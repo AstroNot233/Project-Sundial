@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use crate::desktop::modrinth::DesktopModrinth;
 use axlauncher_content_index::{ContentIndex, Freshen, Target};
 use axlauncher_instance_content::{
     ResolveContext, ResolveProgress,
@@ -20,7 +21,6 @@ use axlauncher_spi::{
     },
 };
 use axlauncher_storage::DataDir;
-use axlauncher_worker::modrinth::DesktopModrinth;
 use tokio::{
     runtime::Builder,
     sync::{mpsc, oneshot},
@@ -217,10 +217,7 @@ async fn resolve_desktop(
     include_icons: bool,
 ) -> RemoteCoverage {
     let index = ContentIndex::new(&data);
-    let Ok(catalog) = DesktopModrinth::new(data) else {
-        return RemoteCoverage::Offline;
-    };
-    let _lease = catalog.hold();
+    let catalog = DesktopModrinth;
     let mode = match mode {
         RefreshMode::Normal => Freshen::Expired,
         RefreshMode::Revalidate => Freshen::All,

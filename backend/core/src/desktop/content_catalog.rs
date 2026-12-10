@@ -16,6 +16,8 @@ mod download;
 pub mod images;
 mod kind;
 mod modrinth;
+mod modrinth_batches;
+pub mod modrinth_service;
 mod search;
 
 pub use download::{CatalogDownloadError, VersionFile};

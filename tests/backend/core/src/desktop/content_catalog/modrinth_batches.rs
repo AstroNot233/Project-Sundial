@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 
 #[tokio::test]
@@ -21,7 +24,7 @@ async fn batches_join_partial_matches_in_input_order_without_empty_requests() {
 
     let results: Vec<u32> =
         collect_batches(&[] as &[u32], async |_| -> Result<Vec<u32>, CatalogError> {
-            panic!("empty input must not call the worker")
+            panic!("empty input must not call Modrinth")
         })
         .await
         .unwrap();

@@ -8,8 +8,6 @@ mod download_progress;
 pub mod downloads;
 #[path = "workers/installation.rs"]
 pub mod installation;
-#[path = "workers/modrinth.rs"]
-pub mod modrinth;
 
 mod account_client;
 mod bootstrap;

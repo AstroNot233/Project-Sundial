@@ -18,6 +18,7 @@ pub mod discovery;
 #[path = "desktop/instance_settings/directory.rs"]
 pub mod instance_queries;
 pub use content_catalog::desktop_service as curseforge;
+pub use content_catalog::modrinth_service as modrinth;
 pub use launching::{diagnostics, log_share};
 #[path = "downloads/center.rs"]
 mod download_center;
@@ -52,6 +53,7 @@ pub mod modpacks;
 pub mod workspace_relocation;
 pub use content_catalog::images as project_images;
 pub mod settings;
+pub mod system_access;
 
 pub use events::content;
 

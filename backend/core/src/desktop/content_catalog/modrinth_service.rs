@@ -1,125 +1,51 @@
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Desktop entry point for public Modrinth catalog lookups.
+
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use axlauncher_content_catalog::modrinth::Catalog;
 use axlauncher_observability::{Metrics, metric};
 use axlauncher_spi::modrinth::*;
-use axlauncher_storage::{DataDir, DataPath};
 use tracing::Instrument;
 
-use super::{Command, Reply};
-use crate::{Event, Image, Lease, Service, WorkerKind};
-
-type Worker = Arc<Service<Reply>>;
-type Slots = HashMap<[PathBuf; 3], Worker>;
-
-static WORKERS: OnceLock<Workers> = OnceLock::new();
+static CATALOG: LazyLock<Catalog> = LazyLock::new(Catalog::public);
+/// The provider's cooldown hint applies to every later lookup.
 static COOLDOWN: tokio::sync::Mutex<Option<Instant>> = tokio::sync::Mutex::const_new(None);
 
-struct Workers {
-    image: Image,
-    executable: Result<PathBuf, String>,
-    slots: Mutex<Option<Slots>>,
-}
-
-impl Workers {
-    fn new(image: Image, executable: Result<PathBuf, String>) -> Self {
-        Self {
-            image,
-            executable,
-            slots: Mutex::new(Some(HashMap::new())),
-        }
-    }
-
-    fn for_data(&self, data: &DataDir) -> Result<Worker, CatalogError> {
-        let mut slots = self.slots.lock().expect("Modrinth workers");
-        let slots = slots.as_mut().ok_or(CatalogError::WorkerUnavailable)?;
-        slots.retain(|_, worker| Arc::strong_count(worker) > 1 || !worker.is_reaped());
-        let scope = [
-            data.identity(),
-            data.path(DataPath::Cache),
-            data.path(DataPath::Workspace),
-        ]
-        .map(PathBuf::from);
-        let worker = slots.entry(scope).or_insert_with(|| {
-            Arc::new(Service::new(
-                WorkerKind::Modrinth,
-                self.image,
-                self.executable.clone(),
-            ))
-        });
-        Ok(Arc::clone(worker))
-    }
-
-    fn take(&self) -> Vec<Worker> {
-        self.slots
-            .lock()
-            .expect("Modrinth workers")
-            .take()
-            .unwrap_or_default()
-            .into_values()
-            .collect()
-    }
-}
-
-pub(crate) fn configure(image: Image, executable: Result<PathBuf, String>) {
-    let _ = WORKERS.set(Workers::new(image, executable));
-}
-
-pub(crate) fn take_workers() -> Vec<Worker> {
-    WORKERS.get().map_or_else(Vec::new, Workers::take)
-}
-
-/// Catalog access bound to a launcher data snapshot. Poll requests off the UI thread.
-#[derive(Clone)]
-pub struct DesktopModrinth {
-    data: DataDir,
-    worker: Worker,
-}
+/// Catalog access through the shared in-process Modrinth client.
+#[derive(Clone, Copy, Default)]
+pub struct DesktopModrinth;
 
 impl DesktopModrinth {
-    /// Resolves the scoped worker slot without starting a process.
-    pub fn new(data: DataDir) -> Result<Self, CatalogError> {
-        let workers = WORKERS.get().ok_or(CatalogError::WorkerUnavailable)?;
-        let worker = workers.for_data(&data)?;
-        Ok(Self { data, worker })
-    }
-
-    /// Keeps a started worker alive for a group of requests in this scope.
-    pub fn hold(&self) -> ModrinthLease<'_> {
-        ModrinthLease {
-            _lease: self.worker.hold(),
-        }
-    }
-
     pub async fn search(&self, search: Search) -> Result<SearchResult, CatalogError> {
         match self.execute(Operation::Search(search)).await? {
             Payload::Search(page) => Ok(SearchResult::Offset(page)),
             Payload::ModernSearch(page) => Ok(SearchResult::Pages(page)),
-            _ => Err(CatalogError::WorkerProtocol),
+            _ => Err(CatalogError::InvalidResponse),
         }
     }
 
     pub async fn get_project(&self, key: ProjectKey) -> Result<Project, CatalogError> {
         match self.execute(Operation::Project(key)).await? {
             Payload::Project(project) => Ok(*project),
-            _ => Err(CatalogError::WorkerProtocol),
+            _ => Err(CatalogError::InvalidResponse),
         }
     }
 
     async fn execute(&self, operation: Operation) -> Result<Payload, CatalogError> {
         operation.validate()?;
+        if !crate::desktop::system_access::enabled() {
+            return Err(CatalogError::Transport);
+        }
         let started = Instant::now();
         let metrics = Metrics::global();
         metrics.counter(metric::NETWORK_REQUESTS).inc();
         let span = tracing::info_span!("modrinth.request");
         let result = execute_with_cooldown(&COOLDOWN, async {
-            let mut request = self
-                .worker
-                .request(&self.data, Command::V1(operation))
-                .map_err(|_| CatalogError::WorkerUnavailable)?;
-            receive(async || request.next().await).await
+            CATALOG.lookup(operation).await.into_parts()
         })
         .instrument(span)
         .await;
@@ -139,7 +65,7 @@ macro_rules! public_lookups {
             $(pub async fn $method(&self, $($arg: $input),*) -> Result<$output, CatalogError> {
                 match self.execute($operation).await? {
                     Payload::$payload(result) => Ok(result),
-                    _ => Err(CatalogError::WorkerProtocol),
+                    _ => Err(CatalogError::InvalidResponse),
                 }
             })*
         }
@@ -206,18 +132,13 @@ public_lookups! {
     maven_hash(coordinate: MavenCoordinate, algorithm: HashAlgorithm) -> MavenResult<String> = Operation::MavenHash(coordinate, algorithm) => MavenHash;
 }
 
-/// An optional process lease for a group of Modrinth requests.
-pub struct ModrinthLease<'a> {
-    _lease: Lease<'a, Reply>,
-}
-
 async fn execute_with_cooldown(
     cooldown: &tokio::sync::Mutex<Option<Instant>>,
-    request: impl Future<Output = Result<Reply, CatalogError>>,
+    request: impl Future<Output = (Option<u32>, Result<Payload, CatalogError>)>,
 ) -> Result<Payload, CatalogError> {
     let deadline = *cooldown.lock().await;
     check_cooldown(deadline, Instant::now())?;
-    let (delay, result) = request.await?.into_parts();
+    let (delay, result) = request.await;
     if let Some(seconds) = delay {
         let retry_at = Instant::now() + Duration::from_secs(seconds.into());
         let mut deadline = cooldown.lock().await;
@@ -237,21 +158,6 @@ fn check_cooldown(cooldown: Option<Instant>, now: Instant) -> Result<(), Catalog
     Ok(())
 }
 
-async fn receive(
-    mut next: impl AsyncFnMut() -> Option<Event<Reply>>,
-) -> Result<Reply, CatalogError> {
-    let reply = match next().await {
-        Some(Event::Reply(reply)) => reply,
-        Some(Event::Disconnected) | None => return Err(CatalogError::WorkerUnavailable),
-        _ => return Err(CatalogError::WorkerProtocol),
-    };
-    match next().await {
-        Some(Event::Finished(Ok(()))) => Ok(reply),
-        Some(Event::Disconnected) | None => Err(CatalogError::WorkerUnavailable),
-        _ => Err(CatalogError::WorkerProtocol),
-    }
-}
-
 #[cfg(test)]
-#[path = "../../../../../tests/backend/workers/host/src/workers/modrinth_client.rs"]
+#[path = "../../../../../tests/backend/core/src/desktop/content_catalog/modrinth_service.rs"]
 mod tests;

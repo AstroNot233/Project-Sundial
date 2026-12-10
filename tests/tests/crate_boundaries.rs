@@ -17,11 +17,10 @@ mod dev_tools;
 #[path = "event_paths/dependency_graph.rs"]
 mod event_graph;
 
-const WORKER_IMPLEMENTATIONS: [&str; 4] = [
+const WORKER_IMPLEMENTATIONS: [&str; 3] = [
     "axlauncher_accounts",
     "axlauncher_download_engine",
     "axlauncher_install_runtime",
-    "axlauncher_modrinth",
 ];
 
 #[derive(Deserialize)]
@@ -130,12 +129,6 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
             dependency,
             "axlauncher_network" | "axlauncher_network_spi" | "axlauncher_spi"
         ),
-        "axlauncher_modrinth" => {
-            matches!(
-                dependency,
-                "axlauncher_content_catalog" | "axlauncher_worker"
-            )
-        }
         "axlauncher_storage" => {
             matches!(dependency, "axlauncher_spi" | "axlauncher_storage_layout")
         }

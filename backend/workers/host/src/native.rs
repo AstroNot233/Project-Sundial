@@ -23,7 +23,6 @@ impl Image {
             WorkerLibrary::Downloads => b"axlauncher_downloads_v1\0",
             WorkerLibrary::Accounts => b"axlauncher_accounts_v1\0",
             WorkerLibrary::Install => b"axlauncher_install_v1\0",
-            WorkerLibrary::Modrinth => b"axlauncher_modrinth_v1\0",
         };
         Self {
             kind,

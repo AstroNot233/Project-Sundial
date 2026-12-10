@@ -81,25 +81,20 @@ in
         --lib --crate-type cdylib
       cargo rustc --locked --offline --release -p axlauncher_install_runtime \
         --lib --crate-type cdylib
-      cargo rustc --locked --offline --release -p axlauncher_modrinth \
-        --lib --crate-type cdylib
 
       ${lib.optionalString patchImages ''
         patchelf --set-rpath "" target/release/libaxlauncher_download_engine.so
         patchelf --set-rpath "" target/release/libaxlauncher_accounts.so
-        patchelf --set-rpath "" target/release/libaxlauncher_modrinth.so
       ''}
       patchelf --set-rpath "" target/release/libaxlauncher_install_runtime.so
 
       cp "$PWD/target/release/libaxlauncher_download_engine.so" "$PWD/libdownload.so"
       cp "$PWD/target/release/libaxlauncher_accounts.so" "$PWD/libaccounts.so"
       cp "$PWD/target/release/libaxlauncher_install_runtime.so" "$PWD/libinstall.so"
-      cp "$PWD/target/release/libaxlauncher_modrinth.so" "$PWD/libmodrinth.so"
 
       export AXLAUNCHER_DOWNLOAD_IMAGE="$PWD/libdownload.so"
       export AXLAUNCHER_ACCOUNT_IMAGE="$PWD/libaccounts.so"
       export AXLAUNCHER_INSTALL_IMAGE="$PWD/libinstall.so"
-      export AXLAUNCHER_MODRINTH_IMAGE="$PWD/libmodrinth.so"
 
       # include_bytes! does not fingerprint the image contents, so a cached
       # platform binary can retain an older worker image. Invalidate the
@@ -111,7 +106,6 @@ in
       ${lib.optionalString smoke ''
         ${smokeWorker}
         smoke_worker "$PWD/target/release/axlauncher" install "$PWD/libinstall.so"
-        smoke_worker "$PWD/target/release/axlauncher" modrinth "$PWD/libmodrinth.so"
       ''}
 
       runHook postBuild

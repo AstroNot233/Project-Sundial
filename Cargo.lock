@@ -1060,15 +1060,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axlauncher_modrinth"
-version = "0.1.0"
-dependencies = [
- "axlauncher_content_catalog",
- "axlauncher_worker",
- "tokio",
-]
-
-[[package]]
 name = "axlauncher_network"
 version = "0.1.0"
 dependencies = [

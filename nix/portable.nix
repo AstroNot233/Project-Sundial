@@ -51,7 +51,6 @@ pkgs.runCommand "axlauncher-portable-${version}"
     # binary itself does not list. Collect those dependencies before dropping
     # the store rpaths.
     for image in "${newest.workerProbe}/accounts-image" \
-      "${newest.workerProbe}/libmodrinth.so" \
       "${newest.installImage}/libinstall.so"; do
       "$loader" --library-path "$libdirs" --list "$image" > worker-store.txt
       if grep -q 'not found' worker-store.txt; then
@@ -132,7 +131,6 @@ pkgs.runCommand "axlauncher-portable-${version}"
       exit 1
     fi
     smoke_worker "$out/bin/axlauncher" install "$image"
-    smoke_worker "$out/bin/axlauncher" modrinth "${newest.workerProbe}/libmodrinth.so"
 
     install -Dm644 resolved.txt "$out/share/doc/linked-libraries.txt"
     # Every step above runs only if the heredoc closed; the doc file proves it did.

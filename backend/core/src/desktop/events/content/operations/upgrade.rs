@@ -90,7 +90,7 @@ pub(in super::super) async fn prepare(
         .iter()
         .filter_map(|item| Some(item.plan.as_ref().ok()?.1.clone()))
         .collect();
-    let versions = fetch_versions(&data, &references).await;
+    let versions = fetch_versions(&references).await;
     let enabled = enabled_projects(&entries);
     let stage = stages.stage(StageKind::ContentFiles);
     stage.start();
