@@ -35,6 +35,15 @@ pub(in crate::panel) struct InstanceSubscriptions {
 }
 
 impl InstanceSubscriptions {
+    /// The newest version this projection has seen, from a commit or its baseline.
+    fn seen(&self) -> Option<NonZeroU64> {
+        self.last_commit.max(self.selected_after)
+    }
+
+    fn missed_before(&self, version: NonZeroU64) -> bool {
+        skips_a_commit(self.seen(), version)
+    }
+
     pub(super) fn record_selection(&mut self, version: Option<NonZeroU64>) {
         self.selected_after = version;
     }
@@ -125,6 +134,7 @@ impl RootView {
         if Some(version) <= binding.last_commit {
             return;
         }
+        let missed = binding.missed_before(version);
         binding.last_commit = Some(version);
         let root = binding.root.clone();
         let select_created = Some(version) > binding.selected_after;
@@ -139,7 +149,27 @@ impl RootView {
             }
             _ => {}
         }
+        if missed {
+            self.instances.invalidate_root(&root);
+            self.check_instance_directories(cx);
+        }
         cx.notify();
+    }
+
+    /// Marks roots whose committed version moved past the last delivered commit.
+    ///
+    /// Storage is the truth: a missed commit leaves a version gap that a full
+    /// re-read closes, even when no later commit arrives to reveal it.
+    pub(super) fn invalidate_missed_roots(&mut self, paths: &DataRoot) {
+        let missed: Vec<_> = self
+            .instance_subscriptions
+            .values()
+            .filter(|binding| binding.root.state_version(paths, &self.events) > binding.seen())
+            .map(|binding| binding.root.clone())
+            .collect();
+        for root in missed {
+            self.instances.invalidate_root(&root);
+        }
     }
 
     fn after_root_commit(
@@ -293,6 +323,11 @@ impl RootView {
             self.instances.select(&target);
         }
     }
+}
+
+/// Whether `version` skips a commit after the newest one already `seen`.
+fn skips_a_commit(seen: Option<NonZeroU64>, version: NonZeroU64) -> bool {
+    version.get() > seen.map_or(0, NonZeroU64::get) + 1
 }
 
 /// Whether a commit can change what the content index shows.

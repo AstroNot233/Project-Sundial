@@ -29,6 +29,7 @@ impl RootView {
         let Some(paths) = self.paths.clone() else {
             return;
         };
+        self.invalidate_missed_roots(&paths);
         self.instances
             .begin_directory_check(|check| Self::read_directories(&self.events, paths, check, cx));
     }
@@ -137,6 +138,17 @@ impl InstancesState {
             })
             .collect();
         self.restore(previous);
+    }
+
+    /// Forces the next directory check to read `root` again in full.
+    pub(super) fn invalidate_root(&mut self, root: &InstanceRoot) {
+        if let Some((_, discovery)) = self
+            .roots
+            .iter_mut()
+            .find(|(candidate, _)| candidate == root)
+        {
+            discovery.invalidate();
+        }
     }
 
     /// Applies one commit's root change, patching a single row when it can.

@@ -343,6 +343,15 @@ fn assert_selection(cx: &TestAppContext, view: &Entity<RootView>, directory: Opt
 #[path = "changes/repair.rs"]
 mod repair;
 
+#[test]
+fn only_a_version_gap_counts_as_a_missed_commit() {
+    let version = |value| NonZeroU64::new(value).unwrap();
+    assert!(!super::skips_a_commit(None, version(1)));
+    assert!(super::skips_a_commit(None, version(2)));
+    assert!(!super::skips_a_commit(Some(version(4)), version(5)));
+    assert!(super::skips_a_commit(Some(version(4)), version(7)));
+}
+
 fn id(directory: &Path) -> &str {
     directory.file_name().unwrap().to_str().unwrap()
 }

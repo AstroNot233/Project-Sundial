@@ -339,6 +339,11 @@ impl InstanceDiscovery {
         &self.directory_snapshot
     }
 
+    /// Marks the root so the next directory check reads it again in full.
+    pub fn invalidate(&mut self) {
+        self.directory_snapshot = InstanceDirectorySnapshot::default();
+    }
+
     /// Replaces one row with its re-read state and adopts the root's fresh stamp.
     ///
     /// The new stamp invalidates directory checks that started before the commit.
