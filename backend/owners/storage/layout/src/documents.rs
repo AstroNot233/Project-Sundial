@@ -13,41 +13,25 @@ pub enum Document {
     Settings,
     Locations,
     JavaCatalog,
-    ContentNamesIndex,
-}
-
-pub(crate) enum Scope {
-    Config,
-    Machine,
 }
 
 impl Document {
-    pub(crate) fn scope(self) -> Scope {
-        match self {
-            Self::Accounts | Self::Settings | Self::Locations | Self::JavaCatalog => Scope::Config,
-            Self::ContentNamesIndex => Scope::Machine,
-        }
-    }
-
     pub(crate) fn path(self, directory: &Path) -> PathBuf {
-        directory.join(match self {
-            Self::Accounts => "accounts.json",
-            Self::Settings => "settings.json",
-            Self::Locations => "locations.json",
-            Self::JavaCatalog => "javas.json",
-            Self::ContentNamesIndex => "content-names.sqlite3",
-        })
+        directory.join(self.stem()).with_extension("json")
     }
 
     pub(crate) fn lock(self, directory: &Path) -> Result<File, LockError> {
-        let name = match self {
-            Self::Accounts => "accounts.lock",
-            Self::Settings => "settings.lock",
-            Self::Locations => "locations.lock",
-            Self::JavaCatalog => "javas.lock",
-            Self::ContentNamesIndex => "content-names.lock",
-        };
-        file_lock::with_parents(&directory.join(name), Mode::WaitExclusive)
+        let path = directory.join(self.stem()).with_extension("lock");
+        file_lock::with_parents(&path, Mode::WaitExclusive)
+    }
+
+    fn stem(self) -> &'static str {
+        match self {
+            Self::Accounts => "accounts",
+            Self::Settings => "settings",
+            Self::Locations => "locations",
+            Self::JavaCatalog => "javas",
+        }
     }
 }
 
@@ -137,7 +121,6 @@ pub enum ManagedFile<'name> {
     ContentNamesSource,
     ContentNamesArchive,
     /// The verified names database identity, beside the database itself.
-    ContentNamesStamp,
     DownloadBatchOutput(usize),
     RuntimeStaging,
     RuntimePackedObject(&'name str),
@@ -202,7 +185,6 @@ impl ManagedFile<'_> {
             Self::WorldMarker => directory.join("level.dat"),
             Self::ContentNamesSource => directory.join("data/names.sqlite3"),
             Self::ContentNamesArchive => directory.join("content-names.sqlite3.xz"),
-            Self::ContentNamesStamp => directory.join("content-names.stamp"),
             Self::RuntimeStaging => directory.join(".axlauncher-staging"),
             Self::RuntimePackedObject(name) => Self::RuntimeStaging
                 .path(directory)

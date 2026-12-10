@@ -4,7 +4,7 @@
 use axlauncher_content_index::{Cache, ContentPath};
 use axlauncher_state::profile::{self, ContentFileError, ResourceKind};
 
-use super::super::{ContentInstance, ContentSelection, SetEnabledOutcome};
+use super::super::{ContentInstance, ContentSelection, SetEnabledOutcome, round};
 use super::{ContentWriter, OperationError, OperationOutcome};
 
 impl ContentWriter {
@@ -44,14 +44,15 @@ impl ContentWriter {
             Err(OperationError::Running) => return SetEnabledOutcome::InUse,
             Err(error) => return SetEnabledOutcome::Failed(error.to_string()),
         };
-        match instance
-            .files(&self.data)
-            .and_then(|files| files.set_enabled(&selection.relative_path, stamp, enabled))
-        {
-            Ok(()) => {
-                rename_cache_row(instance, &selection.relative_path, enabled);
-                SetEnabledOutcome::Applied
-            }
+        let result = instance.files(&self.data).and_then(|files| {
+            files.set_enabled(&selection.relative_path, stamp, enabled)?;
+            let rekey = rename_cache_row(instance, &selection.relative_path, enabled);
+            drop(files);
+            Ok(rekey)
+        });
+        match result {
+            Ok(Ok(true)) => SetEnabledOutcome::Applied,
+            Ok(rekey) => recover_inventory(instance, rekey),
             Err(ContentFileError::Changed | ContentFileError::InstanceChanged) => {
                 SetEnabledOutcome::Changed
             }
@@ -62,26 +63,41 @@ impl ContentWriter {
     }
 }
 
+fn recover_inventory(
+    instance: &ContentInstance,
+    rekey: std::io::Result<bool>,
+) -> SetEnabledOutcome {
+    if let Err(error) = rekey {
+        tracing::warn!(%error, "could not move the toggled content cache row");
+    }
+    match round::sync_inventory(instance) {
+        Ok(()) => SetEnabledOutcome::Applied,
+        Err(error) => SetEnabledOutcome::Failed(format!(
+            "The mod was changed, but its local inventory could not be refreshed: {error}"
+        )),
+    }
+}
+
 /// Re-keys the toggled file's cache row instead of rescanning the instance.
 ///
-/// The suffix rename keeps size and modification time, so its stamp and hash
-/// stay valid. A failed write only costs the next refresh a rehash.
-fn rename_cache_row(instance: &ContentInstance, relative_path: &str, enabled: bool) {
+/// The caller holds the content writer across the suffix rename and cache write.
+fn rename_cache_row(
+    instance: &ContentInstance,
+    relative_path: &str,
+    enabled: bool,
+) -> std::io::Result<bool> {
     let Some(state) = profile::toggle_state(ResourceKind::Mod, relative_path) else {
-        return;
+        return Ok(false);
     };
     if state.enabled == enabled {
-        return;
+        return Ok(true);
     }
     let (Ok(from), Ok(to)) = (
         ContentPath::new(relative_path.to_owned()),
         ContentPath::new(state.counterpart),
     ) else {
-        return;
+        return Ok(false);
     };
-    let result =
-        instance.write_cache(|path| Cache::read(path)?.save_renamed(path, &from, to).map(drop));
-    if let Err(error) = result {
-        tracing::warn!(%error, "could not move the toggled content cache row");
-    }
+    let path = instance.cache_path();
+    Cache::read(&path)?.save_renamed(&path, &from, to)
 }

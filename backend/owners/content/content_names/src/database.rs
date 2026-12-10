@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    fs::{self, File},
-    io::{self, BufRead, BufReader, Write},
+    io::{self, Read},
     path::Path,
-    time::UNIX_EPOCH,
+    sync::{Arc, Mutex},
 };
 
 use axlauncher_domain::content::ProjectRef;
-use axlauncher_storage::AtomicFile;
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 use xz2::read::XzDecoder;
 
 use super::{NameIndex, Row};
+
+static INDEX: Mutex<Option<Arc<NameIndex>>> = Mutex::new(None);
 
 #[derive(Debug, thiserror::Error)]
 pub enum NameIndexError {
@@ -22,14 +22,23 @@ pub enum NameIndexError {
     Lock,
     #[error(transparent)]
     Cache(#[from] io::Error),
-    #[error(transparent)]
-    CacheLock(#[from] axlauncher_storage::LockError),
     #[error("processed content names database is invalid: {0}")]
     Database(#[from] rusqlite::Error),
     #[error("unsupported content names database schema version {0}")]
     Schema(u32),
     #[error("processed content names database contains invalid references")]
     InvalidData,
+}
+
+/// The bundled index is decoded on the first lookup and shared by all data roots.
+pub fn embedded() -> Result<Arc<NameIndex>, NameIndexError> {
+    let mut index = INDEX.lock().map_err(|_| NameIndexError::Lock)?;
+    if let Some(index) = index.as_ref() {
+        return Ok(Arc::clone(index));
+    }
+    let loaded = Arc::new(load_embedded()?);
+    *index = Some(Arc::clone(&loaded));
+    Ok(loaded)
 }
 
 impl NameIndex {
@@ -80,93 +89,15 @@ impl NameIndex {
     }
 }
 
-/// Ensures the cached database matches the embedded one.
-///
-/// A stamp of the verified file's version, size and modification time lets
-/// later starts skip hashing the whole database.
-pub(super) fn prepare_database(path: &Path, stamp: &Path) -> Result<(), NameIndexError> {
-    let expected = env!("CONTENT_NAMES_VERSION");
-    let current = current_stamp(path, expected)?;
-    if current.is_some() && read_stamp(stamp)? == current {
-        return Ok(());
-    }
-    if !matches_digest(path, expected)? {
-        extract(path, expected)?;
-    }
-    let Some(verified) = current_stamp(path, expected)? else {
-        return Err(NameIndexError::InvalidData);
-    };
-    let mut output = AtomicFile::new(stamp)?;
-    output.file().write_all(verified.as_bytes())?;
-    output.commit(stamp)?;
-    Ok(())
-}
-
-fn matches_digest(path: &Path, expected: &str) -> Result<bool, NameIndexError> {
-    match File::open(path) {
-        Ok(mut current) => Ok(digest(&mut current)? == expected),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn extract(path: &Path, expected: &str) -> Result<(), NameIndexError> {
+/// Reads the bundled SQLite image directly into a read-only in-memory connection.
+pub(super) fn load_embedded() -> Result<NameIndex, NameIndexError> {
     let compressed = include_bytes!(env!("CONTENT_NAMES_ARCHIVE"));
-    let mut decoder = XzDecoder::new(compressed.as_slice());
-    let mut output = AtomicFile::new(path)?;
-    io::copy(&mut decoder, output.file())?;
-    if digest(output.rewind()?)? != expected {
+    let mut bytes = Vec::new();
+    XzDecoder::new(compressed.as_slice()).read_to_end(&mut bytes)?;
+    if hex::encode(Sha256::digest(&bytes)) != env!("CONTENT_NAMES_VERSION") {
         return Err(NameIndexError::InvalidData);
     }
-    output.file().sync_all()?;
-    output.commit(path)?;
-    Ok(())
-}
-
-/// The identity a verified database keeps until it is replaced or edited.
-pub(super) fn current_stamp(path: &Path, version: &str) -> io::Result<Option<String>> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let modified = metadata
-        .modified()?
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    Ok(Some(format!(
-        "{version}	{}	{modified}
-",
-        metadata.len()
-    )))
-}
-
-fn read_stamp(stamp: &Path) -> io::Result<Option<String>> {
-    match fs::read_to_string(stamp) {
-        Ok(stamp) => Ok(Some(stamp)),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-fn digest(source: &mut File) -> io::Result<String> {
-    let mut reader = BufReader::new(source);
-    let mut digest = Sha256::new();
-    loop {
-        let bytes = reader.fill_buf()?;
-        if bytes.is_empty() {
-            break;
-        }
-        digest.update(bytes);
-        let len = bytes.len();
-        reader.consume(len);
-    }
-    Ok(hex::encode(digest.finalize()))
+    let mut connection = Connection::open_in_memory()?;
+    connection.deserialize_read_exact(rusqlite::MAIN_DB, bytes.as_slice(), bytes.len(), true)?;
+    NameIndex::from_connection(&connection)
 }

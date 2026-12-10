@@ -122,7 +122,8 @@ pub(super) fn suggestions(
 }
 
 fn cached_names(paths: Option<&DataRoot>) -> Option<Arc<NameIndex>> {
-    match NameIndex::embedded(&paths?.0) {
+    paths?;
+    match axlauncher_content_names::embedded() {
         Ok(names) => Some(names),
         Err(error) => {
             tracing::warn!(%error, "could not load catalog names");

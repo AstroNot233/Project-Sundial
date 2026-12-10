@@ -97,9 +97,27 @@ impl RootView {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        self.invalidate_missed_roots(&paths);
+        if !self.instances.checking_directories() {
+            self.invalidate_missed_roots(&paths);
+        }
         self.instances
             .begin_directory_check(|check| Self::read_directories(&self.events, paths, check, cx));
+    }
+
+    fn record_instance_scans(
+        &mut self,
+        scans: impl IntoIterator<Item = (InstanceRoot, Option<std::num::NonZeroU64>)>,
+    ) {
+        let Some(paths) = &self.paths else {
+            return;
+        };
+        let bindings = &mut self.instance_subscriptions;
+        for (root, version) in scans {
+            let scope = root.scope(paths, &self.events);
+            bindings
+                .entry(scope)
+                .and_modify(|binding| binding.record_scan(version));
+        }
     }
 
     pub(super) fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
@@ -371,27 +389,5 @@ impl RootView {
                     .child(self.render_library(cx)),
             )
             .into_any_element()
-    }
-
-    fn row_listener(
-        directory: PathBuf,
-        cx: &Context<'_, Self>,
-    ) -> impl Fn(RowAction, &mut Window, &mut App) + Clone + 'static {
-        let view = cx.weak_entity();
-        move |action, window, cx| Self::dispatch_row_action(&view, &directory, action, window, cx)
-    }
-
-    fn dispatch_row_action(
-        view: &WeakEntity<Self>,
-        directory: &Path,
-        action: RowAction,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Err(error) = view.update(cx, |view, cx| {
-            view.handle_row_action(directory, action, window, cx)
-        }) {
-            tracing::debug!(%error, "Instance view closed before its action ran");
-        }
     }
 }

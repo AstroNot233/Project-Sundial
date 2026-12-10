@@ -28,6 +28,7 @@ const DRAIN_LIMIT: Duration = Duration::from_secs(10);
 pub struct ContainedChild {
     child: Child,
     tree: platform::Tree,
+    signalled: bool,
     stopped: bool,
 }
 
@@ -46,6 +47,7 @@ impl ContainedChild {
         Ok(Self {
             child,
             tree,
+            signalled: false,
             stopped: false,
         })
     }
@@ -55,6 +57,14 @@ impl ContainedChild {
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        #[cfg(unix)]
+        if !self.signalled {
+            if !self.tree.leader_exited()? {
+                return Ok(None);
+            }
+            // Keep the leader waitable until the last group signal is sent.
+            self.terminate()?;
+        }
         self.child.try_wait()
     }
 
@@ -62,9 +72,20 @@ impl ContainedChild {
     ///
     /// Call it after a normal exit too, so no descendant outlives the child.
     pub fn stop_tree(&mut self) -> io::Result<()> {
-        self.stopped = true;
-        self.tree.terminate()?;
-        drain_within(DRAIN_LIMIT, || self.drained())
+        if !self.stopped {
+            self.terminate()?;
+            drain_within(DRAIN_LIMIT, || self.drained())?;
+            self.stopped = true;
+        }
+        Ok(())
+    }
+
+    fn terminate(&mut self) -> io::Result<()> {
+        if !self.signalled {
+            self.tree.terminate()?;
+            self.signalled = true;
+        }
+        Ok(())
     }
 
     fn drained(&mut self) -> io::Result<bool> {
@@ -91,6 +112,9 @@ fn stop_uncontained(child: &mut Child) {
     if let Err(error) = child.kill() {
         tracing::warn!(%error, "could not stop an uncontained child");
     }
+    if let Err(error) = child.wait() {
+        tracing::warn!(%error, "could not reap the child after stopping it");
+    }
 }
 
 impl Drop for ContainedChild {
@@ -98,11 +122,9 @@ impl Drop for ContainedChild {
         if self.stopped {
             return;
         }
-        if let Err(error) = self.tree.terminate() {
-            tracing::warn!(%error, "could not stop a contained process tree");
-        }
-        if let Err(error) = self.child.wait() {
-            tracing::warn!(%error, "could not reap a contained child");
+        if let Err(error) = self.stop_tree() {
+            tracing::warn!(%error, "could not drain a contained process tree");
+            stop_uncontained(&mut self.child);
         }
     }
 }

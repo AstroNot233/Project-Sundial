@@ -1,4 +1,4 @@
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU64};
 use std::time::Duration;
 
 use axlauncher_event::{
@@ -13,7 +13,6 @@ use crate::desktop::instance_model::{
     Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceRoot,
 };
 use crate::desktop::instance_pipeline::{InstanceCommandError, edit_error, submit};
-use axlauncher_storage::DataDir;
 
 const DIRECTORY_READ: CallbackOptions =
     CallbackOptions::new("instance-directory-read", 0, Duration::from_secs(30));
@@ -55,15 +54,17 @@ impl DirectoryCheck {
         Self(snapshots)
     }
 
-    fn run(self, paths: &DataDir) -> Vec<DirectoryUpdate> {
+    fn run(self, paths: &DataRoot, events: &DesktopEvents) -> Vec<DirectoryUpdate> {
         self.0
             .into_iter()
             .filter_map(|(root, previous)| {
-                let discovery = discover_changed_root(paths, &root, &previous)?;
+                let version = root.state_version(paths, events);
+                let discovery = discover_changed_root(&paths.0, &root, &previous)?;
                 Some(DirectoryUpdate {
                     root,
                     previous,
                     discovery,
+                    version,
                 })
             })
             .collect()
@@ -74,6 +75,7 @@ pub struct DirectoryUpdate {
     root: InstanceRoot,
     previous: InstanceDirectorySnapshot,
     discovery: InstanceDiscovery,
+    version: Option<NonZeroU64>,
 }
 
 impl DirectoryUpdate {
@@ -85,8 +87,8 @@ impl DirectoryUpdate {
         current.directory_snapshot().same_scan(&self.previous)
     }
 
-    pub fn into_discovery(self) -> InstanceDiscovery {
-        self.discovery
+    pub fn into_discovery(self) -> (InstanceDiscovery, Option<NonZeroU64>) {
+        (self.discovery, self.version)
     }
 }
 
@@ -97,8 +99,9 @@ pub fn check_directories(
 ) -> Reply<Vec<DirectoryUpdate>, InstanceReadError> {
     let scope = events.root_events(data.identity()).scope().event_scope();
     let envelope = EventEnvelope::new(scope, EventOrigin::System, DirectoryRead(check));
+    let reader = events.clone();
     events.query(envelope, DIRECTORY_READ, move |check| async move {
-        blocking(move || check.0.run(&data.0)).await
+        blocking(move || check.0.run(&data, &reader)).await
     })
 }
 

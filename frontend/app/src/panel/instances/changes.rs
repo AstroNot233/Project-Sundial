@@ -31,13 +31,14 @@ pub(in crate::panel) struct InstanceSubscriptions {
     root: InstanceRoot,
     selected_after: Option<NonZeroU64>,
     last_commit: Option<NonZeroU64>,
+    last_scan: Option<NonZeroU64>,
     _subscriptions: PanelSubscriptions,
 }
 
 impl InstanceSubscriptions {
     /// The newest version this projection has seen, from a commit or its baseline.
     fn seen(&self) -> Option<NonZeroU64> {
-        self.last_commit.max(self.selected_after)
+        self.last_commit.max(self.last_scan)
     }
 
     fn missed_before(&self, version: NonZeroU64) -> bool {
@@ -46,6 +47,10 @@ impl InstanceSubscriptions {
 
     pub(super) fn record_selection(&mut self, version: Option<NonZeroU64>) {
         self.selected_after = version;
+    }
+
+    pub(super) fn record_scan(&mut self, version: Option<NonZeroU64>) {
+        self.last_scan = self.last_scan.max(version);
     }
 }
 
@@ -109,6 +114,7 @@ impl RootView {
             selected_after: root.state_version(paths, &self.events),
             root,
             last_commit: None,
+            last_scan: None,
             _subscriptions: subscriptions,
         }
     }
@@ -131,7 +137,7 @@ impl RootView {
         let Some(binding) = self.instance_subscriptions.get_mut(&scope) else {
             return;
         };
-        if Some(version) <= binding.last_commit {
+        if Some(version) <= binding.seen() {
             return;
         }
         let missed = binding.missed_before(version);

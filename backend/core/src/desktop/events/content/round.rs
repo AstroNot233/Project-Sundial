@@ -334,13 +334,21 @@ fn scan_files(directory: &Path) -> io::Result<Vec<(ScanFile, ResourceKind, bool)
 }
 
 /// Compares paths and stamps without hashing files on every list open.
-pub(super) fn inventory_changed(instance: &ContentInstance, cache: &Cache) -> io::Result<bool> {
+pub(super) fn changed_inventory(
+    instance: &ContentInstance,
+    cache: &Cache,
+) -> Result<Option<Vec<super::ContentEntry>>, ContentError> {
     let files = scan_files(instance.game_directory())?;
-    Ok(files.len() != cache.entries().count()
-        || files.into_iter().any(|(file, _, _)| {
-            let (path, _, stamp) = file.into_parts();
-            cache.get(&path).is_none_or(|row| stamp != Some(row.stamp))
-        }))
+    let changed = files.len() != cache.entries().count()
+        || files.iter().any(|(file, _, _)| !file.matches_cache(cache));
+    if !changed {
+        return Ok(None);
+    }
+    let (inventory, _) = Inventory::from_scan(cache, files);
+    let target = instance.target()?;
+    Ok(Some(
+        inventory.entries(&local_update_state(target.as_ref())),
+    ))
 }
 
 pub(super) fn scan_file(resource: Resource) -> Option<(ScanFile, ResourceKind, bool)> {

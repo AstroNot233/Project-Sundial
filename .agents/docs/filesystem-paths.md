@@ -17,7 +17,6 @@ in `state` for Java preferences.
 | Launcher documents | `settings/*.json` and matching locks | `DataDir::document()` and `DataDir::lock_document()` |
 | Workspace and registrations | `settings/locations.json` | `Document::Locations` |
 | Shared content metadata cache | `content.db` under the machine cache | `DataDir::path(DataPath::ContentIndex)` |
-| Bundled content names | `content-names.sqlite3` under the machine cache | `DataDir::document(Document::ContentNamesIndex)` |
 | Managed Java runtimes | `meta/runtimes` under the workspace | `DataDir::path(DataPath::JavaVersions)` |
 | Minecraft instance content | `AXLauncher/content-cache` and `AXLauncher/content-staging` under the physical game directory | `minecraft_instances::ContentLocation` and `ManagedFile` |
 | Modpack file ownership | `.axlpack` in a workspace profile or `AXLauncher/pack-lock.json` in an isolated Minecraft version | `ManagedFile::InstancePackLock` and `ManagedFile::MinecraftPackLock` |

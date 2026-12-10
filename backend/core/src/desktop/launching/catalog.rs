@@ -129,7 +129,7 @@ pub fn minecraft_versions(
 ) -> Reply<MinecraftCatalog, CatalogQueryError> {
     let query = catalog_envelope(CatalogQuery(options));
     events.query(query, CATALOG_QUERY, |query| {
-        blocking_catalog(move || catalog_request(read_minecraft_versions(query.0)))
+        blocking_catalog(move || read_minecraft_versions(query.0))
     })
 }
 
@@ -152,7 +152,7 @@ pub fn loader_versions(
 ) -> Reply<Vec<LoaderBuild>, CatalogQueryError> {
     let query = catalog_envelope(CatalogQuery((options, kind, game_version)));
     events.query(query, CATALOG_QUERY, |query| {
-        blocking_catalog(move || catalog_request(read_loader_builds(query.0)))
+        blocking_catalog(move || read_loader_builds(query.0))
     })
 }
 
@@ -183,28 +183,36 @@ fn catalog_envelope<T: Send + Sync + 'static>(
 
 /// Provider futures are not `Send`, so a blocking-pool thread drives them on
 /// the shared runtime, where their pooled connections outlive the request.
-async fn blocking_catalog<T: Send + 'static>(
-    read: impl FnOnce() -> Result<T, String> + Send + 'static,
+async fn blocking_catalog<T: Send + 'static, F: Future<Output = Result<T, String>>>(
+    read: impl FnOnce() -> F + Send + 'static,
 ) -> Result<T, CatalogQueryError> {
-    tokio::task::spawn_blocking(read)
+    let (mut reply, waiting) = tokio::sync::oneshot::channel::<()>();
+    let work = tokio::task::spawn_blocking(move || {
+        tokio::runtime::Handle::current().block_on(async {
+            tokio::select! {
+                biased;
+                () = reply.closed() => Err("The catalog request was cancelled.".to_owned()),
+                result = catalog_request(async { read().await }) => result,
+            }
+        })
+    });
+    let result = work
         .await
         .map_err(|error| CatalogQueryError(error.to_string()))?
-        .map_err(CatalogQueryError)
+        .map_err(CatalogQueryError);
+    drop(waiting);
+    result
 }
 
-fn catalog_request<T>(request: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+async fn catalog_request<T>(request: impl Future<Output = Result<T, String>>) -> Result<T, String> {
     let started = std::time::Instant::now();
     let span = operation_span("catalog.request", TraceContext::root());
     let metrics = Metrics::global();
     metrics.counter(metric::NETWORK_REQUESTS).inc();
-    let result = tokio::runtime::Handle::current().block_on(
-        async {
-            tokio::time::timeout(CATALOG_TIMEOUT, request)
-                .await
-                .unwrap_or_else(|_| Err("The request timed out.".to_owned()))
-        }
-        .instrument(span),
-    );
+    let result = tokio::time::timeout(CATALOG_TIMEOUT, request)
+        .instrument(span)
+        .await
+        .unwrap_or_else(|_| Err("The request timed out.".to_owned()));
     metrics
         .histogram(metric::NETWORK_DURATION)
         .observe(started.elapsed());
@@ -213,3 +221,7 @@ fn catalog_request<T>(request: impl Future<Output = Result<T, String>>) -> Resul
     }
     result
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/backend/core/src/desktop/launching/catalog.rs"]
+mod tests;

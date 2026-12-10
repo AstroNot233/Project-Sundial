@@ -40,10 +40,6 @@ fn platform_defaults_keep_data_cache_and_temporary_roots_separate() {
         paths.document(Document::Settings),
         data.join("AXLauncher/settings/settings.json")
     );
-    assert_eq!(
-        paths.document(Document::ContentNamesIndex),
-        cache.join("AXLauncher/content-names.sqlite3")
-    );
 }
 
 #[test]

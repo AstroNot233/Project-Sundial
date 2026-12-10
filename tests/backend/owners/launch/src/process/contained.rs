@@ -58,7 +58,13 @@ fn a_finished_child_still_has_its_leftover_descendants_stopped() {
         assert!(Instant::now() < deadline, "the shell did not exit");
         std::thread::sleep(Duration::from_millis(20));
     }
+    #[cfg(windows)]
     assert!(!child.tree.is_empty().unwrap());
+    #[cfg(unix)]
+    assert!(
+        child.signalled,
+        "the group was signalled before reaping its leader"
+    );
     child.stop_tree().unwrap();
     assert!(child.tree.is_empty().unwrap());
 }

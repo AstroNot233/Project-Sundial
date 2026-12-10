@@ -9,6 +9,7 @@ use std::process::{Child, Command};
 
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+use rustix::process::{WaitId, WaitIdOptions, waitid};
 
 pub(super) struct Tree {
     leader: Option<Pid>,
@@ -42,6 +43,17 @@ impl Tree {
             Err(error) if zombie_group(error) => Ok(()),
             Err(error) => Err(error.into()),
         }
+    }
+
+    pub(super) fn leader_exited(&self) -> io::Result<bool> {
+        let leader = self
+            .leader
+            .ok_or_else(|| io::Error::other("missing contained child"))?;
+        Ok(waitid(
+            WaitId::Pid(leader),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        )?
+        .is_some())
     }
 
     pub(super) fn is_empty(&self) -> io::Result<bool> {

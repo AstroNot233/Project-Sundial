@@ -8,9 +8,10 @@
 //! hand it an owned request and await a `Send` reply; the route networks and
 //! their pooled connections stay on this thread for the process lifetime.
 
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc as sync_mpsc};
 
 use axlauncher_download_engine::DownloadEngine;
 use axlauncher_download_spi::{DownloadFailure, DownloadJob, DownloadMode, ExtraDigest};
@@ -29,6 +30,7 @@ pub(super) struct Request {
     pub(super) cancel: Cancellation,
     pub(super) written: Arc<AtomicU64>,
     pub(super) reply: oneshot::Sender<Result<(), DownloadFailure>>,
+    pub(super) drained: sync_mpsc::Sender<Infallible>,
 }
 
 pub(super) struct OwnedJob {
@@ -95,6 +97,7 @@ async fn run(request: Request) {
         cancel,
         written,
         mut reply,
+        drained: _drained,
     } = request;
     let result = async {
         let network = route.network()?;

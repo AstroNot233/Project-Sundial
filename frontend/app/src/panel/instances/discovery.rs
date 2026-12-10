@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,6 +24,8 @@ pub(in crate::panel) struct InstancesState {
     directory_check: Option<Task<()>>,
     directory_check_pending: bool,
 }
+
+type ScanVersions = Vec<(InstanceRoot, Option<NonZeroU64>)>;
 
 impl RootView {
     pub(super) fn read_directories(
@@ -52,8 +55,9 @@ impl RootView {
             cx.notify();
             Vec::new()
         });
-        let (changed, pending) = self.instances.finish_directory_check(updates);
-        if changed {
+        let (scans, pending) = self.instances.finish_directory_check(updates);
+        if !scans.is_empty() {
+            self.record_instance_scans(scans);
             self.directory_snapshot_changed(previous, cx);
         }
         if pending && self.instances_page_is_open() {
@@ -63,6 +67,10 @@ impl RootView {
 }
 
 impl InstancesState {
+    pub(super) fn checking_directories(&self) -> bool {
+        self.directory_check.is_some()
+    }
+
     pub(super) fn begin_directory_check(&mut self, start: impl FnOnce(DirectoryCheck) -> Task<()>) {
         if self.directory_check.is_some() {
             self.directory_check_pending = true;
@@ -76,7 +84,7 @@ impl InstancesState {
         self.directory_check = Some(start(DirectoryCheck::new(roots)));
     }
 
-    fn finish_directory_check(&mut self, updates: Vec<DirectoryUpdate>) -> (bool, bool) {
+    fn finish_directory_check(&mut self, updates: Vec<DirectoryUpdate>) -> (ScanVersions, bool) {
         self.directory_check = None;
         let changed = self.apply_directory_updates(updates);
         (changed, std::mem::take(&mut self.directory_check_pending))
@@ -253,33 +261,34 @@ fn take_snapshot(
 }
 
 impl InstancesState {
-    fn apply_directory_updates(&mut self, updates: Vec<DirectoryUpdate>) -> bool {
+    fn apply_directory_updates(&mut self, updates: Vec<DirectoryUpdate>) -> ScanVersions {
         if updates.is_empty() {
-            return false;
+            return Vec::new();
         }
         let previous = self
             .selected()
             .map(|entry| (entry.id(), entry.location().directory().to_path_buf()));
-        let mut changed = false;
-        for update in updates {
-            changed |= self.apply_directory_update(update);
-        }
-        if changed {
+        let scans: Vec<_> = updates
+            .into_iter()
+            .filter_map(|update| self.apply_directory_update(update))
+            .collect();
+        if !scans.is_empty() {
             self.restore(previous);
         }
-        changed
+        scans
     }
 
-    fn apply_directory_update(&mut self, update: DirectoryUpdate) -> bool {
-        let Some((_, snapshot)) = self
+    fn apply_directory_update(
+        &mut self,
+        update: DirectoryUpdate,
+    ) -> Option<(InstanceRoot, Option<NonZeroU64>)> {
+        let (root, snapshot) = self
             .roots
             .iter_mut()
             .find(|(root, _)| root == update.root())
-            .filter(|(_, snapshot)| update.matches(snapshot))
-        else {
-            return false;
-        };
-        *snapshot = update.into_discovery();
-        true
+            .filter(|(_, snapshot)| update.matches(snapshot))?;
+        let (discovery, version) = update.into_discovery();
+        *snapshot = discovery;
+        Some((root.clone(), version))
     }
 }

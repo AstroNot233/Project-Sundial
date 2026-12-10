@@ -35,7 +35,8 @@ fn completion_refreshes_the_list_after_reloading_the_default_root() {
         futures::executor::block_on(check_directories(&lifecycle.events(), worker.into(), check))
             .unwrap();
     let update = updates.into_iter().next().unwrap();
-    state.replace_root(&InstanceRoot::Workspace, update.into_discovery());
+    let (discovery, _) = update.into_discovery();
+    state.replace_root(&InstanceRoot::Workspace, discovery);
     assert_eq!(
         state.find(&installed).unwrap().game().unwrap().version(),
         Some("1.21.11")
@@ -71,10 +72,8 @@ fn completion_leaves_another_instance_directory_untouched() {
         check,
     ))
     .unwrap();
-    state.replace_root(
-        &InstanceRoot::Workspace,
-        updates.into_iter().next().unwrap().into_discovery(),
-    );
+    let (discovery, _) = updates.into_iter().next().unwrap().into_discovery();
+    state.replace_root(&InstanceRoot::Workspace, discovery);
     assert!(state.find(&installed).is_none());
     assert_eq!(state.selected().unwrap().location().directory(), selected);
 }

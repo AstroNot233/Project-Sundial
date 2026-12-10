@@ -353,6 +353,23 @@ fn only_a_version_gap_counts_as_a_missed_commit() {
     assert!(super::skips_a_commit(Some(version(4)), version(7)));
 }
 
+#[test]
+fn selection_cannot_acknowledge_a_missed_commit_but_a_scan_can() {
+    let mut binding = super::InstanceSubscriptions {
+        root: InstanceRoot::Workspace,
+        selected_after: None,
+        last_commit: NonZeroU64::new(1),
+        last_scan: None,
+        _subscriptions: crate::event_subscriptions::PanelSubscriptions::new(EventScope::System),
+    };
+    binding.record_selection(NonZeroU64::new(2));
+    assert!(binding.missed_before(NonZeroU64::new(3).unwrap()));
+    binding.record_scan(NonZeroU64::new(2));
+    assert!(!binding.missed_before(NonZeroU64::new(3).unwrap()));
+    binding.record_scan(NonZeroU64::new(1));
+    assert_eq!(binding.seen(), NonZeroU64::new(2));
+}
+
 fn id(directory: &Path) -> &str {
     directory.file_name().unwrap().to_str().unwrap()
 }

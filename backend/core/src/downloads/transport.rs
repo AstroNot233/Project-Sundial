@@ -3,8 +3,9 @@
 
 //! Desktop file transfers through the shared in-process download engine.
 
+use std::convert::Infallible;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Instant;
 
 use axlauncher_download_engine::DownloadEngine;
@@ -154,7 +155,9 @@ impl Downloads {
         digest: Option<ExtraDigest>,
         written: Arc<std::sync::atomic::AtomicU64>,
     ) -> Result<(), DownloadFailure> {
-        let (reply, settled) = tokio::sync::oneshot::channel();
+        let (reply, result) = tokio::sync::oneshot::channel();
+        let (drained, wait) = mpsc::channel();
+        let mut transfer = TransferReply { result, wait };
         engine_thread::submit(engine_thread::Request {
             route: self.route.clone(),
             job: engine_thread::OwnedJob::new(&job, self.route.sources(&job)),
@@ -162,10 +165,27 @@ impl Downloads {
             cancel: self.cancel.clone().unwrap_or_default(),
             written,
             reply,
+            drained,
         })?;
-        settled
+        (&mut transfer.result)
             .await
             .map_err(|_| DownloadFailure::Other("The download thread dropped a transfer.".into()))?
+    }
+}
+
+struct TransferReply {
+    result: tokio::sync::oneshot::Receiver<Result<(), DownloadFailure>>,
+    wait: mpsc::Receiver<Infallible>,
+}
+
+impl Drop for TransferReply {
+    fn drop(&mut self) {
+        // The independent engine thread can drain while this caller still
+        // holds its file locks, even if the async download future is dropped.
+        self.result.close();
+        if let Ok(never) = self.wait.recv() {
+            match never {}
+        }
     }
 }
 
