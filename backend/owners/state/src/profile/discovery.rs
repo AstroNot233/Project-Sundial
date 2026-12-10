@@ -107,19 +107,19 @@ pub fn discover(profiles: &Path) -> ProfileDiscovery {
             Err(error) => result.issues.push(error),
         }
     }
-    result.instances.sort_by(|a, b| {
-        a.profile
-            .name()
-            .cmp(b.profile.name())
-            .then_with(|| a.directory.cmp(&b.directory))
-    });
+    result.instances.sort_by(discovery_order);
     report_duplicate_ids(&result.instances, &mut result.issues);
     result
 }
 
 fn discover_entry(entry: fs::DirEntry) -> Result<Option<DiscoveredProfile>, DiscoveryError> {
-    let directory = entry.path();
-    let metadata = entry.metadata().map_err(|source| DiscoveryError::Read {
+    discover_directory(&entry.path())
+}
+
+/// Reads one instance directory the way [`discover`] reads each child.
+pub fn discover_directory(directory: &Path) -> Result<Option<DiscoveredProfile>, DiscoveryError> {
+    let directory = directory.to_owned();
+    let metadata = fs::symlink_metadata(&directory).map_err(|source| DiscoveryError::Read {
         path: directory.clone(),
         source,
     })?;
@@ -134,6 +134,14 @@ fn discover_entry(entry: fs::DirEntry) -> Result<Option<DiscoveredProfile>, Disc
         return Ok(None);
     }
     Ok(profile?.map(|profile| DiscoveredProfile { directory, profile }))
+}
+
+/// The order [`discover`] lists profiles in: by display name, then directory.
+pub fn discovery_order(a: &DiscoveredProfile, b: &DiscoveredProfile) -> std::cmp::Ordering {
+    a.profile
+        .name()
+        .cmp(b.profile.name())
+        .then_with(|| a.directory.cmp(&b.directory))
 }
 
 fn report_duplicate_ids(instances: &[DiscoveredProfile], issues: &mut Vec<DiscoveryError>) {

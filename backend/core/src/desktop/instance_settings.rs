@@ -319,8 +319,9 @@ fn commit_heap(
     .map_err(EditError::Instance)?;
     let saved = saved.memory();
     if saved != instance.heap {
-        commits.publish(
-            Some(instance.event_id()),
+        commits.publish_in_place(
+            instance.directory(),
+            instance.event_id(),
             InstanceChange::HeapChanged(saved),
         );
     }
@@ -361,8 +362,9 @@ fn commit_name(
     )
     .map_err(EditError::Instance)?;
     if saved.instance.name != instance.name {
-        commits.publish(
-            Some(instance.event_id()),
+        commits.publish_in_place(
+            instance.directory(),
+            instance.event_id(),
             InstanceChange::Renamed {
                 display_name_changed: true,
                 folder: None,

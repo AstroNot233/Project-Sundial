@@ -272,7 +272,15 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
             let scope = root.scope(&data.clone().into(), &events);
             let discovery = axlauncher_core::desktop::instance_model::discover_root(&data, &root);
             view.instance_committed(
-                (scope, version, commit, None, Some(Arc::new(discovery))),
+                (
+                    scope,
+                    version,
+                    commit,
+                    None,
+                    Some(axlauncher_core::desktop::instances::RootUpdate::Rescanned(
+                        std::sync::Arc::new(discovery),
+                    )),
+                ),
                 cx,
             );
             assert_eq!(view.selected_instance_id(), Some(left_id));

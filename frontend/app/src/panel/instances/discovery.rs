@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::instance_model::{
-    Instance, InstanceDiscovery, InstanceId, InstanceRoot,
+    Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceId, InstanceRoot,
 };
 use axlauncher_core::desktop::instance_queries::{
     DirectoryCheck, DirectoryUpdate, InstanceReadError, check_directories,
 };
+use axlauncher_core::desktop::instances::RootUpdate;
 use axlauncher_ui::{Context, Task};
 
 use super::RootView;
@@ -134,6 +136,38 @@ impl InstancesState {
                 (root, snapshot)
             })
             .collect();
+        self.restore(previous);
+    }
+
+    /// Applies one commit's root change, patching a single row when it can.
+    pub(super) fn apply_update(&mut self, root: &InstanceRoot, update: RootUpdate) {
+        match update {
+            RootUpdate::Rescanned(discovery) => {
+                self.replace_root(root, Arc::unwrap_or_clone(discovery));
+            }
+            RootUpdate::Entry { instance, snapshot } => {
+                self.replace_entry(root, Arc::unwrap_or_clone(instance), snapshot);
+            }
+        }
+    }
+
+    fn replace_entry(
+        &mut self,
+        root: &InstanceRoot,
+        instance: Instance,
+        snapshot: InstanceDirectorySnapshot,
+    ) {
+        let previous = self
+            .selected()
+            .map(|entry| (entry.id(), entry.location().directory().to_path_buf()));
+        let Some((_, discovery)) = self
+            .roots
+            .iter_mut()
+            .find(|(candidate, _)| candidate == root)
+        else {
+            return;
+        };
+        discovery.apply_entry(instance, snapshot);
         self.restore(previous);
     }
 

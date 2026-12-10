@@ -5,16 +5,13 @@
 
 use std::collections::HashSet;
 use std::num::NonZeroU64;
-use std::sync::Arc;
 
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::events::{EventOrigin, EventScope, EventView};
-use axlauncher_core::desktop::instance_model::{
-    Instance, InstanceDiscovery, InstanceId, InstanceRoot,
-};
+use axlauncher_core::desktop::instance_model::{Instance, InstanceId, InstanceRoot};
 use axlauncher_core::desktop::instances::{
     InstanceChange, InstanceCommit, InstanceCommitted, InstanceCreation, InstanceFolderMove,
-    InstanceSelectionSlot, InstanceSessionApplied,
+    InstanceSelectionSlot, InstanceSessionApplied, RootUpdate,
 };
 use axlauncher_core::desktop::settings::SettingsSnapshot;
 use axlauncher_ui::Context;
@@ -27,7 +24,7 @@ type Projection = (
     NonZeroU64,
     InstanceCommit,
     Option<InstanceSelectionSlot>,
-    Option<Arc<InstanceDiscovery>>,
+    Option<RootUpdate>,
 );
 
 pub(in crate::panel) struct InstanceSubscriptions {
@@ -109,7 +106,7 @@ impl RootView {
 
     fn instance_committed(
         &mut self,
-        (scope, version, commit, selection, discovery): Projection,
+        (scope, version, commit, selection, update): Projection,
         cx: &mut Context<'_, Self>,
     ) {
         if !self.instance_subscriptions.contains_key(&scope) {
@@ -135,15 +132,28 @@ impl RootView {
             InstanceChange::JavaPreferenceChanged { .. } | InstanceChange::JavaCatalogChanged => {
                 self.project_java_commit(commit);
             }
-            _ if let Some(discovery) = discovery => {
-                self.project_root_commit(&root, commit, selection, select_created, discovery);
-                self.sync_modpack_context(cx);
-                self.refresh_java_after_folder_change(&root, commit.change(), cx);
-                self.defer_content_index(cx);
+            _ if let Some(update) = update => {
+                let refresh_content = refreshes_content(&update, commit.change());
+                self.project_root_commit(&root, commit, selection, select_created, update);
+                self.after_root_commit(&root, commit.change(), refresh_content, cx);
             }
             _ => {}
         }
         cx.notify();
+    }
+
+    fn after_root_commit(
+        &mut self,
+        root: &InstanceRoot,
+        change: InstanceChange,
+        refresh_content: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.sync_modpack_context(cx);
+        self.refresh_java_after_folder_change(root, change, cx);
+        if refresh_content {
+            self.defer_content_index(cx);
+        }
     }
 
     fn refresh_java_after_folder_change(
@@ -183,7 +193,7 @@ impl RootView {
         commit: InstanceCommit,
         selection: Option<InstanceSelectionSlot>,
         select_created: bool,
-        discovery: Arc<InstanceDiscovery>,
+        update: RootUpdate,
     ) {
         let relevant = self
             .instances
@@ -193,8 +203,7 @@ impl RootView {
         let moved = relevant
             .then(|| self.selected_folder_move(commit.change()))
             .flatten();
-        self.instances
-            .replace_root(root, Arc::unwrap_or_clone(discovery));
+        self.instances.apply_update(root, update);
         if !relevant {
             return;
         }
@@ -286,13 +295,28 @@ impl RootView {
     }
 }
 
+/// Whether a commit can change what the content index shows.
+///
+/// A display name or heap edit patches one row and leaves its content alone.
+fn refreshes_content(update: &RootUpdate, change: InstanceChange) -> bool {
+    !matches!(update, RootUpdate::Entry { .. })
+        || !matches!(
+            change,
+            InstanceChange::HeapChanged(_)
+                | InstanceChange::Renamed {
+                    display_name_changed: true,
+                    folder: None,
+                }
+        )
+}
+
 fn project(event: &EventView<InstanceCommitted>) -> Option<Projection> {
     Some((
         event.scope(),
         event.state_version()?,
         event.payload().commit(),
         event.payload().take_selection_slot(),
-        event.payload().discovery(),
+        event.payload().update(),
     ))
 }
 

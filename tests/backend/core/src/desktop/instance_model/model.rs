@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use axlauncher_storage::{DirectoryDocument, VersionPath};
 
+use super::discovery::{minecraft_tree, read_snapshot};
 use super::*;
 use crate::desktop::{events::DesktopLifecycle, launching::LaunchJob};
 

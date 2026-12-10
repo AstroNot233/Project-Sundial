@@ -227,3 +227,63 @@ fn java_preference_observations_follow_changes_and_registration_removal() {
     }
     assert!(updates.try_recv().is_err());
 }
+
+struct Updates(mpsc::Sender<Option<crate::desktop::instances::RootUpdate>>);
+
+impl PostHook<InstanceCommitted> for Updates {
+    async fn after(
+        &self,
+        event: &EventEnvelope<InstanceCommitted>,
+        _: DispatchOutcome,
+    ) -> Result<(), CallbackError> {
+        self.0.send(event.payload().update()).unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn an_in_place_rename_publishes_only_the_renamed_entry_with_a_fresh_stamp() {
+    use crate::desktop::instances::RootUpdate;
+
+    let root = tempfile::tempdir().unwrap();
+    let lifecycle = DesktopLifecycle::start().unwrap();
+    let events = lifecycle.events();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let instances = DesktopInstances::new(data.clone(), &events);
+    create_profile(&instances, "Other");
+    let directory = create_profile(&instances, "Original");
+    let before = crate::desktop::instance_model::discover_root(
+        &data,
+        &crate::desktop::instance_model::InstanceRoot::Workspace,
+    );
+    let (sender, updates) = mpsc::channel();
+    let _observation = events
+        .register(
+            instances.scope(),
+            Registration::post_hook(
+                CallbackOptions::new("instance-updates-test", 0, DEADLINE),
+                Updates(sender),
+            ),
+        )
+        .unwrap();
+    let target = InstanceTarget::new(
+        &profile::discover(data.path(DataPath::Profiles))
+            .instances
+            .into_iter()
+            .find(|entry| entry.directory == directory)
+            .unwrap(),
+        &data,
+    );
+    commit_name(&instances, &target, "Renamed", &EditCancellation::default()).unwrap();
+    let Some(RootUpdate::Entry { instance, snapshot }) = updates.recv_timeout(DEADLINE).unwrap()
+    else {
+        panic!("an in-place rename must publish one entry");
+    };
+    assert_eq!(instance.location().directory(), directory);
+    assert_eq!(instance.name(), "Renamed");
+    assert!(!snapshot.same_scan(before.directory_snapshot()));
+    let mut patched = before;
+    patched.apply_entry(std::sync::Arc::unwrap_or_clone(instance), snapshot);
+    let names: Vec<_> = patched.instances.iter().map(Instance::name).collect();
+    assert_eq!(names, ["Other", "Renamed"]);
+}
