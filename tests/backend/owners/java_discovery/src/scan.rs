@@ -55,31 +55,9 @@ fn a_symlink_can_name_a_java_home_but_cannot_extend_the_search() {
     );
 }
 
-#[test]
-fn cancellation_stops_scanning_even_after_emitting_a_candidate() {
-    let root = tempfile::tempdir().unwrap();
-    let first = java(&root.path().join("first"));
-    java(&root.path().join("second"));
-    let cancellation = Cancellation::default();
+pub(crate) fn collect(run: impl FnOnce(&mut Scanner<'_>)) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let result = Scanner::new(&cancellation, &mut |path| {
-        found.push(path);
-        cancellation.cancel();
-        Ok(())
-    })
-    .conventional_roots([root.path().join("first"), root.path().join("second")]);
-
-    assert_eq!(found, [first]);
-    assert_eq!(result.unwrap_err(), "Java discovery cancelled.");
-}
-
-pub(crate) fn collect(run: impl FnOnce(&mut Scanner<'_>) -> Result<(), String>) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    run(&mut Scanner::new(&Cancellation::default(), &mut |path| {
-        found.push(path);
-        Ok(())
-    }))
-    .unwrap();
+    run(&mut Scanner::new(&mut |path| found.push(path)));
     found
 }
 

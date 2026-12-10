@@ -17,10 +17,9 @@ mod dev_tools;
 #[path = "event_paths/dependency_graph.rs"]
 mod event_graph;
 
-const WORKER_IMPLEMENTATIONS: [&str; 5] = [
+const WORKER_IMPLEMENTATIONS: [&str; 4] = [
     "axlauncher_accounts",
     "axlauncher_download_engine",
-    "axlauncher_java_discovery",
     "axlauncher_install_runtime",
     "axlauncher_modrinth",
 ];
@@ -124,10 +123,9 @@ fn core_edge(owner: &str, dependency: &str, target_dir: &Path) -> bool {
             instance_content_edge(owner, dependency)
         }
         "axlauncher_spi" => matches!(dependency, "axlauncher_domain" | "axlauncher_network_spi"),
-        "axlauncher_java_discovery" => matches!(
-            dependency,
-            "axlauncher_launch" | "axlauncher_storage" | "axlauncher_worker"
-        ),
+        "axlauncher_java_discovery" => {
+            matches!(dependency, "axlauncher_launch" | "axlauncher_storage")
+        }
         "axlauncher_content_catalog" => matches!(
             dependency,
             "axlauncher_network" | "axlauncher_network_spi" | "axlauncher_spi"

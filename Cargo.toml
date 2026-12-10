@@ -19,6 +19,7 @@ members = [
   "backend/owners/crash_analysis",
   "backend/owners/game_window",
   "backend/owners/install",
+  "backend/owners/java_discovery",
   "backend/owners/launch",
   "backend/owners/loader",
   "backend/owners/log_share",
@@ -34,7 +35,6 @@ members = [
   "backend/workers/download",
   "backend/workers/host",
   "backend/workers/installation",
-  "backend/workers/java_discovery",
   "backend/workers/modrinth",
   "frontend/app",
   "frontend/content-render",
@@ -161,6 +161,7 @@ axlauncher_i18n = { path = "shared/i18n" }
 axlauncher_install = { path = "backend/owners/install" }
 axlauncher_install_runtime = { path = "backend/workers/installation" }
 axlauncher_instance_content = { path = "backend/owners/content/instance_content" }
+axlauncher_java_discovery = { path = "backend/owners/java_discovery" }
 axlauncher_launch = { path = "backend/owners/launch" }
 axlauncher_loader = { path = "backend/owners/loader" }
 axlauncher_mc_version = { path = "backend/owners/mc_version" }

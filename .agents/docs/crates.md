@@ -197,7 +197,7 @@ queueing and transfer.
 | `axlauncher_state` | [state](../../backend/owners/state/src/lib.rs) | Launcher settings and instance persistence, plus the in-memory `StateStore` implementation. |
 | `axlauncher_accounts` | [accounts](../../backend/workers/accounts/src/lib.rs) | The account document, authentication and credential lifecycle. |
 | `axlauncher_download_engine` | [download_engine](../../backend/workers/download/src/lib.rs) | Execution and progress reporting for file downloads. |
-| `axlauncher_java_discovery` | [java_discovery](../../backend/workers/java_discovery/src/lib.rs) | On-demand, read-only system Java candidate enumeration in an embedded worker. |
+| `axlauncher_java_discovery` | [java_discovery](../../backend/owners/java_discovery/src/lib.rs) | Read-only system Java candidate enumeration that Core runs on a blocking thread. |
 | `axlauncher_modrinth` | [Modrinth worker adapter](../../backend/workers/modrinth/src/lib.rs) | Hosts the Modrinth catalog client, handles cancellation and relays results over the worker protocol. |
 | `axlauncher_worker` | [worker](../../backend/workers/host/src/lib.rs) | Verified native loading, request framing, and shared process lifetime. |
 | `axlauncher_install` | [install](../../backend/owners/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
@@ -211,9 +211,9 @@ queueing and transfer.
 | `axlauncher_frontend` | [frontend](../../frontend/app/src/lib.rs) | Root view, interaction state, windows and UI task lifecycle. |
 | `axlauncher_modpack` | [modpack](../../backend/owners/modpack/src/lib.rs) | Pure readers for modpack distribution inputs, plus file selection and override planning. It uses provider contracts and pure pack types from domain. Core owns acquisition, staging and publication. |
 | `axlauncher_mmc_convert` | [mmc-convert](../../tools/mmc-convert/src/main.rs) | Standalone conversion of selected MultiMC exports into native, isolated profiles. It uses the archive reader and backend owners directly, without Core, the desktop scheduler or the event bus. |
-| `axlauncher_platform_windows` | [Windows](../../host/windows/src/main.rs) | Windows executable shell. Embeds the five worker images and delegates to `axlauncher_host::run`. |
-| `axlauncher_platform_linux` | [Linux](../../host/linux/src/main.rs) | Linux executable shell. Embeds the five worker images and delegates to `axlauncher_host::run`. |
-| `axlauncher_platform_macos` | [macOS](../../host/macos/src/main.rs) | macOS executable shell. Embeds the five worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_windows` | [Windows](../../host/windows/src/main.rs) | Windows executable shell. Embeds the four worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_linux` | [Linux](../../host/linux/src/main.rs) | Linux executable shell. Embeds the four worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_macos` | [macOS](../../host/macos/src/main.rs) | macOS executable shell. Embeds the four worker images and delegates to `axlauncher_host::run`. |
 | `axlauncher_attributes` | [attributes](../../shared/attributes/src/lib.rs) | Zero-dependency compile-time `#[compat]` and `#[compat_scope]` proc-macro markers for tracked compatibility branches. |
 | `axlauncher_i18n` | [i18n](../../shared/i18n/src/lib.rs) | Embedded desktop translation catalogs, locale-tag lookup with source-catalog and key fallback, and interpolation. It has no launcher, settings, UI or GPUI dependency, so the package can move to its own repository unchanged. The frontend keeps the `LauncherLanguage` mapping, its active-language global and its window refresh. This is the one package whose tests live inside the crate (`src/tests.rs`) rather than under `tests/`, because a moved crate must still compile and test on its own; the move and its proof are recorded in the pull request that created it. |
 | `axlauncher_policy_tests` | [tests](../../tests/tests) | Repository policies, architecture checks and cross-crate SPI contract tests. |
@@ -267,9 +267,8 @@ queueing and transfer.
    State and launch may depend on storage for managed paths and atomic writes. Only
    storage may depend on its internal layout crate. The account
    and download workers use storage, network, and the shared worker protocol.
-   Java discovery uses storage for system locations, launch for executable
-   probes and validation, and the shared worker protocol for its only desktop
-   interface. No production crate links to the Java discovery implementation.
+   Java discovery uses storage for system locations and launch for executable
+   probes and validation. Core calls it directly on a blocking thread.
    Core validates heap and display name edits in process with the
    `axlauncher_domain` rules before State commits them.
    The Modrinth worker depends on `axlauncher_worker` for its versioned wire
@@ -299,15 +298,13 @@ queueing and transfer.
    with replaceable providers.
 
 `unsafe_code` is denied throughout the workspace. The only exceptions are the
-verified image loader, the versioned account, download, Java discovery,
-settings, installation and Modrinth C ABI exports, and the installation worker's
+verified image loader, the versioned account, download, installation and
+Modrinth C ABI exports, and the installation worker's
 platform-specific process-tree containment, game process-tree containment in launch, and native game-window enumeration and close requests in game_window; a policy test checks each exact
 file and function. Account workers remain live for in-flight work,
 a pending profile selection, or sessions that have no recoverable credential
 in the system store. Otherwise the last request closes the child and releases
 its scratch files. Download batches hold one worker across file requests and queue files at a bounded width. The engine admits connections and applies shared bandwidth limits.
-Java discovery stays live only while a request is pending, without a lease. The
-settings process retains no data or lease after its last request.
 Modrinth requests use a process slot scoped to the active data, cache and
 profiles roots. A caller can lease that slot for a group of lookups; otherwise
 the last reply releases it. Only the provider's cooldown is shared across

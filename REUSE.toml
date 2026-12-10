@@ -104,6 +104,7 @@ SPDX-License-Identifier = "GPL-3.0-only"
 [[annotations]]
 path = [
   "backend/workers/**",
+  "backend/owners/java_discovery/**",
   "backend/owners/network/src/metadata.rs",
   "backend/owners/install/src/loader.rs",
   "backend/owners/install/src/prepare.rs",
@@ -116,6 +117,7 @@ path = [
   "scripts/desktop.ts",
   "scripts/tech-debt-client.ts",
   "tests/backend/workers/**",
+  "tests/backend/owners/java_discovery/**",
   "backend/core/src/desktop/instance_settings.rs",
   "frontend/app/src/panel/memory_edits.rs",
   "tests/backend/core/src/desktop/instance_settings.rs",

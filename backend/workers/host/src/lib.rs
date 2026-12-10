@@ -8,8 +8,6 @@ mod download_progress;
 pub mod downloads;
 #[path = "workers/installation.rs"]
 pub mod installation;
-#[path = "workers/java_discovery.rs"]
-pub mod java_discovery;
 #[path = "workers/modrinth.rs"]
 pub mod modrinth;
 

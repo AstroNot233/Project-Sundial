@@ -22,7 +22,6 @@ impl Image {
         let symbol: &[u8] = match kind {
             WorkerLibrary::Downloads => b"axlauncher_downloads_v1\0",
             WorkerLibrary::Accounts => b"axlauncher_accounts_v1\0",
-            WorkerLibrary::JavaDiscovery => b"axlauncher_java_discovery_v1\0",
             WorkerLibrary::Install => b"axlauncher_install_v1\0",
             WorkerLibrary::Modrinth => b"axlauncher_modrinth_v1\0",
         };

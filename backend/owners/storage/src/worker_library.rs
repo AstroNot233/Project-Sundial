@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 pub enum WorkerLibrary {
     Downloads,
     Accounts,
-    JavaDiscovery,
     Install,
     Modrinth,
 }
@@ -17,7 +16,6 @@ impl WorkerLibrary {
         match self {
             Self::Downloads => "downloads",
             Self::Accounts => "accounts",
-            Self::JavaDiscovery => "java-discovery",
             Self::Install => "install",
             Self::Modrinth => "modrinth",
         }
@@ -27,7 +25,6 @@ impl WorkerLibrary {
         match self {
             Self::Downloads => "downloads",
             Self::Accounts => "accounts",
-            Self::JavaDiscovery => "java",
             Self::Install => "install",
             Self::Modrinth => "content",
         }

@@ -46,8 +46,7 @@ const EXPLORATION_KEYWORDS: &[&str] = &[
     "minecraft",
 ];
 
-pub(super) fn scan(scanner: &mut Scanner<'_>, paths: WindowsJavaPaths) -> Result<(), String> {
-    scanner.checkpoint()?;
+pub(super) fn scan(scanner: &mut Scanner<'_>, paths: WindowsJavaPaths) {
     let WindowsJavaPaths {
         drives,
         exploration_roots,
@@ -55,59 +54,46 @@ pub(super) fn scan(scanner: &mut Scanner<'_>, paths: WindowsJavaPaths) -> Result
         working_directory,
         store_runtime_root,
     } = paths;
-    scan_program_files(scanner, &exploration_roots)?;
-    let roots = exploration_seeds(scanner, exploration_roots, &drives)?;
-    explore(scanner, roots)?;
+    scan_program_files(scanner, &exploration_roots);
+    let roots = exploration_seeds(exploration_roots, &drives);
+    explore(scanner, roots);
     for home in registry_homes {
-        candidate_in_home(scanner, &home)?;
+        candidate_in_home(scanner, &home);
     }
-    scanner.checkpoint()?;
     if let Some(root) = working_directory
         && let Some(path) = executable_in(&root, JavaMode::Console)
     {
-        scanner.candidate(path)?;
+        scanner.candidate(path);
     }
     if let Some(root) = store_runtime_root {
-        store_executables(scanner, &root)?;
+        store_executables(scanner, &root);
     }
-    scanner.checkpoint()
 }
 
-fn scan_program_files(scanner: &mut Scanner<'_>, roots: &[PathBuf]) -> Result<(), String> {
+fn scan_program_files(scanner: &mut Scanner<'_>, roots: &[PathBuf]) {
     scanner.conventional_roots(roots.iter().filter(|path| is_program_files(path)).cloned())
 }
 
-fn exploration_seeds(
-    scanner: &mut Scanner<'_>,
-    mut roots: Vec<PathBuf>,
-    drives: &[PathBuf],
-) -> Result<Vec<PathBuf>, String> {
+fn exploration_seeds(mut roots: Vec<PathBuf>, drives: &[PathBuf]) -> Vec<PathBuf> {
     for drive in drives {
-        scanner.checkpoint()?;
         for path in children(drive) {
-            scanner.checkpoint()?;
             roots.extend((path.is_dir() && is_installation_root(&path)).then_some(path));
         }
     }
-    Ok(roots)
+    roots
 }
 
-fn explore(
-    scanner: &mut Scanner<'_>,
-    roots: impl IntoIterator<Item = PathBuf>,
-) -> Result<(), String> {
+fn explore(scanner: &mut Scanner<'_>, roots: impl IntoIterator<Item = PathBuf>) {
     let mut queue: VecDeque<_> = roots.into_iter().map(|root| (root, 0)).collect();
     let mut visited = HashSet::new();
     while let Some((path, depth)) = queue.pop_front() {
-        scanner.checkpoint()?;
         let Some(directory) = exploration_directory(path) else {
             continue;
         };
         if visited.insert(directory.clone()) {
-            scan_children(scanner, &directory, depth, &mut queue)?;
+            scan_children(scanner, &directory, depth, &mut queue);
         }
     }
-    Ok(())
 }
 
 fn exploration_directory(path: PathBuf) -> Option<PathBuf> {
@@ -123,14 +109,13 @@ fn scan_children(
     directory: &Path,
     depth: u8,
     queue: &mut VecDeque<(PathBuf, u8)>,
-) -> Result<(), String> {
+) {
     for child in children(directory) {
-        scanner.checkpoint()?;
         if !child.is_dir() || excluded_from_discovery(&child) {
             continue;
         }
         if let Some(path) = executable_in(&child, JavaMode::Console) {
-            scanner.candidate(path)?;
+            scanner.candidate(path);
         }
         if depth < EXPLORATION_DEPTH
             && directory_name(&child).is_some_and(|name| may_descend(&name))
@@ -138,26 +123,23 @@ fn scan_children(
             queue.push_back((child, depth + 1));
         }
     }
-    Ok(())
 }
 
-fn store_executables(scanner: &mut Scanner<'_>, root: &Path) -> Result<(), String> {
-    scanner.checkpoint()?;
+fn store_executables(scanner: &mut Scanner<'_>, root: &Path) {
     let Ok(root) = dunce::canonicalize(root) else {
-        return Ok(());
+        return;
     };
     if excluded_from_discovery(&root) {
-        return Ok(());
+        return;
     }
     visit_directories(scanner, &root, |scan, component| {
         if directory_name(&component).is_some_and(|name| name.starts_with("java-runtime")) {
-            store_component(scan, &component)?;
+            store_component(scan, &component);
         }
-        Ok(())
-    })
+    });
 }
 
-fn store_component(scanner: &mut Scanner<'_>, component: &Path) -> Result<(), String> {
+fn store_component(scanner: &mut Scanner<'_>, component: &Path) {
     visit_directories(scanner, component, |scan, architecture| {
         visit_directories(scan, &architecture, |scan, home| {
             candidate_in_home(scan, &home)
@@ -165,27 +147,22 @@ fn store_component(scanner: &mut Scanner<'_>, component: &Path) -> Result<(), St
     })
 }
 
-fn candidate_in_home(scanner: &mut Scanner<'_>, home: &Path) -> Result<(), String> {
-    scanner.checkpoint()?;
+fn candidate_in_home(scanner: &mut Scanner<'_>, home: &Path) {
     if let Some(path) = executable_in_home(home, JavaMode::Console) {
-        scanner.candidate(path)?;
+        scanner.candidate(path);
     }
-    Ok(())
 }
 
 fn visit_directories(
     scanner: &mut Scanner<'_>,
     root: &Path,
-    mut visit: impl FnMut(&mut Scanner<'_>, PathBuf) -> Result<(), String>,
-) -> Result<(), String> {
-    scanner.checkpoint()?;
+    mut visit: impl FnMut(&mut Scanner<'_>, PathBuf),
+) {
     for path in children(root) {
-        scanner.checkpoint()?;
         if path.is_dir() {
-            visit(scanner, path)?;
+            visit(scanner, path);
         }
     }
-    Ok(())
 }
 
 fn children(root: &Path) -> impl Iterator<Item = PathBuf> + use<> {
@@ -234,5 +211,5 @@ fn version_directory(name: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/java_discovery/src/windows.rs"]
+#[path = "../../../../tests/backend/owners/java_discovery/src/windows.rs"]
 mod tests;

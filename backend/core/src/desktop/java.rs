@@ -16,7 +16,6 @@ use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_state::javas::{self, Javas, JavasError};
 use axlauncher_storage::{DataDir, DataPath, GameAccess, LockError};
 use axlauncher_worker::installation::JavaPaths;
-use axlauncher_worker::java_discovery;
 
 use super::{
     events::DesktopEvents,
@@ -229,22 +228,28 @@ fn inspect_registered(inspector: &SystemJava, saved: &Javas) -> Vec<JavaRuntime>
 
 /// Loads the Java list at application startup, discovering only when it is empty.
 pub fn startup(data: &DataDir) -> Result<JavaCatalog, JavaCatalogError> {
-    discover_with(data, true, || scan(data), SystemJava::from_environment)
+    discover_with(
+        data,
+        true,
+        axlauncher_java_discovery::scan,
+        SystemJava::from_environment,
+    )
 }
 
 /// Scans the machine and merges the results into the saved Java list.
 pub fn discover(data: &DataDir) -> Result<JavaCatalog, JavaCatalogError> {
-    discover_with(data, false, || scan(data), SystemJava::from_environment)
-}
-
-fn scan(data: &DataDir) -> Result<Vec<PathBuf>, String> {
-    super::on_worker(java_discovery::scan(data)).map_err(|error| error.to_string())?
+    discover_with(
+        data,
+        false,
+        axlauncher_java_discovery::scan,
+        SystemJava::from_environment,
+    )
 }
 
 fn discover_with(
     data: &DataDir,
     only_if_empty: bool,
-    scan: impl FnOnce() -> Result<Vec<PathBuf>, String>,
+    scan: impl FnOnce() -> Vec<PathBuf>,
     inspect: impl FnOnce() -> SystemJava,
 ) -> Result<JavaCatalog, JavaCatalogError> {
     let saved = javas::load(data)?;
@@ -254,16 +259,7 @@ fn discover_with(
     let started = Instant::now();
     let _span = operation_span("java.discovery", TraceContext::root()).entered();
     let metrics = Metrics::global();
-    let candidates = match scan() {
-        Ok(candidates) => candidates,
-        Err(error) => {
-            metrics.counter(metric::JAVA_DISCOVERY_FAILURES).inc();
-            metrics
-                .histogram(metric::JAVA_DISCOVERY_DURATION)
-                .observe(started.elapsed());
-            return Err(JavaCatalogError::Discovery(error));
-        }
-    };
+    let candidates = scan();
     metrics.counter(metric::JAVA_DISCOVERY_RUNS).inc();
     metrics
         .counter(metric::JAVA_DISCOVERY_CANDIDATES)

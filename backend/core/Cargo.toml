@@ -24,6 +24,7 @@ axlauncher_download_spi = { workspace = true }
 axlauncher_event = { workspace = true }
 axlauncher_install = { workspace = true }
 axlauncher_instance_content = { workspace = true }
+axlauncher_java_discovery = { workspace = true }
 axlauncher_launch = { workspace = true }
 axlauncher_loader = { workspace = true }
 axlauncher_log_share = { workspace = true }

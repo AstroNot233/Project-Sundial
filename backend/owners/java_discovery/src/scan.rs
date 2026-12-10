@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use axlauncher_launch::java_paths::{bundle_home, executable_in_home, managed_executable};
 use axlauncher_launch::{JavaMode, JavaRuntime};
-use axlauncher_worker::Cancellation;
 
 #[cfg(windows)]
 use axlauncher_launch::java_paths::excluded_from_discovery;
@@ -12,67 +11,48 @@ use axlauncher_launch::java_paths::excluded_from_discovery;
 const SEARCH_DEPTH: u8 = 3;
 
 pub(super) struct Scanner<'scan> {
-    cancellation: &'scan Cancellation,
-    emit: &'scan mut dyn FnMut(PathBuf) -> Result<(), String>,
+    emit: &'scan mut dyn FnMut(PathBuf),
 }
 
 impl<'scan> Scanner<'scan> {
-    pub(super) fn new(
-        cancellation: &'scan Cancellation,
-        emit: &'scan mut dyn FnMut(PathBuf) -> Result<(), String>,
-    ) -> Self {
-        Self { cancellation, emit }
+    pub(super) fn new(emit: &'scan mut dyn FnMut(PathBuf)) -> Self {
+        Self { emit }
     }
 
-    pub(super) fn checkpoint(&self) -> Result<(), String> {
-        self.cancellation
-            .is_pending()
-            .then_some(())
-            .ok_or_else(|| "Java discovery cancelled.".to_owned())
+    pub(super) fn candidate(&mut self, path: PathBuf) {
+        (self.emit)(path);
     }
 
-    pub(super) fn candidate(&mut self, path: PathBuf) -> Result<(), String> {
-        self.checkpoint()?;
-        (self.emit)(path)
-    }
-
-    pub(super) fn conventional_roots(
-        &mut self,
-        roots: impl IntoIterator<Item = PathBuf>,
-    ) -> Result<(), String> {
+    pub(super) fn conventional_roots(&mut self, roots: impl IntoIterator<Item = PathBuf>) {
         for root in roots {
-            self.conventional(&root, SEARCH_DEPTH)?;
+            self.conventional(&root, SEARCH_DEPTH);
         }
-        self.checkpoint()
     }
 
-    fn conventional(&mut self, root: &Path, depth: u8) -> Result<(), String> {
-        self.checkpoint()?;
+    fn conventional(&mut self, root: &Path, depth: u8) {
         #[cfg(windows)]
         if excluded_from_discovery(root)
             || dunce::canonicalize(root).is_ok_and(|path| excluded_from_discovery(&path))
         {
-            return Ok(());
+            return;
         }
         if let Some(path) = conventional_executable(root) {
             return self.candidate(path);
         }
         if depth == 0 {
-            return Ok(());
+            return;
         }
         let Ok(entries) = fs::read_dir(root) else {
-            return Ok(());
+            return;
         };
         for entry in entries.flatten() {
-            self.checkpoint()?;
             let next_depth = match entry.file_type() {
                 Ok(kind) if kind.is_dir() => depth - 1,
                 Ok(kind) if kind.is_symlink() => 0,
                 _ => continue,
             };
-            self.conventional(&entry.path(), next_depth)?;
+            self.conventional(&entry.path(), next_depth);
         }
-        Ok(())
     }
 }
 
@@ -87,5 +67,5 @@ fn conventional_executable(root: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/java_discovery/src/scan.rs"]
+#[path = "../../../../tests/backend/owners/java_discovery/src/scan.rs"]
 pub(super) mod tests;

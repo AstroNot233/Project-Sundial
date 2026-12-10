@@ -3,7 +3,7 @@ name = "axlauncher_java_discovery"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "System Java candidate enumeration for the embedded discovery worker"
+description = "System Java candidate enumeration for desktop discovery"
 repository.workspace = true
 license.workspace = true
 
@@ -14,7 +14,6 @@ ignored = ["tempfile"]
 [dependencies]
 axlauncher_launch = { workspace = true }
 axlauncher_storage = { workspace = true }
-axlauncher_worker = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

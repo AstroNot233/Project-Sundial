@@ -7,7 +7,6 @@ use std::sync::Arc;
 use crate::account_client;
 use crate::accounts::Reply;
 use crate::client::Service;
-use crate::java_discovery;
 use crate::modrinth;
 use crate::native::{self, Image, WORKER_ARGUMENT};
 
@@ -15,7 +14,6 @@ use crate::native::{self, Image, WORKER_ARGUMENT};
 pub struct Images {
     pub downloads: Image,
     pub accounts: Image,
-    pub java_discovery: Image,
     pub install: Image,
     pub modrinth: Image,
 }
@@ -24,14 +22,12 @@ impl Images {
     pub const fn new(
         downloads: &'static [u8],
         accounts: &'static [u8],
-        java_discovery: &'static [u8],
         install: &'static [u8],
         modrinth: &'static [u8],
     ) -> Self {
         Self {
             downloads: Image::new(WorkerLibrary::Downloads, downloads),
             accounts: Image::new(WorkerLibrary::Accounts, accounts),
-            java_discovery: Image::new(WorkerLibrary::JavaDiscovery, java_discovery),
             install: Image::new(WorkerLibrary::Install, install),
             modrinth: Image::new(WorkerLibrary::Modrinth, modrinth),
         }
@@ -51,7 +47,6 @@ impl Images {
 
     fn configure_services(self, executable: Result<PathBuf, String>) {
         crate::downloads::configure(self.downloads, executable.clone());
-        java_discovery::configure(self.java_discovery, executable.clone());
         account_client::configure(self.accounts, executable.clone());
         modrinth::configure(self.modrinth, executable.clone());
         crate::installer_client::configure(self.install, executable);
@@ -63,7 +58,6 @@ impl Images {
         let catalogs = modrinth::take_workers();
         let installs = crate::installer_client::close();
         crate::downloads::close();
-        java_discovery::close();
         for worker in &accounts {
             worker.close();
         }
@@ -96,15 +90,10 @@ impl Images {
         else {
             return crate::server::startup_failed("invalid worker arguments");
         };
-        let Some(image) = [
-            self.downloads,
-            self.accounts,
-            self.java_discovery,
-            self.install,
-            self.modrinth,
-        ]
-        .into_iter()
-        .find(|image| image.matches(&kind)) else {
+        let Some(image) = [self.downloads, self.accounts, self.install, self.modrinth]
+            .into_iter()
+            .find(|image| image.matches(&kind))
+        else {
             return crate::server::startup_failed("unknown embedded worker");
         };
         native::run(image, Path::new(&path)).unwrap_or_else(crate::server::startup_failed)
@@ -127,7 +116,6 @@ impl WorkerShutdown {
             worker.close_and_wait();
         }
         crate::downloads::wait_closed();
-        java_discovery::wait_closed();
         self.installs.reap();
     }
 }

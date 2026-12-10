@@ -17,8 +17,6 @@ use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
 mod accounts;
 #[path = "embedded_workers/installation.rs"]
 mod installation;
-#[path = "embedded_workers/java_discovery.rs"]
-mod java_discovery;
 #[path = "embedded_workers/lifecycle.rs"]
 mod lifecycle;
 #[path = "embedded_workers/log_files.rs"]
@@ -65,7 +63,6 @@ impl Fixture {
                 Images::new(
                     image("AXLAUNCHER_DOWNLOAD_IMAGE"),
                     image("AXLAUNCHER_ACCOUNT_IMAGE"),
-                    image("AXLAUNCHER_JAVA_DISCOVERY_IMAGE"),
                     image("AXLAUNCHER_INSTALL_IMAGE"),
                     image("AXLAUNCHER_MODRINTH_IMAGE"),
                 )
@@ -149,7 +146,7 @@ async fn finish<Reply>(request: &mut Request<Reply>) -> Result<(), String> {
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn mismatched_worker_image_is_refused_and_removed() {
     let fixture = Fixture::new();
-    let wrong = Images::new(b"", b"not the embedded library", b"", b"", b"");
+    let wrong = Images::new(b"", b"not the embedded library", b"", b"");
     let worker = Service::<Reply>::for_executable(
         WorkerKind::Accounts,
         wrong.accounts,

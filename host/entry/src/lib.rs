@@ -19,7 +19,7 @@ use axlauncher_core::host_bootstrap::{self as bootstrap, DataDirectory};
 
 pub use axlauncher_worker::Images as WorkerImages;
 
-/// Embeds the five worker images in the calling platform binary.
+/// Embeds the four worker images in the calling platform binary.
 #[macro_export]
 macro_rules! worker_images {
     () => {
@@ -30,10 +30,6 @@ macro_rules! worker_images {
             )),
             include_bytes!(env!(
                 "AXLAUNCHER_ACCOUNT_IMAGE",
-                "Build the desktop launcher with pnpm build or pnpm dev."
-            )),
-            include_bytes!(env!(
-                "AXLAUNCHER_JAVA_DISCOVERY_IMAGE",
                 "Build the desktop launcher with pnpm build or pnpm dev."
             )),
             include_bytes!(env!(

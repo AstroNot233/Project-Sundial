@@ -707,6 +707,7 @@ dependencies = [
  "axlauncher_event",
  "axlauncher_install",
  "axlauncher_instance_content",
+ "axlauncher_java_discovery",
  "axlauncher_launch",
  "axlauncher_loader",
  "axlauncher_log_share",
@@ -928,7 +929,6 @@ version = "0.1.0"
 dependencies = [
  "axlauncher_launch",
  "axlauncher_storage",
- "axlauncher_worker",
  "dunce",
  "tempfile",
 ]

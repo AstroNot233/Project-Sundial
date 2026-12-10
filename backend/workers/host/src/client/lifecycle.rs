@@ -7,16 +7,14 @@ use std::sync::{Arc, Mutex};
 pub enum WorkerKind {
     Downloads,
     Accounts,
-    JavaDiscovery,
     Install,
     Modrinth,
 }
 
 impl WorkerKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::Downloads,
         Self::Accounts,
-        Self::JavaDiscovery,
         Self::Install,
         Self::Modrinth,
     ];
@@ -25,7 +23,6 @@ impl WorkerKind {
         match self {
             Self::Downloads => 1,
             Self::Accounts => 2,
-            Self::JavaDiscovery => 3,
             Self::Install => 5,
             Self::Modrinth => 6,
         }

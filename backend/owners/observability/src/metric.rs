@@ -73,7 +73,6 @@ pub const DOWNLOAD_RETRIES: &str = "download.retries";
 pub const DOWNLOAD_DURATION: &str = "download.duration";
 
 pub const JAVA_DISCOVERY_RUNS: &str = "java.discovery.runs";
-pub const JAVA_DISCOVERY_FAILURES: &str = "java.discovery.failures";
 pub const JAVA_DISCOVERY_CANDIDATES: &str = "java.discovery.candidates";
 pub const JAVA_DISCOVERY_DURATION: &str = "java.discovery.duration";
 pub const JAVA_PROVISIONED: &str = "java.provisioned";

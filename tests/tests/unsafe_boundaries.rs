@@ -15,10 +15,6 @@ const EXPORTS: &[(&str, &str)] = &[
         "axlauncher_downloads_v1",
     ),
     (
-        "backend/workers/java_discovery/src/worker.rs",
-        "axlauncher_java_discovery_v1",
-    ),
-    (
         "backend/workers/installation/src/worker.rs",
         "axlauncher_install_v1",
     ),
