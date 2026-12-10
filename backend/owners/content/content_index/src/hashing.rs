@@ -38,15 +38,40 @@ pub fn hash_file(path: &Path, canceled: impl Fn() -> bool) -> Result<HashedFile,
         let size = stream(file, buffer, &canceled, |chunk| digest.update(chunk))?;
         let digest = digest.finish();
         Ok((size == stat.size).then(|| HashedFile {
-            sha1: digest
-                .sha1
-                .parse()
-                .expect("SHA-1 produces 40 hexadecimal digits"),
+            sha1: parsed_sha1(&digest.sha1),
             size,
             modified: stat.modified,
             filtered_length: digest.filtered_length,
         }))
     })
+}
+
+/// The digests a pack manifest publishes, taken from one stable read.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FullDigest {
+    pub sha1: Sha1,
+    pub sha512: String,
+    pub size: u64,
+    pub filtered_length: u64,
+}
+
+/// SHA-1, SHA-512 and both byte counts from a stable, cancellable read.
+pub fn hash_file_full(path: &Path, canceled: impl Fn() -> bool) -> Result<FullDigest, HashError> {
+    stable_read(path, &canceled, |file, buffer, stat, _| {
+        let mut digest = FileDigest::with_sha512();
+        let size = stream(file, buffer, &canceled, |chunk| digest.update(chunk))?;
+        let digest = digest.finish();
+        Ok((size == stat.size).then(|| FullDigest {
+            sha1: parsed_sha1(&digest.sha1),
+            sha512: digest.sha512.expect("the digest was built with SHA-512"),
+            size,
+            filtered_length: digest.filtered_length,
+        }))
+    })
+}
+
+fn parsed_sha1(value: &str) -> Sha1 {
+    value.parse().expect("SHA-1 produces 40 hexadecimal digits")
 }
 
 /// Hashes an archive entry without extracting it to disk.
