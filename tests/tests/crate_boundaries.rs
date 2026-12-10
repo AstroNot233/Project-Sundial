@@ -17,7 +17,7 @@ mod dev_tools;
 #[path = "event_paths/dependency_graph.rs"]
 mod event_graph;
 
-const WORKER_IMPLEMENTATIONS: [&str; 2] = ["axlauncher_accounts", "axlauncher_download_engine"];
+const WORKER_IMPLEMENTATIONS: [&str; 1] = ["axlauncher_accounts"];
 
 #[derive(Deserialize)]
 struct Workspace {

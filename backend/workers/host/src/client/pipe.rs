@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::sync::mpsc;
 
 use serde::Serialize;
-use tokio::sync::{mpsc::UnboundedReceiver, watch};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::protocol::{self, Event, Input};
 use axlauncher_observability::TraceContext;
@@ -11,7 +11,6 @@ use axlauncher_observability::TraceContext;
 pub struct Request<Reply> {
     pub(super) receiver: UnboundedReceiver<Event<Reply>>,
     pub(super) writer: mpsc::Sender<WriteFrame>,
-    pub(super) exited: watch::Receiver<bool>,
     pub(super) id: u64,
     pub(super) finished: bool,
     pub(super) trace: Option<TraceContext>,
@@ -47,14 +46,6 @@ impl<Reply> Request<Reply> {
 
     pub const fn trace(&self) -> Option<TraceContext> {
         self.trace
-    }
-
-    /// A lost pipe is not proof the worker stopped writing.
-    pub(crate) async fn wait_for_process(&mut self) {
-        let lost = self.exited.wait_for(|exited| *exited).await.is_err();
-        if lost {
-            std::future::pending::<()>().await;
-        }
     }
 }
 

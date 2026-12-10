@@ -143,5 +143,5 @@ impl SegmentActivity {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/workers/download/src/transfer/segment.rs"]
+#[path = "../../../../../tests/backend/owners/download_engine/src/transfer/segment.rs"]
 mod tests;

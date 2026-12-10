@@ -1,31 +1,22 @@
 //! Exercises the actual desktop executable, copied without its build tree.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use axlauncher_download_spi::DownloadJob;
 use axlauncher_storage::{DataDir, DataPath, Document};
 use axlauncher_worker::accounts::{Action, Change, Command, Method, Reply};
-use axlauncher_worker::downloads::{Command as DownloadCommand, Route, Transfer};
 use axlauncher_worker::{Event, Images, Request, Service, WorkerKind};
 
 #[path = "embedded_workers/accounts.rs"]
 mod accounts;
-#[path = "embedded_workers/lifecycle.rs"]
-mod lifecycle;
 #[path = "embedded_workers/log_files.rs"]
 mod log_files;
 #[path = "embedded_workers/native_minecraft.rs"]
 mod native_minecraft;
-#[path = "embedded_workers/process_control.rs"]
-mod process_control;
 
 use accounts::account_snapshot;
-use process_control::kill;
 
 const DEADLINE: Duration = Duration::from_secs(15);
 static IMAGES: OnceLock<Images> = OnceLock::new();
@@ -53,12 +44,7 @@ impl Fixture {
             executable: copied,
             source_executable: executable,
             data,
-            images: *IMAGES.get_or_init(|| {
-                Images::new(
-                    image("AXLAUNCHER_DOWNLOAD_IMAGE"),
-                    image("AXLAUNCHER_ACCOUNT_IMAGE"),
-                )
-            }),
+            images: *IMAGES.get_or_init(|| Images::new(image("AXLAUNCHER_ACCOUNT_IMAGE"))),
         }
     }
 
@@ -66,14 +52,6 @@ impl Fixture {
         Service::for_executable(
             WorkerKind::Accounts,
             self.images.accounts,
-            self.executable.clone(),
-        )
-    }
-
-    fn downloads(&self) -> Service<axlauncher_worker::downloads::Reply> {
-        Service::for_executable(
-            WorkerKind::Downloads,
-            self.images.downloads,
             self.executable.clone(),
         )
     }
@@ -138,7 +116,7 @@ async fn finish<Reply>(request: &mut Request<Reply>) -> Result<(), String> {
 #[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
 fn mismatched_worker_image_is_refused_and_removed() {
     let fixture = Fixture::new();
-    let wrong = Images::new(b"", b"not the embedded library");
+    let wrong = Images::new(b"not the embedded library");
     let worker = Service::<Reply>::for_executable(
         WorkerKind::Accounts,
         wrong.accounts,
@@ -187,182 +165,3 @@ fn cancelling_browser_sign_in_releases_the_callback_and_account_worker() {
     }
     assert_eq!(fs::read(&document).unwrap(), before);
 }
-
-#[test]
-#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
-fn downloads_share_a_worker_and_cancel_without_publishing() {
-    let fixture = Fixture::new();
-    let worker = fixture.downloads();
-    let output = tempfile::tempdir_in(fixture.data.identity()).unwrap();
-    let root = output.path();
-    let destination = root.join("complete.bin");
-    let cancelled = root.join("cancelled.bin");
-    fs::write(&cancelled, b"previous").unwrap();
-    let (url, server) = local_file(false);
-    let (slow, stalled) = local_file(true);
-    let hold = worker.hold();
-    let mut first = worker
-        .request(&fixture.data, transfer(&url, &destination))
-        .unwrap();
-    let pid = worker.running_id().unwrap();
-    let mut pending = worker
-        .request(&fixture.data, transfer(&slow, &cancelled))
-        .unwrap();
-    assert_eq!(worker.running_id(), Some(pid));
-    stalled.ready.recv_timeout(DEADLINE).unwrap();
-    pending.cancel();
-    assert!(run(finish(&mut pending)).unwrap_err().contains("cancel"));
-    run(finish(&mut first)).unwrap();
-    assert_eq!(fs::read(&destination).unwrap(), b"abc");
-    assert_eq!(fs::read(&cancelled).unwrap(), b"previous");
-    let data_entries: std::collections::BTreeSet<_> = fs::read_dir(root)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(data_entries, [destination, cancelled].into());
-    drop(hold);
-    drop((server, stalled));
-    fixture.wait_for_cleanup();
-}
-
-#[test]
-#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
-fn crashed_worker_fails_the_request_and_the_next_request_starts_a_new_worker() {
-    let fixture = Fixture::new();
-    let worker = fixture.downloads();
-    let destination = fixture.data.identity().join("recovered.bin");
-    let (url, stalled) = local_file(true);
-    let mut first = worker
-        .request(&fixture.data, transfer(&url, &destination))
-        .unwrap();
-    stalled.ready.recv_timeout(DEADLINE).unwrap();
-    kill(worker.running_id().unwrap());
-    assert!(
-        run(finish(&mut first))
-            .unwrap_err()
-            .contains("worker exited")
-    );
-    fixture.wait_for_cleanup();
-    assert!(!destination.exists());
-    drop(stalled);
-
-    let (url, _server) = local_file(false);
-    let mut next = worker
-        .request(&fixture.data, transfer(&url, &destination))
-        .unwrap();
-    run(finish(&mut next)).unwrap();
-    assert_eq!(fs::read(destination).unwrap(), b"abc");
-    fixture.wait_for_cleanup();
-}
-
-#[test]
-#[ignore = "run node scripts/desktop.ts smoke to supply the packaged desktop executable"]
-fn worker_shutdown_reaps_a_live_download_before_removing_its_library() {
-    let fixture = Fixture::new();
-    let worker = fixture.downloads();
-    let destination = fixture.data.identity().join("interrupted.bin");
-    let (url, stalled) = local_file(true);
-    let mut request = worker
-        .request(&fixture.data, transfer(&url, &destination))
-        .unwrap();
-    stalled.ready.recv_timeout(DEADLINE).unwrap();
-    assert!(fixture.has_extracted_libraries());
-
-    worker.close_and_wait();
-
-    assert!(!fixture.has_extracted_libraries());
-    assert!(!destination.exists());
-    assert!(run(finish(&mut request)).is_err());
-}
-
-fn transfer(url: &str, destination: &Path) -> DownloadCommand {
-    DownloadCommand::Transfer(Box::new(
-        Transfer::new(
-            Route::default(),
-            DownloadJob {
-                sources: &[url],
-                destination,
-                sha1: Some("a9993e364706816aba3e25717850c26c9cd0d89d"),
-                sha1_alternatives: &[],
-                size: Some(3),
-                mode: axlauncher_download_spi::DownloadMode::Batch,
-            },
-            None,
-        )
-        .unwrap(),
-    ))
-}
-
-struct LocalFile {
-    ready: std::sync::mpsc::Receiver<()>,
-    release: Option<std::sync::mpsc::Sender<()>>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Drop for LocalFile {
-    fn drop(&mut self) {
-        drop(self.release.take());
-        if let Some(thread) = self.thread.take() {
-            let result = thread.join();
-            assert!(
-                result.is_ok() || std::thread::panicking(),
-                "HTTP fixture failed"
-            );
-        }
-    }
-}
-
-fn local_file(stall: bool) -> (String, LocalFile) {
-    serve_file(
-        stall,
-        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n",
-    )
-}
-
-fn serve_file(stall: bool, headers: &'static [u8]) -> (String, LocalFile) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let url = format!("http://{}/file", listener.local_addr().unwrap());
-    let (sender, ready) = std::sync::mpsc::channel();
-    let (release, released) = std::sync::mpsc::channel();
-    let thread = std::thread::spawn(move || {
-        let mut stream = accept(&listener);
-        stream.set_nonblocking(false).unwrap();
-        stream.set_read_timeout(Some(DEADLINE)).unwrap();
-        let mut request = BufReader::new(&stream).lines().map(Result::unwrap);
-        assert_eq!(request.next().as_deref(), Some("GET /file HTTP/1.1"));
-        assert!(request.any(|line| line.is_empty()));
-        stream.write_all(headers).unwrap();
-        let _ = sender.send(());
-        if stall && released.recv_timeout(DEADLINE).is_err() {
-            return;
-        }
-        let _ = stream.write_all(b"abc");
-    });
-    (
-        url,
-        LocalFile {
-            ready,
-            release: Some(release),
-            thread: Some(thread),
-        },
-    )
-}
-
-fn accept(listener: &TcpListener) -> std::net::TcpStream {
-    let deadline = Instant::now() + DEADLINE;
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => return stream,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(5))
-            }
-            Err(error) => panic!("accepting download request: {error}"),
-        }
-    }
-}
-
-#[path = "embedded_workers/downloads.rs"]
-mod download_tests;

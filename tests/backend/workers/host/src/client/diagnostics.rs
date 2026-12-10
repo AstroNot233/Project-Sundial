@@ -51,7 +51,7 @@ fn drain_wait_is_bounded_and_observes_late_completion() {
     }
 
     let (release, blocked) = mpsc::channel();
-    let drain = Drain::spawn(BlockingReader(blocked), WorkerKind::Downloads, 7);
+    let drain = Drain::spawn(BlockingReader(blocked), WorkerKind::Accounts, 7);
     assert!(!drain.wait(Duration::from_millis(20)));
     release.send(()).unwrap();
     assert!(drain.wait(Duration::from_secs(1)));

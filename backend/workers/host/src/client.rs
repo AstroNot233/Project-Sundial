@@ -235,14 +235,6 @@ impl<Reply> Service<Reply> {
         running.wait_for_exit()
     }
 
-    pub(crate) fn wait_until_reaped(&self) {
-        self.close();
-        let running = self.slot.lock().expect("worker slot").running.clone();
-        if let Some(running) = running {
-            running.wait_until_reaped();
-        }
-    }
-
     pub(crate) fn closed_and_reaped(&self) -> bool {
         self.closed.load(Ordering::Acquire) && self.is_reaped()
     }
@@ -387,7 +379,6 @@ impl<Reply: DeserializeOwned + Send + 'static> Running<Reply> {
         Ok(Some(Request {
             receiver,
             writer: self.writer.clone(),
-            exited: self.exited.subscribe(),
             id,
             finished: false,
             trace,

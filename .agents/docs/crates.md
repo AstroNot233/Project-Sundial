@@ -15,7 +15,7 @@ doubles and instantiate concrete providers to verify their SPI contracts.
 | Launcher data paths, blob storage and atomic writes | `storage` resolves Installed, Portable and Isolated roots, and owns `DataDir`, `GameDir`, `RootedStorage`, `launcher_executable` and `write_atomic`. | Use the [filesystem policy](filesystem-paths.md) and the storage path APIs rather than discovering or constructing managed locations. Use `Storage` for blobs and `write_atomic` for owned documents. |
 | Launcher accounts, Minecraft accounts and system credentials | `accounts` owns the device-user hierarchy, Microsoft and Yggdrasil authentication, and session refresh. `storage` owns the device-user digest and platform credential store. | Use `core::desktop::accounts::DesktopAccounts`. The worker receives the data directory, derives its own device-user scope, and returns only that scope's launcher summaries and selected launcher's Minecraft accounts, without credential references. |
 | Settings, locations, instance manifests and local resources | `state` owns settings, `locations.json`, `.axlprofile` creation and discovery, install status, runtime selections and local resource listing. State owns the file rules for enabling, disabling, removing and replacing individual mods under a storage writer lock. State checks Axolotl profile identity and the Minecraft instances crate checks native instance identity. | Use the injected `SettingsClient` from `core::desktop::settings` for asynchronous settings commands, including workspace and Minecraft-root registration. The scheduler finalizer validates root changes inside the `locations.json` writer lock. Desktop callers use `core::desktop::instances` for creation, staged publication and removal, `core::desktop::instance_settings` for heap and name edits, and `core::desktop::java` for per-instance Java preferences. Core sequences the owning State writes and observes successful commits. Use `profile::discover` for instance discovery and `profile::scan_resources` or `profile::scan_kind` for local entries with modification times when available. Use `profile::toggle_state` for suffix-derived state and the corresponding path. Use `profile::mark_installed` or `profile::mark_failed` for install outcomes. Standalone tools can use State directly. `StateStore` serves the separate ID-based `InstanceRecord` API. |
-| File downloads | `download_engine` schedules connections and ranges, manages shared bandwidth and buffers, tries alternate sources and verifies files before promotion. | Inject `download_spi::FileDownloader`. The desktop client uses the shared download worker through the [download task control plane](downloads.md); the standalone converter explicitly injects `download_engine::Direct`. |
+| File downloads | `download_engine` schedules connections and ranges, manages shared bandwidth and buffers, tries alternate sources and verifies files before promotion. | Inject `download_spi::FileDownloader`. The desktop client uses Core's download thread through the [download task control plane](downloads.md); the standalone converter explicitly injects `download_engine::Direct`. |
 | Installation files and asset indexes | `install` plans missing files, exposes the game catalog and local readiness, and prepares the pinned third-party authentication agent. `install_runtime` performs game-file preparation, loader placement and managed Java provisioning. It acquires loader installers and Java objects through the injected `FileDownloader`. | Desktop callers use `desktop::installation`; the standalone converter injects its `Network` and `FileDownloader` directly into `install_runtime` under the storage lock. `auth_agent::prepare` remains on the host. |
 | Embedded service libraries and processes | `worker` owns native loading, process and request lifetimes, and the local wire protocol. `storage` owns the scratch layout. | Host shells embed the worker artifacts and dispatch worker mode before GPUI. Desktop clients share the same process manager and never link to the implementations. |
 | Public Modrinth API | `content_catalog::modrinth` owns the fixed public routes and typed response decoding. The shared operations and value types live in `spi::modrinth`. | Use `core::desktop::discovery` for catalog lookups and `core::desktop::content` for instance content. Core's `DesktopModrinth` forwards validated operations to the in-process catalog and honors its cooldown. |
@@ -196,7 +196,7 @@ queueing and transfer.
 | `axlauncher_storage_layout` | [layout](../../backend/owners/storage/layout/src/lib.rs) | Storage-private implementation of directories, managed file locations and locks. Only storage may depend on it. |
 | `axlauncher_state` | [state](../../backend/owners/state/src/lib.rs) | Launcher settings and instance persistence, plus the in-memory `StateStore` implementation. |
 | `axlauncher_accounts` | [accounts](../../backend/workers/accounts/src/lib.rs) | The account document, authentication and credential lifecycle. |
-| `axlauncher_download_engine` | [download_engine](../../backend/workers/download/src/lib.rs) | Execution and progress reporting for file downloads. |
+| `axlauncher_download_engine` | [download_engine](../../backend/owners/download_engine/src/lib.rs) | Execution and progress reporting for file downloads. |
 | `axlauncher_java_discovery` | [java_discovery](../../backend/owners/java_discovery/src/lib.rs) | Read-only system Java candidate enumeration that Core runs on a blocking thread. |
 | `axlauncher_worker` | [worker](../../backend/workers/host/src/lib.rs) | Verified native loading, request framing, and shared process lifetime. |
 | `axlauncher_install` | [install](../../backend/owners/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
@@ -210,9 +210,9 @@ queueing and transfer.
 | `axlauncher_frontend` | [frontend](../../frontend/app/src/lib.rs) | Root view, interaction state, windows and UI task lifecycle. |
 | `axlauncher_modpack` | [modpack](../../backend/owners/modpack/src/lib.rs) | Pure readers for modpack distribution inputs, plus file selection and override planning. It uses provider contracts and pure pack types from domain. Core owns acquisition, staging and publication. |
 | `axlauncher_mmc_convert` | [mmc-convert](../../tools/mmc-convert/src/main.rs) | Standalone conversion of selected MultiMC exports into native, isolated profiles. It uses the archive reader and backend owners directly, without Core, the desktop scheduler or the event bus. |
-| `axlauncher_platform_windows` | [Windows](../../host/windows/src/main.rs) | Windows executable shell. Embeds the two worker images and delegates to `axlauncher_host::run`. |
-| `axlauncher_platform_linux` | [Linux](../../host/linux/src/main.rs) | Linux executable shell. Embeds the two worker images and delegates to `axlauncher_host::run`. |
-| `axlauncher_platform_macos` | [macOS](../../host/macos/src/main.rs) | macOS executable shell. Embeds the two worker images and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_windows` | [Windows](../../host/windows/src/main.rs) | Windows executable shell. Embeds the account worker image and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_linux` | [Linux](../../host/linux/src/main.rs) | Linux executable shell. Embeds the account worker image and delegates to `axlauncher_host::run`. |
+| `axlauncher_platform_macos` | [macOS](../../host/macos/src/main.rs) | macOS executable shell. Embeds the account worker image and delegates to `axlauncher_host::run`. |
 | `axlauncher_attributes` | [attributes](../../shared/attributes/src/lib.rs) | Zero-dependency compile-time `#[compat]` and `#[compat_scope]` proc-macro markers for tracked compatibility branches. |
 | `axlauncher_i18n` | [i18n](../../shared/i18n/src/lib.rs) | Embedded desktop translation catalogs, locale-tag lookup with source-catalog and key fallback, and interpolation. It has no launcher, settings, UI or GPUI dependency, so the package can move to its own repository unchanged. The frontend keeps the `LauncherLanguage` mapping, its active-language global and its window refresh. This is the one package whose tests live inside the crate (`src/tests.rs`) rather than under `tests/`, because a moved crate must still compile and test on its own; the move and its proof are recorded in the pull request that created it. |
 | `axlauncher_policy_tests` | [tests](../../tests/tests) | Repository policies, architecture checks and cross-crate SPI contract tests. |
@@ -265,7 +265,7 @@ queueing and transfer.
    callback path for event-covered state.
    State and launch may depend on storage for managed paths and atomic writes. Only
    storage may depend on its internal layout crate. The account
-   and download workers use storage, network, and the shared worker protocol.
+   worker uses storage, network, and the shared worker protocol.
    Java discovery uses storage for system locations and launch for executable
    probes and validation. Core calls it directly on a blocking thread.
    Core validates heap and display name edits in process with the
@@ -295,12 +295,12 @@ queueing and transfer.
    with replaceable providers.
 
 `unsafe_code` is denied throughout the workspace. The only exceptions are the
-verified image loader, the versioned account and download C ABI exports,
+verified image loader, the versioned account C ABI export,
 contained processor trees and game process-tree containment in launch, and native game-window enumeration and close requests in game_window; a policy test checks each exact
 file and function. Account workers remain live for in-flight work,
 a pending profile selection, or sessions that have no recoverable credential
 in the system store. Otherwise the last request closes the child and releases
-its scratch files. Download batches hold one worker across file requests and queue files at a bounded width. The engine admits connections and applies shared bandwidth limits.
+its scratch files. Download batches queue files at a bounded width on Core's download thread. The engine admits connections and applies shared bandwidth limits.
 Modrinth lookups share one in-process client and one provider cooldown.
 Installation runs in process: Java registration returns the refreshed
 selection before a loader retry, and the installation's own runtime lock

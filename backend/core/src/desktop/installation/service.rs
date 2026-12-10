@@ -321,11 +321,7 @@ impl InstallRequest {
         self.events.runtime().block_on(worker::install(
             &self.data,
             command,
-            || {
-                Ok(stages
-                    .stage(tracking.active()?)
-                    .downloader(&self.options, &self.data))
-            },
+            || Ok(stages.stage(tracking.active()?).downloader(&self.options)),
             cancellation,
             |path, major| java::register_provisioned(&self.data, &path, major),
             |update| {

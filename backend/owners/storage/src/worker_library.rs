@@ -5,21 +5,18 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy)]
 pub enum WorkerLibrary {
-    Downloads,
     Accounts,
 }
 
 impl WorkerLibrary {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Downloads => "downloads",
             Self::Accounts => "accounts",
         }
     }
 
     pub fn log_module(self) -> &'static str {
         match self {
-            Self::Downloads => "downloads",
             Self::Accounts => "accounts",
         }
     }

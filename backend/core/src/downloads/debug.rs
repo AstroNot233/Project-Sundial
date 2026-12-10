@@ -45,7 +45,7 @@ impl ProbeStats {
 }
 
 pub fn stats() -> ProbeStats {
-    let stats = axlauncher_worker::downloads::stats();
+    let stats = crate::desktop::download_transport::stats();
     ProbeStats {
         protocol: match stats.protocol {
             DownloadProtocol::Http2 => "HTTP/2",
@@ -107,7 +107,7 @@ pub fn probe(
     ),
     DownloadsClosed,
 > {
-    let (owner, downloader) = begin(center, data, options, label, 1)?;
+    let (owner, downloader) = begin(center, options, label, 1)?;
     let destination = data.0.path(DataPath::DownloadProbe).to_owned();
     let runtime = center.runtime();
     Ok((owner.id(), move || {
@@ -143,7 +143,7 @@ pub fn batch(
     ),
     DownloadsClosed,
 > {
-    let (owner, downloader) = begin(center, data, options, label, links.len())?;
+    let (owner, downloader) = begin(center, options, label, links.len())?;
     let data = data.0.clone();
     let runtime = center.runtime();
     Ok((owner.id(), move || {
@@ -160,7 +160,6 @@ pub fn batch(
 
 fn begin(
     center: &DownloadCenter,
-    data: &DataRoot,
     options: &DownloadOptions,
     label: &str,
     count: usize,
@@ -174,7 +173,7 @@ fn begin(
     stage.start();
     stage.set_expected(count, 0);
     let downloader = stage
-        .downloader(options, &data.0)
+        .downloader(options)
         .with_cancellation(owner.cancellation());
     Ok((owner, downloader))
 }
@@ -189,7 +188,6 @@ fn run_batch(
 ) -> Result<BatchReport, String> {
     let directory =
         axlauncher_storage::new_download_debug_batch(data).map_err(|error| error.to_string())?;
-    let _lease = downloader.hold();
     let (cancelled, failed) = runtime.block_on(transfer_batch(
         &directory,
         links,

@@ -11,14 +11,12 @@ use crate::native::{self, Image, WORKER_ARGUMENT};
 
 #[derive(Clone, Copy)]
 pub struct Images {
-    pub downloads: Image,
     pub accounts: Image,
 }
 
 impl Images {
-    pub const fn new(downloads: &'static [u8], accounts: &'static [u8]) -> Self {
+    pub const fn new(accounts: &'static [u8]) -> Self {
         Self {
-            downloads: Image::new(WorkerLibrary::Downloads, downloads),
             accounts: Image::new(WorkerLibrary::Accounts, accounts),
         }
     }
@@ -36,14 +34,12 @@ impl Images {
     }
 
     fn configure_services(self, executable: Result<PathBuf, String>) {
-        crate::downloads::configure(self.downloads, executable.clone());
         account_client::configure(self.accounts, executable);
     }
 
     /// Stops intake for every embedded worker without waiting for reaping.
     pub fn begin_shutdown() -> WorkerShutdown {
         let accounts = account_client::take_workers();
-        crate::downloads::close();
         for worker in &accounts {
             worker.close();
         }
@@ -69,7 +65,7 @@ impl Images {
         else {
             return crate::server::startup_failed("invalid worker arguments");
         };
-        let Some(image) = [self.downloads, self.accounts]
+        let Some(image) = [self.accounts]
             .into_iter()
             .find(|image| image.matches(&kind))
         else {
@@ -89,7 +85,6 @@ impl WorkerShutdown {
         for worker in self.accounts {
             worker.close_and_wait();
         }
-        crate::downloads::wait_closed();
     }
 }
 

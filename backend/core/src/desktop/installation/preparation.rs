@@ -115,7 +115,7 @@ fn run_preparation(
     crate::desktop::on_current_runtime(worker::install(
         data,
         command,
-        || Ok(task.stage(tracking.active()?).downloader(&options, data)),
+        || Ok(task.stage(tracking.active()?).downloader(&options)),
         cancellation,
         |path, major| java::register_provisioned(data, &path, major),
         |update| {

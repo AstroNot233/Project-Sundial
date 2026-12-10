@@ -18,8 +18,6 @@ mod stage;
 mod transfer;
 mod verify;
 mod weighted;
-#[cfg(feature = "worker")]
-mod worker;
 
 pub use axlauncher_download_spi::{DEFAULT_CONCURRENCY, DownloadJob, TransferStats};
 pub use axlauncher_network_spi::DownloadProtocol;
@@ -38,12 +36,11 @@ impl<Transport: Network> FileDownloader for Direct<'_, Transport> {
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
     ) -> Result<(), DownloadFailure> {
-        let verify = digest.map(verify::extra_digest);
         DownloadEngine::shared()
-            .download_job(
+            .download_cancellable(
                 self.0,
                 job,
-                verify.as_ref(),
+                digest,
                 pending(),
                 || true,
                 &std::sync::Arc::default(),
@@ -53,33 +50,33 @@ impl<Transport: Network> FileDownloader for Direct<'_, Transport> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/lib.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/lib.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/streaming.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/streaming.rs"]
 mod streaming;
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/lib/retry_tests.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/lib/retry_tests.rs"]
 mod retry_tests;
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/lib/range_identity.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/lib/range_identity.rs"]
 mod range_identity;
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/lib/range_recovery.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/lib/range_recovery.rs"]
 mod range_recovery;
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/lib/range_splitting.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/lib/range_splitting.rs"]
 mod range_splitting;
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/lib/assets.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/lib/assets.rs"]
 mod assets;
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/lib/asset_ranges.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/lib/asset_ranges.rs"]
 mod asset_ranges;

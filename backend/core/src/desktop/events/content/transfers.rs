@@ -90,12 +90,11 @@ pub(in crate::desktop) async fn apply_upgrade_mods(
         result = fetch_versions(&references) => result,
     };
     let modern = stage
-        .pack_downloader(data, PackOrigins::Modrinth)
+        .pack_downloader(PackOrigins::Modrinth)
         .with_cancellation(cancel.clone());
     let forge = stage
-        .pack_downloader(data, PackOrigins::CurseForge)
+        .pack_downloader(PackOrigins::CurseForge)
         .with_cancellation(cancel.clone());
-    let _lease = modern.hold();
     apply_mod_changes(staged, mods, &versions, [&modern, &forge]).await?;
     seed_installed(
         data,

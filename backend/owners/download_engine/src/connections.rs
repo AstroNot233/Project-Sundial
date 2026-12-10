@@ -122,5 +122,5 @@ impl Drop for ConnectionLease<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/connections.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/connections.rs"]
 mod tests;

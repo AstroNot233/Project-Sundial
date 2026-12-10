@@ -24,10 +24,14 @@ pub use launching::{diagnostics, log_share};
 mod download_center;
 #[path = "downloads/options.rs"]
 mod download_options;
+#[path = "downloads/progress.rs"]
+mod download_progress;
 #[path = "downloads/task.rs"]
 mod download_task;
 #[path = "downloads/downloader.rs"]
 mod download_transfer;
+#[path = "downloads/transport.rs"]
+mod download_transport;
 #[path = "downloads/contract.rs"]
 pub mod downloads;
 pub mod events;

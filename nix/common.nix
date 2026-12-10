@@ -75,20 +75,15 @@ in
     ''
       runHook preBuild
 
-      cargo rustc --locked --offline --release -p axlauncher_download_engine \
-        --lib --crate-type cdylib --features worker
       cargo rustc --locked --offline --release -p axlauncher_accounts \
         --lib --crate-type cdylib
 
       ${lib.optionalString patchImages ''
-        patchelf --set-rpath "" target/release/libaxlauncher_download_engine.so
         patchelf --set-rpath "" target/release/libaxlauncher_accounts.so
       ''}
 
-      cp "$PWD/target/release/libaxlauncher_download_engine.so" "$PWD/libdownload.so"
       cp "$PWD/target/release/libaxlauncher_accounts.so" "$PWD/libaccounts.so"
 
-      export AXLAUNCHER_DOWNLOAD_IMAGE="$PWD/libdownload.so"
       export AXLAUNCHER_ACCOUNT_IMAGE="$PWD/libaccounts.so"
 
       # include_bytes! does not fingerprint the image contents, so a cached

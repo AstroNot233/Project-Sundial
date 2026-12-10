@@ -90,7 +90,7 @@ async fn lifecycle_intake_closes_before_bus_shutdown() {
     let worker_events = WorkerEvents::install(events);
     worker_events.close();
     worker_events.observe(WorkerLifecycle {
-        kind: WorkerKind::Downloads,
+        kind: WorkerKind::Accounts,
         worker: 2,
         state: WorkerState::Spawn { pid: 1 },
     });

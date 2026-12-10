@@ -165,5 +165,5 @@ impl Bucket {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/resources.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/resources.rs"]
 mod tests;

@@ -5,19 +5,19 @@
 # Never edit a number by hand without the matching code change.
 schema_version = 1
 counter_version = 15
-measured_at = "9be2a13ea5777fbad899f2a5f4f7624375c73282"
+measured_at = "322c319cdfbee03187ee43b5e6391788411f7dd7"
 
 # --- ceiling: must stay <= baseline ---
-allow_expect_total = 16
-allow_expect_prod = 16
+allow_expect_total = 15
+allow_expect_prod = 15
 allow_expect_test = 0
 expect_total = 0
 compat_branches = 132
-unsafe_code_tokens = 28
-unsafe_attributes = 2
+unsafe_code_tokens = 27
+unsafe_attributes = 1
 unsafe_blocks = 26
 unsafe_fn_impl_trait = 0
-unsafe_allowlist_entries = 17
+unsafe_allowlist_entries = 16
 deslop_allow_entries = 0
 path_policy_exceptions = 11
 cargo_shear_ignored_deps = 10
@@ -25,13 +25,13 @@ workspace_lint_allows = 1
 cargo_lint_inheritance_exceptions = 0
 deny_exceptions = 1
 prod_unwrap = 16
-prod_expect = 180
+prod_expect = 177
 prod_panic = 1
 prod_todo = 0
 prod_unimplemented = 0
-panic_family_total = 197
+panic_family_total = 194
 prod_unreachable = 4
-ignored_tests = 15
+ignored_tests = 10
 todo_markers = 0
 files_at_or_above_400 = 49
 files_at_or_above_450 = 22
@@ -45,9 +45,9 @@ ts_ignore = 0
 ts_any = 0
 
 # --- floor: must stay >= baseline ---
-rust_test_count = 1586
+rust_test_count = 1581
 node_test_count = 203
-policy_test_count = 84
+policy_test_count = 79
 frontend_test_count = 123
 ui_component_test_count = 44
 

@@ -83,7 +83,6 @@ impl VersionFile {
     /// Downloads to the user-selected destination through the embedded download worker.
     pub fn download(
         &self,
-        data: super::super::data::DataRoot,
         center: &DownloadCenter,
         destination: &Path,
     ) -> Result<(), CatalogDownloadError> {
@@ -101,7 +100,7 @@ impl VersionFile {
         stage.start();
         stage.set_expected(1, source.size);
         let downloader = stage
-            .pack_downloader(&data.0, source.origins)
+            .pack_downloader(source.origins)
             .with_cancellation(owner.cancellation());
         let result = center
             .runtime()

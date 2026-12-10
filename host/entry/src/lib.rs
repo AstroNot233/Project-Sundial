@@ -19,20 +19,14 @@ use axlauncher_core::host_bootstrap::{self as bootstrap, DataDirectory};
 
 pub use axlauncher_worker::Images as WorkerImages;
 
-/// Embeds the two worker images in the calling platform binary.
+/// Embeds the account worker image in the calling platform binary.
 #[macro_export]
 macro_rules! worker_images {
     () => {
-        $crate::WorkerImages::new(
-            include_bytes!(env!(
-                "AXLAUNCHER_DOWNLOAD_IMAGE",
-                "Build the desktop launcher with pnpm build or pnpm dev."
-            )),
-            include_bytes!(env!(
-                "AXLAUNCHER_ACCOUNT_IMAGE",
-                "Build the desktop launcher with pnpm build or pnpm dev."
-            )),
-        )
+        $crate::WorkerImages::new(include_bytes!(env!(
+            "AXLAUNCHER_ACCOUNT_IMAGE",
+            "Build the desktop launcher with pnpm build or pnpm dev."
+        )))
     };
 }
 

@@ -64,5 +64,5 @@ async fn run_blocking<T: Send + 'static>(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/blocking.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/blocking.rs"]
 mod tests;

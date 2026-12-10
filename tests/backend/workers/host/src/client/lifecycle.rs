@@ -7,7 +7,7 @@ use super::*;
 
 #[test]
 fn a_normal_idle_reap_never_reports_a_crash() {
-    let mut machine = LifecycleMachine::new(WorkerKind::Downloads, 7);
+    let mut machine = LifecycleMachine::new(WorkerKind::Accounts, 7);
     assert_eq!(machine.spawned(41), Some(WorkerState::Spawn { pid: 41 }));
     assert_eq!(machine.ready(), Some(WorkerState::Ready));
     assert_eq!(machine.busy(), Some(WorkerState::Busy));

@@ -33,7 +33,6 @@ use staging::Staging;
 
 pub(super) struct StagedPack {
     plan: InstallPlan,
-    data: DataDir,
     stages: TaskStages,
     staging: Staging,
     remaining: Vec<usize>,
@@ -76,7 +75,6 @@ impl StagedPack {
         }
         Ok(Self {
             plan,
-            data: data.clone(),
             stages,
             staging,
             remaining,
@@ -171,9 +169,8 @@ impl StagedPack {
         let stage_downloader = stage.clone();
         let run = move || {
             let downloads = stage_downloader
-                .pack_downloader(&self.data, self.plan.download_origins())
+                .pack_downloader(self.plan.download_origins())
                 .with_cancellation(signal.clone());
-            let _lease = downloads.hold();
             let transfers = self.download_remaining(&downloads, concurrency, &signal, &report);
             let error = crate::desktop::on_current_runtime(transfers)
                 .map_err(|error| error.to_string())

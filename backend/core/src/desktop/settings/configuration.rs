@@ -191,7 +191,7 @@ impl SettingsSnapshot {
     pub(in crate::desktop) fn apply_network_settings(settings: Option<&Self>) {
         let defaults = Self::default();
         let settings = settings.unwrap_or(&defaults);
-        axlauncher_worker::downloads::configure_limits(
+        crate::desktop::download_transport::configure_limits(
             settings.download_connections(),
             settings.download_speed_limit(),
         );

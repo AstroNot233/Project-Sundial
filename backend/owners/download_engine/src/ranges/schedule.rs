@@ -180,5 +180,5 @@ impl Pending {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/workers/download/src/ranges/schedule.rs"]
+#[path = "../../../../../tests/backend/owners/download_engine/src/ranges/schedule.rs"]
 mod tests;

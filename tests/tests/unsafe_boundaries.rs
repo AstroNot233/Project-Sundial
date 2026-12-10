@@ -5,16 +5,10 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Safety, Signature};
 
 const NATIVE: &str = "backend/workers/host/src/native.rs";
-const EXPORTS: &[(&str, &str)] = &[
-    (
-        "backend/workers/accounts/src/worker.rs",
-        "axlauncher_accounts_v1",
-    ),
-    (
-        "backend/workers/download/src/worker.rs",
-        "axlauncher_downloads_v1",
-    ),
-];
+const EXPORTS: &[(&str, &str)] = &[(
+    "backend/workers/accounts/src/worker.rs",
+    "axlauncher_accounts_v1",
+)];
 
 #[test]
 fn unsafe_is_local_to_the_embedded_library_boundary() {

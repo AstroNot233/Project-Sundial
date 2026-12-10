@@ -113,5 +113,5 @@ fn cut(from: u64, end: u64, old: Option<f64>, new: Option<f64>, minimum: u64) ->
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/workers/download/src/ranges/segments.rs"]
+#[path = "../../../../../tests/backend/owners/download_engine/src/ranges/segments.rs"]
 mod tests;

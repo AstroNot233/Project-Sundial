@@ -53,9 +53,8 @@ async function cargoArtifact(
 
 function library(name: string, profile: string): Promise<string> {
   const extension = extensions[process.platform];
-  const features = name === "axlauncher_download_engine" ? ["--features", "worker"] : [];
   return cargoArtifact(
-    ["rustc", "--locked", "--profile", profile, "-p", name, "--lib", "--crate-type", "cdylib", ...features],
+    ["rustc", "--locked", "--profile", profile, "-p", name, "--lib", "--crate-type", "cdylib"],
     name,
     ({ filenames }) => filenames?.find((file) => extname(file) === extension),
   );
@@ -63,7 +62,6 @@ function library(name: string, profile: string): Promise<string> {
 
 async function workerImages(profile: string): Promise<Record<string, string>> {
   return {
-    AXLAUNCHER_DOWNLOAD_IMAGE: await library("axlauncher_download_engine", profile),
     AXLAUNCHER_ACCOUNT_IMAGE: await library("axlauncher_accounts", profile),
   };
 }

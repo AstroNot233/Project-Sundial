@@ -211,5 +211,5 @@ impl Drop for ShareLease<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/workers/download/src/weighted.rs"]
+#[path = "../../../../tests/backend/owners/download_engine/src/weighted.rs"]
 mod tests;

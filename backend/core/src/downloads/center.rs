@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use axlauncher_event::{EventBus, EventEnvelope, EventOrigin, EventScope, PublishRejection};
 use axlauncher_observability::Metrics;
-use axlauncher_worker::{Cancellation, downloads::TransferProgress};
+use axlauncher_worker::Cancellation;
+
+use super::download_progress::TransferProgress;
 use tokio::{runtime::Handle, sync::watch};
 use uuid::Uuid;
 

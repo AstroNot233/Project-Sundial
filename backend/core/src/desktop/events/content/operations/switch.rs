@@ -86,8 +86,7 @@ pub(in super::super) async fn stage_switch(
     let stage = stages.stage(StageKind::ContentFiles);
     stage.start();
     stage.set_expected(1, 0);
-    let downloader = stage.pack_downloader(&data, origins);
-    let _lease = downloader.hold();
+    let downloader = stage.pack_downloader(origins);
     Ok(stage_download(
         &data,
         &instance,

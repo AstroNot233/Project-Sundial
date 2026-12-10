@@ -1262,19 +1262,16 @@ dependencies = [
 name = "axlauncher_worker"
 version = "0.1.0"
 dependencies = [
- "axlauncher_download_spi",
  "axlauncher_network",
  "axlauncher_network_spi",
  "axlauncher_observability",
  "axlauncher_storage",
- "futures",
  "libloading 0.9.1",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tracing",
- "url",
  "uuid",
 ]
 

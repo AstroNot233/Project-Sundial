@@ -118,15 +118,6 @@ impl<Reply> Running<Reply> {
         self.reaped.try_lock().is_ok_and(|reaped| reaped.is_some())
     }
 
-    pub(super) fn wait_until_reaped(&self) {
-        let exit = self.reaped.lock().expect("worker reaper");
-        drop(
-            self.finished
-                .wait_while(exit, |exit| exit.is_none())
-                .expect("wait for worker"),
-        );
-    }
-
     fn stop_expired(&self) -> bool {
         self.state
             .lock()

@@ -20,7 +20,6 @@ pub struct Image {
 impl Image {
     pub(crate) const fn new(kind: WorkerLibrary, bytes: &'static [u8]) -> Self {
         let symbol: &[u8] = match kind {
-            WorkerLibrary::Downloads => b"axlauncher_downloads_v1\0",
             WorkerLibrary::Accounts => b"axlauncher_accounts_v1\0",
         };
         Self {

@@ -95,9 +95,8 @@ pub(in super::super) async fn prepare(
     let stage = stages.stage(StageKind::ContentFiles);
     stage.start();
     stage.set_expected(references.len(), 0);
-    let modern = stage.pack_downloader(&data, PackOrigins::Modrinth);
-    let forge = stage.pack_downloader(&data, PackOrigins::CurseForge);
-    let _lease = modern.hold();
+    let modern = stage.pack_downloader(PackOrigins::Modrinth);
+    let forge = stage.pack_downloader(PackOrigins::CurseForge);
     Ok(stage_batch(
         &data,
         &instance,

@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
+use super::download_progress::TransferProgress;
+use super::download_transport::Downloads;
 use axlauncher_download_spi::{
     DownloadFailure, DownloadJob, DownloadOutcome, ExtraDigest, FileDownloader, MissingFile,
 };
-use axlauncher_worker::downloads::{Downloads, TransferProgress};
 use futures::Stream;
 
 #[derive(Clone)]
@@ -27,10 +28,6 @@ impl StageDownloader {
         cancel: axlauncher_worker::Cancellation,
     ) -> Self {
         Self(self.0.with_cancellation(cancel))
-    }
-
-    pub fn hold(&self) -> impl Send + use<> {
-        self.0.hold()
     }
 }
 

@@ -8,7 +8,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, atomic::AtomicU64};
 
-use axlauncher_download_spi::{DownloadFailure, TransferStats};
+use axlauncher_download_spi::{DownloadFailure, ExtraDigest, TransferStats};
 use axlauncher_network_spi::Network;
 use axlauncher_storage::AtomicFile;
 
@@ -60,7 +60,7 @@ impl DownloadEngine {
         }
     }
 
-    /// The shared scheduler used by the worker and the standalone converter.
+    /// The shared scheduler every desktop and converter transfer runs through.
     pub fn shared() -> &'static Self {
         static SHARED_ENGINE: LazyLock<DownloadEngine> = LazyLock::new(DownloadEngine::default);
         &SHARED_ENGINE
@@ -124,6 +124,31 @@ impl DownloadEngine {
         )
         .await
         .map_err(|error| error.to_string())
+    }
+
+    /// Downloads one job, checking `digest` too, until `cancelled` resolves.
+    ///
+    /// `begin_commit` decides at the last moment whether the staged file may
+    /// replace its destination, and `written` counts the bytes received.
+    pub async fn download_cancellable(
+        &self,
+        network: &impl Network,
+        job: DownloadJob<'_>,
+        digest: Option<ExtraDigest>,
+        cancelled: impl Future<Output = ()>,
+        begin_commit: impl FnOnce() -> bool,
+        written: &Arc<AtomicU64>,
+    ) -> Result<(), DownloadFailure> {
+        let verify = digest.map(crate::verify::extra_digest);
+        self.download_job(
+            network,
+            job,
+            verify.as_ref(),
+            cancelled,
+            begin_commit,
+            written,
+        )
+        .await
     }
 
     pub(crate) async fn download_job(
@@ -234,6 +259,6 @@ fn cancelled_error() -> DownloadFailure {
     DownloadFailure::Cancelled
 }
 
-#[cfg(all(test, feature = "worker"))]
-#[path = "../../../../tests/backend/workers/download/src/engine.rs"]
+#[cfg(test)]
+#[path = "../../../../tests/backend/owners/download_engine/src/engine.rs"]
 mod tests;
