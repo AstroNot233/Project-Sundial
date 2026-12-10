@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use axlauncher_content_index::{
-    ContentIndex, InstalledMatch, Sha1, fingerprint_file, hash_file_full,
+    ContentIndex, IndexSession, InstalledMatch, Sha1, fingerprint_file, hash_file_full,
 };
 use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use axlauncher_domain::pack::{PackLock, PackPath};
@@ -50,12 +50,15 @@ pub(super) struct Identity {
 }
 
 pub(super) fn hash(
+    data: &DataDir,
     directory: &Path,
     files: &[Candidate],
     needs: Needs,
     stop: &Cancellation,
     report: &mut dyn FnMut(usize),
 ) -> Result<Vec<Hashed>, ModpackExportError> {
+    let index = needs.curseforge.then(|| ContentIndex::new(data));
+    let session = index.as_ref().and_then(|index| index.session().ok());
     let mut hashed = Vec::with_capacity(files.len());
     for (index, file) in files.iter().enumerate() {
         if stop.is_cancelled() {
@@ -71,7 +74,11 @@ pub(super) fn hash(
             .map_err(|error| ModpackExportError::Preparation(format!("{name}: {error}")))?;
         let archive = content_archive(&file.path, &name);
         let fingerprint = (needs.curseforge && archive)
-            .then(|| fingerprint_file(&absolute, Some(digest.filtered_length), canceled).ok())
+            .then(|| {
+                cached_fingerprint(session.as_ref(), &digest.sha1).or_else(|| {
+                    fingerprint_file(&absolute, Some(digest.filtered_length), canceled).ok()
+                })
+            })
             .flatten();
         hashed.push(Hashed {
             path: file.path.clone(),
@@ -85,6 +92,11 @@ pub(super) fn hash(
         report(index + 1);
     }
     Ok(hashed)
+}
+
+/// The CurseForge fingerprint the content index already recorded for these bytes.
+fn cached_fingerprint(session: Option<&IndexSession<'_>>, sha1: &Sha1) -> Option<u32> {
+    session?.fingerprint(sha1).ok().flatten()
 }
 
 pub(super) fn resolve(

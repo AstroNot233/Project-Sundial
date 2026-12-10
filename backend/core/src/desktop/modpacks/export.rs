@@ -220,9 +220,14 @@ fn run(
         curseforge: request.format == ModpackExportFormat::CurseForge,
     };
     reporter.sample(ModpackExportStage::Scanning, 0, total);
-    let hashed = identify::hash(&directory, &selection.files, needs, signal, &mut |done| {
-        reporter.sample(ModpackExportStage::Hashing, done, total);
-    })?;
+    let hashed = identify::hash(
+        &data,
+        &directory,
+        &selection.files,
+        needs,
+        signal,
+        &mut |done| reporter.sample(ModpackExportStage::Hashing, done, total),
+    )?;
     reporter.sample(ModpackExportStage::Identifying, total, total);
     let lock = axlauncher_state::profile::read_pack_lock(&directory)
         .ok()
