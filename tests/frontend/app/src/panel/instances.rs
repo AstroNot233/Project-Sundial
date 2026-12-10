@@ -1,6 +1,7 @@
 use axlauncher_core::desktop::{
     events::DesktopLifecycle,
-    instance_model::{InstanceDirectorySnapshot, InstanceRoot, discover_root},
+    instance_discovery::discover_root,
+    instance_model::{InstanceDirectorySnapshot, InstanceRoot},
     instance_queries::{DirectoryCheck, check_directories},
 };
 use axlauncher_state::profile::{self, Game};

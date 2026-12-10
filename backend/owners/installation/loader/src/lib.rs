@@ -295,5 +295,5 @@ fn finalize_legacy_fabric_profile(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/loader/src/lib.rs"]
+#[path = "../../../../../tests/backend/owners/installation/loader/src/lib.rs"]
 mod tests;

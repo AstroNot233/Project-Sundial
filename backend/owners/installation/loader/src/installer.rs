@@ -314,5 +314,5 @@ fn malformed(kind: LoaderKind, reason: impl Into<String>) -> LoaderError {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/loader/src/installer.rs"]
+#[path = "../../../../../tests/backend/owners/installation/loader/src/installer.rs"]
 mod tests;

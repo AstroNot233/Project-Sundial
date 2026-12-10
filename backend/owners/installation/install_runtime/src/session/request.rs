@@ -210,5 +210,5 @@ pub enum Update {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/owners/install_runtime/src/session/request.rs"]
+#[path = "../../../../../../tests/backend/owners/installation/install_runtime/src/session/request.rs"]
 mod tests;

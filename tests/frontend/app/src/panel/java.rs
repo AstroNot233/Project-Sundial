@@ -119,7 +119,8 @@ fn java_fixture(root: &std::path::Path) -> std::path::PathBuf {
 
 #[test]
 fn java_panel_saves_a_preference_for_only_the_selected_native_root() {
-    use axlauncher_core::desktop::instance_model::{InstanceRoot, discover_root};
+    use axlauncher_core::desktop::instance_discovery::discover_root;
+    use axlauncher_core::desktop::instance_model::InstanceRoot;
     use axlauncher_core::desktop::{
         bootstrap::load_startup_with_events, settings::SettingsRequest,
     };

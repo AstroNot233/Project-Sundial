@@ -8,8 +8,9 @@ use axlauncher_scheduler_backend::{Reply, SchedulerError};
 
 use crate::desktop::data::DataRoot;
 use crate::desktop::events::DesktopEvents;
+use crate::desktop::instance_discovery::discover_changed_root;
 use crate::desktop::instance_model::{
-    Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceRoot, discover_changed_root,
+    Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceRoot,
 };
 use crate::desktop::instance_pipeline::{InstanceCommandError, edit_error, submit};
 use axlauncher_storage::DataDir;

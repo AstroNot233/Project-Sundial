@@ -372,5 +372,5 @@ fn fetch_error(url: &str, source: FetchError) -> RuntimeError {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/install_runtime/src/runtime.rs"]
+#[path = "../../../../../tests/backend/owners/installation/install_runtime/src/runtime.rs"]
 mod tests;

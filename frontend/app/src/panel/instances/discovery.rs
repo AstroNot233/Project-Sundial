@@ -25,16 +25,7 @@ pub(in crate::panel) struct InstancesState {
 }
 
 impl RootView {
-    pub(in crate::panel) fn check_instance_directories(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(paths) = self.paths.clone() else {
-            return;
-        };
-        self.invalidate_missed_roots(&paths);
-        self.instances
-            .begin_directory_check(|check| Self::read_directories(&self.events, paths, check, cx));
-    }
-
-    fn read_directories(
+    pub(super) fn read_directories(
         events: &DesktopEvents,
         paths: DataRoot,
         check: DirectoryCheck,
@@ -72,7 +63,7 @@ impl RootView {
 }
 
 impl InstancesState {
-    fn begin_directory_check(&mut self, start: impl FnOnce(DirectoryCheck) -> Task<()>) {
+    pub(super) fn begin_directory_check(&mut self, start: impl FnOnce(DirectoryCheck) -> Task<()>) {
         if self.directory_check.is_some() {
             self.directory_check_pending = true;
             return;

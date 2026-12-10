@@ -72,5 +72,5 @@ impl<N: Network> ModLoader for NeoForgeApi<N> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/loader/src/neoforge.rs"]
+#[path = "../../../../../tests/backend/owners/installation/loader/src/neoforge.rs"]
 mod tests;

@@ -152,7 +152,7 @@ impl Downloads {
         &self,
         job: DownloadJob<'_>,
         digest: Option<ExtraDigest>,
-        written: &Arc<std::sync::atomic::AtomicU64>,
+        written: Arc<std::sync::atomic::AtomicU64>,
     ) -> Result<(), DownloadFailure> {
         let (reply, settled) = tokio::sync::oneshot::channel();
         engine_thread::submit(engine_thread::Request {
@@ -160,7 +160,7 @@ impl Downloads {
             job: engine_thread::OwnedJob::new(&job, self.route.sources(&job)),
             digest,
             cancel: self.cancel.clone().unwrap_or_default(),
-            written: Arc::clone(written),
+            written,
             reply,
         })?;
         settled
@@ -178,13 +178,13 @@ impl FileDownloader for Downloads {
         if self.cancel.as_ref().is_some_and(Cancellation::is_cancelled) {
             return Err(DownloadFailure::Cancelled);
         }
-        let record = self
+        let (record, written) = self
             .progress
             .as_ref()
-            .map(|progress| progress.begin(job.size));
-        let written = record
-            .as_ref()
-            .map_or_else(Arc::default, |record| Arc::clone(record.written()));
+            .map_or_else(Default::default, |progress| {
+                let (record, written) = progress.begin(job.size);
+                (Some(record), written)
+            });
         let started = Instant::now();
         let metrics = Metrics::global();
         metrics.counter(metric::DOWNLOAD_FILES).inc();
@@ -196,7 +196,7 @@ impl FileDownloader for Downloads {
             .first()
             .map_or_else(|| "<unknown>".to_owned(), |url| redact_url(url).to_string());
         let span = tracing::info_span!("download.file", host = %host);
-        let result = self.transfer(job, digest, &written).instrument(span).await;
+        let result = self.transfer(job, digest, written).instrument(span).await;
         metrics
             .histogram(metric::DOWNLOAD_DURATION)
             .observe(started.elapsed());

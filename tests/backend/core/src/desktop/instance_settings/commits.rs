@@ -252,7 +252,7 @@ fn an_in_place_rename_publishes_only_the_renamed_entry_with_a_fresh_stamp() {
     let instances = DesktopInstances::new(data.clone(), &events);
     create_profile(&instances, "Other");
     let directory = create_profile(&instances, "Original");
-    let before = crate::desktop::instance_model::discover_root(
+    let before = crate::desktop::instance_discovery::discover_root(
         &data,
         &crate::desktop::instance_model::InstanceRoot::Workspace,
     );

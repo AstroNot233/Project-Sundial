@@ -266,7 +266,7 @@ fn clear_empty_loader_sections(loader: &mut Version) {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/owners/install_runtime/src/session/minecraft.rs"]
+#[path = "../../../../../../tests/backend/owners/installation/install_runtime/src/session/minecraft.rs"]
 mod tests;
 
 impl<D: FileDownloader> Install<'_, D> {

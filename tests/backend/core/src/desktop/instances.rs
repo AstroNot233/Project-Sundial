@@ -177,15 +177,15 @@ fn create_profiles(instances: &DesktopInstances) -> (PathBuf, Profile) {
 
 fn apply_selections(data: &DataDir, events: &DesktopEvents, first: InstanceId, second: InstanceId) {
     let prepare = |previous, selected| {
-        InstanceRoot::Workspace
-            .prepare_selection(
-                &data.clone().into(),
-                events,
-                previous,
-                Some(selected),
-                EventOrigin::User,
-            )
-            .unwrap()
+        InstanceSelection::prepare(
+            &InstanceRoot::Workspace,
+            &data.clone().into(),
+            events,
+            previous,
+            Some(selected),
+            EventOrigin::User,
+        )
+        .unwrap()
     };
     prepare(None, first).unwrap().applied();
     assert!(prepare(Some(first), first).is_none());

@@ -85,7 +85,7 @@ impl Boundary<'_> {
         matches!(
             (self.file, self.function.as_deref()),
             (
-                "backend/owners/launch/src/contained/windows.rs",
+                "backend/owners/launch/src/process/contained/windows.rs",
                 Some("new" | "attach" | "terminate" | "is_empty")
             ) | (
                 "backend/owners/launch/src/process/tree/windows.rs",

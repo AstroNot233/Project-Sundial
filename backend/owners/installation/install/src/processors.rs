@@ -269,5 +269,5 @@ impl std::error::Error for ProcessorError {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/install/src/processors.rs"]
+#[path = "../../../../../tests/backend/owners/installation/install/src/processors.rs"]
 mod tests;

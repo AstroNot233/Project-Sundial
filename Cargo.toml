@@ -19,11 +19,11 @@ members = [
   "backend/owners/crash_analysis",
   "backend/owners/download_engine",
   "backend/owners/game_window",
-  "backend/owners/install",
-  "backend/owners/install_runtime",
+  "backend/owners/installation/install",
+  "backend/owners/installation/install_runtime",
+  "backend/owners/installation/loader",
   "backend/owners/java_discovery",
   "backend/owners/launch",
-  "backend/owners/loader",
   "backend/owners/log_share",
   "backend/owners/mc_version",
   "backend/owners/minecraft_instances",
@@ -157,12 +157,12 @@ axlauncher_event = { path = "backend/event" }
 axlauncher_frontend = { path = "frontend/app" }
 axlauncher_host = { path = "host/entry" }
 axlauncher_i18n = { path = "shared/i18n" }
-axlauncher_install = { path = "backend/owners/install" }
-axlauncher_install_runtime = { path = "backend/owners/install_runtime" }
+axlauncher_install = { path = "backend/owners/installation/install" }
+axlauncher_install_runtime = { path = "backend/owners/installation/install_runtime" }
 axlauncher_instance_content = { path = "backend/owners/content/instance_content" }
 axlauncher_java_discovery = { path = "backend/owners/java_discovery" }
 axlauncher_launch = { path = "backend/owners/launch" }
-axlauncher_loader = { path = "backend/owners/loader" }
+axlauncher_loader = { path = "backend/owners/installation/loader" }
 axlauncher_mc_version = { path = "backend/owners/mc_version" }
 axlauncher_minecraft_instances = { path = "backend/owners/minecraft_instances" }
 axlauncher_mod_metadata = { path = "backend/owners/content/mod_metadata" }

@@ -189,5 +189,5 @@ fn no_versions(loader: LoaderKind, game: &str) -> LoaderError {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/loader/src/maven_metadata.rs"]
+#[path = "../../../../../tests/backend/owners/installation/loader/src/maven_metadata.rs"]
 mod tests;

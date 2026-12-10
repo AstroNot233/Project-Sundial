@@ -12,7 +12,8 @@ use super::{
 use crate::desktop::{
     bootstrap::load_startup_with_events,
     installation::{InstallCancellation, InstallTarget, StagedMinecraftPack},
-    instance_model::{InstanceRoot, discover_root},
+    instance_discovery::discover_root,
+    instance_model::InstanceRoot,
     modpacks::install::game::ProgressReporter,
     settings::SettingsRequest,
 };

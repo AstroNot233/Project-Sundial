@@ -270,7 +270,8 @@ fn a_registered_root_event_refreshes_its_own_rows_and_keeps_the_other_selection(
             assert_ne!(left_id, right.id());
             let root = view.root_for(right);
             let scope = root.scope(&data.clone().into(), &events);
-            let discovery = axlauncher_core::desktop::instance_model::discover_root(&data, &root);
+            let discovery =
+                axlauncher_core::desktop::instance_discovery::discover_root(&data, &root);
             view.instance_committed(
                 (
                     scope,
@@ -392,7 +393,7 @@ fn a_folder_move_keeps_the_selected_row_when_a_sibling_shares_its_uuid() {
             let root = InstanceRoot::Workspace;
             view.instances.replace_root(
                 &root,
-                axlauncher_core::desktop::instance_model::discover_root(&paths, &root),
+                axlauncher_core::desktop::instance_discovery::discover_root(&paths, &root),
             );
             assert_eq!(
                 view.instances.selected().unwrap().location().directory(),

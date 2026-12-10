@@ -14,9 +14,8 @@ use axlauncher_observability::metric;
 use axlauncher_storage::DataDir;
 
 use super::super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
-use super::super::instance_model::{
-    Instance, InstanceDiscovery, InstanceId, InstanceRoot, discover_root, discover_workspace_entry,
-};
+use super::super::instance_discovery::{discover_root, discover_workspace_entry};
+use super::super::instance_model::{Instance, InstanceDiscovery, InstanceId, InstanceRoot};
 use super::super::instance_snapshot::InstanceDirectorySnapshot;
 use super::{InstanceChange, InstanceCommit, InstanceSelectionSlot};
 

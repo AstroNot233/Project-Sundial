@@ -80,7 +80,7 @@ impl TransferProgress {
         }
     }
 
-    pub(super) fn begin(self: &Arc<Self>, size: Option<u64>) -> Record {
+    pub(super) fn begin(self: &Arc<Self>, size: Option<u64>) -> (Record, Arc<AtomicU64>) {
         let mut progress = self.lock();
         progress.requested_files = progress.requested_files.saturating_add(1);
         progress.requested_bytes = progress
@@ -96,12 +96,12 @@ impl TransferProgress {
                 size,
             },
         );
-        Record {
+        let record = Record {
             progress: Arc::clone(self),
             id,
-            written,
             finished: false,
-        }
+        };
+        (record, written)
     }
 }
 
@@ -109,16 +109,10 @@ impl TransferProgress {
 pub(super) struct Record {
     progress: Arc<TransferProgress>,
     id: u64,
-    written: Arc<AtomicU64>,
     finished: bool,
 }
 
 impl Record {
-    /// The counter the engine advances as bytes arrive.
-    pub(super) fn written(&self) -> &Arc<AtomicU64> {
-        &self.written
-    }
-
     pub(super) fn finish(mut self, success: bool) {
         self.finished = true;
         let mut progress = self.progress.lock();

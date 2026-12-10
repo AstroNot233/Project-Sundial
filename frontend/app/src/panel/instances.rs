@@ -13,7 +13,7 @@ use axlauncher_core::desktop::settings::{MaximumHeap, SettingsSnapshot};
 use axlauncher_core::desktop::{
     instance_model::{Instance, InstanceId, InstanceRoot},
     instance_settings::{InstanceHeap, InstanceTarget, submit_heap},
-    instances::DesktopInstances,
+    instances::{DesktopInstances, InstanceSelection},
     launching::LaunchJob,
 };
 use axlauncher_ui::prelude::*;
@@ -93,6 +93,15 @@ impl InstanceOperations {
 mod tests;
 
 impl RootView {
+    pub(in crate::panel) fn check_instance_directories(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        self.invalidate_missed_roots(&paths);
+        self.instances
+            .begin_directory_check(|check| Self::read_directories(&self.events, paths, check, cx));
+    }
+
     pub(super) fn java_write_pending(&self, instance: &Instance, cx: &Context<'_, Self>) -> bool {
         self.java
             .read(cx)
@@ -129,7 +138,8 @@ impl RootView {
         };
         let selected = self.instances.selected();
         let root = self.selected_root();
-        let Some(event) = root.prepare_selection(
+        let Some(event) = InstanceSelection::prepare(
+            &root,
             paths,
             &self.events,
             previous,
@@ -141,17 +151,6 @@ impl RootView {
         };
         event.applied();
         Ok(true)
-    }
-
-    fn instance_folder_is_busy(&self, directory: &Path) -> bool {
-        self.instance_operations
-            .is(directory, InstanceOperation::Delete)
-            || self
-                .instance_operations
-                .is(directory, InstanceOperation::Rename)
-            || self
-                .instance_operations
-                .is(directory, InstanceOperation::Isolation)
     }
 
     pub(crate) fn select_instance(&mut self, directory: PathBuf, cx: &mut Context<'_, Self>) {
@@ -166,7 +165,8 @@ impl RootView {
         let scope = root.scope(paths, &self.events);
         let revision = root.state_version(paths, &self.events);
         let previous = self.selected_instance_id().filter(|id| *id != target.id());
-        let event = match root.prepare_selection(
+        let event = match InstanceSelection::prepare(
+            &root,
             paths,
             &self.events,
             previous,

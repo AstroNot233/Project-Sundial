@@ -117,5 +117,5 @@ pub fn library_path(libraries: &Path, coordinate: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/backend/owners/install/src/processors/templates.rs"]
+#[path = "../../../../../../tests/backend/owners/installation/install/src/processors/templates.rs"]
 mod tests;

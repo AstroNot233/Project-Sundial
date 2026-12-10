@@ -251,9 +251,9 @@ fn no_versions(game_version: &str) -> LoaderError {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/loader/src/forge.rs"]
+#[path = "../../../../../tests/backend/owners/installation/loader/src/forge.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/loader/src/forge_review.rs"]
+#[path = "../../../../../tests/backend/owners/installation/loader/src/forge_review.rs"]
 mod review_tests;

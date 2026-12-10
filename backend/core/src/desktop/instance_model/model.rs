@@ -21,11 +21,6 @@ pub use super::instance_snapshot::InstanceDirectorySnapshot;
 
 pub use crate::desktop::instance_identity::{InstanceId, InstanceKey};
 
-#[path = "discovery.rs"]
-mod discovery;
-pub(in crate::desktop) use discovery::discover_workspace_entry;
-pub use discovery::{discover_changed_root, discover_root, discover_roots};
-
 /// The registered Minecraft tree or the managed workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstanceRoot {
@@ -107,7 +102,11 @@ impl Instance {
         })
     }
 
-    fn minecraft(root: &MinecraftRoot, tree: &GameDir, entry: minecraft::Instance) -> Self {
+    pub(super) fn minecraft(
+        root: &MinecraftRoot,
+        tree: &GameDir,
+        entry: minecraft::Instance,
+    ) -> Self {
         let key = InstanceKey::Minecraft {
             root: root.id(),
             folder: entry.folder().into(),
@@ -335,6 +334,18 @@ pub struct InstanceDiscovery {
 }
 
 impl InstanceDiscovery {
+    pub(super) fn new(
+        instances: Vec<Instance>,
+        issues: Vec<String>,
+        directory_snapshot: InstanceDirectorySnapshot,
+    ) -> Self {
+        Self {
+            instances,
+            issues,
+            directory_snapshot,
+        }
+    }
+
     pub fn directory_snapshot(&self) -> &InstanceDirectorySnapshot {
         &self.directory_snapshot
     }

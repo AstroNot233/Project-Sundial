@@ -166,7 +166,7 @@ void test("a mirrored test is grouped before a dependent one", () => {
   const groups = groupTests(
     ["backend/owners/state/src/profile.rs"],
     [
-      "tests/backend/owners/install/src/runtime.rs",
+      "tests/backend/owners/installation/install/src/runtime.rs",
       "tests/backend/owners/state/src/profile/discovery.rs",
       "tests/backend/owners/state/src/javas.rs",
     ],
@@ -184,8 +184,8 @@ void test("a mirrored test is grouped before a dependent one", () => {
     {
       module: "install",
       mirrored: false,
-      directory: "backend/owners/install",
-      tests: ["tests/backend/owners/install/src/runtime.rs"],
+      directory: "backend/owners/installation/install",
+      tests: ["tests/backend/owners/installation/install/src/runtime.rs"],
     },
   ]);
 });

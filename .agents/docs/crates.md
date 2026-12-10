@@ -183,7 +183,7 @@ queueing and transfer.
 | `axlauncher_content_names` | [content_names](../../backend/owners/content/content_names/src/lib.rs) | Bilingual names and one-to-one project pairs in a read-only bundled SQLite index. |
 | `axlauncher_instance_content` | [instance_content](../../backend/owners/content/instance_content/src/lib.rs) | Instance content identification, update checks and read models over the content index and injected catalogs. |
 | `axlauncher_content_catalog` | [content_catalog](../../backend/owners/content/catalog/src/lib.rs) | Remote Modrinth and CurseForge lookups using Network transport and shared SPI types. Core wires the CurseForge client and the anonymous Modrinth client. |
-| `axlauncher_loader` | [loader](../../backend/owners/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Legacy Fabric, Quilt, Forge and NeoForge. |
+| `axlauncher_loader` | [loader](../../backend/owners/installation/loader/src/lib.rs) | `ModLoader` providers that list versions and resolve profiles, currently Fabric, Legacy Fabric, Quilt, Forge and NeoForge. |
 | `axlauncher_mc_version` | [mc_version](../../backend/owners/mc_version/src/lib.rs) | Pure version classification, build matching and ordering. It does not read foreign launcher data or decide how to install or launch a version. |
 | `axlauncher_minecraft_instances` | [instances](../../backend/owners/minecraft_instances/src/lib.rs) | Native root validation, discovery and Axolotl sidecars for Minecraft instances. |
 | `axlauncher_mod_metadata` | [mod_metadata](../../backend/owners/content/mod_metadata/src/lib.rs) | Mod loader types and pure processing of local mod bytes, including file digests, fingerprints and manifest parsing. Game launch rules belong to launch. |
@@ -199,8 +199,8 @@ queueing and transfer.
 | `axlauncher_download_engine` | [download_engine](../../backend/owners/download_engine/src/lib.rs) | Execution and progress reporting for file downloads. |
 | `axlauncher_java_discovery` | [java_discovery](../../backend/owners/java_discovery/src/lib.rs) | Read-only system Java candidate enumeration that Core runs on a blocking thread. |
 | `axlauncher_worker` | [worker](../../backend/workers/host/src/lib.rs) | Verified native loading, request framing, and shared process lifetime. |
-| `axlauncher_install` | [install](../../backend/owners/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
-| `axlauncher_install_runtime` | [installation](../../backend/owners/install_runtime/src/lib.rs) | Game file preparation, loader installer download and placement, Java provisioning and processor execution. Core runs `session::install` in process with its stage downloader; the crate does not link the download engine. |
+| `axlauncher_install` | [install](../../backend/owners/installation/install/src/lib.rs) | Game catalogs, shared install models, file plans, local readiness and authentication agent preparation. |
+| `axlauncher_install_runtime` | [installation](../../backend/owners/installation/install_runtime/src/lib.rs) | Game file preparation, loader installer download and placement, Java provisioning and processor execution. Core runs `session::install` in process with its stage downloader; the crate does not link the download engine. |
 | `axlauncher_game_window` | [game_window](../../backend/owners/game_window/src/lib.rs) | Native game-window enumeration and close requests used by launch. |
 | `axlauncher_launch` | [launch](../../backend/owners/launch/src/lib.rs) | Building and executing a command from prepared files. JAR extraction uses the crate-local `NativeReader` interface. |
 | `axlauncher_core` | [core](../../backend/core/src/lib.rs) | Typed desktop facades and the host bootstrap port. Delegates operations to owners without re-exporting their crates. |

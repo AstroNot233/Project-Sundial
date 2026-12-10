@@ -8,8 +8,10 @@ use std::time::{Duration, SystemTime};
 
 use axlauncher_storage::{DirectoryDocument, VersionPath};
 
-use super::discovery::{minecraft_tree, read_snapshot};
 use super::*;
+use crate::desktop::instance_discovery::{
+    discover_changed_root, discover_root, minecraft_tree, read_snapshot,
+};
 use crate::desktop::{events::DesktopLifecycle, launching::LaunchJob};
 
 fn minecraft_root(data: &DataDir, root: PathBuf, document: &str) -> InstanceRoot {

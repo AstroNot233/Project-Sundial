@@ -9,7 +9,7 @@ use axlauncher_minecraft_instances as minecraft;
 use axlauncher_state::{MinecraftRoot, profile};
 use axlauncher_storage::{DataDir, DataPath, GameDir, GameLayout};
 
-use super::{Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceRoot};
+use super::instance_model::{Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceRoot};
 
 /// Re-reads one workspace instance after an in-place profile commit.
 pub(in crate::desktop) fn discover_workspace_entry(
@@ -71,19 +71,19 @@ fn discover_with_directories(
     match root {
         InstanceRoot::Workspace => {
             let result = profile::discover(data.path(DataPath::Profiles));
-            InstanceDiscovery {
-                directory_snapshot,
-                instances: result
+            InstanceDiscovery::new(
+                result
                     .instances
                     .into_iter()
                     .filter_map(|entry| Instance::workspace(data, entry))
                     .collect(),
-                issues: result
+                result
                     .issues
                     .into_iter()
                     .map(|issue| issue.to_string())
                     .collect(),
-            }
+                directory_snapshot,
+            )
         }
         InstanceRoot::Minecraft(root) => {
             let tree = minecraft_tree(data, root);
@@ -95,17 +95,13 @@ fn discover_with_directories(
                         .into_iter()
                         .map(|entry| Instance::minecraft(root, &tree, entry))
                         .collect();
-                    InstanceDiscovery {
-                        instances,
-                        issues,
-                        directory_snapshot,
-                    }
+                    InstanceDiscovery::new(instances, issues, directory_snapshot)
                 }
-                Err(error) => InstanceDiscovery {
+                Err(error) => InstanceDiscovery::new(
+                    Vec::new(),
+                    vec![format!("{}: {error}", root.path().display())],
                     directory_snapshot,
-                    instances: Vec::new(),
-                    issues: vec![format!("{}: {error}", root.path().display())],
-                },
+                ),
             }
         }
     }

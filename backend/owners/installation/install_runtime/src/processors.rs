@@ -273,5 +273,5 @@ fn read_main_class(jar: &Path) -> Result<String, ProcessorError> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/install_runtime/src/processors.rs"]
+#[path = "../../../../../tests/backend/owners/installation/install_runtime/src/processors.rs"]
 mod tests;

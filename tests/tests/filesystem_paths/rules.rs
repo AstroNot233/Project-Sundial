@@ -23,12 +23,12 @@ pub(super) fn path_owner(path: &str) -> bool {
 
 const EXCEPTIONS: &[(&str, &str, &[&str])] = &[
     (
-        "backend/owners/install_runtime/src/runtime.rs",
+        "backend/owners/installation/install_runtime/src/runtime.rs",
         "executable_in",
         &["bin", "JAVA_BIN"],
     ),
     (
-        "backend/owners/install_runtime/src/runtime.rs",
+        "backend/owners/installation/install_runtime/src/runtime.rs",
         "home_of",
         &["jre.bundle/Contents/Home"],
     ),

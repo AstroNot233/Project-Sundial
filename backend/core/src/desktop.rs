@@ -37,6 +37,8 @@ pub mod downloads;
 pub mod events;
 #[path = "desktop/installation/service.rs"]
 pub mod installation;
+#[path = "desktop/instance_model/discovery.rs"]
+pub mod instance_discovery;
 #[path = "desktop/instance_model/identity.rs"]
 mod instance_identity;
 #[path = "desktop/instance_model/model.rs"]
@@ -57,6 +59,7 @@ pub mod modpacks;
 pub mod workspace_relocation;
 pub use content_catalog::images as project_images;
 pub mod settings;
+#[path = "desktop/bootstrap/system_access.rs"]
 pub mod system_access;
 
 pub use events::content;

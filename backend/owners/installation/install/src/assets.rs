@@ -361,5 +361,5 @@ pub fn materialise_flat(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/install/src/assets/tests.rs"]
+#[path = "../../../../../tests/backend/owners/installation/install/src/assets/tests.rs"]
 mod tests;

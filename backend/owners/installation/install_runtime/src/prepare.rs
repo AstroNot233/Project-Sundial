@@ -161,5 +161,5 @@ fn largest_first(assets: &mut [MissingFile]) {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/install_runtime/src/prepare.rs"]
+#[path = "../../../../../tests/backend/owners/installation/install_runtime/src/prepare.rs"]
 mod tests;

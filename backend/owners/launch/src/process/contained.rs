@@ -108,5 +108,5 @@ impl Drop for ContainedChild {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/backend/owners/launch/src/contained.rs"]
+#[path = "../../../../../tests/backend/owners/launch/src/process/contained.rs"]
 mod tests;
