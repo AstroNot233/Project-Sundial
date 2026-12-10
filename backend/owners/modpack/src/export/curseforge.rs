@@ -3,6 +3,8 @@
 
 //! The CurseForge pack manifest and its override tree.
 
+use std::collections::BTreeSet;
+
 use serde::Serialize;
 
 use super::{
@@ -56,17 +58,21 @@ pub(super) fn layout(pack: &ExportPack) -> Result<PackLayout, ExportError> {
     }
     let mut entries = Vec::new();
     let mut bundled = Vec::new();
+    let mut listed_ids = BTreeSet::new();
     for file in &pack.files {
-        let listed = file.listed.as_ref().and_then(|listed| listed.curseforge);
+        let listed = file
+            .listed
+            .as_ref()
+            .and_then(|listed| listed.curseforge)
+            .filter(|ids| {
+                representable(file.path.as_str()) && listed_ids.insert((ids.project, ids.file))
+            });
         match listed {
-            Some(ids) => {
-                ensure_content_destination(file.path.as_str())?;
-                entries.push(Entry {
-                    project: ids.project,
-                    file: ids.file,
-                    required: !file.disabled,
-                });
-            }
+            Some(ids) => entries.push(Entry {
+                project: ids.project,
+                file: ids.file,
+                required: !file.disabled,
+            }),
             None => {
                 let disk_name = file.disk_name();
                 bundled.push(BundledFile {
@@ -111,16 +117,12 @@ pub(super) fn layout(pack: &ExportPack) -> Result<PackLayout, ExportError> {
     })
 }
 
-/// CurseForge installs a listed file at its project folder, so a listed file keeps that shape.
-fn ensure_content_destination(path: &str) -> Result<(), ExportError> {
+/// CurseForge derives the path from the project class and file name, so only a
+/// file that already sits in its content folder can be listed.
+fn representable(path: &str) -> bool {
     const FOLDERS: [&str; 4] = ["mods", "resourcepacks", "shaderpacks", "datapacks"];
     let mut segments = path.split('/');
     let folder = segments.next().unwrap_or_default();
     let named = segments.next().is_some_and(|name| !name.is_empty());
-    if named && segments.next().is_none() && FOLDERS.contains(&folder) {
-        return Ok(());
-    }
-    Err(ExportError::Invalid(format!(
-        "a CurseForge file must be stored in a content folder, not {path:?}"
-    )))
+    named && segments.next().is_none() && FOLDERS.contains(&folder)
 }
