@@ -1,0 +1,358 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Local digests and the catalog identity of the files a pack carries.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use axlauncher_content_index::{
+    ContentIndex, InstalledMatch, Sha1, fingerprint_file, hash_file_full,
+};
+use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
+use axlauncher_domain::pack::{PackLock, PackPath};
+use axlauncher_download_spi::PackOrigins;
+use axlauncher_modpack::export::{CurseForgeIds, ExportError};
+use axlauncher_scheduler_backend::Cancellation;
+use axlauncher_spi::curseforge::{self as forge, FileHash};
+use axlauncher_spi::modrinth::{HashAlgorithm, Version, VersionFile, VersionId};
+use axlauncher_storage::DataDir;
+use axlauncher_worker::modrinth::DesktopModrinth;
+use url::Url;
+
+use super::ModpackExportError;
+use super::scan::Candidate;
+use crate::desktop::curseforge::DesktopCurseForge;
+
+/// The providers one export asks about.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Needs {
+    pub(super) modrinth: bool,
+    pub(super) curseforge: bool,
+}
+
+/// One instance file with the digests a manifest needs.
+pub(super) struct Hashed {
+    pub(super) path: PackPath,
+    pub(super) disabled: bool,
+    pub(super) sha1: Sha1,
+    pub(super) sha512: String,
+    pub(super) size: u64,
+    /// The file is a content archive a catalog can publish.
+    pub(super) archive: bool,
+    pub(super) fingerprint: Option<u32>,
+}
+
+/// The provider data that lets a manifest reference one file.
+pub(super) struct Identity {
+    pub(super) modrinth: Option<Url>,
+    pub(super) curseforge: Option<CurseForgeIds>,
+}
+
+pub(super) fn hash(
+    directory: &Path,
+    files: &[Candidate],
+    needs: Needs,
+    stop: &Cancellation,
+    report: &mut dyn FnMut(usize),
+) -> Result<Vec<Hashed>, ModpackExportError> {
+    let mut hashed = Vec::with_capacity(files.len());
+    for (index, file) in files.iter().enumerate() {
+        if stop.is_cancelled() {
+            return Err(ExportError::Cancelled.into());
+        }
+        let mut name = file.path.as_str().to_owned();
+        if file.disabled {
+            name.push_str(".disabled");
+        }
+        let absolute = directory.join(&name);
+        let canceled = || stop.is_cancelled();
+        let digest = hash_file_full(&absolute, canceled)
+            .map_err(|error| ModpackExportError::Preparation(format!("{name}: {error}")))?;
+        let archive = content_archive(&file.path, &name);
+        let fingerprint = (needs.curseforge && archive)
+            .then(|| fingerprint_file(&absolute, Some(digest.filtered_length), canceled).ok())
+            .flatten();
+        hashed.push(Hashed {
+            path: file.path.clone(),
+            disabled: file.disabled,
+            sha1: digest.sha1,
+            sha512: digest.sha512,
+            size: digest.size,
+            archive,
+            fingerprint,
+        });
+        report(index + 1);
+    }
+    Ok(hashed)
+}
+
+pub(super) fn resolve(
+    data: &DataDir,
+    needs: Needs,
+    lock: Option<&PackLock>,
+    files: &[Hashed],
+    stop: &Cancellation,
+) -> (Vec<Option<Identity>>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let cached = cached_matches(data, files, &mut warnings);
+    let mut identities: Vec<Option<Identity>> = files.iter().map(|_| None).collect();
+    let mut urls: BTreeMap<VersionRef, Vec<(usize, String)>> = BTreeMap::new();
+    for (index, file) in files.iter().enumerate() {
+        let origin = lock_origin(lock, file).or_else(|| {
+            cached
+                .get(index)
+                .and_then(Option::as_ref)
+                .map(|matched| (matched.project.clone(), matched.reference.clone()))
+        });
+        let Some((project, version)) = origin else {
+            continue;
+        };
+        match project.platform() {
+            Some(Platform::Modrinth) if needs.modrinth => {
+                urls.entry(version)
+                    .or_default()
+                    .push((index, file.sha1.as_str().to_owned()));
+            }
+            Some(Platform::CurseForge) => {
+                identities[index] = curseforge_ids(&project, &version).map(|ids| Identity {
+                    modrinth: None,
+                    curseforge: Some(ids),
+                });
+            }
+            _ => {}
+        }
+    }
+    if stop.is_cancelled() {
+        return (identities, warnings);
+    }
+    let (modern, forgeable) = pending_files(&identities, files, needs);
+    match remote(data.clone(), needs, urls, modern, forgeable) {
+        Ok(lookups) => apply(&mut identities, &lookups, files),
+        Err(error) => warnings.push(error),
+    }
+    (identities, warnings)
+}
+
+fn pending_files(
+    identities: &[Option<Identity>],
+    files: &[Hashed],
+    needs: Needs,
+) -> (Vec<(usize, String)>, Vec<(String, u64, u32)>) {
+    let mut modern = Vec::new();
+    let mut forgeable = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        if identities[index].is_some() || !file.archive {
+            continue;
+        }
+        let sha1 = file.sha1.as_str().to_owned();
+        if needs.modrinth {
+            modern.push((index, sha1.clone()));
+        }
+        if let (true, Some(fingerprint)) = (needs.curseforge, file.fingerprint) {
+            forgeable.push((sha1, file.size, fingerprint));
+        }
+    }
+    (modern, forgeable)
+}
+
+fn apply(identities: &mut [Option<Identity>], lookups: &Lookups, files: &[Hashed]) {
+    for (index, file) in files.iter().enumerate() {
+        let sha1 = file.sha1.as_str();
+        let modrinth = lookups.urls.get(sha1).cloned();
+        let curseforge = lookups.curseforge.get(sha1).copied();
+        identities[index] = match identities[index].take() {
+            Some(identity) => Some(Identity {
+                modrinth: identity.modrinth.or(modrinth),
+                curseforge: identity.curseforge.or(curseforge),
+            }),
+            None => (modrinth.is_some() || curseforge.is_some()).then_some(Identity {
+                modrinth,
+                curseforge,
+            }),
+        };
+    }
+}
+
+fn lock_origin(lock: Option<&PackLock>, file: &Hashed) -> Option<(ProjectRef, VersionRef)> {
+    let locked = lock?.files.get(&file.path)?;
+    if !locked.sha1.eq_ignore_ascii_case(file.sha1.as_str()) {
+        return None;
+    }
+    locked.origin.clone()
+}
+
+fn cached_matches(
+    data: &DataDir,
+    files: &[Hashed],
+    warnings: &mut Vec<String>,
+) -> Vec<Option<InstalledMatch>> {
+    let hashes: Vec<Sha1> = files.iter().map(|file| file.sha1.clone()).collect();
+    if hashes.is_empty() {
+        return Vec::new();
+    }
+    let matches = ContentIndex::new(data)
+        .session()
+        .and_then(|session| session.installed_matches(&hashes));
+    match matches {
+        Ok(matches) => matches,
+        Err(error) => {
+            warnings.push(format!("The content cache could not be read: {error}"));
+            files.iter().map(|_| None).collect()
+        }
+    }
+}
+
+fn curseforge_ids(project: &ProjectRef, version: &VersionRef) -> Option<CurseForgeIds> {
+    Some(CurseForgeIds {
+        project: project.id().parse().ok()?,
+        file: version.id().parse().ok()?,
+    })
+}
+
+fn content_archive(path: &PackPath, disk_name: &str) -> bool {
+    const FOLDERS: [&str; 4] = ["mods", "resourcepacks", "shaderpacks", "datapacks"];
+    const EXTENSIONS: [&str; 2] = ["jar", "zip"];
+    let Some((folder, name)) = path.as_str().split_once('/') else {
+        return false;
+    };
+    if !FOLDERS.contains(&folder) || name.contains('/') {
+        return false;
+    }
+    let name = disk_name.to_ascii_lowercase();
+    EXTENSIONS
+        .iter()
+        .any(|extension| name.ends_with(&format!(".{extension}")))
+}
+
+#[derive(Default)]
+struct Lookups {
+    urls: BTreeMap<String, Url>,
+    curseforge: BTreeMap<String, CurseForgeIds>,
+}
+
+fn remote(
+    data: DataDir,
+    needs: Needs,
+    urls: BTreeMap<VersionRef, Vec<(usize, String)>>,
+    modern: Vec<(usize, String)>,
+    forgeable: Vec<(String, u64, u32)>,
+) -> Result<Lookups, String> {
+    crate::desktop::on_worker(async move {
+        let mut lookups = Lookups::default();
+        if needs.modrinth && (!urls.is_empty() || !modern.is_empty()) {
+            let catalog = DesktopModrinth::new(data).map_err(|error| error.to_string())?;
+            let _lease = catalog.hold();
+            known_urls(&catalog, &urls, &mut lookups).await;
+            hash_urls(&catalog, &modern, &mut lookups).await;
+        }
+        if needs.curseforge && !forgeable.is_empty() && DesktopCurseForge.is_configured() {
+            fingerprints(&forgeable, &mut lookups).await;
+        }
+        Ok::<Lookups, String>(lookups)
+    })
+    .map_err(|error| error.to_string())?
+}
+
+async fn known_urls(
+    catalog: &DesktopModrinth,
+    urls: &BTreeMap<VersionRef, Vec<(usize, String)>>,
+    lookups: &mut Lookups,
+) {
+    let ids: Vec<VersionId> = urls
+        .keys()
+        .filter_map(|reference| VersionId::new(reference.id()).ok())
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let Ok(versions) = catalog.get_versions_batched(&ids).await else {
+        return;
+    };
+    let wanted: Vec<&String> = urls.values().flatten().map(|(_, sha1)| sha1).collect();
+    for version in &versions {
+        for sha1 in wanted
+            .iter()
+            .filter(|sha1| version_file(version, sha1).is_some())
+        {
+            record(lookups, version, sha1);
+        }
+    }
+}
+
+async fn hash_urls(catalog: &DesktopModrinth, modern: &[(usize, String)], lookups: &mut Lookups) {
+    let hashes: Vec<String> = modern.iter().map(|(_, sha1)| sha1.clone()).collect();
+    if hashes.is_empty() {
+        return;
+    }
+    let Ok(versions) = catalog
+        .versions_by_hash_batched(HashAlgorithm::Sha1, &hashes)
+        .await
+    else {
+        return;
+    };
+    for (sha1, version) in versions {
+        record(lookups, &version, &sha1);
+    }
+}
+
+fn version_file<'a>(version: &'a Version, sha1: &str) -> Option<&'a VersionFile> {
+    version.files.iter().find(|file| {
+        file.hashes
+            .sha1
+            .as_deref()
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(sha1))
+    })
+}
+
+fn record(lookups: &mut Lookups, version: &Version, sha1: &str) {
+    let Some(file) = version_file(version, sha1) else {
+        return;
+    };
+    let Ok(url) = Url::parse(&file.url) else {
+        return;
+    };
+    if !PackOrigins::Modrinth.allows(&url, false) {
+        return;
+    }
+    lookups.urls.insert(sha1.to_owned(), url);
+}
+
+async fn fingerprints(forgeable: &[(String, u64, u32)], lookups: &mut Lookups) {
+    let fingerprints: Vec<u32> = forgeable
+        .iter()
+        .map(|(_, _, fingerprint)| *fingerprint)
+        .collect();
+    let Ok(mut matches) = DesktopCurseForge.match_fingerprints(&fingerprints).await else {
+        return;
+    };
+    for (sha1, size, fingerprint) in forgeable {
+        let Some(entries) = matches.remove(fingerprint) else {
+            continue;
+        };
+        let mut candidates = entries.iter().filter(|file| forge_match(file, sha1, *size));
+        let Some(file) = candidates.next() else {
+            continue;
+        };
+        if candidates.any(|other| (other.mod_id, other.id) != (file.mod_id, file.id)) {
+            continue;
+        }
+        lookups.curseforge.insert(
+            sha1.clone(),
+            CurseForgeIds {
+                project: file.mod_id,
+                file: file.id,
+            },
+        );
+    }
+}
+
+fn forge_match(file: &forge::File, sha1: &str, size: u64) -> bool {
+    file.is_available
+        && file.file_length == size
+        && file
+            .hashes
+            .iter()
+            .find(|hash| hash.algo == FileHash::SHA1)
+            .is_none_or(|hash| hash.value.eq_ignore_ascii_case(sha1))
+}

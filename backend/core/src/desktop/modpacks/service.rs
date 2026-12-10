@@ -7,6 +7,7 @@ mod acquisition;
 mod archive;
 use archive::catalog;
 mod command;
+mod export;
 mod facade;
 mod finalize;
 mod identify;
@@ -23,6 +24,11 @@ mod upgrade;
 pub use axlauncher_domain::pack::PackLink;
 pub use catalog::CatalogPack;
 pub use catalog::PackUpdate;
+pub use export::{
+    ModpackExportCancellation, ModpackExportError, ModpackExportFormat, ModpackExportMetadata,
+    ModpackExportProgressEvent, ModpackExportReply, ModpackExportRequest, ModpackExportResult,
+    ModpackExportStage, default_export_directory,
+};
 pub use facade::{ModpackClient, ModpackInspectReply, ModpackInstallReply};
 pub use progress::{ModpackGameStage, ModpackGameState, ModpackPackState, ModpackProgressEvent};
 pub use request::ModpackRequest;
