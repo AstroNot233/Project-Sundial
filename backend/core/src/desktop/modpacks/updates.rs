@@ -12,6 +12,7 @@ use axlauncher_event::{
 };
 use axlauncher_scheduler_backend::Reply;
 use jiff::Timestamp;
+use uuid::Uuid;
 
 use crate::desktop::{
     content::{ContentClient, ContentInstance},
@@ -39,7 +40,9 @@ pub(super) fn check(
 ) -> Reply<Option<PackUpdate>, ModpackInstallError> {
     const CHECK: CallbackOptions =
         CallbackOptions::new("modpack-check-update", 0, Duration::from_secs(30));
-    let request = EventEnvelope::new(EventScope::System, EventOrigin::User, Check(source));
+    // A private scope keeps the check off the System lane that modpack finalization reserves.
+    let scope = EventScope::Installation(Uuid::new_v4());
+    let request = EventEnvelope::new(scope, EventOrigin::User, Check(source));
     let content = ContentClient::new(events).bind(data.clone());
     events.query(request, CHECK, move |Check(source)| async move {
         let result = blocking(move || {
