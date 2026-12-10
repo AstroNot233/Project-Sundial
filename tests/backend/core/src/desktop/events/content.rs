@@ -364,7 +364,7 @@ fn local_refresh_reuses_a_disabled_rename_and_rehashes_only_edited_bytes() {
 }
 
 #[test]
-fn desktop_toggle_round_trips_an_already_disabled_mod_and_reuses_its_digest() {
+fn desktop_toggle_renames_in_place_without_a_scan_or_metadata_refresh() {
     let root = tempfile::tempdir().unwrap();
     let data = DataDir::isolated(root.path()).unwrap();
     let instance = fixture(&data);
@@ -396,6 +396,7 @@ fn desktop_toggle_round_trips_an_already_disabled_mod_and_reuses_its_digest() {
     assert!(!initial.enabled);
 
     let mut entry = initial.clone();
+    let quiet = Duration::from_millis(500);
     for (enabled, path) in [
         (true, "mods/example.jar"),
         (false, "mods/example.jar.disabled"),
@@ -405,16 +406,16 @@ fn desktop_toggle_round_trips_an_already_disabled_mod_and_reuses_its_digest() {
             .unwrap();
         let output = runtime().unwrap().block_on(operation.result()).unwrap();
         assert_eq!(output.report, SetEnabledOutcome::Applied);
-        assert_eq!(wait_finishing(&progress).hashed, 0);
-        assert!(matches!(
-            terminal.recv_timeout(DEADLINE).unwrap().outcome,
-            RefreshOutcome::Completed(_)
-        ));
+        // Neither a scan nor a follow-up refresh starts.
+        assert!(progress.recv_timeout(quiet).is_err());
+        assert!(terminal.try_recv().is_err());
         entry = read();
         assert_eq!(entry.enabled, enabled);
         assert_eq!(entry.relative_path, path);
         assert_eq!(entry.sha1, initial.sha1);
     }
+    let rescan = refresh_local(&content, &instance, &progress, &terminal);
+    assert_eq!(rescan.hashed, 0, "the re-keyed row still matches");
 }
 
 fn age_file(path: &Path) {
