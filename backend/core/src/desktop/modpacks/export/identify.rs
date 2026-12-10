@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use axlauncher_content_index::{
-    ContentIndex, HashError, IndexSession, InstalledMatch, Sha1, fingerprint_file, hash_file_full,
+    ContentIndex, FullDigest, HashError, IndexSession, InstalledMatch, Sha1, fingerprint_file,
+    hash_file_full,
 };
 use axlauncher_domain::content::{Platform, ProjectRef, VersionRef};
 use axlauncher_domain::pack::{PackLock, PackPath};
@@ -76,11 +77,7 @@ pub(super) fn hash(
         })?;
         let archive = content_archive(&file.path, &name);
         let fingerprint = (needs.curseforge && archive)
-            .then(|| {
-                cached_fingerprint(session.as_ref(), &digest.sha1).or_else(|| {
-                    fingerprint_file(&absolute, Some(digest.filtered_length), canceled).ok()
-                })
-            })
+            .then(|| fingerprint_of(&absolute, &digest, session.as_ref(), canceled))
             .flatten();
         hashed.push(Hashed {
             path: file.path.clone(),
@@ -96,9 +93,15 @@ pub(super) fn hash(
     Ok(hashed)
 }
 
-/// The CurseForge fingerprint the content index already recorded for these bytes.
-fn cached_fingerprint(session: Option<&IndexSession<'_>>, sha1: &Sha1) -> Option<u32> {
-    session?.fingerprint(sha1).ok().flatten()
+/// The CurseForge fingerprint for these bytes, from the cache or a second read.
+fn fingerprint_of(
+    absolute: &Path,
+    digest: &FullDigest,
+    session: Option<&IndexSession<'_>>,
+    canceled: impl Fn() -> bool,
+) -> Option<u32> {
+    let cached = session.and_then(|session| session.fingerprint(&digest.sha1).ok().flatten());
+    cached.or_else(|| fingerprint_file(absolute, Some(digest.filtered_length), canceled).ok())
 }
 
 pub(super) fn resolve(
@@ -282,12 +285,14 @@ async fn lookups_for(
     forgeable: Vec<(String, u64, u32)>,
     lookups: &mut Lookups,
 ) {
-    if needs.curseforge && !forgeable.is_empty() && DesktopCurseForge.is_configured() {
-        if let Err(error) = fingerprints(&forgeable, lookups).await {
-            lookups
-                .failures
-                .push(format!("CurseForge lookups failed: {error}"));
-        }
+    if needs.curseforge
+        && !forgeable.is_empty()
+        && DesktopCurseForge.is_configured()
+        && let Err(error) = fingerprints(&forgeable, lookups).await
+    {
+        lookups
+            .failures
+            .extend([format!("CurseForge lookups failed: {error}")]);
     }
     if !needs.modrinth || (urls.is_empty() && modern.is_empty()) {
         return;
@@ -295,19 +300,19 @@ async fn lookups_for(
     let Ok(catalog) = DesktopModrinth::new(data) else {
         lookups
             .failures
-            .push("The Modrinth catalog is unavailable.".into());
+            .extend(["The Modrinth catalog is unavailable.".to_owned()]);
         return;
     };
     let _lease = catalog.hold();
     if let Err(error) = known_urls(&catalog, &urls, lookups).await {
         lookups
             .failures
-            .push(format!("Modrinth version lookups failed: {error}"));
+            .extend([format!("Modrinth version lookups failed: {error}")]);
     }
     if let Err(error) = hash_urls(&catalog, &modern, lookups).await {
         lookups
             .failures
-            .push(format!("Modrinth file lookups failed: {error}"));
+            .extend([format!("Modrinth file lookups failed: {error}")]);
     }
 }
 

@@ -21,13 +21,13 @@ use axlauncher_ui::{
 };
 
 use crate::event_subscriptions::{LatestSubscription, subscribe_latest};
-use crate::i18n::tr;
+use crate::i18n::{interpolate, tr};
 use crate::modpacks::export::{self, ExportRequest};
 use crate::panel::RootView;
 
 /// One export running for an instance.
 pub(in crate::panel) struct ExportRun {
-    directory: PathBuf,
+    pub(in crate::panel) directory: PathBuf,
     cancellation: ModpackExportCancellation,
     stage: ModpackExportStage,
     done: usize,
@@ -44,8 +44,7 @@ impl RootView {
         let instance = entry.clone();
         instance.profile_id()?;
         let directory = entry.location().directory().to_path_buf();
-        let busy = self.instance_files_busy(&directory)
-            || self.exports.values().any(|run| run.directory == directory);
+        let busy = self.instance_files_busy(&directory);
         let id = ElementId::Name(format!("export-instance:{}", directory.display()).into());
         Some(
             Button::new(id)
@@ -165,14 +164,7 @@ impl RootView {
     ) {
         self.exports.remove(&id);
         match result {
-            Ok(export) => {
-                let message = format!(
-                    "{}: {}",
-                    tr(cx, "instance-export.done"),
-                    export.path.display()
-                );
-                self.show_operation_success(message);
-            }
+            Ok(export) => self.show_operation_success(export_message(&export, cx)),
             Err(error) if error.is_cancelled() => {
                 self.notice = Some(tr(cx, "instance-export.cancelled").into());
             }
@@ -262,6 +254,27 @@ fn apply_progress(
         view.apply_instance_export_progress(id, sample, cx);
     })
     .is_ok()
+}
+
+fn export_message(export: &ModpackExportResult, cx: &Context<'_, RootView>) -> String {
+    let mut message = format!(
+        "{}: {}",
+        tr(cx, "instance-export.done"),
+        export.path.display()
+    );
+    if export.warnings.is_empty() {
+        return message;
+    }
+    tracing::warn!(
+        path = %export.path.display(),
+        warnings = ?export.warnings,
+        "modpack export finished with warnings"
+    );
+    let count = export.warnings.len().to_string();
+    let note = interpolate(tr(cx, "instance-export.warnings"), &[("count", &count)]);
+    message.push_str(" · ");
+    message.push_str(&note);
+    message
 }
 
 fn stage_key(stage: ModpackExportStage) -> &'static str {

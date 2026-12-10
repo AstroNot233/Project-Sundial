@@ -17,7 +17,7 @@ use axlauncher_modpack::export::{
 };
 use axlauncher_scheduler_backend::{Cancellation, Reply, SchedulerError};
 use axlauncher_spi::LoaderKind;
-use axlauncher_storage::DiagnosticDirectory;
+use axlauncher_storage::{DataDir, DiagnosticDirectory};
 use uuid::Uuid;
 
 use super::ModpackClient;
@@ -222,26 +222,13 @@ fn run(
         .map_err(|error| ModpackExportError::Preparation(error.to_string()))?;
     let selection = scan::candidates(walked, request.include_player_data);
     let mut warnings = selection_warnings(&selection);
-    let total = selection.files.len();
     let needs = identify::Needs {
         modrinth: request.format == ModpackExportFormat::Modrinth,
         curseforge: request.format == ModpackExportFormat::CurseForge,
     };
-    reporter.sample(ModpackExportStage::Scanning, 0, total);
-    let hashed = identify::hash(
-        &data,
-        &directory,
-        &selection.files,
-        needs,
-        signal,
-        &mut |done| reporter.sample(ModpackExportStage::Hashing, done, total),
-    )?;
-    reporter.sample(ModpackExportStage::Identifying, total, total);
-    let lock = axlauncher_state::profile::read_pack_lock(&directory)
-        .ok()
-        .flatten();
-    let (identities, lookup_warnings) =
-        identify::resolve(&data, needs, lock.as_ref(), &hashed, signal);
+    reporter.sample(ModpackExportStage::Scanning, 0, selection.files.len());
+    let (hashed, identities, lookup_warnings) =
+        identify_files(&data, &directory, &selection, needs, signal, &mut reporter)?;
     warnings.extend(lookup_warnings);
     let pack = assemble(request, &hashed, &identities, &mut warnings)?;
     reporter.sample(ModpackExportStage::Writing, 0, pack.files.len());
@@ -269,6 +256,33 @@ fn run(
         bytes: report.bytes,
         warnings,
     })
+}
+
+fn identify_files(
+    data: &DataDir,
+    directory: &Path,
+    selection: &scan::Selection,
+    needs: identify::Needs,
+    signal: &Cancellation,
+    reporter: &mut Reporter<'_>,
+) -> Result<(Vec<Hashed>, Vec<Option<Identity>>, Vec<String>), ModpackExportError> {
+    let total = selection.files.len();
+    let hashed = identify::hash(
+        data,
+        directory,
+        &selection.files,
+        needs,
+        signal,
+        &mut |done| {
+            reporter.sample(ModpackExportStage::Hashing, done, total);
+        },
+    )?;
+    reporter.sample(ModpackExportStage::Identifying, total, total);
+    let lock = axlauncher_state::profile::read_pack_lock(directory)
+        .ok()
+        .flatten();
+    let (identities, warnings) = identify::resolve(data, needs, lock.as_ref(), &hashed, signal);
+    Ok((hashed, identities, warnings))
 }
 
 fn selection_warnings(selection: &scan::Selection) -> Vec<String> {
