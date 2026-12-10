@@ -1,0 +1,9 @@
+---- Minecraft Crash Report ----
+
+Description: Manually triggered debug crash
+
+java.lang.Throwable: Manually triggered debug crash
+	at net.minecraft.client.Minecraft.runTick(Minecraft.java:100)
+
+-- System Details --
+Minecraft Version: 1.20.1

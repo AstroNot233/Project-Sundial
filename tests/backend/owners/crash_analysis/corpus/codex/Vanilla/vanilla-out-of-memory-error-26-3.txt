@@ -1,0 +1,5 @@
+[12:00:00] [Worker-Main-5/ERROR]: Caught exception in worker thread
+java.lang.OutOfMemoryError: Java heap space
+	at java.base/java.util.Arrays.copyOf(Arrays.java:100)
+[12:00:01] [Server thread/ERROR]: Exception stopping the server
+java.lang.OutOfMemoryError: Java heap space

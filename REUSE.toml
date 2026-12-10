@@ -21,14 +21,14 @@ path = "Cargo.lock"
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 
-# Log fixtures are from codex-minecraft, licensed under MIT.
+# Crash-analysis excerpts are adapted from codex-minecraft, licensed under MIT.
 [[annotations]]
-path = "tests/backend/owners/crash_analysis/corpus/codex/**"
+path = "tests/backend/owners/crash_analysis/corpus/codex/**/*.txt"
 SPDX-FileCopyrightText = "2019-2026 Aternos GmbH"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
-path = "tests/backend/owners/crash_analysis/corpus/normal/*.log"
+path = "tests/backend/owners/crash_analysis/corpus/normal/*.txt"
 SPDX-FileCopyrightText = "2026 Axolotl Team"
 SPDX-License-Identifier = "GPL-3.0-only"
 

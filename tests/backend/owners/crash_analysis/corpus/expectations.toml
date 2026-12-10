@@ -2,46 +2,46 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 [[case]]
-path = "codex/Fabric/fabric-missing-dependency-unversioned.log"
+path = "codex/Fabric/fabric-missing-dependency-unversioned.txt"
 primary = "fabric-dependencies"
 
 [[case]]
-path = "codex/Fabric/fabric-1-20-1-dependencies-wrong-version.log"
+path = "codex/Fabric/fabric-1-20-1-dependencies-wrong-version.txt"
 secondary = ["fabric-dependencies", "incompatible-mods"]
 
 [[case]]
-path = "codex/Fabric/fabric-crash-report-client.log"
+path = "codex/Fabric/fabric-crash-report-client.txt"
 report = true
 primary = "manual-debug-crash"
 
 [[case]]
-path = "codex/Forge/forge-1-20-1-mod-dependency-version.log"
+path = "codex/Forge/forge-1-20-1-mod-dependency-version.txt"
 secondary = ["forge-dependencies"]
 
 [[case]]
-path = "codex/Forge/forge-1-20-1-duplicate-mods.log"
+path = "codex/Forge/forge-1-20-1-duplicate-mods.txt"
 secondary = ["duplicate-mods"]
 
 [[case]]
-path = "codex/Forge/forge-ticking-block-entity-crash-report-1-10-2.log"
+path = "codex/Forge/forge-ticking-block-entity-crash-report-1-10-2.txt"
 report = true
 primary = "block-crash"
 
 [[case]]
-path = "codex/Vanilla/vanilla-out-of-memory-error-26-3.log"
+path = "codex/Vanilla/vanilla-out-of-memory-error-26-3.txt"
 secondary = ["out-of-memory"]
 
 [[case]]
-path = "normal/vanilla.log"
+path = "normal/vanilla.txt"
 
 [[case]]
-path = "normal/fabric.log"
+path = "normal/fabric.txt"
 
 [[case]]
-path = "normal/forge.log"
+path = "normal/forge.txt"
 
 [[case]]
-path = "normal/neoforge.log"
+path = "normal/neoforge.txt"
 
 [[case]]
-path = "normal/large-modpack.log"
+path = "normal/large-modpack.txt"

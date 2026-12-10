@@ -1,0 +1,4 @@
+[12:00:00] [main/INFO]: Loading Minecraft with Fabric Loader
+[12:00:01] [main/FATAL]: A critical error occurred
+net.fabricmc.loader.discovery.ModResolutionException: Could not find required mod: origins requires {fabric @ [*]}
+	at net.fabricmc.loader.discovery.ModResolver.resolve(ModResolver.java:100)

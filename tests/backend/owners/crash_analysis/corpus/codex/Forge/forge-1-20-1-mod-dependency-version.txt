@@ -1,0 +1,4 @@
+[12:00:00] [main/ERROR] [ne.mi.fm.lo.ModSorter/LOADING]: Missing or unsupported mandatory dependencies:
+	Mod ID: 'library', Requested by: 'examplemod', Expected range: '[2.0,)', Actual version: '1.0'
+[12:00:01] [main/FATAL] [ne.mi.fm.ModLoader/CORE]: Error during pre-loading phase
+[12:00:02] [main/FATAL] [ne.mi.se.lo.ServerModLoader/]: Crash report saved to ./crash-reports/example.txt
