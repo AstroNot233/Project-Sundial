@@ -56,34 +56,7 @@ pub(super) fn layout(pack: &ExportPack) -> Result<PackLayout, ExportError> {
     if pack.files.is_empty() {
         return Err(ExportError::NoFiles);
     }
-    let mut entries = Vec::new();
-    let mut bundled = Vec::new();
-    let mut listed_ids = BTreeSet::new();
-    for file in &pack.files {
-        let listed = file
-            .listed
-            .as_ref()
-            .and_then(|listed| listed.curseforge)
-            .filter(|ids| {
-                representable(file.path.as_str()) && listed_ids.insert((ids.project, ids.file))
-            });
-        match listed {
-            Some(ids) => entries.push(Entry {
-                project: ids.project,
-                file: ids.file,
-                required: !file.disabled,
-            }),
-            None => {
-                let disk_name = file.disk_name();
-                bundled.push(BundledFile {
-                    archive_path: overrides_path(&disk_name),
-                    source_path: disk_name.clone(),
-                    game_path: disk_name,
-                    size: file.size,
-                });
-            }
-        }
-    }
+    let (entries, bundled) = collect(pack);
     check_pack_tree(bundled.iter().map(|file| file.game_path.as_str()))?;
     let loader = loader::curseforge_loader(
         &pack.minecraft,
@@ -115,6 +88,39 @@ pub(super) fn layout(pack: &ExportPack) -> Result<PackLayout, ExportError> {
         bundled,
         listed,
     })
+}
+
+/// Splits the pack into listed CurseForge entries and bundled files.
+fn collect(pack: &ExportPack) -> (Vec<Entry>, Vec<BundledFile>) {
+    let mut entries = Vec::new();
+    let mut bundled = Vec::new();
+    let mut listed_ids = BTreeSet::new();
+    for file in &pack.files {
+        let listed = file
+            .listed
+            .as_ref()
+            .and_then(|listed| listed.curseforge)
+            .filter(|ids| {
+                representable(file.path.as_str()) && listed_ids.insert((ids.project, ids.file))
+            });
+        match listed {
+            Some(ids) => entries.push(Entry {
+                project: ids.project,
+                file: ids.file,
+                required: !file.disabled,
+            }),
+            None => {
+                let disk_name = file.disk_name();
+                bundled.push(BundledFile {
+                    archive_path: overrides_path(&disk_name),
+                    source_path: disk_name.clone(),
+                    game_path: disk_name,
+                    size: file.size,
+                });
+            }
+        }
+    }
+    (entries, bundled)
 }
 
 /// CurseForge derives the path from the project class and file name, so only a
