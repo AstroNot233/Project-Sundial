@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    fs::File,
-    io::{self, BufRead, BufReader},
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Write},
     path::Path,
+    time::UNIX_EPOCH,
 };
 
 use axlauncher_domain::content::ProjectRef;
@@ -79,17 +80,37 @@ impl NameIndex {
     }
 }
 
-pub(super) fn prepare_database(path: &Path) -> Result<(), NameIndexError> {
+/// Ensures the cached database matches the embedded one.
+///
+/// A stamp of the verified file's version, size and modification time lets
+/// later starts skip hashing the whole database.
+pub(super) fn prepare_database(path: &Path, stamp: &Path) -> Result<(), NameIndexError> {
     let expected = env!("CONTENT_NAMES_VERSION");
-    match File::open(path) {
-        Ok(mut current) => {
-            if digest(&mut current)? == expected {
-                return Ok(());
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+    let current = current_stamp(path, expected)?;
+    if current.is_some() && read_stamp(stamp)? == current {
+        return Ok(());
     }
+    if !matches_digest(path, expected)? {
+        extract(path, expected)?;
+    }
+    let Some(verified) = current_stamp(path, expected)? else {
+        return Err(NameIndexError::InvalidData);
+    };
+    let mut output = AtomicFile::new(stamp)?;
+    output.file().write_all(verified.as_bytes())?;
+    output.commit(stamp)?;
+    Ok(())
+}
+
+fn matches_digest(path: &Path, expected: &str) -> Result<bool, NameIndexError> {
+    match File::open(path) {
+        Ok(mut current) => Ok(digest(&mut current)? == expected),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn extract(path: &Path, expected: &str) -> Result<(), NameIndexError> {
     let compressed = include_bytes!(env!("CONTENT_NAMES_ARCHIVE"));
     let mut decoder = XzDecoder::new(compressed.as_slice());
     let mut output = AtomicFile::new(path)?;
@@ -100,6 +121,39 @@ pub(super) fn prepare_database(path: &Path) -> Result<(), NameIndexError> {
     output.file().sync_all()?;
     output.commit(path)?;
     Ok(())
+}
+
+/// The identity a verified database keeps until it is replaced or edited.
+pub(super) fn current_stamp(path: &Path, version: &str) -> io::Result<Option<String>> {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let modified = metadata
+        .modified()?
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    Ok(Some(format!(
+        "{version}	{}	{modified}
+",
+        metadata.len()
+    )))
+}
+
+fn read_stamp(stamp: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(stamp) {
+        Ok(stamp) => Ok(Some(stamp)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn digest(source: &mut File) -> io::Result<String> {

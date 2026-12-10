@@ -12,7 +12,7 @@ use std::{
 };
 
 use axlauncher_domain::content::{Platform, ProjectRef};
-use axlauncher_storage::{DataDir, Document};
+use axlauncher_storage::{DataDir, Document, ManagedFile};
 use unicode_normalization::UnicodeNormalization;
 
 mod database;
@@ -101,7 +101,11 @@ impl NameIndex {
             return Ok(Arc::clone(index));
         }
         let _guard = data.lock_document(Document::ContentNamesIndex)?;
-        database::prepare_database(&path)?;
+        let stamp = path
+            .parent()
+            .map(|directory| ManagedFile::ContentNamesStamp.path(directory))
+            .ok_or(NameIndexError::InvalidData)?;
+        database::prepare_database(&path, &stamp)?;
         let index = Arc::new(Self::open(&path)?);
         indexes.insert(path, Arc::clone(&index));
         Ok(index)

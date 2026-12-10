@@ -64,9 +64,6 @@ fn load_workspace(mut paths: DataDir, settings: SettingsSnapshot) -> StartupStat
             notice: Some(format!("Cannot open workspace {workspace}: {error}")),
         };
     }
-    if let Err(error) = axlauncher_content_names::NameIndex::embedded(&paths) {
-        tracing::warn!(%error, "could not prepare the content names cache");
-    }
     StartupState {
         paths: Some(paths.into()),
         settings: Some(settings),

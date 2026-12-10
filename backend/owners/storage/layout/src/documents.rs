@@ -136,6 +136,8 @@ pub enum ManagedFile<'name> {
     WorldMarker,
     ContentNamesSource,
     ContentNamesArchive,
+    /// The verified names database identity, beside the database itself.
+    ContentNamesStamp,
     DownloadBatchOutput(usize),
     RuntimeStaging,
     RuntimePackedObject(&'name str),
@@ -200,6 +202,7 @@ impl ManagedFile<'_> {
             Self::WorldMarker => directory.join("level.dat"),
             Self::ContentNamesSource => directory.join("data/names.sqlite3"),
             Self::ContentNamesArchive => directory.join("content-names.sqlite3.xz"),
+            Self::ContentNamesStamp => directory.join("content-names.stamp"),
             Self::RuntimeStaging => directory.join(".axlauncher-staging"),
             Self::RuntimePackedObject(name) => Self::RuntimeStaging
                 .path(directory)

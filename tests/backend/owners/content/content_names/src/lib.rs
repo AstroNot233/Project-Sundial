@@ -70,3 +70,27 @@ fn cache_is_extracted_reused_and_replaced_when_the_bundled_hash_changes() {
     NameIndex::embedded(&other).unwrap();
     assert_eq!(fs::read(other_path).unwrap(), original);
 }
+
+#[test]
+fn a_matching_stamp_skips_the_digest_and_an_edit_restores_the_database() {
+    use std::fs;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("names.sqlite3");
+    let stamp = root.path().join("names.stamp");
+    database::prepare_database(&path, &stamp).unwrap();
+    let original = fs::read(&path).unwrap();
+    assert!(stamp.exists());
+
+    fs::write(&path, b"edited").unwrap();
+    database::prepare_database(&path, &stamp).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    fs::write(&path, b"trusted").unwrap();
+    let trusted = database::current_stamp(&path, env!("CONTENT_NAMES_VERSION"))
+        .unwrap()
+        .unwrap();
+    fs::write(&stamp, trusted).unwrap();
+    database::prepare_database(&path, &stamp).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"trusted", "no digest ran");
+}
