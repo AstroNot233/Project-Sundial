@@ -11,6 +11,6 @@ packages:
 # where a fresh malicious version would install.
 minimumReleaseAge: 10080
 
-minimumReleaseAgeExclude:
-  # First release that fixes GHSA-ghv9-86vm-4v8m on the 7.x line.
-  - cross-spawn@7.1.0
+overrides:
+  'cross-spawn@7.1.0': 7.1.1
+  'minimatch@11.0.8': 11.0.10
