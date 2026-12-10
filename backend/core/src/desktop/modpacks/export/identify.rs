@@ -127,9 +127,12 @@ pub(super) fn resolve(
         return (identities, warnings);
     }
     let (modern, forgeable) = pending_files(&identities, files, needs);
-    match remote(data.clone(), needs, urls, modern, forgeable) {
-        Ok(lookups) => apply(&mut identities, &lookups, files),
-        Err(error) => warnings.push(error),
+    match remote(data.clone(), needs, urls, modern, forgeable, stop) {
+        Ok(lookups) => {
+            apply(&mut identities, &lookups, files);
+            warnings.extend(lookups.failures);
+        }
+        Err(error) => warnings.extend([error]),
     }
     (identities, warnings)
 }
@@ -232,6 +235,7 @@ pub(super) fn content_archive(path: &PackPath, disk_name: &str) -> bool {
 struct Lookups {
     urls: BTreeMap<String, Url>,
     curseforge: BTreeMap<String, CurseForgeIds>,
+    failures: Vec<String>,
 }
 
 fn remote(
@@ -240,38 +244,75 @@ fn remote(
     urls: BTreeMap<VersionRef, Vec<(usize, String)>>,
     modern: Vec<(usize, String)>,
     forgeable: Vec<(String, u64, u32)>,
+    stop: &Cancellation,
 ) -> Result<Lookups, String> {
+    let stop = stop.clone();
     crate::desktop::on_worker(async move {
         let mut lookups = Lookups::default();
-        if needs.modrinth && (!urls.is_empty() || !modern.is_empty()) {
-            let catalog = DesktopModrinth::new(data).map_err(|error| error.to_string())?;
-            let _lease = catalog.hold();
-            known_urls(&catalog, &urls, &mut lookups).await;
-            hash_urls(&catalog, &modern, &mut lookups).await;
-        }
-        if needs.curseforge && !forgeable.is_empty() && DesktopCurseForge.is_configured() {
-            fingerprints(&forgeable, &mut lookups).await;
+        let work = lookups_for(data, needs, urls, modern, forgeable, &mut lookups);
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => {}
+            () = work => {}
         }
         Ok::<Lookups, String>(lookups)
     })
     .map_err(|error| error.to_string())?
 }
 
+async fn lookups_for(
+    data: DataDir,
+    needs: Needs,
+    urls: BTreeMap<VersionRef, Vec<(usize, String)>>,
+    modern: Vec<(usize, String)>,
+    forgeable: Vec<(String, u64, u32)>,
+    lookups: &mut Lookups,
+) {
+    if needs.curseforge && !forgeable.is_empty() && DesktopCurseForge.is_configured() {
+        if let Err(error) = fingerprints(&forgeable, lookups).await {
+            lookups
+                .failures
+                .push(format!("CurseForge lookups failed: {error}"));
+        }
+    }
+    if !needs.modrinth || (urls.is_empty() && modern.is_empty()) {
+        return;
+    }
+    let Ok(catalog) = DesktopModrinth::new(data) else {
+        lookups
+            .failures
+            .push("The Modrinth catalog is unavailable.".into());
+        return;
+    };
+    let _lease = catalog.hold();
+    if let Err(error) = known_urls(&catalog, &urls, lookups).await {
+        lookups
+            .failures
+            .push(format!("Modrinth version lookups failed: {error}"));
+    }
+    if let Err(error) = hash_urls(&catalog, &modern, lookups).await {
+        lookups
+            .failures
+            .push(format!("Modrinth file lookups failed: {error}"));
+    }
+}
+
 async fn known_urls(
     catalog: &DesktopModrinth,
     urls: &BTreeMap<VersionRef, Vec<(usize, String)>>,
     lookups: &mut Lookups,
-) {
+) -> Result<(), String> {
     let ids: Vec<VersionId> = urls
         .keys()
         .filter_map(|reference| VersionId::new(reference.id()).ok())
         .collect();
     if ids.is_empty() {
-        return;
+        return Ok(());
     }
-    let Ok(versions) = catalog.get_versions_batched(&ids).await else {
-        return;
-    };
+    let versions = catalog
+        .get_versions_batched(&ids)
+        .await
+        .map_err(|error| error.to_string())?;
     let wanted: Vec<&String> = urls.values().flatten().map(|(_, sha1)| sha1).collect();
     for version in &versions {
         for sha1 in wanted
@@ -281,22 +322,26 @@ async fn known_urls(
             record(lookups, version, sha1);
         }
     }
+    Ok(())
 }
 
-async fn hash_urls(catalog: &DesktopModrinth, modern: &[(usize, String)], lookups: &mut Lookups) {
+async fn hash_urls(
+    catalog: &DesktopModrinth,
+    modern: &[(usize, String)],
+    lookups: &mut Lookups,
+) -> Result<(), String> {
     let hashes: Vec<String> = modern.iter().map(|(_, sha1)| sha1.clone()).collect();
     if hashes.is_empty() {
-        return;
+        return Ok(());
     }
-    let Ok(versions) = catalog
+    let versions = catalog
         .versions_by_hash_batched(HashAlgorithm::Sha1, &hashes)
         .await
-    else {
-        return;
-    };
+        .map_err(|error| error.to_string())?;
     for (sha1, version) in versions {
         record(lookups, &version, &sha1);
     }
+    Ok(())
 }
 
 fn version_file<'a>(version: &'a Version, sha1: &str) -> Option<&'a VersionFile> {
@@ -321,14 +366,18 @@ fn record(lookups: &mut Lookups, version: &Version, sha1: &str) {
     lookups.urls.insert(sha1.to_owned(), url);
 }
 
-async fn fingerprints(forgeable: &[(String, u64, u32)], lookups: &mut Lookups) {
+async fn fingerprints(
+    forgeable: &[(String, u64, u32)],
+    lookups: &mut Lookups,
+) -> Result<(), String> {
     let fingerprints: Vec<u32> = forgeable
         .iter()
         .map(|(_, _, fingerprint)| *fingerprint)
         .collect();
-    let Ok(mut matches) = DesktopCurseForge.match_fingerprints(&fingerprints).await else {
-        return;
-    };
+    let mut matches = DesktopCurseForge
+        .match_fingerprints(&fingerprints)
+        .await
+        .map_err(|error| error.to_string())?;
     for (sha1, size, fingerprint) in forgeable {
         let Some(entries) = matches.remove(fingerprint) else {
             continue;
@@ -348,6 +397,7 @@ async fn fingerprints(forgeable: &[(String, u64, u32)], lookups: &mut Lookups) {
             },
         );
     }
+    Ok(())
 }
 
 fn forge_match(file: &forge::File, sha1: &str, size: u64) -> bool {
