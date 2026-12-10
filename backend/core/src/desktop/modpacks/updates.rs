@@ -18,7 +18,7 @@ use crate::desktop::{
     content_catalog::{self, Lookup, Provider, Query, ReleaseChannel, VersionSummary},
     data::DataRoot,
     events::DesktopEvents,
-    on_worker,
+    on_current_runtime,
 };
 
 use super::{ModpackInstallError, blocking, catalog::has_archive};
@@ -45,7 +45,8 @@ pub(super) fn check(
         let result = blocking(move || {
             let installed = super::upgrade::live_link(&content, &data.0, &source)
                 .map_err(|error| error.to_string())?;
-            on_worker(latest_with_timeout(&data, installed)).map_err(|error| error.to_string())?
+            on_current_runtime(latest_with_timeout(&data, installed))
+                .map_err(|error| error.to_string())?
         })
         .await?;
         result.map_err(ModpackInstallError::Preparation)

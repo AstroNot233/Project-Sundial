@@ -5,7 +5,7 @@ use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 
 use super::{
     DataDir, DownloadOptions, InstallCancellation, InstallStages, InstallTarget, Progress,
-    StagedMinecraftPack, TaskStages, java, on_worker, worker,
+    StagedMinecraftPack, TaskStages, java, worker,
 };
 
 impl InstallTarget {
@@ -110,7 +110,7 @@ fn run_preparation(
     (tracking, task): (&InstallStages, &TaskStages),
     mut report: impl FnMut(Progress),
 ) -> Result<String, String> {
-    on_worker(worker::install_traced(
+    crate::desktop::on_current_runtime(worker::install_traced(
         Some(trace),
         data,
         command,

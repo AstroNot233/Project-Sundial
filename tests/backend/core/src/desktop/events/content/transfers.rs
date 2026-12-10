@@ -172,7 +172,7 @@ fn upgrade_stages_verified_provider_downloads_before_replacing_mods() {
         fail: true,
     };
     let apply = |forge: &Transfer| {
-        crate::desktop::on_worker(apply_mod_changes(
+        crate::desktop::on_test_runtime(apply_mod_changes(
             &staged,
             &plan,
             &versions,

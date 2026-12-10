@@ -48,7 +48,7 @@ async fn resolve_modrinth(
     signal: axlauncher_worker::Cancellation,
 ) -> Result<ArchiveSource, String> {
     super::super::blocking(move || {
-        crate::desktop::on_worker(async {
+        crate::desktop::on_current_runtime(async {
             tokio::select! {
                 biased;
                 () = signal.cancelled() => Err("Modpack installation cancelled.".to_owned()),

@@ -29,6 +29,7 @@ use self::content::{ContentTasks, DirectoryHold, FOLDER_RELEASE_TIMEOUT};
 use self::pipeline::command_pipeline;
 use super::downloads::DownloadCenter;
 
+mod completion;
 pub mod content;
 mod launch_access;
 mod lifecycle;
@@ -38,6 +39,7 @@ mod subscription;
 mod workers;
 
 pub use axlauncher_event::{EventId, EventOrigin, EventPayload, EventScope, ReserveError};
+pub use completion::RequestCompletion;
 pub use lifecycle::{
     DesktopEventStartupError, DesktopLifecycle, LifecycleEvent, Stage, StageStatus,
 };
@@ -135,6 +137,11 @@ impl DesktopEvents {
             content: Arc::new(ContentTasks::new()),
             instrumentation,
         }
+    }
+
+    /// The shared runtime that drives desktop services.
+    pub fn runtime(&self) -> crate::desktop::DesktopRuntime {
+        crate::desktop::DesktopRuntime(self.runtime.clone())
     }
 
     pub(in crate::desktop) fn command_pipeline<C, F>(
@@ -343,32 +350,6 @@ impl DesktopEvents {
             )
         };
         waiting.await.map_err(|_| ReserveError::TimedOut)
-    }
-}
-
-/// The reserved terminal event for a desktop request with a private result.
-pub struct RequestCompletion<E> {
-    slot: Reservation,
-    settled: E,
-}
-
-impl<E: EventPayload> RequestCompletion<E> {
-    pub(super) fn reserve(events: &DesktopEvents, settled: E) -> Result<Self, ReserveError> {
-        Ok(Self {
-            slot: events.try_reserve(EventScope::System)?,
-            settled,
-        })
-    }
-
-    pub fn id(&self) -> EventId {
-        self.slot.id()
-    }
-
-    pub async fn run<T>(self, request: impl Future<Output = T>) -> T {
-        let result = request.await;
-        let notice = self.slot.envelope(EventOrigin::System, self.settled, None);
-        publish_reserved(self.slot, notice);
-        result
     }
 }
 

@@ -59,9 +59,30 @@ pub use events::content;
 
 const EVENT_SCHEMA_VERSION: NonZeroU16 = NonZeroU16::MIN.saturating_add(1);
 
-/// A desktop worker runs one operation with its own Tokio I/O driver.
-fn on_worker<T>(operation: impl Future<Output = T>) -> std::io::Result<T> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
+/// The shared desktop runtime, for driving Core work from threads outside it.
+#[derive(Clone)]
+pub struct DesktopRuntime(tokio::runtime::Handle);
+
+impl DesktopRuntime {
+    /// Drives `operation` to completion from a thread outside any async task.
+    ///
+    /// The future runs on the calling thread, while tasks it spawns, such as
+    /// pooled HTTP connections, live on the shared runtime and outlive the call.
+    pub(crate) fn block_on<T>(&self, operation: impl Future<Output = T>) -> T {
+        self.0.block_on(operation)
+    }
+}
+
+/// Drives `operation` from a blocking-pool thread of the shared runtime.
+fn on_current_runtime<T>(operation: impl Future<Output = T>) -> std::io::Result<T> {
+    let runtime = tokio::runtime::Handle::try_current().map_err(std::io::Error::other)?;
+    Ok(DesktopRuntime(runtime).block_on(operation))
+}
+
+/// Drives one future in a test that has no desktop runtime of its own.
+#[cfg(test)]
+fn on_test_runtime<T>(operation: impl Future<Output = T>) -> std::io::Result<T> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     Ok(runtime.block_on(operation))

@@ -60,7 +60,7 @@ pub(in crate::desktop::modpacks) fn resolve_on_worker(
     if hashes.is_empty() {
         return Ok(BTreeMap::new());
     }
-    crate::desktop::on_worker(async {
+    crate::desktop::on_current_runtime(async {
         tokio::select! {
             biased;
             () = stop.cancelled() => Err(axlauncher_scheduler_backend::SchedulerError::Cancelled.into()),

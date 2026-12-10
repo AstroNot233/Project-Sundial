@@ -100,7 +100,7 @@ fn identify(
             _ => Ok(None),
         }
     };
-    let result = crate::desktop::on_worker(async {
+    let result = crate::desktop::on_current_runtime(async {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Ok(None),

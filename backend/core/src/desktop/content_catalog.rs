@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use url::Url;
 
 use super::data::DataRoot;
-use super::on_worker;
+use super::on_current_runtime;
 
 mod curseforge;
 pub mod desktop_service;
@@ -284,7 +284,7 @@ pub(super) fn read_lookup(
     query: Query,
     cancelled: impl Future<Output = ()>,
 ) -> Result<Lookup, String> {
-    on_worker(async {
+    on_current_runtime(async {
         let request = read_provider(paths.as_ref(), provider, query);
         tokio::select! {
             biased;

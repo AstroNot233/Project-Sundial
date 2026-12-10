@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::{
     events::DesktopEvents,
     instance_model::{Instance, InstanceId},
-    java, on_worker,
+    java,
     settings::DownloadOptions,
     workspace_relocation::lock_active_workspace,
 };
@@ -317,7 +317,7 @@ impl InstallRequest {
             java::install_snapshot(&self.data),
         ))?
         .with_workspace_lock(workspace)?;
-        on_worker(worker::install_traced(
+        self.events.runtime().block_on(worker::install_traced(
             Some(observation.trace()),
             &self.data,
             command,
@@ -334,7 +334,6 @@ impl InstallRequest {
                 observation.update(update, report);
             },
         ))
-        .map_err(|error| error.to_string())?
     }
 }
 

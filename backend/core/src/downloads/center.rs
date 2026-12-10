@@ -28,6 +28,7 @@ pub struct DownloadCenter(pub(super) Arc<Inner>);
 pub(super) struct Inner {
     state: Mutex<State>,
     revisions: watch::Sender<u64>,
+    runtime: Handle,
 }
 
 #[derive(Default)]
@@ -61,7 +62,13 @@ impl DownloadCenter {
         Self(Arc::new(Inner {
             state: Mutex::default(),
             revisions,
+            runtime: runtime.clone(),
         }))
+    }
+
+    /// The shared runtime that drives this center's transfers.
+    pub(in crate::desktop) fn runtime(&self) -> crate::desktop::DesktopRuntime {
+        crate::desktop::DesktopRuntime(self.0.runtime.clone())
     }
 
     pub fn snapshot(&self) -> (u64, Vec<TaskSnapshot>) {

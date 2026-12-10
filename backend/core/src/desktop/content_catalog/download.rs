@@ -6,10 +6,7 @@ use std::path::Path;
 use axlauncher_download_spi::{DownloadFailure, FileDownloader};
 use axlauncher_instance_content::operations::DownloadSource;
 
-use super::super::{
-    downloads::{DownloadCenter, DownloadTaskKind, StageKind, TaskOutcome},
-    on_worker,
-};
+use super::super::downloads::{DownloadCenter, DownloadTaskKind, StageKind, TaskOutcome};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogDownloadError {
@@ -106,13 +103,12 @@ impl VersionFile {
         let downloader = stage
             .pack_downloader(&data.0, source.origins)
             .with_cancellation(owner.cancellation());
-        let result = on_worker(download(source, &downloader, destination))
-            .map_err(|error| CatalogDownloadError::Failed(error.to_string()))
-            .and_then(|result| {
-                result.map_err(|error| match error {
-                    DownloadFailure::Cancelled => CatalogDownloadError::Cancelled,
-                    error => CatalogDownloadError::Failed(error.to_string()),
-                })
+        let result = center
+            .runtime()
+            .block_on(download(source, &downloader, destination))
+            .map_err(|error| match error {
+                DownloadFailure::Cancelled => CatalogDownloadError::Cancelled,
+                error => CatalogDownloadError::Failed(error.to_string()),
             });
         owner.finish(match result {
             Ok(()) => TaskOutcome::Completed,
