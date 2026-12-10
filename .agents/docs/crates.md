@@ -362,8 +362,12 @@ owner mutates durable data. The reservation counts toward the existing queue
 limits. A closed or saturated bus returns a typed admission error before the
 write. Failed, cancelled and unchanged writes release the slot. A successful
 write publishes with the reserved identity, including during a normal
-shutdown. An interrupted committed delivery reports a fatal consistency
-error. Lifecycle telemetry and installation progress are best-effort.
+shutdown. An interrupted committed delivery is logged and counted in
+`event.delivery_gaps` instead of stopping the launcher; storage stays the
+truth, and the instance panel rereads a root whose state version moved past
+the last delivered commit. Only a finalizer that panics during reservation,
+commit or publication is fatal. Lifecycle telemetry and installation progress
+are best-effort.
 
 The account worker sends a typed `AccountCommit` before reading its next
 snapshot. The desktop pipe reader consumes the reserved slot in commit order

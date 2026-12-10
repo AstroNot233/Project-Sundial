@@ -52,6 +52,8 @@ pub const ACCOUNT_COMMITS: &str = "account.commits";
 pub const ACCOUNT_FAILURES: &str = "account.failures";
 
 pub const INSTANCE_COMMITS: &str = "instance.commits";
+/// Committed changes whose event did not reach every subscriber.
+pub const EVENT_DELIVERY_GAPS: &str = "event.delivery_gaps";
 pub const INSTANCE_FAILURES: &str = "instance.failures";
 
 pub const STORAGE_COMMITS: &str = "storage.commits";

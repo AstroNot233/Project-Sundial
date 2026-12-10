@@ -7,7 +7,7 @@ use axlauncher_event::{
 };
 use axlauncher_observability::{Metrics, metric};
 
-use super::{DesktopEvents, EventId, EventPayload, EventScope, fatal_delivery};
+use super::{DesktopEvents, EventId, EventPayload, EventScope, delivery_gap};
 
 /// A desktop event projection without construction or publication operations.
 #[derive(Clone)]
@@ -123,7 +123,7 @@ where
             UiDelivery::Closed => metrics.counter(metric::UI_EVENTS_DROPPED).inc(),
             UiDelivery::Full => {
                 metrics.counter(metric::UI_EVENTS_DROPPED).inc();
-                fatal_delivery(
+                delivery_gap(
                     event.metadata(),
                     "the desktop view could not keep up with committed changes",
                 );

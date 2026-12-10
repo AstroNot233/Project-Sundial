@@ -14,8 +14,8 @@ use std::sync::{
 use std::time::Duration;
 
 use axlauncher_event::{
-    CallbackObserver, Delivery, EventBus, EventEnvelope, EventMetadata, Registration,
-    RegistrationError, Reservation, ScopedRegistration, TraceRecord,
+    CallbackObserver, Delivery, EventBus, EventEnvelope, Registration, RegistrationError,
+    Reservation, ScopedRegistration, TraceRecord,
 };
 use axlauncher_observability::{HookRegistry, Metrics};
 use axlauncher_scheduler_backend::{BackendScheduler, Limits, Reply, SchedulerError};
@@ -31,6 +31,7 @@ use super::downloads::DownloadCenter;
 
 mod completion;
 pub mod content;
+mod delivery;
 mod launch_access;
 mod lifecycle;
 mod observability;
@@ -40,6 +41,9 @@ mod workers;
 
 pub use axlauncher_event::{EventId, EventOrigin, EventPayload, EventScope, ReserveError};
 pub use completion::RequestCompletion;
+pub(crate) use delivery::delivery_gap;
+pub use delivery::fatal_delivery;
+pub(super) use delivery::publish_reserved;
 pub use lifecycle::{
     DesktopEventStartupError, DesktopLifecycle, LifecycleEvent, Stage, StageStatus,
 };
@@ -353,27 +357,6 @@ impl DesktopEvents {
     }
 }
 
-pub(super) fn publish_reserved<E: EventPayload>(
-    reservation: Reservation,
-    event: EventEnvelope<E>,
-) -> Delivery {
-    let metadata = *event.metadata();
-    reservation
-        .publish(event, interrupted)
-        .unwrap_or_else(|error| {
-            fatal_delivery(&metadata, &error.to_string());
-        })
-}
-
-fn interrupted(metadata: &EventMetadata) {
-    fatal_delivery(metadata, "dispatch was interrupted after commit");
-}
-
-/// A live view cannot continue when a committed state was missed.
-pub fn fatal_delivery(metadata: &EventMetadata, reason: &str) -> ! {
-    axlauncher_observability::fatal(&format!(
-        "Fatal desktop event delivery failure for {} ({:?}): {reason}",
-        metadata.kind.payload_type, metadata.id
-    ));
-    std::process::abort()
-}
+#[cfg(test)]
+#[path = "../../../../tests/backend/core/src/desktop/events/publish.rs"]
+mod publish_tests;

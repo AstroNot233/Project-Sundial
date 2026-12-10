@@ -117,10 +117,9 @@ async fn commit_prepared(
         finish(publication, &suspended, &events)
     })
     .await;
-    match result {
-        Ok(installed) => Ok(installed),
-        Err(_) => fatal_delivery(&metadata, "modpack finalization was interrupted"),
-    }
+    result.map_err(|error| {
+        ModpackInstallError::Preparation(format!("Modpack finalization was interrupted: {error}"))
+    })
 }
 
 pub(super) fn finish_options(
