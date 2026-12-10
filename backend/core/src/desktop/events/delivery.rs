@@ -23,6 +23,17 @@ pub(in crate::desktop) fn publish_reserved<E: EventPayload>(
         })
 }
 
+pub(super) async fn publish_terminal<E: EventPayload>(
+    slot: Reservation,
+    cause: &EventMetadata,
+    payload: E,
+) {
+    let event = slot.envelope(cause.origin, payload, Some(cause));
+    if publish_reserved(slot, event).wait().await.is_err() {
+        tracing::debug!(event_id = %cause.id.as_uuid(), "commit terminal was not delivered");
+    }
+}
+
 fn interrupted(metadata: &EventMetadata) {
     delivery_gap(metadata, "dispatch was interrupted after commit");
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use axlauncher_core::desktop::bootstrap::DataRoot;
 use axlauncher_core::desktop::events::DesktopEvents;
 use axlauncher_core::desktop::instance_model::{
-    Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceId, InstanceRoot,
+    Instance, InstanceDiscovery, InstanceId, InstanceRoot, WorkspaceEntryStamp,
 };
 use axlauncher_core::desktop::instance_queries::{
     DirectoryCheck, DirectoryUpdate, InstanceReadError, check_directories,
@@ -148,8 +148,8 @@ impl InstancesState {
             RootUpdate::Rescanned(discovery) => {
                 self.replace_root(root, Arc::unwrap_or_clone(discovery));
             }
-            RootUpdate::Entry { instance, snapshot } => {
-                self.replace_entry(root, Arc::unwrap_or_clone(instance), snapshot);
+            RootUpdate::Entry { instance, stamp } => {
+                self.replace_entry(root, Arc::unwrap_or_clone(instance), stamp);
             }
         }
     }
@@ -158,7 +158,7 @@ impl InstancesState {
         &mut self,
         root: &InstanceRoot,
         instance: Instance,
-        snapshot: InstanceDirectorySnapshot,
+        stamp: WorkspaceEntryStamp,
     ) {
         let previous = self
             .selected()
@@ -170,7 +170,7 @@ impl InstancesState {
         else {
             return;
         };
-        discovery.apply_entry(instance, snapshot);
+        discovery.apply_entry(instance, stamp);
         self.restore(previous);
     }
 

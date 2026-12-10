@@ -10,15 +10,17 @@ use axlauncher_state::{MinecraftRoot, profile};
 use axlauncher_storage::{DataDir, DataPath, GameDir, GameLayout};
 
 use super::instance_model::{Instance, InstanceDirectorySnapshot, InstanceDiscovery, InstanceRoot};
+use super::instance_snapshot::WorkspaceEntryStamp;
 
 /// Re-reads one workspace instance after an in-place profile commit.
 pub(in crate::desktop) fn discover_workspace_entry(
     data: &DataDir,
     directory: &Path,
-) -> Option<(Instance, InstanceDirectorySnapshot)> {
+) -> Option<(Instance, WorkspaceEntryStamp)> {
+    let stamp = WorkspaceEntryStamp::read(directory).ok()?;
     let entry = profile::discover_directory(directory).ok()??;
     let instance = Instance::workspace(data, entry)?;
-    Some((instance, read_snapshot(data, &InstanceRoot::Workspace)))
+    Some((instance, stamp))
 }
 
 /// Discovers the workspace and registered roots supplied by the caller.

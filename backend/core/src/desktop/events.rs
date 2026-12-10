@@ -14,8 +14,7 @@ use std::sync::{
 use std::time::Duration;
 
 use axlauncher_event::{
-    CallbackObserver, Delivery, EventBus, EventEnvelope, Registration, RegistrationError,
-    Reservation, ScopedRegistration, TraceRecord,
+    Delivery, EventBus, EventEnvelope, EventMetadata, Reservation, TraceRecord,
 };
 use axlauncher_observability::{HookRegistry, Metrics};
 use axlauncher_scheduler_backend::{BackendScheduler, Limits, Reply, SchedulerError};
@@ -44,6 +43,7 @@ pub use completion::RequestCompletion;
 pub(crate) use delivery::delivery_gap;
 pub use delivery::fatal_delivery;
 pub(super) use delivery::publish_reserved;
+use delivery::publish_terminal;
 pub use lifecycle::{
     DesktopEventStartupError, DesktopLifecycle, LifecycleEvent, Stage, StageStatus,
 };
@@ -176,6 +176,34 @@ impl DesktopEvents {
         self.commands.query(query, options, read)
     }
 
+    /// Reserves, runs and settles a single blocking write inside its scope's lane.
+    pub(super) fn commit<T, E, Terminal>(
+        &self,
+        cause: EventMetadata,
+        write: impl FnOnce() -> Result<T, E> + Send + 'static,
+        terminal: impl FnOnce(&Result<T, E>) -> Terminal + Send + 'static,
+    ) -> Reply<T, E>
+    where
+        T: Send + 'static,
+        E: From<SchedulerError> + Send + 'static,
+        Terminal: EventPayload,
+    {
+        let events = self.clone();
+        self.commands.commit(&cause, async move {
+            let slot = events
+                .try_reserve(cause.scope)
+                .map_err(|error| match error {
+                    ReserveError::Closed => SchedulerError::Closed,
+                    ReserveError::TimedOut => SchedulerError::Busy,
+                })?;
+            let result = tokio::task::spawn_blocking(write)
+                .await
+                .unwrap_or_else(|_| Err(SchedulerError::Interrupted.into()));
+            publish_terminal(slot, &cause, terminal(&result)).await;
+            result
+        })
+    }
+
     pub(super) fn spawn_cleanup(&self, task: impl Future<Output = ()> + Send + 'static) {
         drop(self.runtime.spawn(task));
     }
@@ -282,25 +310,6 @@ impl DesktopEvents {
         }))
     }
 
-    /// A registration belongs to one exact scope.
-    pub fn register(
-        &self,
-        scope: EventScope,
-        registration: Registration,
-    ) -> Result<ScopedRegistration, RegistrationError> {
-        self.bus.register(scope, self.instrument(registration))
-    }
-
-    /// A callback for one reserved event in the shared system scope.
-    pub fn register_event(
-        &self,
-        event: EventId,
-        registration: Registration,
-    ) -> Result<ScopedRegistration, RegistrationError> {
-        self.bus
-            .register_event(EventScope::System, event, self.instrument(registration))
-    }
-
     pub fn metrics(&self) -> Metrics {
         self.instrumentation.metrics()
     }
@@ -335,11 +344,6 @@ impl DesktopEvents {
         scope: EventScope,
     ) -> Result<[Reservation; 2], ReserveError> {
         self.bus.reserve_pair(scope, Duration::ZERO)
-    }
-
-    fn instrument(&self, registration: Registration) -> Registration {
-        let observer: Arc<dyn CallbackObserver> = self.instrumentation.clone();
-        registration.with_observer(observer)
     }
 
     pub(super) async fn order_account_commits(

@@ -1,9 +1,10 @@
 use std::num::NonZeroU64;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axlauncher_event::{
-    CallbackError, CallbackOptions, DispatchOutcome, EventEnvelope, EventMetadata, PostHook,
-    Registration, RegistrationError, ScopedRegistration,
+    CallbackError, CallbackObserver, CallbackOptions, DispatchOutcome, EventEnvelope,
+    EventMetadata, PostHook, Registration, RegistrationError, ScopedRegistration,
 };
 use axlauncher_observability::{Metrics, metric};
 
@@ -67,6 +68,30 @@ pub enum UiDelivery {
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(1);
 
 impl DesktopEvents {
+    /// A registration belongs to one exact scope.
+    pub fn register(
+        &self,
+        scope: EventScope,
+        registration: Registration,
+    ) -> Result<ScopedRegistration, RegistrationError> {
+        self.bus.register(scope, self.instrument(registration))
+    }
+
+    /// A callback for one reserved event in the shared system scope.
+    pub fn register_event(
+        &self,
+        event: EventId,
+        registration: Registration,
+    ) -> Result<ScopedRegistration, RegistrationError> {
+        self.bus
+            .register_event(EventScope::System, event, self.instrument(registration))
+    }
+
+    fn instrument(&self, registration: Registration) -> Registration {
+        let observer: Arc<dyn CallbackObserver> = self.instrumentation.clone();
+        registration.with_observer(observer)
+    }
+
     /// Observes a payload in one exact scope, after backend dispatch.
     pub fn subscribe<E: EventPayload + Clone>(
         &self,

@@ -4,13 +4,11 @@ use std::time::Duration;
 
 use axlauncher_event::{
     CallbackOptions, EventCategory, EventEnvelope, EventOrigin, EventPayload, LifecyclePhase,
-    ReserveError,
 };
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 
 use super::{DataDir, DesktopEvents, Instance, JavaCatalog, JavaCatalogError};
 use crate::desktop::data::DataRoot;
-use crate::desktop::events::publish_reserved;
 
 /// Desktop operations on the per-root Java catalog.
 #[derive(Clone)]
@@ -72,27 +70,18 @@ pub fn submit(
 ) -> Reply<JavaCatalog, JavaOperationError> {
     let data = data.into().0;
     let scope = events.root_events(data.identity()).scope().event_scope();
-    let envelope = EventEnvelope::new(scope, EventOrigin::User, operation);
-    if matches!(envelope.payload(), JavaOperation::Refresh) {
+    let envelope = EventEnvelope::new(scope, EventOrigin::User, operation.clone());
+    if matches!(operation, JavaOperation::Refresh) {
         return events.query(envelope, JAVA_LANE, move |_| async move {
             run_blocking(move || super::list(&data).map_err(Into::into)).await
         });
     }
-    let cause = *envelope.metadata();
-    let lane = events.clone();
-    events.query(envelope, JAVA_LANE, move |operation| async move {
-        let slot = lane.try_reserve(scope).map_err(|error| match error {
-            ReserveError::Closed => SchedulerError::Closed,
-            ReserveError::TimedOut => SchedulerError::Busy,
-        })?;
-        let editor = lane.clone();
-        let outcome = run_blocking(move || operation.apply(&data, &editor)).await;
-        let terminal = slot.envelope(cause.origin, JavaRequestSettled, Some(&cause));
-        if publish_reserved(slot, terminal).wait().await.is_err() {
-            tracing::debug!(event_id = %cause.id.as_uuid(), "Java terminal was not delivered");
-        }
-        outcome
-    })
+    let editor = events.clone();
+    events.commit(
+        *envelope.metadata(),
+        move || operation.apply(&data, &editor),
+        |_| JavaRequestSettled,
+    )
 }
 
 impl JavaOperation {

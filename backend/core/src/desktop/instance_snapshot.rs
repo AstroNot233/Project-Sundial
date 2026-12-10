@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -32,9 +32,39 @@ impl InstanceDirectorySnapshot {
     pub(super) fn minecraft(tree: &GameDir) -> Self {
         Self(Arc::new(DirectoryStamp::minecraft(tree).ok()))
     }
+
+    /// Other directories keep their previous stamps until a full scan reads their rows.
+    pub(super) fn apply_workspace_entry(&mut self, directory: &Path, stamp: WorkspaceEntryStamp) {
+        let Some(DirectoryStamp::Present(_, children)) = Arc::make_mut(&mut self.0) else {
+            self.0 = Arc::default();
+            return;
+        };
+        if let Some(previous) = directory
+            .file_name()
+            .and_then(|name| children.get_mut(name))
+        {
+            *previous = stamp.0;
+        } else {
+            self.0 = Arc::default();
+        }
+    }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+/// Filesystem metadata for one workspace instance re-read after a commit.
+#[derive(Clone)]
+pub struct WorkspaceEntryStamp(InstanceStamp);
+
+impl WorkspaceEntryStamp {
+    pub(super) fn read(directory: &Path) -> io::Result<Self> {
+        let metadata = directory.symlink_metadata()?;
+        if !is_real_directory(&metadata) {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        InstanceStamp::read(directory, &metadata, None).map(Self)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum DirectoryStamp {
     Missing,
     Present(SystemTime, HashMap<OsString, InstanceStamp>),
@@ -76,31 +106,36 @@ impl DirectoryStamp {
         if !is_real_directory(&metadata) {
             return Ok(None);
         }
-        let name = entry.file_name();
-        let files = match tree {
-            Some(tree) => InstanceFiles::Minecraft {
-                version: version_stamp(tree, name.to_str())?,
-                settings: settings_stamp(&path)?,
-            },
-            None => {
-                InstanceFiles::Profile(FileStamp::read(&DirectoryDocument::Profile.path(&path))?)
-            }
-        };
-        let stamp = InstanceStamp {
-            modified: metadata.modified()?,
-            files,
-        };
-        Ok(Some((name, stamp)))
+        let stamp = InstanceStamp::read(&path, &metadata, tree)?;
+        Ok(Some((entry.file_name(), stamp)))
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct InstanceStamp {
     modified: SystemTime,
     files: InstanceFiles,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+impl InstanceStamp {
+    fn read(path: &Path, metadata: &fs::Metadata, tree: Option<&GameDir>) -> io::Result<Self> {
+        let files = match tree {
+            Some(tree) => InstanceFiles::Minecraft {
+                version: version_stamp(tree, path.file_name().and_then(OsStr::to_str))?,
+                settings: settings_stamp(path)?,
+            },
+            None => {
+                InstanceFiles::Profile(FileStamp::read(&DirectoryDocument::Profile.path(path))?)
+            }
+        };
+        Ok(Self {
+            modified: metadata.modified()?,
+            files,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum InstanceFiles {
     Profile(Option<FileStamp>),
     Minecraft {
@@ -109,7 +144,7 @@ enum InstanceFiles {
     },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct FileStamp {
     modified: SystemTime,
     len: u64,

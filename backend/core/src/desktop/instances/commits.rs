@@ -16,7 +16,7 @@ use axlauncher_storage::DataDir;
 use super::super::events::{DesktopEvents, RootEvents, RootScope, publish_reserved};
 use super::super::instance_discovery::{discover_root, discover_workspace_entry};
 use super::super::instance_model::{Instance, InstanceDiscovery, InstanceId, InstanceRoot};
-use super::super::instance_snapshot::InstanceDirectorySnapshot;
+use super::super::instance_snapshot::WorkspaceEntryStamp;
 use super::{InstanceChange, InstanceCommit, InstanceSelectionSlot};
 
 /// The root state a commit changed, as small as the change allows.
@@ -25,7 +25,7 @@ pub enum RootUpdate {
     /// One workspace instance re-read after an in-place profile edit.
     Entry {
         instance: Arc<Instance>,
-        snapshot: InstanceDirectorySnapshot,
+        stamp: WorkspaceEntryStamp,
     },
     /// The whole root, read again after a structural change.
     Rescanned(Arc<InstanceDiscovery>),
@@ -110,9 +110,9 @@ impl InstanceCommits<'_> {
             .then(|| discover_workspace_entry(self.data, directory))
             .flatten();
         let update = match entry {
-            Some((instance, snapshot)) => RootUpdate::Entry {
+            Some((instance, stamp)) => RootUpdate::Entry {
                 instance: Arc::new(instance),
-                snapshot,
+                stamp,
             },
             None => self.rescanned(),
         };

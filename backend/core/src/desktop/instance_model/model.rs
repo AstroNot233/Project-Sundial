@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::desktop::events::DesktopEvents;
 
-pub use super::instance_snapshot::InstanceDirectorySnapshot;
+pub use super::instance_snapshot::{InstanceDirectorySnapshot, WorkspaceEntryStamp};
 
 pub use crate::desktop::instance_identity::{InstanceId, InstanceKey};
 
@@ -355,25 +355,29 @@ impl InstanceDiscovery {
         self.directory_snapshot = InstanceDirectorySnapshot::default();
     }
 
-    /// Replaces one row with its re-read state and adopts the root's fresh stamp.
-    ///
-    /// The new stamp invalidates directory checks that started before the commit.
-    pub fn apply_entry(&mut self, instance: Instance, snapshot: InstanceDirectorySnapshot) {
-        let directory = instance.location().directory().to_owned();
+    /// Replaces one workspace row and preserves the scan baseline for its neighbors.
+    pub fn apply_entry(&mut self, instance: Instance, stamp: WorkspaceEntryStamp) {
+        let directory = instance.location().directory();
         match self
             .instances
             .iter_mut()
             .find(|entry| entry.location().directory() == directory)
         {
-            Some(entry) => *entry = instance,
-            None => self.instances.push(instance),
+            Some(entry) => {
+                self.directory_snapshot
+                    .apply_workspace_entry(directory, stamp);
+                *entry = instance;
+            }
+            None => {
+                self.invalidate();
+                self.instances.push(instance);
+            }
         }
         self.instances
             .sort_by(|a, b| match (a.profile_entry(), b.profile_entry()) {
                 (Some(a), Some(b)) => profile::discovery_order(a, b),
                 _ => std::cmp::Ordering::Equal,
             });
-        self.directory_snapshot = snapshot;
     }
 }
 

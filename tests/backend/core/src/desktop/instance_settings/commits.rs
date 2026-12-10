@@ -242,7 +242,9 @@ impl PostHook<InstanceCommitted> for Updates {
 }
 
 #[test]
-fn an_in_place_rename_publishes_only_the_renamed_entry_with_a_fresh_stamp() {
+fn an_in_place_rename_patches_only_its_row_and_leaves_external_changes_detectable() {
+    use crate::desktop::instance_discovery::{discover_changed_root, discover_root};
+    use crate::desktop::instance_model::InstanceRoot;
     use crate::desktop::instances::RootUpdate;
 
     let root = tempfile::tempdir().unwrap();
@@ -250,12 +252,15 @@ fn an_in_place_rename_publishes_only_the_renamed_entry_with_a_fresh_stamp() {
     let events = lifecycle.events();
     let data = DataDir::isolated(root.path()).unwrap();
     let instances = DesktopInstances::new(data.clone(), &events);
-    create_profile(&instances, "Other");
+    let other = create_profile(&instances, "Other");
     let directory = create_profile(&instances, "Original");
-    let before = crate::desktop::instance_discovery::discover_root(
-        &data,
-        &crate::desktop::instance_model::InstanceRoot::Workspace,
-    );
+    let before = discover_root(&data, &InstanceRoot::Workspace);
+    let previous_scan = before.directory_snapshot().clone();
+    let other_profile = axlauncher_storage::DirectoryDocument::Profile.path(&other);
+    let edited = std::fs::read_to_string(&other_profile)
+        .unwrap()
+        .replace("Other", "External edit");
+    std::fs::write(other_profile, edited).unwrap();
     let (sender, updates) = mpsc::channel();
     let _observation = events
         .register(
@@ -275,15 +280,23 @@ fn an_in_place_rename_publishes_only_the_renamed_entry_with_a_fresh_stamp() {
         &data,
     );
     commit_name(&instances, &target, "Renamed", &EditCancellation::default()).unwrap();
-    let Some(RootUpdate::Entry { instance, snapshot }) = updates.recv_timeout(DEADLINE).unwrap()
+    let Some(RootUpdate::Entry { instance, stamp }) = updates.recv_timeout(DEADLINE).unwrap()
     else {
         panic!("an in-place rename must publish one entry");
     };
     assert_eq!(instance.location().directory(), directory);
     assert_eq!(instance.name(), "Renamed");
-    assert!(!snapshot.same_scan(before.directory_snapshot()));
     let mut patched = before;
-    patched.apply_entry(std::sync::Arc::unwrap_or_clone(instance), snapshot);
+    patched.apply_entry(std::sync::Arc::unwrap_or_clone(instance), stamp);
+    assert!(!patched.directory_snapshot().same_scan(&previous_scan));
     let names: Vec<_> = patched.instances.iter().map(Instance::name).collect();
     assert_eq!(names, ["Other", "Renamed"]);
+    let refreshed = discover_changed_root(
+        &data,
+        &InstanceRoot::Workspace,
+        patched.directory_snapshot(),
+    )
+    .unwrap();
+    let names: Vec<_> = refreshed.instances.iter().map(Instance::name).collect();
+    assert_eq!(names, ["External edit", "Renamed"]);
 }
