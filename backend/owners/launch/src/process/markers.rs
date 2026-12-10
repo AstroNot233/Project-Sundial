@@ -17,12 +17,12 @@ pub(super) enum ConsoleFact {
     JvmInit,
     Native,
     Stopping,
+    ReloadStarted,
+    LoadingResources,
     Ready,
 }
 
 const MAX_MESSAGE: usize = 16 * 1024;
-const SOUND_READY: &str = "Sound engine started";
-const OPENAL_READY: &str = "OpenAL initialized";
 
 impl ConsoleScanner {
     pub(super) fn observe(&mut self, line: &str) -> Option<ConsoleFact> {
@@ -156,12 +156,22 @@ fn stage(line: &str) -> Option<ConsoleFact> {
     if line.trim_end().ends_with("Stopping!") {
         return Some(ConsoleFact::Stopping);
     }
-    if [SOUND_READY, OPENAL_READY]
-        .iter()
-        .any(|marker| line.contains(marker))
-        || (line.contains("Created: ") && line.contains("-atlas"))
+    if line.contains("Starting integrated minecraft server version ")
+        || line
+            .split_once("Connecting to ")
+            .is_some_and(|(_, address)| {
+                address.rsplit_once(", ").is_some_and(|(host, port)| {
+                    !host.is_empty() && port.trim().parse::<u16>().is_ok()
+                })
+            })
     {
         return Some(ConsoleFact::Ready);
+    }
+    if line.contains("Reloading ResourceManager") {
+        return Some(ConsoleFact::ReloadStarted);
+    }
+    if line.contains("Created: ") && line.trim_end().ends_with("-atlas") {
+        return Some(ConsoleFact::LoadingResources);
     }
     None
 }

@@ -2,26 +2,11 @@ use axlauncher_domain::memory::{MaximumHeap, MemoryAllocation};
 use axlauncher_domain::normalize_game_language;
 use axlauncher_launch::HeapPolicy;
 
-use super::{DEFAULT_GAME_LANGUAGE, LaunchJob, LoaderKind};
-use crate::desktop::{
-    data::DataRoot,
-    instance_model::{Instance, LoaderDescriptor},
-    settings::SettingsSnapshot,
-};
+use super::{DEFAULT_GAME_LANGUAGE, LoaderKind};
+use crate::desktop::{instance_model::LoaderDescriptor, settings::SettingsSnapshot};
 
 #[cfg(feature = "dev-tools")]
 pub use diagnostics::{LaunchPreflight, LaunchQueryError, preflight};
-
-impl LaunchJob {
-    pub fn for_data_root(
-        data: &DataRoot,
-        instance: &Instance,
-        player_name: String,
-        settings: Option<&SettingsSnapshot>,
-    ) -> Option<Self> {
-        Self::for_instance(&data.0, instance, player_name, settings)
-    }
-}
 
 #[cfg(feature = "dev-tools")]
 mod diagnostics {
@@ -36,7 +21,7 @@ mod diagnostics {
     use axlauncher_scheduler_backend::{Reply, SchedulerError};
     use uuid::Uuid;
 
-    use super::LaunchJob;
+    use super::super::LaunchJob;
     use crate::desktop::{accounts::PreviewSession, events::DesktopEvents};
 
     /// Display-only launch diagnostics. Nothing in this result can start a process.

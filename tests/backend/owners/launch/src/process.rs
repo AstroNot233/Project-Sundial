@@ -71,6 +71,17 @@ fn a_non_zero_exit_reports_its_code() {
 }
 
 #[test]
+fn stop_requested_before_spawn_cancels_without_starting_a_child() {
+    let directory = TempDir::new();
+    let mut launch = GameLaunch::new(exit_command(0, directory.path()));
+    let (seen, observed) = mpsc::channel();
+    launch.observer = Arc::new(move |signal| seen.send(signal).unwrap());
+    launch.stop.store(true, Ordering::Release);
+    assert_eq!(block_on(run(launch)), Err(LaunchError::Canceled));
+    assert!(observed.try_recv().is_err());
+}
+
+#[test]
 fn a_missing_program_is_not_found() {
     let directory = TempDir::new();
     let previous = axlauncher_storage::open_instance_console_log(directory.path()).unwrap();

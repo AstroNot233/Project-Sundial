@@ -257,7 +257,7 @@ fn launch_button(
     .on_click(move |_, window, cx| on_action(action, window, cx))
 }
 
-fn launch_action(launch: Option<&Launch>) -> RowAction {
+pub(super) fn launch_action(launch: Option<&Launch>) -> RowAction {
     match launch {
         Some(status) if status.is_active() => RowAction::Stop,
         _ => RowAction::Launch,

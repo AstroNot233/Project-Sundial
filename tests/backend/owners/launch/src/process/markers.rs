@@ -33,19 +33,26 @@ fn readiness_uses_late_game_markers() {
     let mut scanner = ConsoleScanner::default();
     assert!(scanner.observe("LWJGL Version: 3").is_none());
     assert!(scanner.observe("Setting user: Player").is_none());
-    assert!(
-        scanner
-            .observe("Reloading ResourceManager: vanilla")
-            .is_none()
-    );
-    for marker in [
-        "Sound engine started",
-        "OpenAL initialized",
-        "Created: 1024x1024 textures-atlas",
-    ] {
+    assert!(matches!(
+        scanner.observe("Reloading ResourceManager: vanilla"),
+        Some(ConsoleFact::ReloadStarted)
+    ));
+    for marker in ["Sound engine started", "OpenAL initialized"] {
         let line = format!(
             "<log4j:Event><log4j:Message><![CDATA[{marker}]]></log4j:Message></log4j:Event>"
         );
-        assert!(matches!(scanner.observe(&line), Some(ConsoleFact::Ready)));
+        assert!(scanner.observe(&line).is_none());
     }
+    assert!(matches!(
+        scanner.observe("Created: 1024x1024 textures-atlas"),
+        Some(ConsoleFact::LoadingResources)
+    ));
+    assert!(matches!(
+        scanner.observe("Starting integrated minecraft server version 1.21"),
+        Some(ConsoleFact::Ready)
+    ));
+    assert!(matches!(
+        scanner.observe("Connecting to example.test, 25565"),
+        Some(ConsoleFact::Ready)
+    ));
 }

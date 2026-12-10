@@ -88,10 +88,10 @@ fn a_stop_while_draining_an_exited_process_preserves_its_failure() {
     let directory = TempDir::new();
     let mut command = sleeping_command(directory.path());
     #[cfg(windows)]
-    let script =
-        "echo Reloading ResourceManager & start /B cmd /C \"ping -n 4 127.0.0.1 >NUL\" & exit 7";
+    let script = "echo Sound engine started & echo Created: 1024x1024 textures-atlas & start /B cmd /C \"ping -n 4 127.0.0.1 >NUL\" & exit 7";
     #[cfg(unix)]
-    let script = "echo Reloading ResourceManager; sleep 3 & exit 7";
+    let script =
+        "echo Sound engine started; echo Created: 1024x1024 textures-atlas; sleep 3 & exit 7";
     command.args[1] = script.to_owned();
     let (sent, spawned) = mpsc::channel();
     let mut launch = GameLaunch::new(command);

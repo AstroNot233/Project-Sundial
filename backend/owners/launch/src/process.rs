@@ -16,7 +16,7 @@ use std::future::Future;
 use std::io::{self, BufWriter};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,7 @@ fn wait(
     observer: Arc<GameObserver>,
     stop: StopSignal,
 ) -> Result<GameRun, LaunchError> {
+    check_stop(&stop)?;
     let mut log = axlauncher_storage::open_instance_console_log(&command.working_directory)
         .map_err(|error| {
             LaunchError::NotFound(format!("cannot open the instance console log: {error}"))
@@ -62,9 +63,10 @@ fn wait(
         .inspect_err(|error| tracing::warn!(%error, "Could not pin the game diagnostic directory"))
         .ok();
     let started = std::time::SystemTime::now();
-    let mut child = build(command)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+    let mut prepared = build(command);
+    prepared.stdout(Stdio::piped()).stderr(Stdio::piped());
+    check_stop(&stop)?;
+    let mut child = prepared
         .spawn()
         .map_err(|error| LaunchError::NotFound(error.to_string()))?;
     log.disable_cleanup(true);
@@ -97,6 +99,13 @@ fn wait(
         signal,
     };
     Ok(facts.finish(status, artifacts.as_ref(), child.id(), started, log.path()))
+}
+
+fn check_stop(stop: &StopSignal) -> Result<(), LaunchError> {
+    if stop.load(Ordering::Acquire) {
+        return Err(LaunchError::Canceled);
+    }
+    Ok(())
 }
 
 fn capture(

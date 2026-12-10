@@ -124,6 +124,23 @@ fn windows_root_spellings_and_standalone_usernames_are_redacted() {
 }
 
 #[test]
+fn redaction_covers_forge_argument_lists_and_line_separated_arguments() {
+    let redactor = Redactor::new().unwrap();
+    let args = r#"[--accessToken, previous-token, "--clientId", "client-id", --uuid, player-id, --xuid, account-id]"#;
+    let (text, counts) = redactor.redact(args);
+    assert_eq!(
+        text,
+        r#"[--accessToken, [redacted], "--clientId", "[redacted]", --uuid, [redacted], --xuid, [redacted]]"#
+    );
+    assert_eq!(counts.tokens, 4);
+    assert_eq!(redactor.redact(&text).0, text);
+    assert_eq!(
+        redactor.redact("--accessToken\nother-token").0,
+        "--accessToken\n[redacted]"
+    );
+}
+
+#[test]
 fn redaction_covers_identity_tokens_paths_and_addresses_without_mangling_versions() {
     let redactor = Redactor::new()
         .unwrap()

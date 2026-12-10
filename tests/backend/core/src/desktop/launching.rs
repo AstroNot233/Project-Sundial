@@ -451,3 +451,6 @@ fn assert_selected_java(job: &LaunchJob, expected: &Path) {
 
 #[path = "launching/installation.rs"]
 mod installation;
+
+#[path = "launching/runtime.rs"]
+mod runtime;

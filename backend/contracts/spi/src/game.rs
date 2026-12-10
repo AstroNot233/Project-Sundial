@@ -126,6 +126,8 @@ impl std::fmt::Debug for LaunchCommand {
 /// Why a launch did not reach a successful exit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchError {
+    /// The user canceled before the game process was created.
+    Canceled,
     /// The program could not be started, with the reason the platform gave.
     NotFound(String),
     /// The process ran, but its console output could not be fully captured.
@@ -135,6 +137,7 @@ pub enum LaunchError {
 impl std::fmt::Display for LaunchError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Canceled => formatter.write_str("launch canceled before starting the game"),
             Self::NotFound(reason) => write!(formatter, "cannot start the program: {reason}"),
             Self::ConsoleOutput(reason) => {
                 write!(formatter, "could not capture console output: {reason}")

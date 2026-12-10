@@ -6,13 +6,17 @@ use crate::artifacts::ArtifactReader;
 use axlauncher_spi::game::{
     CrashKind, ExitStatusFacts, GameObserver, GameRun, GameSignal, GameTermination, StartupFailure,
 };
-use std::{path::Path, time::SystemTime};
+use std::{
+    path::Path,
+    time::{Duration, Instant, SystemTime},
+};
 
 #[derive(Default)]
 pub(super) struct ExitFacts {
     status: ExitStatusFacts,
     stop_requested: bool,
     ready: bool,
+    loading_at: Option<Instant>,
     jvm_init: bool,
     report: bool,
     unsaved: bool,
@@ -89,6 +93,7 @@ mod tests;
 
 const RING_LINES: usize = 4000;
 const RING_BYTES: usize = 2 * 1024 * 1024;
+const WINDOW_SETTLE: Duration = Duration::from_secs(5);
 
 impl ExitFacts {
     pub(super) fn is_ready(&self) -> bool {
@@ -105,11 +110,22 @@ impl ExitFacts {
             ConsoleFact::JvmInit => self.jvm_init = true,
             ConsoleFact::Native => self.native = true,
             ConsoleFact::Stopping => self.stopping = true,
+            ConsoleFact::ReloadStarted => self.loading_at = None,
+            ConsoleFact::LoadingResources => self.loading_at = Some(Instant::now()),
             ConsoleFact::Ready => self.mark_ready(observer),
         }
     }
 
-    pub(super) fn mark_ready(&mut self, observer: &GameObserver) {
+    pub(super) fn observe_window(&mut self, visible_since: Instant, observer: &GameObserver) {
+        // Require a quiet period after observed resource work as well as window visibility.
+        if let Some(loading_at) = self.loading_at
+            && visible_since.max(loading_at).elapsed() >= WINDOW_SETTLE
+        {
+            self.mark_ready(observer);
+        }
+    }
+
+    fn mark_ready(&mut self, observer: &GameObserver) {
         if !self.ready {
             self.ready = true;
             observer(GameSignal::Ready);

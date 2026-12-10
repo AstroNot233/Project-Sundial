@@ -4,6 +4,20 @@
 use super::*;
 
 #[test]
+fn a_visible_window_waits_for_texture_activity_to_settle() {
+    let visible = Instant::now() - WINDOW_SETTLE;
+    let mut facts = ExitFacts::default();
+    facts.observe_window(visible, &|_| {});
+    assert!(!facts.is_ready());
+    facts.observe(ConsoleFact::LoadingResources, &|_| {});
+    facts.observe_window(visible, &|_| {});
+    assert!(!facts.is_ready());
+    facts.loading_at = Some(visible);
+    facts.observe_window(visible, &|signal| assert_eq!(signal, GameSignal::Ready));
+    assert!(facts.is_ready());
+}
+
+#[test]
 fn terminal_classification_covers_startup_runtime_and_stop_precedence() {
     use GameTermination::*;
     let cases = [

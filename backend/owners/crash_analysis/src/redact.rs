@@ -28,7 +28,7 @@ impl Redactor {
     pub fn new() -> Result<Self, regex::Error> {
         Ok(Self {
             tokens: Regex::new(
-                r#"(?i)((?:--(?:accessToken|uuid|xuid|clientId)\s+|["']?(?:accessToken|authToken|refreshToken|sessionToken)["']?\s*[:=]\s*["']?|Session ID is token:))([^\s"',;]+)"#,
+                r#"(?i)((?:--(?:accessToken|uuid|xuid|clientId)(?:["']?[ \t]*,[ \t]*|[ \t]*=[ \t]*|\s+)|["']?(?:accessToken|authToken|refreshToken|sessionToken)["']?\s*[:=]\s*|Session ID is token:)["']?)(\[redacted\]|[^\s"',;\]]+)"#,
             )?,
             paths: Regex::new(
                 r"(?i)(?:[a-z]:[\\/]Users[\\/][^\\/\s]+|/home/[^/\s]+|/Users/[^/\s]+|USERNAME=[^\s]+|user\.home=[^\r\n]+)",
@@ -108,7 +108,7 @@ impl Redactor {
         text = self
             .tokens
             .replace_all(&text, |captures: &Captures<'_>| {
-                counts.tokens += 1;
+                counts.tokens += u32::from(!captures[2].eq_ignore_ascii_case("[redacted]"));
                 format!("{}[redacted]", &captures[1])
             })
             .into_owned();

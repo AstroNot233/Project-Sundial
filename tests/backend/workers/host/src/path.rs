@@ -126,3 +126,26 @@ fn the_worker_lock_preserves_workspace_access_after_the_caller_drops_it() {
     drop(reaper);
     assert!(lock_workspace(&data, WorkspaceAccess::Relocate).is_ok());
 }
+
+#[test]
+fn a_java_only_install_can_run_while_shared_game_files_are_locked_for_launch() {
+    use axlauncher_storage::GameAccess;
+
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::isolated(root.path()).unwrap();
+    let game_lock = data.game().lock(GameAccess::Launch).unwrap();
+    let mut command = installation::Command::new(
+        &data,
+        Target::new("fabric-loader-1.21.11".into(), None),
+        MirrorSettings::default(),
+        1,
+        JavaPaths::new(Vec::new(), Vec::new()),
+    )
+    .with_required_java(21);
+    let bytes = serde_json::to_vec(&command).unwrap();
+    let worker: installation::Command = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(worker.required_java(), Some(21));
+    assert!(worker.accepts("fabric-loader-1.21.11"));
+    assert!(command.lock(&data).unwrap().is_empty());
+    drop(game_lock);
+}

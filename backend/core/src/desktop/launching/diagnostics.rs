@@ -89,3 +89,12 @@ pub(super) fn record(
     }
     Ok(true)
 }
+
+impl super::LaunchJob {
+    fn diagnostic_cache(&self) -> std::io::Result<Option<axlauncher_content_index::Cache>> {
+        self.instance
+            .content_instance()
+            .map(|instance| instance.read_cache())
+            .transpose()
+    }
+}

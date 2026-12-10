@@ -92,6 +92,7 @@ impl FileDownloader for Relay {
 }
 
 async fn install(command: Command, relay: Relay, cancel: &Cancellation) -> Result<String, String> {
+    let required_java = command.required_java();
     let (data, target, (mirrors, dns), concurrency, java, minecraft) =
         command.into_install().map_err(|error| error.to_string())?;
     let network =
@@ -104,6 +105,12 @@ async fn install(command: Command, relay: Relay, cancel: &Cancellation) -> Resul
         cancel,
     };
     let java = install.java(java);
+    if let Some(major) = required_java {
+        install
+            .ensure_java_major(target.game_version(), major, &java)
+            .await?;
+        return Ok(target.game_version().to_owned());
+    }
     if let Some(stage) = minecraft {
         return install.minecraft(stage, &target, &java).await;
     }
@@ -170,6 +177,15 @@ impl Install<'_> {
         let Some(major) = document.java_version.as_ref().map(|java| java.major) else {
             return Ok(());
         };
+        self.ensure_java_major(id, major, java).await
+    }
+
+    async fn ensure_java_major(
+        &self,
+        id: &str,
+        major: u32,
+        java: &SystemJava,
+    ) -> Result<(), String> {
         if java.executable_for(major, JavaMode::Windowed).is_some() {
             return Ok(());
         }

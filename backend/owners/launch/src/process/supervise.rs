@@ -11,7 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const WINDOW_SETTLE: Duration = Duration::from_secs(5);
 const SLOW_START: Duration = Duration::from_secs(180);
 const GRACEFUL: Duration = Duration::from_secs(5);
 
@@ -81,13 +80,9 @@ impl Supervisor {
         let windows = tree
             .process_ids(child)
             .and_then(|pids| visible_windows(&pids));
-        let Ok(WindowProbe::Windows(windows)) = windows else {
-            return;
-        };
-        if !windows
-            .iter()
-            .any(|window| !window.title().is_some_and(is_loader_window))
-        {
+        let visible = matches!(windows, Ok(WindowProbe::Windows(windows)) if windows
+            .iter().any(|window| !window.title().is_some_and(is_loader_window)));
+        if !visible {
             self.window_since = None;
             return;
         }
@@ -95,13 +90,11 @@ impl Supervisor {
             self.window_shown = true;
             observer(GameSignal::WindowShown);
         }
-        if self.window_since.get_or_insert_with(Instant::now).elapsed() < WINDOW_SETTLE {
-            return;
-        }
+        let visible_since = *self.window_since.get_or_insert_with(Instant::now);
         facts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .mark_ready(observer);
+            .observe_window(visible_since, observer);
     }
 
     fn stop(

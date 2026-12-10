@@ -157,11 +157,11 @@ fn native_repair_reserves_the_version_and_shared_working_directory() {
     ];
     for access in active {
         let playing = tree.lock(access).unwrap();
-        assert!(repair_command(&request, &instance).is_err());
+        assert!(repair_command(&data, request.target.1.as_deref(), &instance).is_err());
         assert!(tree.lock(GameAccess::Install).is_ok());
         drop(playing);
     }
-    let (job, locks) = repair_command(&request, &instance).unwrap();
+    let (job, locks) = repair_command(&data, request.target.1.as_deref(), &instance).unwrap();
     assert_eq!(job.repair_directory(), Some(tree.root()));
     let worker_locks = Arc::clone(&locks);
     drop(locks);

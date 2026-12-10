@@ -4,8 +4,6 @@
 //! Desktop launch orchestration across profiles, authentication and local files.
 
 use std::path::Path;
-use std::sync::OnceLock;
-use std::time::Instant;
 
 use axlauncher_event::{EventId, EventScope, ReserveError};
 use axlauncher_launch::{
@@ -15,10 +13,11 @@ use axlauncher_launch::{
 };
 use axlauncher_observability::operation_span;
 use axlauncher_state::{javas, profile::count_enabled_mods};
-use axlauncher_storage::{DataDir, GameAccess};
+use axlauncher_storage::DataDir;
 
 use super::{
     content::DirectoryHold,
+    data::DataRoot,
     events::DesktopEvents,
     instance_model::Instance,
     java, on_worker,
@@ -37,6 +36,7 @@ use player::resolve_session;
 use preflight::{heap_policy, preferred_game_language};
 
 pub use axlauncher_spi::game::{CrashKind, ExitStatusFacts, GameTermination, StartupFailure};
+pub use installation::LaunchControl;
 pub use observe::{LaunchEvent, LaunchFailureKind, LaunchOutcome, LaunchState, LaunchTerminal};
 pub use player::Player;
 #[cfg(feature = "dev-tools")]
@@ -61,22 +61,6 @@ pub enum LaunchFailure {
     Canceled,
 }
 
-/// Controls cancellation before spawn and user-requested stop during a game.
-#[derive(Clone, Default)]
-pub struct LaunchControl {
-    stop: axlauncher_spi::game::StopSignal,
-    installation: axlauncher_worker::Cancellation,
-}
-impl LaunchControl {
-    pub fn stop(&self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Release);
-        self.installation.cancel();
-    }
-    pub fn is_requested(&self) -> bool {
-        self.stop.load(std::sync::atomic::Ordering::Acquire)
-    }
-}
-
 /// The same profile and version selection for preview, inspection and launch.
 pub struct LaunchJob {
     request: LaunchRequest,
@@ -94,6 +78,15 @@ enum JavaPreference {
 }
 
 impl LaunchJob {
+    pub fn for_data_root(
+        data: &DataRoot,
+        instance: &Instance,
+        player_name: String,
+        settings: Option<&SettingsSnapshot>,
+    ) -> Option<Self> {
+        Self::for_instance(&data.0, instance, player_name, settings)
+    }
+
     fn mark_attempt(&mut self, attempt: uuid::Uuid) {
         self.request.game_marker = Some(axlauncher_storage::GameMarker::new(&self.data, attempt));
     }
@@ -157,40 +150,6 @@ impl LaunchJob {
         &self.request.version_id
     }
 
-    fn diagnostic_cache(&self) -> std::io::Result<Option<axlauncher_content_index::Cache>> {
-        self.instance
-            .content_instance()
-            .map(|instance| instance.read_cache())
-            .transpose()
-    }
-
-    fn lock_version(&self) -> Result<Option<[std::fs::File; 2]>, LaunchFailure> {
-        if !matches!(self.preference, JavaPreference::Minecraft(_)) {
-            return Ok(None);
-        }
-        axlauncher_minecraft_instances::check_writable_tree(&self.request.game_root)
-            .map_err(|error| LaunchFailure::Failed(error.to_string()))?;
-        let game = &self.request.game_root;
-        let lock = |access| game.lock(access).map_err(version_lock_error);
-        Ok(Some([
-            lock(GameAccess::PlayVersion(self.version_id()))?,
-            lock(GameAccess::PlayContent(self.instance_directory()))?,
-        ]))
-    }
-
-    fn record_playtime(&self, started: &OnceLock<Instant>) {
-        if matches!(self.preference, JavaPreference::Minecraft(_))
-            && let Some(started) = started.get()
-            && let Err(error) = axlauncher_minecraft_instances::record_playtime(
-                &self.request.game_root,
-                self.version_id(),
-                started.elapsed(),
-            )
-        {
-            tracing::warn!(%error, "could not record Minecraft playtime");
-        }
-    }
-
     pub fn inspect(&self) -> Result<VersionInspection, FlowError> {
         let (java, request) = self.configured_java()?;
         flow::inspect_version(&java, &request)
@@ -226,10 +185,6 @@ impl LaunchJob {
             .map(Path::to_path_buf);
         Ok((java::provider(&self.data, &saved), request))
     }
-}
-
-fn version_lock_error(error: axlauncher_storage::LockError) -> LaunchFailure {
-    LaunchFailure::Failed(format!("Cannot reserve this Minecraft version: {error}"))
 }
 
 /// A reserved launch whose scope and terminal identity are known before it starts.
@@ -368,7 +323,7 @@ impl LaunchAttempt {
             request,
             session,
             observer,
-            self.control.stop.clone(),
+            self.control.stop_signal(),
         )
         .await;
         self.job.record_playtime(&started);
@@ -432,6 +387,10 @@ impl LaunchAttempt {
 
 fn launch_error(error: FlowError) -> LaunchFailure {
     match error {
+        FlowError::Launch {
+            source: axlauncher_spi::game::LaunchError::Canceled,
+            ..
+        } => LaunchFailure::Canceled,
         FlowError::NoMatchingJava { required, .. } => LaunchFailure::JavaRequired(required),
         FlowError::Launch {
             source: axlauncher_spi::game::LaunchError::NotFound(_),
