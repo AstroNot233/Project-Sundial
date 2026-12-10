@@ -74,6 +74,7 @@ fn core_system(directory: &Path) -> bool {
                 "backend/contracts",
                 "backend/owners",
                 "backend/owners/content",
+                "backend/owners/installation",
             ]
             .iter()
             .any(|root| parent == Path::new(root))
