@@ -16,7 +16,5 @@ fn failed_rows_can_launch_again() {
 
 #[test]
 fn active_rows_keep_the_stop_action() {
-    let running = Launch::Running;
-
-    assert_eq!(launch_action(Some(&running)), RowAction::Stop);
+    assert_eq!(launch_action(Some(&Launch::Starting)), RowAction::Stop);
 }

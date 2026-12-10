@@ -192,13 +192,19 @@ impl RootView {
 
 fn launch_status(event: &axlauncher_core::desktop::launching::LaunchEvent) -> Launch {
     match event.state {
-        LaunchState::Requested | LaunchState::Prepared | LaunchState::Starting => Launch::Starting,
         LaunchState::Running if event.slow_start => Launch::SlowStart {
             window_shown: event.window_shown,
         },
-        LaunchState::Running => Launch::Running,
+        LaunchState::Requested
+        | LaunchState::Prepared
+        | LaunchState::Starting
+        | LaunchState::Running => Launch::Starting,
         LaunchState::Ready => Launch::Ready {
             window_shown: event.window_shown,
         },
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/frontend/app/src/panel/instances/launch_session.rs"]
+mod tests;

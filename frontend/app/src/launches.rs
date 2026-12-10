@@ -25,7 +25,6 @@ use crate::event_subscriptions::{LatestSubscription, subscribe_event, subscribe_
 #[derive(Clone)]
 pub(crate) enum Launch {
     Starting,
-    Running,
     Ready {
         window_shown: bool,
     },
@@ -52,18 +51,13 @@ impl Launch {
     pub(crate) fn is_active(&self) -> bool {
         matches!(
             self,
-            Self::Starting
-                | Self::Running
-                | Self::Ready { .. }
-                | Self::SlowStart { .. }
-                | Self::Stopping
+            Self::Starting | Self::Ready { .. } | Self::SlowStart { .. } | Self::Stopping
         )
     }
 
     pub(crate) fn message(&self, language: LauncherLanguage) -> std::borrow::Cow<'_, str> {
         let message = match self {
             Self::Starting => text(language, "launch.starting"),
-            Self::Running => text(language, "launch.running"),
             Self::Ready { window_shown } => text(
                 language,
                 if *window_shown {

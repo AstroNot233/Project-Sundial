@@ -122,7 +122,6 @@ impl ActivityLog {
     ) {
         let level = match status {
             Launch::Starting
-            | Launch::Running
             | Launch::Ready { .. }
             | Launch::SlowStart { .. }
             | Launch::Stopping
