@@ -3,9 +3,24 @@
 
 //! Desktop transfer routes and metadata network configuration.
 
-use axlauncher_network::{MirrorHosts, MirrorPreference, MirrorSettings, ReqwestNetwork};
-use axlauncher_network_spi::{Network, ServiceHost};
+use std::sync::{Mutex, PoisonError};
+
+use axlauncher_network::{
+    DnsResolution, MirrorHosts, MirrorPreference, MirrorSettings, ReqwestNetwork,
+};
+use axlauncher_network_spi::ServiceHost;
 use axlauncher_state::SourcePreference;
+
+/// The provider for the current routes, reused so metadata keeps warm connections.
+///
+/// A settings change produces a different key, so the next request rebuilds it.
+static NETWORK: Mutex<Option<CachedNetwork>> = Mutex::new(None);
+
+struct CachedNetwork {
+    mirrors: MirrorSettings,
+    dns: DnsResolution,
+    network: ReqwestNetwork,
+}
 
 /// Provider routes used by desktop downloads and metadata.
 #[derive(Clone)]
@@ -36,12 +51,23 @@ impl DownloadOptions {
         self.mirrors.clone()
     }
 
-    pub(in crate::desktop) fn network(&self) -> Result<impl Network + Clone + use<>, String> {
-        ReqwestNetwork::desktop_with_mirrors(
-            self.mirrors.clone(),
-            axlauncher_worker::dns_resolution(),
-        )
-        .map_err(|error| error.to_string())
+    pub(in crate::desktop) fn network(&self) -> Result<ReqwestNetwork, String> {
+        let dns = axlauncher_worker::dns_resolution();
+        let mut cached = NETWORK.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cached) = cached
+            .as_ref()
+            .filter(|cached| cached.dns == dns && cached.mirrors == self.mirrors)
+        {
+            return Ok(cached.network.clone());
+        }
+        let network = ReqwestNetwork::desktop_with_mirrors(self.mirrors.clone(), dns)
+            .map_err(|error| error.to_string())?;
+        *cached = Some(CachedNetwork {
+            mirrors: self.mirrors.clone(),
+            dns,
+            network: network.clone(),
+        });
+        Ok(network)
     }
 }
 

@@ -11,7 +11,7 @@ use axlauncher_core::desktop::settings::{DownloadOptions, LauncherLanguage, Mine
 use axlauncher_ui::component::IndexPath;
 use axlauncher_ui::{
     App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter, InputEvent, InputState,
-    SearchableVec, SelectEvent, SelectState, SharedString, WeakEntity, Window,
+    SearchableVec, SelectEvent, SelectState, SharedString, Task, WeakEntity, Window,
 };
 
 use crate::i18n::{language, text};
@@ -45,6 +45,8 @@ struct LoaderCatalog {
     revision: u64,
     status: CatalogStatus,
     versions: Vec<LoaderBuild>,
+    /// Dropping the pending request cancels its catalog query.
+    request: Option<Task<()>>,
 }
 
 impl LoaderCatalog {
@@ -52,6 +54,7 @@ impl LoaderCatalog {
         self.revision += 1;
         self.status = CatalogStatus::Idle;
         self.versions.clear();
+        self.request = None;
         self.revision
     }
 
@@ -59,8 +62,9 @@ impl LoaderCatalog {
         self.revision == revision && matches!(self.status, CatalogStatus::Loading)
     }
 
-    fn loading(&mut self) {
+    fn loading(&mut self, request: Task<()>) {
         self.status = CatalogStatus::Loading;
+        self.request = Some(request);
     }
 
     fn is_ready(&self) -> bool {
@@ -354,18 +358,17 @@ impl ProfileCreation {
         ) else {
             return;
         };
-        self.loader_catalog.loading();
         let reply =
             launching::loader_versions(&self.events, self.options.clone(), kind, game.to_string());
-        cx.spawn_in(window, async move |view, cx| {
+        let request = cx.spawn_in(window, async move |view, cx| {
             Self::complete_loader_request(
                 view,
                 cx,
                 revision,
                 reply.await.map_err(|error| error.to_string()),
             );
-        })
-        .detach();
+        });
+        self.loader_catalog.loading(request);
     }
 
     fn set_loader_versions(

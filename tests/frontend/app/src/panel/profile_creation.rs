@@ -4,22 +4,26 @@
 use super::{AUTOMATIC, LoaderBuild, LoaderCatalog, LoaderKind, loader_choices};
 use axlauncher_core::desktop::settings::LauncherLanguage;
 use axlauncher_state::profile::Game;
-use axlauncher_ui::{SelectDelegate, SelectItem, SharedString};
+use axlauncher_ui::{SelectDelegate, SelectItem, SharedString, Task};
 
 #[test]
 fn a_late_loader_response_cannot_complete_a_new_selection() {
     let mut catalog = LoaderCatalog::default();
     let first = catalog.restart();
-    catalog.loading();
+    catalog.loading(Task::ready(()));
     assert!(catalog.accepts(first));
 
     let second = catalog.restart();
-    catalog.loading();
+    catalog.loading(Task::ready(()));
     assert!(!catalog.accepts(first));
     assert!(catalog.accepts(second));
 
     catalog.restart();
     assert!(!catalog.accepts(second));
+    assert!(
+        catalog.request.is_none(),
+        "a restart cancels the pending query"
+    );
 }
 
 #[test]

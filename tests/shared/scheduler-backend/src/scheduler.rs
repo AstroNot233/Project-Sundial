@@ -63,6 +63,25 @@ async fn query_errors_are_not_deadlines() {
 }
 
 #[tokio::test]
+async fn dropping_a_query_reply_stops_the_read_and_frees_its_lane() {
+    let backend = backend();
+    let options = CallbackOptions::new("catalog", 0, Duration::from_secs(60));
+    let (held, stopped) = oneshot::channel::<()>();
+    let query = EventEnvelope::new(EventScope::System, EventOrigin::User, Marker);
+    let reply = backend.query(query, options, move |_| async move {
+        let _held = held;
+        std::future::pending::<Result<(), QueryError>>().await
+    });
+    tokio::task::yield_now().await;
+    drop(reply);
+    let stopped = tokio::time::timeout(Duration::from_secs(5), stopped).await;
+    assert!(stopped.unwrap().is_err(), "the read future was dropped");
+    let query = EventEnvelope::new(EventScope::System, EventOrigin::User, Marker);
+    let next = backend.query(query, options, |_| async { Ok::<_, QueryError>(7) });
+    assert_eq!(next.await, Ok(7));
+}
+
+#[tokio::test]
 async fn one_scope_runs_in_submission_order_and_other_scopes_run_concurrently() {
     let backend = backend();
     let scope = EventScope::Root(Uuid::new_v4());

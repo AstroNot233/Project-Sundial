@@ -16,6 +16,7 @@ use axlauncher_mc_version::{JavaVersionKind, classify_java};
 use axlauncher_observability::{Metrics, TraceContext, metric, operation_span};
 use axlauncher_scheduler_backend::{Reply, SchedulerError};
 use axlauncher_spi::{LoaderError, ModLoader};
+use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::desktop::events::DesktopEvents;
@@ -127,8 +128,8 @@ pub fn minecraft_versions(
     options: DownloadOptions,
 ) -> Reply<MinecraftCatalog, CatalogQueryError> {
     let query = catalog_envelope(CatalogQuery(options));
-    events.query(query, CATALOG_QUERY, |query| async move {
-        blocking_catalog(move || catalog_request(read_minecraft_versions(query.0))).await
+    events.query(query, CATALOG_QUERY, |query| {
+        blocking_catalog(move || catalog_request(read_minecraft_versions(query.0)))
     })
 }
 
@@ -150,8 +151,8 @@ pub fn loader_versions(
     game_version: String,
 ) -> Reply<Vec<LoaderBuild>, CatalogQueryError> {
     let query = catalog_envelope(CatalogQuery((options, kind, game_version)));
-    events.query(query, CATALOG_QUERY, |query| async move {
-        blocking_catalog(move || catalog_request(read_loader_builds(query.0))).await
+    events.query(query, CATALOG_QUERY, |query| {
+        blocking_catalog(move || catalog_request(read_loader_builds(query.0)))
     })
 }
 
@@ -180,6 +181,8 @@ fn catalog_envelope<T: Send + Sync + 'static>(
     )
 }
 
+/// Provider futures are not `Send`, so a blocking-pool thread drives them on
+/// the shared runtime, where their pooled connections outlive the request.
 async fn blocking_catalog<T: Send + 'static>(
     read: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, CatalogQueryError> {
@@ -191,15 +194,17 @@ async fn blocking_catalog<T: Send + 'static>(
 
 fn catalog_request<T>(request: impl Future<Output = Result<T, String>>) -> Result<T, String> {
     let started = std::time::Instant::now();
-    let _span = operation_span("catalog.request", TraceContext::root()).entered();
+    let span = operation_span("catalog.request", TraceContext::root());
     let metrics = Metrics::global();
     metrics.counter(metric::NETWORK_REQUESTS).inc();
-    let result = super::super::on_worker(async {
-        tokio::time::timeout(CATALOG_TIMEOUT, request)
-            .await
-            .unwrap_or_else(|_| Err("The request timed out.".to_owned()))
-    })
-    .map_err(|error| error.to_string())?;
+    let result = tokio::runtime::Handle::current().block_on(
+        async {
+            tokio::time::timeout(CATALOG_TIMEOUT, request)
+                .await
+                .unwrap_or_else(|_| Err("The request timed out.".to_owned()))
+        }
+        .instrument(span),
+    );
     metrics
         .histogram(metric::NETWORK_DURATION)
         .observe(started.elapsed());

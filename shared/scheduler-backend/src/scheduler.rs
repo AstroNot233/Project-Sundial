@@ -132,14 +132,21 @@ impl BackendScheduler {
     }
 }
 
+/// Runs one read until it finishes or its caller drops the reply.
 async fn run_query<T, E: From<SchedulerError>>(
     options: CallbackOptions,
     read: impl Future<Output = Result<T, E>>,
-    sender: futures::channel::oneshot::Sender<Result<T, E>>,
+    mut sender: futures::channel::oneshot::Sender<Result<T, E>>,
 ) {
-    let result = AssertUnwindSafe(tokio::time::timeout(options.timeout, read))
-        .catch_unwind()
-        .await;
+    let read = AssertUnwindSafe(tokio::time::timeout(options.timeout, read)).catch_unwind();
+    let result = tokio::select! {
+        biased;
+        () = sender.cancellation() => {
+            tracing::debug!("scheduler query stopped after its receiver was dropped");
+            return;
+        }
+        result = read => result,
+    };
     let result = match result {
         Ok(Ok(reply)) => reply,
         Ok(Err(_elapsed)) => Err(SchedulerError::TimedOut(options.id).into()),
