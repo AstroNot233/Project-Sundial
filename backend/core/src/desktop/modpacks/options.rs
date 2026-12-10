@@ -16,7 +16,7 @@ use super::{
 use super::{
     archive,
     catalog::{self, CatalogPack},
-    progress::progress,
+    types::progress::progress,
 };
 use crate::desktop::{
     curseforge::DesktopCurseForge,

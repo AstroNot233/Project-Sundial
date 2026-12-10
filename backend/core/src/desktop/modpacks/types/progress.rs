@@ -87,7 +87,9 @@ impl EventPayload for ModpackProgressEvent {
     const SCHEMA_VERSION: NonZeroU16 = crate::desktop::EVENT_SCHEMA_VERSION;
 }
 
-pub(super) fn progress(owner: &crate::desktop::downloads::TaskOwner) -> ModpackProgressEvent {
+pub(in crate::desktop::modpacks) fn progress(
+    owner: &crate::desktop::downloads::TaskOwner,
+) -> ModpackProgressEvent {
     ModpackProgressEvent {
         task: Some(owner.id()),
         ..ModpackProgressEvent::default()
